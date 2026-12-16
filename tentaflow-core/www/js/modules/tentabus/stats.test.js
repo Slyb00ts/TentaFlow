@@ -22,13 +22,13 @@ const names = { topic: () => '', consumer: () => '', trigger: (c) => c, directio
 const figures = (o) => ({ calls: 1, records: 1, errors: 0, bytes: 1, ...o });
 const answerOf = (rows, o = {}) => ({ fromMs: 0, toMs: 3_600_000, resolutionMs: 60_000, rows, series: [], nodesAnswered: [{ nodeId: 'n1' }], nodesMissing: [], topicsVisible: 1, topicsTotal: 1, ...o });
 
-function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [] } = {}) {
+function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {} } = {}) {
   const asked = [];
   const live = [];
   const view = createStatsView({
     query: async (scope) => {
       asked.push(scope);
-      return answerOf(scope.kinds[0] === 'flow' ? flowRows : rows);
+      return scope.kinds[0] === 'flow' ? answerOf(flowRows, flowExtra) : answerOf(rows);
     },
     setLive: (question) => live.push(question),
     view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: false }),
@@ -137,4 +137,147 @@ test('a range older than the kept data says since when, not that nothing happene
   assert.equal(m.q('alerts').querySelectorAll('tf-alert[tone="warning"]').length, 1);
   m.view.onEvent({ live: answerOf([figures({ kind: 'publish', subject: ['a'] })], { coveredFromMs: 60_000 }), atMs: 2 });
   assert.equal(m.q('alerts').querySelector('tf-alert').getAttribute('tone'), 'info');
+});
+
+async function stepView(options) {
+  const m = mount({ rows: [], ...options });
+  m.view.draw(m.host);
+  await settle();
+  m.change('kind', { value: 'step' });
+  await settle();
+  return m;
+}
+const alertsOf = (m) => [...m.q('alerts').querySelectorAll('tf-alert')].map((a) => ({ tone: a.getAttribute('tone'), title: a.getAttribute('title'), message: a.getAttribute('message') }));
+const emptyTitle = (m) => m.q('state').querySelector('tf-empty-state').getAttribute('title');
+
+test('a list of flows that retention or a missing node cut does not say that no flow ran', async () => {
+  const gone = await stepView({ flowExtra: { coveredFromMs: 9_000_000 } });
+  assert.match(emptyTitle(gone), /starszy niż przechowywane dane/);
+  assert.deepEqual(alertsOf(gone).map((a) => a.tone), ['warning']);
+
+  const cut = await stepView({ flowExtra: { coveredFromMs: 60_000 } });
+  assert.equal(emptyTitle(cut), 'Brak przepływów w dostępnych danych');
+  assert.match(alertsOf(cut)[0].title, /^Dane są przechowywane od/);
+
+  const short = await stepView({ flowExtra: { nodesMissing: [{ nodeId: 'a', nodeLabel: 'lab-a', reason: 'unreachable' }] } });
+  assert.equal(emptyTitle(short), 'Brak przepływów w dostępnych danych');
+  assert.match(alertsOf(short)[0].message, /lab-a/);
+
+  const whole = await stepView();
+  assert.equal(emptyTitle(whole), 'Brak danych w tym okresie');
+});
+
+test('the nodes the list of flows lacks and those the steps lack are both named, each with its stage', async () => {
+  const m = await stepView({
+    flowRows: [figures({ kind: 'flow', subject: ['f1', 'bus'], label: 'Triage' })],
+    flowExtra: { nodesMissing: [{ nodeId: 'a', nodeLabel: 'lab-a', reason: 'unreachable' }] },
+  });
+  m.change('flow', { value: 'f1' });
+  await settle();
+  m.view.onEvent({ live: answerOf([], { nodesMissing: [{ nodeId: 'b', nodeLabel: 'lab-b', reason: 'no_answer' }] }), atMs: 1 });
+  const [listing, steps, ...rest] = alertsOf(m);
+  assert.equal(rest.length, 0);
+  assert.equal(listing.title, 'Lista przepływów może być niepełna');
+  assert.match(listing.message, /lab-a/);
+  assert.match(steps.title, /^Kroki przepływu/);
+  assert.match(steps.message, /lab-b/);
+});
+
+const NINE = Array.from({ length: 9 }, (_, i) => `n${i}`);
+const onNodes = () => answerOf(NINE.map((nodeId, i) => figures({ kind: 'publish', subject: ['orders'], nodeId, calls: 90 - i })), {
+  series: NINE.map((nodeId) => ({ kind: 'publish', subject: ['orders'], nodeId, atMs: 0, calls: 6, durP95Us: 1000 })),
+});
+/** The nodes of the table rows the chart has a line for. */
+const drawn = (m) => m.q('table').rows.filter((r) => String(r.name.display).includes('tf-table__swatch--tone-')).map((r) => r.node);
+const pick = (m, node) => {
+  const table = m.q('table');
+  table.rowActions(table.rows.find((r) => r.node === node), 0).click();
+};
+
+async function splitView() {
+  const m = mount();
+  m.view.draw(m.host);
+  await settle();
+  m.change('split', { checked: true });
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 1 });
+  return m;
+}
+
+test('the chart draws the chosen node row, the ninth one too, and asks the server for its pair once', async () => {
+  const m = await splitView();
+  assert.equal(drawn(m).length, 8, 'the chart holds eight lines');
+  pick(m, 'n8');
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 2 });
+  assert.deepEqual(drawn(m), ['n8']);
+  assert.deepEqual(m.q('rate')._series.map((s) => s.id.endsWith('n8')), [true], 'one line, the chosen node');
+  assert.deepEqual(m.live.at(-1).scope.seriesOf, [{ kind: 'publish', subject: ['orders'] }]);
+
+  pick(m, 'n0');
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 3 });
+  assert.deepEqual(drawn(m), ['n0', 'n8']);
+  assert.deepEqual(m.live.at(-1).scope.seriesOf, [{ kind: 'publish', subject: ['orders'] }]);
+  assert.deepEqual(m.q('table').rows.filter((r) => r._chosen).map((r) => r.node), ['n0', 'n8'], 'only the picked rows are marked');
+});
+
+test('a row chosen across the split stays one choice per line', async () => {
+  const m = mount({ rows: [figures({ kind: 'publish', subject: ['orders'] })] });
+  m.view.draw(m.host);
+  await settle();
+  m.view.onEvent({ live: answerOf([figures({ kind: 'publish', subject: ['orders'] })]), atMs: 1 });
+  const table = m.q('table');
+  table.rowActions(table.rows[0], 0).click();
+  await settle();
+  m.change('split', { checked: true });
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 2 });
+  assert.equal(m.q('table').rows.filter((r) => r._chosen).length, 8, 'the row on every node, as many as the chart draws');
+  pick(m, 'n0');
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 3 });
+  assert.equal(drawn(m).includes('n0'), false, 'one node can be taken off');
+  assert.equal(drawn(m).length, 7);
+  m.change('split', { checked: false });
+  await settle();
+  assert.deepEqual(m.live.at(-1).scope.seriesOf, [{ kind: 'publish', subject: ['orders'] }]);
+});
+
+const sourceText = (win) => win.querySelector('[data-role="source"]').textContent;
+const choose = (win, value) => {
+  const what = win.querySelector('[data-role="what"]');
+  what.value = value;
+  what.dispatchEvent(new window.CustomEvent('change', { detail: { value }, bubbles: true }));
+};
+const measuredAnswer = (history) => answerOf([figures({ kind: 'publish', subject: ['a'] })], { history });
+
+test('the export names the source of the figures it is about to write, for every kind of source', async () => {
+  for (const [history, source] of [['nodes', 'statystyki minutowe'], ['shared', 'wspólna baza PostgreSQL'], ['shared_unavailable', 'statystyki minutowe'], ['shared_slow', 'statystyki minutowe']]) {
+    const win = await exportWindow(async () => answerOf([]), measuredAnswer(history));
+    assert.equal(sourceText(win), `Źródło: ${source}`, history);
+    const warning = win.querySelector('[data-role="error"] tf-alert')?.getAttribute('message') || '';
+    assert.equal(/Wspólna baza/.test(warning), history.startsWith('shared_'), history);
+    win.remove();
+  }
+});
+
+test('the source follows a change of choice, also while the other one is still being read', async () => {
+  let release = null;
+  const queryAll = () => new Promise((resolve) => { release = () => resolve(measuredAnswer('shared')); });
+  const win = await exportWindow(queryAll, measuredAnswer('nodes'));
+  choose(win, 'all');
+  await settle();
+  assert.equal(sourceText(win), '', 'the previous source is not left standing');
+  choose(win, 'view');
+  await settle();
+  release();
+  await settle();
+  assert.equal(sourceText(win), 'Źródło: statystyki minutowe', 'a late answer does not rename the view');
+  choose(win, 'all');
+  await settle();
+  release();
+  await settle();
+  assert.equal(sourceText(win), 'Źródło: wspólna baza PostgreSQL');
+  win.remove();
 });

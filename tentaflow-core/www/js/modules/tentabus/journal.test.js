@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
 const { createJournalView, journalRange, numberFilterValid, prettyContent } = await import('./journal.js');
+const { paintJournalSection } = await import('./topic-journal.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 5; i += 1) await tick(); };
@@ -197,4 +198,71 @@ test('only a node that may come back by itself promises its rows', async () => {
     assert.match(message, /lab-2/);
     assert.equal(promise.test(message), promised, reason);
   }
+});
+
+/** The journal card of a topic as the topic page paints it; `open()` is what its button sends to the tab. */
+function topicCard(routes = {}) {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const details = new Map(SOURCES.map((s) => [s.bridgeId, { updatedAtMs: 1, config: { routes: routes[s.bridgeId] || [] } }]));
+  paintJournalSection(host, {
+    topic: { name: 'wyniki', retentionMs: 86_400_000 },
+    journalData: { sources: SOURCES.map((s) => ({ ...s, contentRule: 'ok' })), details, rows: [], keySinceMs: null },
+    notice: null,
+    nowMs: 0,
+  }, { save: async () => null });
+  const q = (role) => host.querySelector(`[data-role="${role}"]`);
+  return {
+    open: () => ({ topic: 'wyniki', bridgeId: q('open').dataset.bridge }),
+    pickBridge: (bridgeId) => q('bridge').dispatchEvent(new window.CustomEvent('change', { detail: { value: bridgeId }, bubbles: true })),
+  };
+}
+
+/** What the shell does with the card's button: the tab is drawn, then told what to show. */
+async function openFromCard(m, target) {
+  m.view.draw(m.host);
+  m.view.show(target);
+  await settle();
+}
+
+test('a topic card without a stored route asks which journal to read instead of reading the first one', async () => {
+  const m = mount();
+  await openFromCard(m, topicCard().open());
+  assert.equal(m.queries().length, 0);
+  assert.equal(m.q('bridge').value, '');
+  assert.equal(m.q('empty').querySelector('tf-empty-state').getAttribute('title'), 'Wybierz dziennik');
+  m.view.refresh();
+  await settle();
+  assert.equal(m.queries().length, 0, 'a refresh chooses nothing either');
+  m.q('bridge').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'b2' }, bubbles: true }));
+  await settle();
+  assert.deepEqual(m.queries().map((r) => r.bridgeId), ['b2']);
+});
+
+test('the journal picked on a topic card without a stored route is the one read', async () => {
+  const card = topicCard();
+  card.pickBridge('b2');
+  const m = mount();
+  await openFromCard(m, card.open());
+  assert.deepEqual(m.queries().map((r) => [r.bridgeId, r.topic]), [['b2', 'wyniki']]);
+});
+
+test('the stored route of a topic names its journal, and a single journal needs no choice', async () => {
+  const stored = topicCard({ b2: [{ topic: 'wyniki', routeId: 'r', externalJson: '{}' }] });
+  stored.pickBridge('b1');
+  assert.equal(stored.open().bridgeId, 'b2');
+  const m = mount({ sources: () => ({ sources: [SOURCES[0]] }) });
+  await openFromCard(m, { topic: 'wyniki', bridgeId: '' });
+  assert.deepEqual(m.queries().map((r) => r.bridgeId), ['b1']);
+});
+
+test('opening the journal from a card reads the list of journals once', async () => {
+  const m = mount();
+  const listed = () => m.calls.filter((c) => c.kind === 'busLogSourcesRequest').length;
+  await openFromCard(m, { topic: 'zlecenia', bridgeId: 'b2' });
+  assert.equal(listed(), 1);
+  assert.deepEqual(m.queries().map((r) => [r.bridgeId, r.topic]), [['b2', 'zlecenia']]);
+  await openFromCard(m, { topic: 'wyniki', bridgeId: 'b1' });
+  assert.equal(listed(), 2);
+  assert.equal(m.queries().at(-1).bridgeId, 'b1');
 });

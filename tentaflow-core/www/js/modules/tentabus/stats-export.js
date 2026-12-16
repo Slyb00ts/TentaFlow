@@ -5,7 +5,7 @@ import { I18n } from '/js/i18n.js';
 import { patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import { windowEl } from '/js/modules/tentabus/windows.js';
-import { CSV_COLUMNS, csvFileName, csvLines, coverageOf, stamp } from '/js/modules/tentabus/stats-model.js';
+import { CSV_COLUMNS, csvFileName, csvLines, coverageOf, sourceKey, stamp } from '/js/modules/tentabus/stats-model.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -50,6 +50,7 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
       <div class="tb-stats-label">${escapeHtml(S('preview'))}</div>
       <pre class="tb-stats-preview" data-role="preview"></pre>
       <div class="tb-stats-note">${escapeHtml(S('units'))}</div>
+      <div class="tb-stats-note" data-role="source" role="status"></div>
       <div data-role="error"></div>
     </div>
     <div slot="footer">
@@ -96,6 +97,8 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
   async function refresh() {
     const mine = ++turn;
     patchHtml(q('error'), '');
+    // Never the source of the previous choice while the next one is on its way.
+    q('source').textContent = '';
     if (q('what').value === 'all' && !everything) {
       go.setAttribute('disabled', '');
       q('preview').textContent = T('shell.loading');
@@ -113,6 +116,7 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
     const from = chosen();
     if (from.error) { block(T(`stats.error.${from.error}`)); return; }
     go.removeAttribute('disabled');
+    q('source').textContent = T(`stats.${sourceKey(from)}`);
     const all = lines();
     q('preview').textContent = [...all.slice(0, PREVIEW_LINES), ...(all.length > PREVIEW_LINES ? ['…'] : [])].join('\n');
     const missing = gaps(from);

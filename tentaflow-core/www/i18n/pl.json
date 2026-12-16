@@ -15418,7 +15418,10 @@
         "partial_text": "Wcześniejszą część wybranego okresu usunęła retencja. Liczby obejmują tylko czas od {since}.",
         "none_title": "Wybrany okres jest starszy niż przechowywane dane (od {since})",
         "none_text": "Statystyk z tego okresu już nie ma. To nie znaczy, że nie było ruchu. Wybierz okres po {since}."
-      }
+      },
+      "no_flows_partial_title": "Brak przepływów w dostępnych danych",
+      "no_flows_partial": "W danych, które są dostępne z tego okresu, nie ma uruchomienia żadnego przepływu. Czego brakuje, mówi ostrzeżenie na górze.",
+      "steps_missing_title": "Kroki przepływu: brak danych z {count} {n|noda|nodów|nodów}"
     },
     "journal": {
       "title": "Dziennik komunikatów",
@@ -15548,7 +15551,10 @@
       "bridge_gone_title": "Tego mostka już nie ma",
       "bridge_gone_text": "Mostek, którego dziennik miał się tu otworzyć, usunięto albo nie jest już mostkiem dziennika. Nie pokazujemy innego dziennika w jego miejsce: wybierz mostek z listy.",
       "missing_rows_other": "Lista może być niepełna.",
-      "missing_title_unknown": "Lista może być niepełna"
+      "missing_title_unknown": "Lista może być niepełna",
+      "bridge_choose_option": "Wybierz mostek",
+      "choose_title": "Wybierz dziennik",
+      "choose_text": "Ten topik nie ma teraz zapisanej trasy do żadnego dziennika. Wskaż mostek, którego wiersze chcesz przeczytać."
     },
     "journal_topic": {
       "explain": "Wykaz wiadomości tego topiku, zapisywany poza TentaBus: w Twojej bazie PostgreSQL albo w pliku SQLite na nodzie.",
@@ -15607,7 +15613,8 @@
         "needs_rule": "Mostek „{key}\" ma zapisywać treść, ale jego klucz nie ma na tym topiku zasady ukrywania. Nic z tego topiku nie trafia do dziennika. Dodaj zasadę dla klucza; mostek nadrobi zaległość, dopóki topik trzyma wiadomości.",
         "conceals_nothing": "Zasada klucza mostka „{key}\" przestała cokolwiek ukrywać, a trasa zapisuje treść po maskowaniu. Nic z tego topiku nie trafia do dziennika. Dodaj maskę lub hasz albo przełącz na pełną treść bez maskowania.",
         "key_refused": "Topik odrzuca klucz mostka „{key}\", bo ma zasady tylko dla wybranych. Nic z tego topiku nie trafia do dziennika. Dodaj zasadę dla klucza; mostek nadrobi zaległość, dopóki topik trzyma wiadomości."
-      }
+      },
+      "on_note_stopped": "Zapis jest włączony w ustawieniach, ale teraz stoi. Powód podaje ostrzeżenie powyżej."
     }
   },
   "composer": {

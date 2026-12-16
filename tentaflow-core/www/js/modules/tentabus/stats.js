@@ -11,8 +11,9 @@ import { I18n } from '/js/i18n.js';
 import { setAttr, setText, patchHtml, setRowsIfChanged, setClass } from '/js/lib/dom-patch.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import {
-  PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, chartKey, rowName,
+  PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, rowName,
   sortedRows, matchesSearch, totalsOf, coverageOf, chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
+  isChosen, chosenRows, foldChosen, splitChosen, sourceKey,
 } from '/js/modules/tentabus/stats-model.js';
 import { STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
 import '/js/components/tf-segmented.js';
@@ -97,7 +98,7 @@ const clockTime = (ms) => new Intl.DateTimeFormat(I18n.getLanguage(), { hour: '2
 
 /** The tab of one mounted screen. `ctx` gives the transport and the names the answer does not carry. */
 export function createStatsView(ctx) {
-  // `chosen`: the rows picked for the chart, `{ kind, subject }` as the server names them; none = the busiest.
+  // `chosen`: the rows picked for the chart, `{ kind, subject, nodeId? }`; none = the busiest.
   const filters = { period: DEFAULT_PERIOD, fromMs: null, toMs: null, kind: DEFAULT_KIND, node: '', split: false, live: true, flowId: '', search: '', chosen: [] };
   let body = null;
   let active = false;
@@ -107,7 +108,7 @@ export function createStatsView(ctx) {
   let refreshedAt = 0;
   let turn = 0;
   let flows = [];
-  /** What reading the list of flows said about itself: `{ error, missing }`. */
+  /** What reading the list of flows said about itself: `{ error, missing, coverage }`. */
   let flowListing = null;
   const flowNames = new Map();
   /** A question is being put together: events still answer the previous one. */
@@ -127,7 +128,7 @@ export function createStatsView(ctx) {
   async function loadFlows(range, mine) {
     const listed = await ctx.query(scopeOf({ ...filters, kind: 'flow', split: false }, { series: false }), range.fromMs, range.toMs);
     if (mine !== turn) return false;
-    flowListing = { error: listed.error || null, missing: listed.nodesMissing || [] };
+    flowListing = { error: listed.error || null, missing: listed.nodesMissing || [], coverage: coverageOf(listed) };
     const byId = new Map();
     for (const row of listed.rows || []) {
       const id = row.subject?.[0];
@@ -150,7 +151,7 @@ export function createStatsView(ctx) {
   async function load({ keep = false } = {}) {
     if (!active) return;
     const mine = ++turn;
-    if (!keep) { answer = null; refreshedAt = 0; }
+    if (!keep) { answer = null; refreshedAt = 0; flowListing = null; }
     failure = null;
     asking = true;
     const range = rangeOf(filters, Date.now());
@@ -181,6 +182,7 @@ export function createStatsView(ctx) {
     failure = null;
     loading = false;
     refreshedAt = atMs;
+    if (filters.split && filters.chosen.length) filters.chosen = splitChosen(filters.chosen, sortedRows(next));
     for (const n of [...(next.nodesAnswered || []), ...(next.nodesMissing || [])]) {
       if (n.nodeId) nodesSeen.set(n.nodeId, n.nodeLabel || '');
     }
@@ -194,12 +196,12 @@ export function createStatsView(ctx) {
 
   /** Puts a row on the chart or takes it off; the chart is asked for exactly the chosen rows. */
   function choose(key) {
-    const held = filters.chosen.filter((c) => chartKey(c) !== key);
+    const row = (answer?.rows || []).find((r) => subjectKey(r.kind, r.subject, r.nodeId) === key);
+    if (!row) return;
+    const held = filters.chosen.filter((c) => !isChosen(row, [c]));
     if (held.length === filters.chosen.length) {
-      const row = (answer?.rows || []).find((r) => chartKey(r) === key);
-      if (!row) return;
       if (held.length >= MAX_CHART_ROWS) { toast(S('chart.full', { max: MAX_CHART_ROWS }), 'error'); return; }
-      held.push({ kind: row.kind, subject: row.subject });
+      held.push({ kind: row.kind, subject: row.subject, ...(row.nodeId ? { nodeId: row.nodeId } : {}) });
     }
     onFilter({ chosen: held }, { keep: true });
   }
@@ -219,12 +221,16 @@ export function createStatsView(ctx) {
     });
     q('apply').addEventListener('click', () => onFilter({ fromMs: new Date(q('from').value).getTime(), toMs: new Date(q('to').value).getTime() }));
     q('kind').addEventListener('change', (e) => { if (e.detail?.value && e.detail.value !== filters.kind) onFilter({ kind: e.detail.value, chosen: [], search: '' }); });
-    q('node').addEventListener('change', (e) => { const node = e.detail?.value || ''; if (node !== filters.node) onFilter({ node }); });
+    q('node').addEventListener('change', (e) => {
+      const node = e.detail?.value || '';
+      // A row chosen on a node that is filtered away stays chosen, on the node shown.
+      if (node !== filters.node) onFilter({ node, chosen: foldChosen(filters.chosen, (id) => !node || id === node) });
+    });
     q('flow').addEventListener('change', (e) => { const flowId = e.detail?.value || ''; if (flowId && flowId !== filters.flowId) onFilter({ flowId, chosen: [] }); });
     q('search').addEventListener('input', () => { filters.search = q('search').value || ''; paint(); });
     q('unchoose').addEventListener('click', () => onFilter({ chosen: [] }, { keep: true }));
     const table = q('table');
-    table.rowActionsKey = (row) => `${row._key}|${row._choice}|${row._chosen}`;
+    table.rowActionsKey = (row) => `${row._key}|${row._chosen}`;
     table.rowActions = (row, idx, currentRow) => {
       if (row._key === 'total') return null;
       const b = document.createElement('tf-button');
@@ -235,10 +241,10 @@ export function createStatsView(ctx) {
       const what = S(row._chosen ? 'chart.remove_row' : 'chart.add_row', { name: row._label });
       b.setAttribute('aria-label', what);
       b.setAttribute('title', what);
-      b.addEventListener('click', (ev) => { ev.stopPropagation(); choose((currentRow?.() ?? row)._choice); });
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); choose((currentRow?.() ?? row)._key); });
       return b;
     };
-    q('split').addEventListener('change', (e) => { const split = Boolean(e.detail?.checked ?? e.target.checked); if (split !== filters.split) onFilter({ split }); });
+    q('split').addEventListener('change', (e) => { const split = Boolean(e.detail?.checked ?? e.target.checked); if (split !== filters.split) onFilter({ split, chosen: split ? filters.chosen : foldChosen(filters.chosen) }); });
     q('live').addEventListener('change', (e) => { const live = Boolean(e.detail?.checked ?? e.target.checked); if (live !== filters.live) onFilter({ live }); });
     q('csv').addEventListener('click', () => {
       if (answer) ctx.openCsv({ answer: { ...answer, rows: shownRows() }, filters: { ...filters }, flowNames: new Map(flowNames) });
@@ -290,20 +296,22 @@ export function createStatsView(ctx) {
     const listing = filters.kind === 'step' ? flowListing : null;
     const error = answer?.error || listing?.error;
     if (error) alert('error', S(`error.${error}_title`), S(`error.${error}`));
-    const coverage = coverageOf(answer);
+    // Before a flow is chosen there is no answer, only what the list of flows said.
+    const coverage = answer ? coverageOf(answer) : listing?.coverage;
     if (coverage) {
       const since = { since: stamp(coverage.sinceMs) };
       const key = coverage.none ? 'none' : 'partial';
       alert(coverage.none ? 'warning' : 'info', S(`retention.${key}_title`, since), S(`retention.${key}_text`, since));
     }
     const missing = answer?.nodesMissing || [];
-    // The list of flows may be partial on its own, also when no steps were asked for yet.
-    if (listing?.missing.length && !missing.length && !error) {
+    // The list of flows and the steps are two questions: each says which nodes it lacks.
+    if (listing?.missing.length && !listing.error) {
       alert('warning', S('flows_partial_title'), S('flows_partial_text', { nodes: listing.missing.map((n) => ctx.nodeName(n.nodeId, n.nodeLabel)).join(', ') }));
     }
     if (missing.length && !answer?.error) {
       const reasons = missing.map((n) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${S(`node_missing.${n.reason || 'unreachable'}`)}`);
-      alert('warning', S('missing_title', { count: fmtCount(missing.length), n: missing.length }), [...reasons, S('missing_text')].join(' '));
+      const title = filters.kind === 'step' ? 'steps_missing_title' : 'missing_title';
+      alert('warning', S(title, { count: fmtCount(missing.length), n: missing.length }), [...reasons, S('missing_text')].join(' '));
     }
     if (answer?.history === 'shared_unavailable' || answer?.history === 'shared_slow') alert('warning', S(`history.${answer.history}`), '');
     if ((answer?.alarms || []).length) {
@@ -326,8 +334,7 @@ export function createStatsView(ctx) {
       if (total > 0 && (answer.nodesMissing || []).length === 0) chip('ok', 'check', S('nodes_all', { count: fmtCount(total), n: total }));
       else if (total > 0) chip('warn', 'alert', S('nodes_partial', { count: fmtCount(answered), total: fmtCount(total), n: total }));
       if (answer.resolutionMs > 0) chip('neutral', '', S('resolution', { span: ctx.span(answer.resolutionMs) }));
-      if (answer.history === 'shared') chip('neutral', '', S('source.shared'));
-      else chip('neutral', '', S(answer.resolutionMs >= 3_600_000 ? 'source.hours' : 'source.minutes'));
+      chip('neutral', '', S(sourceKey(answer)));
     }
     patchHtml(q('chips'), chips.join(''));
     setText(q('refreshed'), refreshedAt ? S('refreshed', { time: clockTime(refreshedAt) }) : '');
@@ -400,7 +407,6 @@ export function createStatsView(ctx) {
     const lang = I18n.getLanguage();
     const tone = new Map(lines.map((s) => [s.id, s.tone]));
     const incomplete = !filters.node && (answer?.nodesMissing || []).length > 0;
-    const chosen = new Set(filters.chosen.map(chartKey));
     const out = rows.map((r) => {
       const key = subjectKey(r.kind, r.subject, r.nodeId);
       const { name, sub, tag } = rowName(r, view.names);
@@ -409,8 +415,7 @@ export function createStatsView(ctx) {
         .map((text) => `<span class="tf-chip tf-chip--outline ${text === tag ? 'info' : 'warn'}">${escapeHtml(text)}</span>`).join('');
       return {
         _key: key,
-        _choice: chartKey(r),
-        _chosen: chosen.has(chartKey(r)),
+        _chosen: isChosen(r, filters.chosen),
         _label: name,
         name: {
           value: name,
@@ -443,6 +448,15 @@ export function createStatsView(ctx) {
     return out;
   }
 
+  /** No flow to choose: said only as far as the list of flows reaches. */
+  function noFlowsHtml() {
+    const { coverage, missing } = flowListing;
+    const empty = (icon, title, message) => `<tf-empty-state icon="${icon}" title="${escapeAttr(title)}"${message ? ` message="${escapeAttr(message)}"` : ''}></tf-empty-state>`;
+    if (coverage?.none) return empty('clock', S('retention.none_title', { since: stamp(coverage.sinceMs) }));
+    if (coverage || missing.length) return empty('flow', S('no_flows_partial_title'), S('no_flows_partial'));
+    return empty('flow', S('empty_title'), S('no_flows'));
+  }
+
   function paintTable(view, rows, lines) {
     patchHtml(q('table-icon'), sprite(kindOf(filters.kind).icon));
     const flow = flowNames.get(filters.flowId);
@@ -463,10 +477,10 @@ export function createStatsView(ctx) {
     // Nothing kept is not the same as nothing happened: the alert above says since when.
     else if (answer && !(answer.rows || []).length && !answer.error && coverageOf(answer)?.none) state = `<tf-empty-state icon="clock" title="${escapeAttr(S('retention.none_title', { since: stamp(coverageOf(answer).sinceMs) }))}"></tf-empty-state>`;
     else if (answer && !(answer.rows || []).length && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
-    else if (!loading && !failure && needsFlow() && !flowListing?.error) {
+    else if (!loading && !failure && needsFlow() && flowListing && !flowListing.error) {
       state = flows.length
         ? `<tf-empty-state icon="flow" title="${escapeAttr(S('flow_choose_title'))}" message="${escapeAttr(S('flow_choose_text'))}"></tf-empty-state>`
-        : `<tf-empty-state icon="flow" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('no_flows'))}"></tf-empty-state>`;
+        : noFlowsHtml();
     } else if (answer && !answer.error && answer.rows?.length && !rows.length) state = `<div class="tb-state">${escapeHtml(S('search_none'))}</div>`;
     patchHtml(q('state'), state);
     setText(q('foot'), rows.length ? S(`foot.${filters.kind}`) : '');
@@ -479,7 +493,7 @@ export function createStatsView(ctx) {
     paintAlerts();
     paintMeta(view);
     // The chart is the answer's, whatever the search hides in the table.
-    const lines = paintCharts(view, sortedRows(answer));
+    const lines = paintCharts(view, chosenRows(sortedRows(answer), filters.chosen));
     paintTable(view, shownRows(), lines);
     setClass(body.firstElementChild, 'is-stale', Boolean(view.stale));
   }

@@ -74,3 +74,11 @@ test('retention that cut the start of the range, or all of it, is told apart fro
   const [, line] = csvLines({ ...range, coveredFromMs: 3_000_000, rows: [figures({ kind: 'publish', subject: ['a'] })] }, csvOptions(';'));
   assert.ok(line.startsWith(`${stamp(3_000_000)};${stamp(5_000_000)};`), 'the file speaks of the time it has figures for');
 });
+
+test('a step row is exported under the flow name it carries, without a flow row and over an older name', () => {
+  const row = figures({ kind: 'step', subject: ['f1', 's1'], label: 'Triage', detail: 'Save' });
+  for (const flowNames of [new Map(), new Map([['f1', 'Old name']])]) {
+    const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [row] }, csvOptions(';', { flowNames }));
+    assert.deepEqual(line.split(';').slice(4, 8), ['Save', 'Triage', 'f1', 's1']);
+  }
+});

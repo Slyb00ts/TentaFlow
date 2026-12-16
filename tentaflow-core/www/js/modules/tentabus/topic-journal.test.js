@@ -4,11 +4,13 @@
 // decides whether personal data is written to the journal.
 // =============================================================================
 
-import './_test-setup.js';
+import { window } from './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { modeAllowed, modeOffered, contentStopped, journalRoute, storedForm } = await import('./topic-journal.js');
+if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
+
+const { modeAllowed, modeOffered, contentStopped, journalRoute, storedForm, paintJournalSection } = await import('./topic-journal.js');
 
 test('masked content needs a concealing rule; full content needs no rule and the topic name typed exactly', () => {
   assert.equal(modeAllowed('content_masked', 'ok', '', 'orders'), true);
@@ -42,4 +44,29 @@ test('a stored route keeps its mode when the rule no longer lets it run', () => 
   assert.equal(contentStopped('content_full', 'key_refused'), true);
   assert.equal(contentStopped('content_full', 'needs_rule'), false);
   assert.equal(contentStopped('metadata', 'key_refused'), false);
+});
+
+test('a stopped route is not described as writing rows, and is again once it runs', () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const note = () => host.querySelector('[data-role="on-note"]').textContent;
+  const stopped = () => host.querySelector('[data-role="stopped"] tf-alert');
+  const paint = (external, contentRule) => paintJournalSection(host, {
+    topic: { name: 'orders', retentionMs: 86_400_000 },
+    journalData: {
+      sources: [{ bridgeId: 'b1', name: 'journal', backend: 'sqlite', contentRule }],
+      details: new Map([['b1', { updatedAtMs: 1, config: { routes: [{ topic: 'orders', routeId: 'r', externalJson: JSON.stringify(external) }] } }]]),
+      rows: [],
+    },
+    nowMs: 0,
+  }, { save: async () => null });
+  for (const external of [{ content_mode: 'content_masked' }, { content_mode: 'content_masked', store_full_content_topic: 'orders' }]) {
+    paint(external, 'key_refused');
+    assert.ok(stopped());
+    assert.match(note(), /ale teraz stoi/);
+    assert.doesNotMatch(note(), /zostawia wiersz/);
+    paint(external, external.store_full_content_topic ? 'needs_rule' : 'ok');
+    assert.equal(stopped(), null);
+    assert.match(note(), /zostawia wiersz/);
+  }
 });

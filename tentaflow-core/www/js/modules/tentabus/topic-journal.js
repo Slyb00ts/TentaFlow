@@ -169,7 +169,7 @@ export function paintJournalSection(host, view, ctx) {
     host.__tbSig = signature;
     const bridgeId = kept && sources.some((s) => s.bridgeId === kept.bridgeId) ? kept.bridgeId : (used[0]?.source.bridgeId || sources[0].bridgeId);
     const stored = used.find((e) => e.source.bridgeId === bridgeId);
-    host.__tbForm = kept ? { ...kept, bridgeId } : { bridgeId, ...storedForm(stored?.route || used[0]?.route || null, topic), dirty: false };
+    host.__tbForm = kept ? { ...kept, bridgeId, picked: kept.picked && bridgeId === kept.bridgeId } : { bridgeId, ...storedForm(stored?.route || used[0]?.route || null, topic), dirty: false };
   }
   paintForm(host);
 }
@@ -184,8 +184,14 @@ function paintForm(host) {
   const source = data.sources.find((s) => s.bridgeId === form.bridgeId);
   const stored = used.find((e) => e.source.bridgeId === form.bridgeId)?.route || null;
   const rule = source.contentRule || 'needs_rule';
+  // What the server holds, whatever the form shows.
+  const storedBridge = stored ? source : used[0]?.source;
+  const kept = stored || used[0]?.route || null;
+  const keptRule = storedBridge?.contentRule || 'needs_rule';
+  const stopped = Boolean(kept) && contentStopped(storedForm(kept, topic).mode, keptRule);
   q('on').checked = form.on;
-  setText(q('on-note'), J(form.on ? 'on_note' : 'off_note'));
+  // A stopped route writes no row, so the switch is described as the setting it is.
+  setText(q('on-note'), J(!form.on ? 'off_note' : stopped ? 'on_note_stopped' : 'on_note'));
   const select = q('bridge');
   const options = data.sources.map((s) => ({ value: s.bridgeId, label: J('bridge_option', { name: s.name, backend: T(`journal.${s.backend === 'sqlite' ? 'backend_sqlite' : 'backend_postgres'}`) }) }));
   const optionSig = JSON.stringify(options);
@@ -216,14 +222,12 @@ function paintForm(host) {
   if (kb.value !== form.maxKb) kb.value = form.maxKb;
   setText(q('max-note'), contentOn && !validPayloadKb(form.maxKb) ? J('max_invalid', { max: MAX_PAYLOAD_KB }) : J(contentOn ? 'max_note' : 'max_na'));
 
-  // What the server holds, whatever the form shows: the mode stays on screen with the reason it does not run.
-  const storedBridge = stored ? source : used[0]?.source;
-  const kept = stored || used[0]?.route || null;
-  const keptRule = storedBridge?.contentRule || 'needs_rule';
-  patchHtml(q('stopped'), kept && contentStopped(storedForm(kept, topic).mode, keptRule)
+  // The stored mode stays on screen with the reason it does not run.
+  patchHtml(q('stopped'), stopped
     ? `<tf-alert tone="warning" title="${escapeAttr(J('stopped_title'))}" message="${escapeAttr(J(`stopped.${keptRule}`, { key: storedBridge.name }))}"></tf-alert>`
     : '');
-  q('open').dataset.bridge = storedBridge && kept ? storedBridge.bridgeId : '';
+  // The stored route's journal; without one, only a journal the reader picked here.
+  q('open').dataset.bridge = kept ? storedBridge.bridgeId : form.picked ? form.bridgeId : '';
   setText(q('key-state'), view.journalData.keySinceMs == null ? T('journal.key_unavailable') : T('journal.key_since', { since: fmtDayTime(view.journalData.keySinceMs, view.nowMs) }));
 
   const row = (data.rows || []).find((b) => b.bridgeId === form.bridgeId);
@@ -268,7 +272,7 @@ function wire(host, ctx) {
     const view = host.__tbView;
     const bridgeId = e.detail?.value;
     const route = journalsOf(view.journalData.sources, view.journalData.details, view.topic.name).find((x) => x.source.bridgeId === bridgeId)?.route || null;
-    changed({ bridgeId, ...(route ? storedForm(route, view.topic.name) : { confirmName: '' }) });
+    changed({ bridgeId, picked: true, ...(route ? storedForm(route, view.topic.name) : { confirmName: '' }) });
   });
   q('mode').addEventListener('change', (e) => changed({ mode: e.detail?.value }));
   q('confirmName').addEventListener('input', () => changed({ confirmName: q('confirmName').value }));

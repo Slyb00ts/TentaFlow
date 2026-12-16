@@ -15418,7 +15418,10 @@
         "partial_text": "Retention removed the earlier part of the chosen period. The figures cover only the time from {since}.",
         "none_title": "The chosen period is older than the kept data (from {since})",
         "none_text": "Statistics of this period are no longer kept. That does not mean there was no traffic. Choose a period after {since}."
-      }
+      },
+      "no_flows_partial_title": "No flow in the available data",
+      "no_flows_partial": "The data available for this period holds no run of any flow. The warning at the top says what is missing.",
+      "steps_missing_title": "Flow steps: no data from {count} {n|node|nodes}"
     },
     "journal": {
       "title": "Message journal",
@@ -15548,7 +15551,10 @@
       "bridge_gone_title": "This bridge no longer exists",
       "bridge_gone_text": "The bridge whose journal was to open here was removed or no longer keeps a journal. No other journal is shown in its place: choose a bridge from the list.",
       "missing_rows_other": "The list may be incomplete.",
-      "missing_title_unknown": "The list may be incomplete"
+      "missing_title_unknown": "The list may be incomplete",
+      "bridge_choose_option": "Choose a bridge",
+      "choose_title": "Choose a journal",
+      "choose_text": "This topic has no stored route to any journal now. Pick the bridge whose rows you want to read."
     },
     "journal_topic": {
       "explain": "Records of this topic's messages, kept outside TentaBus: in your PostgreSQL database or in a SQLite file on a node.",
@@ -15607,7 +15613,8 @@
         "needs_rule": "The bridge \"{key}\" should keep content, but its key has no hiding rule on this topic. Nothing of this topic reaches the journal. Add a rule for the key; the bridge catches up while the topic still holds the messages.",
         "conceals_nothing": "The rule of the key of the bridge \"{key}\" no longer hides anything while the route keeps masked content. Nothing of this topic reaches the journal. Add a mask or hash, or switch to full content without masking.",
         "key_refused": "The topic refuses the key of the bridge \"{key}\" because it has rules for chosen subjects only. Nothing of this topic reaches the journal. Add a rule for the key; the bridge catches up while the topic still holds the messages."
-      }
+      },
+      "on_note_stopped": "The journal is switched on in the settings but stands still now. The warning above says why."
     }
   },
   "composer": {
