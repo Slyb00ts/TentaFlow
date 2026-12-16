@@ -50,6 +50,15 @@ const ROW_COLUMNS: &str = "calls INTEGER NOT NULL, records INTEGER NOT NULL, \
 ///
 /// Step 3: single values that must survive a restart (`META_*`): how far the
 /// dump got, which database the marks belong to, and the rows lost.
+///
+/// Step 4: the rows move to `traffic_minute` and `traffic_hour`. A flow or step
+/// row is now bound to the topics of the definition that ran (the third part
+/// of its subject), and who may see it depends on that binding. Builds before
+/// this step read `traffic_stats_*` by name and never check the version of the
+/// file, so under the old names they would show such rows by the flow as it
+/// is now; under the new names they find no table and read nothing. Rows of
+/// the older layout move along: a flow or step row without a binding is shown
+/// to an org admin who reads every topic only, the other kinds are unchanged.
 const STEPS: &[(i64, &str)] = &[(
     1,
     "CREATE TABLE IF NOT EXISTS traffic_stats_minute (
@@ -89,10 +98,15 @@ const STEPS: &[(i64, &str)] = &[(
         key TEXT NOT NULL PRIMARY KEY,
         value TEXT NOT NULL
     ) WITHOUT ROWID;",
+),
+(
+    4,
+    "ALTER TABLE traffic_stats_minute RENAME TO traffic_minute;
+    ALTER TABLE traffic_stats_hour RENAME TO traffic_hour;",
 )];
 
 /// The version a fresh file ends at.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// The minute up to which every counted call is written: a row at or before it
 /// never changes again, so it may be shipped.
@@ -170,8 +184,27 @@ pub struct Loss {
     pub last_ms: i64,
 }
 
-/// Brings a statistics file up to date. Idempotent.
+/// Brings a statistics file up to date. Idempotent. A file a newer build
+/// wrote is refused, not read: its rows may follow rules this build does not
+/// know.
 pub fn migrate(conn: &Connection) -> Result<()> {
+    let versioned: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_schema_version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if versioned {
+        let written_by: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM app_schema_version",
+            [],
+            |row| row.get(0),
+        )?;
+        if written_by > SCHEMA_VERSION {
+            bail!(
+                "the statistics file was written by a newer build (layout {written_by}, this build knows {SCHEMA_VERSION})"
+            );
+        }
+    }
     let steps: Vec<(i64, String)> = STEPS
         .iter()
         .map(|(version, sql)| (*version, sql.replace("@COLUMNS@", ROW_COLUMNS)))
@@ -443,7 +476,7 @@ impl StatsStore {
                     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
                 Ok(n.max(0) as u64)
             };
-            Ok((count("traffic_stats_minute")?, count("traffic_stats_hour")?))
+            Ok((count("traffic_minute")?, count("traffic_hour")?))
         })?;
         let Some((minute_rows, hour_rows)) = rows else {
             return Ok(Usage::default());
@@ -474,9 +507,7 @@ impl StatsStore {
             let sealed = meta_i64(&tx, META_DUMPED_THROUGH)?;
             let shipped = ship_marker(&tx, ShipTable::Minute)?;
             let folded: Option<i64> =
-                tx.query_row("SELECT MAX(bucket_ms) FROM traffic_stats_hour", [], |r| {
-                    r.get(0)
-                })?;
+                tx.query_row("SELECT MAX(bucket_ms) FROM traffic_hour", [], |r| r.get(0))?;
             let open_from = [
                 sealed.map(|m| m + MINUTE_MS),
                 shipped.map(|m| m + MINUTE_MS),
@@ -495,10 +526,10 @@ impl StatsStore {
                     node_id: self.node_id.clone(),
                 };
                 let mut acc = Acc::from_sample(sample);
-                if let Some(old) = existing_row(&tx, "traffic_stats_minute", &row_key, target)? {
+                if let Some(old) = existing_row(&tx, "traffic_minute", &row_key, target)? {
                     acc.add_stored(&old);
                 }
-                write_row(&tx, "traffic_stats_minute", &row_key, target, acc)?;
+                write_row(&tx, "traffic_minute", &row_key, target, acc)?;
             }
             tx.commit()?;
             Ok(Dumped {
@@ -619,7 +650,7 @@ impl StatsStore {
         let mut durations = DurHist::new();
         self.with_conn(false, |conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT instance_id, kind, dur_hist FROM traffic_stats_minute \
+                "SELECT instance_id, kind, dur_hist FROM traffic_minute \
                  WHERE bucket_ms >= ?1 AND hist_version = ?2",
             )?;
             let mut rows = stmt.query(params![since_ms, i64::from(super::hist::HIST_VERSION)])?;
@@ -670,7 +701,7 @@ impl StatsStore {
                 let tx = conn.unchecked_transaction()?;
                 let marker = ship_marker(&tx, ShipTable::Minute)?.unwrap_or(-1);
                 report.unshipped_minute_rows_dropped = tx.execute(
-                    "DELETE FROM traffic_stats_minute WHERE bucket_ms > ?1 AND bucket_ms < ?2",
+                    "DELETE FROM traffic_minute WHERE bucket_ms > ?1 AND bucket_ms < ?2",
                     params![marker, minute_cutoff],
                 )?;
                 if report.unshipped_minute_rows_dropped > 0 {
@@ -679,8 +710,8 @@ impl StatsStore {
                 tx.commit()?;
             }
             report.minute_rows_deleted = report.unshipped_minute_rows_dropped
-                + delete_before(conn, "traffic_stats_minute", minute_cutoff)?;
-            report.hour_rows_deleted = delete_before(conn, "traffic_stats_hour", hour_cutoff)?;
+                + delete_before(conn, "traffic_minute", minute_cutoff)?;
+            report.hour_rows_deleted = delete_before(conn, "traffic_hour", hour_cutoff)?;
             Ok(report)
         })?;
         if done.is_some() {
@@ -790,7 +821,7 @@ impl StatsStore {
                 TrafficSource::Minutes => {
                     read_rows(
                         conn,
-                        "traffic_stats_minute",
+                        "traffic_minute",
                         query,
                         from.max(minute_from),
                         to,
@@ -800,7 +831,7 @@ impl StatsStore {
                 TrafficSource::Hours => {
                     read_rows(
                         conn,
-                        "traffic_stats_hour",
+                        "traffic_hour",
                         query,
                         from.max(hour_from),
                         to,
@@ -808,7 +839,7 @@ impl StatsStore {
                     )?;
                     // Hours that are over but not folded yet exist only as minutes.
                     let last_hour: Option<i64> =
-                        conn.query_row("SELECT MAX(bucket_ms) FROM traffic_stats_hour", [], |r| {
+                        conn.query_row("SELECT MAX(bucket_ms) FROM traffic_hour", [], |r| {
                             r.get(0)
                         })?;
                     let mut tail_from = last_hour.map_or(from, |h| from.max(h + HOUR_MS));
@@ -817,14 +848,7 @@ impl StatsStore {
                         // after the last of them are not in its hour table.
                         tail_from = tail_from.max(hour_from - 1 + HOUR_MS);
                     }
-                    read_rows(
-                        conn,
-                        "traffic_stats_minute",
-                        query,
-                        tail_from,
-                        to,
-                        &mut collector,
-                    )?;
+                    read_rows(conn, "traffic_minute", query, tail_from, to, &mut collector)?;
                 }
             }
             Ok(())
@@ -1029,8 +1053,8 @@ impl ShipTable {
 
     fn table(self) -> &'static str {
         match self {
-            ShipTable::Minute => "traffic_stats_minute",
-            ShipTable::Hour => "traffic_stats_hour",
+            ShipTable::Minute => "traffic_minute",
+            ShipTable::Hour => "traffic_hour",
         }
     }
 }
@@ -1095,7 +1119,7 @@ fn history_bounds(conn: &Connection) -> Result<HistoryBounds> {
             })?,
         )
     };
-    let first_minute = first("traffic_stats_minute")?;
+    let first_minute = first("traffic_minute")?;
     let marks = [
         ship_marker(conn, ShipTable::Minute)?,
         ship_marker(conn, ShipTable::Hour)?,
@@ -1113,7 +1137,7 @@ fn history_bounds(conn: &Connection) -> Result<HistoryBounds> {
     let hour_ms = match ship_marker(conn, ShipTable::Hour)? {
         Some(mark) => Some(mark),
         None => [
-            first("traffic_stats_hour")?,
+            first("traffic_hour")?,
             first_minute.map(|m| floor(m, HOUR_MS)),
         ]
         .into_iter()
@@ -1207,7 +1231,7 @@ fn read_rows(
 fn roll_up_hours(conn: &Connection, now_minute: i64) -> Result<usize> {
     let mut hours: Vec<i64> = {
         let mut stmt = conn.prepare(
-            "SELECT DISTINCT (bucket_ms / ?1) * ?1 FROM traffic_stats_minute WHERE bucket_ms < ?2",
+            "SELECT DISTINCT (bucket_ms / ?1) * ?1 FROM traffic_minute WHERE bucket_ms < ?2",
         )?;
         let found = stmt
             .query_map(params![HOUR_MS, floor(now_minute, HOUR_MS)], |r| r.get(0))?
@@ -1221,7 +1245,7 @@ fn roll_up_hours(conn: &Connection, now_minute: i64) -> Result<usize> {
             continue;
         }
         let present: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM traffic_stats_hour WHERE bucket_ms = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM traffic_hour WHERE bucket_ms = ?1)",
             params![hour],
             |r| r.get(0),
         )?;
@@ -1233,7 +1257,7 @@ fn roll_up_hours(conn: &Connection, now_minute: i64) -> Result<usize> {
         {
             let mut stmt = tx.prepare(&format!(
                 "SELECT org_id, instance_id, kind, subject, node_id, {SELECT_VALUES} \
-                 FROM traffic_stats_minute WHERE bucket_ms >= ?1 AND bucket_ms < ?2"
+                 FROM traffic_minute WHERE bucket_ms >= ?1 AND bucket_ms < ?2"
             ))?;
             let mut rows = stmt.query(params![hour, hour + HOUR_MS])?;
             while let Some(row) = rows.next()? {
@@ -1251,7 +1275,7 @@ fn roll_up_hours(conn: &Connection, now_minute: i64) -> Result<usize> {
             }
         }
         for (key, acc) in groups {
-            write_row(&tx, "traffic_stats_hour", &key, hour, acc)?;
+            write_row(&tx, "traffic_hour", &key, hour, acc)?;
         }
         tx.commit()?;
         rolled += 1;
@@ -1340,7 +1364,7 @@ mod tests {
             assert_eq!(newest, SCHEMA_VERSION);
             assert_eq!(applied, STEPS.len() as i64);
             assert_eq!(STEPS.last().unwrap().0, SCHEMA_VERSION);
-            for table in ["traffic_stats_minute", "traffic_stats_hour"] {
+            for table in ["traffic_minute", "traffic_hour"] {
                 conn.prepare(&format!("SELECT hist_version FROM {table}"))
                     .unwrap();
             }
@@ -1515,7 +1539,7 @@ mod tests {
         {
             let conn = Connection::open(store.path()).unwrap();
             conn.execute_batch(
-                "CREATE TRIGGER held BEFORE DELETE ON traffic_stats_minute \
+                "CREATE TRIGGER held BEFORE DELETE ON traffic_minute \
                  BEGIN SELECT RAISE(ABORT, 'held'); END;",
             )
             .unwrap();
@@ -1665,7 +1689,7 @@ mod tests {
         {
             let conn = Connection::open(store.path()).unwrap();
             conn.execute_batch(
-                "CREATE TRIGGER held BEFORE INSERT ON traffic_stats_minute \
+                "CREATE TRIGGER held BEFORE INSERT ON traffic_minute \
                  BEGIN SELECT RAISE(ABORT, 'held'); END;",
             )
             .unwrap();
@@ -1682,5 +1706,93 @@ mod tests {
         let retried = store.dump_recorder(&rec, minute);
         assert!(retried.error.is_none() && !store.has_pending());
         assert_eq!(calls(&read(&store, &rec)), 9);
+    }
+
+    /// A file the older builds left (steps 1 to 3) keeps its rows under the
+    /// new table names, a two-part flow row as it was, and the table names an
+    /// older build reads are gone. A file a newer build wrote is refused and
+    /// left as it is.
+    #[test]
+    fn an_older_file_moves_to_the_new_tables_and_a_newer_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        {
+            let conn = Connection::open(&path).unwrap();
+            let older: Vec<(i64, String)> = STEPS[..3]
+                .iter()
+                .map(|(v, sql)| (*v, sql.replace("@COLUMNS@", ROW_COLUMNS)))
+                .collect();
+            let older: Vec<(i64, &str)> = older.iter().map(|(v, s)| (*v, s.as_str())).collect();
+            app_db::run_versioned_migrations(&conn, SCHEMA_APP, &older).unwrap();
+            for (kind, instance, subject, calls) in [
+                ("publish", "inst", "orders".to_string(), 3),
+                ("flow", "", super::super::subject(&["flow-1", "manual"]), 2),
+            ] {
+                conn.execute(
+                    "INSERT INTO traffic_stats_minute (org_id, instance_id, kind, subject, node_id, \
+                     bucket_ms, calls, records, errors, bytes, size_max, dur_sum_us, dur_max_us, \
+                     size_hist, dur_hist) VALUES (?1, ?2, ?3, ?4, 'node-1', ?5, ?6, ?6, 0, 0, 0, 0, 0, x'', x'')",
+                    params![ORG, instance, kind, subject, H, calls],
+                )
+                .unwrap();
+            }
+        }
+        let tables = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'traffic%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let rows = |store: &StatsStore| -> Result<Vec<(TrafficKind, Vec<String>, u64)>> {
+            let read = store.query_at(&query(H, H + MINUTE_MS), H + 10 * MINUTE_MS, &[])?;
+            let mut rows: Vec<_> = read
+                .rows
+                .iter()
+                .map(|r| (r.kind, r.subject.clone(), r.totals.calls))
+                .collect();
+            rows.sort();
+            Ok(rows)
+        };
+        let moved = vec![
+            (TrafficKind::Publish, vec!["orders".to_string()], 3),
+            (
+                TrafficKind::Flow,
+                vec!["flow-1".to_string(), "manual".to_string()],
+                2,
+            ),
+        ];
+        assert_eq!(rows(&store(&dir)).unwrap(), moved);
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            tables(&conn),
+            [
+                "traffic_hour",
+                "traffic_minute",
+                "traffic_stats_meta",
+                "traffic_stats_ship"
+            ]
+        );
+
+        conn.execute(
+            "INSERT INTO app_schema_version (version) VALUES (?1)",
+            params![SCHEMA_VERSION + 1],
+        )
+        .unwrap();
+        let refused = format!("{:#}", rows(&store(&dir)).unwrap_err());
+        assert!(refused.contains("newer build"), "{refused}");
+        let newest: i64 = conn
+            .query_row("SELECT MAX(version) FROM app_schema_version", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(newest, SCHEMA_VERSION + 1);
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM traffic_minute", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 2);
     }
 }

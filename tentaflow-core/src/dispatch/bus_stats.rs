@@ -115,6 +115,10 @@ struct FlowInfo {
     name: String,
     /// Node id → label, for the step rows.
     steps: HashMap<String, String>,
+    /// The binding of the definition as it is now (`stats_binding`); `None`
+    /// when it cannot be read. The name and the labels are of this definition,
+    /// so only a caller who may see its runs reads them (`Access::names`).
+    binding: Option<String>,
 }
 
 struct BridgeInfo {
@@ -136,12 +140,14 @@ fn flow_info(flow: &crate::db::models::DbFlow) -> FlowInfo {
     let mut info = FlowInfo {
         name: flow.name.clone(),
         steps: HashMap::new(),
+        binding: None,
     };
     let Ok(definition) =
         serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&flow.flow_json)
     else {
         return info;
     };
+    info.binding = Some(definition.stats_binding());
     for node in definition.nodes {
         let label = node
             .label
@@ -253,6 +259,16 @@ impl Access {
             }),
             _ => self.sees_everything(),
         }
+    }
+
+    /// Whether the name and the step labels of `flow` are shown. They are
+    /// the ones of the definition as it is now, and every row of the flow id
+    /// is listed under them, whichever definition counted it: a caller who
+    /// may see the runs of an older definition but not the ones of the
+    /// current one would learn what the flow became. Such a caller gets the
+    /// ids alone.
+    fn names(&self, catalog: &Catalog, flow: &FlowInfo) -> bool {
+        self.flow(catalog, flow.binding.as_deref())
     }
 
     fn row(&self, catalog: &Catalog, kind: TrafficKind, subject: &[String]) -> bool {
@@ -713,7 +729,7 @@ fn mean_size(totals: &Totals, sized: u64) -> u64 {
         .min(totals.size_max)
 }
 
-fn row_wire(catalog: &Catalog, row: &TrafficRow) -> StatsRowWire {
+fn row_wire(catalog: &Catalog, access: &Access, row: &TrafficRow) -> StatsRowWire {
     let totals: &Totals = &row.totals;
     let (sizes, durations) = (totals.size_hist(), totals.dur_hist());
     let (sized, timed) = (sizes.total(), durations.total());
@@ -722,7 +738,10 @@ fn row_wire(catalog: &Catalog, row: &TrafficRow) -> StatsRowWire {
     let second = row.subject.get(1);
     let (label, detail) = match row.kind {
         TrafficKind::Flow | TrafficKind::Step => {
-            let flow = catalog.flows.get(first);
+            let flow = catalog
+                .flows
+                .get(first)
+                .filter(|flow| access.names(catalog, flow));
             let step = (row.kind == TrafficKind::Step)
                 .then(|| flow.zip(second).and_then(|(f, id)| f.steps.get(id)))
                 .flatten();
@@ -837,7 +856,7 @@ fn answer_wire(
 ) -> BusStatsAnswerWire {
     let rows = visible_rows(answer, catalog, access)
         .iter()
-        .map(|row| row_wire(catalog, row))
+        .map(|row| row_wire(catalog, access, row))
         .collect();
     let series: Vec<StatsPointWire> = visible_points(series_from, catalog, access)
         .into_iter()
@@ -888,7 +907,12 @@ fn answer_wire(
         topics_visible: access.topics_visible,
         topics_total: access.topics_total,
         error: answer.traffic_error.clone(),
-        covered_from_ms: answer.traffic.as_ref().and_then(|t| t.covered_from_ms),
+        // The figures and the chart are read as one: the later start of the two.
+        covered_from_ms: [answer, series_from]
+            .iter()
+            .filter_map(|a| a.traffic.as_ref().and_then(|t| t.covered_from_ms))
+            .max(),
+        series_error: None,
     }
 }
 
@@ -965,6 +989,79 @@ fn second_round(
     }
 }
 
+/// A ranking and the series of its top rows.
+struct Ranked {
+    answer: ClusterAnswer,
+    /// The answer of the series question, when there was one.
+    series: Option<ClusterAnswer>,
+    /// Why the series asked for are left out (`BusStatsAnswerWire::series_error`).
+    series_error: Option<&'static str>,
+}
+
+/// Whether the series were read from what the ranking was read from: the
+/// same history, and the same nodes from their whole files. A database that
+/// went away between the two questions leaves the files, which may no longer
+/// keep the buckets of the ranking's cut; one that came back, or a node whose
+/// marks now belong to another database, reads other rows.
+fn same_reading(ranking: &ClusterAnswer, series: &ClusterAnswer) -> bool {
+    ranking.history == series.history && ranking.foreign == series.foreign
+}
+
+/// Asks `ask` for the ranking, then for the series of the top rows the caller
+/// may see, on the ranking's cut. When the series were not read from what the
+/// ranking was (`same_reading`), both are asked once more, the ranking cut
+/// by what is there now; when they still differ, the series are left out and
+/// said to be unavailable, and the ranking stands alone. `None` when the
+/// membership of the instance cannot be read.
+async fn ranked<F, Fut>(
+    ask: F,
+    query: TrafficQuery,
+    scope: &Scope,
+    catalog: &Catalog,
+    access: &Access,
+) -> Option<Ranked>
+where
+    F: Fn(TrafficQuery) -> Fut,
+    Fut: std::future::Future<Output = Result<ClusterAnswer, &'static str>>,
+{
+    let mut again = true;
+    loop {
+        let mut answer = ask(query.clone()).await.ok()?;
+        let picked = if scope.wants_top_series() {
+            top_series(&visible_rows(&answer, catalog, access))
+        } else {
+            Vec::new()
+        };
+        let Some(series_query) = series_question(query.clone(), &answer, picked) else {
+            return Some(Ranked {
+                answer,
+                series: None,
+                series_error: None,
+            });
+        };
+        let second = ask(series_query).await;
+        if second
+            .as_ref()
+            .is_ok_and(|series| !same_reading(&answer, series))
+        {
+            if std::mem::take(&mut again) {
+                continue;
+            }
+            return Some(Ranked {
+                answer,
+                series: None,
+                series_error: Some("series_unavailable"),
+            });
+        }
+        let series = second_round(&mut answer, second);
+        return Some(Ranked {
+            answer,
+            series,
+            series_error: None,
+        });
+    }
+}
+
 /// What the caller may see now. Blocking work, off the async thread.
 async fn caller_view(
     ctx: &HandlerContext,
@@ -1011,33 +1108,46 @@ pub(super) async fn stats_query_v1(
     let scope = parse_scope(&scope, g.svc.instance_id())?;
     let (catalog, access) = caller_view(ctx, &g).await?;
     let query = scope.query(&g.org_id, from_ms, to_ms);
-    let Ok(mut answer) =
-        cluster_answer(&g, &ctx.state.db, query.clone(), CancellationToken::new()).await
-    else {
+    let (gate, db) = (&g, &ctx.state.db);
+    let ask = move |query| cluster_answer(gate, db, query, CancellationToken::new());
+    let Some(ranked) = ranked(ask, query, &scope, &catalog, &access).await else {
         return Ok(BusPayload::StatsQueryResponse {
             answer: unknown_membership(&access, (from_ms, to_ms)),
         });
     };
-    let mut series_answer = None;
-    if scope.wants_top_series() {
-        let picked = top_series(&visible_rows(&answer, &catalog, &access));
-        if let Some(query) = series_question(query, &answer, picked) {
-            let second = cluster_answer(&g, &ctx.state.db, query, CancellationToken::new()).await;
-            series_answer = second_round(&mut answer, second);
-        }
-    }
-    let labels = labels_of(ctx, &answer);
+    let labels = labels_of(ctx, &ranked.answer);
     Ok(BusPayload::StatsQueryResponse {
-        answer: answer_wire(
+        answer: ranked_wire(
             &scope,
             &catalog,
             &access,
-            &answer,
-            series_answer.as_ref().unwrap_or(&answer),
+            &ranked,
             &labels,
             (from_ms, to_ms),
         ),
     })
+}
+
+/// [`answer_wire`] of a ranking and its series.
+fn ranked_wire(
+    scope: &Scope,
+    catalog: &Catalog,
+    access: &Access,
+    ranked: &Ranked,
+    labels: &HashMap<String, String>,
+    range: (i64, i64),
+) -> BusStatsAnswerWire {
+    let mut wire = answer_wire(
+        scope,
+        catalog,
+        access,
+        &ranked.answer,
+        ranked.series.as_ref().unwrap_or(&ranked.answer),
+        labels,
+        range,
+    );
+    wire.series_error = ranked.series_error.map(str::to_string);
+    wire
 }
 
 /// The SQL of the shared statistics history for a database the node does not
@@ -2141,6 +2251,7 @@ fn event_for(
         snapshot,
         live: live_wire,
         nodes_missing,
+        snapshot_at_ms: overview.map(|frame| frame.at_ms),
     };
     (event, picked)
 }
@@ -2391,6 +2502,7 @@ mod tests {
                     let info = FlowInfo {
                         name: id.to_string(),
                         steps: HashMap::new(),
+                        binding: None,
                     };
                     (id.to_string(), info)
                 })
@@ -2625,6 +2737,253 @@ mod tests {
         );
     }
 
+    /// A flow as the console stores it, with one bus step labelled `label`
+    /// that reads `topic` of `inst`.
+    fn stored_flow(name: &str, label: &str, topic: &str) -> crate::db::models::DbFlow {
+        crate::db::models::DbFlow {
+            id: "flow-1".to_string(),
+            name: name.to_string(),
+            description: None,
+            version: 1,
+            is_default: false,
+            service_type: None,
+            flow_json: serde_json::json!({
+                "nodes": [
+                    {"id": "in", "type": "bus_consume", "label": label,
+                     "config": {"instance_id": "inst", "topic": topic}},
+                    {"id": "out", "type": "output", "config": {}}
+                ],
+                "edges": []
+            })
+            .to_string(),
+            status: "active".to_string(),
+            published_model_name: None,
+            is_system: false,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    /// `flow-1` read the public topic as "Faktury", with its step "Odbiór";
+    /// then, under the same ids, it was renamed, the step relabelled, and the
+    /// step moved to the secret topic. A reader of the public topic still
+    /// sees the runs counted before the change, but by their ids alone: the
+    /// names are the ones of the definition as it is now, whose runs that
+    /// reader may not see. Before the change the same reader gets the names,
+    /// and after it a reader of both topics gets the new ones.
+    #[test]
+    fn a_flow_is_named_only_for_a_caller_who_may_see_its_definition_as_it_is_now() {
+        const ORG: &str = "org-stats";
+        let dir = tempfile::tempdir().unwrap();
+        let store = StatsStore::new(dir.path().join(FILE_NAME), "node-1".to_string());
+        let hour = 1_700_000_000_000 / HOUR_MS * HOUR_MS;
+        let before = stored_flow("Faktury", "Odbiór", "public");
+        let after = stored_flow("Tajne rozliczenia", "Odbiór tajny", "secret");
+        let binding = flow_info(&before).binding.expect("a definition");
+        let key = |kind: TrafficKind, second: &str| StatsKey {
+            kind,
+            org_id: ORG.to_string(),
+            instance_id: String::new(),
+            subject: subject(&["flow-1", second, &binding]),
+        };
+        store
+            .dump(
+                &[
+                    (key(TrafficKind::Flow, "manual"), sample(3)),
+                    (key(TrafficKind::Step, "in"), sample(3)),
+                ],
+                hour + 5 * MINUTE_MS,
+            )
+            .unwrap();
+        let query = TrafficQuery {
+            org_id: ORG.to_string(),
+            filter: TrafficFilter {
+                kinds: vec![TrafficKind::Flow, TrafficKind::Step],
+                instance_id: Some("inst".to_string()),
+                ..Default::default()
+            },
+            from_ms: hour,
+            to_ms: hour + HOUR_MS,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: Vec::new(),
+            cut: None,
+        };
+        let answer = ClusterAnswer {
+            traffic: Some(store.query_at(&query, hour + 10 * MINUTE_MS, &[]).unwrap()),
+            ..cluster(&["node-1"], &[])
+        };
+        let scope = parse_scope(
+            &BusStatsScopeWire {
+                kinds: vec!["flow".to_string(), "step".to_string()],
+                ..Default::default()
+            },
+            "inst",
+        )
+        .unwrap();
+        type Named = (String, Vec<String>, u64, Option<String>, Option<String>);
+        let named = |flow: &crate::db::models::DbFlow, readable: &[&str]| -> Vec<Named> {
+            let mut catalog = catalog("inst", &["public", "secret"], &[]);
+            catalog.flows.insert("flow-1".to_string(), flow_info(flow));
+            let access = access(&catalog, readable, false);
+            let wire = answer_wire(
+                &scope,
+                &catalog,
+                &access,
+                &answer,
+                &answer,
+                &HashMap::new(),
+                (hour, hour + HOUR_MS),
+            );
+            let mut rows: Vec<Named> = wire
+                .rows
+                .into_iter()
+                .map(|r| (r.kind, r.subject, r.calls, r.label, r.detail))
+                .collect();
+            rows.sort();
+            rows
+        };
+        let row = |kind: &str, second: &str, label: Option<&str>, detail: Option<&str>| {
+            (
+                kind.to_string(),
+                parts(&["flow-1", second]),
+                3,
+                label.map(str::to_string),
+                detail.map(str::to_string),
+            )
+        };
+
+        assert_eq!(
+            named(&before, &["public"]),
+            [
+                row("flow", "manual", Some("Faktury"), None),
+                row("step", "in", Some("Faktury"), Some("Odbiór")),
+            ]
+        );
+        assert_eq!(
+            named(&after, &["public"]),
+            [
+                row("flow", "manual", None, None),
+                row("step", "in", None, None),
+            ]
+        );
+        assert_eq!(
+            named(&after, &["public", "secret"]),
+            [
+                row("flow", "manual", Some("Tajne rozliczenia"), None),
+                row(
+                    "step",
+                    "in",
+                    Some("Tajne rozliczenia"),
+                    Some("Odbiór tajny")
+                ),
+            ]
+        );
+    }
+
+    /// The rows of one flow under the three keys it can have: two parts
+    /// (counted before runs were bound), a binding of exactly the most bytes
+    /// one takes (1536), and the empty binding of a definition one byte over.
+    /// A reader of the topic of the bound one sees its runs alone; an org admin
+    /// who reads every topic, all of them as one row - from minutes and after
+    /// they were folded into their hour.
+    #[test]
+    fn a_flow_counted_under_old_bound_and_unbound_keys_is_shown_by_each_key() {
+        const ORG: &str = "org-stats";
+        let dir = tempfile::tempdir().unwrap();
+        let store = StatsStore::new(dir.path().join(FILE_NAME), "node-1".to_string());
+        let hour = 1_700_000_000_000 / HOUR_MS * HOUR_MS;
+        // `{"inst":["<topic>"]}` is 13 bytes and the topic.
+        let (fits, over) = ("f".repeat(1536 - 13), "o".repeat(1537 - 13));
+        let bound = flow_binding([("inst", fits.as_str())]);
+        assert_eq!(bound.len(), 1536);
+        assert_eq!(flow_binding([("inst", over.as_str())]), "");
+        let key = |parts: &[&str]| StatsKey {
+            kind: TrafficKind::Flow,
+            org_id: ORG.to_string(),
+            instance_id: String::new(),
+            subject: subject(parts),
+        };
+        store
+            .dump(
+                &[
+                    (key(&["flow-1", "manual"]), sample(2)),
+                    (key(&["flow-1", "manual", &bound]), sample(3)),
+                    (key(&["flow-1", "manual", ""]), sample(5)),
+                ],
+                hour + 5 * MINUTE_MS,
+            )
+            .unwrap();
+        let catalog = catalog("inst", &[fits.as_str(), over.as_str()], &["flow-1"]);
+        let query = |cut: Option<Cut>| TrafficQuery {
+            org_id: ORG.to_string(),
+            filter: TrafficFilter {
+                kinds: vec![TrafficKind::Flow],
+                instance_id: Some("inst".to_string()),
+                ..Default::default()
+            },
+            from_ms: hour,
+            to_ms: hour + HOUR_MS,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: Vec::new(),
+            cut,
+        };
+        let seen = |result: TrafficResult, access: &Access| -> Vec<(Vec<String>, u64)> {
+            let answer = ClusterAnswer {
+                traffic: Some(result),
+                ..cluster(&["node-1"], &[])
+            };
+            visible_rows(&answer, &catalog, access)
+                .into_iter()
+                .map(|row| (row.subject, row.totals.calls))
+                .collect()
+        };
+        let readers = [
+            (
+                access(&catalog, &[fits.as_str()], false),
+                vec![(parts(&["flow-1", "manual"]), 3)],
+            ),
+            (
+                access(&catalog, &[fits.as_str(), over.as_str()], false),
+                vec![(parts(&["flow-1", "manual"]), 3)],
+            ),
+            (access(&catalog, &[over.as_str()], true), Vec::new()),
+            (
+                access(&catalog, &[fits.as_str(), over.as_str()], true),
+                vec![(parts(&["flow-1", "manual"]), 2 + 3 + 5)],
+            ),
+        ];
+
+        let minutes = store
+            .query_at(&query(None), hour + 10 * MINUTE_MS, &[])
+            .unwrap();
+        assert_eq!(minutes.source, TrafficSource::Minutes);
+        assert_eq!(minutes.rows.len(), 3, "three keys, kept apart");
+        for (reader, expected) in &readers {
+            assert_eq!(&seen(minutes.clone(), reader), expected, "minutes");
+        }
+
+        let later = hour + HOUR_MS + MINUTE_MS;
+        assert!(store.maintain(later).unwrap().hours_rolled > 0);
+        let hours = store
+            .query_at(
+                &query(Some(Cut {
+                    source: TrafficSource::Hours,
+                    end_ms: hour + HOUR_MS,
+                    bucket_ms: HOUR_MS,
+                })),
+                later,
+                &[],
+            )
+            .unwrap();
+        assert_eq!(hours.source, TrafficSource::Hours);
+        assert_eq!(hours.rows.len(), 3, "three keys, kept apart in the hour");
+        for (reader, expected) in &readers {
+            assert_eq!(&seen(hours.clone(), reader), expected, "hours");
+        }
+    }
+
     fn sample(calls: u64) -> CellSample {
         CellSample {
             calls,
@@ -2673,7 +3032,8 @@ mod tests {
             node_id: None,
             totals,
         };
-        let wire = row_wire(&catalog("inst-a", &["orders"], &[]), &row);
+        let cat = catalog("inst-a", &["orders"], &[]);
+        let wire = row_wire(&cat, &access(&cat, &["orders"], false), &row);
         assert_eq!((wire.size_avg, wire.size_max), (Some(142), Some(142)));
         assert_eq!((wire.size_p50, wire.size_p95), (Some(142), Some(142)));
         assert_eq!(
@@ -2723,20 +3083,30 @@ mod tests {
             }
         };
         let cat = catalog("inst-a", &["orders"], &[]);
+        let reader = access(&cat, &["orders"], false);
         // 10 records of 142 B taken, 20 refused: bytes cover all 30.
-        let refused = row_wire(&cat, &row(TrafficKind::Publish, 30, 4_260, 142, &[142; 10]));
+        let refused = row_wire(
+            &cat,
+            &reader,
+            &row(TrafficKind::Publish, 30, 4_260, 142, &[142; 10]),
+        );
         assert_eq!((refused.size_avg, refused.size_max), (Some(142), Some(142)));
         // A flow step has no records and one size per run.
-        let step = row_wire(&cat, &row(TrafficKind::Step, 0, 800, 500, &[300, 500]));
+        let step = row_wire(
+            &cat,
+            &reader,
+            &row(TrafficKind::Step, 0, 800, 500, &[300, 500]),
+        );
         assert_eq!((step.size_avg, step.size_max), (Some(400), Some(500)));
         // Refused records larger than every taken one: the mean stays at the maximum.
         let larger = row_wire(
             &cat,
+            &reader,
             &row(TrafficKind::Publish, 20, 11_000, 100, &[100; 10]),
         );
         assert_eq!((larger.size_avg, larger.size_max), (Some(100), Some(100)));
         // Nothing taken: no size at all.
-        let none = row_wire(&cat, &row(TrafficKind::Publish, 5, 710, 0, &[]));
+        let none = row_wire(&cat, &reader, &row(TrafficKind::Publish, 5, 710, 0, &[]));
         assert_eq!((none.size_avg, none.size_max), (None, None));
     }
 
@@ -2921,6 +3291,7 @@ mod tests {
             cut: None,
             traffic_error: None,
             history: HistorySource::Nodes,
+            foreign: Vec::new(),
             nodes_answered: parts(answered),
             nodes_missing: missing
                 .iter()
@@ -2990,6 +3361,278 @@ mod tests {
         assert_eq!(first.nodes_missing.len(), 1);
         assert_eq!(first.nodes_missing[0].reason, "membership_unknown");
         assert_eq!(first.traffic_error.as_deref(), Some("membership_unknown"));
+    }
+
+    /// The figures and the chart are read as one: an answer covers its range
+    /// from the later start of the ranking and the series.
+    #[test]
+    fn an_answer_covers_its_range_from_the_later_start_of_its_two_questions() {
+        let scope = parse_scope(&BusStatsScopeWire::default(), "inst").unwrap();
+        let catalog = catalog("inst", &[], &[]);
+        let access = access(&catalog, &[], true);
+        let covering = |from: Option<i64>| ClusterAnswer {
+            traffic: Some(TrafficResult {
+                from_ms: 0,
+                to_ms: 100,
+                source: TrafficSource::Minutes,
+                bucket_ms: MINUTE_MS,
+                nodes: Vec::new(),
+                rows: Vec::new(),
+                series: Vec::new(),
+                covered_from_ms: from,
+            }),
+            ..cluster(&["a"], &[])
+        };
+        let covered = |ranking: Option<i64>, series: Option<i64>| {
+            let (ranking, series) = (covering(ranking), covering(series));
+            answer_wire(
+                &scope,
+                &catalog,
+                &access,
+                &ranking,
+                &series,
+                &HashMap::new(),
+                (0, 100),
+            )
+            .covered_from_ms
+        };
+        assert_eq!(covered(None, Some(40)), Some(40));
+        assert_eq!(covered(Some(50), Some(40)), Some(50));
+        assert_eq!(covered(Some(50), None), Some(50));
+        assert_eq!(covered(None, None), None);
+    }
+
+    /// What the shared history does on one call: read `database`, or fail.
+    #[derive(Clone)]
+    enum Call {
+        Reads(Arc<cluster::tests::Database>),
+        Fails,
+    }
+
+    /// A shared history that does on its n-th call the n-th of `calls` (the
+    /// last one from then on). When it `remembers`, a failure makes it known
+    /// to be away, as `SharedHistory` is for a while.
+    struct Flaky {
+        calls: Vec<Call>,
+        asked: AtomicUsize,
+        remembers: bool,
+        failed: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl cluster::History for Flaky {
+        fn unavailable(&self) -> Option<String> {
+            (self.remembers && self.failed.load(Ordering::SeqCst)).then(|| "network".to_string())
+        }
+
+        async fn query(
+            &self,
+            query: &TrafficQuery,
+            retention: crate::metrics::traffic::query::Retention,
+            now_ms: i64,
+            bounds: &BTreeMap<String, HistoryBounds>,
+        ) -> Result<cluster::HistoryRead, String> {
+            let n = self.asked.fetch_add(1, Ordering::SeqCst);
+            match &self.calls[n.min(self.calls.len() - 1)] {
+                Call::Reads(database) => {
+                    cluster::History::query(database.as_ref(), query, retention, now_ms, bounds)
+                        .await
+                }
+                Call::Fails => {
+                    self.failed.store(true, Ordering::SeqCst);
+                    Err("network".to_string())
+                }
+            }
+        }
+    }
+
+    /// A cluster of one node: nobody else is asked.
+    struct Alone;
+
+    impl PeerLink for Alone {
+        fn ask(
+            &self,
+            _node: &str,
+            _request: &[u8],
+            _timeout: Duration,
+            _cancel: &CancellationToken,
+        ) -> Result<Vec<u8>, PeerFailure> {
+            Err(PeerFailure::Unsupported)
+        }
+    }
+
+    /// The ranking is read from the shared history, whose minutes are kept
+    /// for 168 hours, of a range three days ago: the file of the node keeps
+    /// minutes for 48 hours only, so it has the hour of the range and none
+    /// of its minutes. When the history goes away before the series, or
+    /// another database is read for them, the series cannot be read on the
+    /// minutes of the ranking: both are asked again, on what is there now (the
+    /// hour of the file, or the history again). While the history keeps
+    /// going away between the two, the series are said to be unavailable.
+    /// The figures are always the same; the chart is never drawn empty
+    /// without a word.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_series_are_read_from_what_the_ranking_was_read_from() {
+        use crate::metrics::traffic::store::ShipTable;
+        use cluster::tests::{postgres, ship, Database, Node, ORG};
+
+        let now = 20_000 * 24 * HOUR_MS + 12 * HOUR_MS + 30 * MINUTE_MS;
+        let hour = now / HOUR_MS * HOUR_MS - 72 * HOUR_MS;
+        let node = Arc::new(Node::empty("node-a", 0));
+        let read = Arc::new(Database::named("db"));
+        postgres(&node, 168);
+        node.dump(hour + 5 * MINUTE_MS, 3);
+        node.dump(hour + 6 * MINUTE_MS, 4);
+        node.store.seal(hour + 6 * MINUTE_MS).unwrap();
+        ship(&node, &read, ShipTable::Minute, hour + HOUR_MS);
+        node.store.maintain(hour + HOUR_MS + MINUTE_MS).unwrap();
+        ship(&node, &read, ShipTable::Hour, hour + HOUR_MS);
+        assert!(node.store.maintain(now).unwrap().minute_rows_deleted > 0);
+        node.set_clock(now);
+        // A database the node does not ship to: its whole file answers for it.
+        let other = Arc::new(Database::named("other"));
+
+        let catalog = catalog("inst", &["orders"], &[]);
+        let access = access(&catalog, &["orders"], false);
+        let scope = parse_scope(
+            &BusStatsScopeWire {
+                kinds: vec!["publish".to_string()],
+                series: true,
+                ..Default::default()
+            },
+            "inst",
+        )
+        .unwrap();
+        type Seen = (
+            Vec<(Vec<String>, u64)>,
+            Vec<(i64, u64)>,
+            i64,
+            String,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let asked = |calls: Vec<Call>, remembers: bool| {
+            let history = Arc::new(Flaky {
+                calls,
+                asked: AtomicUsize::new(0),
+                remembers,
+                failed: Default::default(),
+            });
+            let (node, catalog, access, scope) = (&node, &catalog, &access, &scope);
+            async move {
+                let ask = |traffic: TrafficQuery| {
+                    let local: Arc<dyn LocalStats> = node.clone();
+                    let shared: Arc<dyn cluster::History> = history.clone();
+                    async move {
+                        Ok::<_, &'static str>(
+                            cluster::run(
+                                local,
+                                Arc::new(Alone),
+                                Vec::new(),
+                                Some(shared),
+                                ClusterQuery {
+                                    org_id: ORG.to_string(),
+                                    traffic: Some(traffic),
+                                    rate_topics: Vec::new(),
+                                    bridges: false,
+                                    ship: false,
+                                    peer_timeout: None,
+                                    cancel: CancellationToken::new(),
+                                },
+                                now,
+                            )
+                            .await,
+                        )
+                    }
+                };
+                let query = scope.query(ORG, hour, hour + HOUR_MS);
+                let ranked = ranked(ask, query, scope, catalog, access)
+                    .await
+                    .expect("ranked");
+                let wire = ranked_wire(
+                    scope,
+                    catalog,
+                    access,
+                    &ranked,
+                    &HashMap::new(),
+                    (hour, hour + HOUR_MS),
+                );
+                let seen: Seen = (
+                    wire.rows
+                        .iter()
+                        .map(|r| (r.subject.clone(), r.calls))
+                        .collect(),
+                    wire.series.iter().map(|p| (p.at_ms, p.calls)).collect(),
+                    wire.resolution_ms,
+                    wire.history,
+                    wire.covered_from_ms,
+                    wire.error,
+                    wire.series_error,
+                );
+                (seen, history.asked.load(Ordering::SeqCst))
+            }
+        };
+        let rows = vec![(parts(&["orders"]), 7)];
+        let minutes = vec![(hour + 5 * MINUTE_MS, 3), (hour + 6 * MINUTE_MS, 4)];
+        let shared = |series: Vec<(i64, u64)>, width: i64, series_error: Option<&str>| -> Seen {
+            (
+                rows.clone(),
+                series,
+                width,
+                "shared".to_string(),
+                None,
+                None,
+                series_error.map(str::to_string),
+            )
+        };
+        let reads = Call::Reads(read.clone());
+
+        // The history answers both questions.
+        assert_eq!(
+            asked(vec![reads.clone()], true).await,
+            (shared(minutes.clone(), MINUTE_MS, None), 2)
+        );
+        // It goes away before the series: both again from the file, on its hour.
+        assert_eq!(
+            asked(vec![reads.clone(), Call::Fails], true).await,
+            (
+                (
+                    rows.clone(),
+                    vec![(hour, 7)],
+                    HOUR_MS,
+                    "shared_unavailable".to_string(),
+                    None,
+                    None,
+                    None
+                ),
+                2
+            )
+        );
+        // The series are read from a database the node does not ship to (its
+        // whole file has none of the minutes): both again, from the history.
+        assert_eq!(
+            asked(
+                vec![reads.clone(), Call::Reads(other.clone()), reads.clone()],
+                true
+            )
+            .await,
+            (shared(minutes.clone(), MINUTE_MS, None), 4)
+        );
+        // It comes back for the series: both again, from it.
+        assert_eq!(
+            asked(vec![Call::Fails, reads.clone()], false).await,
+            (shared(minutes.clone(), MINUTE_MS, None), 4)
+        );
+        // It goes away before the series twice: the figures, and no series.
+        assert_eq!(
+            asked(
+                vec![reads.clone(), Call::Fails, reads.clone(), Call::Fails],
+                false
+            )
+            .await,
+            (shared(Vec::new(), MINUTE_MS, Some("series_unavailable")), 4)
+        );
     }
 
     /// This node in a hub test: nothing of its own to tell.

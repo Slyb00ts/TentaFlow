@@ -5,10 +5,10 @@
 // file holds into the two tables below, and a query for history reads them
 // instead of asking every node (`cluster`).
 //
-//   Tables      `<schema>.traffic_stats_minute` and `.traffic_stats_hour`, the
-//               columns of the file plus `node_id` in the key, partitioned by day
-//               on `bucket_ms` (a bigint of milliseconds, so the key is the same
-//               in the file and here) with a DEFAULT partition.
+//   Tables      `<schema>.traffic_minute` and `.traffic_hour`, the columns of
+//               the file plus `node_id` in the key, partitioned by day on
+//               `bucket_ms` (a bigint of milliseconds, so the key is the same in
+//               the file and here) with a DEFAULT partition.
 //   Writing     `INSERT ... SELECT FROM unnest(...) ON CONFLICT DO NOTHING`: a
 //               row that is sent again changes nothing. The shipper only sends a
 //               minute once it is over for good, so a row is final by then and
@@ -28,8 +28,21 @@
 //               write never waits long for the maintenance and the other way round.
 //   Version     the version of this layout is kept in `<schema>.schema_version`,
 //               the table the message journal keeps its version in, as the NEGATIVE
-//               of the version (`-1`): the journal reads `max(version)` and so
-//               never sees it, and this layout reads `min(version)`.
+//               of the version (`-2`): the journal reads `max(version)` and so
+//               never sees it, and this layout reads `min(version)`. A schema
+//               of a newer layout is refused, in both modes.
+//   Layout 1    kept the rows in `traffic_stats_minute` and `_hour`. Layout 2
+//               binds a flow or step row to the topics of the definition that
+//               ran (`metrics::traffic::flow_binding`), and builds of layout 1
+//               would show such rows by the flow as it is now. They read those
+//               tables by name, look at the version only when they connect in
+//               `managed` mode and then only when all their tables exist, and
+//               keep a connection for as long as it works. So the tables of
+//               layout 1 move to the new names with every row (renamed, not
+//               copied), and tables without columns take the old names: a
+//               build of layout 1 that connects refuses the schema
+//               (`stats_schema_newer`), and any of its statements fails,
+//               whatever the mode and however old its connection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -55,7 +68,7 @@ use super::store::{ShipBatch, ShipTable};
 use super::{join_subject, TrafficKind, SUBJECT_SEP};
 
 /// The layout this build writes; kept as `-STATS_SCHEMA_VERSION` in `schema_version`.
-pub const STATS_SCHEMA_VERSION: i32 = 1;
+pub const STATS_SCHEMA_VERSION: i32 = 2;
 /// PostgreSQL 13 or newer.
 const MIN_SERVER_VERSION_NUM: i32 = 130_000;
 /// Partitions are kept ready for today and this many days ahead.
@@ -68,8 +81,13 @@ const MAX_ROWS_PER_STATEMENT: usize = 5_000;
 pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(3600);
 const DAY_MS: i64 = 86_400_000;
 
-pub const MINUTE_TABLE: &str = "traffic_stats_minute";
-pub const HOUR_TABLE: &str = "traffic_stats_hour";
+pub const MINUTE_TABLE: &str = "traffic_minute";
+pub const HOUR_TABLE: &str = "traffic_hour";
+/// The tables of layout 1 and the ones of this layout their rows moved to.
+const LAYOUT_1_TABLES: [(&str, &str); 2] = [
+    ("traffic_stats_minute", MINUTE_TABLE),
+    ("traffic_stats_hour", HOUR_TABLE),
+];
 
 fn table_name(table: ShipTable) -> &'static str {
     match table {
@@ -219,11 +237,51 @@ CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
     )
 }
 
-/// The statements of the managed schema, all `IF NOT EXISTS`.
+/// Moves a table of layout 1 to its name in this layout, with its partitions
+/// (`<table>_pYYYYMMDD`, `<table>_default`) and its index, when it is there
+/// and the new one is not; then puts a table without columns under every old
+/// name (see the head of the file).
+fn layout_1_moved(schema: &str, (old, new): (&str, &str)) -> String {
+    let literal = schema.replace('\'', "''");
+    let (old_full, new_full) = (quoted(schema, old), quoted(schema, new));
+    let mut sql = format!(
+        r#"DO $tf$
+DECLARE part record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = '{literal}' AND c.relname = '{old}' AND c.relkind = 'p')
+     AND to_regclass('{new_full}') IS NULL THEN
+    FOR part IN SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                WHERE i.inhparent = '{old_full}'::regclass LOOP
+      EXECUTE format('ALTER TABLE %I.%I RENAME TO %I', '{literal}', part.relname,
+                     '{new}' || substr(part.relname, {cut}));
+    END LOOP;
+    ALTER TABLE {old_full} RENAME TO "{new}";
+    ALTER INDEX IF EXISTS {old_index} RENAME TO "{new}_time";
+  END IF;
+END $tf$;
+"#,
+        cut = old.len() + 1,
+        old_index = quoted(schema, &format!("{old}_time")),
+    );
+    for name in [old.to_string(), format!("{old}_default")] {
+        let full = quoted(schema, &name);
+        sql.push_str(&format!(
+            "CREATE TABLE IF NOT EXISTS {full} ();\n\
+             COMMENT ON TABLE {full} IS 'TentaFlow statistics of layout 1 moved to {new}; left without columns so that a build of layout 1 refuses this schema';\n"
+        ));
+    }
+    sql
+}
+
+/// The statements of the managed schema, all `IF NOT EXISTS` or guarded.
 fn schema_ddl(schema: &str, with_schema: bool) -> String {
     let mut ddl = String::new();
     if with_schema {
         ddl.push_str(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n"));
+    }
+    for tables in LAYOUT_1_TABLES {
+        ddl.push_str(&layout_1_moved(schema, tables));
     }
     ddl.push_str(&table_ddl(schema, MINUTE_TABLE));
     ddl.push_str(&table_ddl(schema, HOUR_TABLE));
@@ -249,7 +307,11 @@ pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String
     journal::identifier("role", role, 63).map_err(|e| e.message)?;
     let mut script = String::from(
         "-- TentaBus traffic statistics: schema for a database the node does not manage.\n\
-         -- Run it as a role that may create objects in the database.\n",
+         -- Run it as a role that may create objects in the database and owns the tables of\n\
+         -- the statistics, if there are any. Tables of the older layout (traffic_stats_minute,\n\
+         -- traffic_stats_hour) move with their rows and partitions to traffic_minute and\n\
+         -- traffic_hour; tables without columns stay under the old names, so a node of an\n\
+         -- older build reads nothing. A job that makes the partitions uses the new names.\n",
     );
     script.push_str(&schema_ddl(schema, true));
     let today = day_of_ms(today_ms);
@@ -414,27 +476,14 @@ impl PgHistory {
             .await?;
         let schema_exists: bool = row.get(0);
         let all_there = (1..=5).all(|i| row.get::<_, bool>(i));
-        let mut upgrade = false;
-        if all_there {
-            // The layout of this module is kept as a negative number (see the
-            // head of the file).
-            let oldest: Option<i32> = self
-                .conn
-                .timed(self.conn.client().query_one(
-                    &format!("SELECT min(version) FROM {} WHERE version < 0", names[4]),
-                    &[],
-                ))
-                .await?
-                .get(0);
-            let current = oldest.map(|v| -v);
-            if current.is_some_and(|v| v > STATS_SCHEMA_VERSION) {
-                return Err(DriverError::config(
-                    "stats_schema_newer",
-                    "the schema of the statistics was made by a newer version",
-                ));
-            }
-            upgrade = current.is_none_or(|v| v < STATS_SCHEMA_VERSION);
-        }
+        // The version first, whatever tables there are: a newer layout may
+        // keep its rows under other names.
+        let layout = if row.get::<_, bool>(5) {
+            self.layout(&names[4]).await?
+        } else {
+            None
+        };
+        let upgrade = layout.is_none_or(|v| v < STATS_SCHEMA_VERSION);
         if !all_there || upgrade {
             self.conn
                 .timed(
@@ -447,26 +496,54 @@ impl PgHistory {
         Ok(())
     }
 
-    /// `external`: both tables must exist.
+    /// The layout `versions` records (kept as a negative number, see the head
+    /// of the file); `None` when it records none. A newer layout than this
+    /// build writes is refused.
+    async fn layout(&self, versions: &str) -> Result<Option<i32>, DriverError> {
+        let oldest: Option<i32> = self
+            .conn
+            .timed(self.conn.client().query_one(
+                &format!("SELECT min(version) FROM {versions} WHERE version < 0"),
+                &[],
+            ))
+            .await?
+            .get(0);
+        let layout = oldest.map(|v| -v);
+        if layout.is_some_and(|v| v > STATS_SCHEMA_VERSION) {
+            return Err(DriverError::config(
+                "stats_schema_newer",
+                "the schema of the statistics was made by a newer version",
+            ));
+        }
+        Ok(layout)
+    }
+
+    /// `external`: both tables must exist, and the schema must not be of a
+    /// newer layout.
     async fn check_tables(&self) -> Result<(), DriverError> {
+        let versions = self.target.table("schema_version");
         let row = self
             .conn
             .timed(self.conn.client().query_one(
-                "SELECT to_regclass($1::text) IS NOT NULL AND to_regclass($2::text) IS NOT NULL",
+                "SELECT to_regclass($1::text) IS NOT NULL AND to_regclass($2::text) IS NOT NULL, \
+                 to_regclass($3::text) IS NOT NULL",
                 &[
                     &self.target.table(MINUTE_TABLE),
                     &self.target.table(HOUR_TABLE),
+                    &versions,
                 ],
             ))
             .await?;
-        if row.get::<_, bool>(0) {
-            Ok(())
-        } else {
-            Err(DriverError::config(
+        if !row.get::<_, bool>(0) {
+            return Err(DriverError::config(
                 "table_missing",
                 "the tables of the statistics do not exist: run the script of the schema",
-            ))
+            ));
         }
+        if row.get::<_, bool>(1) {
+            self.layout(&versions).await?;
+        }
+        Ok(())
     }
 
     // -- partitions ---------------------------------------------------------

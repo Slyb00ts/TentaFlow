@@ -75,15 +75,12 @@ async fn a_server_that_is_away_loses_no_row() {
     assert_eq!(state.backlog_minute_rows, 0);
 
     let admin = pg::admin().await;
-    assert_eq!(
-        rows_in(&admin, &schema, "traffic_stats_minute").await,
-        3 * 17
-    );
+    assert_eq!(rows_in(&admin, &schema, "traffic_minute").await, 3 * 17);
     // Every minute is there once, in order and complete.
     let distinct = pg::scalar(
         &admin,
         &format!(
-            "SELECT count(DISTINCT bucket_ms) FROM \"{schema}\".\"traffic_stats_minute\" WHERE org_id = '{ORG}'"
+            "SELECT count(DISTINCT bucket_ms) FROM \"{schema}\".\"traffic_minute\" WHERE org_id = '{ORG}'"
         ),
     )
     .await;

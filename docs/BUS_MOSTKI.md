@@ -1539,14 +1539,44 @@ obecny szablon, a potem drugi raz go zaimportowałem do pustego Zabbiksa.
   przepiąć ręcznie na pozycje `...[<instancja>]` i nowe wyzwalacze. Zabbix nie robi tego
   sam, a po usunięciu starych pozycji te elementy tracą swoje dane.
 
+Historia nie przechodzi między starym a nowym kluczem w żadną stronę. Pozycja
+`tentaflow_bus_bridges_failing` i pozycja `tentaflow_bus_bridges_failing[<instancja>]` to
+dla Zabbiksa dwie różne pozycje z osobnymi itemid. Nowa zaczyna bez historii i bez trendów,
+a historia starej znika razem z nią. Powrót do starego szablonu nie przywraca jej z nowych
+pozycji.
+
 Zalecana kolejność:
 
-1. Przepnij własne wykresy, pulpity i akcje na nowe klucze.
-2. Zaimportuj obecny szablon z wyłączonym „Usuń brakujące”.
+1. **Zaufanie do certyfikatu noda.** Pozycję `tentaflow_metrics_raw` odpytuje serwer
+   Zabbiksa albo proxy, które obsługuje host. Ten proces musi ufać certyfikatowi noda:
+   certyfikat CA (albo sam certyfikat samopodpisany) trafia do zaufanych CA systemu na
+   maszynie serwera lub proxy (np. `update-ca-trust` albo `update-ca-certificates`), a
+   potem serwer lub proxy trzeba uruchomić ponownie. Dotyczy to każdego hosta, który
+   dotąd miał na hoście makro `{$TENTAFLOW.METRICS.TLS_VERIFY}` = `NO`.
+2. **Zgodność nazwy hosta.** `verify_host` = YES porównuje nazwę z makra
+   `{$TENTAFLOW.METRICS.URL}` z nazwami w certyfikacie noda (SAN). Adres w makrze musi być
+   jedną z tych nazw. Adres IP przechodzi tylko wtedy, gdy certyfikat ma ten adres jako
+   SAN typu IP. Sprawdź to przed importem, np. `curl -sS -o /dev/null -w '%{http_code}'
+   -H 'Authorization: Bearer <token>' <URL>` uruchomionym z maszyny serwera lub proxy:
+   ma zwrócić 200 bez opcji `-k`.
+3. **Przepięcie wykresów, pulpitów i alarmów.** Własne wykresy, pulpity, mapy, raporty,
+   wyzwalacze zależne i akcje (powiadomienia, eskalacje) przepnij na klucze
+   `...[<instancja>]` i na nowe wyzwalacze „TentaBus <instancja>: ...”. Zabbix nie zrobi
+   tego sam.
+4. **Ochrona historii.** Jeśli historia starych pozycji jest potrzebna dłużej, wyeksportuj
+   ją przed krokiem 6 (`history.get` i `trend.get` w API albo eksport z „Najnowszych
+   danych”). Po usunięciu starych pozycji housekeeper ją skasuje.
+5. **Import z wyłączonym „Usuń brakujące”.** Zaimportuj obecny szablon z
+   `deleteMissing: false` dla pozycji i wyzwalaczy. Potem **sprawdź surową metrykę**: w
+   „Najnowszych danych” pozycja `tentaflow_metrics_raw` każdego hosta ma świeżą wartość i
+   nie jest „nieobsługiwana” (w API `item.get` z `state` = 0 i bez `error`). Błąd w
+   rodzaju „SSL certificate problem” albo „SSL: no alternative certificate subject name
+   matches” oznacza krok 1 albo 2. Najpóźniej po minucie reguła wykrywania tworzy
+   pozycje `...[<instancja>]`; sprawdź, że mają wartości.
    - Przy jednej instancji busa stare pozycje zbierają dalej, a ich historia zostaje.
-   - Jeśli trzeba ją zachować na dłużej, wyeksportuj ją wcześniej (np. `history.get`).
-3. Zaimportuj szablon ponownie, tym razem z włączonym „Usuń brakujące” dla pozycji i
-   wyzwalaczy.
+6. **Import z włączonym „Usuń brakujące”.** Dopiero gdy krok 5 pokazał wartości na
+   nowych pozycjach, zaimportuj szablon ponownie z włączonym „Usuń brakujące” dla pozycji
+   i wyzwalaczy.
 
 ## Wydajność i gwarancje (pomiary)
 

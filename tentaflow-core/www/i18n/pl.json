@@ -15139,7 +15139,9 @@
         "shared_unavailable": "Wspólna baza niedostępna, dane z nodów.",
         "shared_slow": "Wspólna baza odpowiada zbyt długo, dane z nodów.",
         "nodes_missing": "Brak danych z części nodów.",
-        "covered_from": "Dane od {from}: starsze zostały już usunięte."
+        "covered_from": "Dane od {from}: starsze zostały już usunięte.",
+        "series_unavailable_title": "Wykres niedostępny",
+        "series_unavailable": "Między odczytem tabeli i wykresu zmieniło się źródło danych (np. wspólna baza przestała odpowiadać lub wróciła), więc wykres nie zgadzałby się z liczbami. Liczby w tabeli są pełne; odśwież, aby spróbować ponownie."
       },
       "other": "Pozostałe",
       "partitions": "{count} {n|partycja|partycje|partycji}",
@@ -15333,7 +15335,7 @@
         "connection_option": "{name} ({address}, baza {database})",
         "elsewhere": "Wybrane połączenie należy do innej instancji albo organizacji. Zostanie zachowane, dopóki nie wybierzesz innego.",
         "no_candidates": "W tej instancji nie ma mostka dziennika z bazą PostgreSQL. Dodaj go w zakładce Mostki.",
-        "tables": "Statystyki trafią do tabel {schema}.traffic_stats_minute i {schema}.traffic_stats_hour.",
+        "tables": "Statystyki trafią do tabel {schema}.traffic_minute i {schema}.traffic_hour.",
         "outage_title": "Co jeśli baza przestanie działać.",
         "outage_text": "Każdy node zapisuje statystyki najpierw do swojego pliku i dopiero stamtąd wysyła je do bazy. Gdy baza nie odpowiada, wiersze czekają w pliku i idą po jej powrocie, więc nic nie ginie. Plik trzyma wtedy tylko krótki bufor (48 godzin), a dłuższą historię masz w bazie.",
         "nodes_title": "Stan wysyłania do bazy",
@@ -15406,7 +15408,8 @@
         "busiest": "Wykres pokazuje najczęściej wywoływane.",
         "chosen": "Na wykresie wybrane wiersze: {count}",
         "clear": "Pokaż najczęstsze",
-        "full": "Na wykresie mieści się najwyżej {max} wierszy. Zdejmij któryś, żeby dodać następny."
+        "full": "Na wykresie mieści się najwyżej {max} wierszy. Zdejmij któryś, żeby dodać następny.",
+        "cut": "Po podziale na nody nie zmieściło się linii: {count} (wykres mieści najwyżej {max}). Każdy wybrany wiersz ma przynajmniej jedną."
       },
       "flow_choose": "Wybierz przepływ",
       "flow_choose_title": "Wybierz przepływ",

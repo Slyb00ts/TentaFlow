@@ -1074,9 +1074,16 @@ pub struct BusStatsAnswerWire {
     pub error: Option<String>,
     /// The range starts before the oldest data the answering table keeps:
     /// nothing before this moment is in the figures (the retention removed
-    /// it). `None` when the whole range is covered.
+    /// it). `None` when the whole range is covered. With series, the later
+    /// start of the rows' and the series' tables.
     #[serde(default)]
     pub covered_from_ms: Option<i64>,
+    /// Why the series asked for are missing although the rows are there:
+    /// `series_unavailable` when the series could not be read from the rows
+    /// the ranking was read from (the shared history went away or came back
+    /// between the two questions, twice).
+    #[serde(default)]
+    pub series_error: Option<String>,
 }
 
 /// A message journal bridge the shared statistics history can take its
@@ -2372,6 +2379,11 @@ pub enum BusPayload {
         /// Nodes left out of this event's figures.
         #[serde(default)]
         nodes_missing: Vec<StatsNodeWire>,
+        /// When `snapshot` was made. Every event carries the newest overview,
+        /// so one whose live answer alone is new repeats it: a subscriber
+        /// takes an overview as a new measurement only when this changes.
+        #[serde(default)]
+        snapshot_at_ms: Option<i64>,
     },
     /// TB-05 S4: the SQL a database administrator runs for a shared statistics
     /// history the node does not manage (`bus.bridge` + `org.admin`).
@@ -3462,6 +3474,7 @@ mod tests {
             seq: 3,
             at_ms: 1,
             snapshot: None,
+            snapshot_at_ms: Some(-5),
             live: Some(BusStatsAnswerWire {
                 rows: vec![StatsRowWire {
                     kind: "publish".to_string(),
@@ -3484,6 +3497,7 @@ mod tests {
                     dur_max_us: Some(9),
                 }],
                 history: "nodes".to_string(),
+                series_error: Some("series_unavailable".to_string()),
                 ..Default::default()
             }),
             nodes_missing: vec![StatsNodeWire {

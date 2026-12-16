@@ -15139,7 +15139,9 @@
         "shared_unavailable": "Shared database unavailable, data from the nodes.",
         "shared_slow": "Shared database is too slow, data from the nodes.",
         "nodes_missing": "Data from some nodes is missing.",
-        "covered_from": "Data from {from}: older data has already been deleted."
+        "covered_from": "Data from {from}: older data has already been deleted.",
+        "series_unavailable_title": "Chart unavailable",
+        "series_unavailable": "The source of the data changed between reading the table and the chart (for example the shared database stopped answering or came back), so the chart would not match the figures. The figures in the table are complete; refresh to try again."
       },
       "other": "Other",
       "partitions": "{count} {n|partition|partitions}",
@@ -15333,7 +15335,7 @@
         "connection_option": "{name} ({address}, database {database})",
         "elsewhere": "The chosen connection belongs to another instance or organization. It is kept until you choose another one.",
         "no_candidates": "This instance has no journal bridge with a PostgreSQL database. Add one in the Bridges tab.",
-        "tables": "The statistics go to the tables {schema}.traffic_stats_minute and {schema}.traffic_stats_hour.",
+        "tables": "The statistics go to the tables {schema}.traffic_minute and {schema}.traffic_hour.",
         "outage_title": "What if the database stops working.",
         "outage_text": "Each node writes statistics to its own file first and only then sends them to the database. While the database does not answer, the rows wait in the file and go once it is back, so nothing is lost. The file keeps only a short buffer (48 hours); the longer history is in the database.",
         "nodes_title": "Sending to the database",
@@ -15406,7 +15408,8 @@
         "busiest": "The chart shows the busiest rows.",
         "chosen": "Rows chosen for the chart: {count}",
         "clear": "Show the busiest",
-        "full": "The chart takes at most {max} rows. Remove one to add another."
+        "full": "The chart takes at most {max} rows. Remove one to add another.",
+        "cut": "Split by node, {count} lines did not fit (the chart holds at most {max}). Every chosen row keeps at least one."
       },
       "flow_choose": "Choose a flow",
       "flow_choose_title": "Choose a flow",
