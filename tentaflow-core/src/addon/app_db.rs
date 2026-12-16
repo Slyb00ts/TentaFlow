@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, Result};
 use dashmap::DashMap;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tracing::{info, warn};
 
 use crate::db::DbPool;
@@ -188,6 +188,12 @@ fn checkpoint(addon_id: &str, pool: &DbPool) {
 /// versions in `app_schema_version` and applies each pending `(version, sql)`
 /// step in its own transaction. Apps declare their steps as a static slice
 /// and call this from their `Migrate` fn.
+///
+/// Two connections may open one file at once (another process, a restart that
+/// overlaps the old one): a pending step is applied under the write lock
+/// (`BEGIN IMMEDIATE`) and only when the version read again under it still
+/// says so, so the one that waited finds the step done instead of running it
+/// on what the other already changed.
 pub fn run_versioned_migrations(conn: &Connection, app: &str, steps: &[(i64, &str)]) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_schema_version (
@@ -195,22 +201,27 @@ pub fn run_versioned_migrations(conn: &Connection, app: &str, steps: &[(i64, &st
             applied_at TEXT NOT NULL DEFAULT (datetime('now'))
         );",
     )?;
-    let current: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM app_schema_version",
-        [],
-        |row| row.get(0),
-    )?;
-    for (version, sql) in steps {
-        if *version > current {
-            info!("native app '{app}': content db migration {version}");
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(sql)?;
-            tx.execute(
-                "INSERT INTO app_schema_version (version) VALUES (?1)",
-                rusqlite::params![version],
-            )?;
-            tx.commit()?;
+    let applied = |conn: &Connection| -> rusqlite::Result<i64> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM app_schema_version",
+            [],
+            |row| row.get(0),
+        )
+    };
+    // Versions only grow: what is applied now stays applied.
+    let current = applied(conn)?;
+    for (version, sql) in steps.iter().filter(|(version, _)| *version > current) {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        if *version <= applied(&tx)? {
+            continue;
         }
+        info!("native app '{app}': content db migration {version}");
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO app_schema_version (version) VALUES (?1)",
+            rusqlite::params![version],
+        )?;
+        tx.commit()?;
     }
     Ok(())
 }

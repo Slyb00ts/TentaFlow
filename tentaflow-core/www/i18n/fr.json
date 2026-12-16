@@ -12794,6 +12794,7 @@
       },
       "status_ok": "En marche",
       "status_lost": "Connexion perdue",
+      "status_outdated": "Page plus récente que le serveur",
       "status_denied": "Pas d’accès",
       "status_degraded": "En marche sans {count} {n|node|nodes}",
       "status_catching_up": "En marche, les copies rattrapent leur retard",
@@ -12811,7 +12812,8 @@
         "denied": "Vous ne pouvez pas lire l’instance {name}. Demandez l’accès à l’administrateur de l’instance.",
         "unavailable": "L’instance {name} ne tourne pas sur ce node pour le moment. Réessayez dans un instant.",
         "timeout": "L’instance n’a pas répondu à temps. Les autres onglets fonctionnent. Réessayez.",
-        "lost": "La connexion à l’instance {name} a été interrompue. Réessayez dans un instant."
+        "lost": "La connexion à l’instance {name} a été interrompue. Réessayez dans un instant.",
+        "outdated": "Cette page est plus récente que la version de TentaFlow qui tourne sur le serveur, elle ne peut donc pas lire ses statistiques. Rechargez la page (F5)."
       }
     },
     "fmt": {
@@ -15119,6 +15121,7 @@
         "network": "La base de statistiques est injoignable sur le réseau. L’envoi sera retenté.",
         "table_missing": "Les tables de statistiques manquent dans la base. Exécutez le script SQL préparé.",
         "stats_schema_newer": "Les tables de statistiques ont été créées par une version plus récente. Mettez ce node à jour.",
+        "stats_schema_conflict": "Les tables de statistiques de la base n'ont pas une structure que cette version migre d'elle-même (par exemple, une migration interrompue a laissé des données sous l'ancien et le nouveau nom). Rien n'a été modifié. Le script SQL indique quoi réparer.",
         "partition_missing": "La partition du jour suivant manque dans la base. Exécutez le script de maintenance.",
         "stats_maintenance_failed": "La maintenance des tables de statistiques dans la base a échoué.",
         "buffer_overrun": "La base est restée indisponible plus longtemps que le tampon ne le permet. Les plus anciennes statistiques non envoyées sont perdues.",

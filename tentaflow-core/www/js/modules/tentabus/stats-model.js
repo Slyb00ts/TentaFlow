@@ -243,11 +243,13 @@ const csvNode = (row, { node, nodeName, allNodes }) => (row.nodeId || node ? nod
  * The lines of the export: every row of `answer`, with the figures the table
  * does not show. `header` names `CSV_COLUMNS` in the reader's language; the
  * decimal mark follows the column separator, as spreadsheets expect. `node` is
- * the node filter of the question; `flowNames` names flows the answer has no
- * flow row for. A row of a flow or of a step also carries the identifiers, so
- * two flows with a step of the same name stay apart.
+ * the node filter of the question. A row of a flow or of a step also carries
+ * the identifiers, so two flows with a step of the same name stay apart. A
+ * step is named by the flow name its own row carries, and by the flow id when
+ * the server left the name out (the caller may not see it now): never by a
+ * name another answer gave.
  */
-export function csvLines(answer, { header, separator, names, nodeName, allNodes, kindName, node = '', flowNames = new Map() }) {
+export function csvLines(answer, { header, separator, names, nodeName, allNodes, kindName, node = '' }) {
   const mark = separator === ';' ? ',' : '.';
   const num = (value, scale, digits) => (value == null ? '' : (value / scale).toFixed(digits).replace('.', mark));
   const cell = (value) => {
@@ -258,8 +260,6 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
   };
   const answered = (answer.nodesAnswered || []).length;
   const total = answered + (answer.nodesMissing || []).length;
-  const flows = new Map(flowNames);
-  for (const r of answer.rows || []) if (r.kind === 'flow' && r.label) flows.set(r.subject?.[0], r.label);
   // The figures start where the kept data does, not where the question did.
   const coverage = coverageOf(answer);
   const fromMs = coverage ? Math.min(coverage.sinceMs, Number(answer.toMs)) : answer.fromMs;
@@ -269,7 +269,7 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
     const stepId = r.kind === 'step' ? r.subject?.[1] || '' : '';
     return [
       stamp(fromMs), stamp(answer.toMs), csvNode(r, { node, nodeName, allNodes }), kindName(kindOfWire(r.kind)),
-      name, r.kind === 'step' ? r.label || flows.get(flowId) || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
+      name, r.kind === 'step' ? r.label || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
       num(r.sizeAvg, 1024, 1), num(r.sizeMax, 1024, 1), num(r.sizeP50, 1024, 1), num(r.sizeP95, 1024, 1),
       num(r.durAvgUs, 1000, 3), num(r.durP50Us, 1000, 3), num(r.durP95Us, 1000, 3), num(r.durP99Us, 1000, 3), num(r.durMaxUs, 1000, 3),
       answered, total,

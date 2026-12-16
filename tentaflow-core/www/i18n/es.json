@@ -12794,6 +12794,7 @@
       },
       "status_ok": "En marcha",
       "status_lost": "Sin conexión",
+      "status_outdated": "Página más reciente que el servidor",
       "status_denied": "Sin acceso",
       "status_degraded": "En marcha sin {count} {n|node|nodos}",
       "status_catching_up": "En marcha, las copias se están poniendo al día",
@@ -12811,7 +12812,8 @@
         "denied": "No puedes leer la instancia {name}. Pide acceso al administrador de la instancia.",
         "unavailable": "La instancia {name} no está en marcha en este nodo ahora. Inténtalo de nuevo en un momento.",
         "timeout": "La instancia no respondió a tiempo. Las demás pestañas funcionan. Inténtalo de nuevo.",
-        "lost": "Se perdió la conexión con la instancia {name}. Inténtalo de nuevo en un momento."
+        "lost": "Se perdió la conexión con la instancia {name}. Inténtalo de nuevo en un momento.",
+        "outdated": "Esta página es más reciente que la versión de TentaFlow que se ejecuta en el servidor, por lo que no puede leer sus estadísticas. Recargue la página (F5)."
       }
     },
     "fmt": {
@@ -15119,6 +15121,7 @@
         "network": "No se puede llegar a la base de estadísticas por la red. El envío se reintentará.",
         "table_missing": "Faltan las tablas de estadísticas en la base. Ejecute el script SQL preparado.",
         "stats_schema_newer": "Las tablas de estadísticas las creó una versión más reciente. Actualice este node.",
+        "stats_schema_conflict": "Las tablas de estadísticas de la base no tienen una estructura que esta versión migre por sí misma (por ejemplo, una migración interrumpida dejó datos con el nombre antiguo y el nuevo). No se cambió nada. El script SQL indica qué reparar.",
         "partition_missing": "Falta en la base la partición del día siguiente. Ejecute el script de mantenimiento.",
         "stats_maintenance_failed": "Falló el mantenimiento de las tablas de estadísticas en la base.",
         "buffer_overrun": "La base estuvo inaccesible más tiempo del que cabe en el búfer. Las estadísticas más antiguas sin enviar se perdieron.",

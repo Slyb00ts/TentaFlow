@@ -2,13 +2,15 @@
 // File: modules/tentabus/stats-stream.test.js
 // Description: the statistics stream passes each part of the server's events
 // on once per making (an event repeats the overview while only its live answer
-// is new), and watches each part for silence on its own.
+// is new, and a new subscription repeats what the round made last), watches
+// each part for silence on its own and says a silence of both once, and stops
+// on a server older than the page.
 // =============================================================================
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { createStatsStream, SILENCE_MS, STREAM_INTERVAL_MS } = await import('./stats-stream.js');
+const { createStatsStream, SILENCE_MS, STREAM_INTERVAL_MS, STREAM_OUTDATED } = await import('./stats-stream.js');
 
 /** Timers the test moves by hand. */
 function clock() {
@@ -23,6 +25,7 @@ function clock() {
       return id;
     },
     clearTimeout(id) { due.delete(id); },
+    now: () => now,
     advance(ms) {
       const until = now + ms;
       for (;;) {
@@ -52,8 +55,9 @@ function mount({ live = null } = {}) {
     },
     onOverview: (event) => seen.overviews.push(event.snapshotAtMs),
     onLive: (event) => seen.lives.push(event.atMs),
-    onError: (err) => seen.errors.push(err.part || 'stream'),
+    onError: (err) => seen.errors.push(err.parts?.join('+') || err.code || 'stream'),
     timers,
+    now: timers.now,
   });
   stream.restart();
   if (live) stream.setLive(live);
@@ -104,4 +108,52 @@ test('without a live question only the overview is watched', () => {
   assert.equal(m.seen.lives.length, 0);
   assert.equal(m.opened.length, 1);
   m.stream.stop();
+});
+
+test('both parts silent: one error naming both, and a new subscription', () => {
+  const m = mount({ live: QUESTION });
+  m.send({ seq: 1, atMs: 1, snapshotAtMs: 1, live: {} });
+  m.timers.advance(SILENCE_MS);
+  assert.deepEqual(m.seen.errors, ['overview+live']);
+  m.timers.advance(STREAM_INTERVAL_MS);
+  assert.equal(m.opened.length, 3, 'the first subscription, the one with the question, and one after the silence');
+  m.stream.stop();
+});
+
+test('what a new subscription repeats of the round is not passed on again', () => {
+  const m = mount({ live: QUESTION });
+  const last = { seq: 1, atMs: 2, snapshotAtMs: 1, live: {} };
+  m.send(last);
+  m.timers.advance(SILENCE_MS);
+  m.timers.advance(1000);
+  assert.equal(m.opened.length, 3);
+  // The server starts the new subscription with the last thing its round made.
+  m.send(last);
+  assert.deepEqual(m.seen.overviews, [1]);
+  assert.deepEqual(m.seen.lives, [2]);
+  m.stream.restart();
+  m.send(last);
+  assert.deepEqual(m.seen.overviews, [1], 'nor after Odśwież');
+  m.stream.stop();
+});
+
+test('a new question takes an answer made at the time of the last one, the overview does not repeat', () => {
+  const m = mount({ live: QUESTION });
+  m.send({ seq: 1, atMs: 5, snapshotAtMs: 5, live: {} });
+  m.stream.setLive({ ...QUESTION, windowMs: 3_600_000 });
+  m.send({ seq: 1, atMs: 5, snapshotAtMs: 5, live: {} });
+  assert.deepEqual(m.seen.lives, [5, 5]);
+  assert.deepEqual(m.seen.overviews, [5]);
+  m.stream.stop();
+});
+
+test('a server without the time of its overview is older than the page: the stream stops and says so', () => {
+  const m = mount({ live: QUESTION });
+  m.send({ seq: 1, atMs: 1, live: {} });
+  assert.deepEqual(m.seen.errors, [STREAM_OUTDATED]);
+  assert.deepEqual(m.seen.overviews, []);
+  assert.deepEqual(m.seen.lives, []);
+  m.timers.advance(3 * SILENCE_MS);
+  assert.equal(m.opened.length, 2, 'not asked again: it would count every repeated overview');
+  assert.deepEqual(m.seen.errors, [STREAM_OUTDATED]);
 });

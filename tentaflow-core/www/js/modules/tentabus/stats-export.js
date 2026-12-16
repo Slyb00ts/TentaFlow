@@ -31,7 +31,7 @@ function download(fileName, text, bom) {
  * over the same range and nodes, for the second choice. A file is made only
  * from an answer without an error, and says which nodes it lacks.
  */
-export function openStatsExport({ answer, filters, instanceLabel, names, nodeName, flowNames, queryAll, describeError }) {
+export function openStatsExport({ answer, filters, instanceLabel, names, nodeName, queryAll, describeError }) {
   const win = windowEl({ title: S('title'), icon: 'download', width: 760, cls: 'tb-stats-export' });
   const kindName = (kind) => T(`stats.kinds.${kind}`);
   const what = kindName(filters.kind);
@@ -73,7 +73,6 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
     names,
     nodeName,
     node: filters.node,
-    flowNames,
     allNodes: T('stats.all_nodes'),
     kindName,
   });

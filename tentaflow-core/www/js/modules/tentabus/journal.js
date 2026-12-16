@@ -297,6 +297,10 @@ export function createJournalView(ctx) {
   }
 
   function search() {
+    // A choice still waiting for the list of journals (`wanted`) is not what
+    // the form on screen names: reading the journal is audited, so nothing is
+    // read until the choice applies.
+    if (wanted) { turn += 1; loading = false; paint(); return; }
     range = journalRange(filters, Date.now());
     const note = q('range-note');
     if (note) note.hidden = range != null;
@@ -470,9 +474,9 @@ export function createJournalView(ctx) {
             ${['who', 'see', 'audit'].map((k) => `<div class="tb-vrow"><div class="tb-vr-label">${escapeHtml(J(`access.${k}`))}</div><div>${escapeHtml(J(`access.${k}_text`))}</div></div>`).join('')}
           </div>
         </div>`;
-    } else if (!sources && failure) {
+    } else if ((!sources || (wanted && !listing)) && failure) {
       html = `<tf-alert tone="error" message="${escapeAttr(ctx.describeError(failure))}"></tf-alert><tf-button variant="secondary" icon="refresh" data-role="retry">${escapeHtml(T('shell.refresh'))}</tf-button>`;
-    } else if (!sources) {
+    } else if (!sources || wanted) {
       html = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
     } else if (!sources.length) {
       html = `<div class="section-card"><tf-empty-state badge icon="database" title="${escapeAttr(J('none_title'))}" message="${escapeAttr(J('none_text'))}">${ctx.canManageBridges() ? `<tf-button variant="primary" icon="network" data-role="bridges">${escapeHtml(J('to_bridges'))}</tf-button>` : ''}</tf-empty-state></div>`;
@@ -481,7 +485,8 @@ export function createJournalView(ctx) {
       host.querySelector('[data-role="retry"]')?.addEventListener('click', () => { failure = null; paint(); loadSources(); });
       host.querySelector('[data-role="bridges"]')?.addEventListener('click', () => ctx.openBridges());
     }
-    q('body').hidden = denied || !sources?.length;
+    // The form of the last journal is not offered for a choice still waiting.
+    q('body').hidden = denied || !sources?.length || Boolean(wanted);
   }
 
   function paintFilters() {
