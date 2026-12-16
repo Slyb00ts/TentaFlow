@@ -1,11 +1,12 @@
 //! Volume layout and atomic file placement (plan §5.3).
 //!
 //! ```text
-//! <root>/.tfs3/format.json              format version, instance and node id
+//! <root>/.tfs3/format.json              identity: format version, instance and node id
 //! <root>/.tfs3/meta/<bucket_id>.db      bucket metadata database
 //! <root>/.tfs3/tmp/<rand>               writes in progress
 //! <root>/.tfs3/tmp/mpu/<bucket_id>/<upload_id>/<part>-<rand>   uploaded parts
 //! <root>/.tfs3/trash/<rand>             removed trees waiting for unlink
+//! <root>/.tfs3/tombstones/<bucket_id>   bucket deleted by this engine, trees to remove
 //! <root>/data/<bucket_id>/<aa>/<bb>/<data_id>        single-segment object
 //! <root>/data/<bucket_id>/<aa>/<bb>/<data_id>.d/NNNNN multipart object segments
 //! ```
@@ -14,6 +15,13 @@
 //! of the target directory (batched across concurrent writers) -> metadata
 //! commit. A crash between rename and commit leaves an orphan file that the
 //! sweeper removes; a metadata row without its file cannot arise from this order.
+//!
+//! `format.json` is the volume's identity (owner decision P14): written on
+//! the first start, compared on every later one. A path whose identity is
+//! missing while the instance keeps buckets there (a volume not mounted or
+//! not unlocked, a changed `volume_path`) or names another instance is
+//! refused before anything is written to it, so no metadata lands on the
+//! disk underneath an absent volume.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -97,46 +105,66 @@ impl std::fmt::Debug for Volume {
 }
 
 impl Volume {
-    /// Opens (or initializes) a volume. `ids` = (instance id, node id) for a new volume.
+    /// Opens a volume, or initializes a new one. `ids` = (instance id, node
+    /// id): written into a new volume's identity file and compared with an
+    /// existing one (another instance's volume is refused). With
+    /// `expect_initialized` (the instance already keeps buckets on this
+    /// volume) a missing identity file is refused too: the path is then not
+    /// the volume. The identity is settled before any directory or file is
+    /// created.
     pub fn open(
         root: &Path,
         durability: Durability,
         ids: Option<(String, String)>,
+        expect_initialized: bool,
     ) -> Result<Arc<Self>> {
         let sys = root.join(".tfs3");
+        let fpath = sys.join("format.json");
+        let format = match read_format(&fpath)? {
+            Some(f) => {
+                if let Some((instance, _)) = &ids {
+                    if &f.instance_id != instance {
+                        return Err(Error::VolumeIdentity(format!(
+                            "the volume at {} belongs to instance {}, not {instance}; \
+                             claim it (S3VolumeClaim) to restore it into this instance",
+                            root.display(),
+                            f.instance_id
+                        )));
+                    }
+                }
+                f
+            }
+            None if expect_initialized => {
+                return Err(Error::VolumeIdentity(format!(
+                    "{} has no identity file although the instance keeps buckets on this \
+                     node: the volume is not mounted or not unlocked, or volume_path \
+                     changed; nothing was written to the path",
+                    root.display()
+                )));
+            }
+            None => {
+                fs::create_dir_all(&sys)?;
+                let (instance_id, node_id) =
+                    ids.unwrap_or_else(|| (random_hex(16), random_hex(16)));
+                let f = FormatFile {
+                    format: FORMAT_VERSION,
+                    instance_id,
+                    node_id,
+                    created_ms: now_ms(),
+                };
+                write_format(root, &fpath, &f)?;
+                f
+            }
+        };
         for d in [
             sys.join("meta"),
             sys.join("tmp").join("mpu"),
             sys.join("trash"),
+            sys.join("tombstones"),
             root.join("data"),
         ] {
             fs::create_dir_all(&d)?;
         }
-        let fpath = sys.join("format.json");
-        let format = if fpath.exists() {
-            let f: FormatFile = serde_json::from_slice(&fs::read(&fpath)?)
-                .map_err(|e| Error::Internal(format!("{}: {e}", fpath.display())))?;
-            if f.format > FORMAT_VERSION {
-                return Err(Error::Internal(format!(
-                    "volume format {} is newer than supported {FORMAT_VERSION}",
-                    f.format
-                )));
-            }
-            f
-        } else {
-            let (instance_id, node_id) = ids.unwrap_or_else(|| (random_hex(16), random_hex(16)));
-            let f = FormatFile {
-                format: FORMAT_VERSION,
-                instance_id,
-                node_id,
-                created_ms: now_ms(),
-            };
-            let bytes =
-                serde_json::to_vec_pretty(&f).map_err(|e| Error::Internal(e.to_string()))?;
-            crate::platform::write_atomic(&fpath, &bytes)?;
-            fsync_dir(root)?;
-            f
-        };
 
         let dir_sync = DirSyncer::start();
         let (dtx, drx) = std::sync::mpsc::channel::<PathBuf>();
@@ -192,6 +220,37 @@ impl Volume {
 
     pub fn meta_dir(&self) -> PathBuf {
         self.sys.join("meta")
+    }
+
+    /// Tombstones of buckets this engine deleted (owner decision P12): the
+    /// sweeper removes only trees of a bucket with a tombstone, never a tree
+    /// it merely does not know.
+    pub fn tombstone_dir(&self) -> PathBuf {
+        self.sys.join("tombstones")
+    }
+
+    /// Marks a bucket as deleted by this engine before its database and
+    /// trees go, so a removal a crash interrupted is finished by the sweeper.
+    pub fn write_tombstone(&self, bucket_id: &str) -> Result<()> {
+        let dir = self.tombstone_dir();
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(bucket_id);
+        let f = File::create(&path)?;
+        f.sync_all()?;
+        fsync_dir(&dir)?;
+        Ok(())
+    }
+
+    pub fn has_tombstone(&self, bucket_id: &str) -> bool {
+        self.tombstone_dir().join(bucket_id).exists()
+    }
+
+    pub fn remove_tombstone(&self, bucket_id: &str) -> Result<()> {
+        match fs::remove_file(self.tombstone_dir().join(bucket_id)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn tmp_dir(&self) -> PathBuf {
@@ -366,7 +425,12 @@ impl Volume {
             return Ok(());
         }
         let t = self.sys.join("trash").join(random_hex(16));
-        fs::rename(path, &t)?;
+        match fs::rename(path, &t) {
+            Ok(()) => {}
+            // Removed meanwhile (the sweeper finishing an older delete).
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
         self.remove_later(t);
         Ok(())
     }
@@ -503,6 +567,71 @@ fn sync_filesystem(_root: &Path) {
 
 #[cfg(not(unix))]
 fn sync_filesystem(_root: &Path) {}
+
+/// The identity file, `None` when it does not exist. Any other read error
+/// refuses the volume: an unreadable identity is not a missing one.
+fn read_format(path: &Path) -> Result<Option<FormatFile>> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Error::VolumeIdentity(format!(
+                "{} cannot be read: {e}",
+                path.display()
+            )))
+        }
+    };
+    let f: FormatFile = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::VolumeIdentity(format!("{}: {e}", path.display())))?;
+    if f.format > FORMAT_VERSION {
+        return Err(Error::Internal(format!(
+            "volume format {} is newer than supported {FORMAT_VERSION}",
+            f.format
+        )));
+    }
+    Ok(Some(f))
+}
+
+fn write_format(root: &Path, path: &Path, f: &FormatFile) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(f).map_err(|e| Error::Internal(e.to_string()))?;
+    crate::platform::write_atomic(path, &bytes)?;
+    fsync_dir(root)?;
+    Ok(())
+}
+
+/// The identity of the volume at `root`, `None` when it has none.
+pub fn identity(root: &Path) -> Result<Option<FormatFile>> {
+    read_format(&root.join(".tfs3").join("format.json"))
+}
+
+/// Restore of a copied volume into another instance (plan §18.3): rewrites
+/// the identity of the volume at `root`, which must belong to `from`, so
+/// that it belongs to `to` (instance id, node id). Bucket ids, data and
+/// locks stay as they are. No engine may run on the volume meanwhile.
+pub fn claim(root: &Path, from: &str, to: (String, String)) -> Result<FormatFile> {
+    let path = root.join(".tfs3").join("format.json");
+    let Some(old) = read_format(&path)? else {
+        return Err(Error::VolumeIdentity(format!(
+            "{} has no identity file: nothing to claim",
+            root.display()
+        )));
+    };
+    if old.instance_id != from {
+        return Err(Error::VolumeIdentity(format!(
+            "the volume at {} belongs to instance {}, not {from}",
+            root.display(),
+            old.instance_id
+        )));
+    }
+    let f = FormatFile {
+        format: old.format,
+        instance_id: to.0,
+        node_id: to.1,
+        created_ms: old.created_ms,
+    };
+    write_format(root, &path, &f)?;
+    Ok(f)
+}
 
 pub fn random_hex(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];

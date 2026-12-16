@@ -29,6 +29,7 @@ use super::quota::Usage;
 use super::security::{BucketEncryption, PublicAccessBlock};
 use super::sse::{SseMode, SseRecord};
 use crate::error::{Error, Result};
+use crate::platform::{AuditEvent, BucketRecord};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use writer::{Job, Op, OpResult};
 
@@ -218,6 +219,64 @@ fn configure(conn: &Connection, strict: bool) -> Result<()> {
     Ok(())
 }
 
+/// What a bucket database holds, read without opening it for writing: a
+/// bucket found on the volume without its registration (owner decision
+/// P12) is reported with this, and refused for removal while any version
+/// is locked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DbSummary {
+    /// The registration the database recorded (schema v6 and later).
+    pub record: Option<BucketRecord>,
+    pub schema: i64,
+    /// Versions that are not delete markers.
+    pub versions: u64,
+    /// Versions under legal hold or a retention not yet expired.
+    pub locked: u64,
+    pub uploads: u64,
+}
+
+/// Reads a bucket database read-only (no migration, no writer).
+pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
+    let c = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    let schema = schema::user_version(&c)?;
+    if schema > schema::head() {
+        return Err(Error::Internal(format!(
+            "bucket database schema v{schema} is newer than this build"
+        )));
+    }
+    let has_identity: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'identity')",
+        [],
+        |r| r.get(0),
+    )?;
+    let record = if has_identity {
+        c.query_row("SELECT record FROM identity WHERE id = 1", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|j| serde_json::from_str::<BucketRecord>(&j).ok())
+    } else {
+        None
+    };
+    let count = |sql: &str| -> Result<u64> {
+        Ok(c.query_row(sql, [now_ms], |r| r.get::<_, i64>(0))?.max(0) as u64)
+    };
+    Ok(DbSummary {
+        record,
+        schema,
+        versions: count("SELECT count(*) FROM versions WHERE is_delete_marker = 0 AND ?1 = ?1")?,
+        locked: count(
+            "SELECT count(*) FROM versions WHERE legal_hold <> 0 \
+             OR (lock_until_ms IS NOT NULL AND lock_until_ms > ?1)",
+        )?,
+        uploads: count("SELECT count(*) FROM uploads WHERE ?1 = ?1")?,
+    })
+}
+
 impl MetaDb {
     /// Opens (creating and migrating if needed) a bucket database.
     pub fn open(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
@@ -388,18 +447,30 @@ impl MetaDb {
     }
 
     pub async fn set_config(&self, change: ConfigChange) -> Result<BucketConfig> {
-        match self.submit(Op::SetConfig(change)).await? {
+        self.set_config_audited(change, None).await
+    }
+
+    /// A settings change with its main audit entry in the same transaction.
+    pub async fn set_config_audited(
+        &self,
+        change: ConfigChange,
+        audit: Option<AuditEvent>,
+    ) -> Result<BucketConfig> {
+        match self.submit(Op::SetConfig { change, audit }).await? {
             OpResult::Config(c) => Ok(c),
             _ => unreachable!(),
         }
     }
 
+    /// Changes the retention; `audit` (completed by the writer with the
+    /// version and both retentions) commits with the change.
     pub async fn set_retention(
         &self,
         key: String,
         version_id: Option<String>,
         retention: Option<Retention>,
         bypass_governance: bool,
+        audit: Option<AuditEvent>,
     ) -> Result<RetentionChange> {
         match self
             .submit(Op::SetRetention {
@@ -407,6 +478,7 @@ impl MetaDb {
                 version_id,
                 retention,
                 bypass_governance,
+                audit,
             })
             .await?
         {
@@ -415,24 +487,65 @@ impl MetaDb {
         }
     }
 
-    /// Sets or clears the legal hold; returns the version id.
+    /// Sets or clears the legal hold; returns the version id. `audit`
+    /// (completed by the writer with the version and the previous state)
+    /// commits with the change.
     pub async fn set_legal_hold(
         &self,
         key: String,
         version_id: Option<String>,
         on: bool,
+        audit: Option<AuditEvent>,
     ) -> Result<String> {
         match self
             .submit(Op::SetLegalHold {
                 key,
                 version_id,
                 on,
+                audit,
             })
             .await?
         {
             OpResult::Version(v) => Ok(v),
             _ => unreachable!(),
         }
+    }
+
+    /// Records the bucket's registration in its database (P12).
+    pub async fn set_identity(&self, record: &BucketRecord) -> Result<()> {
+        let json = serde_json::to_string(record).map_err(|e| Error::Internal(e.to_string()))?;
+        self.submit(Op::SetIdentity(json)).await.map(|_| ())
+    }
+
+    /// Audit entries waiting for delivery, oldest first: (sequence, entry).
+    /// An entry that no longer decodes is returned as an error entry so
+    /// that it is reported, not dropped.
+    pub async fn pending_audit(self: &Arc<Self>, limit: usize) -> Result<Vec<(i64, AuditEvent)>> {
+        self.read(move |c| {
+            let mut st = c.prepare("SELECT seq, event FROM audit_outbox ORDER BY seq LIMIT ?1")?;
+            let rows = st.query_map([limit as i64], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (seq, json) = row?;
+                let ev = serde_json::from_str::<AuditEvent>(&json).unwrap_or_else(|e| AuditEvent {
+                    action: "s3.audit.undecodable".into(),
+                    principal: None,
+                    bucket: String::new(),
+                    key: None,
+                    version_id: None,
+                    details: serde_json::json!({ "error": e.to_string(), "entry": json }),
+                });
+                out.push((seq, ev));
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    pub async fn ack_audit(&self, seq: i64) -> Result<()> {
+        self.submit(Op::AckAudit(seq)).await.map(|_| ())
     }
 
     /// Replaces the tags of a version (empty removes them); returns its id.
@@ -715,6 +828,22 @@ pub(crate) fn get_version(
 
 /// The bucket settings. An unreadable row is an error, so a write that would
 /// depend on it (versioning, locks) is refused rather than guessed.
+/// Only the bucket's Public Access Block (a policy change checks it without
+/// reading a stored policy that may no longer parse).
+pub(crate) fn load_public_access_block(c: &Connection) -> Result<Option<PublicAccessBlock>> {
+    let pab: Option<String> = c.query_row(
+        "SELECT public_access_block FROM bucket_config WHERE id = 1",
+        [],
+        |r| r.get(0),
+    )?;
+    pab.map(|j| {
+        serde_json::from_str::<PublicAccessBlock>(&j).map_err(|_| {
+            Error::Internal("bucket configuration unreadable: public_access_block".into())
+        })
+    })
+    .transpose()
+}
+
 pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     type Row = (
         String,
@@ -725,13 +854,18 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
     );
-    type Security = (Option<String>, Option<String>, Option<String>);
-    let ((v, lock, default, tags, lifecycle, cors, events), (encryption, policy, pab)): (
+    type Security = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let ((v, lock, default, tags, lifecycle, cors, events), (encryption, policy, pab, principals)): (
         Row,
         Security,
     ) = c.query_row(
         "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
-         encryption, policy, public_access_block FROM bucket_config WHERE id = 1",
+         encryption, policy, public_access_block, policy_principals FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
@@ -744,7 +878,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                     r.get(5)?,
                     r.get(6)?,
                 ),
-                (r.get(7)?, r.get(8)?, r.get(9)?),
+                (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
             ))
         },
     )?;
@@ -785,7 +919,12 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         .transpose()?;
     let policy = policy
         .map(|p| {
-            StoredPolicy::parse(&p, PolicyKind::StoredBucket).map_err(|_| unreadable("policy"))
+            let bindings = match &principals {
+                None => Default::default(),
+                Some(j) => serde_json::from_str(j).map_err(|_| unreadable("policy_principals"))?,
+            };
+            StoredPolicy::bound(&p, PolicyKind::StoredBucket, bindings)
+                .map_err(|_| unreadable("policy"))
         })
         .transpose()?;
     let public_access_block = pab

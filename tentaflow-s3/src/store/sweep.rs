@@ -2,10 +2,21 @@
 //!
 //! Orphans come only from interrupted writes: a temporary file whose request
 //! died, a part file whose upload is gone, a data file renamed into place
-//! whose metadata commit never happened, a bucket removed halfway. All are
+//! whose metadata commit never happened. Inside a registered bucket they are
 //! removed once older than `min_age`, so writes in flight are never touched.
 //! The reverse state (a row without its file) cannot arise from the write
 //! order; the consistency scan reports it as an error instead of fixing it.
+//!
+//! Whole bucket trees (database, data, uploads) are removed only when this
+//! engine's own bucket delete marked them with a tombstone (owner decision
+//! P12). A tree that no registered bucket owns and no tombstone marks (a
+//! volume restored from a copy, a registration lost) is counted and left in
+//! place: [`Engine::orphans`] reports it, an administrator registers it
+//! again or removes it.
+//!
+//! Each pass also records the registration of every bucket in its own
+//! database (for a later re-registration) and delivers audit entries left
+//! in the buckets' outboxes.
 
 use std::collections::HashSet;
 use std::fs;
@@ -24,7 +35,10 @@ pub struct SweepReport {
     pub part_files: usize,
     pub upload_dirs: usize,
     pub data_files: usize,
+    /// Trees of buckets this engine deleted (tombstone), removed.
     pub bucket_trees: usize,
+    /// Trees no registered bucket owns and no tombstone marks: kept.
+    pub unknown_trees: usize,
 }
 
 fn older_than(path: &Path, min_age: Duration) -> bool {
@@ -63,10 +77,22 @@ impl Engine {
                     break;
                 };
                 match engine.sweep(min_age).await {
-                    Ok(rep) if rep != SweepReport::default() => {
-                        tracing::info!(?rep, "s3 sweeper removed orphans")
+                    Ok(rep) => {
+                        if rep.unknown_trees > 0 {
+                            tracing::warn!(
+                                unknown = rep.unknown_trees,
+                                "s3 sweeper: bucket trees on the volume without a registration \
+                                 are kept; register them again or remove them by hand"
+                            );
+                        }
+                        let removed = SweepReport {
+                            unknown_trees: 0,
+                            ..rep.clone()
+                        };
+                        if removed != SweepReport::default() {
+                            tracing::info!(?rep, "s3 sweeper removed orphans");
+                        }
                     }
-                    Ok(_) => {}
                     Err(e) => tracing::warn!("s3 sweeper failed: {e}"),
                 }
             }
@@ -80,13 +106,31 @@ impl Engine {
             live.push((b.name.clone(), b.bucket_id.clone()));
         }
         let mut handles = Vec::new();
-        for (name, id) in &live {
-            handles.push((id.clone(), self.bucket(name).await?.db.clone()));
+        for (b, (name, id)) in buckets.iter().zip(&live) {
+            let h = self.bucket(name).await?;
+            self.keep_bucket_records(&h, b).await;
+            handles.push((id.clone(), h.db.clone()));
         }
         let vol = self.volume().clone();
-        tokio::task::spawn_blocking(move || -> Result<SweepReport> {
+        let mut rep = tokio::task::spawn_blocking(move || -> Result<SweepReport> {
             let mut rep = SweepReport::default();
             let live_ids: HashSet<&str> = handles.iter().map(|(id, _)| id.as_str()).collect();
+            // Only a tree this engine deleted may go; anything else unknown
+            // is counted and kept (P12).
+            let mut unknown: HashSet<String> = HashSet::new();
+            let mut unregistered = |bid: &str, path: &Path, rep: &mut SweepReport| {
+                if live_ids.contains(bid) {
+                    return;
+                }
+                if vol.has_tombstone(bid) {
+                    // A delete still running removes its own trees.
+                    if older_than(&vol.tombstone_dir().join(bid), min_age) && remove_any(path) {
+                        rep.bucket_trees += 1;
+                    }
+                } else {
+                    unknown.insert(bid.to_string());
+                }
+            };
 
             // 1. tmp/<rand>
             for e in fs::read_dir(vol.tmp_dir())?.flatten() {
@@ -100,9 +144,7 @@ impl Engine {
             for be in fs::read_dir(vol.mpu_root())?.flatten() {
                 let bid = be.file_name().to_string_lossy().into_owned();
                 let Some((_, db)) = handles.iter().find(|(id, _)| *id == bid) else {
-                    if older_than(&be.path(), min_age) && remove_any(&be.path()) {
-                        rep.bucket_trees += 1;
-                    }
+                    unregistered(&bid, &be.path(), &mut rep);
                     continue;
                 };
                 for ue in fs::read_dir(be.path())?.flatten() {
@@ -159,12 +201,7 @@ impl Engine {
             for be in fs::read_dir(vol.data_root())?.flatten() {
                 let bid = be.file_name().to_string_lossy().into_owned();
                 let Some((_, db)) = handles.iter().find(|(id, _)| *id == bid) else {
-                    if !live_ids.contains(bid.as_str())
-                        && older_than(&be.path(), min_age)
-                        && remove_any(&be.path())
-                    {
-                        rep.bucket_trees += 1;
-                    }
+                    unregistered(&bid, &be.path(), &mut rep);
                     continue;
                 };
                 for aa in fs::read_dir(be.path())?.flatten() {
@@ -189,19 +226,72 @@ impl Engine {
                 }
             }
 
-            // 4. Databases of buckets that are no longer registered.
+            // 4. Databases of buckets that are not registered here.
             for e in fs::read_dir(vol.meta_dir())?.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                let id = name.split('.').next().unwrap_or_default();
-                if !live_ids.contains(id) && older_than(&e.path(), min_age) && remove_any(&e.path())
-                {
-                    rep.bucket_trees += 1;
+                let id = match name.split_once('.') {
+                    Some((id, _)) if !id.is_empty() => id.to_string(),
+                    _ => name.clone(),
+                };
+                unregistered(&id, &e.path(), &mut rep);
+            }
+            // 5. Tombstones whose trees are all gone; a tombstone of a bucket
+            // that is registered is stale (its delete failed after the mark)
+            // and must not doom a tree registered again later. Only once it
+            // is older than `min_age`: a delete running now marked its bucket
+            // before taking the registration, and its mark must outlive a
+            // crash before the trees are gone.
+            for e in fs::read_dir(vol.tombstone_dir())?.flatten() {
+                let id = e.file_name().to_string_lossy().into_owned();
+                let trees_left = vol.meta_dir().join(format!("{id}.db")).exists()
+                    || vol.bucket_data_dir(&id).exists()
+                    || vol.mpu_root().join(&id).exists();
+                let stale = live_ids.contains(id.as_str()) && older_than(&e.path(), min_age);
+                if stale || !trees_left {
+                    let _ = fs::remove_file(e.path());
                 }
             }
+            rep.unknown_trees = unknown.len();
             Ok(rep)
         })
         .await
-        .map_err(|e| crate::error::Error::Internal(e.to_string()))?
+        .map_err(|e| crate::error::Error::Internal(e.to_string()))??;
+        // The pass above saw the volume without the `trees` lock, so a bucket
+        // being created counted as unknown; the count reported is that of
+        // the orphans search, which takes the lock.
+        if rep.unknown_trees > 0 {
+            rep.unknown_trees = self.orphans().await?.len();
+        }
+        Ok(rep)
+    }
+
+    /// The bucket's registration recorded in its own database (buckets
+    /// created before schema v6 get it here), and its undelivered audit
+    /// entries delivered. Failures are logged: the next pass tries again.
+    async fn keep_bucket_records(
+        &self,
+        h: &super::engine::BucketHandle,
+        record: &crate::platform::BucketRecord,
+    ) {
+        let stored =
+            h.db.read(|c| {
+                Ok(
+                    c.query_row("SELECT record FROM identity WHERE id = 1", [], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?,
+                )
+            })
+            .await;
+        let current = serde_json::to_string(record).ok();
+        if matches!(&stored, Ok(s) if *s != current) {
+            if let Err(e) = h.db.set_identity(record).await {
+                tracing::warn!(bucket = %record.name, "s3 sweeper: registration not recorded: {e}");
+            }
+        }
+        if let Err(e) = self.deliver_audit(h).await {
+            tracing::warn!(bucket = %record.name, "s3 sweeper: audit entries still wait: {e}");
+        }
     }
 
     /// Rows whose data is missing or shorter than recorded: `bucket/key` list.

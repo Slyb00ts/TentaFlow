@@ -19,10 +19,15 @@
 //
 //       STS sessions end (audit finding W5): on an STS key rotation (the
 //       verifier accepts only the current key), when STS is switched on or
-//       off (`sts_not_before_ms`, so a re-enabled STS never revives an old
-//       token), on "revoke all sessions", per parent key
+//       off and on "revoke all sessions" (`__s3_sts_not_before`, so a
+//       re-enabled STS never revives an old token), per parent key
 //       (`__s3_sts_revoked/<access key>`, also set when a key is disabled)
-//       and when the longest session is lowered.
+//       and when the longest session is lowered. The thresholds are their
+//       own keys, written a few seconds ahead of the clock and merged by
+//       maximum, also in mesh sync, so neither a settings change from an
+//       older copy nor a late operation of another node lowers them (audit
+//       S3-6-2 N10, N11, W8). Every write here commits together with its
+//       audit row.
 //
 //       Two nodes that make the first key of a kind at the same time (both
 //       found none) each keep both once SharedSecretsSync delivered them;
@@ -62,18 +67,103 @@ pub const KIND_STS: &str = "sts";
 /// nothing wakes it (a rotation on another node arrives this way).
 const REWRAP_INTERVAL: Duration = Duration::from_secs(3600);
 
-/// The instance's settings; the defaults when none were stored.
-pub fn settings(db: &DbPool, instance_id: &str) -> Result<SecuritySettings> {
-    let rows = repository::list_addon_config_prefixed(db, instance_id, SETTINGS_KEY)?;
-    match rows.into_iter().find(|(rest, _, _)| rest.is_empty()) {
-        None => Ok(SecuritySettings::default()),
-        Some((_, value, _)) => {
+/// `addon_config` key of the instance-wide session threshold (ms): STS
+/// sessions issued at or before it are refused. Kept apart from
+/// `__s3_security` and merged by maximum, here and in mesh sync
+/// (`sync/core_materializer.rs`), so a settings change made from an older
+/// copy of that row never lowers it (audit S3-6-2 N10, W8).
+pub const STS_NOT_BEFORE_KEY: &str = "__s3_sts_not_before";
+
+/// A revocation is written this far ahead of the clock: it then also covers
+/// sessions that a node whose clock runs slightly ahead stamped before the
+/// revocation (audit S3-6-2 N11). The issuer stamps a session issued
+/// meanwhile just after the threshold, so a new session still works.
+pub const REVOKE_MARGIN_MS: i64 = 5_000;
+
+/// Keys whose value is an instant that only moves forward: the session
+/// thresholds, instance-wide and per parent key.
+pub fn is_monotone_key(key: &str) -> bool {
+    key == STS_NOT_BEFORE_KEY || key.starts_with(STS_REVOKED_PREFIX)
+}
+
+/// A rotation refused because the current key of the kind is too young.
+#[derive(Debug)]
+pub struct RotationTooSoon(pub String);
+
+impl std::fmt::Display for RotationTooSoon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RotationTooSoon {}
+
+fn config_value(c: &rusqlite::Connection, instance_id: &str, key: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(c.query_row(
+        "SELECT value FROM addon_config WHERE addon_id = ?1 AND key = ?2 AND is_secret = 0",
+        rusqlite::params![instance_id, key],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// A stored threshold; 0 when none was written.
+fn threshold(c: &rusqlite::Connection, instance_id: &str, key: &str) -> Result<i64> {
+    match config_value(c, instance_id, key)? {
+        None => Ok(0),
+        Some(v) => v
+            .trim()
+            .parse()
+            .with_context(|| format!("S3 session threshold {key}")),
+    }
+}
+
+/// Moves a threshold forward to `at` (never back) in the caller's
+/// transaction. Returns the threshold now stored.
+fn raise_threshold(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    key: &str,
+    at: i64,
+    actor_user_id: &str,
+) -> Result<i64> {
+    // An unreadable stored value is replaced: the new instant is the only
+    // one known, and refusing would keep the old sessions alive.
+    let held = threshold(tx, instance_id, key).unwrap_or(0);
+    if held >= at {
+        return Ok(held);
+    }
+    repository::upsert_addon_config_value_tx(
+        tx,
+        instance_id,
+        key,
+        &at.to_string(),
+        false,
+        Some(actor_user_id),
+    )?;
+    Ok(at)
+}
+
+fn settings_on(c: &rusqlite::Connection, instance_id: &str) -> Result<SecuritySettings> {
+    let mut s = match config_value(c, instance_id, SETTINGS_KEY)? {
+        None => SecuritySettings::default(),
+        Some(value) => {
             let s: SecuritySettings =
                 serde_json::from_str(&value).context("stored S3 security settings")?;
             s.validate().map_err(|e| anyhow!("{e}"))?;
-            Ok(s)
+            s
         }
-    }
+    };
+    s.sts_not_before_ms = threshold(c, instance_id, STS_NOT_BEFORE_KEY)?;
+    Ok(s)
+}
+
+/// The instance's settings; the defaults when none were stored. The session
+/// threshold comes from its own key ([`STS_NOT_BEFORE_KEY`]).
+pub fn settings(db: &DbPool, instance_id: &str) -> Result<SecuritySettings> {
+    let conn = db.read().map_err(|e| anyhow!("database: {e}"))?;
+    settings_on(&conn, instance_id)
 }
 
 /// What a running instance applies when the stored settings cannot be read.
@@ -86,9 +176,10 @@ pub fn fail_closed() -> SecuritySettings {
 }
 
 /// Stores the settings (replicated with the instance), audit
-/// `s3.security.set`. `sts_not_before_ms` is not taken from `s`: it is kept,
-/// and set to now when STS is switched on or off, so sessions issued before
-/// never work again. Returns the settings as stored.
+/// `s3.security.set` in the same transaction. `sts_not_before_ms` is not
+/// taken from `s`: switching STS on or off moves the session threshold
+/// forward, so sessions issued before never work again. Returns the
+/// settings as stored.
 pub fn set_settings(
     db: &DbPool,
     instance_id: &str,
@@ -97,55 +188,47 @@ pub fn set_settings(
     node_id: &str,
 ) -> Result<SecuritySettings> {
     s.validate().map_err(|e| anyhow!("{e}"))?;
-    // An unreadable stored value counts as STS off: switching it on then
-    // revokes everything older.
-    let before = settings(db, instance_id).unwrap_or_else(|_| fail_closed());
     let mut s = *s;
-    s.sts_not_before_ms = if s.sts_enabled != before.sts_enabled {
-        chrono::Utc::now().timestamp_millis()
-    } else {
-        before.sts_not_before_ms
-    };
-    store_settings(
-        db,
-        instance_id,
-        &s,
-        actor_user_id,
-        node_id,
-        "s3.security.set",
-    )?;
-    Ok(s)
-}
-
-fn store_settings(
-    db: &DbPool,
-    instance_id: &str,
-    s: &SecuritySettings,
-    actor_user_id: &str,
-    node_id: &str,
-    action: &str,
-) -> Result<()> {
-    let value = serde_json::to_string(s)?;
-    repository::upsert_addon_config_value(
-        db,
-        instance_id,
-        SETTINGS_KEY,
-        &value,
-        false,
-        Some(actor_user_id),
-    )?;
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        action,
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&value),
-        None,
-        Some(node_id),
-    )?;
+    repository::with_writer_tx(db, |tx| {
+        // Read inside the write transaction, so a change made in between
+        // cannot be lost. An unreadable stored value counts as STS off:
+        // switching it on then revokes everything older.
+        let before = settings_on(tx, instance_id).unwrap_or_else(|_| fail_closed());
+        s.sts_not_before_ms = if s.sts_enabled != before.sts_enabled {
+            raise_threshold(
+                tx,
+                instance_id,
+                STS_NOT_BEFORE_KEY,
+                chrono::Utc::now().timestamp_millis() + REVOKE_MARGIN_MS,
+                actor_user_id,
+            )?
+        } else {
+            threshold(tx, instance_id, STS_NOT_BEFORE_KEY).unwrap_or(0)
+        };
+        let value = serde_json::to_string(&s)?;
+        repository::upsert_addon_config_value_tx(
+            tx,
+            instance_id,
+            SETTINGS_KEY,
+            &value,
+            false,
+            Some(actor_user_id),
+        )?;
+        let mut details = serde_json::to_value(s)?;
+        details["sts_not_before_ms"] = s.sts_not_before_ms.into();
+        repository::log_audit_tx(
+            tx,
+            Some(actor_user_id),
+            Some(instance_id),
+            "s3.security.set",
+            Some(&format!("s3_instance:{instance_id}")),
+            Some(&details.to_string()),
+            None,
+            Some(node_id),
+        )
+    })?;
     repo::bump_s3_generation();
-    Ok(())
+    Ok(s)
 }
 
 /// Per-parent session revocations: access key -> sessions issued at or
@@ -166,9 +249,10 @@ pub fn session_revocations(
         .collect()
 }
 
-/// Revokes the STS sessions issued until now: of one parent key, or every
-/// session of the instance (`None`). Audit `s3.sts.revoke`. Returns the
-/// instant (ms) sessions must be newer than.
+/// Revokes the STS sessions issued until now (plus [`REVOKE_MARGIN_MS`]):
+/// of one parent key, or every session of the instance (`None`). The
+/// threshold only moves forward; audit `s3.sts.revoke` in the same
+/// transaction. Returns the instant (ms) sessions must be newer than.
 pub fn revoke_sessions(
     db: &DbPool,
     instance_id: &str,
@@ -176,36 +260,33 @@ pub fn revoke_sessions(
     actor_user_id: &str,
     node_id: &str,
 ) -> Result<i64> {
-    let now = chrono::Utc::now().timestamp_millis();
-    match parent {
-        Some(akid) => {
-            repository::upsert_addon_config_value(
-                db,
-                instance_id,
-                &format!("{STS_REVOKED_PREFIX}{akid}"),
-                &now.to_string(),
-                false,
-                Some(actor_user_id),
-            )?;
-            repository::log_audit(
-                db,
-                Some(actor_user_id),
-                Some(instance_id),
-                "s3.sts.revoke",
-                Some(&format!("s3_key:{akid}")),
-                Some(&serde_json::json!({ "parent": akid, "before_ms": now }).to_string()),
-                None,
-                Some(node_id),
-            )?;
-            repo::bump_s3_generation();
-        }
-        None => {
-            let mut s = settings(db, instance_id)?;
-            s.sts_not_before_ms = now;
-            store_settings(db, instance_id, &s, actor_user_id, node_id, "s3.sts.revoke")?;
-        }
-    }
-    Ok(now)
+    let at = chrono::Utc::now().timestamp_millis() + REVOKE_MARGIN_MS;
+    let (key, resource) = match parent {
+        Some(akid) => (
+            format!("{STS_REVOKED_PREFIX}{akid}"),
+            format!("s3_key:{akid}"),
+        ),
+        None => (
+            STS_NOT_BEFORE_KEY.to_string(),
+            format!("s3_instance:{instance_id}"),
+        ),
+    };
+    let until = repository::with_writer_tx(db, |tx| {
+        let until = raise_threshold(tx, instance_id, &key, at, actor_user_id)?;
+        repository::log_audit_tx(
+            tx,
+            Some(actor_user_id),
+            Some(instance_id),
+            "s3.sts.revoke",
+            Some(&resource),
+            Some(&serde_json::json!({ "parent": parent, "before_ms": until }).to_string()),
+            None,
+            Some(node_id),
+        )?;
+        Ok(until)
+    })?;
+    repo::bump_s3_generation();
+    Ok(until)
 }
 
 /// A key opened with this node's cipher.
@@ -317,7 +398,8 @@ pub(crate) fn new_row(
     })
 }
 
-/// Makes the first key of a kind (no current one yet).
+/// Makes the first key of a kind (no current one yet), with audit
+/// `s3.instance_key.create` in the same transaction (audit S3-6-2 N13).
 pub fn create_first(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
@@ -325,52 +407,102 @@ pub fn create_first(
     kind: &str,
 ) -> Result<()> {
     let row = new_row(cipher, instance_id, kind)?;
-    if !repo::s3_instance_key_adopt(db, &row)? {
-        return Ok(());
-    }
-    tracing::info!(instance = %instance_id, kind, key = %row.key_id, "s3 instance key created");
     let node = super::local_node_id();
-    repository::log_audit(
-        db,
-        None,
-        Some(instance_id),
-        "s3.instance_key.create",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&serde_json::json!({ "kind": kind, "key_id": row.key_id, "node": node }).to_string()),
-        None,
-        Some(&node),
-    )?;
+    let created = repository::with_writer_tx(db, |tx| {
+        if !repo::s3_instance_key_adopt_tx(tx, &row)? {
+            return Ok(false);
+        }
+        repository::log_audit_tx(
+            tx,
+            None,
+            Some(instance_id),
+            "s3.instance_key.create",
+            Some(&format!("s3_instance:{instance_id}")),
+            Some(
+                &serde_json::json!({ "kind": kind, "key_id": row.key_id, "node": node })
+                    .to_string(),
+            ),
+            None,
+            Some(&node),
+        )?;
+        Ok(true)
+    })?;
+    if created {
+        repo::bump_s3_generation();
+        tracing::info!(instance = %instance_id, kind, key = %row.key_id, "s3 instance key created");
+    }
     Ok(())
 }
 
 /// Refuses a rotation of `kind` while its current key is younger than the
-/// kind's minimum interval.
-pub fn check_rotation_interval(db: &DbPool, instance_id: &str, kind: &str) -> Result<()> {
+/// kind's minimum interval. Runs inside the rotation's transaction, so two
+/// rotations at once cannot both pass it (audit S3-6-2 W8).
+fn check_rotation_interval(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    kind: &str,
+    now: i64,
+) -> Result<()> {
     let min = match kind {
         KIND_KEK => KEK_ROTATE_MIN_INTERVAL_MS,
         _ => STS_ROTATE_MIN_INTERVAL_MS,
     };
-    let newest = repo::s3_instance_key_list(db, Some(instance_id))?
-        .into_iter()
-        .filter(|k| k.kind == kind && k.retired_at.is_none())
-        .map(|k| k.created_at)
-        .max();
-    let now = chrono::Utc::now().timestamp_millis();
+    let newest: Option<i64> = tx.query_row(
+        "SELECT MAX(created_at) FROM s3_instance_keys \
+         WHERE instance_id = ?1 AND kind = ?2 AND retired_at IS NULL",
+        rusqlite::params![instance_id, kind],
+        |r| r.get(0),
+    )?;
     if let Some(at) = newest {
         if now - at < min {
-            bail!(
+            return Err(RotationTooSoon(format!(
                 "the current {kind} key is only {} s old; rotate again after {} s",
                 (now - at) / 1000,
                 min / 1000
-            );
+            ))
+            .into());
         }
     }
     Ok(())
 }
 
+/// Makes a new key of `kind` current and retires the others, with its audit
+/// row, in one transaction. `checked`: refuse while the current key is
+/// younger than the kind's minimum interval ([`RotationTooSoon`]).
+pub(crate) fn rotate_in(
+    tx: &rusqlite::Transaction<'_>,
+    row: &repo::DbS3InstanceKey,
+    checked: bool,
+    action: &str,
+    actor_user_id: &str,
+    node_id: &str,
+) -> Result<Vec<String>> {
+    if checked {
+        check_rotation_interval(tx, &row.instance_id, &row.kind, row.created_at)?;
+    }
+    let retired = repo::s3_instance_key_rotate_tx(tx, row)?;
+    let id_field = if row.kind == KIND_KEK {
+        "kek_id"
+    } else {
+        "sts_key_id"
+    };
+    repository::log_audit_tx(
+        tx,
+        Some(actor_user_id),
+        Some(&row.instance_id),
+        action,
+        Some(&format!("s3_instance:{}", row.instance_id)),
+        Some(&serde_json::json!({ id_field: row.key_id, "retired": retired }).to_string()),
+        None,
+        Some(node_id),
+    )?;
+    Ok(retired)
+}
+
 /// KEK rotation: a new current KEK, every other one retired, audit
 /// `s3.kek.rotate`; the re-wrap task of the instance on this node is woken.
-/// Returns (new id, retired ids).
+/// Refused ([`RotationTooSoon`]) while the current KEK is younger than
+/// [`KEK_ROTATE_MIN_INTERVAL_MS`]. Returns (new id, retired ids).
 pub fn rotate_kek(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
@@ -379,17 +511,10 @@ pub fn rotate_kek(
     node_id: &str,
 ) -> Result<(String, Vec<String>)> {
     let row = new_row(cipher, instance_id, KIND_KEK)?;
-    let retired = repo::s3_instance_key_rotate(db, &row)?;
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        "s3.kek.rotate",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&serde_json::json!({ "kek_id": row.key_id, "retired": retired }).to_string()),
-        None,
-        Some(node_id),
-    )?;
+    let retired = repository::with_writer_tx(db, |tx| {
+        rotate_in(tx, &row, true, "s3.kek.rotate", actor_user_id, node_id)
+    })?;
+    repo::bump_s3_generation();
     if let Some(run) = super::running(instance_id) {
         run.rewrap.notify_one();
     }
@@ -398,7 +523,8 @@ pub fn rotate_kek(
 
 /// STS key rotation: a new current STS key, the others retired; sessions
 /// made with a retired key are refused at once (W5). Audit `s3.sts.rotate`.
-/// Returns (new id, retired ids).
+/// Refused ([`RotationTooSoon`]) while the current key is younger than
+/// [`STS_ROTATE_MIN_INTERVAL_MS`]. Returns (new id, retired ids).
 pub fn rotate_sts(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
@@ -407,17 +533,9 @@ pub fn rotate_sts(
     node_id: &str,
 ) -> Result<(String, Vec<String>)> {
     let row = new_row(cipher, instance_id, KIND_STS)?;
-    let retired = repo::s3_instance_key_rotate(db, &row)?;
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        "s3.sts.rotate",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&serde_json::json!({ "sts_key_id": row.key_id, "retired": retired }).to_string()),
-        None,
-        Some(node_id),
-    )?;
+    let retired = repository::with_writer_tx(db, |tx| {
+        rotate_in(tx, &row, true, "s3.sts.rotate", actor_user_id, node_id)
+    })?;
     repo::bump_s3_generation();
     Ok((row.key_id, retired))
 }
@@ -520,4 +638,155 @@ pub fn spawn_rewrap(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INSTANCE: &str = "s3-x";
+
+    fn db() -> DbPool {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        std::sync::Arc::new(crate::db::Db::from_connection(conn))
+    }
+
+    fn sql(db: &DbPool, batch: &str) {
+        repository::with_writer_tx(db, |tx| Ok(tx.execute_batch(batch)?)).unwrap();
+    }
+
+    fn audited(db: &DbPool, action: &str) -> usize {
+        db.read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = ?1",
+                [action],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap() as usize
+    }
+
+    fn now() -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+
+    fn fail_audit(db: &DbPool, action: &str) {
+        sql(
+            db,
+            &format!(
+                "CREATE TRIGGER fail BEFORE INSERT ON audit_log WHEN NEW.action = '{action}' \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ),
+        );
+    }
+
+    /// The session thresholds are written a few seconds ahead of this
+    /// node's clock (N11), live in their own keys and only move forward: a
+    /// settings value that still carries a threshold (written by an older
+    /// node) does not lower it, a stored later threshold is kept, and a
+    /// per-key revocation is its own threshold (audit S3-6-2 N10, W8).
+    #[test]
+    fn session_thresholds_run_ahead_of_the_clock_and_never_move_back() {
+        let db = db();
+        let from = now();
+        let until = revoke_sessions(&db, INSTANCE, None, "root", "n1").unwrap();
+        assert!(until >= from + REVOKE_MARGIN_MS, "{until} {from}");
+        assert!(until <= now() + REVOKE_MARGIN_MS);
+        assert_eq!(settings(&db, INSTANCE).unwrap().sts_not_before_ms, until);
+
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            SETTINGS_KEY,
+            r#"{"block_public_access":true,"sts_enabled":true,"sts_max_session_secs":3600,"sts_not_before_ms":1}"#,
+            false,
+            None,
+        )
+        .unwrap();
+        let s = settings(&db, INSTANCE).unwrap();
+        assert_eq!(s.sts_max_session_secs, 3600);
+        assert_eq!(s.sts_not_before_ms, until);
+
+        let later = until + 3_600_000;
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            STS_NOT_BEFORE_KEY,
+            &later.to_string(),
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            revoke_sessions(&db, INSTANCE, None, "root", "n1").unwrap(),
+            later
+        );
+        // Switching STS off keeps the later threshold too.
+        let off = set_settings(
+            &db,
+            INSTANCE,
+            &SecuritySettings {
+                sts_enabled: false,
+                ..s
+            },
+            "root",
+            "n1",
+        )
+        .unwrap();
+        assert_eq!(off.sts_not_before_ms, later);
+
+        let akid = "TFKEYAAAAAAAAAAAAAAA";
+        let mine = revoke_sessions(&db, INSTANCE, Some(akid), "root", "n1").unwrap();
+        assert!(mine >= from + REVOKE_MARGIN_MS && mine < later);
+        assert_eq!(session_revocations(&db, INSTANCE).unwrap()[akid], mine);
+        assert_eq!(settings(&db, INSTANCE).unwrap().sts_not_before_ms, later);
+        assert_eq!(audited(&db, "s3.sts.revoke"), 3);
+    }
+
+    /// A settings change, a revocation and the first key of a kind commit
+    /// together with their audit row: when the row cannot be written,
+    /// nothing changed (audit S3-6-2 D12, N13).
+    #[test]
+    fn security_changes_without_their_audit_row_change_nothing() {
+        let cipher = crate::crypto::SettingsCipher::new(&[1u8; 32]);
+        let db = db();
+        let off = SecuritySettings {
+            sts_enabled: false,
+            ..SecuritySettings::default()
+        };
+
+        fail_audit(&db, "s3.security.set");
+        assert!(set_settings(&db, INSTANCE, &off, "root", "n1").is_err());
+        assert_eq!(
+            settings(&db, INSTANCE).unwrap(),
+            SecuritySettings::default()
+        );
+        sql(&db, "DROP TRIGGER fail;");
+        let stored = set_settings(&db, INSTANCE, &off, "root", "n1").unwrap();
+        assert!(!stored.sts_enabled && stored.sts_not_before_ms > 0);
+        assert_eq!(audited(&db, "s3.security.set"), 1);
+
+        fail_audit(&db, "s3.sts.revoke");
+        assert!(
+            revoke_sessions(&db, INSTANCE, Some("TFKEYBBBBBBBBBBBBBBB"), "root", "n1").is_err()
+        );
+        assert!(session_revocations(&db, INSTANCE).unwrap().is_empty());
+        sql(&db, "DROP TRIGGER fail;");
+
+        fail_audit(&db, "s3.instance_key.create");
+        assert!(create_first(&db, &cipher, INSTANCE, KIND_KEK).is_err());
+        assert!(repo::s3_instance_key_list(&db, Some(INSTANCE))
+            .unwrap()
+            .is_empty());
+        sql(&db, "DROP TRIGGER fail;");
+        create_first(&db, &cipher, INSTANCE, KIND_KEK).unwrap();
+        assert_eq!(
+            repo::s3_instance_key_list(&db, Some(INSTANCE))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(audited(&db, "s3.instance_key.create"), 1);
+    }
 }

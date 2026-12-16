@@ -14,16 +14,25 @@
 //         - ZFS: `zfs get -H -o value encryption <dataset>` ("off" or a
 //           cipher);
 //         - a block device: its device-mapper stack in sysfs, followed down
-//           through `slaves/`: a `CRYPT-` dm uuid (LUKS1/LUKS2/plain
-//           dm-crypt) is encrypted; LVM, MD RAID and multipath are encrypted
-//           only when every device below is; a plain disk or partition with
-//           no crypt layer is not encrypted;
+//           through `slaves/`: a dm-crypt target (dm uuid `CRYPT-LUKS1`,
+//           `CRYPT-LUKS2`, `CRYPT-PLAIN`, `CRYPT-BITLK`, `CRYPT-TCRYPT`) is
+//           encrypted; dm-integrity and dm-verity (`CRYPT-INTEGRITY`,
+//           `CRYPT-VERITY`, which encrypt nothing), LVM, MD RAID and
+//           multipath are encrypted only when every device below is; a
+//           plain disk or partition with no crypt layer is not encrypted
+//           (an encrypting array or self-encrypting disk is invisible here
+//           and also counts as not encrypted, the safe direction);
 //         - btrfs (a virtual device number, possibly several devices): every
 //           member listed in `/sys/fs/btrfs/<fsid>/devices`, classified as
 //           above; encrypted only when every member is.
-//       Anything else (network and FUSE file systems, loop devices, other
-//       virtual device numbers, an unreadable sysfs, another OS) is
-//       `unknown`: the answer is never a guess of "encrypted".
+//       Every mount below the path counts too (a `data/` on another disk):
+//       the volume is encrypted only when all of them are. Anything else
+//       (network and FUSE file systems, loop devices, other virtual device
+//       numbers, a path that does not resolve, a sysfs entry that does not
+//       read, another OS) is `unknown`: the answer is never a guess, and an
+//       incomplete reading never gives "encrypted" or "not encrypted"
+//       (audit S3-6-2 N8, W9). A LUKS mapping with `cipher_null` (during
+//       `cryptsetup reencrypt --encrypt`) is not told apart from a real one.
 // =============================================================================
 
 use std::path::{Path, PathBuf};
@@ -71,7 +80,17 @@ const CACHE_TTL: Duration = Duration::from_secs(600);
 pub fn detect(path: &Path) -> VolumeEncryption {
     static CACHE: parking_lot::Mutex<Vec<(PathBuf, Instant, VolumeEncryption)>> =
         parking_lot::Mutex::new(Vec::new());
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // A path that does not resolve would be classified by the mount above
+    // it, which is not where the data lives.
+    let path = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) => {
+            return VolumeEncryption::new(
+                State::Unknown,
+                format!("{}: path not accessible ({e})", path.display()),
+            )
+        }
+    };
     if let Some((_, _, v)) = CACHE
         .lock()
         .iter()
@@ -96,10 +115,16 @@ fn detect_uncached(_path: &Path) -> VolumeEncryption {
     VolumeEncryption::new(State::Unknown, "volume encryption is checked on Linux only")
 }
 
+/// Where the `zfs` tool is looked for: never through `PATH`, which the
+/// service's environment may point anywhere.
+#[cfg(target_os = "linux")]
+const ZFS_PATHS: &[&str] = &["/usr/sbin/zfs", "/sbin/zfs", "/usr/local/sbin/zfs"];
+
 /// `zfs get -H -o value encryption <dataset>`; `None` when it cannot run.
 #[cfg(target_os = "linux")]
 fn zfs_encryption(dataset: &str) -> Option<String> {
-    let out = std::process::Command::new("zfs")
+    let zfs = ZFS_PATHS.iter().find(|p| Path::new(p).is_file())?;
+    let out = std::process::Command::new(zfs)
         .args(["get", "-H", "-o", "value", "encryption", dataset])
         .stdin(std::process::Stdio::null())
         .output()
@@ -194,6 +219,29 @@ pub(crate) fn detect_in(
     let Some(m) = mount_of(&mounts, path) else {
         return VolumeEncryption::new(State::Unknown, "no mount holds the volume");
     };
+    let mut v = of_mount(root, m, zfs);
+    // Mounts below the path hold part of the volume as well.
+    for under in mounts
+        .iter()
+        .filter(|u| u.mount_point != path && u.mount_point.starts_with(path))
+    {
+        let u = of_mount(root, under, zfs);
+        v.state = combine(v.state, u.state);
+        v.detail = format!("{}; {}", v.detail, u.detail);
+    }
+    v
+}
+
+/// Both parts encrypted: encrypted; one not: not; otherwise unknown.
+fn combine(a: State, b: State) -> State {
+    match (a, b) {
+        (State::NotEncrypted, _) | (_, State::NotEncrypted) => State::NotEncrypted,
+        (State::Unknown, _) | (_, State::Unknown) => State::Unknown,
+        _ => State::Encrypted,
+    }
+}
+
+fn of_mount(root: &Path, m: &Mount, zfs: &dyn Fn(&str) -> Option<String>) -> VolumeEncryption {
     let at = m.mount_point.display();
     match m.fstype.as_str() {
         "zfs" => match zfs(&m.source) {
@@ -270,18 +318,29 @@ fn classify(root: &Path, dev: &Path, depth: usize) -> (State, String) {
     if depth > 8 || !dev.is_dir() {
         return (State::Unknown, format!("device {name} not found in sysfs"));
     }
-    if let Ok(uuid) = std::fs::read_to_string(dev.join("dm/uuid")) {
+    if dev.join("dm").is_dir() {
+        let Ok(uuid) = std::fs::read_to_string(dev.join("dm/uuid")) else {
+            return (
+                State::Unknown,
+                format!("{name}: device-mapper uuid not readable"),
+            );
+        };
         let uuid = uuid.trim();
-        if uuid.starts_with("CRYPT-") {
-            let kind = uuid.split('-').nth(1).unwrap_or("dm-crypt");
+        let mut parts = uuid.split('-');
+        let (target, kind) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        // dm-integrity and dm-verity also name themselves `CRYPT-`.
+        if target == "CRYPT" && ["LUKS1", "LUKS2", "PLAIN", "BITLK", "TCRYPT"].contains(&kind) {
             return (State::Encrypted, format!("dm-crypt {kind}"));
         }
-        return below(
-            root,
-            &dev.join("slaves"),
-            depth,
-            &format!("device-mapper {}", uuid.split('-').next().unwrap_or("?")),
-        );
+        let what = if target == "CRYPT" {
+            format!("device-mapper {kind}")
+        } else {
+            format!(
+                "device-mapper {}",
+                if target.is_empty() { "?" } else { target }
+            )
+        };
+        return below(root, &dev.join("slaves"), depth, &what);
     }
     if dev.join("md").is_dir() {
         return below(root, &dev.join("slaves"), depth, "MD RAID");
@@ -315,10 +374,16 @@ fn below(root: &Path, members: &Path, depth: usize, what: &str) -> (State, Strin
             format!("{what}: devices below not readable"),
         );
     };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+    // A member that does not read leaves the list incomplete: unknown.
+    let Ok(mut names) = rd
+        .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<std::io::Result<Vec<String>>>()
+    else {
+        return (
+            State::Unknown,
+            format!("{what}: devices below not readable"),
+        );
+    };
     names.sort();
     if names.is_empty() {
         return (State::Unknown, format!("{what}: no devices below"));
@@ -327,11 +392,7 @@ fn below(root: &Path, members: &Path, depth: usize, what: &str) -> (State, Strin
     let mut state = State::Encrypted;
     for n in &names {
         let (s, d) = classify(root, &root.join("sys/class/block").join(n), depth + 1);
-        state = match (state, s) {
-            (State::NotEncrypted, _) | (_, State::NotEncrypted) => State::NotEncrypted,
-            (State::Unknown, _) | (_, State::Unknown) => State::Unknown,
-            _ => State::Encrypted,
-        };
+        state = combine(state, s);
         parts.push(format!("{n}: {d}"));
     }
     (state, format!("{what} over [{}]", parts.join("; ")))
@@ -373,8 +434,25 @@ mod tests {
              47 1 9:9 / /gone rw - ext4 /dev/sdz rw\n\
              48 1 253:0 / /with\\040space rw - ext4 /dev/mapper/data rw\n\
              49 1 0:56 / /btrcrypt rw - btrfs /dev/mapper/luks-b rw\n\
-             50 1 0:57 / /btrmixed rw - btrfs /dev/sdf1 rw\n",
+             50 1 0:57 / /btrmixed rw - btrfs /dev/sdf1 rw\n\
+             51 1 253:4 / /integrity rw - xfs /dev/mapper/int rw\n\
+             52 1 253:5 / /verity rw - ext4 /dev/mapper/ver rw\n\
+             53 1 253:6 / /nouuid rw - ext4 /dev/mapper/odd rw\n\
+             54 1 253:0 / /vol2 rw - ext4 /dev/mapper/data rw\n\
+             55 54 8:2 / /vol2/data rw - xfs /dev/sda2 rw\n\
+             56 1 253:7 / /tcrypt rw - ext4 /dev/mapper/tc rw\n",
         );
+        // Audit S3-6-2 N8: dm-integrity names itself CRYPT- and encrypts
+        // nothing; dm-verity over LUKS is encrypted below; a dm device
+        // whose uuid does not read is unknown (W9), never "plain".
+        file(root, "sys/dev/block/253:4/dm/uuid", "CRYPT-INTEGRITY-int\n");
+        file(root, "sys/dev/block/253:4/slaves/sda3", "");
+        file(root, "sys/class/block/sda3/partition", "3\n");
+        file(root, "sys/dev/block/253:5/dm/uuid", "CRYPT-VERITY-ver\n");
+        file(root, "sys/dev/block/253:5/slaves/dm-9", "");
+        file(root, "sys/class/block/dm-9/dm/uuid", "CRYPT-LUKS2-d\n");
+        std::fs::create_dir_all(root.join("sys/dev/block/253:6/dm/uuid")).unwrap();
+        file(root, "sys/dev/block/253:7/dm/uuid", "CRYPT-TCRYPT-tc\n");
         file(
             root,
             "sys/dev/block/253:0/dm/uuid",
@@ -454,6 +532,17 @@ mod tests {
         assert_eq!(state("/loop/vol"), State::Unknown);
         assert_eq!(state("/gone/vol"), State::Unknown, "device not in sysfs");
         assert_eq!(state("/with space/vol"), State::Encrypted);
+        assert_eq!(state("/integrity/vol"), State::NotEncrypted, "dm-integrity");
+        assert_eq!(
+            state("/verity/vol"),
+            State::Encrypted,
+            "dm-verity over LUKS"
+        );
+        assert_eq!(state("/nouuid/vol"), State::Unknown, "dm uuid unreadable");
+        assert_eq!(state("/tcrypt/vol"), State::Encrypted);
+        // A plain mount below the volume path: part of the volume is plain.
+        assert_eq!(state("/vol2"), State::NotEncrypted, "plain data/ below");
+        assert_eq!(state("/vol2/data/x"), State::NotEncrypted);
         assert_eq!(
             state("/srv/vol"),
             State::NotEncrypted,
@@ -473,5 +562,14 @@ mod tests {
             detect_in(empty.path(), Path::new("/data"), &zfs).state,
             State::Unknown
         );
+    }
+
+    /// Audit S3-6-2 W9: a volume path that does not resolve (not mounted,
+    /// removed) is unknown, not the state of the mount above it.
+    #[test]
+    fn a_path_that_does_not_resolve_is_unknown() {
+        let v = detect(Path::new("/nonexistent-tentaflow-s3-volume/vol"));
+        assert_eq!(v.state, State::Unknown, "{}", v.detail);
+        assert!(v.detail.contains("not accessible"), "{}", v.detail);
     }
 }

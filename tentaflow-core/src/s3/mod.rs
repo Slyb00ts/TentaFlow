@@ -519,6 +519,12 @@ fn start_locked(
     };
     cfg.region = settings.region.clone();
     cfg.ids = Some((instance_id.to_string(), node_id.to_string()));
+    // Owner decision P14: an instance that keeps buckets on this node needs
+    // its volume's identity file; without it the path is not the volume (not
+    // mounted, not unlocked, changed) and nothing is written there.
+    cfg.expect_initialized = repo::s3_bucket_list(db, instance_id)?
+        .iter()
+        .any(|b| b.home_node == node_id);
     let engine = Engine::open(cfg, platform.clone())
         .with_context(|| format!("volume {}", settings.volume_path))?;
     let (cert, key) = tls_paths(&settings)?;
@@ -591,10 +597,9 @@ fn start_locked(
             instance_id.to_string(),
             rewrap.clone(),
         ));
-        tasks.push(native::spawn_teardown_publisher(
-            db.clone(),
+        tasks.push(spawn_settings_report(
+            engine.clone(),
             instance_id.to_string(),
-            PathBuf::from(&settings.volume_path),
         ));
     }
     Ok(Running {
@@ -611,6 +616,27 @@ fn start_locked(
         tasks: Mutex::new(tasks),
         listeners_done: Mutex::new(listeners_done),
         listeners,
+    })
+}
+
+/// Names, once after the start, the buckets whose stored settings this
+/// build does not read (a policy stored before a stricter parser, audit
+/// S3-6-2 N16): their requests fail closed until an administrator replaces
+/// the setting (`S3BucketPolicySet`). The node status lists them as well.
+fn spawn_settings_report(engine: Arc<Engine>, instance_id: String) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        match engine.unreadable_settings().await {
+            Ok(list) => {
+                for (bucket, why) in list {
+                    tracing::error!(
+                        "s3 instance {instance_id}: bucket {bucket} has settings this build \
+                         does not read ({why}); its requests are refused until the setting \
+                         is replaced"
+                    );
+                }
+            }
+            Err(e) => tracing::warn!("s3 instance {instance_id}: settings check failed: {e}"),
+        }
     })
 }
 
@@ -648,4 +674,82 @@ fn stop_locked(instance_id: &str) {
     run.engine.close();
     run.log.close();
     tracing::info!("s3 instance {instance_id}: stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Owner decision P14 (audit S3-6-2 N5): an instance that keeps buckets
+    /// on this node does not start on a path without its volume's identity
+    /// file (the volume not mounted or not unlocked, a changed path):
+    /// nothing is written to the path and the node status names the reason.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_instance_with_buckets_does_not_start_without_its_volume() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("mnt");
+        std::fs::create_dir(&mount).unwrap();
+        let instance = "s3-0000cccc";
+        let node = local_node_id();
+        let settings = S3NodeSettings {
+            volume_path: mount.display().to_string(),
+            bind: "127.0.0.1:0".into(),
+            plain_bind: None,
+            region: "us-east-1".into(),
+            tls_cert_path: None,
+            tls_key_path: None,
+            durability: "strict".into(),
+            access_log_retention_days: 30,
+            access_log_archive_days: 365,
+        };
+        repository::upsert_addon_config_value(
+            &db,
+            instance,
+            &settings_key(&node),
+            &serde_json::to_string(&settings).unwrap(),
+            false,
+            None,
+        )
+        .unwrap();
+        let row = repo::DbS3Bucket {
+            instance_id: instance.into(),
+            bucket: "wyniki".into(),
+            bucket_id: "0123456789abcdef0123456789abcdef".into(),
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+            owner_kind: "user".into(),
+            owner_id: "u-1".into(),
+            project_id: None,
+            created_at: 1,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: node.clone(),
+            replica_node: None,
+            generation: 1,
+            updated_at: 1,
+            compliance_archive: false,
+        };
+        repo::s3_bucket_insert(&db, &row, None, None).unwrap();
+
+        let err = start(&db, instance, &dir.path().join("data")).unwrap_err();
+        assert!(format!("{err:#}").contains("no identity file"), "{err:#}");
+        let shown = last_error(instance).unwrap();
+        assert!(shown.contains("not mounted or not unlocked"), "{shown}");
+        assert_eq!(
+            std::fs::read_dir(&mount).unwrap().count(),
+            0,
+            "nothing written to the path"
+        );
+        assert!(running(instance).is_none());
+    }
 }

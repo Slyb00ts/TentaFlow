@@ -239,7 +239,13 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             &operation.body.hlc_timestamp,
         ),
     };
-    if lww_tracked && !wins(&tx)? {
+    // The session thresholds of an S3 instance only move forward: they are
+    // merged by maximum whatever the order of arrival (audit S3-6-2 N10,
+    // W8), so the last-writer order does not apply to them.
+    let max_merged = descriptor.kind == CoreSyncResourceKind::AddonConfig
+        && operation.body.action != ActionType::Delete
+        && field_string(operation, "key").is_ok_and(|k| crate::s3::security::is_monotone_key(&k));
+    if lww_tracked && !max_merged && !wins(&tx)? {
         let merged = if descriptor.kind == CoreSyncResourceKind::BusSchemaSubject {
             merge_losing_bus_schema_subject(&tx, operation)?
         } else {
@@ -400,7 +406,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         }
     };
 
-    if lww_tracked && authorized {
+    if lww_tracked && authorized && !max_merged {
         upsert_resource_version(
             &tx,
             &operation.body.resource_type,
@@ -701,6 +707,23 @@ fn apply_addon_instance(
             .map_err(sql_error)
             .and_then(require_existing(operation)),
         ActionType::Delete => {
+            // The keys of a removed S3 instance stay on every node (owner
+            // decision P13, SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md §18.4);
+            // its organization is recorded before the instance's rows go,
+            // so the administrators of that organization can export and
+            // purge them.
+            tx.execute(
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
+                 SELECT ?1, ?2, ?3 WHERE EXISTS \
+                    (SELECT 1 FROM s3_instance_keys WHERE instance_id = ?1) \
+                 ON CONFLICT(instance_id) DO NOTHING",
+                rusqlite::params![
+                    addon_id,
+                    operation.body.org_id,
+                    chrono::Utc::now().timestamp_millis()
+                ],
+            )
+            .map_err(sql_error)?;
             // Purge scoped rows too (no FKs) so a later reinstall of the same
             // addon_id never inherits stale synced config/limits/rules. Mirrors
             // the local uninstall cleanup. Per-instance SQLite file + data dir
@@ -753,15 +776,43 @@ fn apply_addon_config(
     let addon_id = field_string(operation, "addon_id")?;
     let key = field_string(operation, "key")?;
     match operation.body.action {
-        ActionType::Insert | ActionType::Update => tx
-            .execute(
-                "INSERT INTO addon_config (addon_id, key, value, is_secret, updated_at) \
-                 VALUES (?1, ?2, ?3, 0, datetime('now')) \
-                 ON CONFLICT(addon_id, key) DO UPDATE SET \
-                    value = excluded.value, is_secret = 0, updated_at = datetime('now')",
-                rusqlite::params![addon_id, key, field_string(operation, "value")?],
-            )
-            .map_err(sql_error),
+        ActionType::Insert | ActionType::Update => {
+            // A threshold that would move back is not applied (see
+            // `max_merged` in `apply_core_operation`).
+            let only_forward = if crate::s3::security::is_monotone_key(&key) {
+                " WHERE CAST(excluded.value AS INTEGER) > CAST(addon_config.value AS INTEGER)"
+            } else {
+                ""
+            };
+            let rows = tx
+                .execute(
+                    &format!(
+                        "INSERT INTO addon_config (addon_id, key, value, is_secret, updated_at) \
+                         VALUES (?1, ?2, ?3, 0, datetime('now')) \
+                         ON CONFLICT(addon_id, key) DO UPDATE SET \
+                            value = excluded.value, is_secret = 0, updated_at = datetime('now')\
+                         {only_forward}"
+                    ),
+                    rusqlite::params![addon_id, key, field_string(operation, "value")?],
+                )
+                .map_err(sql_error)?;
+            // A node that announces itself as a host of an S3 instance gets
+            // its data keys (SharedSecretsSync); the first announcement of
+            // each node is recorded and audited, so the console can show it
+            // (audit S3-6-2 N4, until the cluster work of S3-8).
+            if let Some(node) = key.strip_prefix(crate::db::repository::s3::S3_NODE_SETTINGS_PREFIX)
+            {
+                crate::db::repository::s3::s3_host_announcement_record_tx(
+                    tx,
+                    &addon_id,
+                    node,
+                    &operation.body.actor_node_id,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+                .map_err(|e| SyncLedgerError::Runtime(format!("{e:#}")))?;
+            }
+            Ok(rows)
+        }
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM addon_config WHERE addon_id = ?1 AND key = ?2",
@@ -11576,6 +11627,123 @@ mod tests {
                 .unwrap();
         assert_ne!(subject.generation, 0);
         assert_eq!(version.subject_generation, subject.generation);
+    }
+
+    fn addon_config_op(addon_id: &str, key: &str, value: &str, actor: &str) -> SyncOperation {
+        let mut op = matrix_operation(
+            "core.addon_config",
+            "addon_config",
+            "addon_id,key",
+            &[addon_id, key],
+            ActionType::Insert,
+            field_map(&[
+                ("addon_id", FieldValue::String(addon_id.into())),
+                ("key", FieldValue::String(key.into())),
+                ("value", FieldValue::String(value.into())),
+            ]),
+        );
+        op.body.resource_id = format!("{addon_id}:{key}");
+        op.body.actor_node_id = actor.to_string();
+        op.body.hlc_timestamp.node_id = actor.to_string();
+        op
+    }
+
+    fn config_value(db: &crate::db::DbPool, addon_id: &str, key: &str) -> Option<String> {
+        db.read()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM addon_config WHERE addon_id = ?1 AND key = ?2",
+                rusqlite::params![addon_id, key],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    /// Audit S3-6-2 N10, W8: the session thresholds of an S3 instance merge
+    /// by maximum, whatever the order and the timestamps of the operations
+    /// that carry them; any other setting stays last-writer-wins.
+    #[test]
+    fn s3_session_thresholds_never_move_back_in_sync() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let instance = "s3-aaaaaaaa";
+        for key in ["__s3_sts_not_before", "__s3_sts_revoked/TFKEY"] {
+            apply_core_operation(
+                &db,
+                &at_wall_time(addon_config_op(instance, key, "2000", "a"), 10),
+            )
+            .unwrap();
+            // Later by the clock, lower by value: the threshold stays.
+            apply_core_operation(
+                &db,
+                &at_wall_time(addon_config_op(instance, key, "1000", "b"), 20),
+            )
+            .unwrap();
+            assert_eq!(
+                config_value(&db, instance, key).as_deref(),
+                Some("2000"),
+                "{key}"
+            );
+            // Earlier by the clock, higher by value: it still moves forward.
+            apply_core_operation(
+                &db,
+                &at_wall_time(addon_config_op(instance, key, "3000", "c"), 5),
+            )
+            .unwrap();
+            assert_eq!(
+                config_value(&db, instance, key).as_deref(),
+                Some("3000"),
+                "{key}"
+            );
+        }
+        let other = "__s3_security";
+        apply_core_operation(
+            &db,
+            &at_wall_time(addon_config_op(instance, other, "{\"b\":2}", "a"), 10),
+        )
+        .unwrap();
+        apply_core_operation(
+            &db,
+            &at_wall_time(addon_config_op(instance, other, "{\"b\":1}", "b"), 5),
+        )
+        .unwrap();
+        assert_eq!(
+            config_value(&db, instance, other).as_deref(),
+            Some("{\"b\":2}")
+        );
+    }
+
+    /// Audit S3-6-2 N4: the first time a node announces itself as a host of
+    /// an S3 instance it is recorded and audited, once; later settings of
+    /// the same node are not news.
+    #[test]
+    fn a_new_s3_host_is_recorded_and_audited_once() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let instance = "s3-aaaaaaaa";
+        for (wall, bind) in [(10, "0.0.0.0:9000"), (20, "0.0.0.0:9001")] {
+            apply_core_operation(
+                &db,
+                &at_wall_time(
+                    addon_config_op(instance, "__s3_node/node-c", bind, "node-c"),
+                    wall,
+                ),
+            )
+            .unwrap();
+        }
+        let seen = repository::s3::s3_host_announcements(&db, instance, 1).unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "node-c");
+        let audited: Vec<String> = db
+            .read()
+            .unwrap()
+            .prepare("SELECT details FROM audit_log WHERE action = 's3.instance.host_added'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(audited.len(), 1, "{audited:?}");
+        assert!(audited[0].contains("node-c"));
     }
 }
 

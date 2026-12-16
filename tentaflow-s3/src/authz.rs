@@ -90,6 +90,7 @@ fn is_lock_operation(operation: &str) -> bool {
         "BypassGovernanceRetention"
             | "PutObjectRetention"
             | "PutObjectLegalHold"
+            | "RemoveObjectLegalHold"
             | "PutObjectLockConfiguration"
     )
 }
@@ -297,6 +298,8 @@ mod tests {
             display_name: ak.into(),
             policy_ids: vec![format!("arn:aws:iam::t:user/{ak}")],
             session_key: None,
+            session_name: None,
+            tenant: None,
         }
     }
 
@@ -333,7 +336,8 @@ mod tests {
       {"Effect":"Deny","Principal":"*","NotAction":"s3:GetObject","Resource":"arn:aws:s3:::b/ro/*"},
       {"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::t:user/oth"},"Action":"s3:GetObject",
        "NotResource":["arn:aws:s3:::b/shared/*","arn:aws:s3:::b/wide/*","arn:aws:s3:::b/put/*"]},
-      {"Effect":"Allow","Principal":{"AWS":"*"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/aws-public/*"}
+      {"Effect":"Allow","Principal":{"AWS":"*"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/aws-public/*"},
+      {"Effect":"Deny","Principal":"*","Action":"s3:PutObjectLegalHold","Resource":"arn:aws:s3:::b/held/*"}
     ]}"#;
 
     const SESSION_DENY_SHARED: &str = r#"{"Statement":[
@@ -616,6 +620,51 @@ mod tests {
                 "BypassGovernanceRetention",
                 Some("x/1"),
                 false,
+            ),
+            // Owner decision P11: removing a legal hold is its own
+            // operation; no bucket policy grants it, a Deny of
+            // s3:PutObjectLegalHold covers it, a session needs the action.
+            (
+                "owner removes a legal hold",
+                caller(Some("own"), None, true),
+                "RemoveObjectLegalHold",
+                Some("wide/1"),
+                true,
+            ),
+            (
+                "policy s3:* grants no legal hold removal",
+                caller(Some("oth"), None, true),
+                "RemoveObjectLegalHold",
+                Some("wide/1"),
+                false,
+            ),
+            (
+                "policy s3:PutObject* grants no legal hold removal",
+                caller(Some("oth"), None, true),
+                "RemoveObjectLegalHold",
+                Some("put/1"),
+                false,
+            ),
+            (
+                "deny of s3:PutObjectLegalHold covers the removal",
+                caller(Some("own"), None, true),
+                "RemoveObjectLegalHold",
+                Some("held/1"),
+                false,
+            ),
+            (
+                "session without the action removes no legal hold",
+                caller(Some("own"), Some(SESSION_READ_X), true),
+                "RemoveObjectLegalHold",
+                Some("x/1"),
+                false,
+            ),
+            (
+                "session with the action removes a legal hold",
+                caller(Some("own"), Some(SESSION_ALL), true),
+                "RemoveObjectLegalHold",
+                Some("x/1"),
+                true,
             ),
             // Lockout protection only for the policy operations, only with
             // the administrator's own rights (D3).

@@ -322,7 +322,37 @@ impl S3Route for AssumeRoleRoute {
                 ));
             }
         };
+        // A revocation is written a few seconds ahead of the clock, so it
+        // also covers sessions of nodes whose clocks run slightly ahead
+        // (audit S3-6-2 N11). A session issued meanwhile is stamped just
+        // after it: issued after the revocation, it must not be born
+        // revoked.
+        let revoked_until = match self
+            .platform
+            .sessions_revoked_until(&parent.access_key)
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!("s3: session revocations unreadable: {e}");
+                return Ok(sts_error(
+                    S::INTERNAL_SERVER_ERROR,
+                    "InternalFailure",
+                    "Internal error.",
+                ));
+            }
+        };
         let now = crate::store::volume::now_ms();
+        let stamp = now
+            .max(security.sts_not_before_ms + 1)
+            .max(revoked_until + 1);
+        if stamp > now + crate::access::MAX_ISSUED_AHEAD_MS {
+            return Ok(sts_error(
+                S::SERVICE_UNAVAILABLE,
+                "ServiceUnavailable",
+                "Sessions were revoked until a time this node's clock has not reached; check the clocks of the nodes.",
+            ));
+        }
         let packed = policy.as_ref().map_or(0, |p| p.len());
         let issued = match sts::issue(
             &key,
@@ -331,7 +361,7 @@ impl S3Route for AssumeRoleRoute {
             policy,
             role_arn.clone(),
             Some(session_name.clone()),
-            now,
+            stamp,
         ) {
             Ok(i) => i,
             Err(e) => {
@@ -415,10 +445,15 @@ mod tests {
         }
     }
 
+    fn parent_platform() -> Arc<StaticPlatform> {
+        Arc::new(StaticPlatform::new([("AKPARENT".to_string(), "s1".to_string())], None).unwrap())
+    }
+
     async fn answer(body: &str, secure: bool) -> (u16, String) {
-        let platform: Arc<dyn Platform> = Arc::new(
-            StaticPlatform::new([("AKPARENT".to_string(), "s1".to_string())], None).unwrap(),
-        );
+        answer_on(parent_platform(), body, secure).await
+    }
+
+    async fn answer_on(platform: Arc<StaticPlatform>, body: &str, secure: bool) -> (u16, String) {
         let route = AssumeRoleRoute::new(platform);
         let r = route.call(request(body.to_string(), secure)).await.unwrap();
         let status = r.status.map_or(200, |s| s.as_u16());
@@ -470,5 +505,40 @@ mod tests {
         let (status, text) = answer(&large, true).await;
         assert_eq!(status, 400, "{text}");
         assert!(text.contains("too large"), "{text}");
+    }
+
+    fn between<'a>(text: &'a str, tag: &str) -> &'a str {
+        let open = format!("<{tag}>");
+        let start = text.find(&open).unwrap() + open.len();
+        let end = text[start..].find(&format!("</{tag}>")).unwrap();
+        &text[start..start + end]
+    }
+
+    /// Audit S3-6-2 N11: a revocation stands a few seconds ahead of the
+    /// clock; a session issued right after it works (it is stamped after
+    /// the revocation), and so does one after a revocation of its parent.
+    #[tokio::test]
+    async fn a_session_issued_right_after_a_revocation_works() {
+        let body = "Action=AssumeRole&RoleSessionName=analyst";
+        for parent in [None, Some("AKPARENT")] {
+            let p = parent_platform();
+            p.revoke_sessions(parent, crate::store::volume::now_ms() + 5_000);
+            let (status, text) = answer_on(p.clone(), body, true).await;
+            assert_eq!(status, 200, "{text}");
+            let (ak, token) = (
+                between(&text, "AccessKeyId"),
+                between(&text, "SessionToken"),
+            );
+            crate::access::verify_session(&*p, ak, Some(token), crate::store::volume::now_ms())
+                .await
+                .unwrap_or_else(|e| panic!("{parent:?}: {e:?}"));
+        }
+        // A revocation beyond the clock tolerance (a clock far ahead on the
+        // revoking node) issues nothing that would be refused anyway.
+        let p = parent_platform();
+        p.revoke_sessions(None, crate::store::volume::now_ms() + 600_000);
+        let (status, text) = answer_on(p, body, true).await;
+        assert_eq!(status, 503, "{text}");
+        assert!(!text.contains("SessionToken"), "{text}");
     }
 }

@@ -2,12 +2,25 @@
 // File: s3/key_bundle.rs - backup and restore of the keys of an S3 instance
 //       (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md, owner decision P9).
 //
-//       The KEKs (SSE-S3) and STS keys live sealed with the node's settings
-//       cipher; a volume moved to a new node, or a node rebuilt from
-//       scratch, needs them back, or every SSE-S3 object is unreadable. An
-//       administrator exports them as a bundle sealed with a passphrase and
-//       imports it on the other node. Both are admin requests with
-//       permission checks and audit rows naming key ids only.
+//       The KEKs (SSE-S3) live sealed with the node's settings cipher; a
+//       volume moved to a new node, or a node rebuilt from scratch, needs
+//       them back, or every SSE-S3 object is unreadable. An administrator
+//       exports them as a bundle sealed with a passphrase and imports it on
+//       the other node. Both are admin requests with permission checks and
+//       audit rows naming key ids only.
+//
+//       A bundle holds KEKs only (owner decision P15, audit S3-6-2 N3):
+//       whoever holds an STS key can forge a session for any access key,
+//       and a restore needs none, since sessions live 12 hours at most.
+//       An import makes a new STS key, so every session issued before ends;
+//       STS keys found in an older bundle are ignored and named in the
+//       answer. The import decides and writes everything, the new STS key
+//       and the audit row in one transaction (audit S3-6-2 N13, W6).
+//       Export refuses a bundle the import would not take (W7).
+//
+//       The passphrase is normalized to Unicode NFC before the KDF, so one
+//       typed with combining characters (NFD, as some macOS tools produce)
+//       opens the same bundle (N18).
 //
 //       Bundle, format version 1 (armored as base64 between
 //       `-----BEGIN TENTAFLOW S3 KEY BUNDLE-----` and the END line):
@@ -24,7 +37,7 @@
 //                 aad = bytes 0..48)(CBOR plaintext) || tag (16 bytes)
 //
 //       The plaintext names the source instance, the export time and every
-//       key (kind, id, created, retired, 32 key bytes). KDF parameters are
+//       KEK (kind, id, created, retired, 32 key bytes). KDF parameters are
 //       read from the header but bounded before the KDF runs, so a crafted
 //       bundle cannot make the node spend gigabytes or minutes; changing
 //       them breaks the tag. No key material reaches a log, `Debug` output
@@ -34,6 +47,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::db::repository::{self, s3 as repo};
@@ -51,7 +65,7 @@ const END: &str = "-----END TENTAFLOW S3 KEY BUNDLE-----";
 /// Shortest passphrase accepted (characters).
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
 const MAX_PASSPHRASE_BYTES: usize = 1024;
-/// Largest bundle text accepted.
+/// Largest bundle text accepted, and so the largest one exported.
 const MAX_BUNDLE_LEN: usize = 1 << 20;
 
 /// Argon2id cost of a new bundle: 64 MiB, 3 passes, 1 lane (above the
@@ -70,9 +84,10 @@ pub const DEFAULT_KDF: KdfParams = KdfParams {
 };
 
 /// What a bundle header may ask for: never cheaper than 8 MiB and 1 pass,
-/// never more than 1 GiB, 10 passes or 8 lanes.
+/// never more than 256 MiB, 10 passes or 8 lanes (a crafted bundle cannot
+/// hold a gigabyte of memory, audit S3-6-2 N18).
 const MIN_M_KIB: u32 = 8 * 1024;
-const MAX_M_KIB: u32 = 1024 * 1024;
+const MAX_M_KIB: u32 = 256 * 1024;
 const MAX_T: u32 = 10;
 const MAX_P: u32 = 8;
 
@@ -139,13 +154,18 @@ pub struct Bundle {
 }
 
 fn check_passphrase(p: &str) -> Result<()> {
-    if p.chars().count() < MIN_PASSPHRASE_CHARS {
-        bail!("the passphrase needs at least {MIN_PASSPHRASE_CHARS} characters");
-    }
     if p.len() > MAX_PASSPHRASE_BYTES {
         bail!("the passphrase is too long");
     }
+    if normalized(p).chars().count() < MIN_PASSPHRASE_CHARS {
+        bail!("the passphrase needs at least {MIN_PASSPHRASE_CHARS} characters");
+    }
     Ok(())
+}
+
+/// The passphrase in Unicode NFC, the form the KDF sees.
+fn normalized(p: &str) -> Zeroizing<String> {
+    Zeroizing::new(p.nfc().collect())
 }
 
 fn derive(passphrase: &str, salt: &[u8], k: KdfParams) -> Result<Zeroizing<[u8; 32]>> {
@@ -154,7 +174,7 @@ fn derive(passphrase: &str, salt: &[u8], k: KdfParams) -> Result<Zeroizing<[u8; 
     let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut out = Zeroizing::new([0u8; 32]);
     argon
-        .hash_password_into(passphrase.as_bytes(), salt, &mut out[..])
+        .hash_password_into(normalized(passphrase).as_bytes(), salt, &mut out[..])
         .map_err(|e| anyhow!("key bundle KDF: {e}"))?;
     Ok(out)
 }
@@ -299,21 +319,28 @@ fn valid_key(k: &BundleKey) -> Result<()> {
     Ok(())
 }
 
-/// Exports every key of the instance as a bundle sealed with `passphrase`;
-/// audit `s3.keys.export` with the key ids. Every key must open on this
-/// node (export from a node where they do). Returns the bundle and the ids.
+/// Exports every KEK of the instance as a bundle sealed with `passphrase`;
+/// audit `action` (`s3.keys.export`, or `s3.removed_instance.keys_export`
+/// for a removed instance) with the key ids. Every KEK must open on this
+/// node (export from a node where they do). A bundle larger than an import
+/// takes is refused before anything is returned. Returns the bundle and the
+/// ids.
 pub fn export(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
     instance_id: &str,
     passphrase: &str,
+    action: &str,
     actor_user_id: &str,
     node_id: &str,
 ) -> Result<(String, Vec<String>)> {
     check_passphrase(passphrase)?;
-    let rows = repo::s3_instance_key_list(db, Some(instance_id))?;
+    let rows: Vec<_> = repo::s3_instance_key_list(db, Some(instance_id))?
+        .into_iter()
+        .filter(|r| r.kind == KIND_KEK)
+        .collect();
     if rows.is_empty() {
-        bail!("the instance has no keys yet");
+        bail!("the instance has no KEK yet");
     }
     let mut keys = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -342,11 +369,19 @@ pub fn export(
         keys,
     };
     let text = seal(&bundle, passphrase)?;
+    if text.len() > MAX_BUNDLE_LEN {
+        bail!(
+            "the bundle of {} keys would be {} bytes, more than an import takes ({MAX_BUNDLE_LEN}); \
+             nothing was exported",
+            ids.len(),
+            text.len()
+        );
+    }
     repository::log_audit(
         db,
         Some(actor_user_id),
         Some(instance_id),
-        "s3.keys.export",
+        action,
         Some(&format!("s3_instance:{instance_id}")),
         Some(&serde_json::json!({ "keys": ids, "format": FORMAT_VERSION }).to_string()),
         None,
@@ -362,14 +397,21 @@ pub struct ImportReport {
     pub imported: Vec<String>,
     pub replaced: Vec<String>,
     pub already_present: Vec<String>,
+    /// STS keys of an older bundle, not imported.
+    pub ignored_sts: Vec<String>,
+    /// The STS key the import made current.
+    pub sts_key_id: String,
 }
 
-/// Imports the keys of a bundle into `instance_id`, sealed with this node's
-/// cipher; audit `s3.keys.import`. A key held here that opens is kept (a
-/// different key under the same id refuses the whole import, nothing is
-/// written); one that does not open here is replaced by the bundle's. A
-/// bundle key never becomes the current key of a kind that already has one
-/// here: it is stored retired (still read, its data keys re-wrapped).
+/// Imports the KEKs of a bundle into `instance_id`, sealed with this node's
+/// cipher, and makes a new STS key (every session issued before ends);
+/// audit `s3.keys.import` and `s3.sts.rotate`. A KEK held here that opens
+/// is kept (a different key under the same id refuses the whole import);
+/// one that does not open here is replaced by the bundle's. A bundle KEK
+/// never becomes current while one is current here: it is stored retired
+/// (still read, its data keys re-wrapped). The held keys are read, and
+/// everything written, in one transaction: a failure anywhere, the audit
+/// row included, leaves the keys as they were.
 pub fn import(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
@@ -380,91 +422,97 @@ pub fn import(
     node_id: &str,
 ) -> Result<ImportReport> {
     let bundle = open(text, passphrase)?;
-    let held = repo::s3_instance_key_list(db, Some(instance_id))?;
-    let now = chrono::Utc::now().timestamp_millis();
-    let has_current = |kind: &str| {
-        held.iter()
-            .any(|r| r.kind == kind && r.retired_at.is_none())
-    };
-    let mut report = ImportReport {
-        source_instance_id: bundle.instance_id.clone(),
-        ..Default::default()
-    };
-    // Decide everything first: a conflict writes nothing.
-    enum Step {
-        Insert(repo::DbS3InstanceKey),
-        Replace(repo::DbS3InstanceKey),
-    }
-    let mut steps = Vec::new();
-    for k in &bundle.keys {
-        let name = format!("{}:{}", k.kind, k.key_id);
-        let bytes = k.bytes()?;
-        let seal = |retired_at: Option<i64>| -> Result<repo::DbS3InstanceKey> {
-            let hex = Zeroizing::new(hex::encode(&bytes[..]));
-            Ok(repo::DbS3InstanceKey {
-                instance_id: instance_id.to_string(),
-                kind: k.kind.clone(),
-                key_id: k.key_id.clone(),
-                encrypted_key: cipher.encrypt_bound(
-                    &hex,
-                    &repo::instance_key_context(instance_id, &k.kind, &k.key_id),
-                )?,
-                created_at: k.created_at,
-                retired_at,
-            })
-        };
-        match held
+    let sts = security::new_row(cipher, instance_id, KIND_STS)?;
+    let report = repository::with_writer_tx(db, |tx| {
+        let held = repo::s3_instance_key_list_tx(tx, instance_id)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let has_current_kek = held
             .iter()
-            .find(|r| r.kind == k.kind && r.key_id == k.key_id)
-        {
-            Some(row) => match security::open_key(cipher, row) {
-                Some(mine) if *mine.0 == *bytes => report.already_present.push(name),
-                Some(_) => bail!("{name} is held here with other key bytes; nothing was imported"),
+            .any(|r| r.kind == KIND_KEK && r.retired_at.is_none());
+        let mut report = ImportReport {
+            source_instance_id: bundle.instance_id.clone(),
+            sts_key_id: sts.key_id.clone(),
+            ..Default::default()
+        };
+        for k in &bundle.keys {
+            let name = format!("{}:{}", k.kind, k.key_id);
+            if k.kind != KIND_KEK {
+                report.ignored_sts.push(name);
+                continue;
+            }
+            let bytes = k.bytes()?;
+            let seal = |retired_at: Option<i64>| -> Result<repo::DbS3InstanceKey> {
+                let hex = Zeroizing::new(hex::encode(&bytes[..]));
+                Ok(repo::DbS3InstanceKey {
+                    instance_id: instance_id.to_string(),
+                    kind: k.kind.clone(),
+                    key_id: k.key_id.clone(),
+                    encrypted_key: cipher.encrypt_bound(
+                        &hex,
+                        &repo::instance_key_context(instance_id, &k.kind, &k.key_id),
+                    )?,
+                    created_at: k.created_at,
+                    retired_at,
+                })
+            };
+            match held
+                .iter()
+                .find(|r| r.kind == k.kind && r.key_id == k.key_id)
+            {
+                Some(row) => match security::open_key(cipher, row) {
+                    Some(mine) if *mine.0 == *bytes => report.already_present.push(name),
+                    Some(_) => {
+                        bail!("{name} is held here with other key bytes; nothing was imported")
+                    }
+                    None => {
+                        let fresh = seal(row.retired_at)?;
+                        if !repo::s3_instance_key_replace_sealed_tx(
+                            tx,
+                            &fresh,
+                            Some(&row.encrypted_key),
+                        )? {
+                            bail!("{name} changed during the import; nothing was imported");
+                        }
+                        report.replaced.push(name);
+                    }
+                },
                 None => {
-                    steps.push(Step::Replace(seal(row.retired_at)?));
-                    report.replaced.push(name);
+                    let retired_at = match k.retired_at {
+                        Some(at) => Some(at),
+                        None if has_current_kek => Some(now),
+                        None => None,
+                    };
+                    if !repo::s3_instance_key_adopt_tx(tx, &seal(retired_at)?)? {
+                        bail!("{name} changed during the import; nothing was imported");
+                    }
+                    report.imported.push(name);
                 }
-            },
-            None => {
-                let retired_at = match k.retired_at {
-                    Some(at) => Some(at),
-                    None if has_current(&k.kind) => Some(now),
-                    None => None,
-                };
-                steps.push(Step::Insert(seal(retired_at)?));
-                report.imported.push(name);
             }
         }
-    }
-    for step in &steps {
-        match step {
-            Step::Insert(row) => {
-                repo::s3_instance_key_adopt(db, row)?;
-            }
-            Step::Replace(row) => {
-                repo::s3_instance_key_replace_sealed(db, row)?;
-            }
-        }
-    }
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        "s3.keys.import",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(
-            &serde_json::json!({
-                "source_instance": report.source_instance_id,
-                "exported_ms": bundle.exported_ms,
-                "imported": report.imported,
-                "replaced": report.replaced,
-                "already_present": report.already_present,
-            })
-            .to_string(),
-        ),
-        None,
-        Some(node_id),
-    )?;
+        security::rotate_in(tx, &sts, false, "s3.sts.rotate", actor_user_id, node_id)?;
+        repository::log_audit_tx(
+            tx,
+            Some(actor_user_id),
+            Some(instance_id),
+            "s3.keys.import",
+            Some(&format!("s3_instance:{instance_id}")),
+            Some(
+                &serde_json::json!({
+                    "source_instance": report.source_instance_id,
+                    "exported_ms": bundle.exported_ms,
+                    "imported": report.imported,
+                    "replaced": report.replaced,
+                    "already_present": report.already_present,
+                    "ignored_sts": report.ignored_sts,
+                    "sts_key_id": report.sts_key_id,
+                })
+                .to_string(),
+            ),
+            None,
+            Some(node_id),
+        )?;
+        Ok(report)
+    })?;
     repo::bump_s3_generation();
     if let Some(run) = super::running(instance_id) {
         run.rewrap.notify_one();
@@ -574,79 +622,156 @@ mod tests {
             .collect()
     }
 
-    /// Export on one node, import on another (another cipher): the keys
-    /// open there with the same bytes, a held key is kept, one that does not
-    /// open is replaced, a bundle key never displaces the current one, and
-    /// the audit rows name key ids only.
+    fn key_rows(db: &DbPool) -> Vec<repo::DbS3InstanceKey> {
+        repo::s3_instance_key_list(db, Some("s3-x")).unwrap()
+    }
+
+    /// Every stored column of the instance's keys, sealed bytes included.
+    fn stored(db: &DbPool) -> Vec<(String, String, String, i64, Option<i64>)> {
+        key_rows(db)
+            .into_iter()
+            .map(|r| {
+                (
+                    r.kind.clone(),
+                    r.key_id.clone(),
+                    r.encrypted_key.clone(),
+                    r.created_at,
+                    r.retired_at,
+                )
+            })
+            .collect()
+    }
+
+    fn sql(db: &DbPool, batch: &str) {
+        repository::with_writer_tx(db, |tx| Ok(tx.execute_batch(batch)?)).unwrap();
+    }
+
+    /// A source instance with a retired KEK, a current KEK and an STS key.
+    fn source(cipher: &crate::crypto::SettingsCipher) -> DbPool {
+        let src = db();
+        security::create_first(&src, cipher, "s3-x", KIND_KEK).unwrap();
+        security::create_first(&src, cipher, "s3-x", KIND_STS).unwrap();
+        let second = security::new_row(cipher, "s3-x", KIND_KEK).unwrap();
+        repository::with_writer_tx(&src, |tx| {
+            security::rotate_in(tx, &second, false, "s3.kek.rotate", "root", "n1")
+        })
+        .unwrap();
+        src
+    }
+
+    fn kek_ids(db: &DbPool) -> Vec<String> {
+        let mut ids: Vec<String> = key_rows(db)
+            .into_iter()
+            .filter(|r| r.kind == KIND_KEK)
+            .map(|r| r.key_id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Export on one node, import on another (another cipher): only KEKs
+    /// travel (P15, N3); they open there with the same bytes, a held key is
+    /// kept, one that does not open is replaced, a bundle key never
+    /// displaces the current one, every import makes a new STS key, and the
+    /// audit rows name key ids only.
     #[test]
     fn export_and_import_move_the_keys_between_nodes() {
         let a = crate::crypto::SettingsCipher::new(&[1u8; 32]);
         let b = crate::crypto::SettingsCipher::new(&[2u8; 32]);
-        let src = db();
-        security::create_first(&src, &a, "s3-x", KIND_KEK).unwrap();
-        security::create_first(&src, &a, "s3-x", KIND_STS).unwrap();
+        let src = source(&a);
         let keys_a = security::load_keys(&src, &a, "s3-x").unwrap();
-        assert!(export(&src, &a, "s3-x", "short", "root", "n1").is_err());
-        let (text, ids) = export(&src, &a, "s3-x", PASS, "root", "n1").unwrap();
-        assert_eq!(ids.len(), 2);
+        let src_sts = security::current(&keys_a, KIND_STS).unwrap().id.clone();
+        assert!(export(&src, &a, "s3-x", "short", "s3.keys.export", "root", "n1").is_err());
+        let (text, ids) = export(&src, &a, "s3-x", PASS, "s3.keys.export", "root", "n1").unwrap();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(ids.iter().all(|id| id.starts_with("kek:")), "{ids:?}");
+        assert!(open(&text, PASS)
+            .unwrap()
+            .keys
+            .iter()
+            .all(|k| k.kind == KIND_KEK));
         let rows = audit_rows(&src, "s3.keys.export");
         assert_eq!(rows.len(), 1);
         for k in &keys_a {
             let hexed = hex::encode(&k.key.as_ref().unwrap().0[..]);
             assert!(!rows[0].contains(&hexed));
-            assert!(rows[0].contains(&k.id));
+            if k.kind == KIND_KEK {
+                assert!(rows[0].contains(&k.id));
+            }
         }
 
-        // A fresh node: everything imported, current as on the source.
+        // A fresh node: every KEK imported, current as on the source, and a
+        // new STS key of its own (not the source's).
         let dst = db();
         let r = import(&dst, &b, "s3-x", &text, PASS, "root", "n2").unwrap();
         assert_eq!(r.imported.len(), 2);
+        assert!(r.ignored_sts.is_empty());
         assert_eq!(r.source_instance_id, "s3-x");
         let keys_b = security::load_keys(&dst, &b, "s3-x").unwrap();
-        for k in &keys_a {
+        for k in keys_a.iter().filter(|k| k.kind == KIND_KEK) {
             let got = keys_b.iter().find(|x| x.id == k.id).unwrap();
             assert_eq!(*got.key.as_ref().unwrap().0, *k.key.as_ref().unwrap().0);
-            assert_eq!(got.retired_at, None);
+            assert_eq!(got.retired_at, k.retired_at);
         }
-        // Again: already present.
+        let sts_b = security::current(&keys_b, KIND_STS).unwrap();
+        assert_eq!(sts_b.id, r.sts_key_id);
+        assert_ne!(sts_b.id, src_sts);
+        assert_eq!(audit_rows(&dst, "s3.sts.rotate").len(), 1);
+        // Again: already present, and the STS key changes again, so the
+        // sessions issued in between end.
         let again = import(&dst, &b, "s3-x", &text, PASS, "root", "n2").unwrap();
         assert_eq!(again.already_present.len(), 2);
         assert!(again.imported.is_empty());
+        assert_ne!(again.sts_key_id, r.sts_key_id);
+        let keys_b = security::load_keys(&dst, &b, "s3-x").unwrap();
+        assert_eq!(
+            security::current(&keys_b, KIND_STS).unwrap().id,
+            again.sts_key_id
+        );
         assert!(import(&dst, &b, "s3-x", &text, "wrong passphrase!", "root", "n2").is_err());
 
-        // A node that already made its own KEK keeps it current; one whose
-        // copy does not open gets the bundle's bytes.
+        // A node that already made its own KEK keeps it current; its copy of
+        // a source KEK that does not open gets the bundle's bytes; the other
+        // source KEK comes in retired.
         let third = db();
         security::create_first(&third, &b, "s3-x", KIND_KEK).unwrap();
         let own = security::current(&security::load_keys(&third, &b, "s3-x").unwrap(), KIND_KEK)
             .unwrap()
             .id
             .clone();
-        let sts_id = keys_a
+        let old_kek = keys_a
             .iter()
-            .find(|k| k.kind == KIND_STS)
-            .unwrap()
-            .id
-            .clone();
-        let mut broken = repo::s3_instance_key_list(&src, Some("s3-x"))
-            .unwrap()
+            .find(|k| k.kind == KIND_KEK && k.retired_at.is_some())
+            .unwrap();
+        let mut broken = key_rows(&src)
             .into_iter()
-            .find(|k| k.key_id == sts_id)
+            .find(|k| k.key_id == old_kek.id)
             .unwrap();
         broken.encrypted_key = a
-            .encrypt_bound("00", &repo::instance_key_context("s3-x", KIND_STS, &sts_id))
+            .encrypt_bound(
+                "00",
+                &repo::instance_key_context("s3-x", KIND_KEK, &old_kek.id),
+            )
             .unwrap();
         repo::s3_instance_key_adopt(&third, &broken).unwrap();
         let r = import(&third, &b, "s3-x", &text, PASS, "root", "n3").unwrap();
-        assert_eq!(r.replaced, vec![format!("sts:{sts_id}")]);
+        assert_eq!(r.replaced, vec![format!("kek:{}", old_kek.id)]);
         assert_eq!(r.imported.len(), 1);
         let keys_c = security::load_keys(&third, &b, "s3-x").unwrap();
         assert_eq!(security::current(&keys_c, KIND_KEK).unwrap().id, own);
         assert!(keys_c.iter().all(|k| k.key.is_some()));
-        let imported_kek = keys_a.iter().find(|k| k.kind == KIND_KEK).unwrap();
+        assert_eq!(
+            keys_c
+                .iter()
+                .find(|k| k.id == old_kek.id)
+                .unwrap()
+                .retired_at,
+            old_kek.retired_at
+        );
+        let current_a = security::current(&keys_a, KIND_KEK).unwrap();
         assert!(keys_c
             .iter()
-            .find(|k| k.id == imported_kek.id)
+            .find(|k| k.id == current_a.id)
             .unwrap()
             .retired_at
             .is_some());
@@ -654,26 +779,179 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].contains("s3-x"));
 
-        // Same id, other bytes: refused, nothing written.
+        // Same id, other bytes: refused, nothing written (no STS key either).
         let fourth = db();
-        let mut clash = repo::s3_instance_key_list(&src, Some("s3-x"))
-            .unwrap()
+        let mut clash = key_rows(&src)
             .into_iter()
-            .find(|k| k.key_id == sts_id)
+            .find(|k| k.key_id == old_kek.id)
             .unwrap();
         clash.encrypted_key = b
             .encrypt_bound(
                 &hex::encode([9u8; 32]),
-                &repo::instance_key_context("s3-x", KIND_STS, &sts_id),
+                &repo::instance_key_context("s3-x", KIND_KEK, &old_kek.id),
             )
             .unwrap();
         repo::s3_instance_key_adopt(&fourth, &clash).unwrap();
         assert!(import(&fourth, &b, "s3-x", &text, PASS, "root", "n4").is_err());
+        assert_eq!(key_rows(&fourth).len(), 1);
+        assert!(audit_rows(&fourth, "s3.keys.import").is_empty());
+    }
+
+    /// An older bundle that still carries an STS key (or one with an STS key
+    /// slipped in): the key is not stored, the answer names it, and the
+    /// instance gets a new STS key, so whoever holds the bundle cannot forge
+    /// a session (P15, audit S3-6-2 N3).
+    #[test]
+    fn an_sts_key_in_a_bundle_is_never_imported() {
+        let b = crate::crypto::SettingsCipher::new(&[2u8; 32]);
+        let text = seal_with(&sample(), PASS, FAST).unwrap();
+        let dst = db();
+        security::create_first(&dst, &b, "s3-x", KIND_STS).unwrap();
+        let before = security::current(&security::load_keys(&dst, &b, "s3-x").unwrap(), KIND_STS)
+            .unwrap()
+            .id
+            .clone();
+        let r = import(&dst, &b, "s3-x", &text, PASS, "root", "n2").unwrap();
+        assert_eq!(r.ignored_sts, vec!["sts:AB23".to_string()]);
         assert_eq!(
-            repo::s3_instance_key_list(&fourth, Some("s3-x"))
-                .unwrap()
-                .len(),
-            1
+            r.imported,
+            vec!["kek:kek-0011".to_string(), "kek:kek-0022".to_string()]
         );
+        let keys = security::load_keys(&dst, &b, "s3-x").unwrap();
+        assert!(keys.iter().all(|k| k.id != "AB23"));
+        let sts = security::current(&keys, KIND_STS).unwrap();
+        assert_eq!(sts.id, r.sts_key_id);
+        assert_ne!(sts.id, before);
+        assert!(keys
+            .iter()
+            .find(|k| k.id == before)
+            .unwrap()
+            .retired_at
+            .is_some());
+        // Without a current KEK here, the bundle's current one becomes current.
+        assert_eq!(security::current(&keys, KIND_KEK).unwrap().id, "kek-0022");
+        let rows = audit_rows(&dst, "s3.keys.import");
+        assert!(rows[0].contains("sts:AB23"), "{}", rows[0]);
+    }
+
+    /// The whole import is one transaction (audit S3-6-2 N13, W6): when the
+    /// second key, the new STS key or the audit row cannot be written,
+    /// nothing is left behind and the held keys still open.
+    #[test]
+    fn a_failed_import_writes_nothing() {
+        let a = crate::crypto::SettingsCipher::new(&[1u8; 32]);
+        let b = crate::crypto::SettingsCipher::new(&[2u8; 32]);
+        let src = source(&a);
+        let (text, _) = export(&src, &a, "s3-x", PASS, "s3.keys.export", "root", "n1").unwrap();
+        let second = kek_ids(&src)[1].clone();
+        for (name, trigger) in [
+            (
+                "second key",
+                format!(
+                    "CREATE TRIGGER fail BEFORE INSERT ON s3_instance_keys \
+                     WHEN NEW.key_id = '{second}' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+                ),
+            ),
+            (
+                "new sts key",
+                "CREATE TRIGGER fail BEFORE INSERT ON s3_instance_keys \
+                 WHEN NEW.kind = 'sts' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+                    .to_string(),
+            ),
+            (
+                "audit row",
+                "CREATE TRIGGER fail BEFORE INSERT ON audit_log \
+                 WHEN NEW.action = 's3.keys.import' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+                    .to_string(),
+            ),
+        ] {
+            let dst = db();
+            security::create_first(&dst, &b, "s3-x", KIND_KEK).unwrap();
+            let held = stored(&dst);
+            sql(&dst, &trigger);
+            assert!(
+                import(&dst, &b, "s3-x", &text, PASS, "root", "n2").is_err(),
+                "{name}"
+            );
+            assert_eq!(stored(&dst), held, "{name}");
+            assert!(audit_rows(&dst, "s3.sts.rotate").is_empty(), "{name}");
+            assert!(security::load_keys(&dst, &b, "s3-x")
+                .unwrap()
+                .iter()
+                .all(|k| k.key.is_some()));
+            sql(&dst, "DROP TRIGGER fail;");
+            let r = import(&dst, &b, "s3-x", &text, PASS, "root", "n2").unwrap();
+            assert_eq!(r.imported.len(), 2, "{name}");
+        }
+    }
+
+    /// Export refuses a bundle larger than an import takes, before anything
+    /// is returned or audited; one under the limit goes through both ways
+    /// (audit S3-6-2 W7).
+    #[test]
+    fn an_export_the_import_would_refuse_is_never_made() {
+        let a = crate::crypto::SettingsCipher::new(&[1u8; 32]);
+        let b = crate::crypto::SettingsCipher::new(&[2u8; 32]);
+        // About 200 bytes of bundle text per KEK: 4000 fit in 1 MiB, 7000
+        // do not.
+        let fill = |db: &DbPool, n: usize| {
+            let rows: Vec<_> = (0..n)
+                .map(|_| {
+                    let mut r = security::new_row(&a, "s3-x", KIND_KEK).unwrap();
+                    r.retired_at = Some(r.created_at);
+                    r
+                })
+                .collect();
+            repository::with_writer_tx(db, |tx| {
+                for r in &rows {
+                    assert!(repo::s3_instance_key_adopt_tx(tx, r)?);
+                }
+                Ok(())
+            })
+            .unwrap();
+        };
+        let small = db();
+        fill(&small, 4000);
+        let (text, ids) = export(&small, &a, "s3-x", PASS, "s3.keys.export", "root", "n1").unwrap();
+        assert_eq!(ids.len(), 4000);
+        assert!(text.len() > MAX_BUNDLE_LEN / 2 && text.len() <= MAX_BUNDLE_LEN);
+        let dst = db();
+        let r = import(&dst, &b, "s3-x", &text, PASS, "root", "n2").unwrap();
+        assert_eq!(r.imported.len(), 4000);
+
+        let big = db();
+        fill(&big, 7000);
+        let err = export(&big, &a, "s3-x", PASS, "s3.keys.export", "root", "n1")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("more than an import takes"), "{err}");
+        assert!(audit_rows(&big, "s3.keys.export").is_empty());
+    }
+
+    /// A passphrase typed in NFD (combining characters, as some macOS tools
+    /// produce) opens a bundle sealed with its NFC form, and its length is
+    /// counted in characters after normalizing; a header asking for more
+    /// than 256 MiB of KDF memory is refused before the KDF runs (audit
+    /// S3-6-2 N18).
+    #[test]
+    fn a_passphrase_opens_the_bundle_in_any_unicode_normal_form() {
+        let nfc: String = "zażółć gęślą jaźń".nfc().collect();
+        let nfd: String = nfc.nfd().collect();
+        assert_ne!(nfc.as_bytes(), nfd.as_bytes());
+        let text = seal_with(&sample(), &nfc, FAST).unwrap();
+        assert_eq!(open(&text, &nfd).unwrap().keys.len(), 3);
+        let text = seal_with(&sample(), &nfd, FAST).unwrap();
+        assert_eq!(open(&text, &nfc).unwrap().keys.len(), 3);
+        // Eleven characters, twenty-two code points in NFD: too short.
+        let short: String = "ąąąąąąąąąąą".nfd().collect();
+        assert!(short.chars().count() >= MIN_PASSPHRASE_CHARS);
+        assert!(seal_with(&sample(), &short, FAST).is_err());
+
+        let mut raw = raw_of(&seal_with(&sample(), PASS, FAST).unwrap());
+        raw[8..12].copy_from_slice(&(MAX_M_KIB + 1).to_be_bytes());
+        assert!(open(&armor(&raw), PASS)
+            .unwrap_err()
+            .to_string()
+            .contains("out of range"));
     }
 }

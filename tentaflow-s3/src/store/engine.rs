@@ -41,8 +41,13 @@ pub struct EngineConfig {
     pub region: String,
     /// Minimum size of every part but the last (S3: 5 MiB).
     pub min_part_size: u64,
-    /// (instance id, node id) written into a new volume's `format.json`.
+    /// (instance id, node id) written into a new volume's identity file
+    /// (`format.json`) and compared with an existing one.
     pub ids: Option<(String, String)>,
+    /// The instance already keeps buckets on this volume: a missing identity
+    /// file refuses the start instead of initializing an empty directory
+    /// (owner decision P14, see [`Volume::open`]).
+    pub expect_initialized: bool,
     /// How long a CompleteMultipartUpload waits for another Complete of the
     /// same upload still running in this process before it answers 409.
     /// SDKs give up on a response after about 60 s (boto3, AWS CLI defaults).
@@ -57,6 +62,7 @@ impl EngineConfig {
             region: "us-east-1".into(),
             min_part_size: 5 << 20,
             ids: None,
+            expect_initialized: false,
             complete_wait: std::time::Duration::from_secs(60),
         }
     }
@@ -254,6 +260,9 @@ pub(crate) struct BucketHandle {
     /// The bucket settings as last read, for the per-request lookups
     /// (`x-amz-expiration`, CORS); dropped on every settings change.
     settings: Mutex<(u64, Option<Arc<BucketConfig>>)>,
+    /// One delivery of the audit outbox at a time (an entry is delivered
+    /// once per attempt, not once per concurrent caller).
+    audit_delivery: tokio::sync::Mutex<()>,
 }
 
 impl BucketHandle {
@@ -262,6 +271,7 @@ impl BucketHandle {
             record,
             db,
             settings: Mutex::new((0, None)),
+            audit_delivery: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -307,6 +317,13 @@ pub struct Engine {
     /// (lock order: `buckets`, then `dead`).
     dead: Mutex<std::collections::HashSet<String>>,
     open_lock: tokio::sync::Mutex<()>,
+    /// Held while a bucket's trees and its registration change together
+    /// (create, delete, register again, remove by hand) and while the volume
+    /// is searched for orphans: a search never sees a bucket between its
+    /// database and its registration, so a bucket being created is neither
+    /// reported nor removed by hand as an orphan (lock order: `trees`, then
+    /// the write gate).
+    trees: tokio::sync::Mutex<()>,
     /// One lock per upload with a Complete in flight, keyed `bucket_id/upload_id`.
     completing: CompletingMap,
     /// Set by `close`: no bucket database is opened again afterwards, so a
@@ -336,8 +353,12 @@ impl Drop for CompleteSlot {
 
 impl Engine {
     pub fn open(config: EngineConfig, platform: Arc<dyn Platform>) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(&config.volume)?;
-        let vol = Volume::open(&config.volume, config.durability, config.ids.clone())?;
+        let vol = Volume::open(
+            &config.volume,
+            config.durability,
+            config.ids.clone(),
+            config.expect_initialized,
+        )?;
         Ok(Arc::new(Self {
             vol,
             platform,
@@ -345,6 +366,7 @@ impl Engine {
             buckets: Mutex::new(HashMap::new()),
             dead: Mutex::new(Default::default()),
             open_lock: tokio::sync::Mutex::new(()),
+            trees: tokio::sync::Mutex::new(()),
             completing: Arc::new(Mutex::new(HashMap::new())),
             closed: std::sync::atomic::AtomicBool::new(false),
             gate: Arc::new(tokio::sync::RwLock::new(())),
@@ -446,7 +468,9 @@ impl Engine {
             owner_id: owner.owner_id.clone(),
             created_ms: now_ms(),
             compliance_archive: false,
+            tenant: owner.tenant.clone(),
         };
+        let _trees = self.trees.lock().await;
         // Database first: a registered bucket always has its database.
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let strict = self.vol.strict();
@@ -457,6 +481,13 @@ impl Engine {
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
         drop(w);
+        // The database names its bucket, so it can be registered again from
+        // the volume alone (restore, owner decision P12).
+        if let Err(e) = db.set_identity(&record).await {
+            db.close();
+            remove_db_files(&path);
+            return Err(e);
+        }
         let mut lock_config = None;
         if object_lock {
             match db.set_config(ConfigChange::CreatedWithLock).await {
@@ -505,17 +536,26 @@ impl Engine {
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
         let h = self.bucket(name).await?;
+        let _trees = self.trees.lock().await;
         // Held from the emptiness check to the removal of the files, so a
         // quiesce cannot leave a bucket unregistered but not removed.
         let _w = self.write_permit().await?;
         // Emptiness check and closing are one step in the writer: a write
         // either commits before it (and the delete is refused) or fails after.
         h.db.close_if_empty().await?;
-        if let Err(e) = self.platform.delete_bucket(name).await {
+        let id = h.record.bucket_id.clone();
+        // Before the registration goes: the sweeper removes the trees of a
+        // bucket only on this mark (owner decision P12), so a removal a crash
+        // interrupts is finished, and a tree nobody marked is never removed.
+        if let Err(e) = self.vol.write_tombstone(&id) {
             let _ = h.db.reopen().await;
             return Err(e);
         }
-        let id = h.record.bucket_id.clone();
+        if let Err(e) = self.platform.delete_bucket(name).await {
+            let _ = self.vol.remove_tombstone(&id);
+            let _ = h.db.reopen().await;
+            return Err(e);
+        }
         {
             let mut g = self.buckets.lock();
             self.dead.lock().insert(id.clone());
@@ -527,7 +567,169 @@ impl Engine {
         remove_db_files(&self.vol.meta_dir().join(format!("{id}.db")));
         self.vol.trash_tree(&self.vol.bucket_data_dir(&id))?;
         self.vol.trash_tree(&self.vol.mpu_root().join(&id))?;
+        self.vol.remove_tombstone(&id)?;
         Ok(())
+    }
+
+    // ------------------------------------------------- buckets found on the volume
+
+    /// Bucket trees on the volume that no registered bucket of this node
+    /// owns and no tombstone marks as deleted (owner decision P12): the
+    /// sweeper leaves them alone, an administrator registers them again
+    /// ([`Engine::adopt_orphan`]) or removes them ([`Engine::purge_orphan`]).
+    /// A directory that cannot be read is an error, never "no orphans".
+    pub async fn orphans(&self) -> Result<Vec<OrphanBucket>> {
+        let _trees = self.trees.lock().await;
+        self.orphans_locked().await
+    }
+
+    /// [`Engine::orphans`] for a caller holding the `trees` lock.
+    async fn orphans_locked(&self) -> Result<Vec<OrphanBucket>> {
+        let live: std::collections::HashSet<String> = self
+            .list_buckets()
+            .await?
+            .into_iter()
+            .map(|b| b.bucket_id)
+            .collect();
+        let vol = self.vol.clone();
+        tokio::task::spawn_blocking(move || orphans_on(&vol, &live))
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))?
+    }
+
+    /// Registered buckets whose stored settings this build does not read
+    /// (a policy stored before a stricter parser, audit S3-6-2 N16, W5):
+    /// their requests fail closed until an administrator replaces the
+    /// setting. (bucket, reason).
+    pub async fn unreadable_settings(&self) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        for b in self.list_buckets().await? {
+            let h = match self.bucket(&b.name).await {
+                Ok(h) => h,
+                Err(Error::NoSuchBucket) => continue,
+                Err(e) => {
+                    out.push((b.name, e.to_string()));
+                    continue;
+                }
+            };
+            if let Err(e) = h.settings().await {
+                out.push((b.name, e.to_string()));
+            }
+        }
+        Ok(out)
+    }
+
+    async fn orphan_locked(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        self.orphans_locked()
+            .await?
+            .into_iter()
+            .find(|o| o.bucket_id == bucket_id)
+            .ok_or(Error::NoSuchBucket)
+    }
+
+    /// Registers a bucket found on the volume again under its own id (owner
+    /// decision P12): the id is part of the data keys' associated data, so
+    /// its SSE-S3 objects decrypt with the instance's keys; versions, legal
+    /// holds and retention stay as they are. `record.bucket_id` names the
+    /// orphan, `record.name` the bucket to register (the one its database
+    /// recorded, unless the administrator gives another).
+    pub async fn adopt_orphan(
+        &self,
+        record: BucketRecord,
+        principal: Option<&Principal>,
+    ) -> Result<BucketRecord> {
+        let _trees = self.trees.lock().await;
+        let orphan = self.orphan_locked(&record.bucket_id).await?;
+        if !orphan.database {
+            return Err(Error::InvalidRequest(format!(
+                "bucket {} has no database on the volume: nothing to register",
+                record.bucket_id
+            )));
+        }
+        if self.platform.get_bucket(&record.name).await?.is_some() {
+            return Err(Error::BucketAlreadyExists);
+        }
+        let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
+        let (strict, gate) = (self.vol.strict(), self.gate.clone());
+        let w = self.write_permit().await?;
+        let db =
+            tokio::task::spawn_blocking(move || MetaDb::open_existing(&path, strict, gate, true))
+                .await
+                .map_err(|e| Error::Internal(e.to_string()))??;
+        drop(w);
+        if let Err(e) = db.set_identity(&record).await {
+            db.close();
+            return Err(e);
+        }
+        if let Err(e) = self.platform.adopt_bucket(record.clone(), principal).await {
+            db.close();
+            return Err(e);
+        }
+        self.dead.lock().remove(&record.bucket_id);
+        let h = Arc::new(BucketHandle::new(record.clone(), db));
+        self.buckets.lock().insert(record.name.clone(), h.clone());
+        // The host's copy of the settings; a stored policy that no longer
+        // parses leaves it out of date until the policy is replaced.
+        match h.settings().await {
+            Ok(cfg) => {
+                self.platform
+                    .bucket_updated(&record.name, &cfg, principal)
+                    .await?
+            }
+            Err(e) => tracing::warn!(
+                bucket = %record.name,
+                "s3: registered bucket has unreadable settings: {e}"
+            ),
+        }
+        Ok(record)
+    }
+
+    /// The orphan `bucket_id` if an administrator may remove it: refused
+    /// while its database holds a version under legal hold or retention (as
+    /// a delete would be), when the database cannot be read, or when data
+    /// files exist without a database (nothing tells their locks).
+    pub async fn check_orphan_purge(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let _trees = self.trees.lock().await;
+        self.purgeable_locked(bucket_id).await
+    }
+
+    /// [`Engine::check_orphan_purge`] for a caller holding the `trees` lock.
+    async fn purgeable_locked(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let o = self.orphan_locked(bucket_id).await?;
+        if let Some(e) = &o.error {
+            return Err(Error::AccessDenied(format!(
+                "the database of bucket {bucket_id} cannot be read ({e}); its locks are unknown"
+            )));
+        }
+        if !o.database && o.data {
+            return Err(Error::AccessDenied(format!(
+                "bucket {bucket_id} has data files but no database: their locks are unknown"
+            )));
+        }
+        if let Some(sum) = &o.summary {
+            if sum.locked > 0 {
+                return Err(Error::AccessDenied(format!(
+                    "bucket {bucket_id} holds {} versions under legal hold or retention",
+                    sum.locked
+                )));
+            }
+        }
+        Ok(o)
+    }
+
+    /// Removes an orphan that [`Engine::check_orphan_purge`] allows: its
+    /// database, data and upload trees. A tombstone marks it first, so a
+    /// crash midway is finished by the sweeper.
+    pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let _trees = self.trees.lock().await;
+        let o = self.purgeable_locked(bucket_id).await?;
+        let _w = self.write_permit().await?;
+        self.vol.write_tombstone(bucket_id)?;
+        remove_db_files(&self.vol.meta_dir().join(format!("{bucket_id}.db")));
+        self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
+        self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
+        self.vol.remove_tombstone(bucket_id)?;
+        Ok(o)
     }
 
     // ----------------------------------------------------------------- quotas
@@ -665,11 +867,9 @@ impl Engine {
         setting: Option<BucketEncryption>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        let before = self.bucket(bucket).await?.settings().await?.encryption;
         self.change_security(
             bucket,
             ConfigChange::Encryption(setting),
-            ConfigChange::Encryption(before),
             "s3.bucket.encryption",
             principal,
             serde_json::json!({ "encryption": setting.map(|e| e.as_str()).unwrap_or("default") }),
@@ -677,60 +877,75 @@ impl Engine {
         .await
     }
 
-    /// Applies a change of a bucket's security settings, then writes its
-    /// main audit entry. When the entry cannot be written the previous value
-    /// is put back and the request fails: a setting never applies
-    /// unrecorded (the client sees the error and may retry).
+    /// Applies a change of a bucket's security settings together with its
+    /// main audit entry: both commit in one transaction of the bucket
+    /// database (audit D12), so a setting never applies unrecorded. The
+    /// entry then goes to the host's audit log; while the log is
+    /// unavailable it waits in the bucket's outbox.
     async fn change_security(
         &self,
         bucket: &str,
         change: ConfigChange,
-        undo: ConfigChange,
-        action: &'static str,
+        action: &str,
         principal: Option<&Principal>,
         details: serde_json::Value,
     ) -> Result<BucketConfig> {
-        let cfg = self.change_config(bucket, change, principal).await?;
-        if let Err(e) = self
-            .audit_security(action, bucket, principal, details)
-            .await
-        {
-            tracing::error!(
-                bucket,
-                action,
-                "s3: security change not audited ({e}), undone"
-            );
-            if let Err(u) = self.change_config(bucket, undo, principal).await {
-                tracing::error!(
-                    bucket,
-                    action,
-                    "s3: undoing an unaudited change failed: {u}"
-                );
-            }
-            return Err(e);
-        }
+        let h = self.bucket(bucket).await?;
+        let ev = AuditEvent {
+            action: action.to_string(),
+            principal: principal.cloned(),
+            bucket: bucket.to_string(),
+            key: None,
+            version_id: None,
+            details,
+        };
+        let cfg = h.db.set_config_audited(change, Some(ev)).await;
+        h.settings_changed();
+        let cfg = cfg?;
+        self.deliver_audit_logged(&h).await;
+        self.platform
+            .bucket_updated(bucket, &cfg, principal)
+            .await?;
         Ok(cfg)
     }
 
-    /// Changes of a bucket's security settings go to the host's main audit
-    /// log whichever way they came (S3 API or administration).
-    async fn audit_security(
-        &self,
-        action: &'static str,
-        bucket: &str,
-        principal: Option<&Principal>,
-        details: serde_json::Value,
-    ) -> Result<()> {
-        self.platform
-            .audit(AuditEvent {
-                action,
-                principal: principal.cloned(),
-                bucket: bucket.to_string(),
-                key: None,
-                version_id: None,
-                details,
-            })
-            .await
+    /// Delivers the audit entries the bucket's changes left in its outbox
+    /// to the host's audit log, oldest first, dropping each one delivered.
+    /// Stops at the first failure; the rest waits for the next delivery
+    /// (the next audited change of the bucket, or the sweeper). Returns the
+    /// number delivered.
+    pub(crate) async fn deliver_audit(&self, h: &BucketHandle) -> Result<usize> {
+        let _one = h.audit_delivery.lock().await;
+        let mut delivered = 0;
+        loop {
+            let batch = h.db.pending_audit(64).await?;
+            if batch.is_empty() {
+                return Ok(delivered);
+            }
+            for (seq, mut ev) in batch {
+                if !ev.details.is_object() {
+                    ev.details = serde_json::json!({ "details": ev.details });
+                }
+                // Tells a redelivery (a crash between delivery and the drop
+                // of the entry) from a second change.
+                ev.details["outbox"] =
+                    serde_json::Value::String(format!("{}/{seq}", h.record.bucket_id));
+                self.platform.audit(ev).await?;
+                h.db.ack_audit(seq).await?;
+                delivered += 1;
+            }
+        }
+    }
+
+    /// [`Engine::deliver_audit`] after a change that already committed with
+    /// its entry: a failure leaves the entry in the outbox and is logged.
+    async fn deliver_audit_logged(&self, h: &BucketHandle) {
+        if let Err(e) = self.deliver_audit(h).await {
+            tracing::warn!(
+                bucket = %h.record.name,
+                "s3: audit entries wait in the bucket outbox: {e}"
+            );
+        }
     }
 
     /// PutBucketPolicy / DeleteBucketPolicy. A policy open to everyone is
@@ -745,17 +960,25 @@ impl Engine {
         let policy = match policy {
             None => None,
             Some(text) => {
-                let p = StoredPolicy::parse(text, PolicyKind::Bucket(bucket))
+                let parsed = crate::policy::Policy::parse(text, PolicyKind::Bucket(bucket))
                     .map_err(Error::MalformedPolicy)?;
-                // A Deny naming a caller this instance does not know would
-                // deny nobody: refused instead of stored as a silent no-op.
-                self.platform
-                    .check_deny_principals(&p.parsed.deny_principals())
+                // Names become ids (a rename keeps the meaning); a principal
+                // this instance does not know is refused.
+                let bindings = self
+                    .platform
+                    .bind_principals(&parsed.named_principals())
                     .await?;
+                let p = StoredPolicy {
+                    text: text.to_string(),
+                    parsed: Arc::new(parsed.bind(bindings).map_err(Error::MalformedPolicy)?),
+                };
                 if p.parsed.is_public() {
-                    let cfg = self.bucket(bucket).await?.settings().await?;
+                    // Only the Public Access Block is read: a stored policy
+                    // that no longer parses must not block its replacement.
+                    let h = self.bucket(bucket).await?;
+                    let stored = h.db.read(super::meta::load_public_access_block).await?;
                     let pab = PublicAccessBlock::effective(
-                        cfg.public_access_block,
+                        stored,
                         self.platform.security().block_public_access,
                     );
                     if pab.block_public_policy {
@@ -771,11 +994,9 @@ impl Engine {
         let details = serde_json::json!({
             "policy": policy.as_ref().map(|p| p.text.as_str()),
         });
-        let before = self.bucket(bucket).await?.settings().await?.policy.clone();
         self.change_security(
             bucket,
             ConfigChange::Policy(policy),
-            ConfigChange::Policy(before),
             "s3.bucket.policy",
             principal,
             details,
@@ -790,16 +1011,9 @@ impl Engine {
         pab: Option<PublicAccessBlock>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        let before = self
-            .bucket(bucket)
-            .await?
-            .settings()
-            .await?
-            .public_access_block;
         self.change_security(
             bucket,
             ConfigChange::PublicAccessBlock(pab),
-            ConfigChange::PublicAccessBlock(before),
             "s3.bucket.public_access_block",
             principal,
             serde_json::json!({ "public_access_block": pab }),
@@ -856,7 +1070,7 @@ impl Engine {
         let res = self.lifecycle_pass(&h, &lc, now, &mut report).await;
         if !report.is_empty() {
             let ev = AuditEvent {
-                action: "s3.lifecycle.apply",
+                action: "s3.lifecycle.apply".into(),
                 principal: None,
                 bucket: bucket.to_string(),
                 key: None,
@@ -2071,22 +2285,20 @@ impl Engine {
         } else {
             false
         };
-        let ch =
-            h.db.set_retention(key.to_string(), version_id, retention, audited)
-                .await?;
+        // The entry commits with the change (the writer adds the version and
+        // both retentions), then goes to the host's audit log.
         let ev = AuditEvent {
-            action: "s3.retention.change",
+            action: "s3.retention.change".into(),
             principal: principal.cloned(),
             bucket: h.record.name.clone(),
             key: Some(key.to_string()),
-            version_id: Some(ch.version_id.clone()),
-            details: serde_json::json!({
-                "old": ch.old.map(retention_json),
-                "new": ch.new.map(retention_json),
-                "bypass_governance": ch.bypassed,
-            }),
+            version_id: None,
+            details: serde_json::Value::Null,
         };
-        self.platform.audit(ev).await?;
+        let ch =
+            h.db.set_retention(key.to_string(), version_id, retention, audited, Some(ev))
+                .await?;
+        self.deliver_audit_logged(&h).await;
         Ok(ch.version_id)
     }
 
@@ -2112,20 +2324,29 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<String> {
         let h = self.bucket(bucket).await?;
-        let vid = h.db.set_legal_hold(key.to_string(), version_id, on).await?;
+        // Owner decision P11: the entry (who, which key and session, the
+        // version, the state before) commits with the change; if it cannot
+        // be written the change is rolled back with it.
         let ev = AuditEvent {
             action: if on {
-                "s3.legal_hold.set"
+                "s3.legal_hold.set".into()
             } else {
-                "s3.legal_hold.clear"
+                "s3.legal_hold.clear".into()
             },
             principal: principal.cloned(),
             bucket: h.record.name.clone(),
             key: Some(key.to_string()),
-            version_id: Some(vid.clone()),
-            details: serde_json::Value::Null,
+            version_id: None,
+            details: serde_json::json!({
+                "access_key": principal.map(|p| p.access_key.as_str()),
+                "session_key": principal.and_then(|p| p.session_key.as_deref()),
+                "session_name": principal.and_then(|p| p.session_name.as_deref()),
+            }),
         };
-        self.platform.audit(ev).await?;
+        let vid =
+            h.db.set_legal_hold(key.to_string(), version_id, on, Some(ev))
+                .await?;
+        self.deliver_audit_logged(&h).await;
         Ok(vid)
     }
 
@@ -2903,10 +3124,6 @@ fn reported_version(r: &PutResult) -> Option<String> {
     (r.versioning != Versioning::Off).then(|| r.version_id.clone())
 }
 
-fn retention_json(r: Retention) -> serde_json::Value {
-    serde_json::json!({ "mode": r.mode.as_str(), "until_ms": r.until_ms })
-}
-
 fn bypass_event(
     h: &BucketHandle,
     key: &str,
@@ -2915,7 +3132,7 @@ fn bypass_event(
     what: &str,
 ) -> AuditEvent {
     AuditEvent {
-        action: "s3.lock.bypass",
+        action: "s3.lock.bypass".into(),
         principal: principal.cloned(),
         bucket: h.record.name.clone(),
         key: Some(key.to_string()),
@@ -2942,6 +3159,85 @@ fn sync_filesystem(path: &std::path::Path) -> Result<()> {
         unsafe { libc::sync() };
     }
     Ok(())
+}
+
+/// A bucket tree on the volume without a registration on this node and
+/// without a tombstone (see [`Engine::orphans`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrphanBucket {
+    /// The directory or database name (a bucket id, or whatever else was
+    /// put there).
+    pub bucket_id: String,
+    /// `.tfs3/meta/<id>.db` exists.
+    pub database: bool,
+    /// `data/<id>` exists.
+    pub data: bool,
+    /// `.tfs3/tmp/mpu/<id>` exists.
+    pub uploads: bool,
+    /// What the database holds (read only).
+    pub summary: Option<super::meta::DbSummary>,
+    /// Why the database could not be read.
+    pub error: Option<String>,
+}
+
+fn orphans_on(vol: &Volume, live: &std::collections::HashSet<String>) -> Result<Vec<OrphanBucket>> {
+    let mut found: std::collections::BTreeMap<String, OrphanBucket> = Default::default();
+    fn entry<'a>(
+        found: &'a mut std::collections::BTreeMap<String, OrphanBucket>,
+        id: &str,
+    ) -> &'a mut OrphanBucket {
+        found.entry(id.to_string()).or_insert_with(|| OrphanBucket {
+            bucket_id: id.to_string(),
+            database: false,
+            data: false,
+            uploads: false,
+            summary: None,
+            error: None,
+        })
+    }
+    let names = |dir: PathBuf| -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir)? {
+            out.push(e?.file_name().to_string_lossy().into_owned());
+        }
+        Ok(out)
+    };
+    let skip = |id: &str| live.contains(id) || vol.has_tombstone(id);
+    for name in names(vol.meta_dir())? {
+        // `<id>.db` with its `-wal` and `-shm`.
+        let id = match name.split_once('.') {
+            Some((id, _)) if !id.is_empty() => id.to_string(),
+            _ => name.clone(),
+        };
+        if skip(&id) {
+            continue;
+        }
+        let e = entry(&mut found, &id);
+        if name == format!("{id}.db") {
+            e.database = true;
+        }
+    }
+    for id in names(vol.data_root())? {
+        if !skip(&id) {
+            entry(&mut found, &id).data = true;
+        }
+    }
+    for id in names(vol.mpu_root())? {
+        if !skip(&id) {
+            entry(&mut found, &id).uploads = true;
+        }
+    }
+    let now = now_ms();
+    let mut out: Vec<OrphanBucket> = found.into_values().collect();
+    for o in &mut out {
+        if o.database {
+            match super::meta::summarize(&vol.meta_dir().join(format!("{}.db", o.bucket_id)), now) {
+                Ok(s) => o.summary = Some(s),
+                Err(e) => o.error = Some(e.to_string()),
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn remove_db_files(db: &std::path::Path) {
