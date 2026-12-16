@@ -34,6 +34,8 @@ const WITH_CONTENT = new Set(['masked', 'full', 'truncated']);
 const DASH = '-';
 const HASH_SHOWN = 12;
 /** The largest values the number filters can hold on the wire and in the page. */
+/** Why a node gives no rows only for now: its rows are back when it is. */
+const PASSING_REASONS = new Set(['unreachable', 'no_answer']);
 const NUMBER_MAX = { partition: 4294967295, offset: Number.MAX_SAFE_INTEGER };
 
 const intOrNull = (text) => (/^\d+$/.test(String(text).trim()) ? Number(String(text).trim()) : null);
@@ -506,8 +508,12 @@ export function createJournalView(ctx) {
     setText(q('lead'), src ? J('lead', { name: src.name, backend: backendName(src.backend) }) : J('lead_none'));
     const rows = answer?.rows || [];
     const missing = answer?.nodesMissing || [];
+    // A node without an id stands for "which nodes there are is not known".
+    const named = missing.filter((n) => n.nodeId).map((n) => ctx.nodeName(n.nodeId, n.nodeLabel));
+    const reasons = missing.map((n) => J(`missing.${n.reason || 'no_answer'}`, { node: n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '' }));
+    const after = missing.every((n) => PASSING_REASONS.has(n.reason || 'no_answer')) ? 'missing_rows' : 'missing_rows_other';
     patchHtml(q('missing'), missing.length
-      ? `<tf-alert tone="warning" title="${escapeAttr(J('missing_title', { nodes: missing.map((n) => ctx.nodeName(n.nodeId, n.nodeLabel)).join(', ') }))}" message="${escapeAttr(`${missing.map((n) => J(`missing.${n.reason || 'no_answer'}`, { node: ctx.nodeName(n.nodeId, n.nodeLabel) })).join(' ')} ${J('missing_rows')}`)}"></tf-alert>`
+      ? `<tf-alert tone="warning" title="${escapeAttr(named.length ? J('missing_title', { nodes: named.join(', ') }) : J('missing_title_unknown'))}" message="${escapeAttr(`${reasons.join(' ')} ${J(after)}`)}"></tf-alert>`
       : '');
     const chips = [];
     if (answer) {

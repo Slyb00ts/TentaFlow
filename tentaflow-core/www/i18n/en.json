@@ -15311,7 +15311,8 @@
           "nodes_answered": "nodes with data",
           "nodes_total": "nodes total"
         },
-        "missing": "The file lacks the data of the nodes that did not answer: {nodes}."
+        "missing": "The file lacks the data of the nodes that did not answer: {nodes}.",
+        "retention": "Data is kept from {since}: the file covers only that time."
       },
       "settings": {
         "button": "Settings",
@@ -15406,7 +15407,13 @@
       "flow_choose_title": "Choose a flow",
       "flow_choose_text": "Steps are shown for one flow. Choose it from the list above the table.",
       "flows_partial_title": "The list of flows may be incomplete",
-      "flows_partial_text": "No answer from: {nodes}. Flows that ran only there are not listed."
+      "flows_partial_text": "No answer from: {nodes}. Flows that ran only there are not listed.",
+      "retention": {
+        "partial_title": "Data is kept from {since}",
+        "partial_text": "Retention removed the earlier part of the chosen period. The figures cover only the time from {since}.",
+        "none_title": "The chosen period is older than the kept data (from {since})",
+        "none_text": "Statistics of this period are no longer kept. That does not mean there was no traffic. Choose a period after {since}."
+      }
     },
     "journal": {
       "title": "Message journal",
@@ -15511,7 +15518,8 @@
         "refused": "{node}: refused the query.",
         "query_failed": "{node}: its journal file could not be read.",
         "key_unavailable": "{node}: has no key for searching by message key.",
-        "membership_unknown": "{node}: the nodes hosting the journal are unknown, so the list may be incomplete."
+        "membership_unknown": "Which nodes host the journal is not known.",
+        "rights_mismatch": "{node}: answered with rows of topics you may not read, so its whole answer was left out. Update that node or try again later."
       },
       "missing_rows": "Rows are not lost; they come back when the node does.",
       "range_chip": "{from} to {to}",
@@ -15533,7 +15541,9 @@
       "topic_denied_text": "The journal shows only the topics you may read. Your other filters are unchanged.",
       "bridge_gone_option": "(removed bridge)",
       "bridge_gone_title": "This bridge no longer exists",
-      "bridge_gone_text": "The bridge whose journal was to open here was removed or no longer keeps a journal. No other journal is shown in its place: choose a bridge from the list."
+      "bridge_gone_text": "The bridge whose journal was to open here was removed or no longer keeps a journal. No other journal is shown in its place: choose a bridge from the list.",
+      "missing_rows_other": "The list may be incomplete.",
+      "missing_title_unknown": "The list may be incomplete"
     },
     "journal_topic": {
       "explain": "Records of this topic's messages, kept outside TentaBus: in your PostgreSQL database or in a SQLite file on a node.",

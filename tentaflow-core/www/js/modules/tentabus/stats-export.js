@@ -5,7 +5,7 @@ import { I18n } from '/js/i18n.js';
 import { patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import { windowEl } from '/js/modules/tentabus/windows.js';
-import { CSV_COLUMNS, csvFileName, csvLines, stamp } from '/js/modules/tentabus/stats-model.js';
+import { CSV_COLUMNS, csvFileName, csvLines, coverageOf, stamp } from '/js/modules/tentabus/stats-model.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -82,6 +82,8 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
     const out = [];
     const missing = from.nodesMissing || [];
     if (missing.length) out.push(S('missing', { nodes: missing.map((n) => nodeName(n.nodeId, n.nodeLabel)).join(', ') }));
+    const coverage = coverageOf(from);
+    if (coverage) out.push(S('retention', { since: stamp(coverage.sinceMs) }));
     if (from.history === 'shared_unavailable' || from.history === 'shared_slow') out.push(T(`stats.history.${from.history}`));
     return out;
   };

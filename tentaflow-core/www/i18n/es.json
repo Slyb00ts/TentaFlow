@@ -15311,7 +15311,8 @@
           "nodes_answered": "nodos con datos",
           "nodes_total": "nodos en total"
         },
-        "missing": "El archivo no incluye los datos de los nodos que no respondieron: {nodes}."
+        "missing": "El archivo no incluye los datos de los nodos que no respondieron: {nodes}.",
+        "retention": "Los datos se conservan desde {since}: el archivo solo cubre ese tiempo."
       },
       "settings": {
         "button": "Ajustes",
@@ -15406,7 +15407,13 @@
       "flow_choose_title": "Elige un flujo",
       "flow_choose_text": "Los pasos se muestran de un flujo. Elígelo en la lista encima de la tabla.",
       "flows_partial_title": "La lista de flujos puede estar incompleta",
-      "flows_partial_text": "Sin respuesta: {nodes}. Los flujos que solo se ejecutaron allí no aparecen."
+      "flows_partial_text": "Sin respuesta: {nodes}. Los flujos que solo se ejecutaron allí no aparecen.",
+      "retention": {
+        "partial_title": "Los datos se conservan desde {since}",
+        "partial_text": "La retención eliminó la parte anterior del periodo elegido. Las cifras solo cubren el tiempo desde {since}.",
+        "none_title": "El periodo elegido es anterior a los datos conservados (desde {since})",
+        "none_text": "Las estadísticas de este periodo ya no se conservan. Eso no significa que no hubiera tráfico. Elija un periodo posterior a {since}."
+      }
     },
     "journal": {
       "title": "Registro de mensajes",
@@ -15511,7 +15518,8 @@
         "refused": "{node}: rechazó la consulta.",
         "query_failed": "{node}: no se pudo leer su archivo de registro.",
         "key_unavailable": "{node}: no tiene la clave para buscar por clave de mensaje.",
-        "membership_unknown": "{node}: no se sabe qué nodos alojan el registro; la lista puede estar incompleta."
+        "membership_unknown": "No se sabe qué nodos alojan el diario.",
+        "rights_mismatch": "{node}: respondió con filas de topics que no puede leer, así que se descartó toda su respuesta. Actualice ese nodo o inténtelo más tarde."
       },
       "missing_rows": "Las filas no se han perdido; volverán cuando vuelva el nodo.",
       "range_chip": "{from} a {to}",
@@ -15533,7 +15541,9 @@
       "topic_denied_text": "El registro solo muestra los tópicos que puedes leer. Los demás filtros no cambian.",
       "bridge_gone_option": "(puente eliminado)",
       "bridge_gone_title": "Este puente ya no existe",
-      "bridge_gone_text": "El puente cuyo registro debía abrirse se eliminó o ya no lleva registro. No se muestra otro registro en su lugar: elige un puente de la lista."
+      "bridge_gone_text": "El puente cuyo registro debía abrirse se eliminó o ya no lleva registro. No se muestra otro registro en su lugar: elige un puente de la lista.",
+      "missing_rows_other": "La lista puede estar incompleta.",
+      "missing_title_unknown": "La lista puede estar incompleta"
     },
     "journal_topic": {
       "explain": "Registro de los mensajes de este tópico fuera de TentaBus: en tu base PostgreSQL o en un archivo SQLite de un nodo.",

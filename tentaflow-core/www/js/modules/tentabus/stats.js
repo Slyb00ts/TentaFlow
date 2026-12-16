@@ -12,7 +12,7 @@ import { setAttr, setText, patchHtml, setRowsIfChanged, setClass } from '/js/lib
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import {
   PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, chartKey, rowName,
-  sortedRows, matchesSearch, totalsOf, chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
+  sortedRows, matchesSearch, totalsOf, coverageOf, chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
 } from '/js/modules/tentabus/stats-model.js';
 import { STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
 import '/js/components/tf-segmented.js';
@@ -288,6 +288,12 @@ export function createStatsView(ctx) {
     const listing = filters.kind === 'step' ? flowListing : null;
     const error = answer?.error || listing?.error;
     if (error) alert('error', S(`error.${error}_title`), S(`error.${error}`));
+    const coverage = coverageOf(answer);
+    if (coverage) {
+      const since = { since: stamp(coverage.sinceMs) };
+      const key = coverage.none ? 'none' : 'partial';
+      alert(coverage.none ? 'warning' : 'info', S(`retention.${key}_title`, since), S(`retention.${key}_text`, since));
+    }
     const missing = answer?.nodesMissing || [];
     // The list of flows may be partial on its own, also when no steps were asked for yet.
     if (listing?.missing.length && !missing.length && !error) {
@@ -452,6 +458,8 @@ export function createStatsView(ctx) {
     table.hidden = rows.length === 0;
     let state = '';
     if (loading) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
+    // Nothing kept is not the same as nothing happened: the alert above says since when.
+    else if (answer && !(answer.rows || []).length && !answer.error && coverageOf(answer)?.none) state = `<tf-empty-state icon="clock" title="${escapeAttr(S('retention.none_title', { since: stamp(coverageOf(answer).sinceMs) }))}"></tf-empty-state>`;
     else if (answer && !(answer.rows || []).length && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
     else if (!loading && !failure && needsFlow() && !flowListing?.error) {
       state = flows.length

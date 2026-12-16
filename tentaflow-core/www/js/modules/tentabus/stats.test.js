@@ -126,3 +126,15 @@ test('the export says which nodes its figures lack', async () => {
   assert.equal(win.querySelector('[data-act="go"]').hasAttribute('disabled'), false);
   win.remove();
 });
+
+test('a range older than the kept data says since when, not that nothing happened', async () => {
+  const m = mount({ rows: [] });
+  m.view.draw(m.host);
+  await settle();
+  m.view.onEvent({ live: answerOf([], { coveredFromMs: 9_000_000 }), atMs: 1 });
+  const state = m.q('state').querySelector('tf-empty-state');
+  assert.match(state.getAttribute('title'), /starszy niż przechowywane dane/);
+  assert.equal(m.q('alerts').querySelectorAll('tf-alert[tone="warning"]').length, 1);
+  m.view.onEvent({ live: answerOf([figures({ kind: 'publish', subject: ['a'] })], { coveredFromMs: 60_000 }), atMs: 2 });
+  assert.equal(m.q('alerts').querySelector('tf-alert').getAttribute('tone'), 'info');
+});

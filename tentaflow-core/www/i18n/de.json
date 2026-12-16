@@ -15311,7 +15311,8 @@
           "nodes_answered": "Nodes mit Daten",
           "nodes_total": "Nodes gesamt"
         },
-        "missing": "Der Datei fehlen die Daten der Nodes ohne Antwort: {nodes}."
+        "missing": "Der Datei fehlen die Daten der Nodes ohne Antwort: {nodes}.",
+        "retention": "Daten werden seit {since} aufbewahrt: Die Datei umfasst nur diese Zeit."
       },
       "settings": {
         "button": "Einstellungen",
@@ -15406,7 +15407,13 @@
       "flow_choose_title": "Wählen Sie einen Ablauf",
       "flow_choose_text": "Schritte werden für einen Ablauf gezeigt. Wählen Sie ihn in der Liste über der Tabelle.",
       "flows_partial_title": "Die Ablaufliste ist möglicherweise unvollständig",
-      "flows_partial_text": "Keine Antwort von: {nodes}. Abläufe, die nur dort liefen, fehlen in der Liste."
+      "flows_partial_text": "Keine Antwort von: {nodes}. Abläufe, die nur dort liefen, fehlen in der Liste.",
+      "retention": {
+        "partial_title": "Daten werden seit {since} aufbewahrt",
+        "partial_text": "Der frühere Teil des gewählten Zeitraums wurde durch die Aufbewahrungsfrist entfernt. Die Zahlen umfassen nur die Zeit ab {since}.",
+        "none_title": "Der gewählte Zeitraum ist älter als die aufbewahrten Daten (seit {since})",
+        "none_text": "Statistiken aus diesem Zeitraum sind nicht mehr vorhanden. Das heißt nicht, dass es keinen Verkehr gab. Wählen Sie einen Zeitraum nach {since}."
+      }
     },
     "journal": {
       "title": "Nachrichtenjournal",
@@ -15511,7 +15518,8 @@
         "refused": "{node}: hat die Abfrage abgelehnt.",
         "query_failed": "{node}: Journaldatei konnte nicht gelesen werden.",
         "key_unavailable": "{node}: hat keinen Schlüssel für die Schlüsselsuche.",
-        "membership_unknown": "{node}: unbekannt, welche Nodes das Journal hosten; die Liste ist eventuell unvollständig."
+        "membership_unknown": "Welche Nodes das Journal führen, ist nicht bekannt.",
+        "rights_mismatch": "{node}: hat mit Zeilen von Topics geantwortet, die Sie nicht lesen dürfen, daher wurde die ganze Antwort verworfen. Aktualisieren Sie diesen Node oder versuchen Sie es später."
       },
       "missing_rows": "Die Zeilen sind nicht verloren und kehren mit dem Node zurück.",
       "range_chip": "{from} bis {to}",
@@ -15533,7 +15541,9 @@
       "topic_denied_text": "Das Journal zeigt nur Topics, die Sie lesen dürfen. Ihre übrigen Filter bleiben unverändert.",
       "bridge_gone_option": "(entfernte Brücke)",
       "bridge_gone_title": "Diese Brücke gibt es nicht mehr",
-      "bridge_gone_text": "Die Brücke, deren Journal hier geöffnet werden sollte, wurde entfernt oder führt kein Journal mehr. An ihrer Stelle wird kein anderes Journal gezeigt: Wählen Sie eine Brücke aus der Liste."
+      "bridge_gone_text": "Die Brücke, deren Journal hier geöffnet werden sollte, wurde entfernt oder führt kein Journal mehr. An ihrer Stelle wird kein anderes Journal gezeigt: Wählen Sie eine Brücke aus der Liste.",
+      "missing_rows_other": "Die Liste kann unvollständig sein.",
+      "missing_title_unknown": "Die Liste kann unvollständig sein"
     },
     "journal_topic": {
       "explain": "Verzeichnis der Nachrichten dieses Topics außerhalb von TentaBus: in Ihrer PostgreSQL-Datenbank oder in einer SQLite-Datei auf einem Node.",

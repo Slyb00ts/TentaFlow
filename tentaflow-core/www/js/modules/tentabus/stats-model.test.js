@@ -8,7 +8,7 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { csvLines, matchesSearch, scopeOf } = await import('./stats-model.js');
+const { coverageOf, csvLines, matchesSearch, scopeOf, stamp } = await import('./stats-model.js');
 
 test('names are neutralised and quoted, decimals follow the separator', () => {
   const row = (name) => ({ kind: 'publish', subject: [name], calls: 2, records: 2, errors: 0, bytes: 10, durP95Us: 1500 });
@@ -62,4 +62,15 @@ test('every formula prefix a spreadsheet runs is neutralised', () => {
     const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [figures({ kind: 'publish', subject: [`${prefix}cmd`] })] }, csvOptions(';'));
     assert.ok(line.includes(`'${prefix}cmd`), JSON.stringify(prefix));
   }
+});
+
+test('retention that cut the start of the range, or all of it, is told apart from a covered one', () => {
+  const range = { fromMs: 1_000_000, toMs: 5_000_000 };
+  assert.equal(coverageOf(range), null);
+  assert.equal(coverageOf({ ...range, coveredFromMs: 1_000_000 }), null, 'kept from the start asked for');
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 3_000_000 }), { sinceMs: 3_000_000, none: false });
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 5_000_000 }), { sinceMs: 5_000_000, none: true });
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 9_000_000 }), { sinceMs: 9_000_000, none: true });
+  const [, line] = csvLines({ ...range, coveredFromMs: 3_000_000, rows: [figures({ kind: 'publish', subject: ['a'] })] }, csvOptions(';'));
+  assert.ok(line.startsWith(`${stamp(3_000_000)};${stamp(5_000_000)};`), 'the file speaks of the time it has figures for');
 });

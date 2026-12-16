@@ -9,6 +9,7 @@
 import { window } from './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
@@ -174,4 +175,26 @@ test('leaving the tab drops a load on the way, and coming back reads it', async 
   release();
   await settle();
   assert.equal(m.queries().length, 1);
+});
+
+// Every `reason` the server gives a missing node of a journal page (`dispatch/bus_log.rs`, `missing_reason` and `peers`).
+const REASONS = ['unsupported', 'unreachable', 'no_answer', 'refused', 'query_failed', 'key_unavailable', 'membership_unknown', 'rights_mismatch'];
+
+test('every reason a node can be missing for is worded in every language', () => {
+  for (const lang of ['pl', 'en', 'de', 'fr', 'es']) {
+    const texts = JSON.parse(readFileSync(new URL(`../../../i18n/${lang}.json`, import.meta.url), 'utf8')).tentabus.journal.missing;
+    assert.deepEqual(REASONS.filter((r) => !texts[r]), [], lang);
+  }
+});
+
+test('only a node that may come back by itself promises its rows', async () => {
+  const promise = /wrócą/;
+  for (const [reason, promised] of [['unreachable', true], ['rights_mismatch', false]]) {
+    const m = mount({ answer: () => ({ rows: [row()], fromMs: 0, toMs: 1, backend: 'sqlite', nodesAnswered: ['n1'], nodesMissing: [{ nodeId: 'n2', nodeLabel: 'lab-2', reason }] }) });
+    m.view.draw(m.host);
+    await settle();
+    const message = m.q('missing').querySelector('tf-alert').getAttribute('message');
+    assert.match(message, /lab-2/);
+    assert.equal(promise.test(message), promised, reason);
+  }
 });

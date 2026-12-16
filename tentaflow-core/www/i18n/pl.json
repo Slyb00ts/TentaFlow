@@ -15311,7 +15311,8 @@
           "nodes_answered": "nody z danymi",
           "nodes_total": "nody razem"
         },
-        "missing": "Plik nie obejmuje danych z nodów, które nie odpowiedziały: {nodes}."
+        "missing": "Plik nie obejmuje danych z nodów, które nie odpowiedziały: {nodes}.",
+        "retention": "Dane są przechowywane od {since}: plik obejmuje tylko ten czas."
       },
       "settings": {
         "button": "Ustawienia",
@@ -15406,7 +15407,13 @@
       "flow_choose_title": "Wybierz przepływ",
       "flow_choose_text": "Kroki pokazujemy dla jednego przepływu. Wybierz go z listy nad tabelą.",
       "flows_partial_title": "Lista przepływów może być niepełna",
-      "flows_partial_text": "Nie odpowiedziały: {nodes}. Przepływy, które działały tylko tam, nie są na liście."
+      "flows_partial_text": "Nie odpowiedziały: {nodes}. Przepływy, które działały tylko tam, nie są na liście.",
+      "retention": {
+        "partial_title": "Dane są przechowywane od {since}",
+        "partial_text": "Wcześniejszą część wybranego okresu usunęła retencja. Liczby obejmują tylko czas od {since}.",
+        "none_title": "Wybrany okres jest starszy niż przechowywane dane (od {since})",
+        "none_text": "Statystyk z tego okresu już nie ma. To nie znaczy, że nie było ruchu. Wybierz okres po {since}."
+      }
     },
     "journal": {
       "title": "Dziennik komunikatów",
@@ -15511,7 +15518,8 @@
         "refused": "{node}: odmówił odpowiedzi na to zapytanie.",
         "query_failed": "{node}: nie udało się odczytać jego pliku dziennika.",
         "key_unavailable": "{node}: nie ma klucza do wyszukiwania po kluczu wiadomości.",
-        "membership_unknown": "{node}: nie wiemy, jakie nody hostują dziennik, więc lista może być niepełna."
+        "membership_unknown": "Nie wiemy, jakie nody hostują dziennik.",
+        "rights_mismatch": "{node}: odpowiedział wierszami topików, których nie możesz czytać, więc pominięto całą jego odpowiedź. Zaktualizuj ten node albo spróbuj później."
       },
       "missing_rows": "Wiersze nie zginęły, wrócą do podglądu razem z nodem.",
       "range_chip": "{from} do {to}",
@@ -15533,7 +15541,9 @@
       "topic_denied_text": "Dziennik pokazuje tylko topiki, które możesz czytać. Pozostałe filtry zostały bez zmian.",
       "bridge_gone_option": "(usunięty mostek)",
       "bridge_gone_title": "Tego mostka już nie ma",
-      "bridge_gone_text": "Mostek, którego dziennik miał się tu otworzyć, usunięto albo nie jest już mostkiem dziennika. Nie pokazujemy innego dziennika w jego miejsce: wybierz mostek z listy."
+      "bridge_gone_text": "Mostek, którego dziennik miał się tu otworzyć, usunięto albo nie jest już mostkiem dziennika. Nie pokazujemy innego dziennika w jego miejsce: wybierz mostek z listy.",
+      "missing_rows_other": "Lista może być niepełna.",
+      "missing_title_unknown": "Lista może być niepełna"
     },
     "journal_topic": {
       "explain": "Wykaz wiadomości tego topiku, zapisywany poza TentaBus: w Twojej bazie PostgreSQL albo w pliku SQLite na nodzie.",

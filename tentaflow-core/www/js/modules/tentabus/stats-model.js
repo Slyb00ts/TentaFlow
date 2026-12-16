@@ -41,6 +41,17 @@ export function rangeOf({ period, fromMs, toMs }, nowMs) {
   return { fromMs, toMs };
 }
 
+/**
+ * Whether the retention cut the start off the asked range: `null` when the whole
+ * range is kept, else since when (`sinceMs`) and whether nothing of it is (`none`).
+ */
+export function coverageOf(answer) {
+  if (answer?.coveredFromMs == null) return null;
+  const sinceMs = Number(answer.coveredFromMs);
+  if (!(sinceMs > Number(answer.fromMs))) return null;
+  return { sinceMs, none: sinceMs >= Number(answer.toMs) };
+}
+
 /** The most lines a chart draws, so the most rows that can be chosen for it. */
 export const MAX_CHART_ROWS = 8;
 
@@ -207,12 +218,15 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
   const total = answered + (answer.nodesMissing || []).length;
   const flows = new Map(flowNames);
   for (const r of answer.rows || []) if (r.kind === 'flow' && r.label) flows.set(r.subject?.[0], r.label);
+  // The figures start where the kept data does, not where the question did.
+  const coverage = coverageOf(answer);
+  const fromMs = coverage ? Math.min(coverage.sinceMs, Number(answer.toMs)) : answer.fromMs;
   const rows = sortedRows(answer).map((r) => {
     const { name, sub, tag } = rowName(r, names);
     const flowId = r.kind === 'flow' || r.kind === 'step' ? r.subject?.[0] || '' : '';
     const stepId = r.kind === 'step' ? r.subject?.[1] || '' : '';
     return [
-      stamp(answer.fromMs), stamp(answer.toMs), csvNode(r, { node, nodeName, allNodes }), kindName(kindOfWire(r.kind)),
+      stamp(fromMs), stamp(answer.toMs), csvNode(r, { node, nodeName, allNodes }), kindName(kindOfWire(r.kind)),
       name, r.kind === 'step' ? flows.get(flowId) || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
       num(r.sizeAvg, 1024, 1), num(r.sizeMax, 1024, 1), num(r.sizeP50, 1024, 1), num(r.sizeP95, 1024, 1),
       num(r.durAvgUs, 1000, 3), num(r.durP50Us, 1000, 3), num(r.durP95Us, 1000, 3), num(r.durP99Us, 1000, 3), num(r.durMaxUs, 1000, 3),

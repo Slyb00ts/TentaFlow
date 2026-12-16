@@ -15311,7 +15311,8 @@
           "nodes_answered": "nodes avec données",
           "nodes_total": "nodes au total"
         },
-        "missing": "Le fichier ne contient pas les données des nodes sans réponse : {nodes}."
+        "missing": "Le fichier ne contient pas les données des nodes sans réponse : {nodes}.",
+        "retention": "Les données sont conservées depuis {since} : le fichier ne couvre que ce temps."
       },
       "settings": {
         "button": "Réglages",
@@ -15406,7 +15407,13 @@
       "flow_choose_title": "Choisissez un flux",
       "flow_choose_text": "Les étapes sont affichées pour un flux. Choisissez-le dans la liste au-dessus du tableau.",
       "flows_partial_title": "La liste des flux peut être incomplète",
-      "flows_partial_text": "Sans réponse : {nodes}. Les flux exécutés uniquement là ne figurent pas dans la liste."
+      "flows_partial_text": "Sans réponse : {nodes}. Les flux exécutés uniquement là ne figurent pas dans la liste.",
+      "retention": {
+        "partial_title": "Les données sont conservées depuis {since}",
+        "partial_text": "La rétention a supprimé la partie antérieure de la période choisie. Les chiffres ne couvrent que le temps à partir de {since}.",
+        "none_title": "La période choisie est antérieure aux données conservées (depuis {since})",
+        "none_text": "Les statistiques de cette période ne sont plus conservées. Cela ne signifie pas qu’il n’y a eu aucun trafic. Choisissez une période après {since}."
+      }
     },
     "journal": {
       "title": "Journal des messages",
@@ -15511,7 +15518,8 @@
         "refused": "{node} : a refusé la requête.",
         "query_failed": "{node} : son fichier de journal n'a pas pu être lu.",
         "key_unavailable": "{node} : n'a pas la clé pour la recherche par clé de message.",
-        "membership_unknown": "{node} : on ignore quels nodes hébergent le journal ; la liste peut être incomplète."
+        "membership_unknown": "On ne sait pas quels nodes hébergent le journal.",
+        "rights_mismatch": "{node} : a répondu avec des lignes de topics que vous ne pouvez pas lire, sa réponse entière a donc été écartée. Mettez ce node à jour ou réessayez plus tard."
       },
       "missing_rows": "Les lignes ne sont pas perdues ; elles reviendront avec le node.",
       "range_chip": "{from} au {to}",
@@ -15533,7 +15541,9 @@
       "topic_denied_text": "Le journal ne montre que les topics que vous pouvez lire. Vos autres filtres sont inchangés.",
       "bridge_gone_option": "(pont supprimé)",
       "bridge_gone_title": "Ce pont n’existe plus",
-      "bridge_gone_text": "Le pont dont le journal devait s’ouvrir a été supprimé ou ne tient plus de journal. Aucun autre journal n’est affiché à sa place : choisissez un pont dans la liste."
+      "bridge_gone_text": "Le pont dont le journal devait s’ouvrir a été supprimé ou ne tient plus de journal. Aucun autre journal n’est affiché à sa place : choisissez un pont dans la liste.",
+      "missing_rows_other": "La liste peut être incomplète.",
+      "missing_title_unknown": "La liste peut être incomplète"
     },
     "journal_topic": {
       "explain": "Relevé des messages de ce topic, tenu hors de TentaBus : dans votre base PostgreSQL ou dans un fichier SQLite sur un node.",
