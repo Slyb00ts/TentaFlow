@@ -22,13 +22,13 @@ const names = { topic: () => '', consumer: () => '', trigger: (c) => c, directio
 const figures = (o) => ({ calls: 1, records: 1, errors: 0, bytes: 1, ...o });
 const answerOf = (rows, o = {}) => ({ fromMs: 0, toMs: 3_600_000, resolutionMs: 60_000, rows, series: [], nodesAnswered: [{ nodeId: 'n1' }], nodesMissing: [], topicsVisible: 1, topicsTotal: 1, ...o });
 
-function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {} } = {}) {
+function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {}, extra = {} } = {}) {
   const asked = [];
   const live = [];
   const view = createStatsView({
     query: async (scope) => {
       asked.push(scope);
-      return scope.kinds[0] === 'flow' ? answerOf(flowRows, flowExtra) : answerOf(rows);
+      return scope.kinds[0] === 'flow' ? answerOf(flowRows, flowExtra) : answerOf(rows, extra);
     },
     setLive: (question) => live.push(question),
     view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: false }),
@@ -280,4 +280,34 @@ test('the source follows a change of choice, also while the other one is still b
   await settle();
   assert.equal(sourceText(win), 'Źródło: wspólna baza PostgreSQL');
   win.remove();
+});
+
+test('an answer whose chart was left out says so, over its complete figures', async () => {
+  const m = mount({ extra: { seriesError: 'series_unavailable', history: 'shared' } });
+  m.view.draw(m.host);
+  await settle();
+  m.change('period', { value: '7d' });
+  await settle();
+  assert.deepEqual(m.q('table').rows.map((r) => r._label).filter((l) => l === 'a' || l === 'b').sort(), ['a', 'b']);
+  assert.deepEqual(alertsOf(m).map((a) => [a.tone, a.title]), [['warning', 'Wykres niedostępny']]);
+  assert.match(alertsOf(m)[0].message, /Liczby w tabeli są pełne/);
+});
+
+test('lines of the chosen row that do not fit on the chart split by node are said so until the reader chooses again', async () => {
+  const m = mount({ rows: [figures({ kind: 'publish', subject: ['orders'] })] });
+  m.view.draw(m.host);
+  await settle();
+  m.view.onEvent({ live: answerOf([figures({ kind: 'publish', subject: ['orders'] })]), atMs: 1 });
+  const table = m.q('table');
+  table.rowActions(table.rows[0], 0).click();
+  await settle();
+  m.change('split', { checked: true });
+  await settle();
+  m.view.onEvent({ live: onNodes(), atMs: 2 });
+  assert.match(m.q('chosen-note').textContent, /nie zmieściło się linii: 1 /);
+  m.view.onEvent({ live: onNodes(), atMs: 3 });
+  assert.match(m.q('chosen-note').textContent, /nie zmieściło się linii: 1 /, 'the next answer finds the lines named and still says it');
+  m.q('unchoose').click();
+  await settle();
+  assert.doesNotMatch(m.q('chosen-note').textContent, /nie zmieściło/);
 });

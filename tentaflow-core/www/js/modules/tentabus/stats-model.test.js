@@ -8,7 +8,7 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { coverageOf, csvLines, matchesSearch, scopeOf, stamp } = await import('./stats-model.js');
+const { coverageOf, csvLines, matchesSearch, scopeOf, splitChosen, stamp, MAX_CHART_ROWS } = await import('./stats-model.js');
 
 test('names are neutralised and quoted, decimals follow the separator', () => {
   const row = (name) => ({ kind: 'publish', subject: [name], calls: 2, records: 2, errors: 0, bytes: 10, durP95Us: 1500 });
@@ -81,4 +81,34 @@ test('a step row is exported under the flow name it carries, without a flow row 
     const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [row] }, csvOptions(';', { flowNames }));
     assert.deepEqual(line.split(';').slice(4, 8), ['Save', 'Triage', 'f1', 's1']);
   }
+});
+
+test('a flow the server names only by its ids is exported by its ids, and by its names when it sends them', () => {
+  // What `bus_stats::answer_wire` sends a reader of the public topic before and
+  // after the flow moved to a topic the reader may not see
+  // (`a_flow_is_named_only_for_a_caller_who_may_see_its_definition_as_it_is_now`).
+  const answer = (named) => ({
+    fromMs: 0, toMs: 60_000,
+    rows: [
+      figures({ kind: 'flow', subject: ['flow-1', 'manual'], calls: 3, ...(named ? { label: 'Faktury' } : {}) }),
+      figures({ kind: 'step', subject: ['flow-1', 'in'], calls: 2, ...(named ? { label: 'Faktury', detail: 'Odbiór' } : {}) }),
+    ],
+  });
+  const columns = (named) => csvLines(answer(named), csvOptions(';')).slice(1).map((line) => line.split(';').slice(4, 8));
+  assert.deepEqual(columns(true), [['Faktury', 'manual', 'flow-1', ''], ['Odbiór', 'Faktury', 'flow-1', 'in']]);
+  assert.deepEqual(columns(false), [['flow-1', 'manual', 'flow-1', ''], ['in', 'flow-1', 'flow-1', 'in']]);
+});
+
+test('split by node, every chosen row keeps a line, the busiest nodes first, and what did not fit is counted', () => {
+  const onNodes = (subject, count) => Array.from({ length: count }, (_, i) => figures({ kind: 'publish', subject: [subject], nodeId: `${subject}${i}`, calls: 100 - i }));
+  const rows = [...onNodes('a', 9), ...onNodes('b', 3)];
+  const chosen = [{ kind: 'publish', subject: ['a'] }, { kind: 'publish', subject: ['b'] }];
+  const split = splitChosen(chosen, rows);
+  assert.equal(split.chosen.length, MAX_CHART_ROWS);
+  const nodesOf = (subject) => split.chosen.filter((c) => c.subject[0] === subject).map((c) => c.nodeId);
+  assert.deepEqual(nodesOf('a'), ['a0', 'a1', 'a2', 'a3', 'a4']);
+  assert.deepEqual(nodesOf('b'), ['b0', 'b1', 'b2']);
+  assert.equal(split.dropped, 12 - MAX_CHART_ROWS);
+  // Lines already named fit as they are.
+  assert.deepEqual(splitChosen(split.chosen, rows), { chosen: split.chosen, dropped: 0 });
 });

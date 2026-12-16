@@ -8651,18 +8651,32 @@ mod tests {
         );
         // The overview goes out as soon as it is made, the live answer when
         // its question is answered: every event has the overview, and one of
-        // the first has both.
+        // the first has both. Every event says when its overview was made,
+        // which is not when the event was (that is the live answer's time
+        // when there is one), so a screen tells a repeated overview from a
+        // new one.
         let (snapshot, live) = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let event = rx.recv().await.expect("open stream");
                 let SubscriptionEvent::Chunk(MessageBody::BusBody(envelope)) = event else {
                     panic!("unexpected {event:?}");
                 };
-                let BusPayload::StatsEvent { snapshot, live, .. } = envelope.payload else {
+                let BusPayload::StatsEvent {
+                    at_ms,
+                    snapshot,
+                    live,
+                    snapshot_at_ms,
+                    ..
+                } = envelope.payload
+                else {
                     panic!("unexpected payload");
                 };
                 assert!(snapshot.is_some(), "an event without the overview");
-                if live.is_some() {
+                let made = snapshot_at_ms.expect("when the overview was made");
+                if live.is_none() {
+                    assert_eq!(made, at_ms, "an event of the overview alone");
+                } else {
+                    assert!(made <= at_ms, "an overview made after its event");
                     return (snapshot, live);
                 }
             }
