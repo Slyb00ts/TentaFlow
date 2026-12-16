@@ -587,6 +587,8 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-root .tb-table td, .tb-window .tb-table td, .tb-window .tb-rights td, .tb-window .tb-test-table td { padding: 8px 10px; border-bottom: 1px solid var(--tf-border); vertical-align: top; overflow-wrap: break-word; }
 .tb-root .tb-table .num, .tb-window .tb-table .num { text-align: right; }
 .tb-row-actions { text-align: right; white-space: nowrap; }
+/* A long topic name wraps instead of pushing the lag and the row's buttons out of the card. */
+.tb-root .tb-table td.tb-cell-topic { overflow-wrap: anywhere; min-width: 14ch; }
 .tb-bridge-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tb-form-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
 .tb-test-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

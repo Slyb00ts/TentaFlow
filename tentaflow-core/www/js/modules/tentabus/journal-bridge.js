@@ -195,7 +195,7 @@ export function paintJournalTopics(root, view) {
   const rows = routes.map((r) => {
     const f = figures.get(r.routeId);
     const mode = M.journalModeText(r);
-    return `<tr><td class="mono">${escapeHtml(r.topic)}</td><td>${chip({ metadata: 'neutral', content_masked: 'ok', content_full: 'warn' }[M.journalContentMode(r)], mode)}</td>
+    return `<tr><td class="mono tb-cell-topic">${escapeHtml(r.topic)}</td><td>${chip({ metadata: 'neutral', content_masked: 'ok', content_full: 'warn' }[M.journalContentMode(r)], mode)}</td>
       <td class="num">${f ? escapeHtml(fmtCount(f.msgs)) : '-'}</td><td class="num">${f ? escapeHtml(fmtCount(f.lag)) : '-'}</td>
       <td class="tb-row-actions"><tf-button variant="secondary" size="sm" data-act="journal-topic" data-topic="${escapeAttr(r.topic)}">${escapeHtml(TB('journal.open_topic'))}</tf-button></td></tr>`;
   }).join('');
