@@ -34,11 +34,11 @@ const readFile = (file) => new Promise((resolve, reject) => {
 
 /** The kinds with a card: the ones the nodes can run are choosable, the rest are shown as "wkrótce". */
 export function kindCardsHtml(draftKind, availableKinds) {
-  const cards = [['mqtt', 'network'], ['kafka', 'broadcast'], ['amqp', 'share']].map(([kind, icon]) => {
+  const cards = [['mqtt', 'network'], ['kafka', 'broadcast'], ['amqp', 'share'], ['message_log', 'database']].map(([kind, icon]) => {
     const on = (availableKinds || []).includes(kind);
     return `<tf-choice-card value="${kind}" icon="${icon}" heading="${escapeAttr(kindLabel(kind))}" description="${escapeAttr(TB(`kind.${kind}_blurb`))}" ${on ? '' : `disabled pill="${escapeAttr(TB('kind.soon'))}"`}></tf-choice-card>`;
   }).join('');
-  return `<tf-choice-group data-role="kind" value="${escapeAttr(draftKind)}" columns="3" aria-label="${escapeAttr(TB('kind.label'))}">${cards}</tf-choice-group>`;
+  return `<tf-choice-group data-role="kind" value="${escapeAttr(draftKind)}" columns="2" aria-label="${escapeAttr(TB('kind.label'))}">${cards}</tf-choice-group>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -67,6 +67,7 @@ export function connectionFieldsHtml(draft, opts = {}) {
   const { secrets = true, files = true } = opts;
   const amqp = draft.kind === 'amqp';
   const kafka = draft.kind === 'kafka';
+  const journal = draft.kind === 'message_log';
   const choice = (role, value, items, labelKey) => `
     <tf-choice-group data-role="${role}" value="${escapeAttr(value)}" columns="${items.length}" aria-label="${escapeAttr(TB(labelKey))}">
       ${items.map(([v, icon]) => `<tf-choice-card value="${v}" icon="${icon}" heading="${escapeAttr(TB(`form.${role}_${v}`))}" description="${escapeAttr(TB(`form.${role}_${v}_desc`))}"></tf-choice-card>`).join('')}
@@ -90,14 +91,19 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>`;
   return `
     <div class="form-grid-2">
-      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${amqp ? 'rabbitmq.szpital.local' : kafka ? 'kafka.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(amqp ? 'form.host_hint_amqp' : kafka ? 'form.host_hint_kafka' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${journal ? 'postgres.szpital.local' : amqp ? 'rabbitmq.szpital.local' : kafka ? 'kafka.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(journal ? 'form.host_hint_journal' : amqp ? 'form.host_hint_amqp' : kafka ? 'form.host_hint_kafka' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-field="port" label="${escapeAttr(TB('form.port'))}" inputmode="numeric" value="${escapeAttr(draft.port)}"></tf-input>
     </div>
     <div class="stack" data-role="extra-hosts" style="margin-top:12px">
       <div class="stack" data-role="host-rows"></div>
       <div class="tb-host-add"><tf-button variant="ghost" size="sm" icon="plus" data-role="host-add">${escapeHtml(TB('form.hosts_add'))}</tf-button><span class="muted" data-role="hosts-note">${escapeHtml(TB('form.hosts_lead', { max: MAX_HOSTS }))}</span></div>
     </div>
-    ${amqp
+    ${journal
+    ? `<div class="form-grid-2" style="margin-top:12px">
+      <tf-input data-field="database" label="${escapeAttr(TB('form.database'))}" value="${escapeAttr(draft.database)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="schema" label="${escapeAttr(TB('form.schema'))}" hint="${escapeAttr(TB('form.schema_hint'))}" value="${escapeAttr(draft.schema)}" autocomplete="off" spellcheck="false"></tf-input>
+    </div>`
+    : amqp
     ? `<tf-input data-field="vhost" style="margin-top:12px" label="${escapeAttr(TB('form.vhost'))}" placeholder="/" hint="${escapeAttr(TB('form.vhost_hint'))}" value="${escapeAttr(draft.vhost)}" autocomplete="off" spellcheck="false"></tf-input>`
     : kafka ? '' : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
     <div class="wizard-section-sub">${escapeHtml(TB('form.security'))}</div>
@@ -156,7 +162,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   const problemsNow = () => connectionProblems(draft, { secretsSet: held() });
   const mark = () => {
     const p = problemsNow();
-    for (const name of ['host', 'port', 'vhost', 'username', 'password', 'pin', 'clientId', ...advancedFields]) {
+    for (const name of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'pin', 'clientId', ...advancedFields]) {
       const el = field(name);
       if (!el) continue;
       const code = p[name];
@@ -228,7 +234,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   });
   drawHosts();
 
-  for (const name of ['host', 'port', 'vhost', 'username', 'password', 'serverName', 'pin', 'clientId', ...advancedFields]) {
+  for (const name of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'serverName', 'pin', 'clientId', ...advancedFields]) {
     const el = field(name);
     if (!el) continue;
     const read = () => {
@@ -296,13 +302,16 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     q(root, 'plain-warning').hidden = draft.security !== 'off';
     q(root, 'tls-files').hidden = draft.security === 'off';
     q(root, 'mutual-files').hidden = draft.security !== 'mutual';
-    q(root, 'plain-login').hidden = !loginHasPassword(draft.login);
+    // A journal logs in as a database role, so a certificate login names it too.
+    q(root, 'plain-login').hidden = !loginHasPassword(draft.login) && draft.kind !== 'message_log';
+    const password = field('password');
+    if (password) password.hidden = !loginHasPassword(draft.login);
     // What a Kafka login is, said under the choice (a plain login without encryption sends the password as it is).
     if (draft.kind === 'kafka') {
       const desc = TB(draft.login === 'plain' ? 'form.login_plain_kafka_desc' : `form.login_${draft.login}_desc`);
       if (login.getAttribute('hint') !== desc) login.setAttribute('hint', desc);
     }
-    q(root, 'external-note').hidden = draft.login !== 'external';
+    q(root, 'external-note').hidden = draft.login !== 'external' || draft.kind === 'message_log';
     // Without TLS there is nothing to pin: the field goes and its value is not sent.
     const pin = field('pin');
     if (pin) pin.hidden = draft.security === 'off';
@@ -316,7 +325,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     if (ext) ext.hidden = draft.security !== 'mutual';
   }
   show();
-  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'username', 'password', 'pin', 'clientId', ...advancedFields]) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
+  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'database', 'schema', 'username', 'password', 'pin', 'clientId', ...advancedFields]) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
 }
 
 

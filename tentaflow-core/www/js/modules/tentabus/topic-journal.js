@@ -1,0 +1,278 @@
+// ===== File: modules/tentabus/topic-journal.js - a topic's "Dziennik w bazie": which journal bridge records it and what it keeps =====
+//
+// A journal bridge has one route per topic; the card keeps a topic in one
+// journal at a time (choosing another one moves it). Content is kept only
+// after masking: the card offers it only when the bridge's key has a read rule
+// that conceals something (the server's own check, `LogSources`), or after the
+// administrator types the topic's name to store the full content.
+
+import { escapeHtml, escapeAttr } from '/js/utils.js';
+import { patchHtml, setText, setAttr } from '/js/lib/dom-patch.js';
+import { T, fmtRetention } from '/js/modules/tentabus/format.js';
+import { stateLabel, stateTone } from '/js/modules/tentabus/bridge-model.js';
+import '/js/components/tf-toggle.js';
+import '/js/components/tf-select.js';
+import '/js/components/tf-input.js';
+import '/js/components/tf-button.js';
+import '/js/components/tf-chip.js';
+import '/js/components/tf-alert.js';
+import '/js/components/tf-choice-card.js';
+import '/js/components/tf-empty-state.js';
+import '/js/components/tf-spinner.js';
+
+const J = (key, params) => T(`journal_topic.${key}`, params);
+const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const KB = 1024;
+export const DEFAULT_PAYLOAD_KB = 256;
+export const MAX_PAYLOAD_KB = 8 * 1024;
+
+const externalOf = (route) => {
+  try {
+    return JSON.parse(route?.externalJson || '{}') || {};
+  } catch {
+    return {};
+  }
+};
+
+/** The journal bridges that have a route for `topic`, with that route. */
+export function journalsOf(sources, details, topic) {
+  return sources
+    .map((source) => ({ source, detail: details.get(source.bridgeId) }))
+    .map(({ source, detail }) => ({ source, detail, route: detail?.config?.routes?.find((r) => r.topic === topic) || null }))
+    .filter((e) => e.route);
+}
+
+/** What the card shows for the stored route of the chosen bridge. */
+export function storedForm(route, topic) {
+  const external = externalOf(route);
+  const bytes = Number(external.max_payload_bytes);
+  return {
+    on: Boolean(route),
+    mode: external.content_mode === 'content_masked' ? 'content_masked' : 'metadata',
+    full: external.store_full_content_topic === topic,
+    maxKb: Number.isFinite(bytes) && bytes > 0 ? String(Math.ceil(bytes / KB)) : String(DEFAULT_PAYLOAD_KB),
+    confirmName: external.store_full_content_topic === topic ? topic : '',
+  };
+}
+
+/** Whether the content of this topic may be chosen at all for a bridge in this rule state. */
+export function contentAllowed(rule, confirmedName, topic) {
+  if (rule === 'ok') return true;
+  if (rule === 'needs_rule' || rule === 'conceals_nothing') return confirmedName === topic;
+  return false;
+}
+
+/** The route the form asks for: `external` of a journal route, the other sections of the stored route kept. */
+export function journalRoute(form, stored, topic, rule) {
+  const external = { content_mode: form.mode };
+  if (form.mode === 'content_masked') {
+    external.max_payload_bytes = Number(form.maxKb) * KB;
+    if (rule !== 'ok' && form.confirmName === topic) external.store_full_content_topic = topic;
+  }
+  return {
+    routeId: stored?.routeId || '',
+    direction: 'out',
+    topic,
+    enabled: true,
+    external,
+    mappingJson: stored?.mappingJson || '',
+    loopGuardJson: stored?.loopGuardJson || '',
+    onRejectJson: stored?.onRejectJson || '',
+  };
+}
+
+export const validPayloadKb = (text) => /^\d+$/.test(String(text)) && Number(text) >= 1 && Number(text) <= MAX_PAYLOAD_KB;
+
+function skeleton() {
+  return `
+    <div data-role="notice"></div>
+    <div class="section-card">
+      <div class="section-card-head"><div class="title">${sprite('database')} ${escapeHtml(T('detail.section.journal'))}</div></div>
+      <div class="section-sub">${escapeHtml(J('explain'))}</div>
+      <div data-role="state"></div>
+      <div class="stack tb-journal-form" data-role="form" hidden>
+        <tf-toggle data-role="on" label="${escapeAttr(J('toggle'))}"></tf-toggle>
+        <div class="tb-stats-note" data-role="on-note"></div>
+        <tf-select data-role="bridge" label="${escapeAttr(J('where'))}"></tf-select>
+        <div class="tb-stats-note">${escapeHtml(J('where_note'))}</div>
+        <div class="stack" data-role="what">
+          <div class="tb-stats-label">${escapeHtml(J('what'))}</div>
+          <tf-choice-group data-role="mode" columns="1" aria-label="${escapeAttr(J('what'))}">
+            <tf-choice-card value="metadata" icon="list" heading="${escapeAttr(J('metadata'))}" description="${escapeAttr(J('metadata_text'))}"></tf-choice-card>
+            <tf-choice-card value="content_masked" icon="shield" heading="${escapeAttr(J('content'))}" description="${escapeAttr(J('content_text'))}" pill="${escapeAttr(J('content_pill'))}" pill-tone="warn"></tf-choice-card>
+          </tf-choice-group>
+          <div class="tb-stats-note" data-role="rule-note"></div>
+          <div data-role="rule-action" hidden>
+            <tf-button variant="secondary" size="sm" icon="shield" data-go="section" data-section="hiding">${escapeHtml(J('add_rule'))}</tf-button>
+          </div>
+          <div class="stack" data-role="confirm" hidden>
+            <tf-input data-role="confirmName" label="${escapeAttr(J('confirm_label'))}"></tf-input>
+            <div class="tb-stats-note" data-role="confirm-note"></div>
+          </div>
+          <tf-input data-role="maxKb" type="number" min="1" max="${MAX_PAYLOAD_KB}" label="${escapeAttr(J('max_payload'))}" suffix="KB"></tf-input>
+          <div class="tb-stats-note" data-role="max-note"></div>
+        </div>
+        <div class="tb-journal-status" data-role="status"></div>
+        <tf-alert tone="info" data-role="effect"></tf-alert>
+        <div data-role="error"></div>
+        <div class="tb-stats-note" data-role="retention"></div>
+        <div class="tb-journal-actions">
+          <tf-button variant="secondary" icon="list" data-go="journal-open">${escapeHtml(J('open'))}</tf-button>
+          <tf-button variant="primary" icon="check" data-role="save">${escapeHtml(T('settings.save'))}</tf-button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/**
+ * `view.journalData` = `{ sources, details (Map bridgeId → detail), rows (bridge
+ * list), error, denied }`; `ctx.go({ kind: 'journal-save', plan })` sends it,
+ * `plan = { route, onBridge, removals: [{ bridgeId, routeId }] }`.
+ */
+export function paintJournalSection(host, view, ctx) {
+  if (host.__tbJournalBuilt !== view.topic.name) {
+    host.__tbJournalBuilt = view.topic.name;
+    host.__tbForm = null;
+    patchHtml(host, skeleton());
+    wire(host, ctx);
+  }
+  host.__tbView = view;
+  const data = view.journalData || {};
+  const q = (role) => host.querySelector(`[data-role="${role}"]`);
+  patchHtml(q('notice'), view.notice
+    ? `<tf-alert tone="${escapeAttr(view.notice.tone || 'success')}" title="${escapeAttr(view.notice.title)}" message="${escapeAttr(view.notice.text || '')}"></tf-alert>`
+    : '');
+
+  const sources = data.sources;
+  const ready = sources && sources.every((s) => data.details.has(s.bridgeId));
+  let state = '';
+  if (data.denied) state = `<tf-empty-state badge icon="lock" title="${escapeAttr(J('denied_title'))}" message="${escapeAttr(J('denied_text'))}"></tf-empty-state>`;
+  else if (data.error && !sources) state = `<tf-alert tone="error" message="${escapeAttr(data.error)}"></tf-alert>`;
+  else if (!ready) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
+  else if (!sources.length) state = `<tf-empty-state badge icon="database" title="${escapeAttr(J('none_title'))}" message="${escapeAttr(J('none_text'))}"><tf-button variant="primary" icon="plus" data-go="journal-add-bridge">${escapeHtml(J('add_bridge'))}</tf-button></tf-empty-state>`;
+  patchHtml(q('state'), state);
+  q('form').hidden = Boolean(state);
+  if (state) return;
+
+  const topic = view.topic.name;
+  const used = journalsOf(sources, data.details, topic);
+  // The form follows the server until the administrator changes something; a changed bridge or route resets it.
+  const signature = sources.map((s) => `${s.bridgeId}:${data.details.get(s.bridgeId).updatedAtMs}:${s.contentRule}:${s.name}`).join('|');
+  if (!host.__tbForm || host.__tbSig !== signature) {
+    const kept = host.__tbForm?.dirty ? host.__tbForm : null;
+    host.__tbSig = signature;
+    const bridgeId = kept && sources.some((s) => s.bridgeId === kept.bridgeId) ? kept.bridgeId : (used[0]?.source.bridgeId || sources[0].bridgeId);
+    const stored = used.find((e) => e.source.bridgeId === bridgeId);
+    host.__tbForm = kept ? { ...kept, bridgeId } : { bridgeId, ...storedForm(stored?.route || used[0]?.route || null, topic), dirty: false };
+  }
+  paintForm(host);
+}
+
+function paintForm(host) {
+  const view = host.__tbView;
+  const data = view.journalData;
+  const form = host.__tbForm;
+  const topic = view.topic.name;
+  const q = (role) => host.querySelector(`[data-role="${role}"]`);
+  const used = journalsOf(data.sources, data.details, topic);
+  const source = data.sources.find((s) => s.bridgeId === form.bridgeId);
+  const stored = used.find((e) => e.source.bridgeId === form.bridgeId)?.route || null;
+  const rule = source.contentRule || 'needs_rule';
+  const allowed = contentAllowed(rule, form.confirmName, topic);
+  if (form.mode === 'content_masked' && !allowed) form.mode = 'metadata';
+
+  q('on').checked = form.on;
+  setText(q('on-note'), J(form.on ? 'on_note' : 'off_note'));
+  const select = q('bridge');
+  const options = data.sources.map((s) => ({ value: s.bridgeId, label: J('bridge_option', { name: s.name, backend: T(`journal.${s.backend === 'sqlite' ? 'backend_sqlite' : 'backend_postgres'}`) }) }));
+  const optionSig = JSON.stringify(options);
+  if (select.__tbSig !== optionSig) { select.__tbSig = optionSig; select.setOptions(options, form.bridgeId); }
+  else if (select.value !== form.bridgeId) select.value = form.bridgeId;
+
+  q('what').hidden = !form.on;
+  const mode = q('mode');
+  if (mode.value !== form.mode) mode.value = form.mode;
+  const content = mode.querySelector('tf-choice-card[value="content_masked"]');
+  setAttr(content, 'disabled', !allowed);
+  setText(q('rule-note'), J(`rule.${allowed && rule !== 'ok' ? 'confirmed' : rule}`, { key: source.name }));
+  const confirmable = rule === 'needs_rule' || rule === 'conceals_nothing';
+  q('rule-action').hidden = !confirmable;
+  q('confirm').hidden = !confirmable;
+  setText(q('confirm-note'), confirmable ? J('confirm_note', { topic }) : '');
+  const nameInput = q('confirmName');
+  if (confirmable && nameInput.value !== form.confirmName) nameInput.value = form.confirmName;
+
+  const kb = q('maxKb');
+  const contentOn = form.mode === 'content_masked';
+  setAttr(kb, 'disabled', !contentOn);
+  if (kb.value !== form.maxKb) kb.value = form.maxKb;
+  setText(q('max-note'), contentOn && !validPayloadKb(form.maxKb) ? J('max_invalid', { max: MAX_PAYLOAD_KB }) : J(contentOn ? 'max_note' : 'max_na'));
+
+  const row = (data.rows || []).find((b) => b.bridgeId === form.bridgeId);
+  patchHtml(q('status'), row && stored
+    ? `<tf-chip size="sm" variant="outline" status="${stateTone(row.state)}" label="${escapeAttr(stateLabel(row.state))}"></tf-chip> <span>${escapeHtml(J('status_of', { name: source.name }))}</span>`
+    : '');
+
+  const moving = used.filter((e) => e.source.bridgeId !== form.bridgeId);
+  const effect = !form.on
+    ? J(used.length ? 'effect.off' : 'effect.nothing', { name: source.name })
+    : [
+      J(form.mode === 'content_masked' ? (rule === 'ok' ? 'effect.masked' : 'effect.full') : 'effect.metadata', { name: source.name, topic }),
+      moving.length ? J('effect.moved', { names: moving.map((e) => e.source.name).join(', ') }) : '',
+      J('effect.audit'),
+    ].filter(Boolean).join(' ');
+  setAttr(q('effect'), 'title', J('effect.title'));
+  setAttr(q('effect'), 'message', effect);
+  setText(q('retention'), J('retention', { time: fmtRetention(view.topic.retentionMs), name: source.name }));
+  patchHtml(q('error'), host.__tbError ? `<tf-alert tone="error" message="${escapeAttr(host.__tbError)}"></tf-alert>` : '');
+
+  const unchanged = form.on ? sameAsStored(form, stored, topic, rule) && !moving.length : !used.length;
+  const invalid = form.on && form.mode === 'content_masked' && !validPayloadKb(form.maxKb);
+  setAttr(q('save'), 'disabled', unchanged || invalid || Boolean(host.__tbSaving));
+}
+
+function sameAsStored(form, stored, topic, rule) {
+  if (!stored) return false;
+  return JSON.stringify(journalRoute(form, stored, topic, rule).external) === JSON.stringify(journalRoute(storedForm(stored, topic), stored, topic, rule).external);
+}
+
+function wire(host, ctx) {
+  const q = (role) => host.querySelector(`[data-role="${role}"]`);
+  const changed = (patch) => {
+    Object.assign(host.__tbForm, patch, { dirty: true });
+    host.__tbError = null;
+    paintForm(host);
+  };
+  q('on').addEventListener('change', (e) => changed({ on: Boolean(e.detail?.checked ?? q('on').checked) }));
+  q('bridge').addEventListener('change', (e) => {
+    const view = host.__tbView;
+    const bridgeId = e.detail?.value;
+    const route = journalsOf(view.journalData.sources, view.journalData.details, view.topic.name).find((x) => x.source.bridgeId === bridgeId)?.route || null;
+    changed({ bridgeId, ...(route ? storedForm(route, view.topic.name) : { confirmName: '' }) });
+  });
+  q('mode').addEventListener('change', (e) => changed({ mode: e.detail?.value }));
+  q('confirmName').addEventListener('input', () => changed({ confirmName: q('confirmName').value }));
+  q('maxKb').addEventListener('input', () => changed({ maxKb: q('maxKb').value }));
+  q('save').addEventListener('click', async () => {
+    const view = host.__tbView;
+    const form = host.__tbForm;
+    const topic = view.topic.name;
+    const data = view.journalData;
+    const used = journalsOf(data.sources, data.details, topic);
+    const source = data.sources.find((s) => s.bridgeId === form.bridgeId);
+    const stored = used.find((e) => e.source.bridgeId === form.bridgeId)?.route || null;
+    const plan = {
+      set: form.on ? { bridgeId: form.bridgeId, route: journalRoute(form, stored, topic, source.contentRule) } : null,
+      removals: used.filter((e) => !form.on || e.source.bridgeId !== form.bridgeId).map((e) => ({ bridgeId: e.source.bridgeId, routeId: e.route.routeId })),
+    };
+    host.__tbSaving = true;
+    host.__tbError = null;
+    paintForm(host);
+    const error = await ctx.save(plan);
+    host.__tbSaving = false;
+    if (error) host.__tbError = error;
+    else form.dirty = false;
+    host.__tbSig = null;
+    paintJournalSection(host, host.__tbView, ctx);
+  });
+}

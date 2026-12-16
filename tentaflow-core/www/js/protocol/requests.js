@@ -1279,10 +1279,13 @@ export const requests = {
   encodeBusBridgeCursorResetRequest: (instanceId, bridgeId, routeId, to, atMs, preview) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeCursorResetRequest: { bridge_id: bridgeId, route_id: routeId, to, at_ms: atMs ?? null, preview: Boolean(preview) } } }),
   encodeBusLogQueryRequest: (instanceId, q) => encode('', 'BusBody', { instance_id: instanceId, payload: { LogQueryRequest: { bridge_id: need(q.bridgeId, 'bridgeId'), topic: q.topic ?? null, from_ms: q.fromMs ?? null, to_ms: q.toMs ?? null, partition: q.partition ?? null, offset: q.offset ?? null, correlation_id: q.correlationId ?? null, key: q.key ? { value: q.key } : null, payload_state: q.payloadState ?? null, limit: q.limit ?? 0, direction: q.direction ?? 'older', cursor: q.cursor ? busLogCursor(q.cursor) : null, include_content: Boolean(q.includeContent) } } }),
   encodeBusLogExternalScriptRequest: (instanceId, schema, table, role) => encode('', 'BusBody', { instance_id: instanceId, payload: { LogExternalScriptRequest: { schema: schema ?? '', table: table ?? '', role: need(role, 'role') } } }),
+  encodeBusLogSourcesRequest: (instanceId, topic) => encode('', 'BusBody', { instance_id: instanceId, payload: { LogSourcesRequest: { topic: topic ?? null } } }),
   // TentaBus traffic statistics (TB-05 S4).
   encodeBusStatsQueryRequest: (instanceId, scope, fromMs, toMs) => encode('', 'BusBody', { instance_id: instanceId, payload: { StatsQueryRequest: { scope: busStatsScope(scope), from_ms: fromMs, to_ms: toMs } } }),
   encodeBusStatsSubscribeRequest: (instanceId, q) => encode('', 'BusBody', { instance_id: instanceId, payload: { StatsSubscribeRequest: { interval_ms: q.intervalMs ?? 0, overview: q.overview ?? true, live: q.live ? { scope: busStatsScope(q.live.scope), window_ms: q.live.windowMs ?? 0 } : null } } }),
   encodeBusStatsExternalScriptRequest: (instanceId, schema, role) => encode('', 'BusBody', { instance_id: instanceId, payload: { StatsExternalScriptRequest: { schema: schema ?? '', role: need(role, 'role') } } }),
+  encodeBusStatsSettingsGetRequest: (instanceId) => encode('', 'BusBody', { instance_id: instanceId, payload: 'StatsSettingsGetRequest' }),
+  encodeBusStatsSettingsSetRequest: (instanceId, s) => encode('', 'BusBody', { instance_id: instanceId, payload: { StatsSettingsSetRequest: { enabled: Boolean(s.enabled), storage: need(s.storage, 'storage'), pg_bridge_id: s.pgBridgeId ?? null, minute_retention_hours: need(s.minuteRetentionHours, 'minuteRetentionHours'), hour_retention_days: need(s.hourRetentionDays, 'hourRetentionDays') } } }),
 };
 
 // The wire shape of a statistics scope (`BusStatsScopeWire`); everything is optional.

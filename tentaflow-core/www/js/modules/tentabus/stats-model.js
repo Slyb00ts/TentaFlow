@@ -1,0 +1,195 @@
+// ===== File: modules/tentabus/stats-model.js - what the Statystyki tab computes from an answer: periods, the question, table rows, chart series, CSV =====
+//
+// Pure functions only (no DOM, no transport). An answer is `BusStatsAnswerWire`
+// as the codec decodes it; names a row does not carry (a consumer, a node) come
+// from the caller through `names`.
+
+const HOUR_MS = 3_600_000;
+
+export const PERIODS = [
+  { id: '15m', ms: 15 * 60_000 },
+  { id: '1h', ms: HOUR_MS },
+  { id: '6h', ms: 6 * HOUR_MS },
+  { id: '24h', ms: 24 * HOUR_MS },
+  { id: '7d', ms: 7 * 24 * HOUR_MS },
+  { id: '30d', ms: 30 * 24 * HOUR_MS },
+  { id: 'range', ms: null },
+];
+export const DEFAULT_PERIOD = '1h';
+/// The stream repeats a question over a window of at most a day.
+const LIVE_PERIODS = new Set(['15m', '1h', '6h', '24h']);
+export const isLivePeriod = (period) => LIVE_PERIODS.has(period);
+
+export const KINDS = [
+  { id: 'publish', wire: ['publish'], icon: 'broadcast' },
+  { id: 'consume', wire: ['consume'], icon: 'users' },
+  { id: 'fetch', wire: ['fetch'], icon: 'download' },
+  { id: 'flow', wire: ['flow'], icon: 'flow' },
+  { id: 'step', wire: ['step'], icon: 'branch' },
+  { id: 'bridge', wire: ['bridge_out', 'bridge_in'], icon: 'network' },
+];
+export const DEFAULT_KIND = 'publish';
+export const kindOf = (id) => KINDS.find((k) => k.id === id) || KINDS[0];
+/** The tab's kind a row of the wire belongs to. */
+export const kindOfWire = (wire) => (KINDS.find((k) => k.wire.includes(wire)) || KINDS[0]).id;
+
+/** `[fromMs, toMs)` of the chosen period; `null` for a custom range that is not filled in or runs backwards. */
+export function rangeOf({ period, fromMs, toMs }, nowMs) {
+  const preset = PERIODS.find((p) => p.id === period);
+  if (preset?.ms) return { fromMs: nowMs - preset.ms, toMs: nowMs };
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return null;
+  return { fromMs, toMs };
+}
+
+/** The scope (`BusStatsScopeWire` in the builder's names) of the tab's filters. */
+export function scopeOf({ kind, node, split, flowId }, { series = true } = {}) {
+  return {
+    kinds: kindOf(kind).wire,
+    subjectPrefix: kind === 'step' && flowId ? [flowId] : [],
+    nodes: node ? [node] : [],
+    groupByNode: Boolean(split),
+    series,
+  };
+}
+
+export const subjectKey = (kind, subject, nodeId) => [kind, ...(subject || []), nodeId || ''].join('\u0001');
+
+/**
+ * How a row is named: `{ name, sub, tag }`. `names` gives what the answer does
+ * not carry: `consumer(group, topic)`, `topic(name)` (its format and partition
+ * count), `trigger(code)`, `direction(wireKind)`.
+ */
+export function rowName(row, names) {
+  const [first = '', second = ''] = row.subject || [];
+  if (first === '__other') return { name: names.other, sub: '', tag: '' };
+  switch (row.kind) {
+    case 'publish': return { name: first, sub: names.topic(first), tag: '' };
+    case 'consume':
+    case 'fetch': return { name: first, sub: names.consumer(second, first), tag: '' };
+    case 'flow': return { name: row.label || first, sub: '', tag: names.trigger(second) };
+    case 'step': return { name: row.detail || second, sub: '', tag: '' };
+    default: return { name: row.label || first, sub: `${names.direction(row.kind)}${row.detail ? ` · ${row.detail}` : ''}`, tag: '' };
+  }
+}
+
+/** One name for a chart legend. */
+export function seriesName(row, names, node) {
+  const { name, sub, tag } = rowName(row, names);
+  const parts = row.kind === 'consume' || row.kind === 'fetch' || row.kind === 'bridge_out' || row.kind === 'bridge_in' ? [name, sub] : [name, tag];
+  const text = parts.filter(Boolean).join(' · ');
+  return node ? `${text} (${node})` : text;
+}
+
+/** The rows of an answer in the order they are listed first: most calls on top. */
+/** An answer without the broker's own topics, which no other TentaBus screen shows. */
+export function withoutInternal(answer) {
+  if (!answer) return answer;
+  return { ...answer, rows: (answer.rows || []).filter((row) => !(row.subject || []).some((part) => String(part).startsWith('__bus.'))) };
+}
+
+export function sortedRows(answer) {
+  return [...(answer?.rows || [])].sort((a, b) => b.calls - a.calls || subjectKey(a.kind, a.subject, a.nodeId).localeCompare(subjectKey(b.kind, b.subject, b.nodeId)));
+}
+
+export function totalsOf(rows) {
+  return rows.reduce((sum, r) => ({ calls: sum.calls + r.calls, records: sum.records + r.records, errors: sum.errors + r.errors }), { calls: 0, records: 0, errors: 0 });
+}
+
+const TONES = ['primary', 'accent', 'success', 'warning', 'info', 'critical', 'neutral', 'muted'];
+
+/**
+ * The chart's lines: the series of the answer with their names and tones, in
+ * the order of the table. `metric` is `rate` (calls per second, empty buckets
+ * are zero) or `p95` (milliseconds, only buckets that timed a call).
+ */
+export function chartSeries(answer, metric, { names, nodeName, rows = sortedRows(answer) }) {
+  const resolution = Number(answer?.resolutionMs) || 0;
+  const byKey = new Map();
+  let firstAt = Infinity;
+  for (const p of answer?.series || []) {
+    const key = subjectKey(p.kind, p.subject, p.nodeId);
+    if (!byKey.has(key)) byKey.set(key, new Map());
+    byKey.get(key).set(p.atMs, p);
+    if (p.atMs < firstAt) firstAt = p.atMs;
+  }
+  // The last bucket of a live range is still being counted: its rate would read low.
+  const complete = (at) => at + resolution <= Number(answer.toMs);
+  const out = [];
+  for (const row of rows) {
+    const key = subjectKey(row.kind, row.subject, row.nodeId);
+    const buckets = byKey.get(key);
+    if (!buckets || out.length >= TONES.length) continue;
+    let points;
+    if (metric === 'rate') {
+      points = [];
+      if (resolution > 0) {
+        for (let at = firstAt; complete(at); at += resolution) points.push({ x: at, y: (buckets.get(at)?.calls || 0) / (resolution / 1000) });
+      }
+    } else {
+      points = [...buckets.values()].filter((p) => p.durP95Us != null).sort((a, b) => a.atMs - b.atMs).map((p) => ({ x: p.atMs, y: p.durP95Us / 1000 }));
+    }
+    out.push({ id: key, name: seriesName(row, names, row.nodeId ? nodeName(row.nodeId) : ''), tone: TONES[out.length], style: 'solid', showInLegend: true, points });
+  }
+  return out;
+}
+
+const decimals = (value, digits, lang) => new Intl.NumberFormat(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: 'always' }).format(value);
+
+/** A call's time: "0,9 ms", "453 ms", "5,40 s"; `-` when nothing was timed. */
+export function fmtLatency(us, lang) {
+  if (us == null) return '-';
+  const ms = Number(us) / 1000;
+  if (ms >= 1000) return `${decimals(ms / 1000, 2, lang)} s`;
+  return `${decimals(ms, ms < 100 ? 1 : 0, lang)} ms`;
+}
+
+const kbText = (bytes, lang) => {
+  const kb = Number(bytes) / 1024;
+  return decimals(kb, kb < 100 ? 1 : 0, lang);
+};
+
+/** "average / largest KB" of a row; `-` when no call carried a size. */
+export function fmtSizes(avg, max, lang) {
+  if (avg == null || max == null) return '-';
+  return `${kbText(avg, lang)} / ${kbText(max, lang)} KB`;
+}
+
+const two = (n) => String(n).padStart(2, '0');
+export const stamp = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+export function csvFileName(instance, fromMs, toMs) {
+  const part = (ms) => stamp(ms).replace(/[-:]/g, '').replace(' ', '-');
+  const slug = String(instance).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tentabus';
+  return `tentabus-statystyki-${slug}-${part(fromMs)}-${part(toMs)}.csv`;
+}
+
+export const CSV_COLUMNS = ['from', 'to', 'node', 'kind', 'subject', 'detail', 'calls', 'records', 'errors', 'bytes', 'size_avg_kb', 'size_max_kb', 'size_p50_kb', 'size_p95_kb', 'time_avg_ms', 'time_p50_ms', 'time_p95_ms', 'time_p99_ms', 'time_max_ms'];
+
+/**
+ * The lines of the export: every row of `answer`, with the figures the table
+ * does not show. `header` names `CSV_COLUMNS` in the reader's language; the
+ * decimal mark follows the column separator, as spreadsheets expect.
+ */
+export function csvLines(answer, { header, separator, names, nodeName, allNodes, kindName }) {
+  const mark = separator === ';' ? ',' : '.';
+  const num = (value, scale, digits) => (value == null ? '' : (value / scale).toFixed(digits).replace('.', mark));
+  const cell = (value) => {
+    let text = String(value ?? '');
+    // A spreadsheet would run a name that starts like a formula.
+    if (/^[=+@\t\r]/.test(text) || /^-[^0-9]/.test(text)) text = `'${text}`;
+    return text.includes('"') || text.includes(separator) || /[\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const rows = sortedRows(answer).map((r) => {
+    const { name, sub, tag } = rowName(r, names);
+    return [
+      stamp(answer.fromMs), stamp(answer.toMs), r.nodeId ? nodeName(r.nodeId) : allNodes, kindName(kindOfWire(r.kind)),
+      name, sub || tag, r.calls, r.records, r.errors, r.bytes,
+      num(r.sizeAvg, 1024, 1), num(r.sizeMax, 1024, 1), num(r.sizeP50, 1024, 1), num(r.sizeP95, 1024, 1),
+      num(r.durAvgUs, 1000, 3), num(r.durP50Us, 1000, 3), num(r.durP95Us, 1000, 3), num(r.durP99Us, 1000, 3), num(r.durMaxUs, 1000, 3),
+    ];
+  });
+  return [header, ...rows].map((line) => line.map(cell).join(separator));
+}
