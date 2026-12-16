@@ -3,8 +3,9 @@
 // Description: the Statystyki tab and its CSV window: the live question is
 // stated once per change, the switches show what the screen does, the flow of
 // the step view is the reader's choice and is named only as the answer names
-// it, no file is made from an answer that holds no figures, and a stream that
-// fell silent marks the figures stale at once.
+// it, no file is made from an answer that holds no figures, a stream that
+// fell silent marks the figures stale at once, and a stream a server older
+// than the page refused says to reload instead of waiting.
 // =============================================================================
 
 import { window } from './_test-setup.js';
@@ -24,7 +25,7 @@ const names = { topic: () => '', consumer: () => '', trigger: (c) => c, directio
 const figures = (o) => ({ calls: 1, records: 1, errors: 0, bytes: 1, ...o });
 const answerOf = (rows, o = {}) => ({ fromMs: 0, toMs: 3_600_000, resolutionMs: 60_000, rows, series: [], nodesAnswered: [{ nodeId: 'n1' }], nodesMissing: [], topicsVisible: 1, topicsTotal: 1, ...o });
 
-function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {}, extra = {}, stale = () => false } = {}) {
+function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {}, extra = {}, stale = () => false, outdated = () => false } = {}) {
   const asked = [];
   const live = [];
   const csv = [];
@@ -34,7 +35,7 @@ function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({
       return scope.kinds[0] === 'flow' ? answerOf(flowRows, flowExtra) : answerOf(rows, extra);
     },
     setLive: (question) => live.push(question),
-    view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: stale() }),
+    view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: stale(), outdated: outdated() }),
     nodeName: (id, label) => label || id,
     span: (ms) => `${ms} ms`,
     describeError: (e) => e.message,
@@ -377,4 +378,32 @@ test('a live question that fell silent marks the figures stale at once, without 
   shell.onStatsError(Object.assign(new Error('silent'), { parts: ['overview', 'live'] }));
   assert.ok(state.shell.statsError && state.shell.liveError, 'both parts fell silent, both are stale');
   assert.equal(stale(), true);
+});
+
+test('a stream a server older than the page refused: no spinner, the reload message, also after a tab switch and Odśwież', async () => {
+  const m = mount({ stale: () => true, outdated: () => true });
+  const spinner = () => Boolean(m.q('state').querySelector('tf-spinner'));
+  const reload = () => [...m.q('alerts').querySelectorAll('tf-alert')].some((a) => /F5/.test(a.getAttribute('message') || ''));
+  m.view.draw(m.host);
+  await settle();
+  assert.ok(m.live.at(-1), 'the question is still stated');
+  assert.equal(spinner(), false, 'no answer is coming');
+  assert.equal(reload(), true);
+
+  m.view.deactivate();
+  m.view.draw(m.host);
+  await settle();
+  assert.equal(spinner(), false, 'back on the tab');
+  assert.equal(reload(), true);
+
+  m.view.refresh();
+  await settle();
+  assert.equal(spinner(), false, 'after Odśwież');
+  assert.equal(reload(), true);
+
+  // A closed period is one query, which the stream does not answer.
+  m.change('period', { value: '7d' });
+  await settle();
+  assert.equal(reload(), false);
+  assert.equal(m.q('table').rows.length > 0, true);
 });
