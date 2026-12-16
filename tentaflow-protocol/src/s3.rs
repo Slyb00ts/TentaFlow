@@ -231,6 +231,57 @@ pub struct S3AclGrant {
     pub effect: String,
 }
 
+/// Public Access Block flags (S3-6, plan §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3PublicAccessBlock {
+    pub block_public_acls: bool,
+    pub ignore_public_acls: bool,
+    pub block_public_policy: bool,
+    pub restrict_public_buckets: bool,
+}
+
+/// Security settings of one bucket as its database holds them (S3-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3BucketSecurity {
+    /// `default` (SSE-S3 for new objects, nothing set) | `sse-s3`
+    /// (PutBucketEncryption AES256) | `none` (the administrator's opt-out).
+    pub encryption: String,
+    /// The bucket policy (IAM JSON) as stored.
+    pub policy: Option<String>,
+    /// The policy grants something to everyone (`Principal: "*"`).
+    pub policy_is_public: bool,
+    /// The bucket's own flags (PutPublicAccessBlock).
+    pub public_access_block: Option<S3PublicAccessBlock>,
+    /// The flags in force: the bucket's own, all four while the instance
+    /// switch "Blokuj dostęp publiczny" is on.
+    pub effective_public_access_block: S3PublicAccessBlock,
+}
+
+/// Security settings of an instance (S3-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SecuritySettings {
+    /// "Blokuj dostęp publiczny": every bucket as if all four Public Access
+    /// Block flags were set; a policy for everyone is refused.
+    pub block_public_access: bool,
+    /// STS AssumeRole answers and session credentials are accepted.
+    pub sts_enabled: bool,
+    /// Longest STS session, seconds (900-43200).
+    pub sts_max_session_secs: u32,
+}
+
+/// One key of an instance (no key material).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3InstanceKeyInfo {
+    /// `kek` (wraps the data keys of SSE-S3 objects) | `sts` (session
+    /// credentials).
+    pub kind: String,
+    pub key_id: String,
+    pub created_at_ms: i64,
+    pub retired_at_ms: Option<i64>,
+    /// The key new objects (or sessions) use.
+    pub current: bool,
+}
+
 /// S3 message family (request + response). ciborium encodes variants
 /// external-tagged by variant NAME: append only, never rename.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,5 +543,80 @@ pub enum S3Payload {
     SpaceCreateResponse {
         instance_id: String,
         bucket: S3BucketInfo,
+    },
+
+    // ---- security (S3-6, plan §7.4-7.6) ----
+    /// Encryption default, policy and Public Access Block of a bucket.
+    BucketSecurityGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketSecurityGetResponse {
+        instance_id: String,
+        bucket: String,
+        security: S3BucketSecurity,
+    },
+    /// `mode`: `default` | `sse-s3` | `none` (the opt-out needs `s3.admin`).
+    /// Applies to objects written from now on.
+    BucketEncryptionSetRequest {
+        instance_id: String,
+        bucket: String,
+        mode: String,
+    },
+    BucketEncryptionSetResponse {
+        instance_id: String,
+        bucket: String,
+        security: S3BucketSecurity,
+    },
+    /// Sets (`Some`) or deletes (`None`) the bucket policy, validated like
+    /// PutBucketPolicy; a policy for everyone is refused while public access
+    /// is blocked.
+    BucketPolicySetRequest {
+        instance_id: String,
+        bucket: String,
+        policy: Option<String>,
+    },
+    BucketPolicySetResponse {
+        instance_id: String,
+        bucket: String,
+        security: S3BucketSecurity,
+    },
+    /// The bucket's own Public Access Block; `None` deletes it.
+    BucketPublicAccessBlockSetRequest {
+        instance_id: String,
+        bucket: String,
+        block: Option<S3PublicAccessBlock>,
+    },
+    BucketPublicAccessBlockSetResponse {
+        instance_id: String,
+        bucket: String,
+        security: S3BucketSecurity,
+    },
+    /// The instance's security settings and its keys (no key material).
+    SecurityGetRequest {
+        instance_id: String,
+    },
+    SecurityGetResponse {
+        instance_id: String,
+        settings: S3SecuritySettings,
+        keys: Vec<S3InstanceKeyInfo>,
+    },
+    SecuritySetRequest {
+        instance_id: String,
+        settings: S3SecuritySettings,
+    },
+    SecuritySetResponse {
+        instance_id: String,
+        settings: S3SecuritySettings,
+    },
+    /// A new KEK for new objects; the data keys under the old ones are
+    /// re-wrapped in the background (no object data is read).
+    KekRotateRequest {
+        instance_id: String,
+    },
+    KekRotateResponse {
+        instance_id: String,
+        kek_id: String,
+        retired: Vec<String>,
     },
 }

@@ -1864,6 +1864,27 @@ pub struct SharedSecretsSyncPayload {
     /// hosts the key's instance. Absent from a peer built before them.
     #[serde(default)]
     pub s3_key_secrets: Vec<S3KeySecretEntry>,
+    /// Keys of S3 instances (KEKs, the STS key; S3-6), only for a recipient
+    /// that hosts the instance. Absent from a peer built before them.
+    #[serde(default)]
+    pub s3_instance_keys: Vec<S3InstanceKeyEntry>,
+}
+
+/// One key of an S3 instance inside `SharedSecretsSyncPayload`: a KEK
+/// wrapping data keys or the STS session key. A key never changes; only its
+/// retirement (a KEK rotation) does, so the receiver stores a key it does not
+/// hold and takes over a retirement of one it holds. `sealed` opens only on
+/// the addressed peer and is bound to the instance, the kind and the id.
+#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+pub struct S3InstanceKeyEntry {
+    pub instance_id: String,
+    /// `kek` | `sts`.
+    pub kind: String,
+    pub key_id: String,
+    pub created_at_ms: i64,
+    pub retired_at_ms: Option<i64>,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
 }
 
 /// One S3 access key's secret inside `SharedSecretsSyncPayload`. A key's

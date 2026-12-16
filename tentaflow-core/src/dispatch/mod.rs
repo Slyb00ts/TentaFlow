@@ -3236,6 +3236,24 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::SpaceTemplateListResponse { .. } => "S3SpaceTemplateListResponse",
                 S::SpaceCreateRequest { .. } => "S3SpaceCreateRequest",
                 S::SpaceCreateResponse { .. } => "S3SpaceCreateResponse",
+                S::BucketSecurityGetRequest { .. } => "S3BucketSecurityGetRequest",
+                S::BucketSecurityGetResponse { .. } => "S3BucketSecurityGetResponse",
+                S::BucketEncryptionSetRequest { .. } => "S3BucketEncryptionSetRequest",
+                S::BucketEncryptionSetResponse { .. } => "S3BucketEncryptionSetResponse",
+                S::BucketPolicySetRequest { .. } => "S3BucketPolicySetRequest",
+                S::BucketPolicySetResponse { .. } => "S3BucketPolicySetResponse",
+                S::BucketPublicAccessBlockSetRequest { .. } => {
+                    "S3BucketPublicAccessBlockSetRequest"
+                }
+                S::BucketPublicAccessBlockSetResponse { .. } => {
+                    "S3BucketPublicAccessBlockSetResponse"
+                }
+                S::SecurityGetRequest { .. } => "S3SecurityGetRequest",
+                S::SecurityGetResponse { .. } => "S3SecurityGetResponse",
+                S::SecuritySetRequest { .. } => "S3SecuritySetRequest",
+                S::SecuritySetResponse { .. } => "S3SecuritySetResponse",
+                S::KekRotateRequest { .. } => "S3KekRotateRequest",
+                S::KekRotateResponse { .. } => "S3KekRotateResponse",
             }
         }
     }

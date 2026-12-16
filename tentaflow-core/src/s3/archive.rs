@@ -72,6 +72,7 @@ fn system_principal() -> Principal {
         access_key: "tentaflow-system".into(),
         owner_id: SYSTEM_OWNER.into(),
         display_name: "tentaflow-system".into(),
+        ..Default::default()
     }
 }
 
@@ -250,6 +251,8 @@ async fn put_day(
         },
         tags: Vec::new(),
         actor: None,
+        // The archive is encrypted at rest like any other object (SSE-S3).
+        sse: Default::default(),
     };
     let out = engine
         .put_object(bucket, key, stream, params)
@@ -304,7 +307,9 @@ mod tests {
             db.clone(),
             INSTANCE.into(),
             "n1".into(),
-            None,
+            // The archive bucket is encrypted (SSE-S3 by default): the KEK
+            // needs the settings cipher.
+            Some(Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]))),
             Arc::new(PermissionChecker::new(db.clone())),
             membership,
             [0u8; 32],

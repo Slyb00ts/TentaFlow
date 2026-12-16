@@ -581,6 +581,11 @@ pub struct BucketSettings {
     pub tags_json: Option<String>,
     pub lifecycle_json: Option<String>,
     pub cors_json: Option<String>,
+    /// The bucket policy as stored (S3-6).
+    pub policy_json: Option<String>,
+    /// `sse-s3` (the default, also without PutBucketEncryption) | `none`
+    /// (the administrator's opt-out).
+    pub sse_default: String,
 }
 
 /// Mirrors changed bucket settings with audit `s3.bucket.update`. `None`
@@ -613,6 +618,8 @@ pub fn s3_bucket_update_settings(
             tags_json: r.tags_json.clone(),
             lifecycle_json: r.lifecycle_json.clone(),
             cors_json: r.cors_json.clone(),
+            policy_json: r.policy_json.clone(),
+            sse_default: r.sse_default.clone(),
         };
         if mirrored(&row) == *settings {
             return Ok(Some(row));
@@ -623,6 +630,8 @@ pub fn s3_bucket_update_settings(
         row.tags_json = settings.tags_json.clone();
         row.lifecycle_json = settings.lifecycle_json.clone();
         row.cors_json = settings.cors_json.clone();
+        row.policy_json = settings.policy_json.clone();
+        row.sse_default = settings.sse_default.clone();
         row.generation += 1;
         row.updated_at = now_ms();
         s3_bucket_upsert_tx(tx, &row)?;
@@ -641,6 +650,8 @@ pub fn s3_bucket_update_settings(
                     "tags": row.tags_json,
                     "lifecycle": row.lifecycle_json,
                     "cors": row.cors_json,
+                    "policy": row.policy_json,
+                    "sse_default": row.sse_default,
                 })
                 .to_string(),
             ),
@@ -1102,8 +1113,148 @@ pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
     Ok(adopted)
 }
 
+// ---------------------------------------------------------------------------
+// Instance keys: KEKs and the STS key (local; distributed over
+// SharedSecretsSync, migration v225)
+// ---------------------------------------------------------------------------
+
+/// One row of `s3_instance_keys`: the key sealed with this node's settings
+/// cipher, bound to [`instance_key_context`].
+#[derive(Clone)]
+pub struct DbS3InstanceKey {
+    pub instance_id: String,
+    /// `kek` | `sts`.
+    pub kind: String,
+    pub key_id: String,
+    pub encrypted_key: String,
+    pub created_at: i64,
+    pub retired_at: Option<i64>,
+}
+
+impl std::fmt::Debug for DbS3InstanceKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DbS3InstanceKey")
+            .field("instance_id", &self.instance_id)
+            .field("kind", &self.kind)
+            .field("key_id", &self.key_id)
+            .field("created_at", &self.created_at)
+            .field("retired_at", &self.retired_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `encrypt_bound` context of an instance key: a sealed key cannot be
+/// replanted under another instance, kind or id.
+pub fn instance_key_context(instance_id: &str, kind: &str, key_id: &str) -> Vec<u8> {
+    format!("s3-instance-key|{instance_id}|{kind}|{key_id}").into_bytes()
+}
+
+fn map_instance_key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3InstanceKey> {
+    Ok(DbS3InstanceKey {
+        instance_id: r.get(0)?,
+        kind: r.get(1)?,
+        key_id: r.get(2)?,
+        encrypted_key: r.get(3)?,
+        created_at: r.get(4)?,
+        retired_at: r.get(5)?,
+    })
+}
+
+/// The keys of one instance (`Some`) or of all (`None`), oldest first.
+pub fn s3_instance_key_list(
+    pool: &DbPool,
+    instance_id: Option<&str>,
+) -> Result<Vec<DbS3InstanceKey>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT instance_id, kind, key_id, encrypted_key, created_at, retired_at \
+         FROM s3_instance_keys WHERE ?1 IS NULL OR instance_id = ?1 \
+         ORDER BY instance_id, kind, created_at, key_id",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![instance_id], map_instance_key_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Stores a new key, or for a key already held takes over its retirement
+/// (a rotation on another node); a key is never un-retired nor replaced.
+/// `false` = nothing changed.
+pub fn s3_instance_key_adopt(pool: &DbPool, key: &DbS3InstanceKey) -> Result<bool> {
+    let changed = with_writer_tx(pool, |tx| {
+        let n = tx.execute(
+            "INSERT INTO s3_instance_keys (instance_id, kind, key_id, encrypted_key, created_at, retired_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(instance_id, kind, key_id) DO NOTHING",
+            rusqlite::params![
+                key.instance_id,
+                key.kind,
+                key.key_id,
+                key.encrypted_key,
+                key.created_at,
+                key.retired_at
+            ],
+        )?;
+        if n > 0 {
+            return Ok(true);
+        }
+        let Some(at) = key.retired_at else {
+            return Ok(false);
+        };
+        let n = tx.execute(
+            "UPDATE s3_instance_keys SET retired_at = ?4 \
+             WHERE instance_id = ?1 AND kind = ?2 AND key_id = ?3 AND retired_at IS NULL",
+            rusqlite::params![key.instance_id, key.kind, key.key_id, at],
+        )?;
+        Ok(n > 0)
+    })?;
+    if changed {
+        bump_s3_generation();
+    }
+    Ok(changed)
+}
+
+/// Makes `new` the current key of its kind: stores it and retires every
+/// other key of that kind still in use, in one transaction. Returns the ids
+/// retired.
+pub fn s3_instance_key_rotate(pool: &DbPool, new: &DbS3InstanceKey) -> Result<Vec<String>> {
+    let retired = with_writer_tx(pool, |tx| {
+        let ids = {
+            let mut stmt = tx.prepare(
+                "SELECT key_id FROM s3_instance_keys \
+                 WHERE instance_id = ?1 AND kind = ?2 AND retired_at IS NULL ORDER BY key_id",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![new.instance_id, new.kind], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        tx.execute(
+            "UPDATE s3_instance_keys SET retired_at = ?3 \
+             WHERE instance_id = ?1 AND kind = ?2 AND retired_at IS NULL",
+            rusqlite::params![new.instance_id, new.kind, new.created_at],
+        )?;
+        tx.execute(
+            "INSERT INTO s3_instance_keys (instance_id, kind, key_id, encrypted_key, created_at, retired_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+            rusqlite::params![
+                new.instance_id,
+                new.kind,
+                new.key_id,
+                new.encrypted_key,
+                new.created_at
+            ],
+        )?;
+        Ok(ids)
+    })?;
+    bump_s3_generation();
+    Ok(retired)
+}
+
 /// Removes everything of one instance: keys (with their service API keys and
-/// ACL rows), secrets, buckets and bucket ACL rows. Returns (buckets, keys).
+/// ACL rows), secrets, instance keys, buckets and bucket ACL rows. Returns
+/// (buckets, keys).
 pub fn s3_instance_purge(
     pool: &DbPool,
     instance_id: &str,
@@ -1148,6 +1299,10 @@ pub fn s3_instance_purge(
         // Secrets of keys whose rows were already gone.
         tx.execute(
             "DELETE FROM s3_access_key_secrets WHERE instance_id = ?1",
+            rusqlite::params![instance_id],
+        )?;
+        tx.execute(
+            "DELETE FROM s3_instance_keys WHERE instance_id = ?1",
             rusqlite::params![instance_id],
         )?;
         Ok((buckets.len(), keys.len()))
