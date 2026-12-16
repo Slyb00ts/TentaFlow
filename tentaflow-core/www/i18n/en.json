@@ -15083,6 +15083,44 @@
       "derived_title": "Sub-schema of the pattern {name} ({format}, version {version}) - only the fields the rule shows",
       "full_title": "Pattern {name} ({format}, version {version})",
       "gone": "This pattern can no longer be fetched: the server hands out a sub-schema only for the current read rule, and the rule or the pattern changed since this message was read. Read the message again."
+    },
+    "stats": {
+      "alarm": {
+        "pg_bridge_not_set": "Statistics are set to go to a database, but no connection is selected.",
+        "pg_bridge_missing": "The selected statistics database connection no longer exists.",
+        "pg_bridge_unusable": "The selected connection cannot be used for statistics. Check its settings.",
+        "pg_bridge_disabled": "The statistics database connection is disabled. Data is waiting on the node.",
+        "pg_bridge_environment_mismatch": "The database connection belongs to a different environment than this node (dev and prod cannot be mixed).",
+        "pg_secret_missing": "This node has no password for the statistics database.",
+        "pg_secret_unreadable": "The saved statistics database password cannot be read on this node. Enter it again.",
+        "address_unresolved": "The statistics database address could not be resolved.",
+        "address_not_allowed": "The statistics database address is not allowed.",
+        "tls_invalid": "The encrypted connection to the statistics database failed verification. Check the certificates.",
+        "auth_refused": "The statistics database refused the login.",
+        "timeout": "The statistics database does not answer in time. Sending will be retried.",
+        "network": "The statistics database cannot be reached over the network. Sending will be retried.",
+        "table_missing": "The statistics tables are missing in the database. Run the prepared SQL script.",
+        "stats_schema_newer": "The statistics tables were made by a newer version. Update this node.",
+        "partition_missing": "The database has no partition for the next day. Run the maintenance script.",
+        "stats_maintenance_failed": "Maintenance of the statistics tables in the database failed.",
+        "buffer_overrun": "The database was away longer than the buffer can hold. The oldest unsent statistics were lost.",
+        "file_error": "The statistics file on the node cannot be read or written.",
+        "late_rows": "Some data was saved late and counted in a later minute.",
+        "rows_conflicted": "The database already had rows that were sent for the first time. Check that two nodes do not share one identifier."
+      },
+      "node_missing": {
+        "unsupported": "The node runs an older version and gives no statistics.",
+        "unreachable": "The node cannot be reached.",
+        "no_answer": "The node did not answer in time.",
+        "refused": "The node refused to answer.",
+        "bad_reply": "The answer of the node could not be read.",
+        "membership_unknown": "The list of nodes is unknown, so only the data of this node is shown."
+      },
+      "history": {
+        "shared_unavailable": "Shared database unavailable, data from the nodes.",
+        "shared_slow": "Shared database is too slow, data from the nodes.",
+        "nodes_missing": "Data from some nodes is missing."
+      }
     }
   },
   "composer": {

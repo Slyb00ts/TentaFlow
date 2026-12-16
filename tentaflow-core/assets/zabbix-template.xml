@@ -789,6 +789,90 @@
                     </master_item>
                 </item>
                 <item>
+                    <uuid>a2c91ca45cd64d32961dbbb51c8c631f</uuid>
+                    <name>Flow run latency p95 (us, 5 min)</name>
+                    <type>DEPENDENT_ITEM</type>
+                    <key>tentaflow_flow_latency_p95_us</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_flow_latency_p95_us</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
+                    <uuid>af663971003e4da48392cdf3cee17ac9</uuid>
+                    <name>Traffic statistics key overflows (total)</name>
+                    <type>DEPENDENT_ITEM</type>
+                    <key>tentaflow_traffic_stats_overflowed_total</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_traffic_stats_overflowed_total</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
+                    <uuid>8ad94b5e206e446585c325dc972ba5d5</uuid>
+                    <name>Bus publish latency p95 (us, 5 min)</name>
+                    <type>DEPENDENT_ITEM</type>
+                    <key>tentaflow_bus_publish_latency_p95_us</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_bus_publish_latency_p95_us</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
+                    <uuid>c1f587cdbf7742b990a11b957959a7f4</uuid>
+                    <name>Bus consume latency p95 (us, 5 min)</name>
+                    <type>DEPENDENT_ITEM</type>
+                    <key>tentaflow_bus_consume_latency_p95_us</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_bus_consume_latency_p95_us</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
                     <uuid>5f37247bf5db45a79fb059a63e2f295d</uuid>
                     <name>Bus publish messages (total)</name>
                     <type>DEPENDENT_ITEM</type>

@@ -894,6 +894,189 @@ pub struct BusStatsSnapshotWire {
 }
 
 // =============================================================================
+// Traffic statistics (TB-05 S4)
+// =============================================================================
+
+/// Which statistics a query or a live subscription is about. Kinds are
+/// `publish`, `consume`, `fetch`, `flow`, `step`, `bridge_out` and
+/// `bridge_in`. A subject is a list of parts: `[topic]` for `publish`,
+/// `[topic, group]` for `consume`/`fetch`, `[flow_id, trigger]` for `flow`,
+/// `[flow_id, node_id]` for `step`, `[bridge_id, route_id]` for the bridges.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsScopeWire {
+    /// Empty: every kind.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// The leading parts of a subject (`[topic]` selects the topic's publish
+    /// row and every subscription and pull row of it); empty: every subject.
+    #[serde(default)]
+    pub subject_prefix: Vec<String>,
+    /// Cluster node ids; empty: every node.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// One row (and one series) per node instead of the nodes added up.
+    #[serde(default)]
+    pub group_by_node: bool,
+    /// Draw chart series.
+    #[serde(default)]
+    pub series: bool,
+    /// The subjects to draw a series of; empty with `series` set: the ones
+    /// with the most calls among the rows of the answer.
+    #[serde(default)]
+    pub series_of: Vec<StatsSeriesKeyWire>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SerdeSerialize, SerdeDeserialize)]
+pub struct StatsSeriesKeyWire {
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Vec<String>,
+}
+
+/// The statistics the live subscription repeats: the same scope as a query,
+/// over the last `window_ms` (0: 15 minutes; at most 24 hours).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsLiveWire {
+    #[serde(default)]
+    pub scope: BusStatsScopeWire,
+    #[serde(default)]
+    pub window_ms: i64,
+}
+
+/// One row of the statistics table. Every duration and size figure is `None`
+/// when no call of the row carried one (a long-poll read has no time; a
+/// refused call has no size).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct StatsRowWire {
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Vec<String>,
+    /// The name of `subject[0]` when the server knows one (flow, bridge).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The name of `subject[1]` when the server knows one (flow step, the
+    /// topic of a bridge route).
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// `None` unless the query asked for rows per node.
+    #[serde(default)]
+    pub node_id: Option<String>,
+    pub calls: u64,
+    pub records: u64,
+    pub errors: u64,
+    pub bytes: u64,
+    #[serde(default)]
+    pub size_avg: Option<u64>,
+    #[serde(default)]
+    pub size_max: Option<u64>,
+    #[serde(default)]
+    pub size_p50: Option<u64>,
+    #[serde(default)]
+    pub size_p95: Option<u64>,
+    #[serde(default)]
+    pub dur_avg_us: Option<u64>,
+    #[serde(default)]
+    pub dur_p50_us: Option<u64>,
+    #[serde(default)]
+    pub dur_p95_us: Option<u64>,
+    #[serde(default)]
+    pub dur_p99_us: Option<u64>,
+    #[serde(default)]
+    pub dur_max_us: Option<u64>,
+}
+
+/// One point of one series: a bucket of `resolution_ms` starting at `at_ms`.
+/// The last bucket of a live range is still being counted.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct StatsPointWire {
+    pub at_ms: i64,
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Vec<String>,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    pub calls: u64,
+    pub records: u64,
+    pub errors: u64,
+    pub bytes: u64,
+    #[serde(default)]
+    pub dur_p95_us: Option<u64>,
+}
+
+/// A cluster node in an answer; `reason` says why it gave no data
+/// (`unsupported`, `unreachable`, `no_answer`, `refused`, `bad_reply`,
+/// `membership_unknown`).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct StatsNodeWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Something wrong with a node's sending of its statistics to the shared
+/// PostgreSQL database.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct StatsAlarmWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+    /// `ship`, `maintenance` or `buffer`.
+    pub source: String,
+    /// The stable code (`auth_refused`, `partition_missing`, ...).
+    pub code: String,
+    #[serde(default)]
+    pub class: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub since_ms: i64,
+    #[serde(default)]
+    pub failures: u64,
+}
+
+/// The answer to one statistics question, already restricted to what the
+/// caller may see.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsAnswerWire {
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// Width of a series bucket (also what the data could resolve).
+    pub resolution_ms: i64,
+    #[serde(default)]
+    pub rows: Vec<StatsRowWire>,
+    #[serde(default)]
+    pub series: Vec<StatsPointWire>,
+    /// `nodes` (files of the nodes), `shared` (the PostgreSQL history),
+    /// `shared_unavailable` (it did not answer; the files were used) or
+    /// `shared_slow` (it answers but not this question in time; likewise).
+    #[serde(default)]
+    pub history: String,
+    #[serde(default)]
+    pub nodes_answered: Vec<StatsNodeWire>,
+    #[serde(default)]
+    pub nodes_missing: Vec<StatsNodeWire>,
+    #[serde(default)]
+    pub alarms: Vec<StatsAlarmWire>,
+    /// Topics of the instance the caller may read, of all of them: when the
+    /// first is smaller, rows of other topics (and of flows and bridges that
+    /// use them) are left out.
+    #[serde(default)]
+    pub topics_visible: u32,
+    #[serde(default)]
+    pub topics_total: u32,
+    /// Why numbers are missing (`stats_not_running`, `query_failed`,
+    /// `membership_unknown`).
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn stats_default_true() -> bool {
+    true
+}
+
+// =============================================================================
 // Capabilities (PLAN §8.1 introspection - follow-up toru P task 5)
 // =============================================================================
 
@@ -2057,6 +2240,56 @@ pub enum BusPayload {
     LogExternalScriptResponse {
         script: String,
     },
+    /// TB-05 S4: statistics of the whole cluster over `[from_ms, to_ms)`
+    /// (`bus.read` on the instance; rows of topics the caller may not read
+    /// are left out).
+    StatsQueryRequest {
+        #[serde(default)]
+        scope: BusStatsScopeWire,
+        from_ms: i64,
+        to_ms: i64,
+    },
+    StatsQueryResponse {
+        answer: BusStatsAnswerWire,
+    },
+    /// TB-05 S4: opens the statistics stream; the answer is a series of
+    /// `StatsEvent` chunks until the stream is closed.
+    StatsSubscribeRequest {
+        /// 1000 to 10000; 0: 2000.
+        #[serde(default)]
+        interval_ms: u32,
+        /// Send the overview snapshot with every event.
+        #[serde(default = "stats_default_true")]
+        overview: bool,
+        /// Also repeat this statistics question.
+        #[serde(default)]
+        live: Option<BusStatsLiveWire>,
+    },
+    StatsEvent {
+        seq: u64,
+        at_ms: i64,
+        /// The overview, restricted to what the subscriber may read; its
+        /// publish rates are the sum over the cluster.
+        #[serde(default)]
+        snapshot: Option<BusStatsSnapshotWire>,
+        #[serde(default)]
+        live: Option<BusStatsAnswerWire>,
+        /// Nodes left out of this event's figures.
+        #[serde(default)]
+        nodes_missing: Vec<StatsNodeWire>,
+    },
+    /// TB-05 S4: the SQL a database administrator runs for a shared statistics
+    /// history the node does not manage (`bus.bridge` + `org.admin`).
+    StatsExternalScriptRequest {
+        /// Empty: `tentabus`.
+        #[serde(default)]
+        schema: String,
+        /// The role the journal bridge logs in as.
+        role: String,
+    },
+    StatsExternalScriptResponse {
+        script: String,
+    },
 }
 
 // =============================================================================
@@ -3020,10 +3253,102 @@ mod tests {
             "LogQueryResponse",
             "LogExternalScriptRequest",
             "LogExternalScriptResponse",
+            "StatsQueryRequest",
+            "StatsQueryResponse",
+            "StatsSubscribeRequest",
+            "StatsEvent",
+            "StatsExternalScriptRequest",
+            "StatsExternalScriptResponse",
         ];
         assert_eq!(
             live, pinned,
             "BusPayload variants were renamed, reordered or inserted mid-enum - append only"
+        );
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// TB-05 S4: the requests as the browser codec builds them, byte for byte
+    /// (`www/js/protocol/tentabus-tb05-stats-wire.test.js` pins the same hex),
+    /// and what a request with nothing but its name decodes to.
+    #[test]
+    fn bus_stats_wire_golden() {
+        let query = BusPayload::StatsQueryRequest {
+            scope: BusStatsScopeWire {
+                kinds: vec!["publish".to_string()],
+                series: true,
+                ..Default::default()
+            },
+            from_ms: 1000,
+            to_ms: 61_000,
+        };
+        assert_eq!(
+            hex(&crate::cbor::encode(&query).expect("encode")),
+            "a1715374617473517565727952657175657374a36573636f7065a6656b696e647381677075626c6973686e\
+             7375626a6563745f70726566697880656e6f646573806d67726f75705f62795f6e6f6465f466736572696573f5\
+             697365726965735f6f66806766726f6d5f6d731903e865746f5f6d7319ee48"
+        );
+        let subscribe = BusPayload::StatsSubscribeRequest {
+            interval_ms: 2000,
+            overview: true,
+            live: None,
+        };
+        assert_eq!(
+            hex(&crate::cbor::encode(&subscribe).expect("encode")),
+            "a175537461747353756273637269626552657175657374a36b696e74657276616c5f6d731907d0686f76657276\
+             696577f5646c697665f6"
+        );
+        round_trip(query);
+        round_trip(subscribe);
+        round_trip(BusPayload::StatsEvent {
+            seq: 3,
+            at_ms: 1,
+            snapshot: None,
+            live: Some(BusStatsAnswerWire {
+                rows: vec![StatsRowWire {
+                    kind: "publish".to_string(),
+                    subject: vec!["orders".to_string()],
+                    label: None,
+                    detail: None,
+                    node_id: None,
+                    calls: 2,
+                    records: 20,
+                    errors: 0,
+                    bytes: 200,
+                    size_avg: Some(10),
+                    size_max: Some(12),
+                    size_p50: Some(10),
+                    size_p95: Some(12),
+                    dur_avg_us: Some(5),
+                    dur_p50_us: Some(5),
+                    dur_p95_us: Some(9),
+                    dur_p99_us: Some(9),
+                    dur_max_us: Some(9),
+                }],
+                history: "nodes".to_string(),
+                ..Default::default()
+            }),
+            nodes_missing: vec![StatsNodeWire {
+                node_id: "b".to_string(),
+                node_label: "Server B".to_string(),
+                reason: Some("unreachable".to_string()),
+            }],
+        });
+
+        #[derive(SerdeSerialize)]
+        enum Minimal {
+            StatsSubscribeRequest {},
+        }
+        let bytes = crate::cbor::encode(&Minimal::StatsSubscribeRequest {}).expect("encode");
+        assert_eq!(
+            crate::cbor::decode::<BusPayload>(&bytes).expect("decode"),
+            BusPayload::StatsSubscribeRequest {
+                interval_ms: 0,
+                overview: true,
+                live: None,
+            }
         );
     }
 }

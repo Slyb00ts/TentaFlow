@@ -987,7 +987,11 @@ fn read_status(
     // What each node says of its own bridges now. The topic holds a record per
     // node only while the node that leads it is up, so a snapshot a node gives
     // here replaces the record; a node that does not answer keeps its last one.
-    for snapshot in svc.peer_bridge_snapshots(db, org_id) {
+    let peers = svc.peer_bridge_snapshots(db, org_id);
+    // A node that did not answer keeps its last record: the read says it is not
+    // the whole picture.
+    complete &= peers.missing.is_empty();
+    for snapshot in peers.snapshots {
         newest.insert(
             (snapshot.bridge_id.clone(), snapshot.node_id.clone()),
             snapshot,

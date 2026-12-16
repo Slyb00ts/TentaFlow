@@ -434,31 +434,25 @@ fn record_pull_by_topic(
     work_us: Option<u64>,
     fetched: &Result<crate::bus::FetchedBatch, crate::bus::BusServiceError>,
 ) {
-    use crate::metrics::traffic::record_pull;
+    use crate::metrics::traffic::{record_pull, record_pull_topics, PulledTopic};
     let only = match topics {
         [only] => Some(only.as_str()),
         _ => None,
     };
     match fetched {
         Ok(batch) if !batch.records.is_empty() => {
-            let mut sizes: Vec<(&str, Vec<u64>)> = Vec::new();
+            let mut pulled: Vec<(&str, PulledTopic)> = Vec::new();
             for record in &batch.records {
-                let len = record.payload.len() as u64;
-                match sizes.iter_mut().find(|(topic, _)| *topic == record.topic) {
-                    Some((_, lens)) => lens.push(len),
-                    None => sizes.push((record.topic.as_str(), vec![len])),
-                }
+                let at = match pulled.iter().position(|(topic, _)| *topic == record.topic) {
+                    Some(at) => at,
+                    None => {
+                        pulled.push((record.topic.as_str(), PulledTopic::default()));
+                        pulled.len() - 1
+                    }
+                };
+                pulled[at].1.add(record.payload.len() as u64);
             }
-            for (topic, lens) in sizes {
-                record_pull(
-                    instance_id,
-                    org_id,
-                    Some(topic),
-                    group,
-                    work_us,
-                    Ok::<_, &crate::bus::BusServiceError>(lens.into_iter()),
-                );
-            }
+            record_pull_topics(instance_id, org_id, group, work_us, &pulled);
         }
         Ok(_) => record_pull(
             instance_id,

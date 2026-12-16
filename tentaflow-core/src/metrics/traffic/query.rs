@@ -5,7 +5,7 @@
 // the answers with `TrafficResult::merge` and only then reads a percentile off
 // the total. Everything here is serde, so it travels as CBOR.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -29,17 +29,29 @@ pub struct TrafficFilter {
     /// and every `["topic", group]` key under it; all parts select one key.
     #[serde(default)]
     pub subject: Option<Vec<String>>,
+    /// One bus instance. Keys that belong to no instance (flows and their steps,
+    /// stored with an empty instance id) pass too.
     #[serde(default)]
     pub instance_id: Option<String>,
+    /// Only rows measured by these nodes; empty means every node.
+    #[serde(default)]
+    pub nodes: Vec<String>,
 }
 
 impl TrafficFilter {
-    pub(super) fn matches(&self, kind: TrafficKind, instance_id: &str, subject: &str) -> bool {
+    pub(super) fn matches(
+        &self,
+        kind: TrafficKind,
+        instance_id: &str,
+        subject: &str,
+        node_id: &str,
+    ) -> bool {
         (self.kinds.is_empty() || self.kinds.contains(&kind))
+            && (self.nodes.is_empty() || self.nodes.iter().any(|n| n == node_id))
             && self
                 .instance_id
                 .as_deref()
-                .is_none_or(|wanted| wanted == instance_id)
+                .is_none_or(|wanted| instance_id.is_empty() || wanted == instance_id)
             && self.subject.as_ref().is_none_or(|wanted| {
                 let have: Vec<&str> = subject.split(super::SUBJECT_SEP).collect();
                 have.len() >= wanted.len() && have.iter().zip(wanted).all(|(a, b)| a == b)
@@ -63,6 +75,27 @@ pub struct TrafficQuery {
     /// Keep a row per node instead of adding the nodes up.
     #[serde(default)]
     pub per_node: bool,
+    /// The keys to draw a series of; empty means no series.
+    #[serde(default)]
+    pub series_keys: Vec<SeriesKey>,
+}
+
+/// One key of a chart series: exactly this kind and subject.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SeriesKey {
+    pub kind: TrafficKind,
+    pub subject: Vec<String>,
+}
+
+/// Up to which bucket (inclusive) the shared history may give one node's rows:
+/// the node adds what is past it from its own file, so a row is counted once.
+/// `None` means no bound (the node's file holds nothing of that table).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryBounds {
+    #[serde(default)]
+    pub minute_ms: Option<i64>,
+    #[serde(default)]
+    pub hour_ms: Option<i64>,
 }
 
 /// What a query was answered from.
@@ -76,6 +109,7 @@ pub enum TrafficSource {
 /// Counters and histograms of a set of calls. The histograms are the sparse
 /// blobs of `hist` (version 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Totals {
     pub calls: u64,
     pub records: u64,
@@ -141,6 +175,10 @@ pub struct TrafficRow {
 pub struct TrafficPoint {
     /// Start of the bucket, ms since the epoch.
     pub t_ms: i64,
+    pub kind: TrafficKind,
+    pub subject: Vec<String>,
+    /// `None` when the query did not ask for a row per node.
+    pub node_id: Option<String>,
     pub totals: Totals,
 }
 
@@ -185,17 +223,22 @@ impl TrafficResult {
             })
             .collect();
         let width = self.bucket_ms.max(1);
-        let mut series: BTreeMap<i64, Acc> = BTreeMap::new();
+        let mut series: BTreeMap<(i64, TrafficKind, Vec<String>, Option<String>), Acc> =
+            BTreeMap::new();
         for point in self.series.drain(..).chain(other.series) {
+            let t_ms = point.t_ms.div_euclid(width) * width;
             series
-                .entry(point.t_ms.div_euclid(width) * width)
+                .entry((t_ms, point.kind, point.subject, point.node_id))
                 .or_default()
                 .add_totals(&point.totals);
         }
         self.series = series
             .into_iter()
-            .map(|(t_ms, acc)| TrafficPoint {
+            .map(|((t_ms, kind, subject, node_id), acc)| TrafficPoint {
                 t_ms,
+                kind,
+                subject,
+                node_id,
                 totals: acc.finish(),
             })
             .collect();
@@ -273,35 +316,49 @@ impl Acc {
 pub(super) struct Collector {
     per_node: bool,
     width: i64,
+    /// The keys that get a series, with the subject joined as the rows hold it.
+    series_keys: BTreeSet<(TrafficKind, String)>,
     rows: BTreeMap<(TrafficKind, String, Option<String>), Acc>,
-    series: BTreeMap<i64, Acc>,
+    series: BTreeMap<(i64, TrafficKind, String, Option<String>), Acc>,
 }
 
 impl Collector {
-    pub fn new(per_node: bool, width: i64) -> Self {
+    pub fn new(query: &TrafficQuery, width: i64) -> Self {
         Self {
-            per_node,
+            per_node: query.per_node,
             width,
+            series_keys: query
+                .series_keys
+                .iter()
+                .map(|key| (key.kind, super::join_subject(&key.subject)))
+                .collect(),
             rows: BTreeMap::new(),
             series: BTreeMap::new(),
         }
     }
 
-    /// The accumulators a row of `key` at `bucket_ms` adds into.
+    /// The accumulators a row of `key` at `bucket_ms` adds into: the row, and
+    /// the point of its series when the query asked for one.
     pub fn slots(
         &mut self,
         kind: TrafficKind,
         subject: &str,
         node_id: &str,
         bucket_ms: i64,
-    ) -> (&mut Acc, &mut Acc) {
+    ) -> (&mut Acc, Option<&mut Acc>) {
         let node = self.per_node.then(|| node_id.to_string());
-        let point = bucket_ms.div_euclid(self.width) * self.width;
+        let wanted =
+            !self.series_keys.is_empty() && self.series_keys.contains(&(kind, subject.to_string()));
+        let point = wanted.then(|| {
+            let at = bucket_ms.div_euclid(self.width) * self.width;
+            self.series
+                .entry((at, kind, subject.to_string(), node.clone()))
+                .or_default()
+        });
         let row = self
             .rows
             .entry((kind, subject.to_string(), node))
             .or_default();
-        let point = self.series.entry(point).or_default();
         (row, point)
     }
 
@@ -331,8 +388,11 @@ impl Collector {
             series: self
                 .series
                 .into_iter()
-                .map(|(t_ms, acc)| TrafficPoint {
+                .map(|((t_ms, kind, subject, node_id), acc)| TrafficPoint {
                     t_ms,
+                    kind,
+                    subject: super::split_subject(&subject),
+                    node_id,
                     totals: acc.finish(),
                 })
                 .collect(),
@@ -344,8 +404,7 @@ impl Collector {
 /// the shared database cut a range into the same buckets.
 pub(super) struct Plan {
     pub source: TrafficSource,
-    /// The width of one stored row of `source`.
-    /// `from_ms` aligned down to `step`.
+    /// `from_ms` aligned down to the width of one stored row of `source`.
     pub from: i64,
     /// Where the buckets end: `to_ms`, or the end of the current minute when the
     /// answer includes the minute still being counted.
@@ -399,6 +458,6 @@ pub(super) fn series_width(from_ms: i64, to_ms: i64, step: i64, wanted: Option<i
     width
 }
 
-pub(super) fn matches_key(filter: &TrafficFilter, key: &StatsKey) -> bool {
-    filter.matches(key.kind, &key.instance_id, &key.subject)
+pub(super) fn matches_key(filter: &TrafficFilter, key: &StatsKey, node_id: &str) -> bool {
+    filter.matches(key.kind, &key.instance_id, &key.subject, node_id)
 }

@@ -19,11 +19,11 @@ use tracing::warn;
 use crate::db::DbPool;
 
 use super::query::{TrafficQuery, TrafficResult, MINUTE_MS};
-use super::recorder::{recorder, set_enabled, CellSample, StatsKey};
-use super::settings::TrafficSettings;
+use super::recorder::{recorder, set_enabled, CellSample, StatsKey, TrafficKind};
+use super::settings::{StatsStorage, TrafficSettings};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::ship::{BridgeSource, Shipper, TargetSource};
-use super::status::{self, ShipState};
+use super::status::{self, AlarmSource, ShipState};
 use super::store::{now_ms, StatsStore, FILE_NAME};
 
 /// How long shutdown waits for the final dump.
@@ -32,6 +32,9 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Minutes whose dump failed and are tried again with the next one; older ones
 /// are dropped, so a file that cannot be written does not grow memory.
 const MAX_PENDING_MINUTES: usize = 5;
+
+/// How long the alarm about late rows stays after the last of them.
+const LATE_ALARM_MS: i64 = 3_600_000;
 
 static STORE: OnceLock<Arc<StatsStore>> = OnceLock::new();
 
@@ -50,12 +53,44 @@ pub fn store() -> Option<&'static Arc<StatsStore>> {
     STORE.get()
 }
 
+/// Gives the tests of the whole binary one statistics file, as [`spawn`] would.
+#[cfg(test)]
+pub(crate) fn install_test_store() {
+    STORE.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(FILE_NAME);
+        std::mem::forget(dir);
+        Arc::new(StatsStore::new(path, "test-node".to_string()))
+    });
+}
+
 /// Answers a statistics query from this node (the file plus the minute in
 /// memory). The entry point for the local side of the cluster query.
 pub fn local_query(query: &TrafficQuery) -> Result<TrafficResult> {
     store()
         .ok_or_else(|| anyhow!("traffic statistics are not running"))?
         .query(query)
+}
+
+/// How far back the latency figures exported to monitoring look.
+const RECENT_MS: i64 = 5 * MINUTE_MS;
+
+/// The 95th percentile, in microseconds, of the calls of `kinds` (on
+/// `instance_id`, or on any) that this node timed in the last five minutes; 0
+/// when it timed none. Blocking.
+pub fn recent_p95_us(kinds: &[TrafficKind], instance_id: Option<&str>) -> u64 {
+    let Some(store) = store() else {
+        return 0;
+    };
+    // Whole minutes: the one in memory and the five before it.
+    let since = now_ms().div_euclid(MINUTE_MS) * MINUTE_MS - RECENT_MS;
+    match store.recent_durations(kinds, instance_id, since, &recorder().snapshot()) {
+        Ok(durations) => durations.percentile(0.95),
+        Err(e) => {
+            warn!(error = %e, "traffic statistics: the recent durations cannot be read");
+            0
+        }
+    }
 }
 
 /// What the console shows of the shared PostgreSQL history of this node.
@@ -69,11 +104,15 @@ struct Dumper {
     pending: Vec<(i64, Vec<(StatsKey, CellSample)>)>,
     /// Woken after a dump, so the shipper sends the minute that just ended.
     wake: Arc<Notify>,
+    /// Rows counted in a later minute than theirs, and when the last one was.
+    late: (u64, i64),
 }
 
 impl Dumper {
-    /// One round. `bucket_ms` is the minute the drained counters belong to.
-    fn round(&mut self, bucket_ms: i64, now_ms: i64) {
+    /// One round. `bucket_ms` is the minute the drained counters belong to;
+    /// `closes` says that no more calls of it can come (not so for the partial
+    /// minute written at shutdown).
+    fn round(&mut self, bucket_ms: i64, closes: bool, now_ms: i64) {
         apply_enabled(&self.pool);
         self.store.set_settings(TrafficSettings::load(&self.pool));
         let drained = recorder().drain();
@@ -81,26 +120,74 @@ impl Dumper {
             self.pending.push((bucket_ms, drained));
         }
         while self.pending.len() > MAX_PENDING_MINUTES {
-            let (minute, _) = self.pending.remove(0);
+            let (minute, samples) = self.pending.remove(0);
             warn!(
                 minute,
+                rows = samples.len(),
                 "traffic statistics: dropping a minute that could not be written"
             );
+            // The file is the buffer of the shared history: what never reaches
+            // it is lost there as well.
+            if self.store.settings().storage == StatsStorage::Postgres {
+                if let Err(e) = self.store.note_rows_lost(samples.len() as u64, now_ms) {
+                    warn!(error = %e, "traffic statistics: the lost rows could not be counted");
+                }
+            }
         }
         while let Some((minute, samples)) = self.pending.first() {
-            if let Err(e) = self.store.dump(samples, *minute) {
-                warn!(error = %e, "traffic statistics: dump failed, will retry");
-                break;
+            match self.store.dump(samples, *minute) {
+                Ok(dumped) if dumped.late_rows > 0 => {
+                    self.late = (self.late.0 + dumped.late_rows as u64, now_ms);
+                    warn!(
+                        minute,
+                        rows = dumped.late_rows,
+                        "traffic statistics: a closed minute was counted in a later one"
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    warn!(error = %e, "traffic statistics: dump failed, will retry");
+                    break;
+                }
             }
             self.pending.remove(0);
         }
-        self.wake.notify_one();
-        match self.store.maintain(now_ms) {
-            Ok(report) => {
-                status::status().note_rows_lost(report.unshipped_minute_rows_dropped as u64, now_ms)
+        if closes && self.pending.is_empty() {
+            if let Err(e) = self.store.seal(bucket_ms) {
+                warn!(error = %e, "traffic statistics: the dumped minute could not be sealed");
             }
+        }
+        match self.store.maintain(now_ms) {
+            Ok(report) if report.unshipped_minute_rows_dropped > 0 => warn!(
+                rows = report.unshipped_minute_rows_dropped,
+                "traffic statistics: minutes were dropped before they reached PostgreSQL"
+            ),
+            Ok(_) => {}
             Err(e) => warn!(error = %e, "traffic statistics: maintenance failed"),
         }
+        report_alarms(&self.store, self.late, now_ms);
+        self.wake.notify_one();
+    }
+}
+
+/// The alarms that come from the file rather than from the shipper.
+fn report_alarms(store: &StatsStore, late: (u64, i64), now_ms: i64) {
+    let status = status::status();
+    match store.loss() {
+        Ok(Some(loss)) => status.set_loss(loss.rows, loss.first_ms, loss.last_ms, now_ms),
+        Ok(None) => {}
+        Err(e) => warn!(error = %e, "traffic statistics: the lost rows cannot be read"),
+    }
+    let (rows, last_ms) = late;
+    status.clear(AlarmSource::Late);
+    if rows > 0 && now_ms - last_ms < LATE_ALARM_MS {
+        status.raise(
+            AlarmSource::Late,
+            "late_rows",
+            "local",
+            format!("rows={rows}"),
+            last_ms,
+        );
     }
 }
 
@@ -170,7 +257,10 @@ fn spawn_at(
         pool,
         pending: Vec::new(),
         wake: wake.clone(),
+        late: (0, 0),
     }));
+    // A loss counted before a restart is an alarm from the start.
+    report_alarms(&store, (0, 0), now_ms());
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if let Some(source) = &source {
         let _ = HISTORY.set(Arc::new(super::ship::SharedHistory::new(
@@ -207,14 +297,14 @@ fn spawn_at(
                     // that just ended.
                     let now = now_ms();
                     let bucket = now.div_euclid(MINUTE_MS) * MINUTE_MS - MINUTE_MS;
-                    run_round(&dumper, bucket, now).await;
+                    run_round(&dumper, bucket, true, now).await;
                 }
             }
         }
         // The minute in progress is written under its own start; a restart in
         // the same minute adds to that row.
         let now = now_ms();
-        run_round(&dumper, now.div_euclid(MINUTE_MS) * MINUTE_MS, now).await;
+        run_round(&dumper, now.div_euclid(MINUTE_MS) * MINUTE_MS, false, now).await;
         if let Some(shipper) = shipper {
             // It stops with the same signal; the final minute is in the file.
             let _ = shipper.await;
@@ -222,9 +312,9 @@ fn spawn_at(
     })
 }
 
-async fn run_round(dumper: &Arc<parking_lot::Mutex<Dumper>>, bucket: i64, now: i64) {
+async fn run_round(dumper: &Arc<parking_lot::Mutex<Dumper>>, bucket: i64, closes: bool, now: i64) {
     let dumper = dumper.clone();
-    let round = tokio::task::spawn_blocking(move || dumper.lock().round(bucket, now));
+    let round = tokio::task::spawn_blocking(move || dumper.lock().round(bucket, closes, now));
     if let Err(e) = round.await {
         warn!(error = %e, "traffic statistics round panicked");
     }

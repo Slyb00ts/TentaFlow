@@ -15083,6 +15083,44 @@
       "derived_title": "Subesquema del patrón {name} ({format}, versión {version}): solo los campos que la regla muestra",
       "full_title": "Patrón {name} ({format}, versión {version})",
       "gone": "Este patrón ya no se puede obtener: el servidor entrega un subesquema solo según la regla de lectura actual, y la regla o el patrón cambiaron desde que se leyó este mensaje. Lee el mensaje de nuevo."
+    },
+    "stats": {
+      "alarm": {
+        "pg_bridge_not_set": "Las estadísticas deben guardarse en una base de datos, pero no se ha elegido ninguna conexión.",
+        "pg_bridge_missing": "La conexión elegida con la base de estadísticas ya no existe.",
+        "pg_bridge_unusable": "La conexión elegida no sirve para las estadísticas. Revise sus ajustes.",
+        "pg_bridge_disabled": "La conexión con la base de estadísticas está desactivada. Los datos esperan en el node.",
+        "pg_bridge_environment_mismatch": "La conexión con la base pertenece a un entorno distinto del de este node (dev y prod no se mezclan).",
+        "pg_secret_missing": "Este node no tiene la contraseña de la base de estadísticas.",
+        "pg_secret_unreadable": "No se puede leer en este node la contraseña guardada de la base de estadísticas. Introdúzcala de nuevo.",
+        "address_unresolved": "No se pudo resolver la dirección de la base de estadísticas.",
+        "address_not_allowed": "La dirección de la base de estadísticas no está permitida.",
+        "tls_invalid": "La conexión cifrada con la base de estadísticas no superó la verificación. Revise los certificados.",
+        "auth_refused": "La base de estadísticas rechazó el inicio de sesión.",
+        "timeout": "La base de estadísticas no responde a tiempo. El envío se reintentará.",
+        "network": "No se puede llegar a la base de estadísticas por la red. El envío se reintentará.",
+        "table_missing": "Faltan las tablas de estadísticas en la base. Ejecute el script SQL preparado.",
+        "stats_schema_newer": "Las tablas de estadísticas las creó una versión más reciente. Actualice este node.",
+        "partition_missing": "Falta en la base la partición del día siguiente. Ejecute el script de mantenimiento.",
+        "stats_maintenance_failed": "Falló el mantenimiento de las tablas de estadísticas en la base.",
+        "buffer_overrun": "La base estuvo inaccesible más tiempo del que cabe en el búfer. Las estadísticas más antiguas sin enviar se perdieron.",
+        "file_error": "No se puede leer ni escribir el archivo de estadísticas del node.",
+        "late_rows": "Parte de los datos se guardó con retraso y se contó en un minuto posterior.",
+        "rows_conflicted": "La base ya tenía filas que se enviaban por primera vez. Compruebe que dos nodes no tengan el mismo identificador."
+      },
+      "node_missing": {
+        "unsupported": "El node usa una versión anterior y no da estadísticas.",
+        "unreachable": "No se puede llegar al node.",
+        "no_answer": "El node no respondió a tiempo.",
+        "refused": "El node rechazó responder.",
+        "bad_reply": "No se pudo leer la respuesta del node.",
+        "membership_unknown": "No se conoce la lista de nodes, por lo que solo se muestran los datos de este node."
+      },
+      "history": {
+        "shared_unavailable": "Base común no disponible, datos de los nodes.",
+        "shared_slow": "La base común tarda demasiado, datos de los nodes.",
+        "nodes_missing": "Faltan datos de algunos nodes."
+      }
     }
   },
   "composer": {

@@ -15083,6 +15083,44 @@
       "derived_title": "Teilschema des Musters {name} ({format}, Version {version}) - nur die Felder, die die Regel anzeigt",
       "full_title": "Muster {name} ({format}, Version {version})",
       "gone": "Dieses Muster lässt sich nicht mehr abrufen: Der Server gibt ein Teilschema nur für die aktuelle Leseregel aus, und die Regel oder das Muster hat sich seit dem Lesen dieser Nachricht geändert. Lesen Sie die Nachricht erneut."
+    },
+    "stats": {
+      "alarm": {
+        "pg_bridge_not_set": "Statistiken sollen in eine Datenbank geschrieben werden, aber es ist keine Verbindung ausgewählt.",
+        "pg_bridge_missing": "Die gewählte Verbindung zur Statistikdatenbank existiert nicht mehr.",
+        "pg_bridge_unusable": "Die gewählte Verbindung kann nicht für Statistiken verwendet werden. Prüfen Sie ihre Einstellungen.",
+        "pg_bridge_disabled": "Die Verbindung zur Statistikdatenbank ist deaktiviert. Die Daten warten auf dem Node.",
+        "pg_bridge_environment_mismatch": "Die Datenbankverbindung gehört zu einer anderen Umgebung als dieser Node (dev und prod dürfen nicht gemischt werden).",
+        "pg_secret_missing": "Auf diesem Node fehlt das Passwort der Statistikdatenbank.",
+        "pg_secret_unreadable": "Das gespeicherte Passwort der Statistikdatenbank kann auf diesem Node nicht gelesen werden. Geben Sie es erneut ein.",
+        "address_unresolved": "Die Adresse der Statistikdatenbank konnte nicht aufgelöst werden.",
+        "address_not_allowed": "Die Adresse der Statistikdatenbank ist nicht erlaubt.",
+        "tls_invalid": "Die verschlüsselte Verbindung zur Statistikdatenbank hat die Prüfung nicht bestanden. Prüfen Sie die Zertifikate.",
+        "auth_refused": "Die Statistikdatenbank hat die Anmeldung abgelehnt.",
+        "timeout": "Die Statistikdatenbank antwortet nicht rechtzeitig. Das Senden wird wiederholt.",
+        "network": "Die Statistikdatenbank ist im Netz nicht erreichbar. Das Senden wird wiederholt.",
+        "table_missing": "Die Statistiktabellen fehlen in der Datenbank. Führen Sie das vorbereitete SQL-Skript aus.",
+        "stats_schema_newer": "Die Statistiktabellen wurden von einer neueren Version angelegt. Aktualisieren Sie diesen Node.",
+        "partition_missing": "In der Datenbank fehlt die Partition für den nächsten Tag. Führen Sie das Wartungsskript aus.",
+        "stats_maintenance_failed": "Die Wartung der Statistiktabellen in der Datenbank ist fehlgeschlagen.",
+        "buffer_overrun": "Die Datenbank war länger nicht erreichbar, als der Puffer fasst. Die ältesten nicht gesendeten Statistiken sind verloren.",
+        "file_error": "Die Statistikdatei auf dem Node kann nicht gelesen oder geschrieben werden.",
+        "late_rows": "Ein Teil der Daten wurde verspätet gespeichert und in einer späteren Minute gezählt.",
+        "rows_conflicted": "Die Datenbank enthielt bereits Zeilen, die erstmals gesendet wurden. Prüfen Sie, ob zwei Nodes dieselbe Kennung haben."
+      },
+      "node_missing": {
+        "unsupported": "Der Node läuft mit einer älteren Version und liefert keine Statistiken.",
+        "unreachable": "Der Node ist nicht erreichbar.",
+        "no_answer": "Der Node hat nicht rechtzeitig geantwortet.",
+        "refused": "Der Node hat die Antwort verweigert.",
+        "bad_reply": "Die Antwort des Nodes konnte nicht gelesen werden.",
+        "membership_unknown": "Die Liste der Nodes ist unbekannt, daher werden nur die Daten dieses Nodes angezeigt."
+      },
+      "history": {
+        "shared_unavailable": "Gemeinsame Datenbank nicht verfügbar, Daten von den Nodes.",
+        "shared_slow": "Gemeinsame Datenbank antwortet zu langsam, Daten von den Nodes.",
+        "nodes_missing": "Daten einiger Nodes fehlen."
+      }
     }
   },
   "composer": {

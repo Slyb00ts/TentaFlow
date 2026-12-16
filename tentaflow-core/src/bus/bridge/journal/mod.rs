@@ -447,7 +447,11 @@ pub struct JournalSettings {
 
 /// A name of a schema or a table: it ends up quoted in statements, so only
 /// plain lower-case words pass (the longest leaves room for `_pYYYYMMDD`).
-fn identifier(field: &str, value: &str, longest: usize) -> Result<String, JournalConfigError> {
+pub(crate) fn identifier(
+    field: &str,
+    value: &str,
+    longest: usize,
+) -> Result<String, JournalConfigError> {
     let ok = !value.is_empty()
         && value.len() <= longest
         && value

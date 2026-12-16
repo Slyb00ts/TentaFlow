@@ -3908,6 +3908,8 @@ pub struct BusService {
     /// measured a topic just before it was deleted cannot write rows back
     /// after the delete removed them.
     lag_history_lock: parking_lot::Mutex<()>,
+    /// What the other nodes last said about their bridges, per org (TB-05).
+    stats_peer_bridges: replication::stats_forward::PeerBridgeCache,
     /// Test-only synchronization point: if set, taken and invoked exactly
     /// once, right after `open_consumer`'s phase 1 completes (before phase
     /// 2's side effects and the purge-epoch re-check) - lets a test
@@ -4265,6 +4267,7 @@ impl BusService {
             binary_projector,
             lag_trends: DashMap::new(),
             lag_history_lock: parking_lot::Mutex::new(()),
+            stats_peer_bridges: Default::default(),
             #[cfg(test)]
             test_open_consumer_after_phase1: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -12689,7 +12692,12 @@ impl ConsumerHandle {
         let deadline = Instant::now() + Duration::from_millis(max_wait_ms as u64);
         let partition_count = self.partitions.len().max(1);
         let start = self.next_start.fetch_add(1, Ordering::Relaxed) % partition_count;
+        // The statistics show the work of a read, not its long poll: everything
+        // from the end of the first empty pass to the start of the pass that
+        // returns is waiting.
+        let mut first_pass = true;
         loop {
+            let pass_started = Instant::now();
             let mut records = Vec::new();
             let mut payload_sizes: Vec<u32> = Vec::new();
             let mut unconcealed_topics: HashSet<String> = HashSet::new();
@@ -12965,9 +12973,14 @@ impl ConsumerHandle {
             // append, not a broadcast a reader could subscribe to) - a
             // bounded poll sleep is the only option available without
             // engine changes (out of this file's ownership).
-            let paused = Instant::now();
+            let waiting_since = if first_pass {
+                Instant::now()
+            } else {
+                pass_started
+            };
             std::thread::sleep(Duration::from_millis(max_wait_ms.clamp(1, 5) as u64));
-            traffic::note_pull_wait(paused.elapsed());
+            traffic::note_pull_wait(waiting_since.elapsed());
+            first_pass = false;
         }
     }
 

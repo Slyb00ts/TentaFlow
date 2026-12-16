@@ -41,15 +41,18 @@ use serde_bytes::ByteBuf;
 use tentaflow_protocol::environment::NodeEnvironment;
 use tokio_postgres::types::ToSql;
 
-use crate::bus::bridge::driver::{DriverError, ResolvedHost};
+use crate::bus::bridge::driver::{DriverError, ErrorClass, ResolvedHost};
+use crate::bus::bridge::journal;
 use crate::bus::bridge::model::BridgeSecret;
 use crate::bus::bridge::tls::TlsBuilt;
 use crate::pg::{connect, PgConnectOptions, PgConnection};
 
-use super::hist::HIST_VERSION;
-use super::query::{plan, Collector, Totals, TrafficQuery, TrafficResult, TrafficSource};
+use super::hist::{DurHist, SizeHist, HIST_VERSION};
+use super::query::{
+    plan, Collector, HistoryBounds, Totals, TrafficQuery, TrafficResult, TrafficSource,
+};
 use super::store::{ShipBatch, ShipTable};
-use super::{TrafficKind, SUBJECT_SEP};
+use super::{join_subject, TrafficKind, SUBJECT_SEP};
 
 /// The layout this build writes; kept as `-STATS_SCHEMA_VERSION` in `schema_version`.
 pub const STATS_SCHEMA_VERSION: i32 = 1;
@@ -89,6 +92,8 @@ pub struct PgTarget {
     pub password: Option<BridgeSecret>,
     pub tls: Option<TlsBuilt>,
     pub env: NodeEnvironment,
+    /// The administrator confirmed an unencrypted connection (`prod`).
+    pub allow_unencrypted: bool,
     pub schema: String,
     /// The history makes and maintains its schema (`schema_mode = managed`);
     /// otherwise the administrator runs `external_script` and the history only
@@ -110,12 +115,25 @@ impl PgTarget {
             .map(|secret| BridgeSecret::new(secret.expose().to_string()));
         options.tls = self.tls.clone();
         options.lock_timeout = Some(LOCK_TIMEOUT);
-        // A prod bridge without TLS was confirmed by the administrator when it
-        // was saved (`dispatch/bus_bridge.rs`), and audited.
-        options.allow_unencrypted = true;
+        options.allow_unencrypted = self.allow_unencrypted;
         options.application_name = "tentaflow-traffic-stats".to_string();
         options.require_read_write = true;
         options
+    }
+
+    /// Which database and schema the rows go to: what the ship marks of a node
+    /// belong to.
+    pub fn identity(&self) -> String {
+        let mut hosts: Vec<String> = self
+            .hosts
+            .iter()
+            .map(|h| {
+                let port = h.addrs.first().map_or(0, |a| a.port());
+                format!("{}:{port}", h.host)
+            })
+            .collect();
+        hosts.sort();
+        format!("{}/{}/{}", hosts.join(","), self.database, self.schema)
     }
 
     fn table(&self, table: &str) -> String {
@@ -227,8 +245,8 @@ fn schema_ddl(schema: &str, with_schema: bool) -> String {
 /// The schema and the role end up in statements the administrator runs with
 /// higher rights, so both must be plain identifiers (`[a-z_][a-z0-9_]*`).
 pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String, String> {
-    plain_identifier("schema", schema, 40)?;
-    plain_identifier("role", role, 63)?;
+    journal::identifier("schema", schema, 40).map_err(|e| e.message)?;
+    journal::identifier("role", role, 63).map_err(|e| e.message)?;
     let mut script = String::from(
         "-- TentaBus traffic statistics: schema for a database the node does not manage.\n\
          -- Run it as a role that may create objects in the database.\n",
@@ -254,25 +272,6 @@ pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String
         quoted(schema, HOUR_TABLE),
     ));
     Ok(script)
-}
-
-fn plain_identifier(field: &str, value: &str, longest: usize) -> Result<(), String> {
-    let ok = !value.is_empty()
-        && value.len() <= longest
-        && value
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "{field} must be 1-{longest} characters of a-z, 0-9 and '_', not starting with a digit"
-        ))
-    }
 }
 
 fn insert_sql(schema: &str, table: &str) -> String {
@@ -311,15 +310,31 @@ pub struct MaintenanceReport {
     pub skipped: bool,
     pub created: Vec<String>,
     pub dropped: Vec<String>,
-    /// The steps that failed, `(step, code)`. A failed step does not stop the
-    /// others.
-    pub failed: Vec<(&'static str, String)>,
+    /// The steps that failed. A failed step does not stop the others.
+    pub failed: Vec<FailedStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedStep {
+    pub step: &'static str,
+    pub code: String,
+    /// `transient`, `auth`, `config` or `unsupported`.
+    pub class: &'static str,
 }
 
 impl MaintenanceReport {
     fn fail(&mut self, step: &'static str, error: &DriverError) {
         tracing::warn!(step, code = %error.code, "traffic statistics: a step of the maintenance failed");
-        self.failed.push((step, error.code.clone()));
+        self.failed.push(FailedStep {
+            step,
+            code: error.code.clone(),
+            class: match error.class {
+                ErrorClass::Transient => "transient",
+                ErrorClass::Auth => "auth",
+                ErrorClass::Config => "config",
+                ErrorClass::Unsupported => "unsupported",
+            },
+        });
     }
 }
 
@@ -647,15 +662,21 @@ impl PgHistory {
     // -- reading ------------------------------------------------------------
 
     /// The history of the whole cluster for `query`, as the nodes would answer it
-    /// together, without the minute still being counted and without what the
-    /// shippers have not moved yet (`StatsStore::query_unshipped` is that part).
-    /// `minute_retention_hours` is the setting of the fleet: it decides, as on a
-    /// node, whether a range is answered from minute or hour rows.
+    /// together, without what the nodes named in `bounds` add from their own
+    /// files (`StatsStore::query_unshipped`): their rows are read up to their
+    /// bound only. `minute_retention_hours` is the setting of the fleet: it
+    /// decides, as on a node, whether a range is answered from minute or hour
+    /// rows.
+    ///
+    /// The database adds the rows up per key, node and chart bucket (one bucket
+    /// for the whole range when no series is asked for), so a long range does
+    /// not bring every stored row over the wire.
     pub async fn query(
         &self,
         query: &TrafficQuery,
         minute_retention_hours: u32,
         now_ms: i64,
+        bounds: &BTreeMap<String, HistoryBounds>,
     ) -> Result<TrafficResult, DriverError> {
         if query.to_ms <= query.from_ms {
             return Err(DriverError::config(
@@ -668,11 +689,26 @@ impl PgHistory {
             TrafficSource::Minutes => ShipTable::Minute,
             TrafficSource::Hours => ShipTable::Hour,
         };
-        let mut sql = format!(
-            "SELECT instance_id, kind, subject, node_id, bucket_ms, calls, records, errors, \
-             bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, hist_version \
-             FROM {} WHERE org_id = $1 AND bucket_ms >= $2 AND bucket_ms < $3",
-            self.target.table(table_name(table))
+        let (bound_nodes, bound_marks): (Vec<String>, Vec<i64>) = bounds
+            .iter()
+            .filter_map(|(node, bound)| {
+                let mark = match table {
+                    ShipTable::Minute => bound.minute_ms,
+                    ShipTable::Hour => bound.hour_ms,
+                };
+                mark.map(|mark| (clean(node), mark))
+            })
+            .unzip();
+        // Without a series every row of a key falls into one bucket.
+        let width = if query.series_keys.is_empty() {
+            i64::MAX / 2
+        } else {
+            plan.width
+        };
+        let mut conditions = format!(
+            "org_id = $1 AND bucket_ms >= $2 AND bucket_ms < $3 AND NOT EXISTS \
+             (SELECT 1 FROM unnest($4::text[], $5::bigint[]) AS mk(node, mark) \
+             WHERE mk.node = t.node_id AND t.bucket_ms > mk.mark)"
         );
         let kinds: Vec<String> = query
             .filter
@@ -685,55 +721,70 @@ impl PgHistory {
             .subject
             .as_ref()
             .filter(|parts| !parts.is_empty())
-            .map(|parts| parts.join(&SUBJECT_SEP.to_string()));
+            .map(|parts| join_subject(parts));
         let subject_prefix = subject.as_ref().map(|s| format!("{s}{SUBJECT_SEP}"));
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&query.org_id, &plan.from, &plan.to];
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![
+            &query.org_id,
+            &plan.from,
+            &plan.to,
+            &bound_nodes,
+            &bound_marks,
+            &width,
+        ];
         if !kinds.is_empty() {
             params.push(&kinds);
-            sql.push_str(&format!(" AND kind = ANY(${})", params.len()));
+            conditions.push_str(&format!(" AND kind = ANY(${})", params.len()));
         }
         if let Some(instance) = &query.filter.instance_id {
             params.push(instance);
-            sql.push_str(&format!(" AND instance_id = ${}", params.len()));
+            conditions.push_str(&format!(
+                " AND (instance_id = ${} OR instance_id = '')",
+                params.len()
+            ));
+        }
+        if !query.filter.nodes.is_empty() {
+            params.push(&query.filter.nodes);
+            conditions.push_str(&format!(" AND node_id = ANY(${})", params.len()));
         }
         if let (Some(whole), Some(prefix)) = (&subject, &subject_prefix) {
             params.push(whole);
             let whole_at = params.len();
             params.push(prefix);
-            sql.push_str(&format!(
+            conditions.push_str(&format!(
                 " AND (subject = ${whole_at} OR starts_with(subject, ${}))",
                 params.len()
             ));
         }
+        let sql = format!(
+            "SELECT instance_id, kind, subject, node_id, (bucket_ms / $6::bigint) * $6::bigint AS at, \
+             sum(calls)::bigint, sum(records)::bigint, sum(errors)::bigint, sum(bytes)::bigint, \
+             max(size_max), sum(dur_sum_us)::bigint, max(dur_max_us), \
+             array_agg(size_hist) FILTER (WHERE hist_version = {HIST_VERSION}), \
+             array_agg(dur_hist) FILTER (WHERE hist_version = {HIST_VERSION}) \
+             FROM {} AS t WHERE {conditions} GROUP BY 1, 2, 3, 4, 5",
+            self.target.table(table_name(table))
+        );
         let rows = self
             .conn
             .timed(self.conn.client().query(&sql, &params))
             .await?;
-        let mut collector = Collector::new(query.per_node, plan.width);
+        let mut collector = Collector::new(query, plan.width);
         let mut nodes: BTreeSet<String> = BTreeSet::new();
         for row in rows {
             let instance_id: String = row.get(0);
             let kind: String = row.get(1);
             let subject: String = row.get(2);
             let node_id: String = row.get(3);
-            let bucket_ms: i64 = row.get(4);
+            // A bucket of the whole range starts at 0, which no series asks for.
+            let at: i64 = row.get(4);
             let Some(kind) = TrafficKind::parse(&kind) else {
                 continue;
             };
-            if !query.filter.matches(kind, &instance_id, &subject) {
+            if !query.filter.matches(kind, &instance_id, &subject, &node_id) {
                 continue;
             }
             let count = |i: usize| u64::try_from(row.get::<_, i64>(i)).unwrap_or(0);
-            let version: i16 = row.get(14);
-            let known_hist = i32::from(version) == i32::from(HIST_VERSION);
-            let hist = |i: usize| {
-                if known_hist {
-                    ByteBuf::from(row.get::<_, Vec<u8>>(i))
-                } else {
-                    ByteBuf::new()
-                }
-            };
-            let totals = Totals {
+            let mut totals = Totals {
                 calls: count(5),
                 records: count(6),
                 errors: count(7),
@@ -741,12 +792,23 @@ impl PgHistory {
                 size_max: count(9),
                 dur_sum_us: count(10),
                 dur_max_us: count(11),
-                size_hist: hist(12),
-                dur_hist: hist(13),
+                ..Totals::default()
             };
-            let (acc_row, acc_point) = collector.slots(kind, &subject, &node_id, bucket_ms);
+            let (mut sizes, mut durations) = (SizeHist::new(), DurHist::new());
+            // A damaged blob adds nothing; the counters still count.
+            for blob in row.get::<_, Option<Vec<Vec<u8>>>>(12).unwrap_or_default() {
+                let _ = sizes.merge_blob(&blob);
+            }
+            for blob in row.get::<_, Option<Vec<Vec<u8>>>>(13).unwrap_or_default() {
+                let _ = durations.merge_blob(&blob);
+            }
+            totals.size_hist = ByteBuf::from(sizes.encode());
+            totals.dur_hist = ByteBuf::from(durations.encode());
+            let (acc_row, acc_point) = collector.slots(kind, &subject, &node_id, at);
             acc_row.add_totals(&totals);
-            acc_point.add_totals(&totals);
+            if let Some(acc_point) = acc_point {
+                acc_point.add_totals(&totals);
+            }
             nodes.insert(node_id);
         }
         let mut result = collector.finish(query.from_ms, query.to_ms, plan.source, "");
@@ -777,9 +839,11 @@ impl PgHistory {
                 match self.partition_days(table).await {
                     Ok(days) => {
                         if !days.iter().any(|(_, day)| *day == tomorrow) {
-                            report
-                                .failed
-                                .push(("partition", "partition_missing".to_string()));
+                            report.failed.push(FailedStep {
+                                step: "partition",
+                                code: "partition_missing".to_string(),
+                                class: "config",
+                            });
                         }
                     }
                     Err(e) => report.fail("list_partitions", &e),

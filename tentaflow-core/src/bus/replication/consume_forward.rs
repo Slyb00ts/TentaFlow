@@ -395,7 +395,11 @@ impl BusService {
         // Opened once for the whole call: opening a consumer writes the group
         // row and replicates it, which every 50 ms pass must not repeat.
         let mut local: Option<ConsumerHandle> = None;
+        // Waiting, for the statistics, is everything from the end of the first
+        // empty pass to the start of the pass that returns.
+        let mut first_pass = true;
         loop {
+            let pass_started = std::time::Instant::now();
             let mut collected: Vec<FetchedRecordMeta> = Vec::new();
             let mut bytes_left = max_bytes;
             for leg in &legs {
@@ -457,9 +461,14 @@ impl BusService {
             if !collected.is_empty() || std::time::Instant::now() >= deadline {
                 return Ok(collected);
             }
-            let paused = std::time::Instant::now();
+            let waiting_since = if first_pass {
+                std::time::Instant::now()
+            } else {
+                pass_started
+            };
             std::thread::sleep(Duration::from_millis(50));
-            crate::metrics::traffic::note_pull_wait(paused.elapsed());
+            crate::metrics::traffic::note_pull_wait(waiting_since.elapsed());
+            first_pass = false;
         }
     }
 

@@ -15083,6 +15083,44 @@
       "derived_title": "Pod-schemat wzoru {name} ({format}, wersja {version}) - tylko pola, które zasada pokazuje",
       "full_title": "Wzór {name} ({format}, wersja {version})",
       "gone": "Tego wzoru nie da się już pobrać: serwer wydaje pod-schemat tylko według aktualnej zasady odczytu, a od odczytu tej wiadomości zasada albo wzór się zmieniły. Odczytaj wiadomość jeszcze raz."
+    },
+    "stats": {
+      "alarm": {
+        "pg_bridge_not_set": "Zapis statystyk do bazy jest włączony, ale nie wybrano połączenia.",
+        "pg_bridge_missing": "Wybrane połączenie z bazą statystyk już nie istnieje.",
+        "pg_bridge_unusable": "Wybranego połączenia nie da się użyć do statystyk. Sprawdź jego ustawienia.",
+        "pg_bridge_disabled": "Połączenie z bazą statystyk jest wyłączone. Dane czekają na node.",
+        "pg_bridge_environment_mismatch": "Połączenie z bazą należy do innego środowiska niż ten node (dev i prod nie mogą się mieszać).",
+        "pg_secret_missing": "Na tym node brakuje hasła do bazy statystyk.",
+        "pg_secret_unreadable": "Nie można odczytać zapisanego hasła do bazy statystyk na tym node. Wpisz je ponownie.",
+        "address_unresolved": "Nie udało się znaleźć adresu bazy statystyk.",
+        "address_not_allowed": "Adres bazy statystyk jest niedozwolony.",
+        "tls_invalid": "Szyfrowane połączenie z bazą statystyk nie przeszło weryfikacji. Sprawdź certyfikaty.",
+        "auth_refused": "Baza statystyk odrzuciła logowanie.",
+        "timeout": "Baza statystyk nie odpowiada na czas. Wysyłka zostanie ponowiona.",
+        "network": "Brak połączenia sieciowego z bazą statystyk. Wysyłka zostanie ponowiona.",
+        "table_missing": "W bazie brakuje tabel statystyk. Uruchom przygotowany skrypt SQL.",
+        "stats_schema_newer": "Tabele statystyk utworzyła nowsza wersja. Zaktualizuj ten node.",
+        "partition_missing": "W bazie brakuje partycji na kolejny dzień. Uruchom skrypt utrzymania.",
+        "stats_maintenance_failed": "Porządkowanie tabel statystyk w bazie nie powiodło się.",
+        "buffer_overrun": "Baza była niedostępna dłużej, niż mieści bufor. Najstarsze niewysłane statystyki przepadły.",
+        "file_error": "Nie można odczytać lub zapisać pliku statystyk na node.",
+        "late_rows": "Część danych zapisano z opóźnieniem i policzono w późniejszej minucie.",
+        "rows_conflicted": "Baza miała już wiersze wysyłane po raz pierwszy. Sprawdź, czy dwa nody nie mają tego samego identyfikatora."
+      },
+      "node_missing": {
+        "unsupported": "Node ma starszą wersję i nie podaje statystyk.",
+        "unreachable": "Node jest nieosiągalny.",
+        "no_answer": "Node nie odpowiedział na czas.",
+        "refused": "Node odmówił odpowiedzi.",
+        "bad_reply": "Nie udało się odczytać odpowiedzi node.",
+        "membership_unknown": "Nie udało się ustalić listy nodów, więc widać tylko dane z tego node."
+      },
+      "history": {
+        "shared_unavailable": "Wspólna baza niedostępna, dane z nodów.",
+        "shared_slow": "Wspólna baza odpowiada zbyt długo, dane z nodów.",
+        "nodes_missing": "Brak danych z części nodów."
+      }
     }
   },
   "composer": {

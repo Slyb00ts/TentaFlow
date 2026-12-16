@@ -92,6 +92,7 @@
 // instance-aware (per-instance dependent items, which need Zabbix low-level
 // discovery keyed off the dynamic instance set) is not part of this change.
 
+use crate::metrics::traffic::TrafficKind;
 use hyper::StatusCode;
 use subtle::ConstantTimeEq;
 use tracing::warn;
@@ -161,6 +162,11 @@ pub struct ExportedMetrics {
     pub sla_timeouts_total: u64,
     /// Calls in flight on governed flows right now.
     pub sla_inflight: u64,
+    // ---- Traffic statistics (TB-05), of this node, last five minutes.
+    /// p95 of the time of a flow run, in microseconds; 0 when none ran.
+    pub flow_latency_p95_us: u64,
+    /// How many times a group of statistics keys began to spill into `__other`.
+    pub traffic_stats_overflowed_total: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
     // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
@@ -352,6 +358,11 @@ pub fn collect(
         sla_rejected_total: sla.rejected_total,
         sla_timeouts_total: sla.timeouts_total,
         sla_inflight: sla.inflight,
+        flow_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Flow],
+            None,
+        ),
+        traffic_stats_overflowed_total: crate::metrics::traffic::recorder().overflowed_total(),
         bus_instances,
         s3_instances: collect_s3_metrics(),
     }
@@ -420,6 +431,11 @@ pub(crate) struct BusMetricsRollup {
     /// Counters are monotonic for the life of the process, also across a
     /// removed route or a deleted bridge (`bus::bridge::metrics`).
     bridges: crate::bus::bridge::metrics::BridgeMetrics,
+    /// p95 of the time of a publish / of a consume or pull read this node
+    /// counted for the instance in the last five minutes, in microseconds; 0
+    /// when it timed none.
+    publish_latency_p95_us: u64,
+    consume_latency_p95_us: u64,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -475,6 +491,14 @@ pub(crate) fn collect_instance_bus_metrics(
         partition_count,
         disk_bytes,
         bridges: crate::bus::bridge::supervisor::bridge_metrics(svc.instance_id()),
+        publish_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Publish],
+            Some(svc.instance_id()),
+        ),
+        consume_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Consume, TrafficKind::Fetch],
+            Some(svc.instance_id()),
+        ),
         ..Default::default()
     };
 
@@ -781,9 +805,9 @@ fn push_float(lines: &mut Vec<(String, String)>, key: impl Into<String>, value: 
     }
 }
 
-/// Samples one running bus instance adds: the 16 engine metrics and the 14
-/// bridge aggregates.
-const BUS_METRICS_PER_INSTANCE: usize = 30;
+/// Samples one running bus instance adds: the 16 engine metrics, the 2 latency
+/// figures and the 14 bridge aggregates.
+const BUS_METRICS_PER_INSTANCE: usize = 32;
 
 /// Pushes one `tentaflow_bus_*` sample labeled `bus_instance="<id>"` (plan-
 /// app-platform §3.7) - `bus_instance`, never `instance`: Prometheus scrape
@@ -982,6 +1006,16 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         m.sla_timeouts_total,
     );
     push_int(&mut lines, "tentaflow_sla_inflight", m.sla_inflight);
+    push_int(
+        &mut lines,
+        "tentaflow_flow_latency_p95_us",
+        m.flow_latency_p95_us,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_traffic_stats_overflowed_total",
+        m.traffic_stats_overflowed_total,
+    );
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
@@ -1085,6 +1119,18 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             "tentaflow_bus_throttled_total",
             instance,
             rollup.throttled_total,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_publish_latency_p95_us",
+            instance,
+            rollup.publish_latency_p95_us,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_consume_latency_p95_us",
+            instance,
+            rollup.consume_latency_p95_us,
         );
         // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
         for (name, value) in bridge_metric_values(&rollup.bridges) {
@@ -1377,6 +1423,8 @@ mod tests {
             sla_rejected_total: 0,
             sla_timeouts_total: 0,
             sla_inflight: 0,
+            flow_latency_p95_us: 0,
+            traffic_stats_overflowed_total: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so

@@ -21,9 +21,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::addon::app_db;
 
+use super::hist::DurHist;
 use super::query::{
-    matches_key, plan, Acc, Collector, Plan, TrafficQuery, TrafficResult, TrafficSource, HOUR_MS,
-    MINUTE_MS,
+    matches_key, plan, Acc, Collector, HistoryBounds, Plan, TrafficQuery, TrafficResult,
+    TrafficSource, HOUR_MS, MINUTE_MS,
 };
 use super::recorder::{CellSample, StatsKey, TrafficKind};
 use super::settings::{StatsStorage, TrafficSettings};
@@ -46,6 +47,9 @@ const ROW_COLUMNS: &str = "calls INTEGER NOT NULL, records INTEGER NOT NULL, \
 /// PostgreSQL history: per table the highest `bucket_ms` that is in the database.
 /// The rows of a table are shipped in the order of their bucket, whole buckets at
 /// a time, so "everything up to the mark" is exactly what the database holds.
+///
+/// Step 3: single values that must survive a restart (`META_*`): how far the
+/// dump got, which database the marks belong to, and the rows lost.
 const STEPS: &[(i64, &str)] = &[(
     1,
     "CREATE TABLE IF NOT EXISTS traffic_stats_minute (
@@ -78,10 +82,75 @@ const STEPS: &[(i64, &str)] = &[(
         shipped_through_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
     ) WITHOUT ROWID;",
+),
+(
+    3,
+    "CREATE TABLE IF NOT EXISTS traffic_stats_meta (
+        key TEXT NOT NULL PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;",
 )];
 
 /// The version a fresh file ends at.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
+
+/// The minute up to which every counted call is written: a row at or before it
+/// never changes again, so it may be shipped.
+const META_DUMPED_THROUGH: &str = "dumped_through_ms";
+/// The database the ship marks belong to.
+const META_SHIP_TARGET: &str = "ship_target";
+/// The highest bucket of each table a shipment was tried for.
+const META_ATTEMPTED_MINUTE: &str = "attempted_minute_ms";
+const META_ATTEMPTED_HOUR: &str = "attempted_hour_ms";
+const META_LOST_ROWS: &str = "rows_lost";
+const META_LOST_FIRST: &str = "rows_lost_first_ms";
+const META_LOST_LAST: &str = "rows_lost_last_ms";
+
+fn meta_get(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT value FROM traffic_stats_meta WHERE key = ?1",
+        params![key],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn meta_i64(conn: &Connection, key: &str) -> rusqlite::Result<Option<i64>> {
+    Ok(meta_get(conn, key)?.and_then(|v| v.parse().ok()))
+}
+
+fn meta_set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO traffic_stats_meta (key, value) VALUES (?1, ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn attempted_key(table: ShipTable) -> &'static str {
+    match table {
+        ShipTable::Minute => META_ATTEMPTED_MINUTE,
+        ShipTable::Hour => META_ATTEMPTED_HOUR,
+    }
+}
+
+/// What a dump wrote.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Dumped {
+    pub rows: usize,
+    /// Rows of a minute that was already closed (the clock went back, a dump
+    /// came late): they were counted in the first open minute instead.
+    pub late_rows: usize,
+}
+
+/// The minute rows the retention removed before they reached the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loss {
+    pub rows: u64,
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
 
 /// Brings a statistics file up to date. Idempotent.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -313,13 +382,31 @@ impl StatsStore {
     /// Writes what the recorder drained as the minute starting at `bucket_ms`,
     /// in one transaction. Rows already there for that minute (a dump retried
     /// after a failure, a restart inside the minute) are added to, not replaced.
-    /// Nothing is written, and no file created, for an empty drain.
-    pub fn dump(&self, samples: &[(StatsKey, CellSample)], bucket_ms: i64) -> Result<usize> {
+    /// A minute that is closed (sealed, shipped or folded into its hour) is not
+    /// written to any more: its samples go to the first open one, so nothing is
+    /// lost and no row changes after it was shipped. Nothing is written, and no
+    /// file created, for an empty drain.
+    pub fn dump(&self, samples: &[(StatsKey, CellSample)], bucket_ms: i64) -> Result<Dumped> {
         if samples.is_empty() {
-            return Ok(0);
+            return Ok(Dumped::default());
         }
         let written = self.with_conn(true, |conn| {
             let tx = conn.unchecked_transaction()?;
+            let sealed = meta_i64(&tx, META_DUMPED_THROUGH)?;
+            let shipped = ship_marker(&tx, ShipTable::Minute)?;
+            let folded: Option<i64> =
+                tx.query_row("SELECT MAX(bucket_ms) FROM traffic_stats_hour", [], |r| {
+                    r.get(0)
+                })?;
+            let open_from = [
+                sealed.map(|m| m + MINUTE_MS),
+                shipped.map(|m| m + MINUTE_MS),
+                folded.map(|h| h + HOUR_MS),
+            ]
+            .into_iter()
+            .flatten()
+            .max();
+            let target = open_from.map_or(bucket_ms, |open| bucket_ms.max(open));
             for (key, sample) in samples {
                 let row_key = RowKey {
                     org_id: key.org_id.clone(),
@@ -329,15 +416,106 @@ impl StatsStore {
                     node_id: self.node_id.clone(),
                 };
                 let mut acc = Acc::from_sample(sample);
-                if let Some(old) = existing_row(&tx, "traffic_stats_minute", &row_key, bucket_ms)? {
+                if let Some(old) = existing_row(&tx, "traffic_stats_minute", &row_key, target)? {
                     acc.add_stored(&old);
                 }
-                write_row(&tx, "traffic_stats_minute", &row_key, bucket_ms, acc)?;
+                write_row(&tx, "traffic_stats_minute", &row_key, target, acc)?;
             }
             tx.commit()?;
-            Ok(samples.len())
+            Ok(Dumped {
+                rows: samples.len(),
+                late_rows: if target == bucket_ms {
+                    0
+                } else {
+                    samples.len()
+                },
+            })
         })?;
-        Ok(written.unwrap_or(0))
+        Ok(written.unwrap_or_default())
+    }
+
+    /// Records that every call counted up to and including the minute
+    /// `through_ms` is written. A no-op without a file.
+    pub fn seal(&self, through_ms: i64) -> Result<()> {
+        self.with_conn(false, |conn| {
+            let sealed = meta_i64(conn, META_DUMPED_THROUGH)?.unwrap_or(i64::MIN);
+            if through_ms > sealed {
+                meta_set(conn, META_DUMPED_THROUGH, &through_ms.to_string())?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// The minute up to which the rows of the file are final.
+    pub fn sealed_through(&self) -> Result<Option<i64>> {
+        Ok(self
+            .with_conn(false, |conn| Ok(meta_i64(conn, META_DUMPED_THROUGH)?))?
+            .flatten())
+    }
+
+    /// Adds to the count of minute rows that will never reach the database.
+    pub fn note_rows_lost(&self, rows: u64, now_ms: i64) -> Result<()> {
+        if rows == 0 {
+            return Ok(());
+        }
+        self.with_conn(true, |conn| note_loss(conn, rows, now_ms))?;
+        Ok(())
+    }
+
+    /// The rows lost since the file was made, `None` when none were.
+    pub fn loss(&self) -> Result<Option<Loss>> {
+        Ok(self
+            .with_conn(false, |conn| {
+                let Some(rows) = meta_i64(conn, META_LOST_ROWS)? else {
+                    return Ok(None);
+                };
+                Ok(Some(Loss {
+                    rows: to_u64(rows),
+                    first_ms: meta_i64(conn, META_LOST_FIRST)?.unwrap_or(0),
+                    last_ms: meta_i64(conn, META_LOST_LAST)?.unwrap_or(0),
+                }))
+            })?
+            .flatten())
+    }
+
+    /// The durations of the calls of `kinds` (on `instance_id`, or on any) that
+    /// this node counted since `since_ms`: the minute rows of every org plus
+    /// the minute in memory.
+    pub fn recent_durations(
+        &self,
+        kinds: &[TrafficKind],
+        instance_id: Option<&str>,
+        since_ms: i64,
+        live: &[(StatsKey, CellSample)],
+    ) -> Result<DurHist> {
+        let mut durations = DurHist::new();
+        self.with_conn(false, |conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT instance_id, kind, dur_hist FROM traffic_stats_minute \
+                 WHERE bucket_ms >= ?1 AND hist_version = ?2",
+            )?;
+            let mut rows = stmt.query(params![since_ms, i64::from(super::hist::HIST_VERSION)])?;
+            while let Some(row) = rows.next()? {
+                let instance: String = row.get(0)?;
+                let kind: String = row.get(1)?;
+                if instance_id.is_none_or(|wanted| wanted == instance)
+                    && TrafficKind::parse(&kind).is_some_and(|k| kinds.contains(&k))
+                {
+                    // A damaged blob adds nothing.
+                    let _ = durations.merge_blob(&row.get::<_, Vec<u8>>(2)?);
+                }
+            }
+            Ok(())
+        })?;
+        for (key, sample) in live {
+            if kinds.contains(&key.kind)
+                && instance_id.is_none_or(|wanted| wanted == key.instance_id)
+            {
+                durations.merge(&sample.dur_hist);
+            }
+        }
+        Ok(durations)
     }
 
     /// Hourly housekeeping, a no-op until the file exists and once per hour:
@@ -365,6 +543,11 @@ impl StatsStore {
                     params![marker, minute_cutoff],
                     |r| r.get::<_, i64>(0),
                 )? as usize;
+                // Counted in the file before the rows go, so a restart in a long
+                // outage does not forget that they are gone.
+                if report.unshipped_minute_rows_dropped > 0 {
+                    note_loss(conn, report.unshipped_minute_rows_dropped as u64, now_ms)?;
+                }
             }
             report.minute_rows_deleted =
                 delete_before(conn, "traffic_stats_minute", minute_cutoff)?;
@@ -390,15 +573,15 @@ impl StatsStore {
         now_ms: i64,
         live: &[(StatsKey, CellSample)],
     ) -> Result<TrafficResult> {
-        self.query_scoped(query, now_ms, live, Scope::All)
+        Ok(self.query_scoped(query, now_ms, live, Scope::All)?.0)
     }
 
     /// What the shared PostgreSQL history does not have yet: the rows of the file
     /// the shipper has not moved, and the minute in memory. The other half of an
-    /// answer while the history is in PostgreSQL (`cluster`): the database holds
-    /// everything up to the mark of each node, so adding this to it counts every
-    /// row once.
-    pub fn query_unshipped(&self, query: &TrafficQuery) -> Result<TrafficResult> {
+    /// answer while the history is in PostgreSQL (`cluster`), with the bounds the
+    /// database may be asked up to for this node: the marks and the rows are read
+    /// under one lock, so adding the two counts every row once.
+    pub fn query_unshipped(&self, query: &TrafficQuery) -> Result<(TrafficResult, HistoryBounds)> {
         self.query_unshipped_at(query, now_ms(), &super::recorder::recorder().snapshot())
     }
 
@@ -407,7 +590,7 @@ impl StatsStore {
         query: &TrafficQuery,
         now_ms: i64,
         live: &[(StatsKey, CellSample)],
-    ) -> Result<TrafficResult> {
+    ) -> Result<(TrafficResult, HistoryBounds)> {
         self.query_scoped(query, now_ms, live, Scope::Unshipped)
     }
 
@@ -417,7 +600,7 @@ impl StatsStore {
         now_ms: i64,
         live: &[(StatsKey, CellSample)],
         scope: Scope,
-    ) -> Result<TrafficResult> {
+    ) -> Result<(TrafficResult, HistoryBounds)> {
         if query.to_ms <= query.from_ms {
             bail!("statistics query: `to` must be after `from`");
         }
@@ -431,17 +614,21 @@ impl StatsStore {
             current_minute,
             ..
         } = plan(query, settings.minute_retention_hours, now_ms);
-        let mut collector = Collector::new(query.per_node, width);
+        let mut collector = Collector::new(query, width);
+        let mut bounds = HistoryBounds::default();
 
         self.with_conn(false, |conn| {
             // Where the database stops having rows: nothing at or before these
             // is read in the unshipped scope.
             let (minute_from, hour_from) = match scope {
                 Scope::All => (i64::MIN, i64::MIN),
-                Scope::Unshipped => (
-                    ship_marker(conn, ShipTable::Minute)?.map_or(i64::MIN, |m| m + 1),
-                    ship_marker(conn, ShipTable::Hour)?.map_or(i64::MIN, |m| m + 1),
-                ),
+                Scope::Unshipped => {
+                    bounds = history_bounds(conn)?;
+                    (
+                        ship_marker(conn, ShipTable::Minute)?.map_or(i64::MIN, |m| m + 1),
+                        ship_marker(conn, ShipTable::Hour)?.map_or(i64::MIN, |m| m + 1),
+                    )
+                }
             };
             match source {
                 TrafficSource::Minutes => {
@@ -489,16 +676,21 @@ impl StatsStore {
 
         if with_live {
             for (key, sample) in live {
-                if key.org_id != query.org_id || !matches_key(&query.filter, key) {
+                if key.org_id != query.org_id || !matches_key(&query.filter, key, &self.node_id) {
                     continue;
                 }
                 let (row, point) =
                     collector.slots(key.kind, &key.subject, &self.node_id, current_minute);
                 row.add_sample(sample);
-                point.add_sample(sample);
+                if let Some(point) = point {
+                    point.add_sample(sample);
+                }
             }
         }
-        Ok(collector.finish(query.from_ms, query.to_ms, source, &self.node_id))
+        Ok((
+            collector.finish(query.from_ms, query.to_ms, source, &self.node_id),
+            bounds,
+        ))
     }
 
     // -- shipping to the shared history ---------------------------------------
@@ -545,6 +737,54 @@ impl StatsStore {
             }))
         })?;
         Ok(batch.flatten())
+    }
+
+    /// The database the marks belong to is `target` from now on. Marks made for
+    /// another one are forgotten, so the new one is filled from the start of the
+    /// file (rows it already has are left as they are); `true` then.
+    pub fn bind_ship_target(&self, target: &str) -> Result<bool> {
+        Ok(self
+            .with_conn(true, |conn| {
+                let held = meta_get(conn, META_SHIP_TARGET)?;
+                if held.as_deref() == Some(target) {
+                    return Ok(false);
+                }
+                let tx = conn.unchecked_transaction()?;
+                if held.is_some() {
+                    tx.execute("DELETE FROM traffic_stats_ship", [])?;
+                    // The database may be one the node wrote to before: what is
+                    // in the file now is not sent "for the first time".
+                    for table in [ShipTable::Minute, ShipTable::Hour] {
+                        let newest: Option<i64> = tx.query_row(
+                            &format!("SELECT MAX(bucket_ms) FROM {}", table.table()),
+                            [],
+                            |r| r.get(0),
+                        )?;
+                        if let Some(newest) = newest {
+                            meta_set(&tx, attempted_key(table), &newest.to_string())?;
+                        }
+                    }
+                }
+                meta_set(&tx, META_SHIP_TARGET, target)?;
+                tx.commit()?;
+                Ok(held.is_some())
+            })?
+            .unwrap_or(false))
+    }
+
+    /// Records that a shipment of `table` up to `through_ms` is about to be
+    /// tried and returns how far one was tried before: rows at or before that
+    /// may be in the database already.
+    pub fn note_ship_attempt(&self, table: ShipTable, through_ms: i64) -> Result<Option<i64>> {
+        Ok(self
+            .with_conn(false, |conn| {
+                let before = meta_i64(conn, attempted_key(table))?;
+                if before.is_none_or(|b| through_ms > b) {
+                    meta_set(conn, attempted_key(table), &through_ms.to_string())?;
+                }
+                Ok(before)
+            })?
+            .flatten())
     }
 
     /// Records that every row of `table` up to `through_ms` is in the database.
@@ -661,6 +901,46 @@ fn ship_marker(conn: &Connection, table: ShipTable) -> Result<Option<i64>> {
         .optional()?)
 }
 
+fn note_loss(conn: &Connection, rows: u64, now_ms: i64) -> Result<()> {
+    let total = to_u64(meta_i64(conn, META_LOST_ROWS)?.unwrap_or(0)).saturating_add(rows);
+    meta_set(conn, META_LOST_ROWS, &to_i64(total).to_string())?;
+    if meta_i64(conn, META_LOST_FIRST)?.is_none() {
+        meta_set(conn, META_LOST_FIRST, &now_ms.to_string())?;
+    }
+    meta_set(conn, META_LOST_LAST, &now_ms.to_string())?;
+    Ok(())
+}
+
+/// How far the shared history may be asked for this node's rows: up to the mark
+/// of each table, or, where nothing was shipped to the bound database yet, up to
+/// where the file begins.
+fn history_bounds(conn: &Connection) -> Result<HistoryBounds> {
+    let first = |table: &str| -> Result<Option<i64>> {
+        Ok(
+            conn.query_row(&format!("SELECT MIN(bucket_ms) FROM {table}"), [], |r| {
+                r.get(0)
+            })?,
+        )
+    };
+    let first_minute = first("traffic_stats_minute")?;
+    let minute_ms = match ship_marker(conn, ShipTable::Minute)? {
+        Some(mark) => Some(mark),
+        None => first_minute.map(|m| m - 1),
+    };
+    let hour_ms = match ship_marker(conn, ShipTable::Hour)? {
+        Some(mark) => Some(mark),
+        None => [
+            first("traffic_stats_hour")?,
+            first_minute.map(|m| floor(m, HOUR_MS)),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|h| h - 1),
+    };
+    Ok(HistoryBounds { minute_ms, hour_ms })
+}
+
 fn read_bucket(
     conn: &Connection,
     table: ShipTable,
@@ -722,13 +1002,15 @@ fn read_rows(
         let Some(kind) = TrafficKind::parse(&kind) else {
             continue;
         };
-        if !query.filter.matches(kind, &instance_id, &subject) {
+        if !query.filter.matches(kind, &instance_id, &subject, &node_id) {
             continue;
         }
         let stored = StoredRow::read(row, 5)?;
         let (acc_row, acc_point) = collector.slots(kind, &subject, &node_id, bucket_ms);
         acc_row.add_stored(&stored);
-        acc_point.add_stored(&stored);
+        if let Some(acc_point) = acc_point {
+            acc_point.add_stored(&stored);
+        }
     }
     Ok(())
 }
@@ -812,7 +1094,7 @@ fn delete_before(conn: &Connection, table: &str, cutoff_ms: i64) -> Result<usize
 
 #[cfg(test)]
 mod tests {
-    use super::super::query::TrafficFilter;
+    use super::super::query::{SeriesKey, TrafficFilter};
     use super::super::recorder::TrafficRecorder;
     use super::*;
 
@@ -832,6 +1114,7 @@ mod tests {
             to_ms,
             resolution_ms: None,
             per_node: false,
+            series_keys: Vec::new(),
         }
     }
 
@@ -946,7 +1229,12 @@ mod tests {
         record(&rec, "t", 2, 500, 9_000);
         let live = rec.snapshot();
         let now = t0 + 2 * MINUTE_MS + 20_000;
-        let result = store.query_at(&query(t0, now), now, &live).unwrap();
+        let mut question = query(t0, now);
+        question.series_keys = vec![SeriesKey {
+            kind: TrafficKind::Publish,
+            subject: vec!["t".to_string()],
+        }];
+        let result = store.query_at(&question, now, &live).unwrap();
 
         let find = |kind, subject: &[&str]| {
             result
@@ -968,11 +1256,57 @@ mod tests {
 
         assert_eq!(result.series.len(), 3);
         let per_minute: Vec<u64> = result.series.iter().map(|p| p.totals.calls).collect();
-        assert_eq!(per_minute, vec![5, 6, 2]);
+        assert_eq!(per_minute, vec![4, 6, 2]);
         assert!(result.series.len() as i64 <= super::super::query::MAX_POINTS);
 
         // What the recorder counted in all: the dumps and the live minute add up.
         let total_calls: u64 = result.rows.iter().map(|r| r.totals.calls).sum();
         assert_eq!(total_calls, 4 + 1 + 6 + 2);
+    }
+
+    /// A sealed minute may have been shipped already: what is dumped for it later
+    /// goes to the first open minute, and nothing is lost or counted twice.
+    #[test]
+    fn a_late_dump_of_a_closed_minute_is_counted_in_the_first_open_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let rec = TrafficRecorder::standalone();
+        record(&rec, "t", 3, 10, 100);
+        store.dump(&rec.drain(), H).unwrap();
+        store.seal(H).unwrap();
+        record(&rec, "t", 2, 10, 100);
+        let late = store.dump(&rec.drain(), H).unwrap();
+        assert_eq!(late.late_rows, 1);
+        let calls = |minute: i64| -> u64 {
+            let result = store
+                .query_at(&query(minute, minute + MINUTE_MS), H + HOUR_MS, &[])
+                .unwrap();
+            result.rows.iter().map(|r| r.totals.calls).sum()
+        };
+        assert_eq!((calls(H), calls(H + MINUTE_MS)), (3, 2));
+    }
+
+    /// With the history in PostgreSQL, minutes the file has to drop before they
+    /// were shipped are counted for good and their hours stay.
+    #[test]
+    fn minutes_dropped_unshipped_are_counted_and_their_hour_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        store.set_settings(TrafficSettings {
+            storage: StatsStorage::Postgres,
+            ..TrafficSettings::default()
+        });
+        let rec = TrafficRecorder::standalone();
+        record(&rec, "t", 3, 10, 100);
+        store.dump(&rec.drain(), H).unwrap();
+        let later = H + 60 * HOUR_MS;
+        let report = store.maintain(later).unwrap();
+        assert_eq!(report.unshipped_minute_rows_dropped, 1);
+        let reopened = self::store(&dir);
+        assert_eq!(reopened.loss().unwrap().unwrap().rows, 1);
+        let hours = reopened
+            .query_at(&query(H - 50 * HOUR_MS, H + HOUR_MS), later, &[])
+            .unwrap();
+        assert_eq!(hours.rows[0].totals.calls, 3);
     }
 }
