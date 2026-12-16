@@ -236,6 +236,12 @@ export function createJournalView(ctx) {
     } catch (err) {
       if (mine !== sourcesTurn) return;
       if (loadErrorKind(err) === 'denied') { denied = true; sources = null; } else failure = err;
+      listing = false;
+      // Nothing is searched with the list that is left: reading the journal
+      // is audited, and a choice still waiting (`wanted`) is not the one it
+      // would read. The choice waits for a read of the list that works.
+      paint();
+      return;
     }
     listing = false;
     paint();
@@ -619,8 +625,18 @@ export function createJournalView(ctx) {
     /** Opens the tab on the rows of one topic ("Otwórz dziennik tego topiku"). */
     show({ topic, bridgeId }) {
       wanted = { topic, bridgeId: bridgeId || '' };
+      // Rows of another journal or topic go at once: they are not what was asked
+      // for, whether the new ones come or not.
+      if (wanted.topic !== filters.topic || wanted.bridgeId !== filters.bridgeId) {
+        answer = null;
+        range = null;
+        turn += 1;
+        loading = false;
+      }
+      if (!body) return;
       // A read on the way takes the choice when it lands, so the list is asked once.
-      if (body && !listing) loadSources();
+      if (listing) paint();
+      else loadSources();
     },
   };
 }

@@ -6,22 +6,37 @@
 // What it asks is changed by subscribing again. The stream exists only on the
 // node the browser talks to, and it ends with the socket, so an end, an error
 // or a silence longer than several rounds starts it over.
+//
+// The server makes the two parts on their own: an event carries the newest
+// overview every time (`snapshotAtMs` says when it was made), and a live
+// answer only when there is a new one. Each part is passed on once per
+// making and is watched for silence on its own, so a repeated overview is not
+// a new measurement and a stream of overviews does not hide a stalled live
+// question (or the other way round).
 
 export const STREAM_INTERVAL_MS = 2000;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
-// A round that fails on the server sends nothing: this long without an event is a failure.
-const SILENCE_MS = 20_000;
+// A round that fails on the server sends nothing: this long without a new part is a failure.
+export const SILENCE_MS = 20_000;
 
-export function createStatsStream({ instanceId, subscribe, onEvent, onError, timers = globalThis }) {
+/**
+ * `onOverview(event)` gets an event whose overview is new, `onLive(event)` one
+ * with a new answer to the live question; `onError(err)` a failure, with
+ * `err.part` (`overview` or `live`) when one part fell silent.
+ */
+export function createStatsStream({ instanceId, subscribe, onOverview, onLive, onError, timers = globalThis }) {
   let live = null;
   let turn = 0;
   let unsubscribe = null;
   let retryTimer = null;
-  let silenceTimer = null;
+  const silence = { overview: null, live: null };
   let retryMs = RETRY_MIN_MS;
   let waiting = [];
   let stopped = false;
+  // When the parts last passed on were made, within the current subscription.
+  let overviewAt = null;
+  let liveAt = null;
 
   const settle = () => {
     const done = waiting;
@@ -32,9 +47,11 @@ export function createStatsStream({ instanceId, subscribe, onEvent, onError, tim
   function close() {
     turn += 1;
     timers.clearTimeout(retryTimer);
-    timers.clearTimeout(silenceTimer);
     retryTimer = null;
-    silenceTimer = null;
+    for (const part of Object.keys(silence)) {
+      timers.clearTimeout(silence[part]);
+      silence[part] = null;
+    }
     const off = unsubscribe;
     unsubscribe = null;
     off?.();
@@ -49,9 +66,11 @@ export function createStatsStream({ instanceId, subscribe, onEvent, onError, tim
     retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
   }
 
-  function watch(mine) {
-    timers.clearTimeout(silenceTimer);
-    silenceTimer = timers.setTimeout(() => { if (mine === turn) fail(new Error('statistics stream timed out')); }, SILENCE_MS);
+  function watch(part, mine) {
+    timers.clearTimeout(silence[part]);
+    silence[part] = timers.setTimeout(() => {
+      if (mine === turn) fail(Object.assign(new Error(`statistics stream: no new ${part} in time`), { part }));
+    }, SILENCE_MS);
   }
 
   function open() {
@@ -59,14 +78,27 @@ export function createStatsStream({ instanceId, subscribe, onEvent, onError, tim
     close();
     const mine = turn;
     const current = () => !stopped && mine === turn;
-    watch(mine);
+    overviewAt = null;
+    liveAt = null;
+    watch('overview', mine);
+    if (live) watch('live', mine);
     subscribe('busStatsSubscribeRequest', { instanceId, intervalMs: STREAM_INTERVAL_MS, overview: true, live }, {
       onChunk: (body) => {
         const event = body?.payload?.StatsEvent;
         if (!current() || !event) return;
         retryMs = RETRY_MIN_MS;
-        watch(mine);
-        onEvent(event);
+        const newOverview = Boolean(event.snapshot) && event.snapshotAtMs !== overviewAt;
+        const newLive = Boolean(live && event.live) && event.atMs !== liveAt;
+        if (newOverview) {
+          overviewAt = event.snapshotAtMs;
+          watch('overview', mine);
+          onOverview(event);
+        }
+        if (newLive && current()) {
+          liveAt = event.atMs;
+          watch('live', mine);
+          onLive(event);
+        }
         settle();
       },
       onEnd: (body) => { if (current()) fail(new Error(`transport closed: ${body?.reason ?? 'stream ended'}`)); },

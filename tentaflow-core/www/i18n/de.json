@@ -15139,7 +15139,9 @@
         "shared_unavailable": "Gemeinsame Datenbank nicht verfügbar, Daten von den Nodes.",
         "shared_slow": "Gemeinsame Datenbank antwortet zu langsam, Daten von den Nodes.",
         "nodes_missing": "Daten einiger Nodes fehlen.",
-        "covered_from": "Daten ab {from}: ältere Daten wurden bereits gelöscht."
+        "covered_from": "Daten ab {from}: ältere Daten wurden bereits gelöscht.",
+        "series_unavailable_title": "Diagramm nicht verfügbar",
+        "series_unavailable": "Zwischen dem Lesen der Tabelle und des Diagramms hat sich die Datenquelle geändert (zum Beispiel antwortete die gemeinsame Datenbank nicht mehr oder wieder), daher würde das Diagramm nicht zu den Zahlen passen. Die Zahlen der Tabelle sind vollständig; aktualisieren Sie, um es erneut zu versuchen."
       },
       "other": "Sonstige",
       "partitions": "{count} {n|Partition|Partitionen}",
@@ -15333,7 +15335,7 @@
         "connection_option": "{name} ({address}, Datenbank {database})",
         "elsewhere": "Die gewählte Verbindung gehört zu einer anderen Instanz oder Organisation. Sie bleibt, bis du eine andere wählst.",
         "no_candidates": "Diese Instanz hat keine Journal-Brücke mit PostgreSQL-Datenbank. Lege sie im Reiter Brücken an.",
-        "tables": "Die Statistik landet in den Tabellen {schema}.traffic_stats_minute und {schema}.traffic_stats_hour.",
+        "tables": "Die Statistik landet in den Tabellen {schema}.traffic_minute und {schema}.traffic_hour.",
         "outage_title": "Was passiert, wenn die Datenbank ausfällt.",
         "outage_text": "Jeder Knoten schreibt die Statistik zuerst in seine Datei und sendet sie erst von dort in die Datenbank. Antwortet die Datenbank nicht, warten die Zeilen in der Datei und folgen später, es geht nichts verloren. Die Datei hält nur einen kurzen Puffer (48 Stunden), die lange Historie liegt in der Datenbank.",
         "nodes_title": "Versand an die Datenbank",
@@ -15406,7 +15408,8 @@
         "busiest": "Das Diagramm zeigt die am häufigsten aufgerufenen.",
         "chosen": "Für das Diagramm gewählte Zeilen: {count}",
         "clear": "Häufigste zeigen",
-        "full": "Das Diagramm fasst höchstens {max} Zeilen. Entfernen Sie eine, um eine weitere hinzuzufügen."
+        "full": "Das Diagramm fasst höchstens {max} Zeilen. Entfernen Sie eine, um eine weitere hinzuzufügen.",
+        "cut": "Nach Nodes aufgeteilt passten {count} Linien nicht (das Diagramm fasst höchstens {max}). Jede gewählte Zeile behält mindestens eine."
       },
       "flow_choose": "Ablauf wählen",
       "flow_choose_title": "Wählen Sie einen Ablauf",

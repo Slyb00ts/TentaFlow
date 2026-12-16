@@ -142,14 +142,14 @@ test('a live question and the script request name their fields as the server rea
 test('the event carries the overview, the rows and the missing nodes in camel case', { skip }, () => {
   const row = { kind: 'publish', subject: ['orders'], calls: 2, records: 20, errors: 0, bytes: 200, dur_p95_us: 9 };
   const event = decodeBody({ BusBody: { instance_id: INSTANCE, payload: { StatsEvent: {
-    seq: 3, at_ms: 5,
-    live: { from_ms: 1, to_ms: 2, resolution_ms: 60000, rows: [row], series: [{ at_ms: 1, ...row }], history: 'shared_unavailable', topics_visible: 3, topics_total: 7 },
+    seq: 3, at_ms: 5, snapshot_at_ms: 4,
+    live: { from_ms: 1, to_ms: 2, resolution_ms: 60000, rows: [row], series: [{ at_ms: 1, ...row }], history: 'shared_unavailable', topics_visible: 3, topics_total: 7, series_error: 'series_unavailable' },
     nodes_missing: [{ node_id: 'b', node_label: 'B', reason: 'no_answer' }],
   } } } });
   assert.deepEqual([event._variant, event.instanceId, Object.keys(event.payload)], ['BusBody', INSTANCE, ['StatsEvent']]);
   const sent = event.payload.StatsEvent;
-  assert.equal(sent.atMs, 5);
-  assert.deepEqual([sent.live.history, sent.live.topicsVisible, sent.live.topicsTotal], ['shared_unavailable', 3, 7]);
+  assert.deepEqual([sent.atMs, sent.snapshotAtMs], [5, 4]);
+  assert.deepEqual([sent.live.history, sent.live.topicsVisible, sent.live.topicsTotal, sent.live.seriesError], ['shared_unavailable', 3, 7, 'series_unavailable']);
   assert.deepEqual([sent.live.rows[0].durP95Us, sent.live.rows[0].durP50Us], [9, undefined]);
   assert.equal(sent.live.series[0].atMs, 1);
   assert.deepEqual(sent.nodesMissing, [{ nodeId: 'b', nodeLabel: 'B', reason: 'no_answer' }]);

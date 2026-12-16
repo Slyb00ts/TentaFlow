@@ -15139,7 +15139,9 @@
         "shared_unavailable": "Base commune indisponible, données issues des nodes.",
         "shared_slow": "Base commune trop lente, données issues des nodes.",
         "nodes_missing": "Les données de certains nodes manquent.",
-        "covered_from": "Données à partir de {from} : les plus anciennes ont déjà été supprimées."
+        "covered_from": "Données à partir de {from} : les plus anciennes ont déjà été supprimées.",
+        "series_unavailable_title": "Graphique indisponible",
+        "series_unavailable": "La source des données a changé entre la lecture du tableau et celle du graphique (par exemple, la base commune a cessé de répondre ou est revenue) : le graphique ne correspondrait pas aux chiffres. Les chiffres du tableau sont complets ; actualisez pour réessayer."
       },
       "other": "Autres",
       "partitions": "{count} {n|partition|partitions}",
@@ -15333,7 +15335,7 @@
         "connection_option": "{name} ({address}, base {database})",
         "elsewhere": "La connexion choisie appartient à une autre instance ou organisation. Elle est conservée tant que vous n’en choisissez pas une autre.",
         "no_candidates": "Cette instance n’a pas de pont de journal avec une base PostgreSQL. Ajoutez-en un dans l’onglet Ponts.",
-        "tables": "Les statistiques vont dans les tables {schema}.traffic_stats_minute et {schema}.traffic_stats_hour.",
+        "tables": "Les statistiques vont dans les tables {schema}.traffic_minute et {schema}.traffic_hour.",
         "outage_title": "Que se passe-t-il si la base tombe.",
         "outage_text": "Chaque nœud écrit d’abord les statistiques dans son fichier, puis les envoie à la base. Tant que la base ne répond pas, les lignes attendent dans le fichier et partent à son retour : rien n’est perdu. Le fichier ne garde qu’un court tampon (48 heures), le long historique est dans la base.",
         "nodes_title": "Envoi vers la base",
@@ -15406,7 +15408,8 @@
         "busiest": "Le graphique montre les plus sollicitées.",
         "chosen": "Lignes choisies pour le graphique : {count}",
         "clear": "Montrer les plus fréquentes",
-        "full": "Le graphique accepte au plus {max} lignes. Retirez-en une pour en ajouter une autre."
+        "full": "Le graphique accepte au plus {max} lignes. Retirez-en une pour en ajouter une autre.",
+        "cut": "Réparties par node, {count} lignes n’ont pas trouvé de place (le graphique en contient au plus {max}). Chaque ligne choisie en garde au moins une."
       },
       "flow_choose": "Choisir un flux",
       "flow_choose_title": "Choisissez un flux",
