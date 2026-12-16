@@ -1116,7 +1116,7 @@ mod tests {
             }
         }
         for (addon, org) in [(addon_a, "org-1"), (addon_a, "org-2"), (addon_b, "org-1")] {
-            let row = store::create_bridge(&db, addon, org, &config(), actor).expect("bridge");
+            let row = store::create_bridge(&db, addon, org, &config(), actor, &[]).expect("bridge");
             store::secret_set(
                 &db,
                 &cipher,

@@ -78,6 +78,11 @@ pub struct TrafficQuery {
     /// The keys to draw a series of; empty means no series.
     #[serde(default)]
     pub series_keys: Vec<SeriesKey>,
+    /// The rows to answer from. The console of a cluster query chooses them
+    /// once for every node and the shared database (`cluster::run`), so all of
+    /// them cut the range the same way; `None`: chosen by [`plan`].
+    #[serde(default)]
+    pub source: Option<TrafficSource>,
 }
 
 /// One key of a chart series: exactly this kind and subject.
@@ -90,12 +95,36 @@ pub struct SeriesKey {
 /// Up to which bucket (inclusive) the shared history may give one node's rows:
 /// the node adds what is past it from its own file, so a row is counted once.
 /// `None` means no bound (the node's file holds nothing of that table).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryBounds {
     #[serde(default)]
     pub minute_ms: Option<i64>,
     #[serde(default)]
     pub hour_ms: Option<i64>,
+    /// The database the marks behind these bounds were made for
+    /// (`PgTarget::identity`): the bounds hold for that database only. `None`
+    /// when the file shipped nothing; empty for marks nobody recorded the
+    /// database of (a file from before the marks named it).
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
+/// How long the stored rows of each table are kept: what decides which rows a
+/// range is answered from, and how much of the range they still cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retention {
+    pub minute_hours: u32,
+    pub hour_days: u32,
+}
+
+impl Retention {
+    fn minute_ms(self) -> i64 {
+        i64::from(self.minute_hours) * HOUR_MS
+    }
+
+    fn hour_ms(self) -> i64 {
+        i64::from(self.hour_days) * 24 * HOUR_MS
+    }
 }
 
 /// What a query was answered from.
@@ -164,7 +193,7 @@ impl Totals {
 pub struct TrafficRow {
     pub kind: TrafficKind,
     /// The parts of the subject, as the call site built them (topic and group;
-    /// flow and trigger or step; bridge and route).
+    /// flow and trigger or step; bridge, route and topic).
     pub subject: Vec<String>,
     /// `None` when the query did not ask for a row per node.
     pub node_id: Option<String>,
@@ -193,6 +222,10 @@ pub struct TrafficResult {
     pub nodes: Vec<String>,
     pub rows: Vec<TrafficRow>,
     pub series: Vec<TrafficPoint>,
+    /// The range starts before the oldest rows of `source` are kept: the
+    /// answer covers the range from here only. `None`: all of it.
+    #[serde(default)]
+    pub covered_from_ms: Option<i64>,
 }
 
 impl TrafficResult {
@@ -202,6 +235,11 @@ impl TrafficResult {
     /// buckets are not wider, so a console asks every node for the same
     /// `resolution_ms`).
     pub fn merge(&mut self, other: TrafficResult) {
+        // What one part does not cover, the whole does not either.
+        self.covered_from_ms = match (self.covered_from_ms, other.covered_from_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
         for node in other.nodes {
             if !self.nodes.contains(&node) {
                 self.nodes.push(node);
@@ -375,6 +413,7 @@ impl Collector {
             source,
             bucket_ms: self.width,
             nodes: vec![node_id.to_string()],
+            covered_from_ms: None,
             rows: self
                 .rows
                 .into_iter()
@@ -413,17 +452,33 @@ pub(super) struct Plan {
     pub width: i64,
     pub with_live: bool,
     pub current_minute: i64,
+    /// Where the rows of `source` that are kept begin, when the range starts
+    /// before that (`TrafficResult::covered_from_ms`).
+    pub covered_from: Option<i64>,
 }
 
-/// Minute rows answer a range up to [`MINUTE_RANGE_MS`] that is also within the
-/// minute retention, hour rows a longer one.
-pub(super) fn plan(query: &TrafficQuery, minute_retention_hours: u32, now_ms: i64) -> Plan {
-    let minute_limit = MINUTE_RANGE_MS.min(i64::from(minute_retention_hours) * HOUR_MS);
-    let (source, step) = if query.to_ms - query.from_ms <= minute_limit {
-        (TrafficSource::Minutes, MINUTE_MS)
-    } else {
-        (TrafficSource::Hours, HOUR_MS)
+/// Minute rows answer a range up to [`MINUTE_RANGE_MS`] whose start the minute
+/// retention still reaches, hour rows any other; `query.source` overrides the
+/// choice.
+pub(super) fn plan(query: &TrafficQuery, retention: Retention, now_ms: i64) -> Plan {
+    let minute_limit = MINUTE_RANGE_MS.min(retention.minute_ms());
+    let source = query.source.unwrap_or(
+        if query.to_ms - query.from_ms <= minute_limit
+            && query.from_ms >= now_ms - retention.minute_ms()
+        {
+            TrafficSource::Minutes
+        } else {
+            TrafficSource::Hours
+        },
+    );
+    let (step, kept_for) = match source {
+        TrafficSource::Minutes => (MINUTE_MS, retention.minute_ms()),
+        TrafficSource::Hours => (HOUR_MS, retention.hour_ms()),
     };
+    // The retention deletes the rows before `now - kept_for`: the first whole
+    // bucket after that is the oldest one sure to be there.
+    let kept_from = (now_ms - kept_for + step - 1).div_euclid(step) * step;
+    let covered_from = (query.from_ms < kept_from).then_some(kept_from);
     let from = query.from_ms.div_euclid(step) * step;
     let current_minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
     let with_live = query.to_ms >= now_ms - MINUTE_MS && current_minute >= from;
@@ -439,6 +494,7 @@ pub(super) fn plan(query: &TrafficQuery, minute_retention_hours: u32, now_ms: i6
         width: series_width(from, to, step, query.resolution_ms),
         with_live,
         current_minute,
+        covered_from,
     }
 }
 
@@ -460,4 +516,65 @@ pub(super) fn series_width(from_ms: i64, to_ms: i64, step: i64, wanted: Option<i
 
 pub(super) fn matches_key(filter: &TrafficFilter, key: &StatsKey, node_id: &str) -> bool {
     filter.matches(key.kind, &key.instance_id, &key.subject, node_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RETENTION: Retention = Retention {
+        minute_hours: 48,
+        hour_days: 90,
+    };
+
+    fn question(from_ms: i64, to_ms: i64) -> TrafficQuery {
+        TrafficQuery {
+            org_id: "org".to_string(),
+            filter: TrafficFilter::default(),
+            from_ms,
+            to_ms,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: Vec::new(),
+            source: None,
+        }
+    }
+
+    /// A short range is answered from minutes only while the minutes of its
+    /// start are still kept; older, or across the edge of the minute
+    /// retention, from hours; past the hour retention the answer says from
+    /// where it covers the range. A source chosen by the console wins.
+    #[test]
+    fn the_rows_of_a_range_depend_on_how_old_its_start_is() {
+        let now = 1_000 * 24 * HOUR_MS + 17 * MINUTE_MS;
+        let recent = plan(&question(now - HOUR_MS, now), RETENTION, now);
+        assert_eq!(recent.source, TrafficSource::Minutes);
+        assert_eq!(recent.covered_from, None);
+
+        let week_ago = now - 7 * 24 * HOUR_MS;
+        let old = plan(&question(week_ago, week_ago + HOUR_MS), RETENTION, now);
+        assert_eq!(old.source, TrafficSource::Hours);
+        assert_eq!(old.covered_from, None);
+
+        let across = plan(
+            &question(now - 49 * HOUR_MS, now - 47 * HOUR_MS),
+            RETENTION,
+            now,
+        );
+        assert_eq!(across.source, TrafficSource::Hours);
+
+        let too_old = now - 100 * 24 * HOUR_MS;
+        let partial = plan(&question(too_old, now), RETENTION, now);
+        assert_eq!(partial.source, TrafficSource::Hours);
+        let kept_from = partial.covered_from.expect("not all of it is kept");
+        assert_eq!(kept_from % HOUR_MS, 0);
+        assert!(kept_from >= now - 90 * 24 * HOUR_MS);
+        assert!(kept_from < now - 90 * 24 * HOUR_MS + HOUR_MS);
+
+        let mut forced = question(week_ago, week_ago + HOUR_MS);
+        forced.source = Some(TrafficSource::Minutes);
+        let forced = plan(&forced, RETENTION, now);
+        assert_eq!(forced.source, TrafficSource::Minutes);
+        assert!(forced.covered_from.is_some(), "the minutes are gone there");
+    }
 }

@@ -79,6 +79,8 @@ pub struct Roles {
     writes: std::sync::atomic::AtomicUsize,
     /// The topics the replicated assignments name (`instance_assignments`).
     assigned: parking_lot::Mutex<Vec<String>>,
+    /// While set, the assignments cannot be read.
+    assignments_unreadable: std::sync::atomic::AtomicBool,
 }
 
 impl Roles {
@@ -91,7 +93,13 @@ impl Roles {
             on_await: parking_lot::Mutex::new(None),
             writes: std::sync::atomic::AtomicUsize::new(0),
             assigned: parking_lot::Mutex::new(Vec::new()),
+            assignments_unreadable: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+    /// While set, reading the cluster's assignments fails.
+    pub fn fail_assignments(&self, fail: bool) {
+        self.assignments_unreadable
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
     }
     /// The cluster's assignments hold a placement of `topic`, whatever this
     /// node's own rows say.
@@ -205,6 +213,15 @@ impl ReplicationCoordinator for Roles {
     fn instance_assignments(
         &self,
     ) -> Result<Vec<crate::bus::replication::assignment::PartitionAssignment>, ReplError> {
+        if self
+            .assignments_unreadable
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ReplError::NoAssignment {
+                topic: String::new(),
+                partition: 0,
+            });
+        }
         Ok(self
             .assigned
             .lock()
@@ -393,7 +410,8 @@ impl Fixture {
             user_id: Some("admin-1"),
             node_id: Some("node-test"),
         };
-        let created = store::create_bridge(&db, INSTANCE, ORG, &config, actor).expect("bridge");
+        let created =
+            store::create_bridge(&db, INSTANCE, ORG, &config, actor, &[]).expect("bridge");
         let row = store::set_enabled(&db, INSTANCE, ORG, &created.bridge_id, true, actor)
             .expect("enable");
         let driver = MockDriver::new();

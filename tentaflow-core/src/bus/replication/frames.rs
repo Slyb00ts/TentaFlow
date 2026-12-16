@@ -119,6 +119,14 @@ pub const BUS_FEATURE_MESSAGE_LOG: u32 = 1 << 6;
 /// reported as missing from the answer, not as a failure.
 pub const BUS_FEATURE_STATS_QUERY: u32 = 1 << 7;
 
+/// `bus_features` bit: the message journal browser of this build may be asked
+/// on behalf of another node (TB-05 D3 review fixes): it answers only rows of
+/// topics the caller may read, filtered in the statement before paging, and
+/// audits a relayed request with the node that relayed it. A node without it
+/// answers rows of every topic and skips that audit, so it is neither asked by
+/// a browsing console nor reachable by an explicit forward of the browse.
+pub const BUS_FEATURE_JOURNAL_BROWSE: u32 = 1 << 8;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -155,7 +163,8 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_BRIDGES
     | BUS_FEATURE_STREAM_SEQ
     | BUS_FEATURE_MESSAGE_LOG
-    | BUS_FEATURE_STATS_QUERY;
+    | BUS_FEATURE_STATS_QUERY
+    | BUS_FEATURE_JOURNAL_BROWSE;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b

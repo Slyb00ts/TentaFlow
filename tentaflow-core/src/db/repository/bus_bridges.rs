@@ -305,12 +305,15 @@ pub fn bus_bridge_find_by_key_uid(pool: &DbPool, key_uid: &str) -> Result<Option
 /// Creates the bridge and its dedicated key atomically. `row.key_uid`,
 /// `generation` and `enabled` are decided here (a bridge starts paused). No
 /// token is generated, hashed or returned: the key stores the placeholder.
+/// `decisions` are audit rows `(action, details)` of what the author decided
+/// with this bridge, written in the same transaction.
 pub fn bus_bridge_create_with_key(
     pool: &DbPool,
     mut row: DbBusBridge,
     key_name: &str,
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
+    decisions: &[(String, String)],
 ) -> Result<DbBusBridge> {
     let key_uid = uuid::Uuid::new_v4().to_string();
     let placeholder = format!(
@@ -404,6 +407,18 @@ pub fn bus_bridge_create_with_key(
             None,
             node_id,
         )?;
+        for (action, details) in decisions {
+            log_audit_tx(
+                tx,
+                actor_user_id,
+                None,
+                action,
+                Some(&format!("bridge:{}", row.bridge_id)),
+                Some(details),
+                None,
+                node_id,
+            )?;
+        }
         Ok(row.clone())
     })?;
     Ok(created)
@@ -583,7 +598,10 @@ fn update_audits(old: &DbBusBridge, new: &DbBusBridge) -> Vec<(String, String)> 
 /// caller that did not read the row has no business overwriting it). `enabled`
 /// is whatever the row holds inside this transaction, so a concurrent
 /// enable/disable is never undone by a stale copy. Bumps `generation`, and gives
-/// the row an `updated_at_ms` above the stored one.
+/// the row an `updated_at_ms` above the stored one. `decisions` are audit rows
+/// `(action, details)` of what the author decided with this change, written in
+/// the same transaction.
+#[allow(clippy::too_many_arguments)]
 pub fn bus_bridge_update(
     pool: &DbPool,
     instance_id: &str,
@@ -593,6 +611,7 @@ pub fn bus_bridge_update(
     change: &BridgeConfigUpdate,
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
+    decisions: &[(String, String)],
 ) -> Result<DbBusBridge> {
     with_writer_tx(pool, |tx| {
         let Some(mut row) = bridge_in_tx(tx, instance_id, org_id, bridge_id)? else {
@@ -608,7 +627,8 @@ pub fn bus_bridge_update(
         row.auth_json = change.auth_json.clone();
         row.limits_json = change.limits_json.clone();
         row.routes_json = change.routes_json.clone();
-        let audits = update_audits(&before, &row);
+        let mut audits = update_audits(&before, &row);
+        audits.extend(decisions.iter().cloned());
         commit_bridge_change_tx(tx, &mut row, &audits, actor_user_id, node_id)?;
         Ok(row)
     })

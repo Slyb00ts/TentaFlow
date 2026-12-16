@@ -646,7 +646,7 @@ mod tests {
             routes: Vec::new(),
         };
         let created =
-            store::create_bridge(&origin.db, INSTANCE, ORG, &config, Actor::default()).unwrap();
+            store::create_bridge(&origin.db, INSTANCE, ORG, &config, Actor::default(), &[]).unwrap();
         store::secret_set(
             &origin.db,
             origin.settings_cipher(),

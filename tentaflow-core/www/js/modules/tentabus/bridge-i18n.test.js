@@ -43,5 +43,9 @@ test('a journal refusal and a journal content action are worded, not passed thro
   assert.equal(M.bridgeErrorCode('bus.log_topic_denied: no right'), 'log_topic_denied');
   const need = [M.bridgeErrorKey('log_topic_denied'), 'errors.log_key_unavailable', 'errors.invalid.full_content_topic_mismatch', 'journal_key.previous_topic', 'journal_val.metadata', 'journal_val.content_masked'];
   assert.ok(M.JOURNAL_ACTIONS.has('full_content_confirmed'));
+  for (const code of ['log_environment_mismatch', 'log_node_unsupported', 'log_audit_failed', 'log_rights_mismatch']) {
+    assert.equal(M.bridgeErrorCode(`bus.${code}: detail`), code);
+    need.push(M.bridgeErrorKey(code));
+  }
   for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
 });

@@ -19,7 +19,7 @@ use tracing::warn;
 use crate::db::DbPool;
 
 use super::query::{TrafficQuery, TrafficResult, MINUTE_MS};
-use super::recorder::{recorder, set_enabled, CellSample, StatsKey, TrafficKind};
+use super::recorder::{recorder, set_enabled, TrafficKind};
 use super::settings::{StatsStorage, TrafficSettings};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::ship::{BridgeSource, Shipper, TargetSource};
@@ -28,10 +28,6 @@ use super::store::{now_ms, StatsStore, FILE_NAME};
 
 /// How long shutdown waits for the final dump.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-
-/// Minutes whose dump failed and are tried again with the next one; older ones
-/// are dropped, so a file that cannot be written does not grow memory.
-const MAX_PENDING_MINUTES: usize = 5;
 
 /// How long the alarm about late rows stays after the last of them.
 const LATE_ALARM_MS: i64 = 3_600_000;
@@ -84,7 +80,7 @@ pub fn recent_p95_us(kinds: &[TrafficKind], instance_id: Option<&str>) -> u64 {
     };
     // Whole minutes: the one in memory and the five before it.
     let since = now_ms().div_euclid(MINUTE_MS) * MINUTE_MS - RECENT_MS;
-    match store.recent_durations(kinds, instance_id, since, &recorder().snapshot()) {
+    match store.recent_durations(kinds, instance_id, since, recorder()) {
         Ok(durations) => durations.percentile(0.95),
         Err(e) => {
             warn!(error = %e, "traffic statistics: the recent durations cannot be read");
@@ -101,7 +97,6 @@ pub fn ship_state() -> ShipState {
 struct Dumper {
     store: Arc<StatsStore>,
     pool: DbPool,
-    pending: Vec<(i64, Vec<(StatsKey, CellSample)>)>,
     /// Woken after a dump, so the shipper sends the minute that just ended.
     wake: Arc<Notify>,
     /// Rows counted in a later minute than theirs, and when the last one was.
@@ -115,44 +110,34 @@ impl Dumper {
     fn round(&mut self, bucket_ms: i64, closes: bool, now_ms: i64) {
         apply_enabled(&self.pool);
         self.store.set_settings(TrafficSettings::load(&self.pool));
-        let drained = recorder().drain();
-        if !drained.is_empty() {
-            self.pending.push((bucket_ms, drained));
-        }
-        while self.pending.len() > MAX_PENDING_MINUTES {
-            let (minute, samples) = self.pending.remove(0);
+        let outcome = self.store.dump_recorder(recorder(), bucket_ms);
+        for (minute, rows) in outcome.dropped {
             warn!(
                 minute,
-                rows = samples.len(),
-                "traffic statistics: dropping a minute that could not be written"
+                rows, "traffic statistics: dropping a minute that could not be written"
             );
             // The file is the buffer of the shared history: what never reaches
             // it is lost there as well.
             if self.store.settings().storage == StatsStorage::Postgres {
-                if let Err(e) = self.store.note_rows_lost(samples.len() as u64, now_ms) {
+                if let Err(e) = self.store.note_rows_lost(rows as u64, now_ms) {
                     warn!(error = %e, "traffic statistics: the lost rows could not be counted");
                 }
             }
         }
-        while let Some((minute, samples)) = self.pending.first() {
-            match self.store.dump(samples, *minute) {
-                Ok(dumped) if dumped.late_rows > 0 => {
-                    self.late = (self.late.0 + dumped.late_rows as u64, now_ms);
-                    warn!(
-                        minute,
-                        rows = dumped.late_rows,
-                        "traffic statistics: a closed minute was counted in a later one"
-                    );
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    warn!(error = %e, "traffic statistics: dump failed, will retry");
-                    break;
-                }
+        for (minute, dumped) in outcome.written {
+            if dumped.late_rows > 0 {
+                self.late = (self.late.0 + dumped.late_rows as u64, now_ms);
+                warn!(
+                    minute,
+                    rows = dumped.late_rows,
+                    "traffic statistics: a closed minute was counted in a later one"
+                );
             }
-            self.pending.remove(0);
         }
-        if closes && self.pending.is_empty() {
+        if let Some(e) = outcome.error {
+            warn!(error = %e, "traffic statistics: dump failed, will retry");
+        }
+        if closes && !self.store.has_pending() {
             if let Err(e) = self.store.seal(bucket_ms) {
                 warn!(error = %e, "traffic statistics: the dumped minute could not be sealed");
             }
@@ -255,7 +240,6 @@ fn spawn_at(
     let dumper = Arc::new(parking_lot::Mutex::new(Dumper {
         store: store.clone(),
         pool,
-        pending: Vec::new(),
         wake: wake.clone(),
         late: (0, 0),
     }));

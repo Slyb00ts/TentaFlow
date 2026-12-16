@@ -201,6 +201,10 @@ impl SizeTally {
 pub struct StatsCell {
     stripes: Box<[Stripe]>,
     rate: RateWindow,
+    /// An `__other` cell that a key refused by [`MAX_KEYS`] was sent to: the
+    /// spill of its group is counted once, when it begins, and not when the
+    /// cell was made for another reason (a refused read).
+    spilled: AtomicBool,
 }
 
 /// A one-second tumbling window of what a topic's leader appended: the source of
@@ -304,6 +308,7 @@ impl StatsCell {
         Self {
             stripes: (0..stripes).map(|_| Stripe::new()).collect(),
             rate: RateWindow::new(),
+            spilled: AtomicBool::new(false),
         }
     }
 
@@ -506,9 +511,11 @@ impl TrafficRecorder {
     }
 
     /// The `__other` cell of a kind: where what has no key of its own is
-    /// counted (a pull read that was refused, a flood past [`MAX_KEYS`]).
+    /// counted (a pull read that was refused, a flood past [`MAX_KEYS`]). A
+    /// cell taken here is no spill: only a key refused by the limit counts in
+    /// [`Self::overflowed_total`].
     pub fn other_cell(&self, kind: TrafficKind, instance_id: &str, org_id: &str) -> Arc<StatsCell> {
-        self.overflow_cell(StatsKey {
+        self.shared_other(StatsKey {
             kind,
             org_id: org_id.to_string(),
             instance_id: instance_id.to_string(),
@@ -540,7 +547,7 @@ impl TrafficRecorder {
     /// The `__other` cell of `key`'s kind, org and instance. It is looked up
     /// first: once it exists a flood costs one read lookup per call and no scan
     /// of the map.
-    fn overflow_cell(&self, key: StatsKey) -> Arc<StatsCell> {
+    fn shared_other(&self, key: StatsKey) -> Arc<StatsCell> {
         let other = StatsKey {
             subject: OTHER_SUBJECT.to_string(),
             ..key
@@ -548,22 +555,28 @@ impl TrafficRecorder {
         if let Some(found) = self.cells.get(&other) {
             return found.clone();
         }
-        let kind = other.kind;
         match self.insert(other) {
-            Ok((cell, created)) => {
-                if created {
-                    let total = self.overflowed.fetch_add(1, Ordering::Relaxed) + 1;
-                    tracing::warn!(
-                        limit = MAX_KEYS,
-                        kind = kind.as_str(),
-                        overflowed = total,
-                        "traffic statistics: too many distinct keys, counting the rest under '{OTHER_SUBJECT}'"
-                    );
-                }
-                cell
-            }
+            Ok((cell, _)) => cell,
             Err(_) => unreachable!("an __other key is never refused"),
         }
+    }
+
+    /// Where a key refused by [`MAX_KEYS`] is counted: its `__other` cell. The
+    /// first refusal into a cell is the spill of its group beginning, counted
+    /// and logged once, whether or not the cell was there before.
+    fn overflow_cell(&self, key: StatsKey) -> Arc<StatsCell> {
+        let kind = key.kind;
+        let cell = self.shared_other(key);
+        if !cell.spilled.swap(true, Ordering::Relaxed) {
+            let total = self.overflowed.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                limit = MAX_KEYS,
+                kind = kind.as_str(),
+                overflowed = total,
+                "traffic statistics: too many distinct keys, counting the rest under '{OTHER_SUBJECT}'"
+            );
+        }
+        cell
     }
 
     /// `(records per second, bytes per second)` the leader of `topic` appended,
@@ -668,5 +681,24 @@ mod tests {
         // The idle keys are gone, so a new one has a place again.
         call(recorder.cell(TrafficKind::Fetch, "inst", "org", "one-too-many"));
         assert_eq!(recorder.drain()[0].0.subject, "one-too-many");
+    }
+
+    /// A refused read counted under `__other` is no spill; a key refused by the
+    /// limit afterwards is, although its `__other` cell is already there.
+    #[test]
+    fn a_refused_read_is_not_counted_as_a_spill_and_a_later_spill_is() {
+        let recorder = TrafficRecorder::standalone();
+        let refused = recorder.other_cell(TrafficKind::Fetch, "inst", "org");
+        refused.record_call(0, 0, None, true);
+        assert_eq!(recorder.overflowed_total(), 0);
+        for i in 0..MAX_KEYS {
+            recorder.cell(TrafficKind::Fetch, "inst", "org", &format!("t{i}"));
+        }
+        assert_eq!(recorder.overflowed_total(), 0);
+        let spilled = recorder.cell(TrafficKind::Fetch, "inst", "org", "one-too-many");
+        assert!(Arc::ptr_eq(&spilled, &refused));
+        assert_eq!(recorder.overflowed_total(), 1);
+        recorder.cell(TrafficKind::Fetch, "inst", "org", "two-too-many");
+        assert_eq!(recorder.overflowed_total(), 1, "one spill, counted once");
     }
 }

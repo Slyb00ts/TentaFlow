@@ -901,7 +901,9 @@ pub struct BusStatsSnapshotWire {
 /// `publish`, `consume`, `fetch`, `flow`, `step`, `bridge_out` and
 /// `bridge_in`. A subject is a list of parts: `[topic]` for `publish`,
 /// `[topic, group]` for `consume`/`fetch`, `[flow_id, trigger]` for `flow`,
-/// `[flow_id, node_id]` for `step`, `[bridge_id, route_id]` for the bridges.
+/// `[flow_id, node_id]` for `step`, `[bridge_id, route_id, topic]` for the
+/// bridges (the topic the route had when the traffic was counted; rows
+/// counted before TB-05 S4-fix have no topic part).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, SerdeSerialize, SerdeDeserialize)]
 pub struct BusStatsScopeWire {
     /// Empty: every kind.
@@ -954,8 +956,8 @@ pub struct StatsRowWire {
     /// The name of `subject[0]` when the server knows one (flow, bridge).
     #[serde(default)]
     pub label: Option<String>,
-    /// The name of `subject[1]` when the server knows one (flow step, the
-    /// topic of a bridge route).
+    /// The name of the step of a flow step row (`subject[1]`), the topic the
+    /// traffic of a bridge route went through (`subject[2]`).
     #[serde(default)]
     pub detail: Option<String>,
     /// `None` unless the query asked for rows per node.
@@ -1070,6 +1072,11 @@ pub struct BusStatsAnswerWire {
     /// `membership_unknown`).
     #[serde(default)]
     pub error: Option<String>,
+    /// The range starts before the oldest data the answering table keeps:
+    /// nothing before this moment is in the figures (the retention removed
+    /// it). `None` when the whole range is covered.
+    #[serde(default)]
+    pub covered_from_ms: Option<i64>,
 }
 
 fn stats_default_true() -> bool {

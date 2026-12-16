@@ -15106,7 +15106,8 @@
         "buffer_overrun": "Die Datenbank war länger nicht erreichbar, als der Puffer fasst. Die ältesten nicht gesendeten Statistiken sind verloren.",
         "file_error": "Die Statistikdatei auf dem Node kann nicht gelesen oder geschrieben werden.",
         "late_rows": "Ein Teil der Daten wurde verspätet gespeichert und in einer späteren Minute gezählt.",
-        "rows_conflicted": "Die Datenbank enthielt bereits Zeilen, die erstmals gesendet wurden. Prüfen Sie, ob zwei Nodes dieselbe Kennung haben."
+        "rows_conflicted": "Die Datenbank enthielt bereits Zeilen, die erstmals gesendet wurden. Prüfen Sie, ob zwei Nodes dieselbe Kennung haben.",
+        "environment_unreadable": "Die Umgebung dieses Nodes kann nicht gelesen werden, daher werden die Statistiken nicht an die Datenbank gesendet."
       },
       "node_missing": {
         "unsupported": "Der Node läuft mit einer älteren Version und liefert keine Statistiken.",
@@ -15119,7 +15120,13 @@
       "history": {
         "shared_unavailable": "Gemeinsame Datenbank nicht verfügbar, Daten von den Nodes.",
         "shared_slow": "Gemeinsame Datenbank antwortet zu langsam, Daten von den Nodes.",
-        "nodes_missing": "Daten einiger Nodes fehlen."
+        "nodes_missing": "Daten einiger Nodes fehlen.",
+        "covered_from": "Daten ab {from}: ältere Daten wurden bereits gelöscht."
+      },
+      "errors": {
+        "stats_too_many_live": "Für diese Instanz sind bereits zu viele verschiedene Live-Ansichten geöffnet. Schließen Sie eine oder wählen Sie denselben Zeitraum und dieselben Filter wie in einer anderen Ansicht.",
+        "stats_instance_gone": "Die Instanz läuft nicht mehr auf diesem Node, daher wurden die Live-Statistiken angehalten.",
+        "stats_membership_revoked": "Sie sind nicht mehr Mitglied dieser Organisation, daher wurden die Live-Statistiken angehalten."
       }
     }
   },
@@ -20215,7 +20222,11 @@
       "log_journal_config": "Die Journal-Einstellungen der Brücke sind ungültig.",
       "log_node_timeout": "Der Knoten hat nicht rechtzeitig geantwortet.",
       "log_key_unavailable": "Die Suche nach dem Nachrichtenschlüssel ist nicht möglich: kein befragter Node hat den Suchschlüssel. Suchen Sie ohne Schlüssel.",
-      "log_topic_denied": "Sie dürfen dieses Topic nicht lesen und sehen deshalb seine Nachrichten im Journal nicht."
+      "log_topic_denied": "Sie dürfen dieses Topic nicht lesen und sehen deshalb seine Nachrichten im Journal nicht.",
+      "log_environment_mismatch": "Das Journal gehört zu einer anderen Umgebung als dieser Knoten, deshalb verbindet sich der Knoten nicht mit seiner Datenbank.",
+      "log_node_unsupported": "Dieser Knoten hat eine ältere Version und kann das Journal nicht anzeigen. Wählen Sie einen anderen Knoten oder aktualisieren Sie diesen.",
+      "log_audit_failed": "Der Journalzugriff konnte nicht im Audit-Protokoll erfasst werden, daher wird das Journal nicht angezeigt. Versuchen Sie es erneut.",
+      "log_rights_mismatch": "Die Knoten haben mit Zeilen von Topics geantwortet, die Sie nicht lesen dürfen, daher wurden ihre Antworten verworfen. Aktualisieren Sie die Knoten oder versuchen Sie es später erneut."
     },
     "form": {
       "adv": {

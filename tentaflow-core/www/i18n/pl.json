@@ -15106,7 +15106,8 @@
         "buffer_overrun": "Baza była niedostępna dłużej, niż mieści bufor. Najstarsze niewysłane statystyki przepadły.",
         "file_error": "Nie można odczytać lub zapisać pliku statystyk na node.",
         "late_rows": "Część danych zapisano z opóźnieniem i policzono w późniejszej minucie.",
-        "rows_conflicted": "Baza miała już wiersze wysyłane po raz pierwszy. Sprawdź, czy dwa nody nie mają tego samego identyfikatora."
+        "rows_conflicted": "Baza miała już wiersze wysyłane po raz pierwszy. Sprawdź, czy dwa nody nie mają tego samego identyfikatora.",
+        "environment_unreadable": "Nie można odczytać środowiska tego node, więc statystyki nie są wysyłane do bazy."
       },
       "node_missing": {
         "unsupported": "Node ma starszą wersję i nie podaje statystyk.",
@@ -15119,7 +15120,13 @@
       "history": {
         "shared_unavailable": "Wspólna baza niedostępna, dane z nodów.",
         "shared_slow": "Wspólna baza odpowiada zbyt długo, dane z nodów.",
-        "nodes_missing": "Brak danych z części nodów."
+        "nodes_missing": "Brak danych z części nodów.",
+        "covered_from": "Dane od {from}: starsze zostały już usunięte."
+      },
+      "errors": {
+        "stats_too_many_live": "Ta instancja ma już otwarte zbyt wiele różnych widoków na żywo. Zamknij któryś albo wybierz ten sam zakres i filtry co w innym widoku.",
+        "stats_instance_gone": "Instancja nie działa już na tym node, więc statystyki na żywo zostały zatrzymane.",
+        "stats_membership_revoked": "Nie należysz już do tej organizacji, więc statystyki na żywo zostały zatrzymane."
       }
     }
   },
@@ -20215,7 +20222,11 @@
       "log_journal_config": "Ustawienia dziennika w mostku są niepoprawne.",
       "log_node_timeout": "Node nie odpowiedział na czas.",
       "log_key_unavailable": "Nie można szukać po kluczu wiadomości: żaden odpytany node nie ma klucza do wyszukiwania. Poszukaj bez klucza.",
-      "log_topic_denied": "Nie masz prawa czytać tego topiku, więc nie zobaczysz jego wiadomości w dzienniku."
+      "log_topic_denied": "Nie masz prawa czytać tego topiku, więc nie zobaczysz jego wiadomości w dzienniku.",
+      "log_environment_mismatch": "Dziennik należy do innego środowiska niż ten node, więc node nie łączy się z jego bazą.",
+      "log_node_unsupported": "Ten node ma starszą wersję i nie może pokazać dziennika. Wybierz inny node albo zaktualizuj ten.",
+      "log_audit_failed": "Nie udało się zapisać odczytu dziennika w audycie, więc dziennik nie został pokazany. Spróbuj ponownie.",
+      "log_rights_mismatch": "Nody odpowiedziały wierszami topików, których nie możesz czytać, więc ich odpowiedzi pominięto. Zaktualizuj nody albo spróbuj później."
     },
     "form": {
       "adv": {

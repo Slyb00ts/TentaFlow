@@ -49,7 +49,7 @@ use crate::pg::{connect, PgConnectOptions, PgConnection};
 
 use super::hist::{DurHist, SizeHist, HIST_VERSION};
 use super::query::{
-    plan, Collector, HistoryBounds, Totals, TrafficQuery, TrafficResult, TrafficSource,
+    plan, Collector, HistoryBounds, Retention, Totals, TrafficQuery, TrafficResult, TrafficSource,
 };
 use super::store::{ShipBatch, ShipTable};
 use super::{join_subject, TrafficKind, SUBJECT_SEP};
@@ -664,9 +664,9 @@ impl PgHistory {
     /// The history of the whole cluster for `query`, as the nodes would answer it
     /// together, without what the nodes named in `bounds` add from their own
     /// files (`StatsStore::query_unshipped`): their rows are read up to their
-    /// bound only. `minute_retention_hours` is the setting of the fleet: it
-    /// decides, as on a node, whether a range is answered from minute or hour
-    /// rows.
+    /// bound only. `retention` is the setting of the fleet: unless the query
+    /// names its rows, it decides, as on a node, whether a range is answered
+    /// from minute or hour rows, and how much of the range is still kept.
     ///
     /// The database adds the rows up per key, node and chart bucket (one bucket
     /// for the whole range when no series is asked for), so a long range does
@@ -674,7 +674,7 @@ impl PgHistory {
     pub async fn query(
         &self,
         query: &TrafficQuery,
-        minute_retention_hours: u32,
+        retention: Retention,
         now_ms: i64,
         bounds: &BTreeMap<String, HistoryBounds>,
     ) -> Result<TrafficResult, DriverError> {
@@ -684,7 +684,7 @@ impl PgHistory {
                 "`to` must be after `from`",
             ));
         }
-        let plan = plan(query, minute_retention_hours, now_ms);
+        let plan = plan(query, retention, now_ms);
         let table = match plan.source {
             TrafficSource::Minutes => ShipTable::Minute,
             TrafficSource::Hours => ShipTable::Hour,
@@ -813,6 +813,7 @@ impl PgHistory {
         }
         let mut result = collector.finish(query.from_ms, query.to_ms, plan.source, "");
         result.nodes = nodes.into_iter().collect();
+        result.covered_from_ms = plan.covered_from;
         Ok(result)
     }
 
@@ -964,6 +965,29 @@ impl PgHistory {
             if let Err(e) = cleaned {
                 report.fail("clean_default", &e);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The schema and the role end up in statements the administrator runs
+    /// with higher rights: one with a quote, or not a plain name, gets no
+    /// script.
+    #[test]
+    fn the_script_refuses_a_schema_or_a_role_that_is_not_a_plain_name() {
+        assert!(external_script("tentabus", "stats_writer", 0).is_ok());
+        for (schema, role) in [
+            ("tenta\"bus", "stats_writer"),
+            ("tentabus", "stats\"writer"),
+            ("tentabus", "stats; DROP ROLE x"),
+        ] {
+            assert!(
+                external_script(schema, role, 0).is_err(),
+                "{schema} / {role}"
+            );
         }
     }
 }

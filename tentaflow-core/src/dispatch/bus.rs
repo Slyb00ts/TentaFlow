@@ -213,6 +213,7 @@ mod bridge;
 /// TB-05 D3: browsing the message journal (`bus.log`).
 #[path = "bus_log.rs"]
 mod log;
+pub(crate) use log::check_forward_target;
 
 /// TB-05 S4: the overview, the cluster statistics query and the live stream.
 #[path = "bus_stats.rs"]
@@ -6647,6 +6648,11 @@ mod tests {
     /// on first use) - what ties a user, and through users a group, to the
     /// organization a bus directory answers for.
     fn seed_org_member(db: &DbPool, org_id: &str, user_id: &str) {
+        seed_org_role(db, org_id, user_id, "role-supervisor");
+    }
+
+    /// [`seed_org_member`] with the org role `role_id`.
+    fn seed_org_role(db: &DbPool, org_id: &str, user_id: &str, role_id: &str) {
         let conn = db.write().unwrap();
         conn.execute(
             "INSERT OR IGNORE INTO organizations (org_id, name, slug, status, created_at) \
@@ -6656,8 +6662,8 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
-             VALUES (?1, ?2, 'role-supervisor', '2026-09-29T00:00:00Z', 'test')",
-            rusqlite::params![org_id, user_id],
+             VALUES (?1, ?2, ?3, '2026-09-29T00:00:00Z', 'test')",
+            rusqlite::params![org_id, user_id, role_id],
         )
         .unwrap();
     }
@@ -7491,6 +7497,7 @@ mod tests {
         make_topic(&admin, &topic).await;
         let mut wire = bridge_wire(&format!("log-{}", &tag[..8]), &topic);
         wire.kind = "message_log".to_string();
+        wire.environment = svc.node_environment().as_str().to_string();
         wire.endpoint_json = r#"{"backend":"sqlite"}"#.to_string();
         wire.auth_json = String::new();
         wire.routes[0].external_json = "{}".to_string();
@@ -7653,6 +7660,220 @@ mod tests {
         assert_eq!(audit.len(), before + 1);
         let last = audit.last().cloned().flatten().unwrap_or_default();
         assert!(last.contains("via=node-x"), "{last}");
+
+        // A browse whose audit row cannot be written gives no page.
+        let audit_down = |on: bool| {
+            db.write()
+                .unwrap()
+                .execute_batch(if on {
+                    "CREATE TRIGGER test_browse_audit_down BEFORE INSERT ON audit_log \
+                     WHEN NEW.action = 'bus.log.browse' \
+                     BEGIN SELECT RAISE(ABORT, 'the audit is down'); END;"
+                } else {
+                    "DROP TRIGGER test_browse_audit_down;"
+                })
+                .unwrap();
+        };
+        audit_down(true);
+        let failed = browse(&reader, request(None, None)).await;
+        audit_down(false);
+        let failed = failed.expect_err("no audit row, no page");
+        assert!(
+            failed.message.starts_with("bus.log_audit_failed"),
+            "{}",
+            failed.message
+        );
+        assert_eq!(
+            audit_rows(&db, "bus.log.browse", &resource).len(),
+            before + 1
+        );
+    }
+
+    /// A journal of another environment than the node's is refused before its
+    /// secret, file or connection is touched, in both directions, on the node
+    /// asked and on a node browsing on behalf of another (as the supervisor
+    /// refuses to run such a bridge). The explicit forward of a browse goes
+    /// only to a node whose build vets the rows.
+    #[tokio::test]
+    async fn the_journal_browser_refuses_a_bridge_of_another_environment_before_connecting() {
+        use tentaflow_protocol::environment::NodeEnvironment;
+
+        /// Puts the node's environment back however the test ends.
+        struct Restore(DbPool, NodeEnvironment);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = crate::services::environment::set_node_environment(&self.0, self.1);
+                if let Some(svc) = bus::instance(&fixture_instance_id()) {
+                    svc.invalidate_environment_cache();
+                }
+            }
+        }
+
+        let (_guard, db) = bus_fixture();
+        let inst_id = fixture_instance_id();
+        let svc = bus::instance(&inst_id).expect("engine");
+        let inst = inst_id.as_str();
+        let _restore = Restore(db.clone(), svc.node_environment());
+        let (admin, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let mut wire = bridge_wire(&format!("env-{}", &tag[..8]), &topic);
+        wire.kind = "message_log".to_string();
+        wire.endpoint_json = r#"{"backend":"sqlite"}"#.to_string();
+        wire.auth_json = String::new();
+        wire.routes[0].external_json = "{}".to_string();
+        let bridge_id = detail_of_response(
+            bridge::bridge_create_v1(&admin, inst, wire, false)
+                .await
+                .expect("create the journal"),
+        )
+        .bridge_id;
+
+        // A database of this test: it counts the connections made to it and
+        // closes each at once.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = accepted.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(socket);
+            }
+        });
+        {
+            let conn = db.write().expect("db");
+            conn.execute(
+                "UPDATE bus_bridges SET endpoint_json = ?1, auth_json = ?2 WHERE bridge_id = ?3",
+                rusqlite::params![
+                    format!(
+                        r#"{{"backend":"postgres","hosts":["127.0.0.1"],"port":{port},"database":"journal"}}"#
+                    ),
+                    r#"{"mechanism":"scram_sha_256","username":"svc"}"#,
+                    bridge_id
+                ],
+            )
+            .expect("point the journal at the listener");
+        }
+        crate::bus::bridge::store::secret_set(
+            &db,
+            &admin.state.settings_cipher,
+            inst,
+            &org,
+            &bridge_id,
+            "password",
+            crate::bus::bridge::model::BridgeSecret::new("journal-pw".to_string()),
+            crate::bus::bridge::store::Actor {
+                user_id: None,
+                node_id: None,
+            },
+        )
+        .expect("the password");
+        let set_environments = |node: NodeEnvironment, bridge: &str| {
+            crate::services::environment::set_node_environment(&db, node).expect("node env");
+            svc.invalidate_environment_cache();
+            let conn = db.write().expect("db");
+            conn.execute(
+                "UPDATE bus_bridges SET environment = ?1 WHERE bridge_id = ?2",
+                rusqlite::params![bridge, bridge_id],
+            )
+            .expect("bridge env");
+        };
+
+        let reader_id = format!("u-env-{}", uuid::Uuid::new_v4());
+        seed_bus_permissions(&db, &reader_id, &["bus.log", "bus.read"]);
+        let reader = handler_ctx(db.clone(), org_context(&org, &reader_id, &[]));
+        let mut relayed = reader.clone();
+        relayed.origin = crate::dispatch::RequestOrigin::Forwarded {
+            origin_node_id: "node-x".to_string(),
+        };
+        let request = BusPayload::LogQueryRequest {
+            bridge_id: bridge_id.clone(),
+            topic: None,
+            from_ms: None,
+            to_ms: None,
+            partition: None,
+            offset: None,
+            correlation_id: None,
+            key: None,
+            payload_state: None,
+            limit: 0,
+            direction: String::new(),
+            cursor: None,
+            include_content: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let resource = format!("bridge:{bridge_id}");
+        let browse = |who: &HandlerContext| {
+            let (who, path, request) = (who.clone(), dir.path().to_path_buf(), request.clone());
+            async move {
+                let gate = log::gate_log(&who, inst).expect("bus.log holder passes");
+                log::log_query_at(&who, &gate, inst, &request, &path).await
+            }
+        };
+
+        for (node, bridge) in [
+            (NodeEnvironment::Prod, "dev"),
+            (NodeEnvironment::Dev, "prod"),
+        ] {
+            set_environments(node, bridge);
+            let refused = browse(&reader).await.expect_err("another environment");
+            assert_eq!(refused.code, ProtocolErrorCode::PolicyDenied, "{refused:?}");
+            assert!(
+                refused.message.starts_with("bus.log_environment_mismatch"),
+                "{}",
+                refused.message
+            );
+            let on_behalf = crate::code_studio::remote_proxy::with_remote_origin(
+                "verified-test-assertion".to_string(),
+                browse(&relayed),
+            )
+            .await
+            .expect_err("another environment, on behalf of another node");
+            assert!(
+                on_behalf
+                    .message
+                    .starts_with("bus.log_environment_mismatch"),
+                "{}",
+                on_behalf.message
+            );
+        }
+        assert!(
+            audit_rows(&db, "bus.log.browse", &resource).is_empty(),
+            "refused before the audit row, the secret and the connection"
+        );
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // The same journal in the node's environment does reach its database:
+        // the count above would have seen a connection.
+        set_environments(NodeEnvironment::Dev, "dev");
+        let _ = browse(&reader).await;
+        assert_eq!(audit_rows(&db, "bus.log.browse", &resource).len(), 1);
+        assert!(accepted.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        server.abort();
+
+        // An explicit forward of a browse to a node that does not vet the rows
+        // (here: no mesh, so no node advertises it) is refused before anything
+        // is sent.
+        let bytes = tentaflow_protocol::cbor::encode(&tentaflow_protocol::MessageBody::BusBody(
+            tentaflow_protocol::bus::BusEnvelope {
+                instance_id: inst.to_string(),
+                payload: request.clone(),
+            },
+        ))
+        .expect("encode");
+        let refused = crate::dispatch::app_route::forward_to_node(&reader, "node-old", bytes)
+            .await
+            .expect_err("no vetting executor");
+        assert_eq!(refused.code, ProtocolErrorCode::NotAvailable);
+        assert!(
+            refused.message.starts_with("bus.log_node_unsupported"),
+            "{}",
+            refused.message
+        );
     }
 
     /// Decision 12 at the save: a journal route that stores content needs a
@@ -7749,6 +7970,94 @@ mod tests {
                 "{action}: {last}"
             );
         }
+    }
+
+    /// TB-05 S4-fix W1: what a journal route stores is audited in the
+    /// transaction of the change: a change whose audit row cannot be written is
+    /// not stored, and a stored change whose key rights fail afterwards is
+    /// audited all the same.
+    #[tokio::test]
+    async fn a_journal_decision_is_audited_with_the_change_that_stores_it() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (topic, moved_to) = (format!("t.{tag}"), format!("m.{tag}"));
+        make_topic(&ctx, &topic).await;
+        make_topic(&ctx, &moved_to).await;
+        let confirmed = |on: &str| {
+            format!(r#"{{"content_mode":"content_masked","store_full_content_topic":"{on}"}}"#)
+        };
+        let mut wire = bridge_wire(&format!("jw-{}", &tag[..8]), &topic);
+        wire.kind = "message_log".to_string();
+        wire.endpoint_json = r#"{"backend":"sqlite"}"#.to_string();
+        wire.auth_json = String::new();
+        wire.routes[0].external_json = confirmed(&topic);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, wire, false)
+                .await
+                .expect("create the journal"),
+        );
+        let resource = format!("bridge:{}", created.bridge_id);
+        let confirmations = || audit_rows(&db, "bus.bridge.full_content_confirmed", &resource);
+        assert_eq!(confirmations().len(), 1);
+        let stored_topic = || {
+            let (ctx, bridge_id) = (ctx.clone(), created.bridge_id.clone());
+            async move {
+                let stored = bridge::bridge_get_v1(&ctx, inst, bridge_id)
+                    .await
+                    .expect("get");
+                detail_of_response(stored).config.routes[0].topic.clone()
+            }
+        };
+        let sql = |statement: &str| db.write().unwrap().execute_batch(statement).unwrap();
+        let mut route = created.config.routes[0].clone();
+        route.topic = moved_to.clone();
+        route.external_json = confirmed(&moved_to);
+
+        sql(
+            "CREATE TRIGGER test_decision_audit_down BEFORE INSERT ON audit_log \
+             WHEN NEW.action = 'bus.bridge.full_content_confirmed' \
+             BEGIN SELECT RAISE(ABORT, 'the audit is down'); END;",
+        );
+        let refused = bridge::bridge_route_set_v1(
+            &ctx,
+            inst,
+            created.bridge_id.clone(),
+            route.clone(),
+            created.updated_at_ms,
+        )
+        .await;
+        sql("DROP TRIGGER test_decision_audit_down;");
+        refused.expect_err("no audit row, no change");
+        assert_eq!(stored_topic().await, topic);
+        assert_eq!(confirmations().len(), 1);
+
+        sql(&format!(
+            "CREATE TRIGGER test_key_rights_down BEFORE INSERT ON resource_permissions \
+             WHEN NEW.subject_id = '{}' \
+             BEGIN SELECT RAISE(ABORT, 'the rights are down'); END;",
+            created.key_uid
+        ));
+        let failed = bridge::bridge_route_set_v1(
+            &ctx,
+            inst,
+            created.bridge_id.clone(),
+            route,
+            created.updated_at_ms,
+        )
+        .await;
+        sql("DROP TRIGGER test_key_rights_down;");
+        failed.expect_err("the key rights fail after the change is stored");
+        assert_eq!(stored_topic().await, moved_to);
+        let audit = confirmations();
+        assert_eq!(audit.len(), 2, "the stored decision is audited");
+        let last = audit[1].clone().unwrap_or_default();
+        assert!(
+            last.contains(&format!("topic={moved_to} previous_topic={topic}")),
+            "{last}"
+        );
     }
 
     #[tokio::test]
@@ -8023,6 +8332,8 @@ mod tests {
         )
         .await
         .expect("acl set");
+        // A stream reads the membership again for every event.
+        seed_org_member(&db, &org_id, &user_id);
         let ctx = handler_ctx(db, org_context(&org_id, &user_id, &[]));
         let subjects = |rows: &[StatsRowWire]| -> Vec<String> {
             rows.iter().map(|r| r.subject[0].clone()).collect()
@@ -8095,5 +8406,322 @@ mod tests {
         })
         .await
         .expect("the stream task ends");
+    }
+
+    /// A user with `bus.read` on the shared instance and the org role
+    /// `role_id` in a fresh organization, which has no topic there yet:
+    /// `(ctx, org_id)`.
+    fn stats_member(db: &DbPool, role_id: &str) -> (HandlerContext, String) {
+        let user_id = format!("u-stats-{}", uuid::Uuid::new_v4());
+        let org_id = seed_bus_permissions(db, &user_id, &["bus.read"]);
+        seed_org_role(db, &org_id, &user_id, role_id);
+        let perms: &[&str] = if role_id == "role-org-admin" {
+            &["org.admin"]
+        } else {
+            &[]
+        };
+        let ctx = handler_ctx(db.clone(), org_context(&org_id, &user_id, perms));
+        (ctx, org_id)
+    }
+
+    /// A flow with a `bus_consume` node per `(instance, topic)`, and one run of
+    /// it counted for `org_id`. Its id.
+    fn flow_with_traffic(db: &DbPool, org_id: &str, refs: &[(&str, &str)]) -> String {
+        let nodes: Vec<serde_json::Value> = refs
+            .iter()
+            .enumerate()
+            .map(|(n, (instance, topic))| {
+                serde_json::json!({
+                    "id": format!("n{n}"),
+                    "type": "bus_consume",
+                    "config": { "instance_id": instance, "topic": topic },
+                })
+            })
+            .collect();
+        let flow_json = serde_json::json!({ "nodes": nodes, "edges": [] }).to_string();
+        let name = format!("flow-{}", uuid::Uuid::new_v4().simple());
+        let id = crate::db::repository::create_flow(
+            db,
+            &crate::db::models::FlowParams {
+                name: &name,
+                description: None,
+                is_default: false,
+                service_type: None,
+                flow_json: &flow_json,
+                status: "active",
+                published_model_name: None,
+                actor_user_id: None,
+            },
+        )
+        .expect("flow");
+        crate::metrics::traffic::recorder()
+            .cell(
+                crate::metrics::traffic::TrafficKind::Flow,
+                "",
+                org_id,
+                &crate::metrics::traffic::subject(&[&id, "manual"]),
+            )
+            .record_call(1, 10, Some(100), false);
+        id
+    }
+
+    fn flow_scope() -> tentaflow_protocol::bus::BusStatsScopeWire {
+        tentaflow_protocol::bus::BusStatsScopeWire {
+            kinds: vec!["flow".to_string()],
+            ..Default::default()
+        }
+    }
+
+    /// The flows of rows, each once.
+    fn flow_ids(rows: &[tentaflow_protocol::bus::StatsRowWire]) -> Vec<String> {
+        let mut ids: Vec<String> = rows.iter().map(|r| r.subject[0].clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// Opens a statistics stream of the shared instance: the overview, or the
+    /// live answer of `live` when given.
+    fn stats_stream(
+        registry: &crate::dispatch::subscription::SubscriptionRegistry,
+        key: crate::dispatch::subscription::SubscriptionKey,
+        ctx: HandlerContext,
+        live: Option<tentaflow_protocol::bus::BusStatsScopeWire>,
+        capacity: usize,
+    ) -> (
+        std::sync::Arc<crate::dispatch::subscription::Subscription>,
+        tokio::sync::mpsc::Receiver<crate::dispatch::subscription::SubscriptionEvent>,
+    ) {
+        let (sub, rx) = registry.create_with_capacity(key, None, capacity);
+        stats::bus_stats_subscribe_handler(
+            MessageBody::BusBody(tentaflow_protocol::BusEnvelope {
+                instance_id: fixture_instance_id().as_str().to_string(),
+                payload: BusPayload::StatsSubscribeRequest {
+                    interval_ms: 1000,
+                    overview: live.is_none(),
+                    live: live.map(|scope| tentaflow_protocol::bus::BusStatsLiveWire {
+                        scope,
+                        window_ms: 0,
+                    }),
+                },
+            }),
+            ctx,
+            sub.clone(),
+        );
+        (sub, rx)
+    }
+
+    /// The live answer of the next event of a stream, or the message of the
+    /// error it ended with.
+    async fn next_stats_event(
+        rx: &mut tokio::sync::mpsc::Receiver<crate::dispatch::subscription::SubscriptionEvent>,
+    ) -> Result<Option<tentaflow_protocol::bus::BusStatsAnswerWire>, String> {
+        use crate::dispatch::subscription::SubscriptionEvent;
+        let event = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv())
+            .await
+            .expect("an event in time")
+            .expect("open stream");
+        match event {
+            SubscriptionEvent::Chunk(MessageBody::BusBody(envelope)) => match envelope.payload {
+                BusPayload::StatsEvent { live, .. } => Ok(live),
+                other => panic!("unexpected {other:?}"),
+            },
+            SubscriptionEvent::End(Some(MessageBody::Error(e))) | SubscriptionEvent::Error(e) => {
+                Err(e.message)
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// TB-05 S4-fix B2: a flow names topics of instances. On an instance with
+    /// no topic in the organization - where a caller reads "every" topic - a
+    /// flow of another instance stays hidden from the query and the stream,
+    /// and a flow with no bus node is shown to an org admin only.
+    #[tokio::test]
+    async fn a_flow_of_another_instance_is_hidden_on_an_empty_instance() {
+        use crate::dispatch::subscription::{SubscriptionKey, SubscriptionRegistry};
+
+        let (_guard, db) = bus_fixture();
+        crate::metrics::traffic::service::install_test_store();
+        let inst = fixture_instance_id();
+        let (reader, org_id) = stats_member(&db, "role-supervisor");
+        let admin_id = format!("u-stats-{}", uuid::Uuid::new_v4());
+        seed_bus_permissions(&db, &admin_id, &["bus.read"]);
+        seed_org_role(&db, &org_id, &admin_id, "role-org-admin");
+        let admin = handler_ctx(db.clone(), org_context(&org_id, &admin_id, &["org.admin"]));
+        // Its topic is on another instance: shown to nobody here.
+        flow_with_traffic(&db, &org_id, &[("inst-b", "orders")]);
+        let no_bus = flow_with_traffic(&db, &org_id, &[]);
+
+        let now = bus::now_ms();
+        for (ctx, expected) in [(&reader, vec![]), (&admin, vec![no_bus.clone()])] {
+            let BusPayload::StatsQueryResponse { answer } = stats::stats_query_v1(
+                ctx,
+                inst.as_str(),
+                flow_scope(),
+                now - 3_600_000,
+                now + 60_000,
+            )
+            .await
+            .expect("query") else {
+                panic!("unexpected response");
+            };
+            assert_eq!(answer.topics_total, 0);
+            assert_eq!(flow_ids(&answer.rows), expected);
+        }
+
+        let registry = SubscriptionRegistry::new();
+        for (n, (ctx, expected)) in [(reader, vec![]), (admin, vec![no_bus])]
+            .into_iter()
+            .enumerate()
+        {
+            let key = SubscriptionKey::new(1, n as u64);
+            let (_sub, mut rx) = stats_stream(&registry, key, ctx, Some(flow_scope()), 16);
+            let live = next_stats_event(&mut rx).await.expect("an event");
+            assert_eq!(flow_ids(&live.expect("live rows").rows), expected);
+        }
+    }
+
+    /// TB-05 S4-fix W2: a stream reads its caller's org role and membership
+    /// again for every event, `bus.read` granted all along: a demoted admin
+    /// stops seeing what only an admin sees, and a caller removed from the
+    /// organization loses the stream.
+    #[tokio::test]
+    async fn a_stream_follows_the_org_role_and_the_membership_of_its_caller() {
+        use crate::dispatch::subscription::{SubscriptionKey, SubscriptionRegistry};
+
+        let (_guard, db) = bus_fixture();
+        crate::metrics::traffic::service::install_test_store();
+        let (ctx, org_id) = stats_member(&db, "role-org-admin");
+        let user_id = ctx.org_context.as_ref().unwrap().user_id.clone();
+        let no_bus = flow_with_traffic(&db, &org_id, &[]);
+        let registry = SubscriptionRegistry::new();
+        let key = SubscriptionKey::new(1, 1);
+        let (_sub, mut rx) = stats_stream(&registry, key, ctx, Some(flow_scope()), 16);
+        let live = next_stats_event(&mut rx).await.expect("an event");
+        assert_eq!(flow_ids(&live.expect("live rows").rows), [no_bus]);
+
+        let membership = |sql: &str| {
+            db.write()
+                .unwrap()
+                .execute(sql, rusqlite::params![org_id, user_id])
+                .unwrap();
+        };
+        membership(
+            "UPDATE org_memberships SET role_id = 'role-supervisor' \
+             WHERE org_id = ?1 AND user_id = ?2",
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while !next_stats_event(&mut rx)
+                .await
+                .expect("an event")
+                .expect("live rows")
+                .rows
+                .is_empty()
+            {}
+        })
+        .await
+        .expect("the demoted caller stops seeing the flow");
+
+        membership("DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2");
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if let Err(message) = next_stats_event(&mut rx).await {
+                    return message;
+                }
+            }
+        })
+        .await
+        .expect("the stream ends");
+        assert!(ended.starts_with("bus.stats_membership_revoked"), "{ended}");
+    }
+
+    /// TB-05 S4-fix W3: a cancel ends a stream even when its notice does not
+    /// fit into the full channel of a slow writer, and a stream whose
+    /// instance stays gone ends with an error instead of waiting for ever.
+    #[tokio::test]
+    async fn a_stream_ends_on_a_cancel_into_a_full_channel_and_when_its_instance_is_gone() {
+        use crate::dispatch::subscription::{SubscriptionKey, SubscriptionRegistry};
+        use std::time::Duration;
+
+        let (_guard, db) = bus_fixture();
+        crate::metrics::traffic::service::install_test_store();
+        let inst = fixture_instance_id();
+        let registry = SubscriptionRegistry::new();
+
+        let (ctx, org_id) = stats_member(&db, "role-supervisor");
+        let key = SubscriptionKey::new(1, 1);
+        let (sub, rx) = stats_stream(&registry, key, ctx, None, 1);
+        tokio::time::timeout(Duration::from_secs(30), async {
+            // The first event fills the channel nobody reads.
+            while sub.tx.capacity() > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the channel fills");
+        assert_eq!(stats::watchers_of(&org_id, inst.as_str()), 1);
+        assert!(registry.cancel(key));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while stats::watchers_of(&org_id, inst.as_str()) != 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a cancelled stream leaves its hub");
+        drop(rx);
+
+        let (ctx, org_id) = stats_member(&db, "role-supervisor");
+        let (_sub, mut rx) = stats_stream(&registry, SubscriptionKey::new(1, 2), ctx, None, 16);
+        next_stats_event(&mut rx).await.expect("an event");
+        let hub = (org_id.clone(), inst.as_str().to_string());
+        stats::pretend_gone().lock().insert(hub.clone());
+        let ended = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Err(message) = next_stats_event(&mut rx).await {
+                    return message;
+                }
+            }
+        })
+        .await;
+        stats::pretend_gone().lock().remove(&hub);
+        let ended = ended.expect("the stream ends");
+        assert!(ended.starts_with("bus.stats_instance_gone"), "{ended}");
+        assert_eq!(stats::watchers_of(&org_id, inst.as_str()), 0);
+    }
+
+    /// TB-05 S4-fix D4: the SQL of the shared statistics history is given to
+    /// the Admin of bridges only (`bus.bridge` and the org Admin role), and
+    /// never with a quoted schema or role.
+    #[tokio::test]
+    async fn the_statistics_script_needs_the_bridge_admin_and_plain_names() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (org_admin, _org) = stats_member(&db, "role-org-admin");
+        let bridges_id = format!("u-stats-{}", uuid::Uuid::new_v4());
+        let org_id = seed_bus_permissions(&db, &bridges_id, &["bus.read", "bus.bridge"]);
+        let bridges_only = handler_ctx(db.clone(), org_context(&org_id, &bridges_id, &[]));
+        for caller in [&org_admin, &bridges_only] {
+            let denied = stats::stats_external_script_v1(caller, inst, "", "stats_writer")
+                .await
+                .expect_err("not the Admin of bridges");
+            assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied, "{denied:?}");
+        }
+
+        let (admin, _org, _user) = bridge_session(&db);
+        stats::stats_external_script_v1(&admin, inst, "", "stats_writer")
+            .await
+            .expect("the script");
+        for (schema, role) in [("stats\"; DROP", "stats_writer"), ("", "reader\"; DROP")] {
+            let refused = stats::stats_external_script_v1(&admin, inst, schema, role)
+                .await
+                .expect_err("a quoted name");
+            assert!(
+                refused.message.starts_with("bus.bridge_invalid"),
+                "{}",
+                refused.message
+            );
+        }
     }
 }

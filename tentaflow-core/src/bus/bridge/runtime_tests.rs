@@ -85,6 +85,49 @@ async fn out_pump_sends_in_order_and_commits_what_was_delivered() {
     task.await.expect("pump ends");
 }
 
+/// The traffic of a route is counted under its topic too: who may see it is
+/// decided by the topic it went through, and a route moved to another topic
+/// (which restarts its pump) starts a new key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_traffic_of_a_route_is_counted_under_its_topic() {
+    let fx = Fixture::new(&[("t.counted", 1)], vec![RouteSpec::out("t.counted")], true);
+    let env = fx.pump_env(0, fx.connection());
+    let cell = env.traffic_cell(crate::metrics::traffic::TrafficKind::BridgeOut);
+    let keyed = crate::metrics::traffic::recorder().cell(
+        crate::metrics::traffic::TrafficKind::BridgeOut,
+        INSTANCE,
+        ORG,
+        &crate::metrics::traffic::subject(&[
+            &fx.row.bridge_id,
+            &fx.routes[0].route_id,
+            "t.counted",
+        ]),
+    );
+    assert!(std::sync::Arc::ptr_eq(&cell, &keyed));
+}
+
+/// The live status of the other nodes' bridges is incomplete when the
+/// membership of the instance cannot be read: not an empty cluster, and not
+/// kept for the next read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bridge_status_of_the_peers_is_incomplete_without_the_membership() {
+    let fx = Fixture::new(&[("t.members", 1)], vec![RouteSpec::out("t.members")], true);
+    let roles = fx.roles.clone().expect("a coordinator");
+    roles.fail_assignments(true);
+    let (svc, db) = (fx.svc.clone(), fx.db.clone());
+    let unknown = tokio::task::spawn_blocking(move || svc.peer_bridge_snapshots(&db, ORG))
+        .await
+        .unwrap();
+    assert_eq!(unknown.missing.len(), 1);
+    assert_eq!(unknown.missing[0].reason, "membership_unknown");
+    roles.fail_assignments(false);
+    let (svc, db) = (fx.svc.clone(), fx.db.clone());
+    let known = tokio::task::spawn_blocking(move || svc.peer_bridge_snapshots(&db, ORG))
+        .await
+        .unwrap();
+    assert!(known.missing.is_empty(), "{:?}", known.missing);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_send_never_moves_the_offset_and_the_batch_is_retried() {
     let fx = Fixture::new(&[("t.retry", 1)], vec![RouteSpec::out("t.retry")], true);

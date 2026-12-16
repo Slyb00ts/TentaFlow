@@ -219,6 +219,7 @@ export const BRIDGE_ERROR_CODES = [
   // The message journal: what a save of its route refuses, and what reading it answers.
   'bridge_content_needs_rule', 'bridge_content_conceals_nothing',
   'log_secret_unavailable', 'log_timeout', 'log_backend_error', 'log_not_a_journal', 'log_invalid_query', 'log_journal_config', 'log_node_timeout', 'log_key_unavailable', 'log_topic_denied',
+  'log_environment_mismatch', 'log_node_unsupported', 'log_audit_failed', 'log_rights_mismatch',
 ];
 
 /** The text key of a refusal: the ones of a move of the read position are worded with the move's window (`cursor.err.*`). */

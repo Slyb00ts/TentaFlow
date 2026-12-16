@@ -780,9 +780,15 @@ impl Rig {
             limits: def.limits.as_object().cloned(),
             routes,
         };
-        let created =
-            store::create_bridge(&self.db, &self.instance, &self.org, &config, self.actor())
-                .expect("create bridge");
+        let created = store::create_bridge(
+            &self.db,
+            &self.instance,
+            &self.org,
+            &config,
+            self.actor(),
+            &[],
+        )
+        .expect("create bridge");
         for (name, value) in &def.secrets {
             store::secret_set(
                 &self.db,
@@ -833,6 +839,7 @@ impl Rig {
             &config,
             row.updated_at_ms,
             self.actor(),
+            &[],
         )
         .expect("update the bridge");
     }

@@ -13857,7 +13857,7 @@ mod bridge_key_handler_tests {
             limits: None,
             routes: Vec::new(),
         };
-        store::create_bridge(&ctx.state.db, "tentabus-00000001", "org-default", &config, Actor::default())
+        store::create_bridge(&ctx.state.db, "tentabus-00000001", "org-default", &config, Actor::default(), &[])
             .expect("bridge")
     }
 

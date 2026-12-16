@@ -15106,7 +15106,8 @@
         "buffer_overrun": "La base est restée indisponible plus longtemps que le tampon ne le permet. Les plus anciennes statistiques non envoyées sont perdues.",
         "file_error": "Le fichier de statistiques du node ne peut pas être lu ou écrit.",
         "late_rows": "Certaines données ont été enregistrées en retard et comptées dans une minute ultérieure.",
-        "rows_conflicted": "La base contenait déjà des lignes envoyées pour la première fois. Vérifiez que deux nodes n’ont pas le même identifiant."
+        "rows_conflicted": "La base contenait déjà des lignes envoyées pour la première fois. Vérifiez que deux nodes n’ont pas le même identifiant.",
+        "environment_unreadable": "L’environnement de ce node ne peut pas être lu : les statistiques ne sont donc pas envoyées à la base."
       },
       "node_missing": {
         "unsupported": "Le node utilise une version plus ancienne et ne fournit pas de statistiques.",
@@ -15119,7 +15120,13 @@
       "history": {
         "shared_unavailable": "Base commune indisponible, données issues des nodes.",
         "shared_slow": "Base commune trop lente, données issues des nodes.",
-        "nodes_missing": "Les données de certains nodes manquent."
+        "nodes_missing": "Les données de certains nodes manquent.",
+        "covered_from": "Données à partir de {from} : les plus anciennes ont déjà été supprimées."
+      },
+      "errors": {
+        "stats_too_many_live": "Trop de vues en direct différentes de cette instance sont ouvertes. Fermez-en une ou choisissez la même période et les mêmes filtres qu’une autre vue.",
+        "stats_instance_gone": "L’instance ne tourne plus sur ce node : les statistiques en direct se sont arrêtées.",
+        "stats_membership_revoked": "Vous n’êtes plus membre de cette organisation : les statistiques en direct se sont arrêtées."
       }
     }
   },
@@ -20215,7 +20222,11 @@
       "log_journal_config": "Les réglages du journal du pont ne sont pas valides.",
       "log_node_timeout": "Le nœud n’a pas répondu à temps.",
       "log_key_unavailable": "Recherche par clé de message impossible : aucun nœud interrogé ne possède la clé de recherche. Cherchez sans la clé.",
-      "log_topic_denied": "Vous n’avez pas le droit de lire ce topic, vous ne voyez donc pas ses messages dans le journal."
+      "log_topic_denied": "Vous n’avez pas le droit de lire ce topic, vous ne voyez donc pas ses messages dans le journal.",
+      "log_environment_mismatch": "Le journal appartient à un autre environnement que ce nœud, le nœud ne se connecte donc pas à sa base.",
+      "log_node_unsupported": "Ce nœud a une version plus ancienne et ne peut pas afficher le journal. Choisissez un autre nœud ou mettez celui-ci à jour.",
+      "log_audit_failed": "La lecture du journal n’a pas pu être enregistrée dans l’audit, le journal n’est donc pas affiché. Réessayez.",
+      "log_rights_mismatch": "Les nœuds ont répondu avec des lignes de topics que vous ne pouvez pas lire, leurs réponses ont donc été écartées. Mettez les nœuds à jour ou réessayez plus tard."
     },
     "form": {
       "adv": {

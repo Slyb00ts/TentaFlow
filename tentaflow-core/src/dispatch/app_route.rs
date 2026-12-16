@@ -447,6 +447,12 @@ pub async fn forward_to_node(
             "a forwarded request cannot be forwarded again",
         ));
     }
+    let decoded = decode_body(&body_cbor).ok();
+    // A journal browse goes only to a node whose build vets it (TB-05 D3):
+    // an older executor would answer rows of every topic and audit nothing.
+    if let Some(body) = &decoded {
+        crate::dispatch::bus::check_forward_target(node_id, body).await?;
+    }
     let org = ctx.org_context.as_ref().ok_or_else(|| {
         ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
     })?;
@@ -484,8 +490,9 @@ pub async fn forward_to_node(
     })
     .map_err(|e| remote_proxy::assertion_denied(&e))?;
 
-    let variant = decode_body(&body_cbor)
-        .map(|body| crate::dispatch::variant_name_of(&body))
+    let variant = decoded
+        .as_ref()
+        .map(crate::dispatch::variant_name_of)
         .unwrap_or("unknown");
 
     let response = iroh

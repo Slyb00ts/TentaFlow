@@ -31,7 +31,7 @@ use crate::bus::{BusService, NodeForwarding, ReplicationCoordinator};
 use crate::metrics::traffic::cluster::{
     self, LocalStats, NodeMissing, PeerFailure, PeerLink, PeerTarget,
 };
-use crate::metrics::traffic::query::HistoryBounds;
+use crate::metrics::traffic::query::{HistoryBounds, Retention};
 use crate::metrics::traffic::status::ShipState;
 use crate::metrics::traffic::{
     service as traffic_service, StatsStorage, TrafficQuery, TrafficResult,
@@ -96,11 +96,11 @@ impl LocalStats for ProcessStats {
         self.node_id.clone()
     }
 
-    fn settings(&self) -> (StatsStorage, u32) {
-        traffic_service::store().map_or((StatsStorage::Sqlite, 48), |store| {
-            let settings = store.settings();
-            (settings.storage, settings.minute_retention_hours)
-        })
+    fn settings(&self) -> (StatsStorage, Retention) {
+        let settings = traffic_service::store()
+            .map(|store| store.settings())
+            .unwrap_or_default();
+        (settings.storage, settings.retention())
     }
 
     fn traffic(
@@ -254,8 +254,16 @@ impl BusService {
                 return read.clone();
             }
         }
-        let Ok(peers) = self.stats_peers(db, org_id) else {
-            return PeerBridges::default();
+        let Ok(peers) = self.peers_supporting(db, org_id, BUS_FEATURE_STATS_QUERY) else {
+            // Not an empty cluster: nobody knows which nodes were left out, so
+            // the status is not the whole picture. Not kept for the next read.
+            return PeerBridges {
+                snapshots: Vec::new(),
+                missing: vec![NodeMissing {
+                    node_id: String::new(),
+                    reason: "membership_unknown".to_string(),
+                }],
+            };
         };
         let read = if peers.is_empty() {
             PeerBridges::default()
@@ -283,9 +291,11 @@ impl BusService {
     ) -> Result<cluster::ClusterAnswer, &'static str> {
         let svc = Arc::clone(self);
         let org_id = query.org_id.clone();
-        let peers = tokio::task::spawn_blocking(move || svc.stats_peers(&db, &org_id))
-            .await
-            .map_err(|_| "membership_unknown")??;
+        let peers = tokio::task::spawn_blocking(move || {
+            svc.peers_supporting(&db, &org_id, BUS_FEATURE_STATS_QUERY)
+        })
+        .await
+        .map_err(|_| "membership_unknown")??;
         let link: Arc<dyn PeerLink> = self.stats_link().unwrap_or_else(|| Arc::new(NoMesh));
         Ok(cluster::run(
             self.stats_local(),
@@ -296,6 +306,21 @@ impl BusService {
             crate::bus::now_ms(),
         )
         .await)
+    }
+
+    /// Whether `node_id` is a member of this instance whose build advertises
+    /// `feature` (a `BUS_FEATURE_*` bit). Blocking (it may probe). `false` on a
+    /// node with no mesh, and for a node that did not answer the probe.
+    pub fn node_supports(&self, node_id: &str, feature: u32) -> bool {
+        let Some(coordinator) = self.replication() else {
+            return false;
+        };
+        matches!(
+            coordinator
+                .node_feature_support(&[node_id.to_string()], PROBE_WITHIN, feature)
+                .first(),
+            Some(NodeForwarding::Capable)
+        )
     }
 
     /// This node's statistics for a cluster query.
@@ -319,14 +344,16 @@ impl BusService {
 
     /// The other nodes of this instance, ready to be asked: trusted nodes,
     /// nodes of the replication snapshot and nodes named by an assignment, less
-    /// this one and those that are no member. A node whose build lacks the
-    /// question, or that did not answer a probe, is listed with the reason.
+    /// this one and those that are no member. A node whose build lacks
+    /// `feature` (a `BUS_FEATURE_*` bit: the statistics question, the journal
+    /// browser), or that did not answer a probe, is listed with the reason.
     /// Blocking (it probes). `Err` when the membership cannot be read, which a
     /// caller reports as "nodes unknown" rather than as an empty cluster.
-    pub fn stats_peers(
+    pub fn peers_supporting(
         &self,
         db: &crate::db::DbPool,
         org_id: &str,
+        feature: u32,
     ) -> Result<Vec<PeerTarget>, &'static str> {
         let Some(coordinator) = self.replication() else {
             return Ok(Vec::new());
@@ -357,7 +384,7 @@ impl BusService {
         nodes.remove("");
         nodes.remove(&local);
         let ids: Vec<String> = nodes.into_keys().collect();
-        let answers = coordinator.node_feature_support(&ids, PROBE_WITHIN, BUS_FEATURE_STATS_QUERY);
+        let answers = coordinator.node_feature_support(&ids, PROBE_WITHIN, feature);
         Ok(ids
             .into_iter()
             .zip(answers)
