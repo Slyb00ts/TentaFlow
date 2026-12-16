@@ -229,7 +229,7 @@ function paintState(root, view) {
   const routesEl = root.querySelector('[data-role="routes"]');
   patchHtml(routesEl, card('share', TB(isJournal(d) ? 'journal.topics_title' : 'state.routes_title'), routes.length
     ? `<table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('state.routes_route'))}</th><th>${escapeHtml(TB('state.routes_state'))}</th><th class="num">${escapeHtml(TB('state.routes_msgs'))}</th><th class="num">${escapeHtml(TB('state.routes_lag'))}</th><th>${escapeHtml(TB('state.routes_error'))}</th></tr></thead><tbody>${routes.map((r) => `
-      <tr data-route="${escapeAttr(r.routeId)}"><td class="mono">${escapeHtml(M.routeLine(r))}</td><td data-cell="state"></td><td class="num" data-cell="msgs"></td><td class="num" data-cell="lag"></td><td data-cell="error"></td></tr>`).join('')}</tbody></table>`
+      <tr data-route="${escapeAttr(r.routeId)}"><td class="mono tb-cell-topic">${escapeHtml(M.routeLine(r))}</td><td data-cell="state"></td><td class="num" data-cell="msgs"></td><td class="num" data-cell="lag"></td><td data-cell="error"></td></tr>`).join('')}</tbody></table>`
     : `<div class="muted">${escapeHtml(TB('state.routes_none'))}</div>`));
   for (const r of routes) {
     const tr = [...routesEl.querySelectorAll('tr[data-route]')].find((el) => el.dataset.route === r.routeId);
@@ -387,7 +387,7 @@ function paintRoutes(root, view) {
   const figures = view.figures || new Map();
   const rows = routes.map((r) => {
     const extras = M.routeExtras(r).map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join('');
-    return `<tr data-route="${escapeAttr(r.routeId)}"><td><span class="mono">${escapeHtml(M.routeLine(r))}</span>${extras}</td>
+    return `<tr data-route="${escapeAttr(r.routeId)}"><td class="tb-cell-topic"><span class="mono">${escapeHtml(M.routeLine(r))}</span>${extras}</td>
       <td>${escapeHtml(M.confirmText(r))}</td>
       <td>${escapeHtml(M.headersText(r))}</td>
       <td>${r.enabled === false ? chip('neutral', TB('routes.off')) : chip('ok', TB('routes.on'))}</td>
@@ -498,7 +498,7 @@ function paintCursor(host, view) {
   const w = view.canWrite;
   patchHtml(host, card('layers', TB('cursor.title'), `<div class="muted">${escapeHtml(TB('cursor.sub'))}</div>
     <table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('state.routes_route'))}</th><th>${escapeHtml(TB('cursor.col_at'))}</th><th class="num">${escapeHtml(TB('cursor.col_waiting'))}</th><th></th></tr></thead>
-    <tbody>${ins.map((r) => `<tr data-cursor-route="${escapeAttr(r.routeId)}"><td class="mono">${escapeHtml(M.routeLine(r))}</td><td data-cell="at"></td><td class="num" data-cell="waiting"></td>
+    <tbody>${ins.map((r) => `<tr data-cursor-route="${escapeAttr(r.routeId)}"><td class="mono tb-cell-topic">${escapeHtml(M.routeLine(r))}</td><td data-cell="at"></td><td class="num" data-cell="waiting"></td>
       <td class="tb-row-actions">${w ? button('cursor-move', TB('cursor.move'), { data: `data-route-id="${escapeAttr(r.routeId)}"` }) : ''}</td></tr>`).join('')}</tbody></table>`));
   for (const tr of host.querySelectorAll('tr[data-cursor-route]')) {
     const figure = M.cursorFigures(figures.get(tr.dataset.cursorRoute));

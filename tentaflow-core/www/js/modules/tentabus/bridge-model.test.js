@@ -121,3 +121,10 @@ test('a port typed into a host is checked, a date more than a day ahead is its o
   const draft = { ...M.newRouteDraft('in', 'kafka'), topic: 't', filters: 'a, a' };
   assert.equal(M.routeProblems(draft, { topics: ['t'] }).filters, 'duplicate');
 });
+
+test('a journal route with confirmed full content is named apart from a masked one', () => {
+  const route = (external) => ({ topic: 'orders', externalJson: JSON.stringify(external) });
+  assert.equal(M.journalContentMode(route({ content_mode: 'content_masked' })), 'content_masked');
+  assert.equal(M.journalContentMode(route({ content_mode: 'content_masked', store_full_content_topic: 'orders' })), 'content_full');
+  assert.equal(M.journalContentMode(route({ content_mode: 'metadata' })), 'metadata');
+});

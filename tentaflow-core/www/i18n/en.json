@@ -6567,6 +6567,20 @@
     "default": {
       "title": "Default permissions (fallback)",
       "description": "Applied when neither the user nor any of their groups has an explicit grant."
+    },
+    "permission_name": {
+      "bus_read": "View the bus",
+      "bus_write": "Publish and consume",
+      "bus_admin": "Administer the bus",
+      "bus_log": "Journal: view",
+      "bus_bridge": "Bridges"
+    },
+    "permission_desc": {
+      "bus_read": "Browse topics, partitions, consumer groups, DLQ and messages of this bus.",
+      "bus_write": "Publish records and open consumers on topics of this bus.",
+      "bus_admin": "Create and delete topics, reset offsets, edit ACLs, field policies, quotas, schemas and replica assignment. Requires the Admin role.",
+      "bus_log": "Browse the message journal of a bridge: topic, time, key, partition, offset and, when the bridge stores it, the content: masked, or in full without masking where the route confirms that. Separate from administering and from bridges; every browse is audited.",
+      "bus_bridge": "Create, change and delete bridges that carry bus data to and from external message systems (Kafka, MQTT, RabbitMQ). Data leaves the bus through a bridge, so this is separate from administering the bus. Requires the Admin role."
     }
   },
   "addon_oauth": {
@@ -12783,7 +12797,7 @@
       "status_denied": "No access",
       "status_degraded": "Running without {count} {n|node|nodes}",
       "status_catching_up": "Running, copies catching up",
-      "chip_nodes": "{count} {n|node|nodes}",
+      "chip_nodes": "{count} {n|node|nodes} with partitions",
       "chip_nodes_partial": "{up} of {total} {n|node|nodes}",
       "chip_version": "version {v}",
       "meta_instance": "instance {name}",
@@ -15184,10 +15198,10 @@
       "missing_text": "The figures below are incomplete. A node is added again by itself once it answers.",
       "alarms_title": "Writing to the shared database needs attention",
       "partial_title": "You see the statistics of {visible} of {total} {n|topic|topics}",
-      "partial_text": "Only what you have access to is shown: your topics and the flows and bridges that use them. The totals cover only those rows. An administrator sees the other topics.",
+      "partial_text": "Only what you have access to is shown: your topics and the flows and bridges that use them. The totals cover only those rows. The count includes user topics, not technical ones; a topic without traffic in the period has no row. An administrator sees the rest.",
       "range_chip": "{from} - {to}",
-      "nodes_all": "Data from all nodes ({count} of {count})",
-      "nodes_partial": "Data from {count} of {total} {n|node|nodes}",
+      "nodes_all": "All nodes answered: {count} of {count}",
+      "nodes_partial": "Nodes that answered: {count} of {total}",
       "resolution": "Chart: a point every {span}",
       "source": {
         "shared": "Source: shared PostgreSQL database",
@@ -15293,8 +15307,14 @@
           "time_p50_ms": "p50 time ms",
           "time_p95_ms": "p95 time ms",
           "time_p99_ms": "p99 time ms",
-          "time_max_ms": "Max time ms"
-        }
+          "time_max_ms": "Max time ms",
+          "flow_id": "flow id",
+          "step_id": "step id",
+          "nodes_answered": "nodes with data",
+          "nodes_total": "nodes total"
+        },
+        "missing": "The file lacks the data of the nodes that did not answer: {nodes}.",
+        "retention": "Data is kept from {since}: the file covers only that time."
       },
       "settings": {
         "button": "Settings",
@@ -15365,13 +15385,39 @@
           "storage": "Unknown way of keeping statistics.",
           "minute_retention": "The retention of minute data is out of range.",
           "hour_retention": "The retention of hourly data is out of range."
-        }
+        },
+        "script_hint": "If the bridge account may not create tables, the database administrator creates them from the script.",
+        "script_show": "Show the statistics SQL script",
+        "saved_unread": "The settings were saved, but reading them back failed. Open the window again to check."
       },
       "this_node": "This node",
       "errors": {
         "stats_too_many_live": "Too many different live views of this instance are open. Close one, or pick the same range and filters as another view.",
         "stats_instance_gone": "The instance no longer runs on this node, so the live statistics stopped.",
         "stats_membership_revoked": "You are no longer a member of this organization, so the live statistics stopped."
+      },
+      "search": "Search the table",
+      "search_none": "No row matches the search.",
+      "total_shown": "Total (rows shown)",
+      "chart": {
+        "column": "Chart",
+        "add_row": "Show on the chart: {name}",
+        "remove_row": "Remove from the chart: {name}",
+        "busiest": "The chart shows the busiest rows.",
+        "chosen": "Rows chosen for the chart: {count}",
+        "clear": "Show the busiest",
+        "full": "The chart takes at most {max} rows. Remove one to add another."
+      },
+      "flow_choose": "Choose a flow",
+      "flow_choose_title": "Choose a flow",
+      "flow_choose_text": "Steps are shown for one flow. Choose it from the list above the table.",
+      "flows_partial_title": "The list of flows may be incomplete",
+      "flows_partial_text": "No answer from: {nodes}. Flows that ran only there are not listed.",
+      "retention": {
+        "partial_title": "Data is kept from {since}",
+        "partial_text": "Retention removed the earlier part of the chosen period. The figures cover only the time from {since}.",
+        "none_title": "The chosen period is older than the kept data (from {since})",
+        "none_text": "Statistics of this period are no longer kept. That does not mean there was no traffic. Choose a period after {since}."
       }
     },
     "journal": {
@@ -15390,7 +15436,7 @@
       "to": "To",
       "partition": "Partition",
       "all": "all",
-      "all_topics": "All topics",
+      "all_topics": "All available topics",
       "offset": "Message number (offset)",
       "correlation": "Correlation id",
       "key": "Message key",
@@ -15411,8 +15457,8 @@
       "col_content": "Content",
       "newer": "Newer",
       "older": "Older",
-      "audit_note": "Browsing the journal is recorded in the audit log: who, when and with which filters. Message content is shown only as masked and only for topics you may read.",
-      "key_note": "Searching by message key compares a hash of the key, so type the exact value; it covers rows written since the organisation hash key was last rotated. Some messages have no key or correlation id and show a dash there.",
+      "audit_note": "Browsing the journal is recorded in the audit log: who, when and with which filters. You see rows only of the topics you may read; the others are not here at all. Content is shown where the bridge stored it: masked, or in full without masking, always through your own hiding rules.",
+      "key_note": "Searching by message key compares a hash of the key, so type the exact value. Some messages have no key or correlation id and show a dash there.",
       "lead": "Message records kept by the bridge \"{name}\" ({backend}). New rows appear after about a second; \"Refresh\" reads again.",
       "lead_none": "Message records kept by journal bridges.",
       "backend_sqlite": "SQLite file on the nodes",
@@ -15423,7 +15469,7 @@
       "state": {
         "none": "metadata only",
         "masked": "masked content",
-        "full": "full content",
+        "full": "full content without masking",
         "truncated": "truncated content",
         "omitted_binary": "binary, content not stored",
         "omitted_error": "content omitted (could not be masked)"
@@ -15441,14 +15487,19 @@
         "headers": "Headers",
         "trace": "Show trail (correlation id)",
         "gone": "This row is no longer in the journal.",
-        "hidden": "Content is not shown: you may not read the topic {topic}.",
+        "hidden": "Content is not shown. Possible reasons: you may not read the topic {topic}, the topic was removed or carries binary data, or a cut message cannot be passed through your hiding rules.",
         "no_content": "The journal holds no content for this row.",
         "content_masked": "Content after masking",
-        "content_full": "Full content",
+        "content_full": "Full content without masking",
         "content_truncated": "Content truncated when stored",
-        "content_note": "This is the content as the journal stored it. The original is not in the journal.",
         "cut": "Only the first 64 KB of the content are shown.",
-        "audited": "Viewing the content was recorded in the audit log."
+        "audited": "Viewing the content was recorded in the audit log.",
+        "content_note_masked": "The journal stored this content after masking; it does not hold the original. Your own hiding rules may hide more fields.",
+        "content_note_full": "The journal stored this content without masking, personal data included. Your own hiding rules may hide some fields in this view.",
+        "content_note_truncated": "The journal stored only the beginning of this content because it exceeded the bridge limit. Whether it was masked depends on the route mode at the time.",
+        "copy": "Copy content",
+        "copied": "Copied the content as the journal holds it.",
+        "copy_failed": "The browser did not allow copying. Select the text and copy it by hand."
       },
       "denied_title": "You may not view the journal",
       "denied_text": "The message journal shows who sent what to which topic and when, so only people with the \"Journal: view\" permission (bus.log) may browse it. Viewing TentaBus or being an administrator does not give it.",
@@ -15457,7 +15508,7 @@
         "who": "Who grants it",
         "who_text": "An organisation administrator, in the TentaBus permission matrix, column \"LOG\" of a group you belong to.",
         "see": "What you will see",
-        "see_text": "Message metadata; content only as masked and only for topics you may read.",
+        "see_text": "Message metadata, and content where the bridge stores it: masked, or in full without masking. Always only for topics you may read and through your own hiding rules.",
         "audit": "Audit",
         "audit_text": "Every browse is recorded: who, when and with which filters."
       },
@@ -15472,17 +15523,32 @@
         "refused": "{node}: refused the query.",
         "query_failed": "{node}: its journal file could not be read.",
         "key_unavailable": "{node}: has no key for searching by message key.",
-        "membership_unknown": "{node}: the nodes hosting the journal are unknown, so the list may be incomplete."
+        "membership_unknown": "Which nodes host the journal is not known.",
+        "rights_mismatch": "{node}: answered with rows of topics you may not read, so its whole answer was left out. Update that node or try again later."
       },
       "missing_rows": "Rows are not lost; they come back when the node does.",
       "range_chip": "{from} to {to}",
-      "nodes_chip": "Data from {answered} of {total} nodes",
+      "nodes_chip": "Nodes that answered: {answered} of {total}",
       "data_from_pg": "Data from PostgreSQL",
       "trace_chip": "Trail: {rows} {n|row|rows} in {topics} {t|topic|topics}",
       "duplicates": "Duplicates from two nodes removed: {count}",
       "empty_title": "No rows",
       "empty_text": "There are no rows for this period and these filters.",
-      "page_note": "On this page: {count} {n|row|rows}. Pages load from the newest row down, so new messages do not shift the list."
+      "page_note": "On this page: {count} {n|row|rows}. Pages load from the newest row down, so new messages do not shift the list.",
+      "key_since": "Search by key works for rows written since {since}. Earlier rows cannot be found by key.",
+      "key_unavailable": "Search by key does not work yet: the organisation has no hash key. It is created when an administrator adds the first \"Hash\" rule under Data hiding on a topic card. Rows written before that cannot be found by key later.",
+      "show_row": "Show content: {time}, offset {offset}",
+      "details": "Details",
+      "details_row": "Details: {time}, offset {offset}",
+      "partition_invalid": "Enter a whole number from 0 to {max}.",
+      "offset_invalid": "Enter a whole number, 0 or more.",
+      "topic_denied_title": "You may not read the topic {topic}",
+      "topic_denied_text": "The journal shows only the topics you may read. Your other filters are unchanged.",
+      "bridge_gone_option": "(removed bridge)",
+      "bridge_gone_title": "This bridge no longer exists",
+      "bridge_gone_text": "The bridge whose journal was to open here was removed or no longer keeps a journal. No other journal is shown in its place: choose a bridge from the list.",
+      "missing_rows_other": "The list may be incomplete.",
+      "missing_title_unknown": "The list may be incomplete"
     },
     "journal_topic": {
       "explain": "Records of this topic's messages, kept outside TentaBus: in your PostgreSQL database or in a SQLite file on a node.",
@@ -15500,18 +15566,18 @@
       "content_text": "Besides metadata we keep the content after the data-hiding rules for the bridge's key. Fields hidden or hashed by a rule are hidden in the journal too, and the original cannot be recovered.",
       "rule": {
         "ok": "A hiding rule exists for the key \"Bridge: {key}\". The journal receives only what that rule lets through.",
-        "needs_rule": "This topic has no hiding rule for the key \"Bridge: {key}\", so content cannot be stored: it could carry personal data in full. Add a rule (mask or hash fields) for that key.",
-        "conceals_nothing": "The rule for the key \"Bridge: {key}\" hides, masks and hashes nothing, so content cannot be stored. Add a mask or a hash.",
-        "key_refused": "This topic has hiding rules for chosen subjects only and refuses API keys, including \"Bridge: {key}\". Add a rule for everyone or for that key.",
+        "needs_rule": "This topic has no hiding rule for the key \"Bridge: {key}\", so content cannot be stored after masking. Add a rule (mask or hash fields) for that key, or choose full content without masking and confirm it with the topic name.",
+        "conceals_nothing": "The rule for the key \"Bridge: {key}\" hides, masks and hashes nothing, so content cannot be stored after masking. Add a mask or a hash, or choose full content without masking.",
+        "key_refused": "This topic has hiding rules for chosen subjects only and refuses API keys, including \"Bridge: {key}\", so no content, not even in full, can be stored. Add a rule for that key.",
         "binary": "This topic carries binary data: its content is never stored, only metadata.",
         "confirmed": "Topic name confirmed: content can be stored in full, because no rule for the key \"Bridge: {key}\" hides anything in it. It will include personal data."
       },
       "add_rule": "Add a hiding rule for this key",
-      "confirm_label": "Store the full content anyway: type the topic name",
+      "confirm_label": "Confirm full content: type the topic name",
       "confirm_note": "Type \"{topic}\" exactly to confirm that the whole content, personal data included, will be stored. The confirmation is recorded in the audit log.",
       "max_payload": "Largest content stored",
       "max_note": "Longer content is cut and the row is marked \"truncated\". Metadata is always written. 1 to 8192 KB.",
-      "max_na": "Applies only to \"Content after masking\".",
+      "max_na": "Applies only when content is stored.",
       "max_invalid": "Enter a number from 1 to {max}.",
       "status_of": "State of the bridge \"{name}\"",
       "effect": {
@@ -15531,7 +15597,17 @@
       "none_title": "There is no journal bridge yet",
       "none_text": "Create a \"Message journal\" bridge, then switch this topic's journal on here.",
       "add_bridge": "Add a journal bridge",
-      "saved": "Journal settings saved"
+      "saved": "Journal settings saved",
+      "full": "Full content without masking",
+      "full_text": "We keep the whole content, personal data included, when the rules of the bridge key hide nothing. It needs the topic name typed and is recorded in the audit log.",
+      "full_pill": "with personal data",
+      "full_masked_now": "The rule of the key \"Bridge: {key}\" now hides fields, so despite the confirmation the journal receives masked content. Choose \"Content after masking\" to remove the confirmation.",
+      "stopped_title": "Journaling has stopped",
+      "stopped": {
+        "needs_rule": "The bridge \"{key}\" should keep content, but its key has no hiding rule on this topic. Nothing of this topic reaches the journal. Add a rule for the key; the bridge catches up while the topic still holds the messages.",
+        "conceals_nothing": "The rule of the key of the bridge \"{key}\" no longer hides anything while the route keeps masked content. Nothing of this topic reaches the journal. Add a mask or hash, or switch to full content without masking.",
+        "key_refused": "The topic refuses the key of the bridge \"{key}\" because it has rules for chosen subjects only. Nothing of this topic reaches the journal. Add a rule for the key; the bridge catches up while the topic still holds the messages."
+      }
     }
   },
   "composer": {
@@ -20536,8 +20612,8 @@
       "other": "The bridge reported a state this version of the app cannot describe.",
       "secret_missing": "The secret \"{secret}\" is missing, and the bridge cannot connect without it.",
       "topic_environment_mismatch": "The topic is from the environment \"{topic}\", and this node runs in the environment \"{node}\".",
-      "journal_content_needs_rule": "The route stores content, but the bridge key has no read rule on topic {topic}. Add a rule or confirm storing the full content.",
-      "journal_rule_conceals_nothing": "The read rule on topic {topic} no longer hides anything. Add a mask or a hide, or confirm storing the full content."
+      "journal_content_needs_rule": "The route keeps content, but the bridge key has no hiding rule on the topic {topic}. Add a rule for the bridge key under Data hiding.",
+      "journal_rule_conceals_nothing": "The read rule of the bridge key on the topic {topic} no longer hides anything. Add a mask or hash, or choose full content without masking on the topic card."
     },
     "direction": {
       "both": "Both ways",
@@ -20620,8 +20696,8 @@
       },
       "server_says": "The server says: {detail}",
       "topic_used_by_bridge": "Topic {topic} cannot be deleted: it has a route in bridge {bridge}. Remove the route first.",
-      "bridge_content_needs_rule": "The route stores message content, but the bridge key has no read rule that hides, masks or hashes anything. Add such a rule or confirm \"Store the full content\".",
-      "bridge_content_conceals_nothing": "The read rule of the bridge key hides nothing, so the journal would get the whole content. Hide, mask or hash at least one field, or confirm \"Store the full content\".",
+      "bridge_content_needs_rule": "The route keeps message content, but the bridge key has no read rule that hides, masks or hashes something. Add such a rule or choose \"Full content without masking\" on the topic card.",
+      "bridge_content_conceals_nothing": "The read rule of the bridge key hides nothing, so the journal would receive the whole content. Hide, mask or hash at least one field, or choose \"Full content without masking\" on the topic card.",
       "log_secret_unavailable": "No node has the password of the journal database, so it cannot be queried. Set the bridge password on one of the nodes.",
       "log_timeout": "The journal database did not answer within 5 seconds. Narrow the time range or the filters.",
       "log_backend_error": "The journal could not be read. Check the connection of the bridge to the database.",
@@ -20885,7 +20961,7 @@
         "retentionDays": "Retention is 1 to 3650 days.",
         "maxFileMb": "The threshold is at least 1 MB."
       },
-      "script_title": "SQL script for the journal table",
+      "script_title": "SQL script for the database administrator",
       "script_lead": "This is the journal table. Hand the script to a database administrator if the bridge account may not create tables.",
       "script_loading": "Fetching the script...",
       "script_note": "Nothing is run on your database from this window.",
@@ -20921,7 +20997,12 @@
       "created_next": "Switch the bridge on. Then on a topic's page open \"Journal in a database\", switch it on and pick this bridge. Only metadata is kept by default.",
       "file_id": "<bridge id>",
       "file_edit": "Change file settings",
-      "created_sub": "It has its own key. It has no routes: you switch topics on from their pages."
+      "created_sub": "It has its own key. It has no routes: you switch topics on from their pages.",
+      "mode_content_full": "Full content without masking",
+      "script_which": "Which script",
+      "script_journal": "Journal table",
+      "script_stats": "Statistics tables",
+      "script_stats_lead": "The tables of the shared statistics history in the same database and schema. Hand the script to a database administrator if the bridge account may not create tables."
     },
     "journal_key": {
       "attempted": "attempted: {value}",
@@ -21064,7 +21145,9 @@
       "maintenance_permission_denied": "the account may not remove old rows",
       "partition_missing": "today's partition is missing from the table",
       "permission_denied": "the database refused the write: the account lacks rights",
-      "table_missing": "the journal table does not exist"
+      "table_missing": "the journal table does not exist",
+      "content_needs_rule": "the bridge key has no hiding rule, content is not stored",
+      "rule_conceals_nothing": "the bridge key rule hides nothing, content is not stored"
     },
     "list": {
       "add": "Add bridge",

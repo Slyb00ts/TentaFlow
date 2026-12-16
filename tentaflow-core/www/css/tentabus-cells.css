@@ -1,0 +1,21 @@
+/* =============================================================================
+ * File: css/tentabus-cells.css
+ * Description: TentaBus styles for what a tf-table draws inside its shadow
+ * root, where tentabus.css does not reach. Linked with data-shadow-scope
+ * (js/components/shared-styles.js), so it never joins the document cascade.
+ * ========================================================================== */
+
+/* A long topic name wraps in its column instead of pushing the row's button off
+   the screen, and the button stays at the right edge. */
+.tb-journal-topic { display: inline-block; width: max-content; max-width: 28ch; white-space: normal; overflow-wrap: anywhere; }
+/* The whole id is in the row's window and in the title; the column keeps room for the others. */
+.tb-journal-corr { display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+:host(.tb-journal-table) td.tf-table__actions-cell,
+:host(.tb-journal-table) th.tf-table__actions-col,
+:host(.tb-stats-table) td.tf-table__actions-cell,
+:host(.tb-stats-table) th.tf-table__actions-col { position: sticky; right: 0; z-index: 1; background: var(--tf-bg-card); }
+/* On a phone the time takes two lines, so the topic stays readable beside the pinned button. */
+@media (max-width: 720px) {
+  .tb-journal-time { display: inline-block; max-width: 13ch; white-space: normal; overflow-wrap: normal; vertical-align: bottom; }
+  .tb-journal-topic { max-width: 9ch; }
+}

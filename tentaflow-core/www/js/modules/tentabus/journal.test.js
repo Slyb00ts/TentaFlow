@@ -1,0 +1,200 @@
+// =============================================================================
+// File: modules/tentabus/journal.test.js
+// Description: the Dziennik tab. A preview must not change what is stored (a
+// number larger than a browser holds), the filters on screen are the ones that
+// were searched, and a refusal or a journal that is gone leaves the choice
+// where the reader made it.
+// =============================================================================
+
+import { window } from './_test-setup.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
+
+const { createJournalView, journalRange, numberFilterValid, prettyContent } = await import('./journal.js');
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const settle = async () => { for (let i = 0; i < 5; i += 1) await tick(); };
+
+test('indenting a message keeps every number and string as it is stored', () => {
+  const stored = '{"id":9007199254740993,"ratio":1.10,"big":1e400,"text":"a{b},\\"c\\": 1","empty":{},"list":[]}';
+  const shown = prettyContent(stored);
+  for (const piece of ['9007199254740993', '1.10', '1e400', '"a{b},\\"c\\": 1"', '"empty": {}', '"list": []']) {
+    assert.ok(shown.includes(piece), piece);
+  }
+  assert.equal(shown.replace(/\s/g, ''), stored.replace(/\s/g, ''));
+  assert.equal(prettyContent('MSH|^~\\&|A'), 'MSH|^~\\&|A', 'anything else is shown as stored');
+});
+
+test('a number filter is a whole number the query can carry, and a range runs forwards', () => {
+  assert.equal(numberFilterValid('partition', ''), true);
+  assert.equal(numberFilterValid('partition', '4294967295'), true);
+  assert.equal(numberFilterValid('partition', '4294967296'), false);
+  assert.equal(numberFilterValid('offset', '9007199254740991'), true);
+  assert.equal(numberFilterValid('offset', '9007199254740993'), false);
+  assert.equal(numberFilterValid('offset', '-1'), false);
+  assert.equal(numberFilterValid('offset', '1.5'), false);
+  assert.equal(journalRange({ period: 'custom', from: '2026-01-02T00:00', to: '2026-01-01T00:00' }, 0), null);
+});
+
+const STORED = '{"pesel":"***","counter":9007199254740993}';
+const row = (o = {}) => ({
+  topic: 'wyniki', generation: 1, partition: 0, offset: 7, sourceId: 's', publishedAtMs: 1_700_000_000_000, payloadState: 'masked',
+  keyHash: 'abcdef0123456789', correlationId: 'corr-1', producer: 'p1', sizeBytes: 42, loggedBy: 'n1', nodeLabel: 'lab', contentType: 'application/json', ...o,
+});
+const SOURCES = [
+  { bridgeId: 'b1', name: 'dziennik-a', backend: 'postgres', enabled: true },
+  { bridgeId: 'b2', name: 'dziennik-b', backend: 'sqlite', enabled: true },
+];
+
+/** A view on a fake server; `answer(request)` decides each journal query. */
+function mount({ answer = () => ({ rows: [row()], fromMs: 0, toMs: 1, backend: 'postgres' }), sources } = {}) {
+  const calls = [];
+  const view = createJournalView({
+    call: async (kind, request) => {
+      calls.push({ kind, request });
+      if (kind === 'busLogSourcesRequest') return sources ? sources() : { sources: SOURCES, readableTopics: ['wyniki', 'zlecenia'] };
+      return answer(request);
+    },
+    instanceId: () => 'i1',
+    topics: () => ['wyniki', 'zlecenia', 'kadry'],
+    describeError: (e) => e.message,
+    canManageBridges: () => false,
+    openBridges: () => {},
+    nodeName: (id, label) => label || id,
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const q = (role) => host.querySelector(`[data-role="${role}"]`);
+  const queries = () => calls.filter((c) => c.kind === 'busLogQueryRequest').map((c) => c.request);
+  return { view, host, q, queries, calls };
+}
+
+test('only the topics the person may read are offered, and the key search says since when it works', async () => {
+  const m = mount();
+  m.view.draw(m.host);
+  await settle();
+  const options = [...m.q('topic').querySelectorAll('option')].map((o) => o.value);
+  assert.deepEqual(options, ['', 'wyniki', 'zlecenia'], 'a topic without access is not offered');
+  assert.match(m.q('key-state').textContent, /\S/);
+});
+
+test('opening the journal of a topic writes its bridge and topic into the filters it searches with', async () => {
+  const m = mount();
+  m.view.draw(m.host);
+  await settle();
+  m.q('correlationId').value = 'left-over';
+  m.view.show({ topic: 'zlecenia', bridgeId: 'b2' });
+  await settle();
+  assert.equal(m.q('topic').value, 'zlecenia');
+  assert.equal(m.q('bridge').value, 'b2');
+  assert.equal(m.q('correlationId').value, '');
+  const last = m.queries().at(-1);
+  assert.equal(last.bridgeId, 'b2');
+  assert.equal(last.topic, 'zlecenia');
+  assert.equal(last.correlationId, null);
+});
+
+test('a journal that is gone stays chosen, is said so and no other is read in its place', async () => {
+  const m = mount();
+  m.view.show({ topic: 'wyniki', bridgeId: 'gone' });
+  m.view.draw(m.host);
+  await settle();
+  assert.equal(m.q('bridge').value, 'gone');
+  assert.ok(m.q('gone').querySelector('tf-alert'));
+  assert.equal(m.queries().length, 0);
+});
+
+test('a refused topic keeps the filters and offers all readable topics', async () => {
+  const m = mount({
+    answer: (request) => {
+      if (request.topic === 'zlecenia') throw new Error('bus.log_topic_denied: no access');
+      return { rows: [row()], fromMs: 0, toMs: 1, backend: 'postgres' };
+    },
+  });
+  m.view.show({ topic: 'zlecenia', bridgeId: 'b2' });
+  m.view.draw(m.host);
+  await settle();
+  assert.equal(m.q('body').hidden, false, 'the journal stays on screen');
+  assert.equal(m.q('topic').value, 'zlecenia');
+  const all = m.q('empty').querySelector('[data-role="all-topics"]');
+  assert.ok(all);
+  all.click();
+  await settle();
+  assert.equal(m.queries().at(-1).topic, null);
+  assert.equal(m.queries().at(-1).bridgeId, 'b2');
+});
+
+test('a number that cannot be sent marks its field and searches nothing', async () => {
+  const m = mount();
+  m.view.draw(m.host);
+  await settle();
+  const before = m.queries().length;
+  m.q('partition').value = '4294967296';
+  m.q('search').click();
+  await settle();
+  assert.equal(m.queries().length, before);
+  assert.ok(m.q('partition').getAttribute('error'));
+  assert.equal(m.q('partition').value, '4294967296', 'what was typed stays');
+});
+
+test('the preview indents without rounding and "Kopiuj" copies the stored text', async () => {
+  const copied = [];
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { copied.push(t); } } });
+  const m = mount({ answer: (request) => ({ rows: [row(request.includeContent ? { content: STORED } : {})], fromMs: 0, toMs: 1, backend: 'postgres' }) });
+  m.view.draw(m.host);
+  await settle();
+  const table = m.q('table');
+  const button = table.rowActions(table.rows[0], 0);
+  document.body.appendChild(button);
+  assert.ok(button.querySelector('button').getAttribute('aria-label'), 'the button names its row');
+  button.click();
+  await settle();
+  const win = [...document.querySelectorAll('tf-window')].at(-1);
+  assert.match(win.querySelector('[data-role="text"]').textContent, /"counter": 9007199254740993/);
+  win.querySelector('[data-role="copy"]').click();
+  await settle();
+  assert.deepEqual(copied, [STORED]);
+  win.remove();
+  button.remove();
+});
+
+test('leaving the tab drops a load on the way, and coming back reads it', async () => {
+  let release = null;
+  const m = mount({ sources: () => new Promise((resolve) => { release = () => resolve({ sources: SOURCES }); }) });
+  m.view.draw(m.host);
+  await settle();
+  m.view.deactivate();
+  release();
+  await settle();
+  assert.equal(m.queries().length, 0, 'no audited read for a tab nobody looks at');
+  m.view.draw(m.host);
+  await settle();
+  release();
+  await settle();
+  assert.equal(m.queries().length, 1);
+});
+
+// Every `reason` the server gives a missing node of a journal page (`dispatch/bus_log.rs`, `missing_reason` and `peers`).
+const REASONS = ['unsupported', 'unreachable', 'no_answer', 'refused', 'query_failed', 'key_unavailable', 'membership_unknown', 'rights_mismatch'];
+
+test('every reason a node can be missing for is worded in every language', () => {
+  for (const lang of ['pl', 'en', 'de', 'fr', 'es']) {
+    const texts = JSON.parse(readFileSync(new URL(`../../../i18n/${lang}.json`, import.meta.url), 'utf8')).tentabus.journal.missing;
+    assert.deepEqual(REASONS.filter((r) => !texts[r]), [], lang);
+  }
+});
+
+test('only a node that may come back by itself promises its rows', async () => {
+  const promise = /wrócą/;
+  for (const [reason, promised] of [['unreachable', true], ['rights_mismatch', false]]) {
+    const m = mount({ answer: () => ({ rows: [row()], fromMs: 0, toMs: 1, backend: 'sqlite', nodesAnswered: ['n1'], nodesMissing: [{ nodeId: 'n2', nodeLabel: 'lab-2', reason }] }) });
+    m.view.draw(m.host);
+    await settle();
+    const message = m.q('missing').querySelector('tf-alert').getAttribute('message');
+    assert.match(message, /lab-2/);
+    assert.equal(promise.test(message), promised, reason);
+  }
+});

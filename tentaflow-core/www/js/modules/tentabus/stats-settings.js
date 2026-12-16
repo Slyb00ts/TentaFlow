@@ -59,6 +59,8 @@ export function saveRequest(instanceId, draft, current) {
 }
 
 function refusalText(err, describeError) {
+  // The change is stored; only reading it back failed, so it must not be said to have failed.
+  if (/bus\.stats_settings_saved_unread/.test(String(err?.message || ''))) return S('saved_unread');
   const code = /bus\.stats_invalid_settings: (\w+)/.exec(String(err?.message || ''))?.[1];
   if (!code) return describeError(err);
   return code.startsWith('pg_') ? T(`stats.alarm.${code}`) : S(`invalid.${code}`);
@@ -78,6 +80,10 @@ function fieldsHtml(settings) {
     <div class="stack" data-role="pg" hidden>
       <tf-select data-role="bridge" label="${escapeAttr(S('connection'))}" hint="${escapeAttr(S('connection_hint'))}" ${off}></tf-select>
       <div data-role="bridge-note"></div>
+      <div class="tb-stats-script" data-role="script-box" hidden>
+        <span class="tb-stats-note">${escapeHtml(S('script_hint'))}</span>
+        <tf-button variant="ghost" size="sm" icon="file-text" data-role="script">${escapeHtml(S('script_show'))}</tf-button>
+      </div>
       <div data-role="health"></div>
       <div class="tb-stats-box"><b>${escapeHtml(S('outage_title'))}</b> ${escapeHtml(S('outage_text'))}</div>
       <div data-role="nodes-box" class="stack" hidden>
@@ -115,8 +121,8 @@ const chip = (tone, label) => `<span class="tf-chip tf-chip--outline ${tone}">${
 function healthHtml(settings, ctx) {
   if (settings.storage !== 'postgres') return '';
   const nodes = settings.nodes || [];
-  const problems = nodes.flatMap((n) => (n.alarms || []).map((a) => `${n.nodeLabel || ctx.nodeName(n.nodeId)}: ${ctx.alarmText(a)}`));
-  for (const n of settings.nodesMissing || []) problems.push(`${n.nodeId ? n.nodeLabel || ctx.nodeName(n.nodeId) : '-'}: ${T(`stats.node_missing.${n.reason || 'unreachable'}`)}`);
+  const problems = nodes.flatMap((n) => (n.alarms || []).map((a) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${ctx.alarmText(a)}`));
+  for (const n of settings.nodesMissing || []) problems.push(`${n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '-'}: ${T(`stats.node_missing.${n.reason || 'unreachable'}`)}`);
   if (problems.length) return `<tf-alert tone="warning" title="${escapeAttr(S('health_bad'))}" message="${escapeAttr(problems.join(' '))}"></tf-alert>`;
   const backlog = nodes.reduce((sum, n) => sum + Number(n.backlogRows), 0);
   return `<tf-alert tone="success" title="${escapeAttr(S('health_ok'))}" message="${escapeAttr(S('health_ok_text', { count: fmtCount(backlog), n: backlog }))}"></tf-alert>`;
@@ -153,6 +159,7 @@ export async function openStatsSettings(ctx) {
         if (chosen && !chosen.enabled) notes.push(T('stats.alarm.pg_bridge_disabled'));
         if (chosen) notes.push(S('tables', { schema: chosen.schema }));
         patchHtml(q('bridge-note'), notes.map((text) => `<div class="tb-stats-note">${escapeHtml(text)}</div>`).join(''));
+        q('script-box').hidden = !chosen;
       };
       const fill = (values) => {
         q('enabled').toggleAttribute('checked', values.enabled);
@@ -176,6 +183,7 @@ export async function openStatsSettings(ctx) {
         });
         q(role).setAttribute('hint', S(`${role}_hint`, { min: fmtCount((role === 'minute' ? MINUTE_HOURS : HOUR_DAYS).min), max: fmtCount((role === 'minute' ? MINUTE_HOURS : HOUR_DAYS).max), def: fmtCount((role === 'minute' ? MINUTE_HOURS : HOUR_DAYS).def) }));
       }
+      q('script').addEventListener('click', () => { if (q('bridge').value) ctx.openScript(q('bridge').value); });
       q('defaults')?.addEventListener('click', () => {
         fill(DEFAULTS);
         for (const role of ['minute', 'hour']) q(role).removeAttribute('error');
@@ -185,7 +193,7 @@ export async function openStatsSettings(ctx) {
       patchHtml(q('health'), healthHtml(settings, ctx));
       q('nodes-box').hidden = !(settings.nodes || []).length;
       setRowsIfChanged(q('nodes'), (settings.nodes || []).map((n) => ({
-        node: n.nodeLabel || ctx.nodeName(n.nodeId),
+        node: ctx.nodeName(n.nodeId, n.nodeLabel),
         sent: clockTime(n.shippedThroughMs),
         backlog: fmtCount(n.backlogRows),
         state: (n.alarms || []).length ? chip('err', S('node_alarm'))
@@ -223,10 +231,18 @@ export async function openStatsSettings(ctx) {
       lines.push(S('impact_audit'));
       return lines;
     },
-    save: (d) => ctx.api('busStatsSettingsSetRequest', saveRequest(ctx.instanceId, d, current)),
+    save: async (d) => {
+      try {
+        return await ctx.api('busStatsSettingsSetRequest', saveRequest(ctx.instanceId, d, current));
+      } catch (err) {
+        if (!/bus\.stats_settings_saved_unread/.test(String(err?.message || ''))) throw err;
+        toast(refusalText(err, ctx.describeError), 'error');
+        return null;
+      }
+    },
     describeError: (err) => refusalText(err, ctx.describeError),
-    onSaved: () => {
-      toast(S('saved'), 'success');
+    onSaved: (draft, result) => {
+      if (result) toast(S('saved'), 'success');
       ctx.onSaved();
     },
   });

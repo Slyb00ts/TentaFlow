@@ -6534,6 +6534,20 @@
     "default": {
       "title": "Permissions par défaut (repli)",
       "description": "Appliquées lorsque ni l'utilisateur ni aucun de ses groupes ne dispose d'une attribution explicite."
+    },
+    "permission_name": {
+      "bus_read": "Consulter le bus",
+      "bus_write": "Publier et consommer",
+      "bus_admin": "Administrer le bus",
+      "bus_log": "Journal : consultation",
+      "bus_bridge": "Ponts"
+    },
+    "permission_desc": {
+      "bus_read": "Parcourir les topics, partitions, groupes de consommateurs, DLQ et messages de cette instance.",
+      "bus_write": "Publier des messages et ouvrir des consommateurs sur les topics de cette instance.",
+      "bus_admin": "Créer et supprimer des topics, réinitialiser les offsets, modifier les droits, règles de masquage, quotas, schémas et répliques. Nécessite le rôle Admin.",
+      "bus_log": "Consulter le journal des messages : topic, heure, clé, partition, offset et, quand le pont l’enregistre, le contenu : masqué, ou complet sans masquage si la route le confirme. Distinct de l’administration et des ponts ; chaque consultation est auditée.",
+      "bus_bridge": "Créer, modifier et supprimer les ponts vers des systèmes externes (Kafka, MQTT, RabbitMQ). Les données quittent le bus par un pont : droit distinct. Nécessite le rôle Admin."
     }
   },
   "addon_oauth": {
@@ -12783,7 +12797,7 @@
       "status_denied": "Pas d’accès",
       "status_degraded": "En marche sans {count} {n|node|nodes}",
       "status_catching_up": "En marche, les copies rattrapent leur retard",
-      "chip_nodes": "{count} {n|node|nodes}",
+      "chip_nodes": "{count} {n|node|nodes} avec partitions",
       "chip_nodes_partial": "{up} sur {total} {n|node|nodes}",
       "chip_version": "version {v}",
       "meta_instance": "instance {name}",
@@ -15184,10 +15198,10 @@
       "missing_text": "Les chiffres ci-dessous sont incomplets. Un nœud est repris de lui-même dès qu’il répond.",
       "alarms_title": "L’écriture dans la base partagée demande de l’attention",
       "partial_title": "Vous voyez les statistiques de {visible} sur {total} {n|topic|topics}",
-      "partial_text": "Seul ce à quoi vous avez accès est affiché : vos topics ainsi que les flux et ponts qui les utilisent. Les totaux ne couvrent que ces lignes. Un administrateur voit les autres topics.",
+      "partial_text": "Seul ce à quoi vous avez accès est affiché : vos topics ainsi que les flux et ponts qui les utilisent. Les totaux ne couvrent que ces lignes. Le compte porte sur les topics utilisateurs, hors topics techniques ; un topic sans trafic sur la période n’a pas de ligne. Un administrateur voit le reste.",
       "range_chip": "{from} - {to}",
-      "nodes_all": "Données de tous les nœuds ({count} sur {count})",
-      "nodes_partial": "Données de {count} sur {total} {n|nœud|nœuds}",
+      "nodes_all": "Tous les nodes ont répondu : {count} sur {count}",
+      "nodes_partial": "Nodes ayant répondu : {count} sur {total}",
       "resolution": "Graphique : un point toutes les {span}",
       "source": {
         "shared": "Source : base PostgreSQL partagée",
@@ -15293,8 +15307,14 @@
           "time_p50_ms": "Durée p50 ms",
           "time_p95_ms": "Durée p95 ms",
           "time_p99_ms": "Durée p99 ms",
-          "time_max_ms": "Durée max. ms"
-        }
+          "time_max_ms": "Durée max. ms",
+          "flow_id": "id du flux",
+          "step_id": "id de l’étape",
+          "nodes_answered": "nodes avec données",
+          "nodes_total": "nodes au total"
+        },
+        "missing": "Le fichier ne contient pas les données des nodes sans réponse : {nodes}.",
+        "retention": "Les données sont conservées depuis {since} : le fichier ne couvre que ce temps."
       },
       "settings": {
         "button": "Réglages",
@@ -15365,13 +15385,39 @@
           "storage": "Mode d’enregistrement inconnu.",
           "minute_retention": "La rétention des données par minute est hors limites.",
           "hour_retention": "La rétention des données horaires est hors limites."
-        }
+        },
+        "script_hint": "Si le compte du pont ne peut pas créer de tables, l’administrateur de la base les crée avec le script.",
+        "script_show": "Afficher le script SQL des statistiques",
+        "saved_unread": "Les réglages sont enregistrés, mais leur relecture a échoué. Rouvrez la fenêtre pour vérifier."
       },
       "this_node": "Ce nœud",
       "errors": {
         "stats_too_many_live": "Trop de vues en direct différentes de cette instance sont ouvertes. Fermez-en une ou choisissez la même période et les mêmes filtres qu’une autre vue.",
         "stats_instance_gone": "L’instance ne tourne plus sur ce node : les statistiques en direct se sont arrêtées.",
         "stats_membership_revoked": "Vous n’êtes plus membre de cette organisation : les statistiques en direct se sont arrêtées."
+      },
+      "search": "Rechercher dans le tableau",
+      "search_none": "Aucune ligne ne correspond à la recherche.",
+      "total_shown": "Total (lignes affichées)",
+      "chart": {
+        "column": "Graphique",
+        "add_row": "Afficher sur le graphique : {name}",
+        "remove_row": "Retirer du graphique : {name}",
+        "busiest": "Le graphique montre les plus sollicitées.",
+        "chosen": "Lignes choisies pour le graphique : {count}",
+        "clear": "Montrer les plus fréquentes",
+        "full": "Le graphique accepte au plus {max} lignes. Retirez-en une pour en ajouter une autre."
+      },
+      "flow_choose": "Choisir un flux",
+      "flow_choose_title": "Choisissez un flux",
+      "flow_choose_text": "Les étapes sont affichées pour un flux. Choisissez-le dans la liste au-dessus du tableau.",
+      "flows_partial_title": "La liste des flux peut être incomplète",
+      "flows_partial_text": "Sans réponse : {nodes}. Les flux exécutés uniquement là ne figurent pas dans la liste.",
+      "retention": {
+        "partial_title": "Les données sont conservées depuis {since}",
+        "partial_text": "La rétention a supprimé la partie antérieure de la période choisie. Les chiffres ne couvrent que le temps à partir de {since}.",
+        "none_title": "La période choisie est antérieure aux données conservées (depuis {since})",
+        "none_text": "Les statistiques de cette période ne sont plus conservées. Cela ne signifie pas qu’il n’y a eu aucun trafic. Choisissez une période après {since}."
       }
     },
     "journal": {
@@ -15390,7 +15436,7 @@
       "to": "Au",
       "partition": "Partition",
       "all": "toutes",
-      "all_topics": "Tous les topics",
+      "all_topics": "Tous les topics disponibles",
       "offset": "Numéro de message (offset)",
       "correlation": "Id de corrélation",
       "key": "Clé du message",
@@ -15411,8 +15457,8 @@
       "col_content": "Contenu",
       "newer": "Plus récents",
       "older": "Plus anciens",
-      "audit_note": "La consultation du journal est inscrite dans le journal d'audit : qui, quand et avec quels filtres. Le contenu n'est affiché que masqué et seulement pour les topics que vous pouvez lire.",
-      "key_note": "La recherche par clé compare une empreinte : saisissez la valeur exacte ; elle porte sur les lignes écrites depuis la dernière rotation de la clé d'empreinte de l'organisation. Certains messages n'ont ni clé ni id de corrélation et affichent un tiret.",
+      "audit_note": "La consultation du journal est inscrite dans le journal d’audit : qui, quand et avec quels filtres. Vous ne voyez que les lignes des topics que vous pouvez lire ; les autres sont absentes. Le contenu est affiché si le pont l’a enregistré : masqué, ou complet sans masquage, toujours à travers vos propres règles de masquage.",
+      "key_note": "La recherche par clé compare une empreinte : saisissez la valeur exacte. Certains messages n’ont ni clé ni id de corrélation et affichent un tiret.",
       "lead": "Relevé des messages tenu par le pont « {name} » ({backend}). Les nouvelles lignes arrivent après environ une seconde ; « Actualiser » relit.",
       "lead_none": "Relevé des messages des ponts de journal.",
       "backend_sqlite": "fichier SQLite sur les nodes",
@@ -15423,7 +15469,7 @@
       "state": {
         "none": "métadonnées seules",
         "masked": "contenu masqué",
-        "full": "contenu complet",
+        "full": "contenu complet sans masquage",
         "truncated": "contenu tronqué",
         "omitted_binary": "binaire, contenu non enregistré",
         "omitted_error": "contenu omis (masquage impossible)"
@@ -15441,14 +15487,19 @@
         "headers": "En-têtes",
         "trace": "Afficher la trace (id de corrélation)",
         "gone": "Cette ligne n'est plus dans le journal.",
-        "hidden": "Contenu non affiché : vous n'avez pas le droit de lire le topic {topic}.",
+        "hidden": "Le contenu n’est pas affiché. Raisons possibles : vous n’avez pas le droit de lire le topic {topic}, le topic a été supprimé ou transporte des données binaires, ou un message tronqué ne peut passer par vos règles de masquage.",
         "no_content": "Le journal ne conserve pas de contenu pour cette ligne.",
         "content_masked": "Contenu après masquage",
-        "content_full": "Contenu complet",
+        "content_full": "Contenu complet sans masquage",
         "content_truncated": "Contenu tronqué à l'enregistrement",
-        "content_note": "Voici le contenu tel que le journal l'a enregistré. L'original n'est pas dans le journal.",
         "cut": "Seuls les 64 premiers Ko sont affichés.",
-        "audited": "L'affichage du contenu a été inscrit dans le journal d'audit."
+        "audited": "L'affichage du contenu a été inscrit dans le journal d'audit.",
+        "content_note_masked": "Le journal a enregistré ce contenu après masquage ; il ne contient pas l’original. Vos propres règles peuvent masquer d’autres champs.",
+        "content_note_full": "Le journal a enregistré ce contenu sans masquage, données personnelles comprises. Vos propres règles peuvent masquer des champs dans cette vue.",
+        "content_note_truncated": "Le journal n’a enregistré que le début de ce contenu, qui dépassait la limite du pont. Le masquage dépend du mode de la route à ce moment-là.",
+        "copy": "Copier le contenu",
+        "copied": "Contenu copié tel qu’il est dans le journal.",
+        "copy_failed": "Le navigateur a refusé la copie. Sélectionnez le texte et copiez-le à la main."
       },
       "denied_title": "Vous ne pouvez pas consulter le journal",
       "denied_text": "Le journal montre qui a envoyé quoi, quand et vers quel topic : seules les personnes ayant le droit « Journal : consultation » (bus.log) peuvent le parcourir. Voir TentaBus ou être administrateur ne suffit pas.",
@@ -15457,7 +15508,7 @@
         "who": "Qui l'accorde",
         "who_text": "Un administrateur de l'organisation, dans la matrice des droits TentaBus, colonne « LOG » d'un groupe dont vous êtes membre.",
         "see": "Ce que vous verrez",
-        "see_text": "Les métadonnées ; le contenu uniquement masqué et pour les topics que vous pouvez lire.",
+        "see_text": "Les métadonnées, et le contenu là où le pont l’enregistre : masqué, ou complet sans masquage. Toujours seulement pour les topics que vous pouvez lire et à travers vos règles de masquage.",
         "audit": "Audit",
         "audit_text": "Chaque consultation est enregistrée : qui, quand et avec quels filtres."
       },
@@ -15472,17 +15523,32 @@
         "refused": "{node} : a refusé la requête.",
         "query_failed": "{node} : son fichier de journal n'a pas pu être lu.",
         "key_unavailable": "{node} : n'a pas la clé pour la recherche par clé de message.",
-        "membership_unknown": "{node} : on ignore quels nodes hébergent le journal ; la liste peut être incomplète."
+        "membership_unknown": "On ne sait pas quels nodes hébergent le journal.",
+        "rights_mismatch": "{node} : a répondu avec des lignes de topics que vous ne pouvez pas lire, sa réponse entière a donc été écartée. Mettez ce node à jour ou réessayez plus tard."
       },
       "missing_rows": "Les lignes ne sont pas perdues ; elles reviendront avec le node.",
       "range_chip": "{from} au {to}",
-      "nodes_chip": "Données de {answered} nodes sur {total}",
+      "nodes_chip": "Nodes ayant répondu : {answered} sur {total}",
       "data_from_pg": "Données de PostgreSQL",
       "trace_chip": "Trace : {rows} {n|ligne|lignes} dans {topics} {t|topic|topics}",
       "duplicates": "Doublons de deux nodes supprimés : {count}",
       "empty_title": "Aucune ligne",
       "empty_text": "Aucune ligne pour cette période et ces filtres.",
-      "page_note": "Sur cette page : {count} {n|ligne|lignes}. Les pages se chargent depuis la ligne la plus récente, les nouveaux messages ne décalent donc pas la liste."
+      "page_note": "Sur cette page : {count} {n|ligne|lignes}. Les pages se chargent depuis la ligne la plus récente, les nouveaux messages ne décalent donc pas la liste.",
+      "key_since": "La recherche par clé porte sur les lignes écrites depuis {since}. Les lignes antérieures ne sont pas trouvables par la clé.",
+      "key_unavailable": "La recherche par clé ne fonctionne pas encore : l’organisation n’a pas de clé d’empreinte. Elle est créée quand un administrateur ajoute la première règle « Hacher » dans le masquage des données d’un topic. Les lignes écrites avant ne seront pas trouvables par la clé.",
+      "show_row": "Afficher le contenu : {time}, offset {offset}",
+      "details": "Détails",
+      "details_row": "Détails : {time}, offset {offset}",
+      "partition_invalid": "Saisissez un nombre entier de 0 à {max}.",
+      "offset_invalid": "Saisissez un nombre entier à partir de 0.",
+      "topic_denied_title": "Vous n’avez pas le droit de lire le topic {topic}",
+      "topic_denied_text": "Le journal ne montre que les topics que vous pouvez lire. Vos autres filtres sont inchangés.",
+      "bridge_gone_option": "(pont supprimé)",
+      "bridge_gone_title": "Ce pont n’existe plus",
+      "bridge_gone_text": "Le pont dont le journal devait s’ouvrir a été supprimé ou ne tient plus de journal. Aucun autre journal n’est affiché à sa place : choisissez un pont dans la liste.",
+      "missing_rows_other": "La liste peut être incomplète.",
+      "missing_title_unknown": "La liste peut être incomplète"
     },
     "journal_topic": {
       "explain": "Relevé des messages de ce topic, tenu hors de TentaBus : dans votre base PostgreSQL ou dans un fichier SQLite sur un node.",
@@ -15500,18 +15566,18 @@
       "content_text": "Outre les métadonnées, nous gardons le contenu après les règles de masquage de la clé du pont. Les champs masqués ou hachés le sont aussi dans le journal et l'original ne peut être reconstitué.",
       "rule": {
         "ok": "Une règle de masquage existe pour la clé « Pont : {key} ». Seul ce que la règle laisse passer arrive dans le journal.",
-        "needs_rule": "Ce topic n'a pas de règle de masquage pour la clé « Pont : {key} » : le contenu ne peut pas être enregistré, il pourrait contenir des données personnelles en clair. Ajoutez une règle (masquage ou hachage) pour cette clé.",
-        "conceals_nothing": "La règle de la clé « Pont : {key} » ne masque ni ne hache rien : le contenu ne peut pas être enregistré. Ajoutez un masque ou un hachage.",
-        "key_refused": "Ce topic n'a de règles que pour certaines personnes et refuse les clés, dont « Pont : {key} ». Ajoutez une règle pour tous ou pour cette clé.",
+        "needs_rule": "Ce topic n’a pas de règle de masquage pour la clé « Pont : {key} » : impossible d’enregistrer un contenu masqué. Ajoutez une règle (masquer ou hacher des champs) pour cette clé, ou choisissez le contenu complet sans masquage et confirmez avec le nom du topic.",
+        "conceals_nothing": "La règle de la clé « Pont : {key} » ne masque ni ne hache rien : impossible d’enregistrer un contenu masqué. Ajoutez un masque ou un hachage, ou choisissez le contenu complet sans masquage.",
+        "key_refused": "Ce topic n’a de règles que pour certaines personnes et refuse les clés, dont « Pont : {key} » : aucun contenu, même complet, ne peut être enregistré. Ajoutez une règle pour cette clé.",
         "binary": "Ce topic transporte des données binaires : le contenu n'est jamais enregistré, seulement les métadonnées.",
         "confirmed": "Nom du topic confirmé : le contenu peut être enregistré en entier, car aucune règle de la clé « Pont : {key} » n'y masque quoi que ce soit. Il contiendra aussi des données personnelles."
       },
       "add_rule": "Ajouter une règle de masquage pour cette clé",
-      "confirm_label": "Enregistrer malgré tout le contenu complet : saisissez le nom du topic",
+      "confirm_label": "Confirmer le contenu complet : saisissez le nom du topic",
       "confirm_note": "Saisissez exactement « {topic} » pour confirmer que tout le contenu, données personnelles comprises, sera enregistré. La confirmation est inscrite dans le journal d'audit.",
       "max_payload": "Taille maximale du contenu",
       "max_note": "Un contenu plus long est coupé et la ligne marquée « tronqué ». Les métadonnées sont toujours écrites. De 1 à 8192 Ko.",
-      "max_na": "S'applique uniquement à « Contenu après masquage ».",
+      "max_na": "Ne concerne que l’enregistrement du contenu.",
       "max_invalid": "Saisissez un nombre de 1 à {max}.",
       "status_of": "État du pont « {name} »",
       "effect": {
@@ -15531,7 +15597,17 @@
       "none_title": "Aucun pont de journal pour l'instant",
       "none_text": "Créez un pont « Journal des messages », puis activez ici le journal de ce topic.",
       "add_bridge": "Ajouter un pont de journal",
-      "saved": "Réglages du journal enregistrés"
+      "saved": "Réglages du journal enregistrés",
+      "full": "Contenu complet sans masquage",
+      "full_text": "Nous gardons tout le contenu, données personnelles comprises, lorsque les règles de la clé du pont ne masquent rien. Il faut saisir le nom du topic ; la confirmation est inscrite dans le journal d’audit.",
+      "full_pill": "avec données personnelles",
+      "full_masked_now": "La règle de la clé « Pont : {key} » masque désormais des champs : malgré la confirmation, le journal reçoit un contenu masqué. Choisissez « Contenu après masquage » pour retirer la confirmation.",
+      "stopped_title": "La journalisation est arrêtée",
+      "stopped": {
+        "needs_rule": "Le pont « {key} » doit garder le contenu, mais sa clé n’a pas de règle de masquage sur ce topic. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages.",
+        "conceals_nothing": "La règle de la clé du pont « {key} » ne masque plus rien alors que la route garde un contenu masqué. Rien n’arrive dans le journal. Ajoutez un masque ou un hachage, ou passez au contenu complet sans masquage.",
+        "key_refused": "Le topic refuse la clé du pont « {key} » car ses règles ne visent que certaines personnes. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages."
+      }
     }
   },
   "composer": {
@@ -20536,8 +20612,8 @@
       "other": "Le pont a signalé un état que cette version de l'application ne sait pas décrire.",
       "secret_missing": "Le secret « {secret} » manque, et le pont ne peut pas se connecter sans lui.",
       "topic_environment_mismatch": "Le topic vient de l'environnement « {topic} », et ce node fonctionne dans l'environnement « {node} ».",
-      "journal_content_needs_rule": "La route enregistre le contenu, mais la clé du pont n’a pas de règle de lecture sur le topic {topic}. Ajoutez une règle ou confirmez l’enregistrement du contenu complet.",
-      "journal_rule_conceals_nothing": "La règle de lecture sur le topic {topic} ne cache plus rien. Ajoutez un masque ou un masquage, ou confirmez l’enregistrement du contenu complet."
+      "journal_content_needs_rule": "La route garde le contenu, mais la clé du pont n’a pas de règle de masquage sur le topic {topic}. Ajoutez une règle pour la clé du pont dans le masquage des données.",
+      "journal_rule_conceals_nothing": "La règle de lecture de la clé du pont sur le topic {topic} ne masque plus rien. Ajoutez un masque ou un hachage, ou choisissez sur la fiche du topic le contenu complet sans masquage."
     },
     "direction": {
       "both": "Dans les deux sens",
@@ -20620,8 +20696,8 @@
       },
       "server_says": "Le serveur indique : {detail}",
       "topic_used_by_bridge": "Le sujet {topic} ne peut pas être supprimé : il a une route dans le pont {bridge}. Supprimez d'abord la route.",
-      "bridge_content_needs_rule": "La route enregistre le contenu des messages, mais la clé du pont n’a aucune règle de lecture qui masque, cache ou hache quoi que ce soit. Ajoutez une telle règle ou confirmez « Enregistrer le contenu complet ».",
-      "bridge_content_conceals_nothing": "La règle de lecture de la clé du pont ne cache rien : le journal recevrait tout le contenu. Cachez, masquez ou hachez au moins un champ, ou confirmez « Enregistrer le contenu complet ».",
+      "bridge_content_needs_rule": "La route garde le contenu, mais la clé du pont n’a pas de règle de lecture qui masque ou hache quelque chose. Ajoutez une telle règle ou choisissez « Contenu complet sans masquage » sur la fiche du topic.",
+      "bridge_content_conceals_nothing": "La règle de lecture de la clé du pont ne masque rien : le journal recevrait tout le contenu. Masquez ou hachez au moins un champ, ou choisissez « Contenu complet sans masquage » sur la fiche du topic.",
       "log_secret_unavailable": "Aucun nœud n’a le mot de passe de la base du journal, elle ne peut donc pas être interrogée. Définissez le mot de passe du pont sur l’un des nœuds.",
       "log_timeout": "La base du journal n’a pas répondu en 5 secondes. Réduisez la plage de temps ou les filtres.",
       "log_backend_error": "Le journal n’a pas pu être lu. Vérifiez la connexion du pont à la base.",
@@ -20885,7 +20961,7 @@
         "retentionDays": "Rétention de 1 à 3650 jours.",
         "maxFileMb": "Le seuil est d'au moins 1 Mo."
       },
-      "script_title": "Script SQL de la table du journal",
+      "script_title": "Script SQL pour l’administrateur de la base",
       "script_lead": "Voici la table du journal. Transmettez le script à l'administrateur si le compte du pont ne peut pas créer de tables.",
       "script_loading": "Chargement du script...",
       "script_note": "Rien n'est exécuté sur votre base depuis cette fenêtre.",
@@ -20921,7 +20997,12 @@
       "created_next": "Activez le pont. Puis, sur la page d'un topic, ouvrez « Journal en base de données », activez-le et choisissez ce pont. Métadonnées seules par défaut.",
       "file_id": "<identifiant du pont>",
       "file_edit": "Modifier les réglages du fichier",
-      "created_sub": "Il a sa propre clé. Il n’a pas de routes : vous activez les topics depuis leurs pages."
+      "created_sub": "Il a sa propre clé. Il n’a pas de routes : vous activez les topics depuis leurs pages.",
+      "mode_content_full": "Contenu complet sans masquage",
+      "script_which": "Quel script",
+      "script_journal": "Table du journal",
+      "script_stats": "Tables des statistiques",
+      "script_stats_lead": "Les tables de l’historique partagé des statistiques, dans la même base et le même schéma. Transmettez le script à l’administrateur si le compte du pont ne peut pas créer de tables."
     },
     "journal_key": {
       "attempted": "tentative : {value}",
@@ -21064,7 +21145,9 @@
       "maintenance_permission_denied": "le compte ne peut pas supprimer les anciennes lignes",
       "partition_missing": "la partition du jour manque dans la table",
       "permission_denied": "la base a refusé l'écriture : droits insuffisants",
-      "table_missing": "la table du journal n'existe pas"
+      "table_missing": "la table du journal n'existe pas",
+      "content_needs_rule": "la clé du pont n’a pas de règle de masquage, le contenu n’est pas enregistré",
+      "rule_conceals_nothing": "la règle de la clé du pont ne masque rien, le contenu n’est pas enregistré"
     },
     "list": {
       "add": "Ajouter un pont",
@@ -21426,7 +21509,7 @@
       "access_refused": "Connexion refusée",
       "bridge_disabled": "Suspendu",
       "chart_lone": "Un seul échantillon : {count} {n|message|messages} à {time}.",
-      "chart_note": "Messages par quart d'heure, depuis ce node uniquement.",
+      "chart_note": "Messages par quart d’heure, depuis ce node uniquement.",
       "chart_series": "Messages",
       "chart_title": "Dernières 24 heures",
       "chart_value": "{count} {n|message|messages}",
@@ -21532,7 +21615,7 @@
         "check_listener_kafka": "Vérifiez que ce port utilise le même chiffrement et la même connexion que ceux choisis ici (un autre port Kafka peut exiger TLS ou un identifiant) et que Kafka annonce une adresse joignable depuis ce nœud.",
         "check_listener": "Vérifiez que le port et le chiffrement correspondent à ce serveur."
       },
-      "lead": "Nous testons depuis ce node, étape par étape. Nous ne modifions rien et n'envoyons aucun message.",
+      "lead": "Nous testons depuis ce node, étape par étape. Nous ne modifions rien et n’envoyons aucun message.",
       "loopback_dev_only": "Les adresses loopback et localhost ne sont autorisées que dans l'environnement Dev.",
       "ms": "{ms} ms",
       "msg": {

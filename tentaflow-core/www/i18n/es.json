@@ -6534,6 +6534,20 @@
     "default": {
       "title": "Permisos por defecto (reserva)",
       "description": "Se aplican cuando ni el usuario ni ninguno de sus grupos tiene una concesión explícita."
+    },
+    "permission_name": {
+      "bus_read": "Ver el bus",
+      "bus_write": "Publicar y consumir",
+      "bus_admin": "Administrar el bus",
+      "bus_log": "Registro: consulta",
+      "bus_bridge": "Puentes"
+    },
+    "permission_desc": {
+      "bus_read": "Consultar tópicos, particiones, grupos de consumidores, DLQ y mensajes de esta instancia.",
+      "bus_write": "Publicar mensajes y abrir consumidores en los tópicos de esta instancia.",
+      "bus_admin": "Crear y borrar tópicos, reiniciar offsets, editar permisos, reglas de ocultación, cuotas, esquemas y réplicas. Requiere el rol Admin.",
+      "bus_log": "Consultar el registro de mensajes: tópico, hora, clave, partición, offset y, si el puente lo guarda, el contenido: enmascarado, o completo sin enmascarar cuando la ruta lo confirma. Separado de la administración y de los puentes; cada consulta se audita.",
+      "bus_bridge": "Crear, cambiar y borrar puentes hacia sistemas externos (Kafka, MQTT, RabbitMQ). Los datos salen del bus por un puente, así que es un permiso aparte. Requiere el rol Admin."
     }
   },
   "addon_oauth": {
@@ -12783,7 +12797,7 @@
       "status_denied": "Sin acceso",
       "status_degraded": "En marcha sin {count} {n|node|nodos}",
       "status_catching_up": "En marcha, las copias se están poniendo al día",
-      "chip_nodes": "{count} {n|node|nodos}",
+      "chip_nodes": "{count} {n|nodo|nodos} con particiones",
       "chip_nodes_partial": "{up} de {total} {n|node|nodos}",
       "chip_version": "versión {v}",
       "meta_instance": "instancia {name}",
@@ -15119,7 +15133,7 @@
         "no_answer": "El node no respondió a tiempo.",
         "refused": "El node rechazó responder.",
         "bad_reply": "No se pudo leer la respuesta del node.",
-        "membership_unknown": "No se conoce la lista de nodes, por lo que solo se muestran los datos de este node."
+        "membership_unknown": "No se conoce la lista de nodos, por lo que solo se muestran los datos de este nodo."
       },
       "history": {
         "shared_unavailable": "Base común no disponible, datos de los nodes.",
@@ -15184,10 +15198,10 @@
       "missing_text": "Las cifras de abajo están incompletas. Un nodo se añade solo en cuanto vuelve a responder.",
       "alarms_title": "El envío a la base compartida requiere atención",
       "partial_title": "Ves las estadísticas de {visible} de {total} {n|topic|topics}",
-      "partial_text": "Solo se muestra aquello a lo que tienes acceso: tus topics y los flujos y puentes que los usan. Los totales cubren solo esas filas. Los demás topics los ve un administrador.",
+      "partial_text": "Solo se muestra aquello a lo que tienes acceso: tus tópicos y los flujos y puentes que los usan. Los totales cubren solo esas filas. El recuento incluye los tópicos de usuario, no los técnicos; un tópico sin tráfico en el periodo no tiene fila. Un administrador ve el resto.",
       "range_chip": "{from} - {to}",
-      "nodes_all": "Datos de todos los nodos ({count} de {count})",
-      "nodes_partial": "Datos de {count} de {total} {n|nodo|nodos}",
+      "nodes_all": "Respondieron todos los nodos: {count} de {count}",
+      "nodes_partial": "Nodos que respondieron: {count} de {total}",
       "resolution": "Gráfico: un punto cada {span}",
       "source": {
         "shared": "Fuente: base PostgreSQL compartida",
@@ -15293,8 +15307,14 @@
           "time_p50_ms": "Tiempo p50 ms",
           "time_p95_ms": "Tiempo p95 ms",
           "time_p99_ms": "Tiempo p99 ms",
-          "time_max_ms": "Tiempo máx. ms"
-        }
+          "time_max_ms": "Tiempo máx. ms",
+          "flow_id": "id del flujo",
+          "step_id": "id del paso",
+          "nodes_answered": "nodos con datos",
+          "nodes_total": "nodos en total"
+        },
+        "missing": "El archivo no incluye los datos de los nodos que no respondieron: {nodes}.",
+        "retention": "Los datos se conservan desde {since}: el archivo solo cubre ese tiempo."
       },
       "settings": {
         "button": "Ajustes",
@@ -15365,13 +15385,39 @@
           "storage": "Forma de guardado desconocida.",
           "minute_retention": "La retención de datos por minuto está fuera de rango.",
           "hour_retention": "La retención de datos por hora está fuera de rango."
-        }
+        },
+        "script_hint": "Si la cuenta del puente no puede crear tablas, el administrador de la base las crea con el script.",
+        "script_show": "Mostrar el script SQL de estadísticas",
+        "saved_unread": "Los ajustes se guardaron, pero no se pudieron volver a leer. Abre la ventana de nuevo para comprobarlos."
       },
       "this_node": "Este nodo",
       "errors": {
         "stats_too_many_live": "Hay demasiadas vistas en directo distintas de esta instancia abiertas. Cierre alguna o elija el mismo intervalo y filtros que otra vista.",
         "stats_instance_gone": "La instancia ya no se ejecuta en este node, por lo que las estadísticas en directo se detuvieron.",
         "stats_membership_revoked": "Ya no es miembro de esta organización, por lo que las estadísticas en directo se detuvieron."
+      },
+      "search": "Buscar en la tabla",
+      "search_none": "Ninguna fila coincide con la búsqueda.",
+      "total_shown": "Total (filas mostradas)",
+      "chart": {
+        "column": "Gráfico",
+        "add_row": "Mostrar en el gráfico: {name}",
+        "remove_row": "Quitar del gráfico: {name}",
+        "busiest": "El gráfico muestra las más usadas.",
+        "chosen": "Filas elegidas para el gráfico: {count}",
+        "clear": "Mostrar las más usadas",
+        "full": "El gráfico admite como máximo {max} filas. Quita una para añadir otra."
+      },
+      "flow_choose": "Elegir un flujo",
+      "flow_choose_title": "Elige un flujo",
+      "flow_choose_text": "Los pasos se muestran de un flujo. Elígelo en la lista encima de la tabla.",
+      "flows_partial_title": "La lista de flujos puede estar incompleta",
+      "flows_partial_text": "Sin respuesta: {nodes}. Los flujos que solo se ejecutaron allí no aparecen.",
+      "retention": {
+        "partial_title": "Los datos se conservan desde {since}",
+        "partial_text": "La retención eliminó la parte anterior del periodo elegido. Las cifras solo cubren el tiempo desde {since}.",
+        "none_title": "El periodo elegido es anterior a los datos conservados (desde {since})",
+        "none_text": "Las estadísticas de este periodo ya no se conservan. Eso no significa que no hubiera tráfico. Elija un periodo posterior a {since}."
       }
     },
     "journal": {
@@ -15390,7 +15436,7 @@
       "to": "Hasta",
       "partition": "Partición",
       "all": "todas",
-      "all_topics": "Todos los tópicos",
+      "all_topics": "Todos los tópicos disponibles",
       "offset": "Número de mensaje (offset)",
       "correlation": "Id de correlación",
       "key": "Clave del mensaje",
@@ -15411,8 +15457,8 @@
       "col_content": "Contenido",
       "newer": "Más recientes",
       "older": "Más antiguos",
-      "audit_note": "La consulta del registro queda anotada en el registro de auditoría: quién, cuándo y con qué filtros. El contenido solo se muestra enmascarado y solo para los tópicos que puedes leer.",
-      "key_note": "La búsqueda por clave compara un hash, así que escribe el valor exacto; abarca las filas escritas desde la última rotación de la clave de hash de la organización. Algunos mensajes no tienen clave ni id de correlación y muestran un guion.",
+      "audit_note": "La consulta del registro queda anotada en el registro de auditoría: quién, cuándo y con qué filtros. Solo ves filas de los tópicos que puedes leer; las demás no aparecen. El contenido se muestra si el puente lo guardó: enmascarado, o completo sin enmascarar, siempre a través de tus propias reglas de ocultación.",
+      "key_note": "La búsqueda por clave compara un hash, así que escribe el valor exacto. Algunos mensajes no tienen clave ni id de correlación y muestran un guion.",
       "lead": "Registros de mensajes del puente \"{name}\" ({backend}). Las filas nuevas aparecen tras un segundo aproximadamente; \"Actualizar\" vuelve a leer.",
       "lead_none": "Registros de mensajes de los puentes de registro.",
       "backend_sqlite": "archivo SQLite en los nodos",
@@ -15423,7 +15469,7 @@
       "state": {
         "none": "solo metadatos",
         "masked": "contenido enmascarado",
-        "full": "contenido completo",
+        "full": "contenido completo sin enmascarar",
         "truncated": "contenido truncado",
         "omitted_binary": "binario, contenido no guardado",
         "omitted_error": "contenido omitido (no se pudo enmascarar)"
@@ -15441,14 +15487,19 @@
         "headers": "Cabeceras",
         "trace": "Ver rastro (id de correlación)",
         "gone": "Esta fila ya no está en el registro.",
-        "hidden": "No se muestra el contenido: no puedes leer el tópico {topic}.",
+        "hidden": "No se muestra el contenido. Posibles motivos: no puedes leer el tópico {topic}, el tópico se eliminó o lleva datos binarios, o un mensaje recortado no puede pasar por tus reglas de ocultación.",
         "no_content": "El registro no guarda contenido de esta fila.",
         "content_masked": "Contenido enmascarado",
-        "content_full": "Contenido completo",
+        "content_full": "Contenido completo sin enmascarar",
         "content_truncated": "Contenido truncado al guardar",
-        "content_note": "Es el contenido tal como se guardó en el registro. El original no está en el registro.",
         "cut": "Se muestran solo los primeros 64 KB.",
-        "audited": "La visualización del contenido quedó en el registro de auditoría."
+        "audited": "La visualización del contenido quedó en el registro de auditoría.",
+        "content_note_masked": "El registro guardó este contenido enmascarado; no contiene el original. Tus propias reglas pueden ocultar más campos.",
+        "content_note_full": "El registro guardó este contenido sin enmascarar, datos personales incluidos. Tus propias reglas pueden ocultar campos en esta vista.",
+        "content_note_truncated": "El registro solo guardó el principio de este contenido porque superaba el límite del puente. Si se enmascaró depende del modo de la ruta en ese momento.",
+        "copy": "Copiar contenido",
+        "copied": "Contenido copiado tal como está en el registro.",
+        "copy_failed": "El navegador no permitió copiar. Selecciona el texto y cópialo a mano."
       },
       "denied_title": "No puedes consultar el registro",
       "denied_text": "El registro muestra quién envió qué, cuándo y a qué tópico, así que solo pueden consultarlo quienes tienen el permiso \"Registro: consulta\" (bus.log). Ver TentaBus o ser administrador no lo da.",
@@ -15457,7 +15508,7 @@
         "who": "Quién lo concede",
         "who_text": "Un administrador de la organización, en la matriz de permisos de TentaBus, columna \"LOG\" de un grupo al que pertenezcas.",
         "see": "Qué verás",
-        "see_text": "Los metadatos; el contenido solo enmascarado y solo de los tópicos que puedes leer.",
+        "see_text": "Los metadatos, y el contenido donde el puente lo guarda: enmascarado, o completo sin enmascarar. Siempre solo de los tópicos que puedes leer y a través de tus reglas de ocultación.",
         "audit": "Auditoría",
         "audit_text": "Cada consulta queda registrada: quién, cuándo y con qué filtros."
       },
@@ -15472,17 +15523,32 @@
         "refused": "{node}: rechazó la consulta.",
         "query_failed": "{node}: no se pudo leer su archivo de registro.",
         "key_unavailable": "{node}: no tiene la clave para buscar por clave de mensaje.",
-        "membership_unknown": "{node}: no se sabe qué nodos alojan el registro; la lista puede estar incompleta."
+        "membership_unknown": "No se sabe qué nodos alojan el diario.",
+        "rights_mismatch": "{node}: respondió con filas de topics que no puede leer, así que se descartó toda su respuesta. Actualice ese nodo o inténtelo más tarde."
       },
       "missing_rows": "Las filas no se han perdido; volverán cuando vuelva el nodo.",
       "range_chip": "{from} a {to}",
-      "nodes_chip": "Datos de {answered} de {total} nodos",
+      "nodes_chip": "Nodos que respondieron: {answered} de {total}",
       "data_from_pg": "Datos de PostgreSQL",
       "trace_chip": "Rastro: {rows} {n|fila|filas} en {topics} {t|tópico|tópicos}",
       "duplicates": "Duplicados de dos nodos eliminados: {count}",
       "empty_title": "Sin filas",
       "empty_text": "No hay filas para este periodo y estos filtros.",
-      "page_note": "En esta página: {count} {n|fila|filas}. Las páginas se cargan desde la fila más reciente, así que los mensajes nuevos no mueven la lista."
+      "page_note": "En esta página: {count} {n|fila|filas}. Las páginas se cargan desde la fila más reciente, así que los mensajes nuevos no mueven la lista.",
+      "key_since": "La búsqueda por clave abarca las filas escritas desde {since}. Las anteriores no se pueden encontrar por clave.",
+      "key_unavailable": "La búsqueda por clave todavía no funciona: la organización no tiene clave de hash. Se crea cuando un administrador añade la primera regla \"Aplicar hash\" en la ocultación de datos de un tópico. Las filas escritas antes no se podrán encontrar por clave.",
+      "show_row": "Mostrar contenido: {time}, offset {offset}",
+      "details": "Detalles",
+      "details_row": "Detalles: {time}, offset {offset}",
+      "partition_invalid": "Escribe un número entero de 0 a {max}.",
+      "offset_invalid": "Escribe un número entero desde 0.",
+      "topic_denied_title": "No puedes leer el tópico {topic}",
+      "topic_denied_text": "El registro solo muestra los tópicos que puedes leer. Los demás filtros no cambian.",
+      "bridge_gone_option": "(puente eliminado)",
+      "bridge_gone_title": "Este puente ya no existe",
+      "bridge_gone_text": "El puente cuyo registro debía abrirse se eliminó o ya no lleva registro. No se muestra otro registro en su lugar: elige un puente de la lista.",
+      "missing_rows_other": "La lista puede estar incompleta.",
+      "missing_title_unknown": "La lista puede estar incompleta"
     },
     "journal_topic": {
       "explain": "Registro de los mensajes de este tópico fuera de TentaBus: en tu base PostgreSQL o en un archivo SQLite de un nodo.",
@@ -15500,18 +15566,18 @@
       "content_text": "Además de los metadatos guardamos el contenido tras las reglas de ocultación para la clave del puente. Los campos ocultos o con hash también lo están en el registro y no se puede recuperar el original.",
       "rule": {
         "ok": "Existe una regla de ocultación para la clave \"Puente: {key}\". Al registro solo llega lo que la regla deja pasar.",
-        "needs_rule": "Este tópico no tiene regla de ocultación para la clave \"Puente: {key}\", así que no se puede guardar el contenido: podría incluir datos personales completos. Añade una regla (enmascarar o aplicar hash) para esa clave.",
-        "conceals_nothing": "La regla de la clave \"Puente: {key}\" no oculta, enmascara ni aplica hash a nada, así que no se puede guardar el contenido. Añade máscara o hash.",
-        "key_refused": "Este tópico solo tiene reglas para sujetos concretos y rechaza las claves, incluida \"Puente: {key}\". Añade una regla para todos o para esa clave.",
+        "needs_rule": "Este tópico no tiene regla de ocultación para la clave \"Puente: {key}\", así que no se puede guardar contenido enmascarado. Añade una regla (enmascarar o aplicar hash a campos) para esa clave, o elige contenido completo sin enmascarar y confírmalo con el nombre del tópico.",
+        "conceals_nothing": "La regla de la clave \"Puente: {key}\" no oculta, enmascara ni aplica hash a nada, así que no se puede guardar contenido enmascarado. Añade una máscara o un hash, o elige contenido completo sin enmascarar.",
+        "key_refused": "Este tópico solo tiene reglas para sujetos concretos y rechaza las claves, incluida \"Puente: {key}\", así que no se puede guardar ningún contenido, ni siquiera completo. Añade una regla para esa clave.",
         "binary": "Este tópico lleva datos binarios: su contenido nunca se guarda, solo los metadatos.",
         "confirmed": "Nombre del tópico confirmado: el contenido se puede guardar completo, porque ninguna regla de la clave \"Puente: {key}\" oculta nada en él. Incluirá datos personales."
       },
       "add_rule": "Añadir regla de ocultación para esta clave",
-      "confirm_label": "Guardar el contenido completo igualmente: escribe el nombre del tópico",
+      "confirm_label": "Confirmar contenido completo: escribe el nombre del tópico",
       "confirm_note": "Escribe exactamente \"{topic}\" para confirmar que se guardará todo el contenido, datos personales incluidos. La confirmación queda en el registro de auditoría.",
       "max_payload": "Contenido máximo guardado",
       "max_note": "El contenido más largo se corta y la fila se marca como \"truncado\". Los metadatos se guardan siempre. De 1 a 8192 KB.",
-      "max_na": "Solo se aplica a \"Contenido enmascarado\".",
+      "max_na": "Solo se aplica cuando se guarda contenido.",
       "max_invalid": "Introduce un número de 1 a {max}.",
       "status_of": "Estado del puente \"{name}\"",
       "effect": {
@@ -15531,7 +15597,17 @@
       "none_title": "Todavía no hay puente de registro",
       "none_text": "Crea un puente \"Registro de mensajes\" y activa aquí el registro de este tópico.",
       "add_bridge": "Añadir puente de registro",
-      "saved": "Ajustes del registro guardados"
+      "saved": "Ajustes del registro guardados",
+      "full": "Contenido completo sin enmascarar",
+      "full_text": "Guardamos todo el contenido, datos personales incluidos, cuando las reglas de la clave del puente no ocultan nada. Requiere escribir el nombre del tópico y queda en el registro de auditoría.",
+      "full_pill": "con datos personales",
+      "full_masked_now": "La regla de la clave \"Puente: {key}\" ahora oculta campos, así que pese a la confirmación el registro recibe contenido enmascarado. Elige \"Contenido enmascarado\" para quitar la confirmación.",
+      "stopped_title": "El registro está detenido",
+      "stopped": {
+        "needs_rule": "El puente \"{key}\" debe guardar contenido, pero su clave no tiene regla de ocultación en este tópico. Nada llega al registro. Añade una regla para la clave; el puente se pone al día mientras el tópico conserve los mensajes.",
+        "conceals_nothing": "La regla de la clave del puente \"{key}\" ya no oculta nada y la ruta guarda contenido enmascarado. Nada llega al registro. Añade una máscara o un hash, o cambia a contenido completo sin enmascarar.",
+        "key_refused": "El tópico rechaza la clave del puente \"{key}\" porque solo tiene reglas para sujetos concretos. Nada llega al registro. Añade una regla para la clave; el puente se pone al día mientras el tópico conserve los mensajes."
+      }
     }
   },
   "composer": {
@@ -20536,8 +20612,8 @@
       "other": "El puente informó de un estado que esta versión de la aplicación no sabe describir.",
       "secret_missing": "Falta el secreto «{secret}», sin el cual el puente no puede conectarse.",
       "topic_environment_mismatch": "El tópico es del entorno «{topic}», y este node funciona en el entorno «{node}».",
-      "journal_content_needs_rule": "La ruta guarda contenido, pero la clave del puente no tiene regla de lectura en el topic {topic}. Añada una regla o confirme guardar el contenido completo.",
-      "journal_rule_conceals_nothing": "La regla de lectura en el topic {topic} ya no oculta nada. Añada una máscara u ocultación, o confirme guardar el contenido completo."
+      "journal_content_needs_rule": "La ruta guarda contenido, pero la clave del puente no tiene regla de ocultación en el tópico {topic}. Añade una regla para la clave del puente en la ocultación de datos.",
+      "journal_rule_conceals_nothing": "La regla de lectura de la clave del puente en el tópico {topic} ya no oculta nada. Añade una máscara o un hash, o elige contenido completo sin enmascarar en la ficha del tópico."
     },
     "direction": {
       "both": "En ambos sentidos",
@@ -20620,8 +20696,8 @@
       },
       "server_says": "El servidor indica: {detail}",
       "topic_used_by_bridge": "El tema {topic} no se puede eliminar: tiene una ruta en el puente {bridge}. Elimine primero la ruta.",
-      "bridge_content_needs_rule": "La ruta guarda el contenido de los mensajes, pero la clave del puente no tiene una regla de lectura que oculte, enmascare o aplique hash a algo. Añada esa regla o confirme «Guardar el contenido completo».",
-      "bridge_content_conceals_nothing": "La regla de lectura de la clave del puente no oculta nada, así que el diario recibiría todo el contenido. Oculte, enmascare o aplique hash al menos a un campo, o confirme «Guardar el contenido completo».",
+      "bridge_content_needs_rule": "La ruta guarda el contenido, pero la clave del puente no tiene una regla de lectura que oculte, enmascare o aplique hash. Añade esa regla o elige \"Contenido completo sin enmascarar\" en la ficha del tópico.",
+      "bridge_content_conceals_nothing": "La regla de lectura de la clave del puente no oculta nada, así que el registro recibiría todo el contenido. Oculta, enmascara o aplica hash al menos a un campo, o elige \"Contenido completo sin enmascarar\" en la ficha del tópico.",
       "log_secret_unavailable": "Ningún nodo tiene la contraseña de la base del diario, por lo que no se puede consultar. Defina la contraseña del puente en uno de los nodos.",
       "log_timeout": "La base del diario no respondió en 5 segundos. Reduzca el intervalo de tiempo o los filtros.",
       "log_backend_error": "No se pudo leer el diario. Compruebe la conexión del puente con la base.",
@@ -20885,7 +20961,7 @@
         "retentionDays": "Retención de 1 a 3650 días.",
         "maxFileMb": "El umbral es de al menos 1 MB."
       },
-      "script_title": "Script SQL de la tabla del registro",
+      "script_title": "Script SQL para el administrador de la base",
       "script_lead": "Así es la tabla del registro. Entrega el script al administrador si la cuenta del puente no puede crear tablas.",
       "script_loading": "Obteniendo el script...",
       "script_note": "Desde esta ventana no se ejecuta nada en tu base.",
@@ -20921,7 +20997,12 @@
       "created_next": "Activa el puente. Después, en la página de un tópico abre \"Registro en base de datos\", actívalo y elige este puente. Por defecto solo metadatos.",
       "file_id": "<identificador del puente>",
       "file_edit": "Cambiar ajustes del archivo",
-      "created_sub": "Tiene su propia clave. No tiene rutas: los tópicos se activan desde sus páginas."
+      "created_sub": "Tiene su propia clave. No tiene rutas: los tópicos se activan desde sus páginas.",
+      "mode_content_full": "Contenido completo sin enmascarar",
+      "script_which": "Qué script",
+      "script_journal": "Tabla del registro",
+      "script_stats": "Tablas de estadísticas",
+      "script_stats_lead": "Las tablas del historial compartido de estadísticas en la misma base y esquema. Entrega el script al administrador si la cuenta del puente no puede crear tablas."
     },
     "journal_key": {
       "attempted": "intento: {value}",
@@ -21064,7 +21145,9 @@
       "maintenance_permission_denied": "la cuenta no puede borrar filas antiguas",
       "partition_missing": "falta la partición de hoy en la tabla",
       "permission_denied": "la base rechazó la escritura: faltan permisos",
-      "table_missing": "no existe la tabla del registro"
+      "table_missing": "no existe la tabla del registro",
+      "content_needs_rule": "la clave del puente no tiene regla de ocultación, el contenido no se guarda",
+      "rule_conceals_nothing": "la regla de la clave del puente no oculta nada, el contenido no se guarda"
     },
     "list": {
       "add": "Añadir puente",

@@ -9,6 +9,7 @@ import { I18n } from '/js/i18n.js';
 import { setText, setAttr, patchHtml, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes, loadErrorKind } from '/js/modules/tentabus/format.js';
 import { windowEl } from '/js/modules/tentabus/windows.js';
+import { copyText } from '/js/modules/tentabus/schema-detail.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -32,6 +33,10 @@ const STATES = ['none', 'masked', 'full', 'truncated', 'omitted_binary', 'omitte
 const WITH_CONTENT = new Set(['masked', 'full', 'truncated']);
 const DASH = '-';
 const HASH_SHOWN = 12;
+/** The largest values the number filters can hold on the wire and in the page. */
+/** Why a node gives no rows only for now: its rows are back when it is. */
+const PASSING_REASONS = new Set(['unreachable', 'no_answer']);
+const NUMBER_MAX = { partition: 4294967295, offset: Number.MAX_SAFE_INTEGER };
 
 const intOrNull = (text) => (/^\d+$/.test(String(text).trim()) ? Number(String(text).trim()) : null);
 
@@ -70,13 +75,44 @@ function when(ms) {
 const minuteWhen = (ms) => new Intl.DateTimeFormat(I18n.getLanguage(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms));
 const fullWhen = (ms) => new Intl.DateTimeFormat(I18n.getLanguage(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false }).format(new Date(ms));
 
-/** JSON shown indented; anything else as it is stored. */
+/** Whether a number filter can be sent as typed: empty (left out) or a whole number the query can carry. */
+export function numberFilterValid(role, text) {
+  const value = String(text).trim();
+  return value === '' || (/^\d+$/.test(value) && Number(value) <= NUMBER_MAX[role]);
+}
+
+// Strings, punctuation, or a run of anything else (numbers, true, false, null).
+const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g;
+
+/**
+ * JSON shown indented; anything else as it is stored. Only the white space between tokens is made anew: every
+ * string and number is copied as written, so a number a browser cannot hold (2^53+1, 1.10, 1e400) is not changed.
+ */
 export function prettyContent(text) {
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    JSON.parse(text);
   } catch {
     return text;
   }
+  const tokens = String(text).match(JSON_TOKEN) || [];
+  let depth = 0;
+  let out = '';
+  const line = () => `\n${'  '.repeat(depth)}`;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === '{' || token === '[') {
+      const close = token === '{' ? '}' : ']';
+      if (tokens[i + 1] === close) { out += token + close; i += 1; continue; }
+      depth += 1;
+      out += token + line();
+    } else if (token === '}' || token === ']') {
+      depth -= 1;
+      out += line() + token;
+    } else if (token === ',') out += token + line();
+    else if (token === ':') out += ': ';
+    else out += token;
+  }
+  return out;
 }
 
 function skeletonHtml() {
@@ -91,6 +127,7 @@ function skeletonHtml() {
       <div class="stack" data-role="state"></div>
       <div class="stack" data-role="body" hidden>
         <div data-role="missing"></div>
+        <div data-role="gone"></div>
         <tf-alert tone="info" message="${escapeAttr(J('audit_note'))}"></tf-alert>
         <div class="section-card">
           <div class="tf-toolbar">
@@ -114,10 +151,11 @@ function skeletonHtml() {
             <tf-button variant="ghost" data-role="clear">${escapeHtml(J('clear'))}</tf-button>
           </div>
           <div class="tb-stats-note" data-role="range-note" hidden>${escapeHtml(J('range_invalid'))}</div>
+          <div class="tb-stats-note" data-role="key-state"></div>
         </div>
         <div class="tb-stats-chips" data-role="chips"></div>
         <div class="section-card">
-          <tf-table data-role="table" variant="flush">
+          <tf-table data-role="table" class="tb-journal-table" variant="flush">
             <tf-column key="time" label="${escapeAttr(J('col_time'))}" renderer="html"></tf-column>
             <tf-column key="topic" label="${escapeAttr(J('col_topic'))}" renderer="html"></tf-column>
             <tf-column key="partition" label="${escapeAttr(J('col_partition'))}" renderer="num" priority="low"></tf-column>
@@ -159,6 +197,15 @@ export function createJournalView(ctx) {
   let sourcesTurn = 0;
   let range = null;
   let wanted = null;
+  /** Topics the server lets this person see in the journal; `null` until it says. */
+  let readable = null;
+  let keySinceMs = null;
+  /** The topic the server refused, while the filters still name it. */
+  let deniedTopic = '';
+  /** A load was dropped because the tab was left: it starts again on return. */
+  let stale = false;
+  /** The sources are being read, so there is nothing to drop quietly. */
+  let listing = false;
 
   const q = (role) => body?.querySelector(`[data-role="${role}"]`);
   const source = () => (sources || []).find((s) => s.bridgeId === filters.bridgeId) || null;
@@ -166,23 +213,31 @@ export function createJournalView(ctx) {
 
   async function loadSources() {
     const mine = ++sourcesTurn;
+    listing = true;
+    let applied = false;
     try {
       const reply = await ctx.call('busLogSourcesRequest', { instanceId: ctx.instanceId() });
       if (mine !== sourcesTurn) return;
       sources = reply.sources || [];
+      readable = reply.readableTopics ? new Set(reply.readableTopics) : null;
+      keySinceMs = reply.keySearchSinceMs != null ? Number(reply.keySearchSinceMs) : null;
       denied = false;
       failure = null;
       if (wanted) {
         filters = { ...blank(), ...wanted };
         wanted = null;
+        applied = true;
       }
-      if (!sources.some((s) => s.bridgeId === filters.bridgeId)) filters.bridgeId = sources[0]?.bridgeId || '';
+      // A journal the person or a topic chose stays chosen when it is gone: the screen says so instead of showing another one's rows.
+      if (!filters.bridgeId) filters.bridgeId = sources[0]?.bridgeId || '';
     } catch (err) {
       if (mine !== sourcesTurn) return;
       if (loadErrorKind(err) === 'denied') { denied = true; sources = null; } else failure = err;
     }
+    listing = false;
     paint();
-    if (sources?.length) search();
+    if (applied) syncControls();
+    if (sources?.length && !denied) search();
   }
 
   // Table rows carry only the key: a reply row holds a BigInt, which the
@@ -194,6 +249,7 @@ export function createJournalView(ctx) {
     const mine = ++turn;
     loading = true;
     failure = null;
+    deniedTopic = '';
     paint();
     try {
       const reply = await ctx.call('busLogQueryRequest', {
@@ -205,11 +261,30 @@ export function createJournalView(ctx) {
       range = { fromMs: reply.fromMs, toMs: reply.toMs };
     } catch (err) {
       if (mine !== turn) return;
-      if (loadErrorKind(err) === 'denied') denied = true;
+      // Only the chosen topic is refused: the journal and the other filters stay.
+      if (/bus\.log_topic_denied/.test(err?.message || '')) { deniedTopic = filters.topic; answer = null; }
+      else if (loadErrorKind(err) === 'denied') denied = true;
       else failure = err;
     }
     loading = false;
     paint();
+  }
+
+  /** Marks the first number filter that cannot be sent and puts the cursor in it. */
+  function numbersValid() {
+    let valid = true;
+    for (const role of Object.keys(NUMBER_MAX)) {
+      const el = q(role);
+      if (!el) continue;
+      const unreadable = el.querySelector('input')?.validity?.badInput === true;
+      const bad = unreadable || !numberFilterValid(role, el.value || '');
+      // Writing the error redraws the field from its attribute, so what was typed is stored there first.
+      if (!unreadable) el.value = el.value;
+      if (bad && valid) el.focus();
+      setAttr(el, 'error', bad ? J(`${role}_invalid`, { max: String(NUMBER_MAX[role]) }) : null);
+      if (bad) valid = false;
+    }
+    return valid;
   }
 
   function search() {
@@ -217,7 +292,10 @@ export function createJournalView(ctx) {
     const note = q('range-note');
     if (note) note.hidden = range != null;
     answer = null;
-    if (!range || !filters.bridgeId) { turn += 1; loading = false; paint(); return; }
+    failure = null;
+    deniedTopic = '';
+    const valid = numbersValid();
+    if (!valid || !range || !source()) { turn += 1; loading = false; paint(); return; }
     fetchPage(null, 'older');
   }
 
@@ -226,6 +304,22 @@ export function createJournalView(ctx) {
       const el = q(role);
       if (el) filters[role] = el.value || '';
     }
+  }
+
+  /** Writes every filter into its control: what is searched is what the screen shows. */
+  function syncControls() {
+    if (!body) return;
+    for (const role of ['partition', 'offset', 'correlationId', 'key', 'from', 'to']) {
+      const el = q(role);
+      el.removeAttribute('error');
+      el.value = filters[role];
+    }
+    q('period').value = filters.period;
+    q('range').hidden = filters.period !== 'custom';
+    q('bridge').value = filters.bridgeId;
+    q('topic').value = filters.topic;
+    q('payloadState').value = filters.payloadState;
+    q('limit').value = String(filters.limit);
   }
 
   function wire() {
@@ -242,9 +336,7 @@ export function createJournalView(ctx) {
     q('search').addEventListener('click', () => { sync(); search(); });
     q('clear').addEventListener('click', () => {
       filters = { ...blank(), bridgeId: filters.bridgeId, limit: filters.limit };
-      for (const role of ['partition', 'offset', 'correlationId', 'key', 'from', 'to']) q(role).value = '';
-      q('period').value = filters.period;
-      q('range').hidden = true;
+      syncControls();
       search();
     });
     body.querySelector('.tb-journal').addEventListener('keydown', (e) => {
@@ -254,21 +346,23 @@ export function createJournalView(ctx) {
     q('newer').addEventListener('click', () => { if (answer?.newer) fetchPage(answer.newer, 'newer'); });
     const table = q('table');
     table.addEventListener('row-click', (e) => openRow(rowOf(e.detail?.row?._key)));
-    table.rowActionsKey = (row) => row._state;
+    // Every row has a button: the details of a row without content are reachable from the keyboard too.
+    table.rowActionsKey = (row) => `${row._state}|${row._key}`;
     table.rowActions = (row, idx, currentRow) => {
       const live = () => currentRow?.() ?? row;
-      if (!WITH_CONTENT.has(row._state)) {
-        const note = document.createElement('span');
-        note.className = 'tf-table__cell-sub';
-        note.textContent = J(`state.${row._state}`);
-        return note;
-      }
+      const content = WITH_CONTENT.has(row._state);
       const b = document.createElement('tf-button');
-      b.setAttribute('variant', 'secondary');
+      b.setAttribute('variant', content ? 'secondary' : 'ghost');
       b.setAttribute('size', 'sm');
-      b.setAttribute('icon', 'eye');
-      b.textContent = J('show');
-      b.addEventListener('click', (ev) => { ev.stopPropagation(); openRow(rowOf(live()._key)); });
+      b.setAttribute('icon', content ? 'eye' : 'info');
+      b.setAttribute('aria-label', J(content ? 'show_row' : 'details_row', { time: row._when, offset: row._offset }));
+      b.textContent = J(content ? 'show' : 'details');
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        // The window gives the focus back to what had it when it opened; a mouse click does not focus a button everywhere.
+        b.querySelector('button')?.focus();
+        openRow(rowOf(live()._key));
+      });
       return b;
     };
     table.setAttribute('actions-label', J('col_content'));
@@ -289,7 +383,7 @@ export function createJournalView(ctx) {
           ${line(J('row.key'), row.keyHash ? mono(row.keyHash) : DASH)}
           ${line(J('col_correlation'), row.correlationId ? mono(row.correlationId) : DASH)}
           ${line(J('col_producer'), row.producer ? mono(row.producer) : DASH)}
-          ${line(J('row.node_size'), escapeHtml(`${row.nodeLabel || ctx.nodeName(row.loggedBy)} · ${fmtBytes(row.sizeBytes)}`))}
+          ${line(J('row.node_size'), escapeHtml(`${ctx.nodeName(row.loggedBy, row.nodeLabel)} · ${fmtBytes(row.sizeBytes)}`))}
           ${line(J('row.content_type'), escapeHtml(row.contentType || DASH))}
           ${line(J('row.stored'), escapeHtml(J(`state.${row.payloadState}`)))}
         </div>
@@ -329,10 +423,17 @@ export function createJournalView(ctx) {
         host.innerHTML = `
           <div class="tb-stats-label">${escapeHtml(J(`row.content_${found.payloadState}`))}</div>
           <pre class="tb-stats-preview" data-role="text"></pre>
-          <div class="tb-stats-note">${escapeHtml(J('row.content_note'))}</div>
+          <div class="tb-journal-actions"><tf-button variant="secondary" size="sm" icon="copy" data-role="copy">${escapeHtml(J('row.copy'))}</tf-button></div>
+          <div class="tb-stats-note" data-role="copied" role="status"></div>
+          <div class="tb-stats-note">${escapeHtml(J(`row.content_note_${found.payloadState}`))}</div>
           ${found.contentCut ? alert('info', J('row.cut')) : ''}
           <div class="tb-stats-note">${escapeHtml(J('row.audited'))}</div>`;
         host.querySelector('[data-role="text"]').textContent = prettyContent(found.content);
+        // The copy is the stored text itself, not the indented one.
+        host.querySelector('[data-role="copy"]').addEventListener('click', async () => {
+          const done = await copyText(found.content);
+          setText(host.querySelector('[data-role="copied"]'), J(done ? 'row.copied' : 'row.copy_failed'));
+        });
       }
     } catch (err) {
       host.innerHTML = alert('error', ctx.describeError(err));
@@ -342,8 +443,7 @@ export function createJournalView(ctx) {
   /** Every row the journal holds under this correlation id, across the topics. */
   function trace(row) {
     filters = { ...blank(), period: filters.period, from: filters.from, to: filters.to, bridgeId: filters.bridgeId, limit: filters.limit, correlationId: row.correlationId };
-    for (const role of ['partition', 'offset', 'key']) q(role).value = '';
-    q('correlationId').value = row.correlationId;
+    syncControls();
     search();
   }
 
@@ -378,11 +478,12 @@ export function createJournalView(ctx) {
   function paintFilters() {
     const bridge = q('bridge');
     const bridgeOptions = sources.map((s) => ({ value: s.bridgeId, label: J(s.enabled ? 'bridge_option' : 'bridge_option_paused', { name: s.name, backend: backendName(s.backend) }) }));
+    if (filters.bridgeId && !source()) bridgeOptions.unshift({ value: filters.bridgeId, label: J('bridge_gone_option') });
     const bridgeSig = JSON.stringify(bridgeOptions);
     if (bridge.__tbSig !== bridgeSig) { bridge.__tbSig = bridgeSig; bridge.setOptions(bridgeOptions, filters.bridgeId); }
     else if (bridge.value !== filters.bridgeId) bridge.value = filters.bridgeId;
     const topic = q('topic');
-    const names = ctx.topics();
+    const names = ctx.topics().filter((n) => !readable || readable.has(n));
     if (filters.topic && !names.includes(filters.topic)) names.push(filters.topic);
     const topicOptions = [{ value: '', label: J('all_topics') }, ...names.map((n) => ({ value: n, label: n }))];
     const topicSig = JSON.stringify(topicOptions);
@@ -398,6 +499,8 @@ export function createJournalView(ctx) {
       limit.__tbSig = true;
       limit.setOptions(PAGE_SIZES.map((n) => ({ value: String(n), label: J('per_page', { n }) })), String(filters.limit));
     }
+    setText(q('key-state'), keySinceMs == null ? J('key_unavailable') : J('key_since', { since: minuteWhen(keySinceMs) }));
+    patchHtml(q('gone'), filters.bridgeId && !source() ? `<tf-alert tone="warning" title="${escapeAttr(J('bridge_gone_title'))}" message="${escapeAttr(J('bridge_gone_text'))}"></tf-alert>` : '');
   }
 
   function paintResult() {
@@ -405,8 +508,12 @@ export function createJournalView(ctx) {
     setText(q('lead'), src ? J('lead', { name: src.name, backend: backendName(src.backend) }) : J('lead_none'));
     const rows = answer?.rows || [];
     const missing = answer?.nodesMissing || [];
+    // A node without an id stands for "which nodes there are is not known".
+    const named = missing.filter((n) => n.nodeId).map((n) => ctx.nodeName(n.nodeId, n.nodeLabel));
+    const reasons = missing.map((n) => J(`missing.${n.reason || 'no_answer'}`, { node: n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '' }));
+    const after = missing.every((n) => PASSING_REASONS.has(n.reason || 'no_answer')) ? 'missing_rows' : 'missing_rows_other';
     patchHtml(q('missing'), missing.length
-      ? `<tf-alert tone="warning" title="${escapeAttr(J('missing_title', { nodes: missing.map((n) => n.nodeLabel || ctx.nodeName(n.nodeId)).join(', ') }))}" message="${escapeAttr(`${missing.map((n) => J(`missing.${n.reason || 'no_answer'}`, { node: n.nodeLabel || ctx.nodeName(n.nodeId) })).join(' ')} ${J('missing_rows')}`)}"></tf-alert>`
+      ? `<tf-alert tone="warning" title="${escapeAttr(named.length ? J('missing_title', { nodes: named.join(', ') }) : J('missing_title_unknown'))}" message="${escapeAttr(`${reasons.join(' ')} ${J(after)}`)}"></tf-alert>`
       : '');
     const chips = [];
     if (answer) {
@@ -428,23 +535,33 @@ export function createJournalView(ctx) {
     const table = q('table');
     table.hidden = !rows.length;
     setRowsIfChanged(table, rows.map((r) => ({
-      time: `<span class="mono">${escapeHtml(when(r.publishedAtMs))}</span>`,
-      topic: `<span class="mono">${escapeHtml(r.topic)}</span>`,
+      time: `<span class="mono tb-journal-time">${escapeHtml(when(r.publishedAtMs))}</span>`,
+      topic: `<span class="mono tb-journal-topic">${escapeHtml(r.topic)}</span>`,
       partition: fmtCount(r.partition),
       offset: fmtCount(r.offset),
       keyHash: r.keyHash ? `<span class="mono" title="${escapeAttr(r.keyHash)}">${escapeHtml(r.keyHash.slice(0, HASH_SHOWN))}</span>` : DASH,
-      correlation: r.correlationId ? `<span class="mono">${escapeHtml(r.correlationId)}</span>` : DASH,
+      correlation: r.correlationId ? `<span class="mono tb-journal-corr" title="${escapeAttr(r.correlationId)}">${escapeHtml(r.correlationId)}</span>` : DASH,
       producer: r.producer ? `<span class="mono" title="${escapeAttr(r.producer)}">${escapeHtml(r.producer.slice(0, HASH_SHOWN))}</span>` : DASH,
       size: fmtBytes(r.sizeBytes),
-      node: r.nodeLabel || ctx.nodeName(r.loggedBy),
+      node: ctx.nodeName(r.loggedBy, r.nodeLabel),
       _key: rowKey(r),
       _state: r.payloadState,
+      _when: when(r.publishedAtMs),
+      _offset: fmtCount(r.offset),
     })));
     let empty = '';
-    if (failure) empty = `<tf-alert tone="error" message="${escapeAttr(ctx.describeError(failure))}"></tf-alert>`;
+    if (deniedTopic) empty = `<tf-alert tone="warning" title="${escapeAttr(J('topic_denied_title', { topic: deniedTopic }))}" message="${escapeAttr(J('topic_denied_text'))}"></tf-alert><tf-button variant="secondary" icon="layers" data-role="all-topics">${escapeHtml(J('all_topics'))}</tf-button>`;
+    else if (failure) empty = `<tf-alert tone="error" message="${escapeAttr(ctx.describeError(failure))}"></tf-alert>`;
     else if (loading && !answer) empty = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
     else if (answer && !rows.length) empty = `<tf-empty-state icon="database" title="${escapeAttr(J('empty_title'))}" message="${escapeAttr(J('empty_text'))}"></tf-empty-state>`;
-    patchHtml(q('empty'), empty);
+    if (patchHtml(q('empty'), empty)) {
+      q('empty').querySelector('[data-role="all-topics"]')?.addEventListener('click', () => {
+        filters.topic = '';
+        sync();
+        syncControls();
+        search();
+      });
+    }
     setText(q('page-note'), rows.length ? J('page_note', { count: fmtCount(rows.length), n: rows.length }) : '');
     setAttr(q('older'), 'disabled', loading || !answer?.older);
     setAttr(q('newer'), 'disabled', loading || !answer?.newer);
@@ -466,8 +583,13 @@ export function createJournalView(ctx) {
     draw(el) {
       if (body !== el) {
         body = el;
+        stale = false;
         patchHtml(el, skeletonHtml());
         wire();
+        loadSources();
+      } else if (stale || denied) {
+        // Rights may have changed, and what was being read when the tab was left is read now.
+        stale = false;
         loadSources();
       }
       paint();
@@ -476,6 +598,18 @@ export function createJournalView(ctx) {
     refresh() {
       if (!body) return;
       loadSources();
+    },
+    /**
+     * The tab was left: an answer still on the way is dropped, so it starts no
+     * search - reading the journal is audited, and nobody is looking at it.
+     */
+    deactivate() {
+      if (!listing && !loading) return;
+      turn += 1;
+      sourcesTurn += 1;
+      listing = false;
+      loading = false;
+      stale = true;
     },
     /** Opens the tab on the rows of one topic ("Otwórz dziennik tego topiku"). */
     show({ topic, bridgeId }) {

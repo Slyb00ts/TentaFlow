@@ -578,11 +578,20 @@ async fn a_rule_changed_to_conceal_nothing_stops_the_route_unless_it_is_confirme
         pump.stats.detail()
     );
     assert_eq!(rows(dir.path(), &fx.row.bridge_id), 1);
+    assert_eq!(
+        pump.stats.last_error().map(|last| last.code),
+        Some("rule_conceals_nothing".to_string())
+    );
 
     rule(&["name"]);
     assert!(
         eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 2).await,
         "the refused record is read again, not skipped"
+    );
+    assert!(
+        eventually(WAIT, || pump.stats.last_error().is_none()).await,
+        "a route that stores again stops naming the refusal: {:?}",
+        pump.stats.last_error()
     );
     pump.stop().await;
     let written = stored(dir.path());

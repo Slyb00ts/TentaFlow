@@ -202,6 +202,7 @@ function act(ctx, el) {
   else if (d.go === 'change') ctx.go({ kind: 'change', card: d.card });
   else if (d.go === 'group') ctx.go({ kind: 'group', group: d.group });
   else if (d.go === 'schema') ctx.go({ kind: 'schema', subject: d.subject });
+  else if (d.go === 'journal-open' || d.go === 'journal-add-rule') ctx.go({ kind: d.go, bridgeId: d.bridge || '' });
   else ctx.go({ kind: d.go });
 }
 

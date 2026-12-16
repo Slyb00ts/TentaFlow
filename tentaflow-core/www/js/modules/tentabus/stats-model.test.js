@@ -8,7 +8,7 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { csvLines } = await import('./stats-model.js');
+const { coverageOf, csvLines, matchesSearch, scopeOf, stamp } = await import('./stats-model.js');
 
 test('names are neutralised and quoted, decimals follow the separator', () => {
   const row = (name) => ({ kind: 'publish', subject: [name], calls: 2, records: 2, errors: 0, bytes: 10, durP95Us: 1500 });
@@ -19,4 +19,58 @@ test('names are neutralised and quoted, decimals follow the separator', () => {
   assert.match(body, /;'-2\+3;/);
   assert.match(body, /;"a;b";/);
   assert.match(body, /;1,500;/);
+});
+
+const csvOptions = (separator, extra = {}) => ({
+  header: ['h'], separator, names: { topic: () => '', consumer: () => '', trigger: (c) => c, direction: (k) => k, other: 'other' },
+  nodeName: (id) => `name-${id}`, allNodes: 'all', kindName: String, ...extra,
+});
+const figures = (o) => ({ calls: 1, records: 1, errors: 0, bytes: 1, ...o });
+
+test('both separators quote what would break a column: the separator, quotes and line breaks', () => {
+  const rows = [figures({ kind: 'publish', subject: ['say "a", then;\nb'] })];
+  for (const separator of [';', ',']) {
+    const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows }, csvOptions(separator));
+    assert.ok(line.includes(`${separator}"say ""a"", then;\nb"${separator}`), line);
+  }
+});
+
+test('the node column names the filtered node, and two flows with a step of one name stay apart', () => {
+  const step = (flow) => figures({ kind: 'step', subject: [flow, 'n-llm'], detail: 'LLM' });
+  const answer = { fromMs: 0, toMs: 60_000, rows: [step('f1'), step('f2')], nodesAnswered: [{ nodeId: 'x' }], nodesMissing: [{ nodeId: 'y' }] };
+  const lines = csvLines(answer, csvOptions(';', { node: 'x', flowNames: new Map([['f1', 'Triage'], ['f2', 'Billing']]) }));
+  const cells = lines.slice(1).map((line) => line.split(';'));
+  assert.deepEqual(cells.map((c) => c[2]), ['name-x', 'name-x']);
+  assert.deepEqual(cells.map((c) => [c[5], c[6], c[7]]).sort(), [['Billing', 'f2', 'n-llm'], ['Triage', 'f1', 'n-llm']]);
+  assert.deepEqual(cells[0].slice(-2), ['1', '2'], 'how many nodes the figures come from');
+});
+
+test('rows chosen for the chart are asked for by subject, and the search matches any part of a name', () => {
+  const chosen = [{ kind: 'publish', subject: ['b'] }];
+  assert.deepEqual(scopeOf({ kind: 'publish', node: '', split: false, chosen }).seriesOf, chosen);
+  assert.equal('seriesOf' in scopeOf({ kind: 'publish', chosen: [] }), false);
+  assert.equal('seriesOf' in scopeOf({ kind: 'publish', chosen }, { series: false }), false);
+  const names = { topic: () => 'HL7 · 3 partycje', other: 'other' };
+  const row = { kind: 'publish', subject: ['Wyniki'] };
+  assert.equal(matchesSearch(row, names, 'wyn', 'pl'), true);
+  assert.equal(matchesSearch(row, names, 'hl7', 'pl'), true);
+  assert.equal(matchesSearch(row, names, 'kadry', 'pl'), false);
+});
+
+test('every formula prefix a spreadsheet runs is neutralised', () => {
+  for (const prefix of ['=', '+', '-', '@', '\t', '\r']) {
+    const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [figures({ kind: 'publish', subject: [`${prefix}cmd`] })] }, csvOptions(';'));
+    assert.ok(line.includes(`'${prefix}cmd`), JSON.stringify(prefix));
+  }
+});
+
+test('retention that cut the start of the range, or all of it, is told apart from a covered one', () => {
+  const range = { fromMs: 1_000_000, toMs: 5_000_000 };
+  assert.equal(coverageOf(range), null);
+  assert.equal(coverageOf({ ...range, coveredFromMs: 1_000_000 }), null, 'kept from the start asked for');
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 3_000_000 }), { sinceMs: 3_000_000, none: false });
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 5_000_000 }), { sinceMs: 5_000_000, none: true });
+  assert.deepEqual(coverageOf({ ...range, coveredFromMs: 9_000_000 }), { sinceMs: 9_000_000, none: true });
+  const [, line] = csvLines({ ...range, coveredFromMs: 3_000_000, rows: [figures({ kind: 'publish', subject: ['a'] })] }, csvOptions(';'));
+  assert.ok(line.startsWith(`${stamp(3_000_000)};${stamp(5_000_000)};`), 'the file speaks of the time it has figures for');
 });

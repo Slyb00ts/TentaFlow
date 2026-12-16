@@ -7580,7 +7580,7 @@ mod tests {
         // the Admin of the bridge needs `bus.log` for it, and only the settings
         // of a topic (the Admin's) learn whether its content may be stored.
         let sources = |response: BusPayload| match response {
-            BusPayload::LogSourcesResponse { sources } => sources
+            BusPayload::LogSourcesResponse { sources, .. } => sources
                 .into_iter()
                 .find(|s| s.bridge_id == bridge_id)
                 .expect("the journal is listed"),
@@ -7593,6 +7593,22 @@ mod tests {
         );
         assert_eq!(listed.backend, "sqlite");
         assert_eq!(listed.content_rule, None);
+        // The screen offers only topics the caller may read, and says whether
+        // a search by key can find anything.
+        for (who, readable) in [(&reader, true), (&blind, false)] {
+            match log::log_sources_v1(who, inst, None).await.expect("bus.log") {
+                BusPayload::LogSourcesResponse {
+                    readable_topics,
+                    key_search_since_ms,
+                    ..
+                } => {
+                    let topics = readable_topics.expect("said for the journal screen");
+                    assert_eq!(topics.contains(&topic), readable, "{topics:?}");
+                    assert_eq!(key_search_since_ms, None, "no rule hashes anything");
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
         for (who, topic) in [(&admin, None), (&reader, Some(topic.as_str()))] {
             let denied = log::log_sources_v1(who, inst, topic)
                 .await
@@ -8078,6 +8094,60 @@ mod tests {
         stats::stats_settings_set_v1(&admin, inst, save("sqlite", None))
             .await
             .expect("back to the files");
+    }
+
+    /// The four rows, the recording switch and the audit entry are one write:
+    /// when the fourth row or the audit entry cannot be written, every value
+    /// stays as it was and nothing is recorded as changed.
+    #[tokio::test]
+    async fn the_statistics_settings_are_saved_with_their_audit_or_not_at_all() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (admin, _org, _user) = bridge_session(&db);
+        let save = |enabled: bool, minute_retention_hours: u32| stats::SettingsChange {
+            enabled,
+            storage: "sqlite".to_string(),
+            pg_bridge_id: None,
+            minute_retention_hours,
+            hour_retention_days: 90,
+        };
+        stats::stats_settings_set_v1(&admin, inst, save(true, 48))
+            .await
+            .expect("the first save");
+        let rows = || {
+            crate::metrics::traffic::settings::KEYS
+                .map(|key| repository::get_setting(&db, key).expect("read a setting"))
+        };
+        let audits = || audit_rows(&db, "bus.stats.settings_update", "stats").len();
+        let (before, audited) = (rows(), audits());
+
+        for refusal in [
+            "CREATE TRIGGER refuse_save BEFORE INSERT ON settings \
+             WHEN NEW.key = 'stats.pg_bridge' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            "CREATE TRIGGER refuse_save BEFORE INSERT ON audit_log \
+             WHEN NEW.action = 'bus.stats.settings_update' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        ] {
+            db.write().unwrap().execute_batch(refusal).unwrap();
+            let error = stats::stats_settings_set_v1(&admin, inst, save(false, 72))
+                .await
+                .expect_err("a save that cannot be completed");
+            assert_eq!(error.message, "bus.db_error: bus.stats_settings");
+            assert_eq!(rows(), before, "{refusal}");
+            assert_eq!(audits(), audited, "{refusal}");
+            db.write()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse_save")
+                .unwrap();
+        }
+
+        stats::stats_settings_set_v1(&admin, inst, save(false, 72))
+            .await
+            .expect("the save once nothing refuses it");
+        assert_ne!(rows(), before);
+        assert_eq!(audits(), audited + 1);
     }
 
     #[tokio::test]

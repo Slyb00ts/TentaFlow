@@ -5,7 +5,7 @@ import { I18n } from '/js/i18n.js';
 import { patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import { windowEl } from '/js/modules/tentabus/windows.js';
-import { CSV_COLUMNS, csvFileName, csvLines, stamp } from '/js/modules/tentabus/stats-model.js';
+import { CSV_COLUMNS, csvFileName, csvLines, coverageOf, stamp } from '/js/modules/tentabus/stats-model.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -28,9 +28,10 @@ function download(fileName, text, bom) {
 
 /**
  * `answer` is what the tab shows; `queryAll(fromMs, toMs)` asks for every kind
- * over the same range and nodes, for the second choice.
+ * over the same range and nodes, for the second choice. A file is made only
+ * from an answer without an error, and says which nodes it lacks.
  */
-export function openStatsExport({ answer, filters, instanceLabel, names, nodeName, queryAll, describeError }) {
+export function openStatsExport({ answer, filters, instanceLabel, names, nodeName, flowNames, queryAll, describeError }) {
   const win = windowEl({ title: S('title'), icon: 'download', width: 760, cls: 'tb-stats-export' });
   const kindName = (kind) => T(`stats.kinds.${kind}`);
   const what = kindName(filters.kind);
@@ -62,6 +63,7 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
   q('encoding').setOptions([{ value: 'bom', label: S('utf8_bom') }, { value: 'utf8', label: S('utf8') }], 'bom');
   const go = win.querySelector('[data-act="go"]');
   let everything = null;
+  let turn = 0;
 
   const chosen = () => (q('what').value === 'all' ? everything : answer);
   const lines = () => csvLines(chosen(), {
@@ -69,27 +71,52 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
     separator: q('separator').value,
     names,
     nodeName,
+    node: filters.node,
+    flowNames,
     allNodes: T('stats.all_nodes'),
     kindName,
   });
+  const alert = (tone, message) => `<tf-alert tone="${tone}" message="${escapeAttr(message)}"></tf-alert>`;
+  // What the file lacks, said next to the download button.
+  const gaps = (from) => {
+    const out = [];
+    const missing = from.nodesMissing || [];
+    if (missing.length) out.push(S('missing', { nodes: missing.map((n) => nodeName(n.nodeId, n.nodeLabel)).join(', ') }));
+    const coverage = coverageOf(from);
+    if (coverage) out.push(S('retention', { since: stamp(coverage.sinceMs) }));
+    if (from.history === 'shared_unavailable' || from.history === 'shared_slow') out.push(T(`stats.history.${from.history}`));
+    return out;
+  };
+  const block = (message) => {
+    go.setAttribute('disabled', '');
+    q('preview').textContent = '';
+    patchHtml(q('error'), alert('error', message));
+  };
 
   async function refresh() {
+    const mine = ++turn;
     patchHtml(q('error'), '');
     if (q('what').value === 'all' && !everything) {
       go.setAttribute('disabled', '');
       q('preview').textContent = T('shell.loading');
       try {
-        everything = await queryAll(answer.fromMs, answer.toMs);
+        const next = await queryAll(answer.fromMs, answer.toMs);
+        if (mine !== turn) return;
+        // An answer that carries an error holds no figures: it is asked for again on the next try.
+        if (next.error) { block(T(`stats.error.${next.error}`)); return; }
+        everything = next;
       } catch (err) {
-        q('preview').textContent = '';
-        patchHtml(q('error'), `<tf-alert tone="error" message="${escapeAttr(describeError(err))}"></tf-alert>`);
+        if (mine === turn) block(describeError(err));
         return;
       }
     }
-    if (!chosen()) return;
+    const from = chosen();
+    if (from.error) { block(T(`stats.error.${from.error}`)); return; }
     go.removeAttribute('disabled');
     const all = lines();
     q('preview').textContent = [...all.slice(0, PREVIEW_LINES), ...(all.length > PREVIEW_LINES ? ['…'] : [])].join('\n');
+    const missing = gaps(from);
+    patchHtml(q('error'), missing.length ? alert('warning', missing.join(' ')) : '');
   }
 
   q('what').addEventListener('change', refresh);

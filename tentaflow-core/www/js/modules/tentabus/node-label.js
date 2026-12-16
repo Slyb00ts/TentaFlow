@@ -6,6 +6,9 @@
 // and the full id goes into a `title` where the markup can carry one. A label
 // that merely repeats the id counts as no label. Every card, table, sentence
 // and toast reads its node names from here, so one node never has two names.
+// Two nodes may carry the same label (two processes of one machine): every
+// label seen is remembered, and a shared one gets the short id beside it, so
+// one name never means two nodes.
 
 /** Characters of an id shown when the node has no label. */
 export const SHORT_ID_LENGTH = 8;
@@ -19,8 +22,28 @@ function realLabel(node) {
   return label && label !== node?.nodeId ? label : '';
 }
 
-/** The name of a node object (`{ nodeId, label }`): its label, else the short id. */
-export const nodeLabel = (node) => realLabel(node) || shortNodeId(node?.nodeId);
+const known = new Map();
+/** What a node without mesh calls itself. It is this node under another name, never a second one. */
+const LOCAL_ALIAS = 'local';
+
+/** Keeps the label a node was seen with: a list of nodes and the labels answers carry. */
+export function rememberNodes(nodes) {
+  for (const node of nodes || []) {
+    const label = realLabel(node);
+    if (node?.nodeId && node.nodeId !== LOCAL_ALIAS && label) known.set(node.nodeId, label);
+  }
+}
+
+/** The name of a node object (`{ nodeId, label }`): its label (with the short id when another node has it too), else the short id. */
+export function nodeLabel(node) {
+  const id = node?.nodeId;
+  const label = realLabel(node) || known.get(id) || '';
+  if (!label) return shortNodeId(id);
+  if (!id || id === LOCAL_ALIAS) return label;
+  known.set(id, label);
+  const shared = [...known].some(([other, name]) => other !== id && name === label);
+  return shared ? `${label} (${shortNodeId(id)})` : label;
+}
 
 /** The full id to show as a tooltip beside a node's name, or `''` when the name is a label (or no id is known). */
 export const nodeTitle = (node) => (realLabel(node) ? '' : String(node?.nodeId ?? ''));
@@ -30,6 +53,7 @@ export const nodeTitle = (node) => (realLabel(node) ? '' : String(node?.nodeId ?
  * id the list does not know is shortened the same way, and no id is `''`.
  */
 export function nodeNamer(nodes) {
+  rememberNodes(nodes);
   const byId = new Map((nodes || []).map((n) => [n.nodeId, n]));
   return (id) => (id ? nodeLabel(byId.get(id) || { nodeId: id }) : '');
 }

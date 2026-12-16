@@ -1,14 +1,14 @@
 // ===== File: modules/tentabus/topic-journal.js - a topic's "Dziennik w bazie": which journal bridge records it and what it keeps =====
 //
 // A journal bridge has one route per topic; the card keeps a topic in one
-// journal at a time (choosing another one moves it). Content is kept only
-// after masking: the card offers it only when the bridge's key has a read rule
-// that conceals something (the server's own check, `LogSources`), or after the
-// administrator types the topic's name to store the full content.
+// journal at a time (choosing another one moves it). Content is stored either
+// after masking - offered only when the bridge's key has a read rule that
+// conceals something (the server's own check, `LogSources`) - or whole, without
+// masking, after the administrator types the topic's name.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { patchHtml, setText, setAttr } from '/js/lib/dom-patch.js';
-import { T, fmtRetention } from '/js/modules/tentabus/format.js';
+import { T, fmtRetention, fmtDayTime } from '/js/modules/tentabus/format.js';
 import { stateLabel, stateTone } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-select.js';
@@ -42,32 +42,35 @@ export function journalsOf(sources, details, topic) {
     .filter((e) => e.route);
 }
 
-/** What the card shows for the stored route of the chosen bridge. */
+/** What the card shows for the stored route of the chosen bridge: `metadata`, `content_masked` or `content_full`. */
 export function storedForm(route, topic) {
   const external = externalOf(route);
   const bytes = Number(external.max_payload_bytes);
+  const full = external.store_full_content_topic === topic;
   return {
     on: Boolean(route),
-    mode: external.content_mode === 'content_masked' ? 'content_masked' : 'metadata',
-    full: external.store_full_content_topic === topic,
+    mode: external.content_mode !== 'content_masked' ? 'metadata' : full ? 'content_full' : 'content_masked',
     maxKb: Number.isFinite(bytes) && bytes > 0 ? String(Math.ceil(bytes / KB)) : String(DEFAULT_PAYLOAD_KB),
-    confirmName: external.store_full_content_topic === topic ? topic : '',
+    confirmName: full ? topic : '',
   };
 }
 
-/** Whether the content of this topic may be chosen at all for a bridge in this rule state. */
-export function contentAllowed(rule, confirmedName, topic) {
-  if (rule === 'ok') return true;
-  if (rule === 'needs_rule' || rule === 'conceals_nothing') return confirmedName === topic;
-  return false;
-}
+/** Whether the rule of the bridge's key lets the mode be chosen: whether it can be chosen at all, then whether it is confirmed. */
+export const modeOffered = (mode, rule) => mode === 'metadata'
+  || (mode === 'content_masked' ? rule === 'ok' : rule === 'needs_rule' || rule === 'conceals_nothing');
+export const modeAllowed = (mode, rule, confirmedName, topic) => modeOffered(mode, rule)
+  && (mode !== 'content_full' || confirmedName === topic);
+
+/** Whether the pump of a stored route stands still because of the rule: it stores content the rule does not let through. */
+export const contentStopped = (mode, rule) => (mode === 'content_masked' && ['needs_rule', 'conceals_nothing', 'key_refused'].includes(rule))
+  || (mode === 'content_full' && rule === 'key_refused');
 
 /** The route the form asks for: `external` of a journal route, the other sections of the stored route kept. */
-export function journalRoute(form, stored, topic, rule) {
-  const external = { content_mode: form.mode };
-  if (form.mode === 'content_masked') {
+export function journalRoute(form, stored, topic) {
+  const external = { content_mode: form.mode === 'metadata' ? 'metadata' : 'content_masked' };
+  if (form.mode !== 'metadata') {
     external.max_payload_bytes = Number(form.maxKb) * KB;
-    if (rule !== 'ok' && form.confirmName === topic) external.store_full_content_topic = topic;
+    if (form.mode === 'content_full' && form.confirmName === topic) external.store_full_content_topic = topic;
   }
   return {
     routeId: stored?.routeId || '',
@@ -90,6 +93,7 @@ function skeleton() {
       <div class="section-card-head"><div class="title">${sprite('database')} ${escapeHtml(T('detail.section.journal'))}</div></div>
       <div class="section-sub">${escapeHtml(J('explain'))}</div>
       <div data-role="state"></div>
+      <div data-role="stopped"></div>
       <div class="stack tb-journal-form" data-role="form" hidden>
         <tf-toggle data-role="on" label="${escapeAttr(J('toggle'))}"></tf-toggle>
         <div class="tb-stats-note" data-role="on-note"></div>
@@ -100,10 +104,11 @@ function skeleton() {
           <tf-choice-group data-role="mode" columns="1" aria-label="${escapeAttr(J('what'))}">
             <tf-choice-card value="metadata" icon="list" heading="${escapeAttr(J('metadata'))}" description="${escapeAttr(J('metadata_text'))}"></tf-choice-card>
             <tf-choice-card value="content_masked" icon="shield" heading="${escapeAttr(J('content'))}" description="${escapeAttr(J('content_text'))}" pill="${escapeAttr(J('content_pill'))}" pill-tone="warn"></tf-choice-card>
+            <tf-choice-card value="content_full" icon="alert" heading="${escapeAttr(J('full'))}" description="${escapeAttr(J('full_text'))}" pill="${escapeAttr(J('full_pill'))}" pill-tone="warn"></tf-choice-card>
           </tf-choice-group>
           <div class="tb-stats-note" data-role="rule-note"></div>
           <div data-role="rule-action" hidden>
-            <tf-button variant="secondary" size="sm" icon="shield" data-go="section" data-section="hiding">${escapeHtml(J('add_rule'))}</tf-button>
+            <tf-button variant="secondary" size="sm" icon="shield" data-go="journal-add-rule">${escapeHtml(J('add_rule'))}</tf-button>
           </div>
           <div class="stack" data-role="confirm" hidden>
             <tf-input data-role="confirmName" label="${escapeAttr(J('confirm_label'))}"></tf-input>
@@ -112,12 +117,13 @@ function skeleton() {
           <tf-input data-role="maxKb" type="number" min="1" max="${MAX_PAYLOAD_KB}" label="${escapeAttr(J('max_payload'))}" suffix="KB"></tf-input>
           <div class="tb-stats-note" data-role="max-note"></div>
         </div>
+        <div class="tb-stats-note" data-role="key-state"></div>
         <div class="tb-journal-status" data-role="status"></div>
         <tf-alert tone="info" data-role="effect"></tf-alert>
         <div data-role="error"></div>
         <div class="tb-stats-note" data-role="retention"></div>
         <div class="tb-journal-actions">
-          <tf-button variant="secondary" icon="list" data-go="journal-open">${escapeHtml(J('open'))}</tf-button>
+          <tf-button variant="secondary" icon="list" data-role="open" data-go="journal-open">${escapeHtml(J('open'))}</tf-button>
           <tf-button variant="primary" icon="check" data-role="save">${escapeHtml(T('settings.save'))}</tf-button>
         </div>
       </div>
@@ -152,7 +158,7 @@ export function paintJournalSection(host, view, ctx) {
   else if (!sources.length) state = `<tf-empty-state badge icon="database" title="${escapeAttr(J('none_title'))}" message="${escapeAttr(J('none_text'))}"><tf-button variant="primary" icon="plus" data-go="journal-add-bridge">${escapeHtml(J('add_bridge'))}</tf-button></tf-empty-state>`;
   patchHtml(q('state'), state);
   q('form').hidden = Boolean(state);
-  if (state) return;
+  if (state) { patchHtml(q('stopped'), ''); return; }
 
   const topic = view.topic.name;
   const used = journalsOf(sources, data.details, topic);
@@ -178,9 +184,6 @@ function paintForm(host) {
   const source = data.sources.find((s) => s.bridgeId === form.bridgeId);
   const stored = used.find((e) => e.source.bridgeId === form.bridgeId)?.route || null;
   const rule = source.contentRule || 'needs_rule';
-  const allowed = contentAllowed(rule, form.confirmName, topic);
-  if (form.mode === 'content_masked' && !allowed) form.mode = 'metadata';
-
   q('on').checked = form.on;
   setText(q('on-note'), J(form.on ? 'on_note' : 'off_note'));
   const select = q('bridge');
@@ -192,21 +195,36 @@ function paintForm(host) {
   q('what').hidden = !form.on;
   const mode = q('mode');
   if (mode.value !== form.mode) mode.value = form.mode;
-  const content = mode.querySelector('tf-choice-card[value="content_masked"]');
-  setAttr(content, 'disabled', !allowed);
-  setText(q('rule-note'), J(`rule.${allowed && rule !== 'ok' ? 'confirmed' : rule}`, { key: source.name }));
-  const confirmable = rule === 'needs_rule' || rule === 'conceals_nothing';
-  q('rule-action').hidden = !confirmable;
-  q('confirm').hidden = !confirmable;
-  setText(q('confirm-note'), confirmable ? J('confirm_note', { topic }) : '');
+  for (const value of ['content_masked', 'content_full']) {
+    setAttr(mode.querySelector(`tf-choice-card[value="${value}"]`), 'disabled', !modeOffered(value, rule));
+  }
+  const confirmable = modeOffered('content_full', rule);
+  const confirmed = confirmable && form.mode === 'content_full' && form.confirmName === topic;
+  const noteKey = form.mode === 'content_full' && rule === 'ok' ? 'full_masked_now' : `rule.${confirmed ? 'confirmed' : rule}`;
+  setText(q('rule-note'), J(noteKey, { key: source.name }));
+  q('rule-action').hidden = !['needs_rule', 'conceals_nothing', 'key_refused'].includes(rule);
+  q('rule-action').querySelector('[data-go]').dataset.bridge = form.bridgeId;
+  const confirming = confirmable && form.mode === 'content_full';
+  q('confirm').hidden = !confirming;
+  setText(q('confirm-note'), confirming ? J('confirm_note', { topic }) : '');
   const nameInput = q('confirmName');
-  if (confirmable && nameInput.value !== form.confirmName) nameInput.value = form.confirmName;
+  if (confirming && nameInput.value !== form.confirmName) nameInput.value = form.confirmName;
 
   const kb = q('maxKb');
-  const contentOn = form.mode === 'content_masked';
+  const contentOn = form.mode !== 'metadata';
   setAttr(kb, 'disabled', !contentOn);
   if (kb.value !== form.maxKb) kb.value = form.maxKb;
   setText(q('max-note'), contentOn && !validPayloadKb(form.maxKb) ? J('max_invalid', { max: MAX_PAYLOAD_KB }) : J(contentOn ? 'max_note' : 'max_na'));
+
+  // What the server holds, whatever the form shows: the mode stays on screen with the reason it does not run.
+  const storedBridge = stored ? source : used[0]?.source;
+  const kept = stored || used[0]?.route || null;
+  const keptRule = storedBridge?.contentRule || 'needs_rule';
+  patchHtml(q('stopped'), kept && contentStopped(storedForm(kept, topic).mode, keptRule)
+    ? `<tf-alert tone="warning" title="${escapeAttr(J('stopped_title'))}" message="${escapeAttr(J(`stopped.${keptRule}`, { key: storedBridge.name }))}"></tf-alert>`
+    : '');
+  q('open').dataset.bridge = storedBridge && kept ? storedBridge.bridgeId : '';
+  setText(q('key-state'), view.journalData.keySinceMs == null ? T('journal.key_unavailable') : T('journal.key_since', { since: fmtDayTime(view.journalData.keySinceMs, view.nowMs) }));
 
   const row = (data.rows || []).find((b) => b.bridgeId === form.bridgeId);
   patchHtml(q('status'), row && stored
@@ -214,26 +232,28 @@ function paintForm(host) {
     : '');
 
   const moving = used.filter((e) => e.source.bridgeId !== form.bridgeId);
+  const blocked = form.on && !modeAllowed(form.mode, rule, form.confirmName, topic);
   const effect = !form.on
     ? J(used.length ? 'effect.off' : 'effect.nothing', { name: source.name })
     : [
-      J(form.mode === 'content_masked' ? (rule === 'ok' ? 'effect.masked' : 'effect.full') : 'effect.metadata', { name: source.name, topic }),
+      J(`effect.${{ metadata: 'metadata', content_masked: 'masked', content_full: 'full' }[form.mode]}`, { name: source.name, topic }),
       moving.length ? J('effect.moved', { names: moving.map((e) => e.source.name).join(', ') }) : '',
       J('effect.audit'),
     ].filter(Boolean).join(' ');
+  q('effect').hidden = blocked;
   setAttr(q('effect'), 'title', J('effect.title'));
   setAttr(q('effect'), 'message', effect);
   setText(q('retention'), J('retention', { time: fmtRetention(view.topic.retentionMs), name: source.name }));
   patchHtml(q('error'), host.__tbError ? `<tf-alert tone="error" message="${escapeAttr(host.__tbError)}"></tf-alert>` : '');
 
-  const unchanged = form.on ? sameAsStored(form, stored, topic, rule) && !moving.length : !used.length;
-  const invalid = form.on && form.mode === 'content_masked' && !validPayloadKb(form.maxKb);
+  const unchanged = form.on ? sameAsStored(form, stored, topic) && !moving.length : !used.length;
+  const invalid = blocked || (form.on && form.mode !== 'metadata' && !validPayloadKb(form.maxKb));
   setAttr(q('save'), 'disabled', unchanged || invalid || Boolean(host.__tbSaving));
 }
 
-function sameAsStored(form, stored, topic, rule) {
+function sameAsStored(form, stored, topic) {
   if (!stored) return false;
-  return JSON.stringify(journalRoute(form, stored, topic, rule).external) === JSON.stringify(journalRoute(storedForm(stored, topic), stored, topic, rule).external);
+  return JSON.stringify(journalRoute(form, stored, topic).external) === JSON.stringify(journalRoute(storedForm(stored, topic), stored, topic).external);
 }
 
 function wire(host, ctx) {
@@ -259,10 +279,9 @@ function wire(host, ctx) {
     const topic = view.topic.name;
     const data = view.journalData;
     const used = journalsOf(data.sources, data.details, topic);
-    const source = data.sources.find((s) => s.bridgeId === form.bridgeId);
     const stored = used.find((e) => e.source.bridgeId === form.bridgeId)?.route || null;
     const plan = {
-      set: form.on ? { bridgeId: form.bridgeId, route: journalRoute(form, stored, topic, source.contentRule) } : null,
+      set: form.on ? { bridgeId: form.bridgeId, route: journalRoute(form, stored, topic) } : null,
       removals: used.filter((e) => !form.on || e.source.bridgeId !== form.bridgeId).map((e) => ({ bridgeId: e.source.bridgeId, routeId: e.route.routeId })),
     };
     host.__tbSaving = true;
