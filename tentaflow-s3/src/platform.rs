@@ -90,8 +90,13 @@ pub struct SecuritySettings {
     /// STS AssumeRole answers (decision: on by default; sessions never
     /// exceed the parent key's rights).
     pub sts_enabled: bool,
-    /// Longest STS session, seconds (900 ..= 43200).
+    /// Longest STS session, seconds (900 ..= 43200). Applies to sessions
+    /// already issued as well: lowering it ends the older ones.
     pub sts_max_session_secs: u32,
+    /// Sessions issued at or before this instant (ms) are refused: set when
+    /// STS is switched on or off and by "revoke all sessions", so a
+    /// re-enabled STS never revives an old token.
+    pub sts_not_before_ms: i64,
 }
 
 pub const STS_MIN_SESSION_SECS: u32 = 900;
@@ -103,6 +108,7 @@ impl Default for SecuritySettings {
             block_public_access: true,
             sts_enabled: true,
             sts_max_session_secs: STS_MAX_SESSION_SECS,
+            sts_not_before_ms: 0,
         }
     }
 }
@@ -199,6 +205,13 @@ pub struct AccessRecord {
     pub duration_us: u64,
     pub remote_ip: Option<std::net::IpAddr>,
     pub user_agent: Option<String>,
+    /// STS session requests: the parent key the session acts for (the
+    /// record's `access_key` is the session key).
+    pub session_parent: Option<String>,
+    /// `RoleSessionName` of the session.
+    pub session_name: Option<String>,
+    /// AssumeRole: the session key it issued.
+    pub session_issued: Option<String>,
 }
 
 #[async_trait]
@@ -274,6 +287,23 @@ pub trait Platform: Send + Sync + 'static {
         false
     }
 
+    /// Checks the principals the `Deny` statements of a new bucket policy
+    /// name (`arn:aws:iam::...` forms, the parser checked their syntax): one
+    /// this instance does not know (another organization, a misspelled login,
+    /// a deleted key) would deny nobody, so the policy is refused with
+    /// `MalformedPolicy` instead of being stored as a silent no-op. `Allow`
+    /// statements naming unknown callers grant nothing and stay accepted.
+    async fn check_deny_principals(&self, _principals: &[&str]) -> Result<()> {
+        Ok(())
+    }
+
+    /// STS sessions of this parent key issued at or before this instant
+    /// (ms) are refused ("revoke the sessions of this key"); 0 = none.
+    /// Instance-wide revocation is [`SecuritySettings::sts_not_before_ms`].
+    async fn sessions_revoked_until(&self, _parent: &str) -> Result<i64> {
+        Ok(0)
+    }
+
     /// The KEK with this id, or the current one (`None`; created when the
     /// instance has none yet). An unknown id is an error: data whose key is
     /// gone is never served as anything else.
@@ -318,6 +348,9 @@ pub struct StaticPlatform {
     bucket_quotas: HashMap<String, QuotaLimits>,
     instance_keys: parking_lot::Mutex<StaticKeys>,
     security: RwLock<SecuritySettings>,
+    revoked_sessions: RwLock<HashMap<String, i64>>,
+    audit_fails: std::sync::atomic::AtomicBool,
+    keks_unreadable: std::sync::atomic::AtomicBool,
 }
 
 /// Instance keys of a [`StaticPlatform`]; the last of each list is current.
@@ -392,7 +425,23 @@ impl StaticPlatform {
             bucket_quotas: HashMap::new(),
             instance_keys: parking_lot::Mutex::new(instance_keys),
             security: RwLock::new(SecuritySettings::default()),
+            revoked_sessions: RwLock::new(HashMap::new()),
+            audit_fails: std::sync::atomic::AtomicBool::new(false),
+            keks_unreadable: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// Makes every audit entry fail (tests of "never unrecorded").
+    pub fn fail_audit(&self, on: bool) {
+        self.audit_fails
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Makes every KEK unreadable, as on a node whose key rows do not open
+    /// (tests of "never in plain text").
+    pub fn fail_keks(&self, on: bool) {
+        self.keks_unreadable
+            .store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Instance security settings (development server flags, tests).
@@ -410,6 +459,24 @@ impl StaticPlatform {
         let mut g = self.instance_keys.lock();
         let id = self.new_key(&mut g, true)?;
         Ok(id)
+    }
+
+    /// Makes a new STS key current; sessions of the older ones are refused.
+    pub fn rotate_sts(&self) -> Result<String> {
+        let mut g = self.instance_keys.lock();
+        let id = self.new_key(&mut g, false)?;
+        Ok(id)
+    }
+
+    /// Revokes the STS sessions issued until now: of one parent key, or all
+    /// of them (`None`).
+    pub fn revoke_sessions(&self, parent: Option<&str>, now_ms: i64) {
+        match parent {
+            Some(p) => {
+                self.revoked_sessions.write().insert(p.to_string(), now_ms);
+            }
+            None => self.security.write().sts_not_before_ms = now_ms,
+        }
     }
 
     fn new_key(&self, g: &mut StaticKeys, kek: bool) -> Result<String> {
@@ -574,7 +641,53 @@ impl Platform for StaticPlatform {
         !principal.is_anonymous() && principal.session_key.is_none()
     }
 
+    async fn audit(&self, ev: AuditEvent) -> Result<()> {
+        if self.audit_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Internal("the audit log is unavailable".into()));
+        }
+        tracing::info!(
+            action = ev.action,
+            bucket = %ev.bucket,
+            key = ev.key.as_deref().unwrap_or("-"),
+            principal = ev.principal.as_ref().map(|p| p.owner_id.as_str()).unwrap_or("-"),
+            details = %ev.details,
+            "s3 audit"
+        );
+        Ok(())
+    }
+
+    /// The callers of this platform are its keys, `arn:aws:iam::<key>:root`.
+    async fn check_deny_principals(&self, principals: &[&str]) -> Result<()> {
+        for p in principals {
+            let known = self
+                .keys
+                .values()
+                .any(|k| k.principal.policy_ids.iter().any(|id| id == p));
+            if !known {
+                return Err(Error::MalformedPolicy(format!(
+                    "Deny names {p}, which is not a principal of this instance"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn sessions_revoked_until(&self, parent: &str) -> Result<i64> {
+        Ok(self
+            .revoked_sessions
+            .read()
+            .get(parent)
+            .copied()
+            .unwrap_or(0))
+    }
+
     async fn kek(&self, id: Option<&str>) -> Result<InstanceKey> {
+        if self
+            .keks_unreadable
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Internal("the instance KEK does not open".into()));
+        }
         self.instance_key(true, id)
     }
 

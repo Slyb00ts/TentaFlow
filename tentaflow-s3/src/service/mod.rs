@@ -1454,12 +1454,18 @@ impl S3 for S3Engine {
         req: S3Request<ListPartsInput>,
     ) -> S3Result<S3Response<ListPartsOutput>> {
         let p = principal(&req)?;
+        let ck = customer_key(
+            req.input.sse_customer_algorithm.as_ref(),
+            req.input.sse_customer_key.as_ref(),
+            req.input.sse_customer_key_md5.as_ref(),
+            secure(&req.extensions),
+        )?;
         let i = req.input;
         let max = max_keys(i.max_parts, "max-parts")?;
         let marker = i.part_number_marker.unwrap_or(0).max(0) as u32;
         let page = self
             .engine
-            .list_parts(&i.bucket, &i.key, &i.upload_id, marker, max)
+            .list_parts(&i.bucket, &i.key, &i.upload_id, marker, max, ck.as_ref())
             .await
             .map_err(s3err)?;
         let (eff_alg, eff_ty, _) = crate::store::engine::upload_checksum(&page.upload);

@@ -784,7 +784,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         .map(|e| BucketEncryption::parse(&e).ok_or_else(|| unreadable("encryption")))
         .transpose()?;
     let policy = policy
-        .map(|p| StoredPolicy::parse(&p, PolicyKind::Bucket).map_err(|_| unreadable("policy")))
+        .map(|p| {
+            StoredPolicy::parse(&p, PolicyKind::StoredBucket).map_err(|_| unreadable("policy"))
+        })
         .transpose()?;
     let public_access_block = pab
         .map(|j| {
@@ -824,7 +826,19 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
                 format!("unreadable Object Lock metadata: {m}").into(),
             )
         })?;
-    let tags: Option<Vec<u8>> = r.get(25)?;
+    // Unreadable tags are an error like unreadable lock metadata: a policy
+    // condition on `s3:ExistingObjectTag` must never see "no tags" instead.
+    let tags: Tags = match r.get::<_, Option<Vec<u8>>>(25)? {
+        None => Tags::default(),
+        Some(b) => cbor_de(&b).ok_or_else(|| {
+            tracing::error!("s3: unreadable object tags");
+            rusqlite::Error::FromSqlConversionFailure(
+                25,
+                rusqlite::types::Type::Blob,
+                "unreadable object tags".into(),
+            )
+        })?,
+    };
     let sse = sse_from_columns(r.get(26)?, r.get(27)?, r.get(28)?, r.get(29)?, r.get(30)?)
         .map_err(|m| {
             tracing::error!("s3: unreadable encryption metadata ({m})");
@@ -866,7 +880,7 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
         is_delete_marker: r.get::<_, i64>(21)? != 0,
         retention,
         legal_hold,
-        tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        tags,
         sse,
     })
 }

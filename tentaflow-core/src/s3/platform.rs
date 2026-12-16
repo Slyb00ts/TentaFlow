@@ -124,6 +124,9 @@ struct SecurityView {
     generation: u64,
     loaded: Instant,
     settings: SecuritySettings,
+    /// Per-parent STS revocations; `None` when unreadable (sessions are
+    /// then refused).
+    revoked: Option<Arc<HashMap<String, i64>>>,
 }
 
 struct CachedKey {
@@ -334,12 +337,27 @@ impl CorePlatform {
     /// The instance's security settings (replicated `addon_config`, re-read
     /// within [`QUOTA_VIEW_TTL`]); unreadable ones fail closed.
     fn security_settings(&self) -> SecuritySettings {
+        self.security_view().0
+    }
+
+    /// The settings and the per-parent STS revocations, cached together.
+    fn security_view(&self) -> (SecuritySettings, Option<Arc<HashMap<String, i64>>>) {
         let generation = repo::s3_generation();
         if let Some(v) = self.security_view.lock().as_ref() {
             if v.generation == generation && v.loaded.elapsed() < QUOTA_VIEW_TTL {
-                return v.settings;
+                return (v.settings, v.revoked.clone());
             }
         }
+        let revoked = match security::session_revocations(&self.db, &self.instance_id) {
+            Ok(m) => Some(Arc::new(m)),
+            Err(e) => {
+                tracing::warn!(
+                    "s3 {}: STS revocations unreadable ({e:#}), sessions refused",
+                    self.instance_id
+                );
+                None
+            }
+        };
         let settings = match security::settings(&self.db, &self.instance_id) {
             Ok(s) => s,
             Err(e) => {
@@ -354,8 +372,50 @@ impl CorePlatform {
             generation,
             loaded: Instant::now(),
             settings,
+            revoked: revoked.clone(),
         });
-        settings
+        (settings, revoked)
+    }
+
+    /// Does a principal this `Deny` names exist here? `arn:aws:iam::<org>:`
+    /// `user/<login>` (an account, logins compare exactly as at sign-in),
+    /// `group/<name>` (a group) or `key/<access key>` (a key of this
+    /// instance in that organization); the organization must be one this
+    /// instance's keys belong to. `:root` names nobody in TentaFlow.
+    fn deny_principal_known(&self, arn: &str) -> anyhow::Result<bool> {
+        let Some(rest) = arn.strip_prefix("arn:aws:iam::") else {
+            return Ok(false);
+        };
+        let Some((org, who)) = rest.split_once(':') else {
+            return Ok(false);
+        };
+        let conn = self
+            .db
+            .read()
+            .map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
+        let exists = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> anyhow::Result<bool> {
+            Ok(conn.query_row(&format!("SELECT EXISTS({sql})"), params, |r| r.get(0))?)
+        };
+        if !exists(
+            "SELECT 1 FROM s3_access_keys WHERE instance_id = ?1 AND org_id = ?2",
+            &[&self.instance_id, &org],
+        )? {
+            return Ok(false);
+        }
+        match who.split_once('/') {
+            Some(("user", login)) => exists(
+                "SELECT 1 FROM user_accounts WHERE username = ?1",
+                &[&login],
+            ),
+            Some(("group", name)) => {
+                exists("SELECT 1 FROM user_groups WHERE name = ?1", &[&name])
+            }
+            Some(("key", akid)) => exists(
+                "SELECT 1 FROM s3_access_keys WHERE access_key_id = ?1 AND instance_id = ?2 AND org_id = ?3",
+                &[&akid, &self.instance_id, &org],
+            ),
+            _ => Ok(false),
+        }
     }
 
     /// The names a bucket policy may give the key's caller.
@@ -801,6 +861,26 @@ impl Platform for CorePlatform {
 
     fn security(&self) -> SecuritySettings {
         blocking(|| self.security_settings())
+    }
+
+    async fn sessions_revoked_until(&self, parent: &str) -> tentaflow_s3::Result<i64> {
+        match blocking(|| self.security_view()).1 {
+            Some(m) => Ok(m.get(parent).copied().unwrap_or(0)),
+            None => Err(tentaflow_s3::Error::Internal(
+                "STS revocations are unreadable".into(),
+            )),
+        }
+    }
+
+    async fn check_deny_principals(&self, principals: &[&str]) -> tentaflow_s3::Result<()> {
+        for p in principals {
+            if !blocking(|| self.deny_principal_known(p)).map_err(internal)? {
+                return Err(tentaflow_s3::Error::MalformedPolicy(format!(
+                    "Deny names {p}, which is not a user, group or key of this instance"
+                )));
+            }
+        }
+        Ok(())
     }
 
     async fn list_buckets(&self) -> tentaflow_s3::Result<Vec<BucketRecord>> {
@@ -1448,9 +1528,27 @@ mod tests {
             block_public_access: false,
             sts_enabled: true,
             sts_max_session_secs: 3600,
+            ..SecuritySettings::default()
         };
-        super::super::security::set_settings(&db, INSTANCE, &mine, "root", "local").unwrap();
+        // STS was on already: the session cutoff stays.
+        let stored =
+            super::super::security::set_settings(&db, INSTANCE, &mine, "root", "local").unwrap();
+        assert_eq!(stored, mine);
         assert_eq!(p.security(), mine);
+        // Switching it off ends every session issued before (audit W5).
+        let off = super::super::security::set_settings(
+            &db,
+            INSTANCE,
+            &SecuritySettings {
+                sts_enabled: false,
+                ..mine
+            },
+            "root",
+            "local",
+        )
+        .unwrap();
+        assert!(off.sts_not_before_ms > 0);
+        assert_eq!(p.security(), off);
         assert!(super::super::security::set_settings(
             &db,
             INSTANCE,
@@ -1473,6 +1571,133 @@ mod tests {
         .unwrap();
         repo::bump_s3_generation();
         assert_eq!(p.security(), super::super::security::fail_closed());
+    }
+
+    /// Audit W1, W5, D13: a Deny may name only users, groups and keys of
+    /// this instance's organization (logins compared exactly); per-parent
+    /// session revocations reach the platform; the first instance keys leave
+    /// an audit row; rotations too close together are refused.
+    #[tokio::test]
+    async fn deny_principals_revocations_key_audit_and_rotation_limits() {
+        use super::super::security;
+        let db = db();
+        db.write()
+            .unwrap()
+            .execute_batch("INSERT INTO user_groups (id, name) VALUES ('g1', 'analysts');")
+            .unwrap();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker,
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let alice = key(&db, "user", Some("alice"), S3KeyScope::default());
+        let gone = key(&db, "service", None, S3KeyScope::default());
+        repo::s3_key_delete(&db, &gone.access_key_id, Some("root"), None)
+            .unwrap()
+            .unwrap();
+        let org = &alice.org_id;
+        for known in [
+            format!("arn:aws:iam::{org}:user/alice"),
+            format!("arn:aws:iam::{org}:group/analysts"),
+            format!("arn:aws:iam::{org}:key/{}", alice.access_key_id),
+        ] {
+            p.check_deny_principals(&[known.as_str()])
+                .await
+                .unwrap_or_else(|e| panic!("{known}: {e}"));
+        }
+        for unknown in [
+            format!("arn:aws:iam::{org}:user/Alice"),
+            format!("arn:aws:iam::{org}:user/nobody"),
+            format!("arn:aws:iam::{org}:group/Analysts"),
+            format!("arn:aws:iam::{org}:key/{}", gone.access_key_id),
+            format!("arn:aws:iam::{org}:role/alice"),
+            "arn:aws:iam::org-other:user/alice".to_string(),
+            "arn:aws:iam::org-default".to_string(),
+        ] {
+            match p.check_deny_principals(&[unknown.as_str()]).await {
+                Err(tentaflow_s3::Error::MalformedPolicy(m)) => assert!(m.contains(&unknown)),
+                other => panic!("{unknown}: {other:?}"),
+            }
+        }
+
+        assert_eq!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap(),
+            0
+        );
+        let at =
+            security::revoke_sessions(&db, INSTANCE, Some(&alice.access_key_id), "root", "local")
+                .unwrap();
+        assert_eq!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap(),
+            at
+        );
+        assert_eq!(p.sessions_revoked_until("TFOTHER").await.unwrap(), 0);
+        // An unreadable revocation fails closed (no session is accepted).
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            &format!("{}{}", security::STS_REVOKED_PREFIX, alice.access_key_id),
+            "soon",
+            false,
+            None,
+        )
+        .unwrap();
+        repo::bump_s3_generation();
+        assert!(p
+            .sessions_revoked_until(&alice.access_key_id)
+            .await
+            .is_err());
+
+        let kek = p.kek(None).await.unwrap();
+        let sts = p.sts_key(None).await.unwrap();
+        let created: Vec<String> = db
+            .read()
+            .unwrap()
+            .prepare(
+                "SELECT details FROM audit_log WHERE action = 's3.instance_key.create' ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(created.len(), 2, "{created:?}");
+        assert!(created[0].contains(&kek.id) && created[1].contains(&sts.id));
+        assert!(created.iter().all(|d| !d.contains("encrypted")));
+
+        for kind in [security::KIND_KEK, security::KIND_STS] {
+            assert!(security::check_rotation_interval(&db, INSTANCE, kind).is_err());
+        }
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_instance_keys SET created_at = created_at - ?1 WHERE kind = 'sts'",
+                [security::STS_ROTATE_MIN_INTERVAL_MS],
+            )
+            .unwrap();
+        security::check_rotation_interval(&db, INSTANCE, security::KIND_STS).unwrap();
+        assert!(security::check_rotation_interval(&db, INSTANCE, security::KIND_KEK).is_err());
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_instance_keys SET created_at = created_at - ?1 WHERE kind = 'kek'",
+                [security::KEK_ROTATE_MIN_INTERVAL_MS],
+            )
+            .unwrap();
+        security::check_rotation_interval(&db, INSTANCE, security::KIND_KEK).unwrap();
     }
 
     /// The secret is returned once and kept only sealed: no table but the

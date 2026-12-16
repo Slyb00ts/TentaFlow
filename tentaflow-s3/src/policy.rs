@@ -9,8 +9,17 @@
 //! `IfExists` suffix) over the keys of [`Key`].
 //!
 //! Principals are named `arn:aws:iam::<org>:user/<login>`,
-//! `arn:aws:iam::<org>:group/<name>` and `arn:aws:iam::<org>:key/<akid>`;
-//! the host lists the names of a caller in `Principal::policy_ids`.
+//! `arn:aws:iam::<org>:group/<name>`, `arn:aws:iam::<org>:key/<akid>` (and
+//! `arn:aws:iam::<account>:root`); the host lists the names of a caller in
+//! `Principal::policy_ids`.
+//!
+//! A statement that cannot match what its author meant is refused when the
+//! policy is stored (400 MalformedPolicy), because a Deny that silently
+//! matches nothing fails open: an action that is no S3 IAM action (and a
+//! pattern that matches none), a principal with a wildcard or of another
+//! shape, a resource outside the bucket the policy is set on, a JSON key
+//! given twice. The host also refuses a Deny naming a principal it does not
+//! know (`Platform::check_policy`).
 //!
 //! Evaluation: an explicit Deny of any matching statement wins, otherwise an
 //! Allow of a matching statement allows, otherwise the policy says nothing.
@@ -24,6 +33,123 @@ use serde_json::Value;
 pub const MAX_BUCKET_POLICY: usize = 20 * 1024;
 /// Largest session policy of an STS session.
 pub const MAX_SESSION_POLICY: usize = 8 * 1024;
+/// Longest pattern or condition value: an object ARN is at most
+/// `arn:aws:s3:::` + 63 + `/` + 1024 characters. Together with
+/// [`MAX_WILDCARDS`] it bounds the cost of matching (plan RS8).
+const MAX_PATTERN: usize = 1200;
+const MAX_WILDCARDS: usize = 16;
+
+/// The IAM actions of Amazon S3 (AWS service authorization reference) that a
+/// policy may name. A pattern must match at least one of them.
+const S3_ACTIONS: &[&str] = &[
+    "AbortMultipartUpload",
+    "BypassGovernanceRetention",
+    "CreateAccessPoint",
+    "CreateBucket",
+    "CreateJob",
+    "CreateSession",
+    "DeleteAccessPoint",
+    "DeleteAccessPointPolicy",
+    "DeleteBucket",
+    "DeleteBucketOwnershipControls",
+    "DeleteBucketPolicy",
+    "DeleteBucketWebsite",
+    "DeleteJobTagging",
+    "DeleteObject",
+    "DeleteObjectTagging",
+    "DeleteObjectVersion",
+    "DeleteObjectVersionTagging",
+    "DescribeJob",
+    "GetAccelerateConfiguration",
+    "GetAccessPoint",
+    "GetAccessPointPolicy",
+    "GetAccessPointPolicyStatus",
+    "GetAccountPublicAccessBlock",
+    "GetAnalyticsConfiguration",
+    "GetBucketAcl",
+    "GetBucketCORS",
+    "GetBucketLocation",
+    "GetBucketLogging",
+    "GetBucketNotification",
+    "GetBucketObjectLockConfiguration",
+    "GetBucketOwnershipControls",
+    "GetBucketPolicy",
+    "GetBucketPolicyStatus",
+    "GetBucketPublicAccessBlock",
+    "GetBucketRequestPayment",
+    "GetBucketTagging",
+    "GetBucketVersioning",
+    "GetBucketWebsite",
+    "GetEncryptionConfiguration",
+    "GetIntelligentTieringConfiguration",
+    "GetInventoryConfiguration",
+    "GetJobTagging",
+    "GetLifecycleConfiguration",
+    "GetMetricsConfiguration",
+    "GetObject",
+    "GetObjectAcl",
+    "GetObjectAttributes",
+    "GetObjectLegalHold",
+    "GetObjectRetention",
+    "GetObjectTagging",
+    "GetObjectTorrent",
+    "GetObjectVersion",
+    "GetObjectVersionAcl",
+    "GetObjectVersionAttributes",
+    "GetObjectVersionForReplication",
+    "GetObjectVersionTagging",
+    "GetObjectVersionTorrent",
+    "GetReplicationConfiguration",
+    "InitiateReplication",
+    "ListAccessPoints",
+    "ListAllMyBuckets",
+    "ListBucket",
+    "ListBucketMultipartUploads",
+    "ListBucketVersions",
+    "ListJobs",
+    "ListMultipartUploadParts",
+    "ListTagsForResource",
+    "ObjectOwnerOverrideToBucketOwner",
+    "PutAccelerateConfiguration",
+    "PutAccessPointPolicy",
+    "PutAccessPointPublicAccessBlock",
+    "PutAccountPublicAccessBlock",
+    "PutAnalyticsConfiguration",
+    "PutBucketAcl",
+    "PutBucketCORS",
+    "PutBucketLogging",
+    "PutBucketNotification",
+    "PutBucketObjectLockConfiguration",
+    "PutBucketOwnershipControls",
+    "PutBucketPolicy",
+    "PutBucketPublicAccessBlock",
+    "PutBucketRequestPayment",
+    "PutBucketTagging",
+    "PutBucketVersioning",
+    "PutBucketWebsite",
+    "PutEncryptionConfiguration",
+    "PutIntelligentTieringConfiguration",
+    "PutInventoryConfiguration",
+    "PutJobTagging",
+    "PutLifecycleConfiguration",
+    "PutMetricsConfiguration",
+    "PutObject",
+    "PutObjectAcl",
+    "PutObjectLegalHold",
+    "PutObjectRetention",
+    "PutObjectTagging",
+    "PutObjectVersionAcl",
+    "PutObjectVersionTagging",
+    "PutReplicationConfiguration",
+    "ReplicateDelete",
+    "ReplicateObject",
+    "ReplicateTags",
+    "RestoreObject",
+    "TagResource",
+    "UntagResource",
+    "UpdateJobPriority",
+    "UpdateJobStatus",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
@@ -211,11 +337,21 @@ pub struct Policy {
 
 /// What kind of policy a document is checked as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// A bucket policy: every statement names a principal.
-    Bucket,
+pub enum Kind<'a> {
+    /// A bucket policy set on this bucket: every statement names a principal
+    /// and every resource can match the bucket or its objects.
+    Bucket(&'a str),
+    /// A bucket policy read back from the bucket's database: it was checked
+    /// against its bucket when it was stored.
+    StoredBucket,
     /// The session policy of an STS session: no principals.
     Session,
+}
+
+impl Kind<'_> {
+    fn is_bucket(self) -> bool {
+        !matches!(self, Kind::Session)
+    }
 }
 
 /// Request facts the conditions read.
@@ -309,11 +445,65 @@ impl PartialEq for StoredPolicy {
 impl Eq for StoredPolicy {}
 
 impl StoredPolicy {
-    pub fn parse(text: &str, kind: Kind) -> Result<Self, String> {
+    pub fn parse(text: &str, kind: Kind<'_>) -> Result<Self, String> {
         Ok(Self {
             text: text.to_string(),
             parsed: Arc::new(Policy::parse(text, kind)?),
         })
+    }
+}
+
+/// Walks a JSON document and fails on an object that repeats a key.
+struct NoDuplicateKeys;
+
+impl<'de> serde::Deserialize<'de> for NoDuplicateKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(NoDuplicateKeysVisitor)
+    }
+}
+
+struct NoDuplicateKeysVisitor;
+
+impl<'de> serde::de::Visitor<'de> for NoDuplicateKeysVisitor {
+    type Value = NoDuplicateKeys;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<NoDuplicateKeys>()?.is_some() {}
+        Ok(NoDuplicateKeys)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(k) = map.next_key::<String>()? {
+            if !seen.insert(k.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "the key {k:?} is given twice"
+                )));
+            }
+            map.next_value::<NoDuplicateKeys>()?;
+        }
+        Ok(NoDuplicateKeys)
     }
 }
 
@@ -333,28 +523,94 @@ fn strings(v: &Value, what: &str) -> Result<Vec<String>, String> {
     }
 }
 
-fn valid_action(a: &str) -> bool {
+/// A pattern a statement may hold: bounded in length and wildcards.
+fn check_pattern(what: &str, p: &str) -> Result<(), String> {
+    if p.is_empty() || p.len() > MAX_PATTERN {
+        return Err(format!(
+            "{what} {p:?} is empty or longer than {MAX_PATTERN} characters"
+        ));
+    }
+    if p.matches('*').count() > MAX_WILDCARDS {
+        return Err(format!(
+            "{what} {p:?} has more than {MAX_WILDCARDS} wildcards"
+        ));
+    }
+    Ok(())
+}
+
+/// `*`, `s3:*` or a pattern matching at least one S3 IAM action
+/// (`s3:DeleteObjects` is no IAM action: DeleteObjects needs `s3:DeleteObject`).
+fn check_action(a: &str) -> Result<(), String> {
+    check_pattern("action", a)?;
     if a == "*" {
-        return true;
+        return Ok(());
     }
     let lower = a.to_ascii_lowercase();
-    match lower.strip_prefix("s3:") {
-        Some(name) => {
-            !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '*' || c == '?')
-        }
-        None => false,
+    let known = lower.strip_prefix("s3:").is_some_and(|name| {
+        S3_ACTIONS
+            .iter()
+            .any(|known| glob(name, &known.to_ascii_lowercase()))
+    });
+    if known {
+        Ok(())
+    } else {
+        Err(format!("{a:?} is not an S3 action"))
     }
 }
 
-fn valid_resource(r: &str) -> bool {
-    r == "*" || r.starts_with("arn:aws:s3:::") && r.len() > "arn:aws:s3:::".len()
+/// `*`, or `arn:aws:s3:::<bucket>[/<key>]`. In a bucket policy the bucket
+/// part must be able to match the bucket the policy is set on: a resource of
+/// another bucket (a typo, a copied policy) would make the statement match
+/// nothing.
+fn check_resource(r: &str, kind: Kind<'_>) -> Result<(), String> {
+    check_pattern("resource", r)?;
+    if r == "*" {
+        return Ok(());
+    }
+    let rest = r
+        .strip_prefix("arn:aws:s3:::")
+        .filter(|rest| !rest.is_empty())
+        .ok_or_else(|| format!("resource {r:?} is not an S3 ARN (arn:aws:s3:::bucket/key)"))?;
+    if let Kind::Bucket(bucket) = kind {
+        let bucket_part = rest.split('/').next().unwrap_or(rest);
+        if !glob(bucket_part, bucket) {
+            return Err(format!(
+                "resource {r:?} does not name the bucket {bucket:?} or its objects"
+            ));
+        }
+    }
+    Ok(())
 }
 
-fn valid_principal_arn(p: &str) -> bool {
-    p == "*" || p.starts_with("arn:aws:iam::") && p.len() <= 2048
+/// `arn:aws:iam::<account>:root` or `arn:aws:iam::<account>:(user|group|key)/<name>`,
+/// without wildcards (principals are compared as written, never as patterns).
+fn check_principal_arn(p: &str) -> Result<(), String> {
+    let bad = || {
+        format!(
+            "invalid principal {p:?} (arn:aws:iam::<org>:user/<login>, :group/<name>, \
+             :key/<access key> or :root, without wildcards)"
+        )
+    };
+    if p.len() > 2048 || p.contains(['*', '?']) {
+        return Err(bad());
+    }
+    let rest = p.strip_prefix("arn:aws:iam::").ok_or_else(bad)?;
+    let (account, resource) = rest.split_once(':').ok_or_else(bad)?;
+    if !account
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    {
+        return Err(bad());
+    }
+    if resource == "root" {
+        return Ok(());
+    }
+    let (kind, name) = resource.split_once('/').ok_or_else(bad)?;
+    if matches!(kind, "user" | "group" | "key") && !name.is_empty() && !name.contains(':') {
+        Ok(())
+    } else {
+        Err(bad())
+    }
 }
 
 fn parse_principal(v: &Value) -> Result<Principals, String> {
@@ -370,9 +626,7 @@ fn parse_principal(v: &Value) -> Result<Principals, String> {
                     if p == "*" {
                         return Ok(Principals::Any);
                     }
-                    if !valid_principal_arn(&p) {
-                        return Err(format!("invalid principal {p:?}"));
-                    }
+                    check_principal_arn(&p)?;
                     arns.push(p);
                 }
             }
@@ -434,6 +688,7 @@ fn parse_conditions(v: &Value) -> Result<Vec<Condition>, String> {
             let key = Key::parse(k).ok_or_else(|| format!("unsupported condition key {k:?}"))?;
             let values = strings(vals, k)?;
             for v in &values {
+                check_pattern("condition value", v)?;
                 check_value(op, v)?;
             }
             out.push(Condition {
@@ -447,7 +702,7 @@ fn parse_conditions(v: &Value) -> Result<Vec<Condition>, String> {
     Ok(out)
 }
 
-fn parse_statement(v: &Value, kind: Kind) -> Result<Statement, String> {
+fn parse_statement(v: &Value, kind: Kind<'_>) -> Result<Statement, String> {
     let Value::Object(m) = v else {
         return Err("each statement must be an object".into());
     };
@@ -476,11 +731,11 @@ fn parse_statement(v: &Value, kind: Kind) -> Result<Statement, String> {
         Some("Deny") => Effect::Deny,
         _ => return Err("Effect must be Allow or Deny".into()),
     };
-    let principals = match (kind, m.get("Principal")) {
-        (Kind::Bucket, Some(p)) => Some(parse_principal(p)?),
-        (Kind::Bucket, None) => return Err("a bucket policy statement needs a Principal".into()),
-        (Kind::Session, None) => None,
-        (Kind::Session, Some(_)) => return Err("a session policy has no Principal".into()),
+    let principals = match (kind.is_bucket(), m.get("Principal")) {
+        (true, Some(p)) => Some(parse_principal(p)?),
+        (true, None) => return Err("a bucket policy statement needs a Principal".into()),
+        (false, None) => None,
+        (false, Some(_)) => return Err("a session policy has no Principal".into()),
     };
     let actions = match (m.get("Action"), m.get("NotAction")) {
         (Some(a), None) => (false, a),
@@ -489,9 +744,7 @@ fn parse_statement(v: &Value, kind: Kind) -> Result<Statement, String> {
     };
     let list = strings(actions.1, "Action")?;
     for a in &list {
-        if !valid_action(a) {
-            return Err(format!("invalid action {a:?}"));
-        }
+        check_action(a)?;
     }
     let actions = Patterns {
         negated: actions.0,
@@ -504,9 +757,7 @@ fn parse_statement(v: &Value, kind: Kind) -> Result<Statement, String> {
     };
     let list = strings(resources.1, "Resource")?;
     for r in &list {
-        if !valid_resource(r) {
-            return Err(format!("invalid resource {r:?}"));
-        }
+        check_resource(r, kind)?;
     }
     let resources = Patterns {
         negated: resources.0,
@@ -527,14 +778,20 @@ fn parse_statement(v: &Value, kind: Kind) -> Result<Statement, String> {
 
 impl Policy {
     /// Parses and validates a document; the error says what is wrong.
-    pub fn parse(text: &str, kind: Kind) -> Result<Self, String> {
-        let max = match kind {
-            Kind::Bucket => MAX_BUCKET_POLICY,
-            Kind::Session => MAX_SESSION_POLICY,
+    pub fn parse(text: &str, kind: Kind<'_>) -> Result<Self, String> {
+        let max = if kind.is_bucket() {
+            MAX_BUCKET_POLICY
+        } else {
+            MAX_SESSION_POLICY
         };
         if text.len() > max {
             return Err(format!("the policy is larger than {max} bytes"));
         }
+        // serde_json keeps the last of two equal keys, so `{"Effect":"Deny",
+        // ..., "Effect":"Allow"}` would read as Allow while GetBucketPolicy
+        // shows the Deny first.
+        serde_json::from_str::<NoDuplicateKeys>(text)
+            .map_err(|e| format!("the policy is not valid JSON: {e}"))?;
         let v: Value =
             serde_json::from_str(text).map_err(|e| format!("the policy is not valid JSON: {e}"))?;
         let Value::Object(m) = &v else {
@@ -566,6 +823,20 @@ impl Policy {
         self.statements
             .iter()
             .any(|s| s.effect == Effect::Allow && s.principals == Some(Principals::Any))
+    }
+
+    /// The principals of Deny statements: the host refuses a policy whose
+    /// Deny names someone it does not know (a typo would deny no one).
+    pub fn deny_principals(&self) -> Vec<&str> {
+        self.statements
+            .iter()
+            .filter(|s| s.effect == Effect::Deny)
+            .filter_map(|s| match &s.principals {
+                Some(Principals::Arns(a)) => Some(a.iter().map(String::as_str)),
+                _ => None,
+            })
+            .flatten()
+            .collect()
     }
 
     /// Some condition reads the tags of the object acted on.
@@ -860,7 +1131,7 @@ mod tests {
     use super::*;
 
     fn bucket(text: &str) -> Policy {
-        Policy::parse(text, Kind::Bucket).unwrap()
+        Policy::parse(text, Kind::Bucket("b")).unwrap()
     }
 
     fn ask(p: &Policy, who: &[&str], action: &str, resource: &str, facts: &Facts) -> Decision {
@@ -880,7 +1151,7 @@ mod tests {
     #[test]
     fn validation_refuses_what_it_does_not_understand() {
         let ok = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}]}"#;
-        assert!(Policy::parse(ok, Kind::Bucket).is_ok());
+        assert!(Policy::parse(ok, Kind::Bucket("b")).is_ok());
         for bad in [
             r#"{"Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*","Condition":{"StringFoo":{"s3:prefix":"a"}}}]}"#,
             r#"{"Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*","Condition":{"StringEquals":{"aws:Referer":"a"}}}]}"#,
@@ -895,10 +1166,112 @@ mod tests {
             r#"{"Statement":[]}"#,
             r#"not json"#,
         ] {
-            assert!(Policy::parse(bad, Kind::Bucket).is_err(), "{bad}");
+            assert!(Policy::parse(bad, Kind::Bucket("b")).is_err(), "{bad}");
         }
         // A session policy has no principal.
         assert!(Policy::parse(ok, Kind::Session).is_err());
+    }
+
+    /// Audit S3-6 W1, D7, D9: a statement whose action, principal or
+    /// resource can match nothing the author meant fails open (a Deny that
+    /// denies no one), so it refuses the whole policy.
+    #[test]
+    fn a_statement_that_would_match_nothing_refuses_the_policy() {
+        let doc = |principal: &str, action: &str, resource: &str| {
+            format!(
+                r#"{{"Statement":[{{"Effect":"Deny","Principal":{principal},"Action":{action},"Resource":{resource}}}]}}"#
+            )
+        };
+        let bucket = Kind::Bucket("wyniki");
+        for (principal, action, resource) in [
+            // No IAM action: DeleteObjects needs s3:DeleteObject.
+            (
+                r#""*""#,
+                r#"["s3:DeleteObject","s3:DeleteObjects"]"#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            (r#""*""#, r#""s3:GetObjects""#, r#""arn:aws:s3:::wyniki/*""#),
+            (
+                r#""*""#,
+                r#""s3:Get*Objects""#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            // Principals are names, never patterns.
+            (
+                r#"{"AWS":"arn:aws:iam::org-lab:user/*"}"#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            (
+                r#"{"AWS":"arn:aws:iam::org-lab:role/x"}"#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            (
+                r#"{"AWS":"123456789012"}"#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            // Another bucket (or a typo of this one).
+            (
+                r#""*""#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::wynik/*""#,
+            ),
+            (
+                r#""*""#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::inny-kubelek/*""#,
+            ),
+            (
+                r#""*""#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:eu-1:123:wyniki/*""#,
+            ),
+            // Matching cost is bounded.
+            (
+                r#""*""#,
+                r#""s3:DeleteObject""#,
+                r#""arn:aws:s3:::wyniki/*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a""#,
+            ),
+        ] {
+            let text = doc(principal, action, resource);
+            assert!(Policy::parse(&text, bucket).is_err(), "{text}");
+        }
+        // What s3-tests and the platforms send stays valid.
+        for (principal, action, resource) in [
+            (
+                r#"{"AWS":"arn:aws:iam::org-lab:user/ann"}"#,
+                r#""s3:Get*""#,
+                r#""arn:aws:s3:::wyniki/*""#,
+            ),
+            (
+                r#"{"AWS":["arn:aws:iam::s3tenant1:root","arn:aws:iam:::user/alt"]}"#,
+                r#""s3:*""#,
+                r#"["arn:aws:s3:::*","arn:aws:s3:::*/*"]"#,
+            ),
+            (r#"{"AWS":"*"}"#, r#""*""#, r#""arn:aws:s3:::wyn*""#),
+        ] {
+            let text = doc(principal, action, resource);
+            assert!(Policy::parse(&text, bucket).is_ok(), "{text}");
+        }
+        // The resource check needs the bucket; a stored policy and a session
+        // policy name any bucket.
+        let other = doc(r#""*""#, r#""s3:GetObject""#, r#""arn:aws:s3:::other/*""#);
+        assert!(Policy::parse(&other, Kind::StoredBucket).is_ok());
+        // A key given twice: serde would keep the last one (Allow).
+        let twice = r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObject","Resource":"*","Effect":"Allow"}]}"#;
+        assert!(Policy::parse(twice, bucket).is_err());
+        let p = Policy::parse(
+            r#"{"Statement":[{"Effect":"Deny","Principal":{"AWS":["arn:aws:iam::o:user/a","arn:aws:iam::o:group/g"]},"Action":"s3:*","Resource":"*"},
+                             {"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::o:user/b"},"Action":"s3:*","Resource":"*"}]}"#,
+            bucket,
+        )
+        .unwrap();
+        assert_eq!(
+            p.deny_principals(),
+            ["arn:aws:iam::o:user/a", "arn:aws:iam::o:group/g"]
+        );
     }
 
     #[test]

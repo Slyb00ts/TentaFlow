@@ -9,7 +9,9 @@
 //          variant (`S3Body`) carries the whole family; every request names
 //          its instance, and the node comes from the envelope's routing.
 //          Secrets travel only in the two responses that create one
-//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once.
+//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once, and in
+//          the key bundle requests (a passphrase in, a passphrase-sealed
+//          bundle out; plan decision P9).
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
@@ -205,11 +207,23 @@ pub struct S3SpaceSpec {
     pub owner_access_key_id: Option<String>,
 }
 
-/// An access key's secret in transit, shown once. Redacted `Debug`, so a
-/// logged frame or error never prints it.
+/// A secret in transit: an access key's secret, shown once, or a key bundle
+/// passphrase (plan decision P9). Redacted `Debug`, so a logged frame or
+/// error never prints it.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct S3Secret(pub String);
+
+impl S3Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The text, for the code that is about to use it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Debug for S3Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -255,6 +269,17 @@ pub struct S3BucketSecurity {
     /// The flags in force: the bucket's own, all four while the instance
     /// switch "Blokuj dostęp publiczny" is on.
     pub effective_public_access_block: S3PublicAccessBlock,
+    /// Is the volume holding the bucket encrypted on this node (plan
+    /// decision P10: metadata such as object names are not encrypted by
+    /// SSE)? `encrypted` (LUKS/dm-crypt, ZFS native encryption),
+    /// `not_encrypted`, or `unknown` when it cannot be determined (never a
+    /// guess). The console warns about personal data on anything but
+    /// `encrypted`.
+    #[serde(default)]
+    pub volume_encryption: String,
+    /// How it was determined (device, method), for the administrator.
+    #[serde(default)]
+    pub volume_encryption_detail: Option<String>,
 }
 
 /// Security settings of an instance (S3-6).
@@ -265,8 +290,14 @@ pub struct S3SecuritySettings {
     pub block_public_access: bool,
     /// STS AssumeRole answers and session credentials are accepted.
     pub sts_enabled: bool,
-    /// Longest STS session, seconds (900-43200).
+    /// Longest STS session, seconds (900-43200). Lowering it also ends
+    /// older sessions.
     pub sts_max_session_secs: u32,
+    /// Sessions issued at or before this instant (ms) are refused: set by
+    /// switching STS on or off and by `StsRevokeRequest` for all sessions.
+    /// Read only: ignored in `SecuritySetRequest`.
+    #[serde(default)]
+    pub sts_not_before_ms: i64,
 }
 
 /// One key of an instance (no key material).
@@ -280,6 +311,12 @@ pub struct S3InstanceKeyInfo {
     pub retired_at_ms: Option<i64>,
     /// The key new objects (or sessions) use.
     pub current: bool,
+    /// KEKs: data keys on the answering node still wrapped by this key (a
+    /// retired KEK should reach 0 after the re-wrap; what stays are data
+    /// keys that do not open, see the audit log `s3.kek.rewrap`). `None`
+    /// for STS keys or when the node does not run the instance.
+    #[serde(default)]
+    pub data_keys_here: Option<u64>,
 }
 
 /// S3 message family (request + response). ciborium encodes variants
@@ -619,4 +656,82 @@ pub enum S3Payload {
         kek_id: String,
         retired: Vec<String>,
     },
+
+    // ---- S3-6 audit fixes (STS sessions W5, key backup P9) ----
+    /// A new STS key; sessions made with the older ones are refused at once.
+    /// Needs `s3.admin` and organization admin.
+    StsRotateRequest {
+        instance_id: String,
+    },
+    StsRotateResponse {
+        instance_id: String,
+        sts_key_id: String,
+        retired: Vec<String>,
+    },
+    /// Ends the STS sessions issued until now: of one parent key, or every
+    /// session of the instance (`None`).
+    StsRevokeRequest {
+        instance_id: String,
+        parent_access_key_id: Option<String>,
+    },
+    StsRevokeResponse {
+        instance_id: String,
+        parent_access_key_id: Option<String>,
+        /// Sessions issued at or before this instant (ms) are refused.
+        revoked_before_ms: i64,
+    },
+    /// Every KEK and STS key of the instance, sealed with the passphrase
+    /// (Argon2id, AES-256-GCM; plan decision P9), for a restore on another
+    /// node. The bundle never leaves sealed keys in logs or the audit (key
+    /// ids only).
+    KeyBundleExportRequest {
+        instance_id: String,
+        passphrase: S3Secret,
+    },
+    KeyBundleExportResponse {
+        instance_id: String,
+        /// Armored text (`-----BEGIN TENTAFLOW S3 KEY BUNDLE-----`).
+        bundle: String,
+        key_ids: Vec<String>,
+    },
+    /// Restores the keys of a bundle into this instance. Keys already held
+    /// are kept; a held key that does not open on this node is replaced; a
+    /// bundle key never displaces the current key of a kind (it is stored
+    /// retired then).
+    KeyBundleImportRequest {
+        instance_id: String,
+        bundle: String,
+        passphrase: S3Secret,
+    },
+    KeyBundleImportResponse {
+        instance_id: String,
+        /// The instance the bundle was exported from.
+        source_instance_id: String,
+        imported: Vec<String>,
+        replaced: Vec<String>,
+        already_present: Vec<String>,
+    },
+}
+
+#[cfg(test)]
+mod s3_secret_tests {
+    use super::*;
+
+    #[test]
+    fn a_passphrase_is_redacted_in_debug_output() {
+        let req = S3Payload::KeyBundleImportRequest {
+            instance_id: "s3-1".into(),
+            bundle: "b".into(),
+            passphrase: S3Secret::new("correct horse battery staple"),
+        };
+        let shown = format!("{req:?} {req:#?}");
+        assert!(!shown.contains("correct horse"), "{shown}");
+        assert!(shown.contains("S3Secret(***)"));
+        // Transparent on the wire: the same encoding as a plain string.
+        let mut a = Vec::new();
+        ciborium::ser::into_writer(&S3Secret::new("x"), &mut a).unwrap();
+        let mut b = Vec::new();
+        ciborium::ser::into_writer(&"x", &mut b).unwrap();
+        assert_eq!(a, b);
+    }
 }

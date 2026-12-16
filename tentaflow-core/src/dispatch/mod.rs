@@ -443,12 +443,17 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
     ) {
         return true;
     }
-    // S3 key secrets, shown once to the caller that created or rotated the key.
+    // S3 key secrets, shown once to the caller that created or rotated the key,
+    // and the key bundle with its passphrase (plan decision P9).
     if matches!(
         body,
         MessageBody::S3Body(
             tentaflow_protocol::s3::S3Payload::KeyCreateResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyRotateResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleExportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleExportResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleImportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
         )
     ) {
         return true;
@@ -3260,6 +3265,14 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::SecuritySetResponse { .. } => "S3SecuritySetResponse",
                 S::KekRotateRequest { .. } => "S3KekRotateRequest",
                 S::KekRotateResponse { .. } => "S3KekRotateResponse",
+                S::StsRotateRequest { .. } => "S3StsRotateRequest",
+                S::StsRotateResponse { .. } => "S3StsRotateResponse",
+                S::StsRevokeRequest { .. } => "S3StsRevokeRequest",
+                S::StsRevokeResponse { .. } => "S3StsRevokeResponse",
+                S::KeyBundleExportRequest { .. } => "S3KeyBundleExportRequest",
+                S::KeyBundleExportResponse { .. } => "S3KeyBundleExportResponse",
+                S::KeyBundleImportRequest { .. } => "S3KeyBundleImportRequest",
+                S::KeyBundleImportResponse { .. } => "S3KeyBundleImportResponse",
             }
         }
     }
@@ -3450,6 +3463,42 @@ mod wire_name_guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key bundle and its passphrase never reach the frame log (plan
+    /// decision P9), neither on the way in nor on the way out.
+    #[test]
+    fn s3_key_bundle_frames_are_sensitive() {
+        use tentaflow_protocol::s3::{S3Payload as P, S3Secret};
+        let id = || "i1".to_string();
+        for body in [
+            P::KeyBundleExportRequest {
+                instance_id: id(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::KeyBundleExportResponse {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                key_ids: vec![],
+            },
+            P::KeyBundleImportRequest {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::KeyBundleImportResponse {
+                instance_id: id(),
+                source_instance_id: id(),
+                imported: vec![],
+                replaced: vec![],
+                already_present: vec![],
+            },
+        ] {
+            assert!(is_sensitive_variant(&MessageBody::S3Body(body)));
+        }
+        assert!(!is_sensitive_variant(&MessageBody::S3Body(
+            P::StsRotateRequest { instance_id: id() }
+        )));
+    }
 
     #[tokio::test]
     async fn initial_password_rotation_blocks_actions_and_verifies_current_password() {

@@ -189,6 +189,7 @@ dependencies = [
  "cfg-if",
  "cipher 0.4.4",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -214,6 +215,7 @@ dependencies = [
  "ctr",
  "ghash",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -15356,6 +15358,7 @@ dependencies = [
 name = "tentaflow-s3"
 version = "0.6.0-beta"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm",
  "async-trait",
  "base64 0.22.1",

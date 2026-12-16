@@ -302,12 +302,18 @@ fn s3_instance_key_entries(
     Ok(out)
 }
 
-/// Stores an S3 instance key this node does not hold, or takes over the
-/// retirement of one it holds, when this node hosts the instance.
+/// Stores an S3 instance key this node does not hold, takes over the
+/// retirement of one it holds, or replaces a held copy that does not open
+/// here, when this node hosts the instance. The sender must host it too
+/// (audit finding W7: any operator node could otherwise plant a KEK or an
+/// STS key it knows), and a key may not claim to come from the future (it
+/// would become the current one everywhere). Every adoption leaves an audit
+/// row `s3.instance_key.adopt` naming the sender (no key material).
 fn adopt_s3_instance_key(
     security: &MeshSecurity,
     sender_node_id: &str,
     entry: S3InstanceKeyEntry,
+    now_ms: i64,
 ) -> Result<bool> {
     use repository::s3;
     if [&entry.instance_id, &entry.key_id]
@@ -320,45 +326,118 @@ fn adopt_s3_instance_key(
     if !s3::s3_instance_installed(&security.db, &entry.instance_id)? {
         return Ok(false);
     }
-    let local = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
-    if !s3::s3_instance_nodes(&security.db, &entry.instance_id)?.contains(&local) {
+    let local = crate::s3::local_node_id();
+    let hosts = s3::s3_instance_nodes(&security.db, &entry.instance_id)?;
+    if !hosts.contains(&local) {
         return Ok(false);
     }
+    if !hosts.contains(sender_node_id) {
+        warn!(peer = %sender_node_id, instance = %entry.instance_id, key = %entry.key_id, "shared secrets: s3 instance key from a node that does not host the instance, refused");
+        return Ok(false);
+    }
+    if entry.created_at_ms > now_ms + MAX_VERSION_LEAD_MS
+        || entry
+            .retired_at_ms
+            .is_some_and(|r| r > now_ms + MAX_VERSION_LEAD_MS)
+    {
+        warn!(peer = %sender_node_id, instance = %entry.instance_id, key = %entry.key_id, "shared secrets: s3 instance key dated ahead of the local clock, refused");
+        return Ok(false);
+    }
+    let context = s3::instance_key_context(&entry.instance_id, &entry.kind, &entry.key_id);
     let held = s3::s3_instance_key_list(&security.db, Some(&entry.instance_id))?
         .into_iter()
         .find(|k| k.kind == entry.kind && k.key_id == entry.key_id);
-    let encrypted_key = match held {
-        // Only the retirement can change; the key itself never does.
-        Some(k) if k.retired_at.is_some() || entry.retired_at_ms.is_none() => return Ok(false),
-        Some(k) => k.encrypted_key,
-        None => {
-            let opened = Zeroizing::new(security.open_from_peer(
-                sender_node_id,
-                &s3_instance_key_seal_context(&entry.instance_id, &entry.kind, &entry.key_id),
-                &entry.sealed,
-            )?);
-            let value = std::str::from_utf8(&opened)
-                .map_err(|_| anyhow::anyhow!("s3 instance key is not UTF-8"))?;
-            if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-                anyhow::bail!("s3 instance key is not 32 bytes of hex");
+    let peer_key = || -> Result<String> {
+        let opened = Zeroizing::new(security.open_from_peer(
+            sender_node_id,
+            &s3_instance_key_seal_context(&entry.instance_id, &entry.kind, &entry.key_id),
+            &entry.sealed,
+        )?);
+        let value = std::str::from_utf8(&opened)
+            .map_err(|_| anyhow::anyhow!("s3 instance key is not UTF-8"))?;
+        if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+            anyhow::bail!("s3 instance key is not 32 bytes of hex");
+        }
+        security.settings_cipher().encrypt_bound(value, &context)
+    };
+    let (changed, what) = match held {
+        Some(k) => {
+            let opens = security
+                .settings_cipher()
+                .decrypt_bound(&k.encrypted_key, &context)
+                .map(|o| {
+                    let _wiped = Zeroizing::new(o.value);
+                    o.bound
+                })
+                .unwrap_or(false);
+            let retire = k.retired_at.is_none() && entry.retired_at_ms.is_some();
+            if opens {
+                // Only the retirement can change; the key itself never does.
+                if !retire {
+                    return Ok(false);
+                }
+                let row = s3::DbS3InstanceKey {
+                    retired_at: entry.retired_at_ms,
+                    ..k
+                };
+                (s3::s3_instance_key_adopt(&security.db, &row)?, "retired")
+            } else {
+                // A copy that does not open here (sealed under another
+                // cipher, damaged) is never used; the peer's copy of the
+                // same key replaces it, or the node could never read the
+                // data under it again.
+                let row = s3::DbS3InstanceKey {
+                    encrypted_key: peer_key()?,
+                    ..k.clone()
+                };
+                let replaced = s3::s3_instance_key_replace_sealed(&security.db, &row)?;
+                if retire {
+                    s3::s3_instance_key_adopt(
+                        &security.db,
+                        &s3::DbS3InstanceKey {
+                            retired_at: entry.retired_at_ms,
+                            ..row
+                        },
+                    )?;
+                }
+                (replaced, "replaced")
             }
-            security.settings_cipher().encrypt_bound(
-                value,
-                &s3::instance_key_context(&entry.instance_id, &entry.kind, &entry.key_id),
-            )?
+        }
+        None => {
+            let row = s3::DbS3InstanceKey {
+                instance_id: entry.instance_id.clone(),
+                kind: entry.kind.clone(),
+                key_id: entry.key_id.clone(),
+                encrypted_key: peer_key()?,
+                created_at: entry.created_at_ms,
+                retired_at: entry.retired_at_ms,
+            };
+            (s3::s3_instance_key_adopt(&security.db, &row)?, "added")
         }
     };
-    s3::s3_instance_key_adopt(
-        &security.db,
-        &s3::DbS3InstanceKey {
-            instance_id: entry.instance_id,
-            kind: entry.kind,
-            key_id: entry.key_id,
-            encrypted_key,
-            created_at: entry.created_at_ms,
-            retired_at: entry.retired_at_ms,
-        },
-    )
+    if changed {
+        repository::log_audit(
+            &security.db,
+            None,
+            Some(&entry.instance_id),
+            "s3.instance_key.adopt",
+            Some(&format!("s3_instance:{}", entry.instance_id)),
+            Some(
+                &serde_json::json!({
+                    "kind": entry.kind,
+                    "key_id": entry.key_id,
+                    "change": what,
+                    "sender": sender_node_id,
+                    "created_at": entry.created_at_ms,
+                    "retired_at": entry.retired_at_ms,
+                })
+                .to_string(),
+            ),
+            None,
+            Some(&local),
+        )?;
+    }
+    Ok(changed)
 }
 
 fn hash_keys(security: &MeshSecurity) -> FieldHashKeys {
@@ -583,7 +662,7 @@ pub fn ingest(
         }
     }
     for entry in payload.s3_instance_keys {
-        match adopt_s3_instance_key(security, sender_node_id, entry) {
+        match adopt_s3_instance_key(security, sender_node_id, entry, now_ms) {
             Ok(true) => adopted += 1,
             Ok(false) => {}
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 instance key: {e}"),
@@ -845,5 +924,153 @@ mod tests {
         assert!(repository::bus_bridges::bus_instance_nodes(&origin.db, INSTANCE, "another-org")
             .unwrap()
             .contains(&other_id));
+    }
+
+    // ---- S3 instance keys (S3-6 audit W7, P9) --------------------------------
+
+    const S3_INSTANCE: &str = "s3-0000aaaa";
+
+    /// The instance installed on `n`, hosted by the nodes listed.
+    fn s3_hosts(n: &MeshSecurity, hosts: &[&str]) {
+        let conn = n.db.write().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO addons (addon_id, name, version, package_id) VALUES (?1, 'S3', '1', ?2)",
+            rusqlite::params![S3_INSTANCE, repository::s3::S3_PACKAGE_ID],
+        )
+        .unwrap();
+        for h in hosts {
+            conn.execute(
+                "INSERT OR REPLACE INTO addon_config (addon_id, key, value, is_secret) VALUES (?1, ?2, '{}', 0)",
+                rusqlite::params![
+                    S3_INSTANCE,
+                    format!("{}{h}", repository::s3::S3_NODE_SETTINGS_PREFIX)
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    fn s3_keys(n: &MeshSecurity) -> Vec<repository::s3::DbS3InstanceKey> {
+        repository::s3::s3_instance_key_list(&n.db, Some(S3_INSTANCE)).unwrap()
+    }
+
+    fn adopt_audits(n: &MeshSecurity) -> Vec<String> {
+        let conn = n.db.read().unwrap();
+        let mut st = conn
+            .prepare("SELECT COALESCE(details, '') FROM audit_log WHERE action = 's3.instance_key.adopt'")
+            .unwrap();
+        st.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// The sender of an S3 instance key must host the instance; a key dated
+    /// in the future is refused; an adopted key leaves an audit row naming
+    /// the sender; a held copy that does not open here is replaced by the
+    /// peer's copy on the next round.
+    #[test]
+    fn s3_instance_keys_come_only_from_hosting_nodes_and_heal_unopenable_copies() {
+        // "This node hosts the instance" reads the process-wide node id,
+        // which fixtures elsewhere in this binary set (only under this
+        // lock): held so the id cannot change halfway through.
+        let _home = crate::addon::fs_sandbox::test_home_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let here = crate::s3::local_node_id();
+        let (origin, receiver) = (node(), node());
+        let (origin_id, receiver_id) = (
+            origin.ed25519_public_key_hex(),
+            receiver.ed25519_public_key_hex(),
+        );
+        trust(&origin, &receiver, true);
+        trust(&receiver, &origin, true);
+        s3_hosts(&origin, &[&here, &receiver_id]);
+        crate::s3::security::create_first(&origin.db, origin.settings_cipher(), S3_INSTANCE, "kek")
+            .unwrap();
+        let key_id = s3_keys(&origin)[0].key_id.clone();
+        let payload = || {
+            build_for_peer(&origin, &receiver_id)
+                .unwrap()
+                .expect("payload")
+        };
+        assert_eq!(payload().s3_instance_keys.len(), 1);
+
+        // The receiver hosts the instance, the sender does not (as far as the
+        // receiver knows): refused, nothing stored, nothing audited.
+        s3_hosts(&receiver, &[&here]);
+        assert_eq!(
+            ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
+            0
+        );
+        assert!(s3_keys(&receiver).is_empty());
+        assert!(adopt_audits(&receiver).is_empty());
+
+        // A key from a year ahead is refused even from a host.
+        s3_hosts(&receiver, &[&here, &origin_id]);
+        let mut ahead = payload();
+        ahead.s3_instance_keys[0].created_at_ms = now_ms() + 365 * 86_400_000;
+        assert_eq!(ingest(&receiver, &origin_id, ahead, now_ms()).unwrap(), 0);
+        assert!(s3_keys(&receiver).is_empty());
+
+        // From a host, dated now: adopted and audited with the sender.
+        assert_eq!(
+            ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
+            1
+        );
+        let held = s3_keys(&receiver);
+        assert_eq!(held.len(), 1);
+        let audits = adopt_audits(&receiver);
+        assert_eq!(audits.len(), 1);
+        assert!(
+            audits[0].contains(&origin_id) && audits[0].contains(&key_id),
+            "{}",
+            audits[0]
+        );
+        let opened =
+            crate::s3::security::load_keys(&receiver.db, receiver.settings_cipher(), S3_INSTANCE)
+                .unwrap();
+        let want =
+            crate::s3::security::load_keys(&origin.db, origin.settings_cipher(), S3_INSTANCE)
+                .unwrap();
+        assert_eq!(
+            *opened[0].key.as_ref().unwrap().0,
+            *want[0].key.as_ref().unwrap().0
+        );
+        // The same entry again changes nothing.
+        assert_eq!(
+            ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
+            0
+        );
+
+        // The receiver's copy stops opening (sealed under another cipher):
+        // the next round from a host replaces it.
+        let other = crate::crypto::SettingsCipher::new(&[9u8; 32]);
+        let mut broken = held[0].clone();
+        broken.encrypted_key = other
+            .encrypt_bound(
+                &"00".repeat(32),
+                &repository::s3::instance_key_context(S3_INSTANCE, "kek", &key_id),
+            )
+            .unwrap();
+        repository::s3::s3_instance_key_replace_sealed(&receiver.db, &broken).unwrap();
+        let unopened =
+            crate::s3::security::load_keys(&receiver.db, receiver.settings_cipher(), S3_INSTANCE)
+                .unwrap();
+        assert!(unopened[0].key.is_none());
+        assert_eq!(
+            ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(),
+            1
+        );
+        let healed =
+            crate::s3::security::load_keys(&receiver.db, receiver.settings_cipher(), S3_INSTANCE)
+                .unwrap();
+        assert_eq!(
+            *healed[0].key.as_ref().unwrap().0,
+            *want[0].key.as_ref().unwrap().0
+        );
+        assert!(adopt_audits(&receiver)
+            .iter()
+            .any(|a| a.contains("replaced")));
     }
 }
