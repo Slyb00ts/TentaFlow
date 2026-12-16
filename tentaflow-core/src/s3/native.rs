@@ -54,11 +54,7 @@ fn any_file(dir: &Path, depth: usize) -> bool {
     for e in rd.flatten() {
         match e.file_type() {
             Ok(t) if t.is_file() => return true,
-            Ok(t) if t.is_dir() && depth < 6 => {
-                if any_file(&e.path(), depth + 1) {
-                    return true;
-                }
-            }
+            Ok(t) if t.is_dir() && depth < 6 && any_file(&e.path(), depth + 1) => return true,
             _ => {}
         }
     }
