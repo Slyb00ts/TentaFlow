@@ -1579,6 +1579,191 @@ mod tests {
         parts
     }
 
+    /// The template declares the XML of Zabbix 6.0, so every constant in it
+    /// is one that version's import takes (`C60XmlValidator` of Zabbix 6.0):
+    /// an item type of 6.0 (`DEPENDENT`; the import refuses `DEPENDENT_ITEM`),
+    /// a discovery rule type, a preprocessing step, a value type,
+    /// `YES`/`NO` where no macro is taken, the uuids it wants and none it
+    /// refuses; and every dependent item and prototype names its master item.
+    #[test]
+    fn the_template_uses_only_constants_the_xml_of_zabbix_6_0_takes() {
+        use quick_xml::events::Event;
+        use quick_xml::Reader;
+
+        const ITEM_TYPES: &[&str] = &[
+            "ZABBIX_PASSIVE",
+            "TRAP",
+            "SIMPLE",
+            "INTERNAL",
+            "ZABBIX_ACTIVE",
+            "EXTERNAL",
+            "ODBC",
+            "IPMI",
+            "SSH",
+            "TELNET",
+            "CALCULATED",
+            "JMX",
+            "SNMP_TRAP",
+            "DEPENDENT",
+            "HTTP_AGENT",
+            "SNMP_AGENT",
+            "SCRIPT",
+        ];
+        const STEP_TYPES: &[&str] = &[
+            "MULTIPLIER",
+            "RTRIM",
+            "LTRIM",
+            "TRIM",
+            "REGEX",
+            "BOOL_TO_DECIMAL",
+            "OCTAL_TO_DECIMAL",
+            "HEX_TO_DECIMAL",
+            "SIMPLE_CHANGE",
+            "CHANGE_PER_SECOND",
+            "XMLPATH",
+            "JSONPATH",
+            "IN_RANGE",
+            "MATCHES_REGEX",
+            "NOT_MATCHES_REGEX",
+            "CHECK_JSON_ERROR",
+            "CHECK_XML_ERROR",
+            "CHECK_REGEX_ERROR",
+            "CHECK_NOT_SUPPORTED",
+            "DISCARD_UNCHANGED",
+            "DISCARD_UNCHANGED_HEARTBEAT",
+            "JAVASCRIPT",
+            "PROMETHEUS_PATTERN",
+            "PROMETHEUS_TO_JSON",
+            "CSV_TO_JSON",
+            "STR_REPLACE",
+            "XML_TO_JSON",
+        ];
+        const VALUE_TYPES: &[&str] = &["FLOAT", "CHAR", "LOG", "UNSIGNED", "TEXT"];
+        const NO_YES: &[&str] = &["NO", "YES"];
+        const MACRO_TYPES: &[&str] = &["TEXT", "SECRET_TEXT", "VAULT"];
+        const PRIORITIES: &[&str] = &[
+            "NOT_CLASSIFIED",
+            "INFO",
+            "WARNING",
+            "AVERAGE",
+            "HIGH",
+            "DISASTER",
+        ];
+        // An item, a prototype or a rule while it is open: its type and
+        // whether it names a master item.
+        struct Entry {
+            name: String,
+            kind: Option<String>,
+            master: bool,
+        }
+
+        let xml = std::str::from_utf8(ZABBIX_TEMPLATE_XML).expect("template is utf8");
+        let mut reader = Reader::from_str(xml);
+        let mut buf = Vec::new();
+        let mut path: Vec<String> = Vec::new();
+        let mut open: Vec<Entry> = Vec::new();
+        let (mut items, mut dependent) = (0usize, 0usize);
+        let mut group_uuids = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Eof) => break,
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    if matches!(name.as_str(), "item" | "item_prototype" | "discovery_rule") {
+                        open.push(Entry {
+                            name: name.clone(),
+                            kind: None,
+                            master: false,
+                        });
+                    }
+                    path.push(name);
+                }
+                Ok(Event::End(_)) => {
+                    let name = path.pop().unwrap_or_default();
+                    if matches!(name.as_str(), "item" | "item_prototype" | "discovery_rule") {
+                        let entry = open.pop().expect("an open entry");
+                        items += 1;
+                        match entry.kind.as_deref() {
+                            None => problems.push(format!("a {} without a type", entry.name)),
+                            Some("DEPENDENT") => {
+                                dependent += 1;
+                                if !entry.master {
+                                    problems.push(format!(
+                                        "a dependent {} without a master",
+                                        entry.name
+                                    ));
+                                }
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    let text = t.decode().expect("valid text").into_owned();
+                    let at = path.join("/");
+                    let leaf = path.last().map(String::as_str).unwrap_or_default();
+                    let parent = path
+                        .len()
+                        .checked_sub(2)
+                        .map(|i| path[i].as_str())
+                        .unwrap_or_default();
+                    let check = |allowed: &[&str], problems: &mut Vec<String>| {
+                        if !allowed.contains(&text.as_str()) {
+                            problems.push(format!("{at} = {text}"));
+                        }
+                    };
+                    match (parent, leaf) {
+                        ("zabbix_export", "version") => {
+                            assert_eq!(text, "6.0", "the template is for Zabbix 6.0")
+                        }
+                        ("item" | "item_prototype", "type") => {
+                            check(ITEM_TYPES, &mut problems);
+                            open.last_mut().expect("in an item").kind = Some(text.clone());
+                        }
+                        ("discovery_rule", "type") => {
+                            // The rule takes the item types but a calculated
+                            // and an SNMP trap one.
+                            if matches!(text.as_str(), "CALCULATED" | "SNMP_TRAP") {
+                                problems.push(format!("{at} = {text}"));
+                            }
+                            check(ITEM_TYPES, &mut problems);
+                            open.last_mut().expect("in a rule").kind = Some(text.clone());
+                        }
+                        ("master_item", "key") => {
+                            open.last_mut().expect("in an item").master = true;
+                        }
+                        ("step", "type") => check(STEP_TYPES, &mut problems),
+                        (_, "value_type") => check(VALUE_TYPES, &mut problems),
+                        (_, "verify_peer" | "verify_host" | "follow_redirects" | "allow_traps") => {
+                            check(NO_YES, &mut problems)
+                        }
+                        ("macro", "type") => check(MACRO_TYPES, &mut problems),
+                        ("trigger" | "trigger_prototype", "priority") => {
+                            check(PRIORITIES, &mut problems)
+                        }
+                        ("macro", "uuid") => problems.push(format!("{at}: 6.0 takes no uuid here")),
+                        (_, "uuid") => {
+                            if text.len() != 32 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+                                problems.push(format!("{at} = {text}"));
+                            }
+                            if at == "zabbix_export/groups/group/uuid" {
+                                group_uuids += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Err(e) => panic!("template xml parse error: {e}"),
+                _ => {}
+            }
+            buf.clear();
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+        assert!(dependent > 0 && items > dependent);
+        assert_eq!(group_uuids, 1, "6.0 wants the uuid of the template group");
+    }
+
     #[test]
     fn token_matches_accepts_only_the_exact_token() {
         assert!(token_matches("secret-token-value", "secret-token-value"));

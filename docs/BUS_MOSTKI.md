@@ -1468,6 +1468,81 @@ not running for more than 5 minutes” (priorytet wysoki), wyrażenie
 `min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],5m)>0`. Szczegóły
 pojedynczego mostka są w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku” i audycie.
 
+Szablon jest w formacie XML Zabbiksa 6.0 i importuje się do 6.0 bez zmian (Konfiguracja -
+Szablony - Import albo `configuration.import` w API). Sprawdzone na Zabbiksie 6.0.49.
+Test `the_template_uses_only_constants_the_xml_of_zabbix_6_0_takes` pilnuje, żeby
+szablon używał tylko stałych, które przyjmuje import 6.0.
+
+Połączenie z nodem jest zawsze weryfikowane (`verify_peer` i `verify_host` = YES na
+pozycji `tentaflow_metrics_raw`). W 6.0 te pola nie przyjmują makra, więc szablon nie ma
+już makra `{$TENTAFLOW.METRICS.TLS_VERIFY}`. Jeśli node ma certyfikat samopodpisany,
+zaimportuj go do zaufanych CA serwera (lub proxy) Zabbiksa. Kto świadomie chce
+połączenia bez weryfikacji, klonuje szablon i w klonie ustawia NO na tej pozycji.
+
+### Przejście ze starego szablonu (pozycje bez instancji)
+
+Wcześniejsze wersje szablonu miały jedną pozycję na host dla każdej metryki busa.
+Klucz nie miał argumentu, np. `tentaflow_bus_topic_count` albo
+`tentaflow_bus_bridges_failing`, i wyzwalacz „TentaBus bridge not running for more than
+5 minutes” był na `tentaflow_bus_bridges_failing`. Obecny szablon tworzy te pozycje dla
+każdej instancji busa przez regułę wykrywania `tentaflow_bus_instance_discovery`. Mają
+one klucz z instancją, np. `tentaflow_bus_topic_count[<instancja>]`.
+
+Tamte wersje nie importowały się do 6.0. Import odrzucał:
+
+- typ `DEPENDENT_ITEM` (6.0 zna tylko `DEPENDENT`);
+- `uuid` przy makrach;
+- grupę bez `uuid`;
+- makro w `verify_peer` i `verify_host`.
+
+Jeśli taki szablon jest w Zabbiksie, ktoś go poprawił ręcznie. Poniższe zachowanie
+sprawdziłem na Zabbiksie 6.0.49. Był tam szablon z commita 544f3eae3, poprawiony w tych
+czterech miejscach, i host, który zbierał dane z jedną instancją busa. Na niego zaimportowałem
+obecny szablon, a potem drugi raz go zaimportowałem do pustego Zabbiksa.
+
+- **Pozycje węzła** (`tentaflow_metrics_raw`, `tentaflow_cpu_usage_percent` itd.) mają w
+  obu wersjach ten sam `uuid` i klucz. Import aktualizuje je w miejscu: zostaje ten sam
+  itemid i cała historia.
+- **Stara pozycja bez argumentu przy dwóch lub więcej instancjach busa** przestaje działać.
+  Wzorzec Prometheus pasuje wtedy do kilku linii i Zabbix oznacza pozycję jako
+  nieobsługiwaną („multiple matching metrics found”). Przy jednej instancji działa dalej.
+- **Import z wyłączonym „Usuń brakujące”** (`deleteMissing: false` dla pozycji i
+  wyzwalaczy):
+  - Stare pozycje i stary wyzwalacz zostają na szablonie i na hostach, z tym samym itemid
+    i historią.
+  - Obok nich reguła wykrywania tworzy pozycje i wyzwalacze dla każdej instancji. Dzieje się
+    to po pierwszej wartości pozycji `tentaflow_metrics_raw`, czyli najpóźniej po minucie.
+  - Przy jednej instancji jeden problem z mostkiem daje wtedy dwa zdarzenia: ze starego
+    wyzwalacza i z „TentaBus <instancja>: bridge not running for more than 5 minutes”.
+- **Import z włączonym „Usuń brakujące”**:
+  - Stare pozycje i stary wyzwalacz znikają od razu z szablonu i ze wszystkich hostów.
+    Pozycje dla instancji i pozycje węzła zostają nietknięte.
+  - Historia i trendy nie przechodzą na nowe pozycje. W Zabbiksie należą one do itemid, a
+    pozycje `...[<instancja>]` mają nowe itemid i zaczynają od zera.
+  - Zabbix zapisuje usunięte pozycje w tabeli `housekeeper` (history, history_uint,
+    history_str, history_text, history_log, trends, trends_uint, events). Housekeeper
+    kasuje ich wiersze przy najbliższym przebiegu: domyślnie co godzinę, a od razu po
+    `zabbix_server -R housekeeper_execute`. Tak samo znikają zdarzenia starego wyzwalacza.
+- **Makro `{$TENTAFLOW.METRICS.TLS_VERIFY}`** znika z szablonu przy każdym imporcie
+  obecnej wersji, niezależnie od „Usuń brakujące”. Wartość tego makra ustawiona na hoście
+  nic już nie zmienia. Host, który miał `NO` i łączy się z certyfikatem samopodpisanym, po
+  imporcie przestaje odczytywać `tentaflow_metrics_raw`, a z nią wszystkie pozycje
+  szablonu. Przed importem zaimportuj certyfikat noda do zaufanych CA Zabbiksa albo użyj
+  klona szablonu (patrz wyżej).
+- **Wykresy, pulpity, mapy, raporty i akcje**: szablon nie ma własnych wykresów ani
+  pulpitów. Wszystko, co zbudowano na starych pozycjach lub na starym wyzwalaczu, trzeba
+  przepiąć ręcznie na pozycje `...[<instancja>]` i nowe wyzwalacze. Zabbix nie robi tego
+  sam, a po usunięciu starych pozycji te elementy tracą swoje dane.
+
+Zalecana kolejność:
+
+1. Przepnij własne wykresy, pulpity i akcje na nowe klucze.
+2. Zaimportuj obecny szablon z wyłączonym „Usuń brakujące”.
+   - Przy jednej instancji busa stare pozycje zbierają dalej, a ich historia zostaje.
+   - Jeśli trzeba ją zachować na dłużej, wyeksportuj ją wcześniej (np. `history.get`).
+3. Zaimportuj szablon ponownie, tym razem z włączonym „Usuń brakujące” dla pozycji i
+   wyzwalaczy.
+
 ## Wydajność i gwarancje (pomiary)
 
 Pomiary bramek mostka MQTT z 3 grudnia 2026 (skrypt `scripts/bus-bridge-gates.sh`,
