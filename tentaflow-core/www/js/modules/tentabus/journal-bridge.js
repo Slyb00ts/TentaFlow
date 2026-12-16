@@ -16,6 +16,7 @@ import * as M from '/js/modules/tentabus/bridge-model.js';
 import { labelCells } from '/js/modules/tentabus/bridge-forms.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-button.js';
+import '/js/components/tf-segmented.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-choice-card.js';
 
@@ -91,13 +92,18 @@ export function wireTableFields(root, draft, { onChange, onScript }) {
   }
 }
 
-/** The script of the table for the database administrator; nothing is run from here. */
-export function openScriptWindow({ call, instanceId, schema, table, role, describeError }) {
+/**
+ * The SQL for the database administrator; nothing is run from here. Two scripts
+ * for the same connection: the journal's table, and the tables of the shared
+ * statistics history (`kind` = `journal` or `stats` says which one shows first).
+ */
+export function openScriptWindow({ call, instanceId, schema, table, role, describeError, kind = 'journal' }) {
   const win = windowEl({ title: TB('journal.script_title'), icon: 'database', width: 760 });
   win.innerHTML = `
     <div slot="body" class="stack">
-      <div class="muted">${escapeHtml(TB('journal.script_lead'))}</div>
-      <pre class="tb-stats-preview" data-role="script">${escapeHtml(TB('journal.script_loading'))}</pre>
+      <tf-segmented data-role="which" value="${kind}" aria-label="${escapeAttr(TB('journal.script_which'))}"><option value="journal">${escapeHtml(TB('journal.script_journal'))}</option><option value="stats">${escapeHtml(TB('journal.script_stats'))}</option></tf-segmented>
+      <div class="muted" data-role="lead"></div>
+      <pre class="tb-stats-preview" data-role="script"></pre>
     </div>
     <div slot="footer">
       <span class="tb-foot-note">${escapeHtml(TB('journal.script_note'))}</span>
@@ -106,7 +112,30 @@ export function openScriptWindow({ call, instanceId, schema, table, role, descri
     </div>`;
   document.body.appendChild(win);
   const pre = win.querySelector('[data-role="script"]');
+  const copy = win.querySelector('[data-act="copy"]');
   let script = '';
+  let turn = 0;
+  const show = async (which) => {
+    const mine = ++turn;
+    script = '';
+    copy.setAttribute('disabled', '');
+    win.querySelector('[data-role="lead"]').textContent = TB(which === 'stats' ? 'journal.script_stats_lead' : 'journal.script_lead');
+    pre.textContent = TB('journal.script_loading');
+    const login = role || 'tentabus_log';
+    try {
+      const reply = which === 'stats'
+        ? await call('busStatsExternalScriptRequest', { instanceId, schema, role: login })
+        : await call('busLogExternalScriptRequest', { instanceId, schema, table, role: login });
+      // A slower answer for the other script is dropped.
+      if (mine !== turn) return;
+      script = reply.script || '';
+      pre.textContent = script;
+      copy.removeAttribute('disabled');
+    } catch (err) {
+      if (mine === turn) pre.textContent = describeError(err);
+    }
+  };
+  win.querySelector('[data-role="which"]').addEventListener('change', (e) => { if (e.detail?.value) show(e.detail.value); });
   win.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-act]');
     if (!btn || btn.hasAttribute('disabled')) return;
@@ -116,14 +145,7 @@ export function openScriptWindow({ call, instanceId, schema, table, role, descri
       toast(TB('journal.script_copied'), 'success');
     } catch { toast(TB('journal.script_copy_failed'), 'error'); }
   });
-  call('busLogExternalScriptRequest', { instanceId, schema, table, role: role || 'tentabus_log' }).then(
-    (reply) => {
-      script = reply.script || '';
-      pre.textContent = script;
-      win.querySelector('[data-act="copy"]').removeAttribute('disabled');
-    },
-    (err) => { pre.textContent = describeError(err); },
-  );
+  show(kind);
   return win;
 }
 
@@ -173,7 +195,7 @@ export function paintJournalTopics(root, view) {
   const rows = routes.map((r) => {
     const f = figures.get(r.routeId);
     const mode = M.journalModeText(r);
-    return `<tr><td class="mono">${escapeHtml(r.topic)}</td><td>${chip(M.journalContentMode(r) === 'content_masked' ? 'ok' : 'neutral', mode)}</td>
+    return `<tr><td class="mono">${escapeHtml(r.topic)}</td><td>${chip({ metadata: 'neutral', content_masked: 'ok', content_full: 'warn' }[M.journalContentMode(r)], mode)}</td>
       <td class="num">${f ? escapeHtml(fmtCount(f.msgs)) : '-'}</td><td class="num">${f ? escapeHtml(fmtCount(f.lag)) : '-'}</td>
       <td class="tb-row-actions"><tf-button variant="secondary" size="sm" data-act="journal-topic" data-topic="${escapeAttr(r.topic)}">${escapeHtml(TB('journal.open_topic'))}</tf-button></td></tr>`;
   }).join('');

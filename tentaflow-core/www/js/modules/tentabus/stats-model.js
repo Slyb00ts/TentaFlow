@@ -41,16 +41,23 @@ export function rangeOf({ period, fromMs, toMs }, nowMs) {
   return { fromMs, toMs };
 }
 
-/** The scope (`BusStatsScopeWire` in the builder's names) of the tab's filters. */
-export function scopeOf({ kind, node, split, flowId }, { series = true } = {}) {
+/** The most lines a chart draws, so the most rows that can be chosen for it. */
+export const MAX_CHART_ROWS = 8;
+
+/** The scope (`BusStatsScopeWire` in the builder's names) of the tab's filters; `chosen` = the rows picked for the chart. */
+export function scopeOf({ kind, node, split, flowId, chosen = [] }, { series = true } = {}) {
   return {
     kinds: kindOf(kind).wire,
     subjectPrefix: kind === 'step' && flowId ? [flowId] : [],
     nodes: node ? [node] : [],
     groupByNode: Boolean(split),
     series,
+    ...(series && chosen.length ? { seriesOf: chosen.map(({ kind: wire, subject }) => ({ kind: wire, subject })) } : {}),
   };
 }
+
+/** A row of the table regardless of the node it was counted on. */
+export const chartKey = (row) => subjectKey(row.kind, row.subject, '');
 
 export const subjectKey = (kind, subject, nodeId) => [kind, ...(subject || []), nodeId || ''].join('\u0001');
 
@@ -78,6 +85,14 @@ export function seriesName(row, names, node) {
   const parts = row.kind === 'consume' || row.kind === 'fetch' || row.kind === 'bridge_out' || row.kind === 'bridge_in' ? [name, sub] : [name, tag];
   const text = parts.filter(Boolean).join(' · ');
   return node ? `${text} (${node})` : text;
+}
+
+/** Whether a row carries what was typed into the table's search. */
+export function matchesSearch(row, names, search, lang) {
+  const needle = String(search || '').trim().toLocaleLowerCase(lang);
+  if (!needle) return true;
+  const { name, sub, tag } = rowName(row, names);
+  return [name, sub, tag].some((text) => String(text || '').toLocaleLowerCase(lang).includes(needle));
 }
 
 /** The rows of an answer in the order they are listed first: most calls on top. */
@@ -166,14 +181,20 @@ export function csvFileName(instance, fromMs, toMs) {
   return `tentabus-statystyki-${slug}-${part(fromMs)}-${part(toMs)}.csv`;
 }
 
-export const CSV_COLUMNS = ['from', 'to', 'node', 'kind', 'subject', 'detail', 'calls', 'records', 'errors', 'bytes', 'size_avg_kb', 'size_max_kb', 'size_p50_kb', 'size_p95_kb', 'time_avg_ms', 'time_p50_ms', 'time_p95_ms', 'time_p99_ms', 'time_max_ms'];
+export const CSV_COLUMNS = ['from', 'to', 'node', 'kind', 'subject', 'detail', 'flow_id', 'step_id', 'calls', 'records', 'errors', 'bytes', 'size_avg_kb', 'size_max_kb', 'size_p50_kb', 'size_p95_kb', 'time_avg_ms', 'time_p50_ms', 'time_p95_ms', 'time_p99_ms', 'time_max_ms', 'nodes_answered', 'nodes_total'];
+
+/** The node an export row speaks of: the row's own, else the one the figures were filtered to, else all of them. */
+const csvNode = (row, { node, nodeName, allNodes }) => (row.nodeId || node ? nodeName(row.nodeId || node) : allNodes);
 
 /**
  * The lines of the export: every row of `answer`, with the figures the table
  * does not show. `header` names `CSV_COLUMNS` in the reader's language; the
- * decimal mark follows the column separator, as spreadsheets expect.
+ * decimal mark follows the column separator, as spreadsheets expect. `node` is
+ * the node filter of the question; `flowNames` names flows the answer has no
+ * flow row for. A row of a flow or of a step also carries the identifiers, so
+ * two flows with a step of the same name stay apart.
  */
-export function csvLines(answer, { header, separator, names, nodeName, allNodes, kindName }) {
+export function csvLines(answer, { header, separator, names, nodeName, allNodes, kindName, node = '', flowNames = new Map() }) {
   const mark = separator === ';' ? ',' : '.';
   const num = (value, scale, digits) => (value == null ? '' : (value / scale).toFixed(digits).replace('.', mark));
   const cell = (value) => {
@@ -182,13 +203,20 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
     if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
     return text.includes('"') || text.includes(separator) || /[\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
+  const answered = (answer.nodesAnswered || []).length;
+  const total = answered + (answer.nodesMissing || []).length;
+  const flows = new Map(flowNames);
+  for (const r of answer.rows || []) if (r.kind === 'flow' && r.label) flows.set(r.subject?.[0], r.label);
   const rows = sortedRows(answer).map((r) => {
     const { name, sub, tag } = rowName(r, names);
+    const flowId = r.kind === 'flow' || r.kind === 'step' ? r.subject?.[0] || '' : '';
+    const stepId = r.kind === 'step' ? r.subject?.[1] || '' : '';
     return [
-      stamp(answer.fromMs), stamp(answer.toMs), r.nodeId ? nodeName(r.nodeId) : allNodes, kindName(kindOfWire(r.kind)),
-      name, sub || tag, r.calls, r.records, r.errors, r.bytes,
+      stamp(answer.fromMs), stamp(answer.toMs), csvNode(r, { node, nodeName, allNodes }), kindName(kindOfWire(r.kind)),
+      name, r.kind === 'step' ? flows.get(flowId) || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
       num(r.sizeAvg, 1024, 1), num(r.sizeMax, 1024, 1), num(r.sizeP50, 1024, 1), num(r.sizeP95, 1024, 1),
       num(r.durAvgUs, 1000, 3), num(r.durP50Us, 1000, 3), num(r.durP95Us, 1000, 3), num(r.durP99Us, 1000, 3), num(r.durMaxUs, 1000, 3),
+      answered, total,
     ];
   });
   return [header, ...rows].map((line) => line.map(cell).join(separator));

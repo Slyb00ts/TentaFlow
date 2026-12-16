@@ -167,6 +167,7 @@ export const KNOWN_ERRORS = new Set([
   'topic_not_found', 'partition_not_found', 'too_many_partitions', 'source_gap', 'source_reset', 'cursor_lost', 'cursor_read', 'cursor_write', 'sasl_mechanism',
   'clock_skew', 'topic_required', 'invalid_topic_name', 'epoch_regressed', 'stream_id_collision',
   // A message journal (PostgreSQL or a file of the node).
+  'content_needs_rule', 'rule_conceals_nothing',
   'file_busy', 'file_corrupt', 'file_error', 'file_unavailable', 'journal_file_limit', 'journal_maintenance_failed', 'journal_rule_conceals_nothing',
   'journal_schema_newer', 'maintenance_permission_denied', 'partition_missing', 'permission_denied', 'table_missing',
 ]);
@@ -193,9 +194,9 @@ export function uncheckedBlockers(blockers) {
 const BLOCKER_REASONS = new Set(['lacks_bridge_support', 'lacks_message_log_support', 'not_answering', 'unchecked', 'membership_unknown']);
 
 /** One line for a blocker: "Serwer B ma starszą wersję…"; `nodeName(id)` names a node the server only gave an id. */
-export function blockerLine(blocker, nodeName = (id) => id) {
+export function blockerLine(blocker, nodeName = (id, label) => label || id) {
   const reason = BLOCKER_REASONS.has(blocker.reason) ? blocker.reason : 'unknown';
-  const node = blocker.nodeLabel || nodeName(blocker.nodeId) || '';
+  const node = nodeName(blocker.nodeId, blocker.nodeLabel) || blocker.nodeLabel || '';
   return TB(`blocker.${reason}`, { node });
 }
 
@@ -1333,8 +1334,12 @@ export function storedWireRoute(route) {
   };
 }
 
-/** What a journal route keeps: the metadata only, or also the content after masking. */
-export const journalContentMode = (route) => (object(parseJson(route.externalJson ?? JSON.stringify(route.external || {}))).content_mode === 'content_masked' ? 'content_masked' : 'metadata');
+/** What a journal route keeps: the metadata only, also the content after masking, or (confirmed with the topic's name) the content without masking. */
+export function journalContentMode(route) {
+  const external = object(parseJson(route.externalJson ?? JSON.stringify(route.external || {})));
+  if (external.content_mode !== 'content_masked') return 'metadata';
+  return external.store_full_content_topic === route.topic ? 'content_full' : 'content_masked';
+}
 export const journalModeText = (route) => TB(`journal.mode_${journalContentMode(route)}`);
 const JOURNAL_ROUTE_KEYS = new Set(['content_mode', 'store_full_content_topic', 'max_payload_bytes']);
 
@@ -1511,10 +1516,10 @@ export function secretLine(entry, fmtWhen) {
 }
 
 /** The status of one node as the page's rows need it: a snapshot older than a minute is stale. */
-export function nodeRows(status, nodeName = (id) => id) {
+export function nodeRows(status, nodeName = (id, label) => label || id) {
   return (status || []).map((s) => ({
     nodeId: s.nodeId,
-    label: s.nodeLabel || nodeName(s.nodeId) || s.nodeId,
+    label: nodeName(s.nodeId, s.nodeLabel) || s.nodeLabel || s.nodeId,
     isLocal: Boolean(s.isLocal),
     state: s.stale ? 'no_report' : s.state,
     sinceMs: num(s.sinceMs),

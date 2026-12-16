@@ -6,13 +6,13 @@
 // place, table cells recycled. Only the reader's own change of kind or split
 // rebuilds the table's columns, and only a change of the lines rebuilds a chart.
 
-import { escapeHtml, escapeAttr } from '/js/utils.js';
+import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { setAttr, setText, patchHtml, setRowsIfChanged, setClass } from '/js/lib/dom-patch.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import {
-  PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, rowName, sortedRows, totalsOf,
-  chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
+  PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, chartKey, rowName,
+  sortedRows, matchesSearch, totalsOf, chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
 } from '/js/modules/tentabus/stats-model.js';
 import { STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
 import '/js/components/tf-segmented.js';
@@ -78,6 +78,12 @@ function skeletonHtml() {
           <span class="tf-toolbar-spacer"></span>
           <span class="tb-stats-note">${escapeHtml(S('flow_note'))}</span>
         </div>
+        <div class="tf-toolbar">
+          <tf-input type="search" data-role="search" placeholder="${escapeAttr(S('search'))}" aria-label="${escapeAttr(S('search'))}"></tf-input>
+          <span class="tf-toolbar-spacer"></span>
+          <span class="tb-stats-note" data-role="chosen-note"></span>
+          <tf-button variant="ghost" size="sm" icon="x" data-role="unchoose" hidden>${escapeHtml(S('chart.clear'))}</tf-button>
+        </div>
         <tf-table data-role="table" variant="flush" sortable></tf-table>
         <div data-role="state"></div>
         <div class="tb-stats-note" data-role="foot"></div>
@@ -91,7 +97,8 @@ const clockTime = (ms) => new Intl.DateTimeFormat(I18n.getLanguage(), { hour: '2
 
 /** The tab of one mounted screen. `ctx` gives the transport and the names the answer does not carry. */
 export function createStatsView(ctx) {
-  const filters = { period: DEFAULT_PERIOD, fromMs: null, toMs: null, kind: DEFAULT_KIND, node: '', split: false, live: true, flowId: '' };
+  // `chosen`: the rows picked for the chart, `{ kind, subject }` as the server names them; none = the busiest.
+  const filters = { period: DEFAULT_PERIOD, fromMs: null, toMs: null, kind: DEFAULT_KIND, node: '', split: false, live: true, flowId: '', search: '', chosen: [] };
   let body = null;
   let active = false;
   let answer = null;
@@ -100,6 +107,11 @@ export function createStatsView(ctx) {
   let refreshedAt = 0;
   let turn = 0;
   let flows = [];
+  /** What reading the list of flows said about itself: `{ error, missing }`. */
+  let flowListing = null;
+  const flowNames = new Map();
+  /** A question is being put together: events still answer the previous one. */
+  let asking = false;
   const nodesSeen = new Map();
 
   const q = (role) => body?.querySelector(`[data-role="${role}"]`);
@@ -115,6 +127,7 @@ export function createStatsView(ctx) {
   async function loadFlows(range, mine) {
     const listed = await ctx.query(scopeOf({ ...filters, kind: 'flow', split: false }, { series: false }), range.fromMs, range.toMs);
     if (mine !== turn) return false;
+    flowListing = { error: listed.error || null, missing: listed.nodesMissing || [] };
     const byId = new Map();
     for (const row of listed.rows || []) {
       const id = row.subject?.[0];
@@ -124,31 +137,39 @@ export function createStatsView(ctx) {
       byId.set(id, held);
     }
     flows = [...byId.values()].sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
-    if (!flows.some((f) => f.id === filters.flowId)) filters.flowId = flows[0]?.id || '';
+    // The flow is the reader's choice: it stays chosen over another period, run there or not.
+    for (const f of flows) flowNames.set(f.id, f.name);
     return true;
   }
 
-  /** Asks again for what the filters say: through the stream when it follows the clock, by one query otherwise. */
-  async function load() {
+  /**
+   * Asks again for what the filters say: through the stream when it follows the
+   * clock, by one query otherwise. The stream is told its question once.
+   * `keep` leaves the figures on screen until the new ones are in.
+   */
+  async function load({ keep = false } = {}) {
     if (!active) return;
     const mine = ++turn;
-    answer = null;
+    if (!keep) { answer = null; refreshedAt = 0; }
     failure = null;
-    refreshedAt = 0;
+    asking = true;
     const range = rangeOf(filters, Date.now());
-    ctx.setLive(null);
-    if (!range) { loading = false; paint(); return; }
+    if (!range) { asking = false; loading = false; ctx.setLive(null); paint(); return; }
     loading = true;
     paint();
     try {
       if (filters.kind === 'step' && !(await loadFlows(range, mine))) return;
-      if (needsFlow()) { loading = false; paint(); return; }
-      if (following()) { ctx.setLive(liveQuestion()); return; }
+      asking = false;
+      if (needsFlow()) { ctx.setLive(null); loading = false; paint(); return; }
+      if (following()) { ctx.setLive(liveQuestion()); paint(); return; }
+      ctx.setLive(null);
       const next = await ctx.query(scopeOf(filters), range.fromMs, range.toMs);
       if (mine !== turn) return;
       take(next, Date.now());
     } catch (err) {
       if (mine !== turn) return;
+      asking = false;
+      ctx.setLive(null);
       failure = err;
       loading = false;
       paint();
@@ -161,14 +182,26 @@ export function createStatsView(ctx) {
     loading = false;
     refreshedAt = atMs;
     for (const n of [...(next.nodesAnswered || []), ...(next.nodesMissing || [])]) {
-      if (n.nodeId) nodesSeen.set(n.nodeId, n.nodeLabel || ctx.nodeName(n.nodeId));
+      if (n.nodeId) nodesSeen.set(n.nodeId, n.nodeLabel || '');
     }
     paint();
   }
 
-  function onFilter(change) {
+  function onFilter(change, how) {
     Object.assign(filters, change);
-    load();
+    load(how);
+  }
+
+  /** Puts a row on the chart or takes it off; the chart is asked for exactly the chosen rows. */
+  function choose(key) {
+    const held = filters.chosen.filter((c) => chartKey(c) !== key);
+    if (held.length === filters.chosen.length) {
+      const row = (answer?.rows || []).find((r) => chartKey(r) === key);
+      if (!row) return;
+      if (held.length >= MAX_CHART_ROWS) { toast(S('chart.full', { max: MAX_CHART_ROWS }), 'error'); return; }
+      held.push({ kind: row.kind, subject: row.subject });
+    }
+    onFilter({ chosen: held }, { keep: true });
   }
 
   function wire() {
@@ -185,12 +218,29 @@ export function createStatsView(ctx) {
       } else onFilter({ period });
     });
     q('apply').addEventListener('click', () => onFilter({ fromMs: new Date(q('from').value).getTime(), toMs: new Date(q('to').value).getTime() }));
-    q('kind').addEventListener('change', (e) => { if (e.detail?.value && e.detail.value !== filters.kind) onFilter({ kind: e.detail.value }); });
+    q('kind').addEventListener('change', (e) => { if (e.detail?.value && e.detail.value !== filters.kind) onFilter({ kind: e.detail.value, chosen: [], search: '' }); });
     q('node').addEventListener('change', (e) => { const node = e.detail?.value || ''; if (node !== filters.node) onFilter({ node }); });
-    q('flow').addEventListener('change', (e) => { const flowId = e.detail?.value || ''; if (flowId && flowId !== filters.flowId) onFilter({ flowId }); });
+    q('flow').addEventListener('change', (e) => { const flowId = e.detail?.value || ''; if (flowId && flowId !== filters.flowId) onFilter({ flowId, chosen: [] }); });
+    q('search').addEventListener('input', () => { filters.search = q('search').value || ''; paint(); });
+    q('unchoose').addEventListener('click', () => onFilter({ chosen: [] }, { keep: true }));
+    const table = q('table');
+    table.rowActionsKey = (row) => `${row._key}|${row._choice}|${row._chosen}`;
+    table.rowActions = (row, idx, currentRow) => {
+      if (row._key === 'total') return null;
+      const b = document.createElement('tf-button');
+      b.setAttribute('variant', row._chosen ? 'secondary' : 'ghost');
+      b.setAttribute('size', 'sm');
+      b.setAttribute('icon', row._chosen ? 'check' : 'activity');
+      b.setAttribute('aria-label', S(row._chosen ? 'chart.remove_row' : 'chart.add_row', { name: row._label }));
+      b.textContent = S(row._chosen ? 'chart.shown' : 'chart.add');
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); choose((currentRow?.() ?? row)._choice); });
+      return b;
+    };
     q('split').addEventListener('change', (e) => { const split = Boolean(e.detail?.checked ?? e.target.checked); if (split !== filters.split) onFilter({ split }); });
     q('live').addEventListener('change', (e) => { const live = Boolean(e.detail?.checked ?? e.target.checked); if (live !== filters.live) onFilter({ live }); });
-    q('csv').addEventListener('click', () => { if (answer) ctx.openCsv({ answer, filters: { ...filters } }); });
+    q('csv').addEventListener('click', () => {
+      if (answer) ctx.openCsv({ answer: { ...answer, rows: shownRows() }, filters: { ...filters }, flowNames: new Map(flowNames) });
+    });
     q('settings').addEventListener('click', () => ctx.openSettings());
   }
 
@@ -201,38 +251,55 @@ export function createStatsView(ctx) {
       kind.setOptions(KINDS.map((k) => ({ value: k.id, label: S(`kinds.${k.id}`) })), filters.kind);
     }
     for (const n of view.knownNodes) if (n.nodeId && !nodesSeen.has(n.nodeId)) nodesSeen.set(n.nodeId, n.label);
-    const nodes = [...nodesSeen].sort((a, b) => a[1].localeCompare(b[1]));
+    // Named anew on every paint: a label another node turns out to share gets the short id.
+    const nodes = [...nodesSeen].map(([id, label]) => [id, ctx.nodeName(id, label)]).sort((a, b) => a[1].localeCompare(b[1]));
     const node = q('node');
     const sig = JSON.stringify(nodes);
     if (node.__tbSig !== sig) {
       node.__tbSig = sig;
       node.setOptions([{ value: '', label: S('all_nodes') }, ...nodes.map(([value, label]) => ({ value, label }))], filters.node);
     }
-    setAttr(q('live'), 'disabled', isLivePeriod(filters.period) ? null : '');
+    const live = q('live');
+    setAttr(live, 'disabled', !isLivePeriod(filters.period));
+    // The switch shows what the screen does, not what it would do for another period.
+    if (live.checked !== following()) live.checked = following();
+    const search = q('search');
+    if ((search.value || '') !== filters.search) search.value = filters.search;
     q('range').hidden = filters.period !== 'range';
     q('range-note').hidden = filters.period !== 'range' || rangeOf(filters, Date.now()) != null;
-    q('flowpick').hidden = filters.kind !== 'step' || flows.length === 0;
+    q('flowpick').hidden = filters.kind !== 'step' || (flows.length === 0 && !filters.flowId);
     const flow = q('flow');
-    const flowSig = JSON.stringify(flows.map((f) => [f.id, f.name]));
+    const options = flows.map((f) => ({ value: f.id, label: f.name }));
+    if (!filters.flowId) options.unshift({ value: '', label: S('flow_choose') });
+    else if (!flows.some((f) => f.id === filters.flowId)) options.unshift({ value: filters.flowId, label: flowNames.get(filters.flowId) || filters.flowId });
+    const flowSig = JSON.stringify(options);
     if (flow.__tbSig !== flowSig) {
       flow.__tbSig = flowSig;
-      flow.setOptions(flows.map((f) => ({ value: f.id, label: f.name })), filters.flowId);
-    }
+      flow.setOptions(options, filters.flowId);
+    } else if (flow.value !== filters.flowId) flow.value = filters.flowId;
+    setText(q('chosen-note'), filters.chosen.length ? S('chart.chosen', { count: fmtCount(filters.chosen.length), n: filters.chosen.length }) : S('chart.busiest'));
+    q('unchoose').hidden = !filters.chosen.length;
   }
 
   function paintAlerts() {
     const out = [];
     const alert = (tone, title, message) => out.push(`<tf-alert tone="${tone}" title="${escapeAttr(title)}" message="${escapeAttr(message)}"></tf-alert>`);
     if (failure) alert('error', S('error.request_title'), ctx.describeError(failure));
-    if (answer?.error) alert('error', S(`error.${answer.error}_title`), S(`error.${answer.error}`));
+    const listing = filters.kind === 'step' ? flowListing : null;
+    const error = answer?.error || listing?.error;
+    if (error) alert('error', S(`error.${error}_title`), S(`error.${error}`));
     const missing = answer?.nodesMissing || [];
+    // The list of flows may be partial on its own, also when no steps were asked for yet.
+    if (listing?.missing.length && !missing.length && !error) {
+      alert('warning', S('flows_partial_title'), S('flows_partial_text', { nodes: listing.missing.map((n) => ctx.nodeName(n.nodeId, n.nodeLabel)).join(', ') }));
+    }
     if (missing.length && !answer?.error) {
-      const reasons = missing.map((n) => `${n.nodeLabel || ctx.nodeName(n.nodeId)}: ${S(`node_missing.${n.reason || 'unreachable'}`)}`);
+      const reasons = missing.map((n) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${S(`node_missing.${n.reason || 'unreachable'}`)}`);
       alert('warning', S('missing_title', { count: fmtCount(missing.length), n: missing.length }), [...reasons, S('missing_text')].join(' '));
     }
     if (answer?.history === 'shared_unavailable' || answer?.history === 'shared_slow') alert('warning', S(`history.${answer.history}`), '');
     if ((answer?.alarms || []).length) {
-      const lines = answer.alarms.map((a) => `${a.nodeLabel || ctx.nodeName(a.nodeId)}: ${ctx.alarmText(a)}`);
+      const lines = answer.alarms.map((a) => `${ctx.nodeName(a.nodeId, a.nodeLabel)}: ${ctx.alarmText(a)}`);
       alert('warning', S('alarms_title'), lines.join('; '));
     }
     if (answer && answer.topicsVisible < answer.topicsTotal) {
@@ -257,7 +324,13 @@ export function createStatsView(ctx) {
     patchHtml(q('chips'), chips.join(''));
     setText(q('refreshed'), refreshedAt ? S('refreshed', { time: clockTime(refreshedAt) }) : '');
     q('settings').hidden = !view.canSeeSettings;
-    setAttr(q('csv'), 'disabled', answer && (answer.rows || []).length ? null : '');
+    setAttr(q('csv'), 'disabled', !shownRows().length);
+  }
+
+  /** The rows of the answer the table shows: those the search finds. */
+  function shownRows() {
+    const names = ctx.view().names;
+    return sortedRows(answer).filter((r) => matchesSearch(r, names, filters.search, I18n.getLanguage()));
   }
 
   function paintCharts(view, rows) {
@@ -319,6 +392,7 @@ export function createStatsView(ctx) {
     const lang = I18n.getLanguage();
     const tone = new Map(lines.map((s) => [s.id, s.tone]));
     const incomplete = !filters.node && (answer?.nodesMissing || []).length > 0;
+    const chosen = new Set(filters.chosen.map(chartKey));
     const out = rows.map((r) => {
       const key = subjectKey(r.kind, r.subject, r.nodeId);
       const { name, sub, tag } = rowName(r, view.names);
@@ -327,6 +401,9 @@ export function createStatsView(ctx) {
         .map((text) => `<span class="tf-chip tf-chip--outline ${text === tag ? 'info' : 'warn'}">${escapeHtml(text)}</span>`).join('');
       return {
         _key: key,
+        _choice: chartKey(r),
+        _chosen: chosen.has(chartKey(r)),
+        _label: name,
         name: {
           value: name,
           display: `<div class="tf-table__cell-row"><span class="tf-table__swatch${swatch ? ` tf-table__swatch--tone-${swatch}` : ''}"></span><span class="tf-table__cell-title">${escapeHtml(name)}</span>${chips}</div>${sub ? `<div class="tf-table__cell-sub">${escapeHtml(sub)}</div>` : ''}`,
@@ -347,7 +424,7 @@ export function createStatsView(ctx) {
         _key: 'total',
         _pinned: true,
         _class: 'tf-table__total',
-        name: { value: '', display: `<div class="tf-table__cell-row"><span class="tf-table__swatch"></span><span class="tf-table__cell-title">${escapeHtml(S('total'))}</span></div>` },
+        name: { value: '', display: `<div class="tf-table__cell-row"><span class="tf-table__swatch"></span><span class="tf-table__cell-title">${escapeHtml(S(filters.search.trim() ? 'total_shown' : 'total'))}</span></div>` },
         node: '',
         calls: { value: totals.calls, display: fmtCount(totals.calls) },
         records: { value: totals.records, display: fmtCount(totals.records) },
@@ -360,22 +437,27 @@ export function createStatsView(ctx) {
 
   function paintTable(view, rows, lines) {
     patchHtml(q('table-icon'), sprite(kindOf(filters.kind).icon));
-    const flow = flows.find((f) => f.id === filters.flowId);
-    setText(q('table-title'), filters.kind === 'step' && flow ? S('steps_title', { name: flow.name }) : S(`kinds.${filters.kind}`));
+    const flow = flowNames.get(filters.flowId);
+    setText(q('table-title'), filters.kind === 'step' && flow ? S('steps_title', { name: flow }) : S(`kinds.${filters.kind}`));
     setAttr(q('count'), 'label', fmtCount(rows.length));
     const table = q('table');
     const columns = `${filters.kind}|${filters.split}|${I18n.getLanguage()}`;
     if (table.__tbColumns !== columns) {
       table.__tbColumns = columns;
       table.__tfRowsSig = null;
+      table.setAttribute('actions-label', S('chart.column'));
       table.innerHTML = columnsHtml();
     }
     setRowsIfChanged(table, tableRows(view, rows, lines));
     table.hidden = rows.length === 0;
     let state = '';
     if (loading) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
-    else if (answer && rows.length === 0 && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
-    else if (!loading && !failure && needsFlow()) state = `<tf-empty-state icon="flow" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('no_flows'))}"></tf-empty-state>`;
+    else if (answer && !(answer.rows || []).length && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
+    else if (!loading && !failure && needsFlow() && !flowListing?.error) {
+      state = flows.length
+        ? `<tf-empty-state icon="flow" title="${escapeAttr(S('flow_choose_title'))}" message="${escapeAttr(S('flow_choose_text'))}"></tf-empty-state>`
+        : `<tf-empty-state icon="flow" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('no_flows'))}"></tf-empty-state>`;
+    } else if (answer && !answer.error && answer.rows?.length && !rows.length) state = `<div class="tb-state">${escapeHtml(S('search_none'))}</div>`;
     patchHtml(q('state'), state);
     setText(q('foot'), rows.length ? S(`foot.${filters.kind}`) : '');
   }
@@ -386,9 +468,9 @@ export function createStatsView(ctx) {
     paintFilters(view);
     paintAlerts();
     paintMeta(view);
-    const rows = sortedRows(answer);
-    const lines = paintCharts(view, rows);
-    paintTable(view, rows, lines);
+    // The chart is the answer's, whatever the search hides in the table.
+    const lines = paintCharts(view, sortedRows(answer));
+    paintTable(view, shownRows(), lines);
     setClass(body.firstElementChild, 'is-stale', Boolean(view.stale));
   }
 
@@ -405,7 +487,7 @@ export function createStatsView(ctx) {
       } else paint();
     },
     onEvent(event) {
-      if (!active || !following() || needsFlow() || !event.live) return;
+      if (!active || asking || !following() || needsFlow() || !event.live) return;
       take(withoutInternal(event.live), event.atMs);
     },
     /** The tab is left: the stream stops repeating its question. */

@@ -6629,6 +6629,20 @@
     "default": {
       "title": "Domyślne uprawnienia (fallback)",
       "description": "Używane, gdy ani użytkownik, ani grupa nie mają jawnego ustawienia."
+    },
+    "permission_name": {
+      "bus_read": "Podgląd TentaBus",
+      "bus_write": "Publikowanie i odbiór",
+      "bus_admin": "Administracja TentaBus",
+      "bus_log": "Dziennik: podgląd",
+      "bus_bridge": "Mostki"
+    },
+    "permission_desc": {
+      "bus_read": "Przeglądanie topików, partycji, grup odbiorców, nieprzetworzonych wiadomości i treści wiadomości tej instancji.",
+      "bus_write": "Publikowanie wiadomości i otwieranie odbiorców na topikach tej instancji.",
+      "bus_admin": "Tworzenie i usuwanie topików, cofanie miejsc odczytu, prawa dostępu, zasady ukrywania, limity, wzory wiadomości i przydział kopii. Wymaga roli Admin.",
+      "bus_log": "Przeglądanie dziennika komunikatów: topik, czas, klucz, partycja, offset i, gdy mostek ją zapisuje, treść - po maskowaniu albo pełna bez maskowania, gdy trasa to potwierdza. Osobne od administrowania i mostków; każde przeglądanie jest audytowane.",
+      "bus_bridge": "Tworzenie, zmiana i usuwanie mostków do systemów zewnętrznych (Kafka, MQTT, RabbitMQ) i dziennika komunikatów. Dane przez mostek opuszczają TentaBus, więc to osobne prawo. Wymaga roli Admin."
     }
   },
   "addon_oauth": {
@@ -12783,7 +12797,7 @@
       "status_denied": "Brak dostępu",
       "status_degraded": "Działa bez {count} {n|noda|nodów|nodów}",
       "status_catching_up": "Działa, kopie doganiają",
-      "chip_nodes": "{count} {n|node|nody|nodów}",
+      "chip_nodes": "{count} {n|node|nody|nodów} z partycjami",
       "chip_nodes_partial": "{up} z {total} {n|noda|nodów|nodów}",
       "chip_version": "wersja {v}",
       "meta_instance": "instancja {name}",
@@ -15118,7 +15132,7 @@
         "no_answer": "Node nie odpowiedział na czas.",
         "refused": "Node odmówił odpowiedzi.",
         "bad_reply": "Nie udało się odczytać odpowiedzi node.",
-        "membership_unknown": "Nie udało się ustalić listy nodów, więc widać tylko dane z tego node."
+        "membership_unknown": "Nie udało się ustalić listy nodów, więc widać tylko dane z tego noda."
       },
       "history": {
         "shared_unavailable": "Wspólna baza niedostępna, dane z nodów.",
@@ -15182,10 +15196,10 @@
       "missing_text": "Liczby poniżej są niepełne. Node dopisze się sam, gdy znów odpowie.",
       "alarms_title": "Zapis do wspólnej bazy wymaga uwagi",
       "partial_title": "Widzisz statystyki {visible} z {total} {n|topiku|topików|topików}",
-      "partial_text": "Pokazujemy tylko to, do czego masz dostęp: Twoje topiki oraz przepływy i mostki, które z nich korzystają. Sumy obejmują tylko te wiersze. Pozostałe topiki widzi administrator.",
+      "partial_text": "Pokazujemy tylko to, do czego masz dostęp: Twoje topiki oraz przepływy i mostki, które z nich korzystają. Sumy obejmują tylko te wiersze. Licznik obejmuje topiki użytkowe, bez technicznych; topik bez ruchu w okresie nie ma wiersza. Pozostałe widzi administrator.",
       "range_chip": "{from} - {to}",
-      "nodes_all": "Dane ze wszystkich nodów ({count} z {count})",
-      "nodes_partial": "Dane z {count} z {total} {n|noda|nodów|nodów}",
+      "nodes_all": "Odpowiedziały wszystkie nody: {count} z {count}",
+      "nodes_partial": "Odpowiedziało nodów: {count} z {total}",
       "resolution": "Wykres: punkt co {span}",
       "source": {
         "shared": "Źródło: wspólna baza PostgreSQL",
@@ -15291,8 +15305,13 @@
           "time_p50_ms": "Czas p50 ms",
           "time_p95_ms": "Czas p95 ms",
           "time_p99_ms": "Czas p99 ms",
-          "time_max_ms": "Czas maks. ms"
-        }
+          "time_max_ms": "Czas maks. ms",
+          "flow_id": "id przepływu",
+          "step_id": "id kroku",
+          "nodes_answered": "nody z danymi",
+          "nodes_total": "nody razem"
+        },
+        "missing": "Plik nie obejmuje danych z nodów, które nie odpowiedziały: {nodes}."
       },
       "settings": {
         "button": "Ustawienia",
@@ -15363,9 +15382,31 @@
           "storage": "Nieznany sposób zapisu statystyk.",
           "minute_retention": "Retencja danych minutowych jest poza zakresem.",
           "hour_retention": "Retencja danych godzinowych jest poza zakresem."
-        }
+        },
+        "script_hint": "Jeśli konto mostka nie może tworzyć tabel, administrator bazy zakłada je ze skryptu.",
+        "script_show": "Pokaż skrypt SQL statystyk",
+        "saved_unread": "Ustawienia zapisano, ale nie udało się ich odczytać ponownie. Otwórz okno jeszcze raz, żeby sprawdzić."
       },
-      "this_node": "Ten node"
+      "this_node": "Ten node",
+      "search": "Szukaj w tabeli",
+      "search_none": "Żaden wiersz nie pasuje do wyszukiwania.",
+      "total_shown": "Razem (pokazane wiersze)",
+      "chart": {
+        "column": "Wykres",
+        "add": "Na wykres",
+        "shown": "Na wykresie",
+        "add_row": "Pokaż na wykresie: {name}",
+        "remove_row": "Zdejmij z wykresu: {name}",
+        "busiest": "Wykres pokazuje najczęściej wywoływane.",
+        "chosen": "Na wykresie wybrane wiersze: {count}",
+        "clear": "Pokaż najczęstsze",
+        "full": "Na wykresie mieści się najwyżej {max} wierszy. Zdejmij któryś, żeby dodać następny."
+      },
+      "flow_choose": "Wybierz przepływ",
+      "flow_choose_title": "Wybierz przepływ",
+      "flow_choose_text": "Kroki pokazujemy dla jednego przepływu. Wybierz go z listy nad tabelą.",
+      "flows_partial_title": "Lista przepływów może być niepełna",
+      "flows_partial_text": "Nie odpowiedziały: {nodes}. Przepływy, które działały tylko tam, nie są na liście."
     },
     "journal": {
       "title": "Dziennik komunikatów",
@@ -15383,7 +15424,7 @@
       "to": "Do",
       "partition": "Partycja",
       "all": "wszystkie",
-      "all_topics": "Wszystkie topiki",
+      "all_topics": "Wszystkie dostępne topiki",
       "offset": "Numer wiadomości (offset)",
       "correlation": "Id korelacji",
       "key": "Klucz wiadomości",
@@ -15404,8 +15445,8 @@
       "col_content": "Treść",
       "newer": "Nowsze",
       "older": "Starsze",
-      "audit_note": "Przeglądanie dziennika zapisuje się w dzienniku audytu: kto, kiedy i z jakimi filtrami. Treść wiadomości pokazujemy tylko po maskowaniu i tylko dla topików, które możesz czytać.",
-      "key_note": "Wyszukiwanie po kluczu wiadomości porównuje skrót klucza, więc trzeba wpisać dokładną wartość, i obejmuje wiersze zapisane od ostatniej zmiany klucza skrótów organizacji. Część wiadomości nie ma klucza ani identyfikatora korelacji i w tych kolumnach ma kreskę.",
+      "audit_note": "Przeglądanie dziennika zapisuje się w dzienniku audytu: kto, kiedy i z jakimi filtrami. Widzisz wiersze tylko tych topików, które możesz czytać; pozostałych tu nie ma. Treść pokazujemy, jeśli mostek ją zapisał: po maskowaniu albo pełną bez maskowania, zawsze przez Twoje zasady ukrywania.",
+      "key_note": "Wyszukiwanie po kluczu wiadomości porównuje skrót klucza, więc trzeba wpisać dokładną wartość. Część wiadomości nie ma klucza ani identyfikatora korelacji i w tych kolumnach ma kreskę.",
       "lead": "Wykaz wiadomości zapisany w mostku „{name}\" ({backend}). Nowe wiersze pojawiają się po około sekundzie; \"Odśwież\" czyta od nowa.",
       "lead_none": "Wykaz wiadomości zapisany w mostkach dziennika.",
       "backend_sqlite": "plik SQLite na nodach",
@@ -15416,7 +15457,7 @@
       "state": {
         "none": "tylko metadane",
         "masked": "treść po maskowaniu",
-        "full": "pełna treść",
+        "full": "pełna treść bez maskowania",
         "truncated": "treść obcięta",
         "omitted_binary": "binarna, treści nie zapisujemy",
         "omitted_error": "treść pominięta (nie udało się jej zamaskować)"
@@ -15434,14 +15475,19 @@
         "headers": "Nagłówki",
         "trace": "Pokaż ślad (Id korelacji)",
         "gone": "Tego wiersza nie ma już w dzienniku.",
-        "hidden": "Treści nie pokazujemy: nie masz prawa czytać topiku {topic}.",
+        "hidden": "Treści nie pokazujemy. Możliwe powody: nie masz prawa czytać topiku {topic}, topik usunięto albo przenosi dane binarne, albo treść obciętej wiadomości nie da się przepuścić przez Twoje zasady ukrywania.",
         "no_content": "Dziennik nie trzyma treści tego wiersza.",
         "content_masked": "Treść po maskowaniu",
-        "content_full": "Pełna treść",
+        "content_full": "Pełna treść bez maskowania",
         "content_truncated": "Treść obcięta przy zapisie",
-        "content_note": "To treść z dziennika, w takiej postaci, w jakiej ją zapisano. Oryginału w dzienniku nie ma.",
         "cut": "Pokazujemy pierwsze 64 KB treści.",
-        "audited": "Wyświetlenie treści zapisało się w dzienniku audytu."
+        "audited": "Wyświetlenie treści zapisało się w dzienniku audytu.",
+        "content_note_masked": "Dziennik zapisał tę treść po maskowaniu; oryginału w nim nie ma. Twoje zasady ukrywania mogą ukryć w niej kolejne pola.",
+        "content_note_full": "Dziennik zapisał tę treść bez maskowania, także dane osobowe. Twoje zasady ukrywania mogą ukryć w podglądzie część pól.",
+        "content_note_truncated": "Dziennik zapisał tylko początek tej treści, bo przekraczała limit mostka. To, czy była maskowana, zależy od trybu trasy w chwili zapisu.",
+        "copy": "Kopiuj treść",
+        "copied": "Skopiowano treść w postaci z dziennika.",
+        "copy_failed": "Przeglądarka nie pozwoliła skopiować. Zaznacz tekst i skopiuj ręcznie."
       },
       "denied_title": "Nie masz prawa do podglądu dziennika",
       "denied_text": "Dziennik komunikatów pokazuje, kto, kiedy i do jakiego topiku wysłał wiadomość, więc przegląda go tylko osoba z uprawnieniem „Dziennik: podgląd\" (bus.log). Samo oglądanie TentaBus i rola administratora go nie dają.",
@@ -15450,7 +15496,7 @@
         "who": "Kto nadaje",
         "who_text": "Administrator organizacji, w macierzy uprawnień TentaBus, w kolumnie „LOG\" grupy, do której należysz.",
         "see": "Co zobaczysz",
-        "see_text": "Metadane wiadomości, a treść tylko po maskowaniu i tylko dla topików, które możesz czytać.",
+        "see_text": "Metadane wiadomości, a treść tam, gdzie mostek ją zapisuje: po maskowaniu albo pełną bez maskowania. Zawsze tylko dla topików, które możesz czytać, i przez Twoje zasady ukrywania.",
         "audit": "Audyt",
         "audit_text": "Każde przeglądanie jest zapisywane: kto, kiedy i z jakimi filtrami."
       },
@@ -15469,13 +15515,25 @@
       },
       "missing_rows": "Wiersze nie zginęły, wrócą do podglądu razem z nodem.",
       "range_chip": "{from} do {to}",
-      "nodes_chip": "Dane z {answered} z {total} nodów",
+      "nodes_chip": "Odpowiedziało nodów: {answered} z {total}",
       "data_from_pg": "Dane z bazy PostgreSQL",
       "trace_chip": "Ślad: {rows} {n|wiersz|wiersze|wierszy} w {topics} {t|topiku|topikach|topikach}",
       "duplicates": "Usunięte duplikaty z dwóch nodów: {count}",
       "empty_title": "Brak wierszy",
       "empty_text": "W tym okresie i przy tych filtrach nie ma wierszy.",
-      "page_note": "Na stronie: {count} {n|wiersz|wiersze|wierszy}. Strony ładują się od najnowszego wiersza w dół, więc nowe wiadomości nie przesuwają listy."
+      "page_note": "Na stronie: {count} {n|wiersz|wiersze|wierszy}. Strony ładują się od najnowszego wiersza w dół, więc nowe wiadomości nie przesuwają listy.",
+      "key_since": "Wyszukiwanie po kluczu działa dla wierszy zapisanych od {since}. Wcześniejszych wierszy nie da się znaleźć po kluczu.",
+      "key_unavailable": "Wyszukiwanie po kluczu jeszcze nie działa: organizacja nie ma klucza skrótów. Powstaje, gdy administrator doda w Ukrywaniu danych na karcie topiku pierwszą zasadę „Zahaszuj\". Wierszy zapisanych wcześniej nie da się potem znaleźć po kluczu.",
+      "show_row": "Pokaż treść: {time}, offset {offset}",
+      "details": "Szczegóły",
+      "details_row": "Szczegóły: {time}, offset {offset}",
+      "partition_invalid": "Podaj liczbę całkowitą od 0 do {max}.",
+      "offset_invalid": "Podaj liczbę całkowitą od 0.",
+      "topic_denied_title": "Nie masz prawa czytać topiku {topic}",
+      "topic_denied_text": "Dziennik pokazuje tylko topiki, które możesz czytać. Pozostałe filtry zostały bez zmian.",
+      "bridge_gone_option": "(usunięty mostek)",
+      "bridge_gone_title": "Tego mostka już nie ma",
+      "bridge_gone_text": "Mostek, którego dziennik miał się tu otworzyć, usunięto albo nie jest już mostkiem dziennika. Nie pokazujemy innego dziennika w jego miejsce: wybierz mostek z listy."
     },
     "journal_topic": {
       "explain": "Wykaz wiadomości tego topiku, zapisywany poza TentaBus: w Twojej bazie PostgreSQL albo w pliku SQLite na nodzie.",
@@ -15493,18 +15551,18 @@
       "content_text": "Oprócz metadanych zapisujemy treść wiadomości po zasadach ukrywania danych dla klucza mostka. Pola ukryte lub zahaszowane zasadą w dzienniku też są ukryte, a oryginału nie da się odtworzyć.",
       "rule": {
         "ok": "Znaleziono zasadę ukrywania dla klucza „Mostek: {key}\". Do dziennika trafia tylko to, co ta zasada przepuszcza.",
-        "needs_rule": "Ten topik nie ma zasady ukrywania dla klucza „Mostek: {key}\", więc treści nie można zapisać: mogłaby zawierać dane osobowe w całości. Dodaj zasadę (maskowanie albo hasz pól) dla tego klucza.",
-        "conceals_nothing": "Zasada dla klucza „Mostek: {key}\" niczego nie ukrywa, nie maskuje ani nie haszuje, więc treści nie można zapisać. Dodaj maskę albo hasz.",
-        "key_refused": "Ten topik ma zasady ukrywania tylko dla wybranych osób i odrzuca klucze, w tym klucz „Mostek: {key}\". Dodaj zasadę dla wszystkich albo dla tego klucza.",
+        "needs_rule": "Ten topik nie ma zasady ukrywania dla klucza „Mostek: {key}\", więc treści po maskowaniu nie można zapisać. Dodaj zasadę (maskowanie albo hasz pól) dla tego klucza albo wybierz pełną treść bez maskowania i potwierdź nazwą topiku.",
+        "conceals_nothing": "Zasada dla klucza „Mostek: {key}\" niczego nie ukrywa, nie maskuje ani nie haszuje, więc treści po maskowaniu nie można zapisać. Dodaj maskę albo hasz albo wybierz pełną treść bez maskowania.",
+        "key_refused": "Ten topik ma zasady ukrywania tylko dla wybranych osób i odrzuca klucze, w tym klucz „Mostek: {key}\", więc żadnej treści, także pełnej, nie można zapisać. Dodaj zasadę dla tego klucza.",
         "binary": "Ten topik przenosi dane binarne: ich treści nie zapisujemy nigdy, tylko metadane.",
         "confirmed": "Nazwa topiku potwierdzona: treść można zapisać w całości, bo żadna zasada dla klucza „Mostek: {key}\" niczego w niej nie ukrywa. Trafią do niej także dane osobowe."
       },
       "add_rule": "Dodaj zasadę ukrywania dla tego klucza",
-      "confirm_label": "Zapisuj pełną treść mimo to: wpisz nazwę topiku",
+      "confirm_label": "Potwierdź pełną treść: wpisz nazwę topiku",
       "confirm_note": "Wpisz dokładnie „{topic}\", aby potwierdzić, że do dziennika trafi cała treść, także dane osobowe. Potwierdzenie zapisze się w dzienniku audytu.",
       "max_payload": "Największa zapisywana treść",
       "max_note": "Dłuższa treść jest obcinana, a wiersz dostaje znacznik „obcięta\". Metadane zapisują się zawsze. Od 1 do 8192 KB.",
-      "max_na": "Dotyczy tylko trybu „Treść po maskowaniu\".",
+      "max_na": "Dotyczy tylko zapisu treści.",
       "max_invalid": "Podaj liczbę od 1 do {max}.",
       "status_of": "Stan mostka „{name}\"",
       "effect": {
@@ -15524,7 +15582,17 @@
       "none_title": "Nie ma jeszcze mostka dziennika",
       "none_text": "Utwórz mostek „Dziennik komunikatów\", a potem włącz tu dziennik tego topiku.",
       "add_bridge": "Dodaj mostek dziennika",
-      "saved": "Zapisano ustawienia dziennika"
+      "saved": "Zapisano ustawienia dziennika",
+      "full": "Pełna treść bez maskowania",
+      "full_text": "Zapisujemy całą treść wiadomości, także dane osobowe, gdy zasady klucza mostka niczego nie ukrywają. Wymaga wpisania nazwy topiku i zapisuje się w dzienniku audytu.",
+      "full_pill": "z danymi osobowymi",
+      "full_masked_now": "Zasada klucza „Mostek: {key}\" ukrywa teraz pola, więc mimo potwierdzenia do dziennika trafia treść po maskowaniu. Wybierz „Treść po maskowaniu\", aby usunąć potwierdzenie.",
+      "stopped_title": "Zapis do dziennika stoi",
+      "stopped": {
+        "needs_rule": "Mostek „{key}\" ma zapisywać treść, ale jego klucz nie ma na tym topiku zasady ukrywania. Nic z tego topiku nie trafia do dziennika. Dodaj zasadę dla klucza; mostek nadrobi zaległość, dopóki topik trzyma wiadomości.",
+        "conceals_nothing": "Zasada klucza mostka „{key}\" przestała cokolwiek ukrywać, a trasa zapisuje treść po maskowaniu. Nic z tego topiku nie trafia do dziennika. Dodaj maskę lub hasz albo przełącz na pełną treść bez maskowania.",
+        "key_refused": "Topik odrzuca klucz mostka „{key}\", bo ma zasady tylko dla wybranych. Nic z tego topiku nie trafia do dziennika. Dodaj zasadę dla klucza; mostek nadrobi zaległość, dopóki topik trzyma wiadomości."
+      }
     }
   },
   "composer": {
@@ -20529,8 +20597,8 @@
       "other": "Mostek zgłosił stan, który ta wersja aplikacji nie umie opisać.",
       "secret_missing": "Brakuje sekretu „{secret}”, bez którego mostek się nie połączy.",
       "topic_environment_mismatch": "Topik jest ze środowiska „{topic}”, a ten node działa w środowisku „{node}”.",
-      "journal_content_needs_rule": "Trasa zapisuje treść, a klucz mostka nie ma reguły odczytu na topiku {topic}. Dodaj regułę albo potwierdź zapis pełnej treści.",
-      "journal_rule_conceals_nothing": "Reguła odczytu na topiku {topic} przestała cokolwiek ukrywać. Dodaj maskę lub ukrycie albo potwierdź zapis pełnej treści."
+      "journal_content_needs_rule": "Trasa zapisuje treść, a klucz mostka nie ma zasady ukrywania na topiku {topic}. Dodaj w Ukrywaniu danych zasadę dla klucza mostka.",
+      "journal_rule_conceals_nothing": "Zasada odczytu klucza mostka na topiku {topic} przestała cokolwiek ukrywać. Dodaj maskę lub hasz albo ustaw na karcie topiku pełną treść bez maskowania."
     },
     "direction": {
       "both": "W obie strony",
@@ -20613,8 +20681,8 @@
       },
       "server_says": "Serwer pisze: {detail}",
       "topic_used_by_bridge": "Topiku {topic} nie można usunąć: ma trasę w mostku {bridge}. Usuń najpierw trasę.",
-      "bridge_content_needs_rule": "Trasa zapisuje treść wiadomości, a klucz mostka nie ma reguły odczytu, która coś ukrywa, maskuje lub haszuje. Dodaj taką regułę albo potwierdź „Zapisuj pełną treść”.",
-      "bridge_content_conceals_nothing": "Reguła odczytu klucza mostka niczego nie ukrywa, więc dziennik dostałby całą treść. Ukryj, zamaskuj lub zahaszuj przynajmniej jedno pole albo potwierdź „Zapisuj pełną treść”.",
+      "bridge_content_needs_rule": "Trasa zapisuje treść wiadomości, a klucz mostka nie ma reguły odczytu, która coś ukrywa, maskuje lub haszuje. Dodaj taką regułę albo wybierz na karcie topiku „Pełna treść bez maskowania\".",
+      "bridge_content_conceals_nothing": "Reguła odczytu klucza mostka niczego nie ukrywa, więc dziennik dostałby całą treść. Ukryj, zamaskuj lub zahaszuj przynajmniej jedno pole albo wybierz na karcie topiku „Pełna treść bez maskowania\".",
       "log_secret_unavailable": "Żaden node nie ma hasła do bazy dziennika, więc nie można jej odpytać. Ustaw hasło mostka na jednym z nodów.",
       "log_timeout": "Baza dziennika nie odpowiedziała w ciągu 5 sekund. Zawęź zakres czasu albo filtry.",
       "log_backend_error": "Nie udało się odczytać dziennika. Sprawdź połączenie mostka z bazą.",
@@ -20874,7 +20942,7 @@
         "retentionDays": "Retencja od 1 do 3650 dni.",
         "maxFileMb": "Próg od 1 MB."
       },
-      "script_title": "Skrypt SQL dla tabeli dziennika",
+      "script_title": "Skrypt SQL dla administratora bazy",
       "script_lead": "Tak wygląda tabela dziennika. Skrypt możesz przekazać administratorowi bazy, jeśli konto mostka nie ma prawa tworzyć tabel.",
       "script_loading": "Pobieranie skryptu...",
       "script_note": "TentaBus niczego nie uruchamia na Twojej bazie z tego okna.",
@@ -20910,7 +20978,12 @@
       "created_next": "Włącz mostek. Potem na karcie wybranego topiku otwórz „Dziennik w bazie\", włącz zapis i wskaż ten mostek. Domyślnie zapisujemy tylko metadane.",
       "file_id": "<identyfikator mostka>",
       "file_edit": "Zmień ustawienia pliku",
-      "created_sub": "Ma własny klucz. Nie ma tras: topiki włączysz na ich kartach."
+      "created_sub": "Ma własny klucz. Nie ma tras: topiki włączysz na ich kartach.",
+      "mode_content_full": "Pełna treść bez maskowania",
+      "script_which": "Który skrypt",
+      "script_journal": "Tabela dziennika",
+      "script_stats": "Tabele statystyk",
+      "script_stats_lead": "Tabele wspólnej historii statystyk w tej samej bazie i schemacie. Przekaż skrypt administratorowi bazy, jeśli konto mostka nie ma prawa tworzyć tabel."
     },
     "journal_key": {
       "attempted": "próba: {value}",
@@ -21053,7 +21126,9 @@
       "maintenance_permission_denied": "konto nie może usuwać starych wierszy",
       "partition_missing": "w tabeli brakuje partycji na dzisiaj",
       "permission_denied": "baza odmówiła zapisu: brak uprawnień konta",
-      "table_missing": "tabeli dziennika nie ma w bazie"
+      "table_missing": "tabeli dziennika nie ma w bazie",
+      "content_needs_rule": "klucz mostka nie ma zasady ukrywania, treść nie jest zapisywana",
+      "rule_conceals_nothing": "zasada klucza mostka niczego nie ukrywa, treść nie jest zapisywana"
     },
     "list": {
       "add": "Dodaj mostek",
@@ -21415,7 +21490,7 @@
       "access_refused": "Odmowa logowania",
       "bridge_disabled": "Wstrzymany",
       "chart_lone": "Jedna próbka: {count} {n|wiadomość|wiadomości|wiadomości} o {time}.",
-      "chart_note": "Wiadomości w kwadransie, tylko z tego node.",
+      "chart_note": "Wiadomości w kwadransie, tylko z tego noda.",
       "chart_series": "Wiadomości",
       "chart_title": "Ostatnie 24 godziny",
       "chart_value": "{count} {n|wiadomość|wiadomości|wiadomości}",
@@ -21521,7 +21596,7 @@
         "check_listener_kafka": "Sprawdź, czy ten port ma takie samo szyfrowanie i logowanie, jak wybrane tutaj (inny port Kafki może wymagać TLS albo loginu), i czy Kafka ogłasza adres, do którego ten node może dotrzeć.",
         "check_listener": "Sprawdź, czy port i szyfrowanie pasują do tego serwera."
       },
-      "lead": "Sprawdzamy z tego node, krok po kroku. Nic nie zmieniamy i nie wysyłamy żadnej wiadomości.",
+      "lead": "Sprawdzamy z tego noda, krok po kroku. Nic nie zmieniamy i nie wysyłamy żadnej wiadomości.",
       "loopback_dev_only": "Adresy loopback i localhost są dozwolone tylko w środowisku Dev.",
       "ms": "{ms} ms",
       "msg": {

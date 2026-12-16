@@ -13382,7 +13382,8 @@ export const encode = {
    * topic? }. Without a topic it needs bus.log; with one bus.bridge + org Admin, and each source
    * then says in contentRule whether the topic's content may be stored: ok, needs_rule,
    * conceals_nothing, key_refused or binary. Answers { sources: [{ bridgeId, name,
-   * backend: 'postgres' | 'sqlite', enabled, contentRule? }] }.
+   * backend: 'postgres' | 'sqlite', enabled, contentRule? }], readableTopics?, keySearchSinceMs? }:
+   * readableTopics only without a topic; keySearchSinceMs only while the organization has a hashing key.
    */
   busLogSourcesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();

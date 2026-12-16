@@ -56,7 +56,7 @@ import { openHashKeyRotate, rotatedNotice } from '/js/modules/tentabus/topic-hid
 import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows } from '/js/modules/tentabus/partitions.js';
 import { openRebalanceWindow, blockerText } from '/js/modules/tentabus/rebalance-window.js';
 import { leaderReturnEnabled, leaderReturnKey, leaderReturnValue, leastLoadedNode, isOlderNode, markSilent } from '/js/modules/tentabus/leader-balance.js';
-import { nodeLabel, nodeTitle, nodeNamer } from '/js/modules/tentabus/node-label.js';
+import { nodeLabel, nodeTitle, nodeNamer, rememberNodes } from '/js/modules/tentabus/node-label.js';
 import { drawReplication, collectFailovers } from '/js/modules/tentabus/replication.js';
 import { drawConsumers, consumerKey, consumerRows } from '/js/modules/tentabus/consumers.js';
 import { drawConsumerDetail, positionRows, consumerDlq } from '/js/modules/tentabus/consumer-detail.js';
@@ -912,8 +912,9 @@ async function refreshAll() {
   restartStats();
   refreshReplicas();
   loadSubjects();
-  state.statsView?.refresh();
-  state.journalView?.refresh();
+  // Only the tab on screen is asked again: reading the journal is audited, and a hidden tab reads nothing.
+  if (!state.view && state.tab === 'stats') state.statsView?.refresh();
+  if (!state.view && state.tab === 'journal') state.journalView?.refresh();
   state.bridges.denied = false;
   await Promise.all([loadTopics(), loadGroups(), loadBridges()]);
   if (state.view?.kind === 'bridge-detail') loadBridgeDetail({ force: true });
@@ -960,7 +961,7 @@ const tabContext = {
       instanceLabel: state.instanceLabel,
       stale: Boolean(state.stats && sh.statsError),
       ratePoints: sh.ratePoints,
-      nodesMissing: sh.statsMissing.map((n) => n.nodeLabel || nodeNamer(sh.nodes || [])(n.nodeId)).filter(Boolean),
+      nodesMissing: sh.statsMissing.map((n) => statsNodeName(n.nodeId, n.nodeLabel)).filter(Boolean),
       bridges: state.bridges.denied ? null : state.bridges.list,
       nowMs: Date.now(),
     };
@@ -996,7 +997,12 @@ const statsNames = {
 };
 
 // A node running without a mesh has no id of its own: it is the one the console talks to.
-const statsNodeName = (nodeId) => nodeNamer(state.shell.nodes || [])(nodeId) || T('stats.this_node');
+// `label` = what an answer calls the node; the list of nodes knows the others.
+function statsNodeName(nodeId, label = '') {
+  if (!nodeId) return label || T('stats.this_node');
+  rememberNodes(state.shell.nodes);
+  return nodeLabel({ nodeId, label: label || (state.shell.nodes || []).find((n) => n.nodeId === nodeId)?.label });
+}
 
 const statsContext = {
   names: statsNames,
@@ -1008,13 +1014,14 @@ const statsContext = {
   setLive: (live) => state.statsStream?.setLive(live),
   view: () => ({
     names: statsNames,
-    knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: nodeLabel(n) })),
+    knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: n.label || '' })),
     canSeeSettings: canAdmin(),
     stale: Boolean(state.shell.statsError),
   }),
-  openCsv: ({ answer, filters }) => openStatsExport({
+  openCsv: ({ answer, filters, flowNames }) => openStatsExport({
     answer,
     filters,
+    flowNames,
     instanceLabel: state.instanceLabel,
     names: statsNames,
     nodeName: statsNodeName,
@@ -1029,10 +1036,22 @@ const statsContext = {
       nodeName: statsNodeName,
       describeError: describeBusError,
       alarmText: (alarm) => T(`stats.alarm.${alarm.code}`),
+      openScript: (bridgeId) => openStatsScript(instanceId, bridgeId),
       onSaved: () => { if (state.instanceId === instanceId) state.statsView?.refresh(); },
     });
   },
 };
+
+// The script for a database administrator who creates the statistics tables: for the role the chosen journal bridge logs in as.
+async function openStatsScript(instanceId, bridgeId) {
+  try {
+    const detail = await bridgeCall.get(bridgeId);
+    const { schema, table, username } = Bridge.connectionDraftFromConfig(detail.config);
+    openScriptWindow({ call: busCall, instanceId, schema, table, role: username, kind: 'stats', describeError: describeBridgeError });
+  } catch (err) {
+    toast(describeBridgeError(err), 'error');
+  }
+}
 
 function setTab(id) {
   if (state.view?.kind === 'topic-detail') closeTopicDetail();
@@ -1085,6 +1104,7 @@ function renderPanel() {
   }
   paintFrame();
   if (activeKey !== 'stats') state.statsView?.deactivate();
+  if (activeKey !== 'journal') state.journalView?.deactivate();
   if (!activeEl) return;
   if (activeKey === 'overview') { drawOverview(activeEl, tabContext); return; }
   if (activeKey === 'stats') { (state.statsView ??= createStatsView(statsContext)).draw(activeEl); return; }
@@ -1197,10 +1217,12 @@ function pollBridgesFast() {
 }
 
 function stopLiveData() {
+  // The stream stops first: leaving the tab afterwards must not open a subscription just to close it.
+  state.statsStream?.stop();
   state.statsView?.deactivate();
+  state.journalView?.deactivate();
   state.statsView = null;
   state.journalView = null;
-  state.statsStream?.stop();
   state.statsStream = null;
   if (state.shell.bridgePoll) clearTimeout(state.shell.bridgePoll.timer);
   state.shell.bridgePoll = null;
@@ -1351,6 +1373,7 @@ async function refreshReplicas() {
     dlqPartitions: overlayLeaderRows(t.dlqPartitions, answers.get(`__dlq.${t.topic}`), localId, nodes),
   }));
   const publish = (view) => {
+    rememberNodes(nodes);
     state.shell.nodes = nodes;
     state.shell.replicaTopics = view;
     state.shell.replicaLags = laggingReplicas(view, nodes);
@@ -1687,6 +1710,7 @@ async function loadTopicJournal(name) {
   try {
     const reply = await busCall('busLogSourcesRequest', { instanceId: requireInstanceId(instanceId), topic: name });
     next.sources = reply.sources || [];
+    next.keySinceMs = reply.keySearchSinceMs != null ? Number(reply.keySearchSinceMs) : null;
   } catch (err) {
     if (loadErrorKind(err) === 'denied') next.denied = true;
     else next.error = describeBusError(err);
@@ -1726,9 +1750,22 @@ async function saveTopicJournal({ set, removals }) {
   return null;
 }
 
-function openJournalOfTopic(topic) {
+function openJournalOfTopic(topic, bridgeId) {
   setTab('journal');
-  state.journalView?.show({ topic, bridgeId: null });
+  state.journalView?.show({ topic, bridgeId });
+}
+
+// "Dodaj zasadę ukrywania dla tego klucza": the topic's rules, with the add window opened on the key of the journal bridge.
+function addRuleForJournalKey(name, bridgeId) {
+  const keyUid = state.bridgeDetails.get(bridgeId)?.keyUid;
+  const source = state.topicJournal.sources?.find((s) => s.bridgeId === bridgeId);
+  state.view.section = 'hiding';
+  state.detailNotice = null;
+  if (keyUid) {
+    pendingPreview = { topic: name, action: { kind: 'hiding-add', subject: { subjectType: 'api_key', subjectId: keyUid, label: source?.name || '', bridgeName: source?.name || '' } } };
+  }
+  renderPanel();
+  loadTopicHiding(name);
 }
 
 const detailContext = {
@@ -1779,7 +1816,8 @@ const detailContext = {
       renderPanel();
       ensureUnprocessed();
       if (section === 'journal') loadTopicJournal(name);
-    } else if (action.kind === 'journal-open') openJournalOfTopic(name);
+    } else if (action.kind === 'journal-open') openJournalOfTopic(name, action.bridgeId);
+    else if (action.kind === 'journal-add-rule') addRuleForJournalKey(name, action.bridgeId);
     else if (action.kind === 'journal-add-bridge') openBridgeCreator('message_log');
     else if (action.kind === 'unp-view') openUnprocessedWindow('view', name, action.key);
     else if (action.kind === 'unp-retry') openUnprocessedWindow('retry', name, action.key);
@@ -2062,15 +2100,17 @@ async function loadTopicHiding(name) {
   renderPanel();
 }
 
-// A preview asked for from outside the topic's page (a bridge's "Podgląd jak widzi mostek"), opened when its data is in.
+// A window of the data-hiding rules asked for from outside them (a bridge's "Podgląd jak widzi mostek", the journal
+// card's rule for the bridge's key), opened when the section's data is in.
 let pendingPreview = null;
 
 function runPendingPreview() {
   const pending = pendingPreview;
   if (!pending || state.view?.kind !== 'topic-detail' || state.view.name !== pending.topic) return;
   if (state.detail?.access?.canAdmin !== true || state.hiding.topic !== pending.topic || !state.hiding.policies) return;
+  if (pending.action.kind === 'hiding-add' && !state.hiding.schemaSettled) return;
   pendingPreview = null;
-  openHidingWindow(pending.topic, { kind: 'hiding-preview', subject: pending.subject });
+  openHidingWindow(pending.topic, pending.action);
 }
 
 function openHidingWindow(name, action) {
@@ -2139,7 +2179,7 @@ function openHidingWindow(name, action) {
     },
   };
   if (action.kind === 'hiding-add') {
-    if (source.mode !== 'blocked') openHidingAdd(ctx);
+    if (source.mode !== 'blocked') openHidingAdd({ ...ctx, initialSubject: action.subject || null });
     return;
   }
   const row = rules.find((r) => r.key === action.rule);
@@ -3071,7 +3111,7 @@ let bridgeListTurn = 0;
 let bridgePolicyKey = '';
 
 const bridgeCall = bridgeApi({ call: busCall, instanceId: () => requireInstanceId(state.instanceId) });
-const bridgeNodeName = (id) => nodeNamer(state.shell.nodes || [])(id);
+const bridgeNodeName = (id, label = '') => (id ? statsNodeName(id, label) : label);
 
 function describeBridgeError(err) {
   if (/\bbus\.bridge_changed\b/.test(String(err?.message))) loadBridgeDetail({ force: true });
@@ -3334,7 +3374,7 @@ const bridgeContext = {
       setTab('topics');
       if (kind === 'preview' && detail?.keyUid) {
         // The preview opens by itself on the bridge's key once the topic's rules have loaded.
-        pendingPreview = { topic: action.topic, subject: { subjectType: 'api_key', subjectId: detail.keyUid, label: detail.config.name, bridgeName: detail.config.name } };
+        pendingPreview = { topic: action.topic, action: { kind: 'hiding-preview', subject: { subjectType: 'api_key', subjectId: detail.keyUid, label: detail.config.name, bridgeName: detail.config.name } } };
       }
       openTopicDetail(action.topic, kind === 'open-dlq' ? 'dlq' : 'hiding');
       return;

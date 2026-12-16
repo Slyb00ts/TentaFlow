@@ -6534,6 +6534,20 @@
     "default": {
       "title": "Standardberechtigungen (Fallback)",
       "description": "Wird verwendet, wenn weder der Benutzer noch eine seiner Gruppen eine explizite Zuweisung besitzt."
+    },
+    "permission_name": {
+      "bus_read": "Bus ansehen",
+      "bus_write": "Senden und Empfangen",
+      "bus_admin": "Bus verwalten",
+      "bus_log": "Journal: ansehen",
+      "bus_bridge": "Brücken"
+    },
+    "permission_desc": {
+      "bus_read": "Topics, Partitionen, Verbrauchergruppen, DLQ und Nachrichten dieser Instanz ansehen.",
+      "bus_write": "Nachrichten veröffentlichen und Verbraucher auf Topics dieser Instanz öffnen.",
+      "bus_admin": "Topics anlegen und löschen, Offsets zurücksetzen, Zugriffsrechte, Verbergungsregeln, Kontingente, Schemas und Replikazuweisung ändern. Erfordert die Admin-Rolle.",
+      "bus_log": "Das Nachrichtenjournal ansehen: Topic, Zeit, Schlüssel, Partition, Offset und, wenn die Brücke ihn speichert, den Inhalt: maskiert oder vollständig ohne Maskierung, wenn die Route das bestätigt. Getrennt von Verwaltung und Brücken; jeder Zugriff wird protokolliert.",
+      "bus_bridge": "Brücken zu externen Nachrichtensystemen (Kafka, MQTT, RabbitMQ) anlegen, ändern und löschen. Über eine Brücke verlassen Daten den Bus, deshalb ein eigenes Recht. Erfordert die Admin-Rolle."
     }
   },
   "addon_oauth": {
@@ -12783,7 +12797,7 @@
       "status_denied": "Kein Zugriff",
       "status_degraded": "Läuft ohne {count} {n|Node|Nodes}",
       "status_catching_up": "Läuft, Kopien holen auf",
-      "chip_nodes": "{count} {n|Node|Nodes}",
+      "chip_nodes": "{count} {n|Node|Nodes} mit Partitionen",
       "chip_nodes_partial": "{up} von {total} {n|Node|Nodes}",
       "chip_version": "Version {v}",
       "meta_instance": "Instanz {name}",
@@ -15182,10 +15196,10 @@
       "missing_text": "Die Zahlen unten sind unvollständig. Ein Knoten kommt von selbst wieder hinzu, sobald er antwortet.",
       "alarms_title": "Das Schreiben in die gemeinsame Datenbank braucht Aufmerksamkeit",
       "partial_title": "Du siehst die Statistik von {visible} von {total} {n|Topic|Topics}",
-      "partial_text": "Angezeigt wird nur, worauf du Zugriff hast: deine Topics sowie die Abläufe und Brücken, die sie nutzen. Die Summen umfassen nur diese Zeilen. Die übrigen Topics sieht ein Administrator.",
+      "partial_text": "Angezeigt wird nur, worauf Sie Zugriff haben: Ihre Topics sowie die Abläufe und Brücken, die sie nutzen. Die Summen umfassen nur diese Zeilen. Gezählt werden Nutzer-Topics ohne technische; ein Topic ohne Verkehr im Zeitraum hat keine Zeile. Den Rest sieht ein Administrator.",
       "range_chip": "{from} - {to}",
-      "nodes_all": "Daten von allen Knoten ({count} von {count})",
-      "nodes_partial": "Daten von {count} von {total} {n|Knoten|Knoten}",
+      "nodes_all": "Alle Nodes haben geantwortet: {count} von {count}",
+      "nodes_partial": "Geantwortet: {count} von {total} Nodes",
       "resolution": "Diagramm: ein Punkt je {span}",
       "source": {
         "shared": "Quelle: gemeinsame PostgreSQL-Datenbank",
@@ -15291,8 +15305,13 @@
           "time_p50_ms": "p50-Dauer ms",
           "time_p95_ms": "p95-Dauer ms",
           "time_p99_ms": "p99-Dauer ms",
-          "time_max_ms": "Max. Dauer ms"
-        }
+          "time_max_ms": "Max. Dauer ms",
+          "flow_id": "Ablauf-ID",
+          "step_id": "Schritt-ID",
+          "nodes_answered": "Nodes mit Daten",
+          "nodes_total": "Nodes gesamt"
+        },
+        "missing": "Der Datei fehlen die Daten der Nodes ohne Antwort: {nodes}."
       },
       "settings": {
         "button": "Einstellungen",
@@ -15363,9 +15382,31 @@
           "storage": "Unbekannte Speicherart der Statistik.",
           "minute_retention": "Die Aufbewahrung der Minutendaten liegt außerhalb des Bereichs.",
           "hour_retention": "Die Aufbewahrung der Stundendaten liegt außerhalb des Bereichs."
-        }
+        },
+        "script_hint": "Darf das Konto der Brücke keine Tabellen anlegen, legt sie der Datenbankadministrator mit dem Skript an.",
+        "script_show": "SQL-Skript der Statistik anzeigen",
+        "saved_unread": "Die Einstellungen wurden gespeichert, konnten aber nicht erneut gelesen werden. Öffnen Sie das Fenster erneut zur Prüfung."
       },
-      "this_node": "Dieser Node"
+      "this_node": "Dieser Node",
+      "search": "In der Tabelle suchen",
+      "search_none": "Keine Zeile passt zur Suche.",
+      "total_shown": "Gesamt (angezeigte Zeilen)",
+      "chart": {
+        "column": "Diagramm",
+        "add": "Ins Diagramm",
+        "shown": "Im Diagramm",
+        "add_row": "Im Diagramm zeigen: {name}",
+        "remove_row": "Aus dem Diagramm entfernen: {name}",
+        "busiest": "Das Diagramm zeigt die am häufigsten aufgerufenen.",
+        "chosen": "Für das Diagramm gewählte Zeilen: {count}",
+        "clear": "Häufigste zeigen",
+        "full": "Das Diagramm fasst höchstens {max} Zeilen. Entfernen Sie eine, um eine weitere hinzuzufügen."
+      },
+      "flow_choose": "Ablauf wählen",
+      "flow_choose_title": "Wählen Sie einen Ablauf",
+      "flow_choose_text": "Schritte werden für einen Ablauf gezeigt. Wählen Sie ihn in der Liste über der Tabelle.",
+      "flows_partial_title": "Die Ablaufliste ist möglicherweise unvollständig",
+      "flows_partial_text": "Keine Antwort von: {nodes}. Abläufe, die nur dort liefen, fehlen in der Liste."
     },
     "journal": {
       "title": "Nachrichtenjournal",
@@ -15383,7 +15424,7 @@
       "to": "Bis",
       "partition": "Partition",
       "all": "alle",
-      "all_topics": "Alle Topics",
+      "all_topics": "Alle verfügbaren Topics",
       "offset": "Nachrichtennummer (Offset)",
       "correlation": "Korrelations-ID",
       "key": "Nachrichtenschlüssel",
@@ -15404,8 +15445,8 @@
       "col_content": "Inhalt",
       "newer": "Neuere",
       "older": "Ältere",
-      "audit_note": "Das Durchsuchen des Journals wird im Audit-Protokoll festgehalten: wer, wann und mit welchen Filtern. Nachrichteninhalte erscheinen nur maskiert und nur für Topics, die Sie lesen dürfen.",
-      "key_note": "Die Suche nach dem Nachrichtenschlüssel vergleicht einen Hash, daher bitte den exakten Wert eingeben; sie umfasst Zeilen seit der letzten Rotation des Hash-Schlüssels der Organisation. Manche Nachrichten haben weder Schlüssel noch Korrelations-ID und zeigen dort einen Strich.",
+      "audit_note": "Das Durchsuchen des Journals wird im Audit-Protokoll festgehalten: wer, wann und mit welchen Filtern. Sie sehen nur Zeilen der Topics, die Sie lesen dürfen; die anderen fehlen ganz. Inhalte erscheinen, wenn die Brücke sie gespeichert hat: maskiert oder vollständig ohne Maskierung, immer durch Ihre eigenen Verbergungsregeln.",
+      "key_note": "Die Suche nach dem Nachrichtenschlüssel vergleicht einen Hash, daher bitte den exakten Wert eingeben. Manche Nachrichten haben weder Schlüssel noch Korrelations-ID und zeigen dort einen Strich.",
       "lead": "Nachrichtenverzeichnis der Brücke „{name}\" ({backend}). Neue Zeilen erscheinen nach etwa einer Sekunde; „Aktualisieren\" liest neu.",
       "lead_none": "Nachrichtenverzeichnis der Journal-Brücken.",
       "backend_sqlite": "SQLite-Datei auf den Nodes",
@@ -15416,7 +15457,7 @@
       "state": {
         "none": "nur Metadaten",
         "masked": "maskierter Inhalt",
-        "full": "vollständiger Inhalt",
+        "full": "vollständiger Inhalt ohne Maskierung",
         "truncated": "gekürzter Inhalt",
         "omitted_binary": "binär, Inhalt nicht gespeichert",
         "omitted_error": "Inhalt ausgelassen (Maskierung nicht möglich)"
@@ -15434,14 +15475,19 @@
         "headers": "Header",
         "trace": "Spur anzeigen (Korrelations-ID)",
         "gone": "Diese Zeile ist nicht mehr im Journal.",
-        "hidden": "Inhalt wird nicht angezeigt: Sie dürfen das Topic {topic} nicht lesen.",
+        "hidden": "Der Inhalt wird nicht angezeigt. Mögliche Gründe: Sie dürfen das Topic {topic} nicht lesen, das Topic wurde entfernt oder führt Binärdaten, oder eine gekürzte Nachricht kann nicht durch Ihre Verbergungsregeln geführt werden.",
         "no_content": "Das Journal hat keinen Inhalt zu dieser Zeile.",
         "content_masked": "Inhalt nach Maskierung",
-        "content_full": "Vollständiger Inhalt",
+        "content_full": "Vollständiger Inhalt ohne Maskierung",
         "content_truncated": "Beim Speichern gekürzter Inhalt",
-        "content_note": "Dies ist der Inhalt, wie ihn das Journal gespeichert hat. Das Original ist nicht im Journal.",
         "cut": "Es werden nur die ersten 64 KB angezeigt.",
-        "audited": "Das Anzeigen des Inhalts wurde im Audit-Protokoll festgehalten."
+        "audited": "Das Anzeigen des Inhalts wurde im Audit-Protokoll festgehalten.",
+        "content_note_masked": "Das Journal hat diesen Inhalt nach der Maskierung gespeichert; das Original enthält es nicht. Ihre eigenen Verbergungsregeln können weitere Felder verbergen.",
+        "content_note_full": "Das Journal hat diesen Inhalt ohne Maskierung gespeichert, auch personenbezogene Daten. Ihre eigenen Verbergungsregeln können in dieser Ansicht Felder verbergen.",
+        "content_note_truncated": "Das Journal hat nur den Anfang dieses Inhalts gespeichert, weil er das Limit der Brücke überschritt. Ob er maskiert wurde, hängt vom damaligen Routenmodus ab.",
+        "copy": "Inhalt kopieren",
+        "copied": "Inhalt wie im Journal gespeichert kopiert.",
+        "copy_failed": "Der Browser hat das Kopieren nicht erlaubt. Markieren Sie den Text und kopieren Sie ihn von Hand."
       },
       "denied_title": "Sie dürfen das Journal nicht ansehen",
       "denied_text": "Das Nachrichtenjournal zeigt, wer wann an welches Topic gesendet hat; nur Personen mit der Berechtigung „Journal: ansehen\" (bus.log) dürfen es durchsuchen. TentaBus-Lesezugriff oder die Administratorrolle reichen nicht.",
@@ -15450,7 +15496,7 @@
         "who": "Wer vergibt es",
         "who_text": "Ein Organisationsadministrator, in der TentaBus-Berechtigungsmatrix, Spalte „LOG\" einer Gruppe, der Sie angehören.",
         "see": "Was Sie sehen",
-        "see_text": "Metadaten der Nachrichten; Inhalte nur maskiert und nur für Topics, die Sie lesen dürfen.",
+        "see_text": "Metadaten der Nachrichten und Inhalte dort, wo die Brücke sie speichert: maskiert oder vollständig ohne Maskierung. Immer nur für Topics, die Sie lesen dürfen, und durch Ihre Verbergungsregeln.",
         "audit": "Audit",
         "audit_text": "Jedes Durchsuchen wird festgehalten: wer, wann und mit welchen Filtern."
       },
@@ -15469,13 +15515,25 @@
       },
       "missing_rows": "Die Zeilen sind nicht verloren und kehren mit dem Node zurück.",
       "range_chip": "{from} bis {to}",
-      "nodes_chip": "Daten von {answered} von {total} Nodes",
+      "nodes_chip": "Geantwortet: {answered} von {total} Nodes",
       "data_from_pg": "Daten aus PostgreSQL",
       "trace_chip": "Spur: {rows} {n|Zeile|Zeilen} in {topics} {t|Topic|Topics}",
       "duplicates": "Doppelte Zeilen aus zwei Nodes entfernt: {count}",
       "empty_title": "Keine Zeilen",
       "empty_text": "Für diesen Zeitraum und diese Filter gibt es keine Zeilen.",
-      "page_note": "Auf dieser Seite: {count} {n|Zeile|Zeilen}. Die Seiten laden von der neuesten Zeile abwärts, neue Nachrichten verschieben die Liste nicht."
+      "page_note": "Auf dieser Seite: {count} {n|Zeile|Zeilen}. Die Seiten laden von der neuesten Zeile abwärts, neue Nachrichten verschieben die Liste nicht.",
+      "key_since": "Die Suche nach dem Schlüssel findet Zeilen, die seit {since} geschrieben wurden. Frühere Zeilen sind über den Schlüssel nicht auffindbar.",
+      "key_unavailable": "Die Suche nach dem Schlüssel funktioniert noch nicht: Die Organisation hat keinen Hash-Schlüssel. Er entsteht, wenn ein Administrator auf der Topic-Karte unter Datenverbergung die erste Regel „Hashen\" hinzufügt. Vorher geschriebene Zeilen sind auch später nicht über den Schlüssel auffindbar.",
+      "show_row": "Inhalt anzeigen: {time}, Offset {offset}",
+      "details": "Details",
+      "details_row": "Details: {time}, Offset {offset}",
+      "partition_invalid": "Geben Sie eine ganze Zahl von 0 bis {max} ein.",
+      "offset_invalid": "Geben Sie eine ganze Zahl ab 0 ein.",
+      "topic_denied_title": "Sie dürfen das Topic {topic} nicht lesen",
+      "topic_denied_text": "Das Journal zeigt nur Topics, die Sie lesen dürfen. Ihre übrigen Filter bleiben unverändert.",
+      "bridge_gone_option": "(entfernte Brücke)",
+      "bridge_gone_title": "Diese Brücke gibt es nicht mehr",
+      "bridge_gone_text": "Die Brücke, deren Journal hier geöffnet werden sollte, wurde entfernt oder führt kein Journal mehr. An ihrer Stelle wird kein anderes Journal gezeigt: Wählen Sie eine Brücke aus der Liste."
     },
     "journal_topic": {
       "explain": "Verzeichnis der Nachrichten dieses Topics außerhalb von TentaBus: in Ihrer PostgreSQL-Datenbank oder in einer SQLite-Datei auf einem Node.",
@@ -15493,18 +15551,18 @@
       "content_text": "Zusätzlich zu den Metadaten speichern wir den Inhalt nach den Verbergungsregeln für den Brückenschlüssel. Verborgene oder gehashte Felder sind auch im Journal verborgen; das Original ist nicht wiederherstellbar.",
       "rule": {
         "ok": "Für den Schlüssel „Brücke: {key}\" gibt es eine Verbergungsregel. Ins Journal gelangt nur, was sie durchlässt.",
-        "needs_rule": "Dieses Topic hat keine Verbergungsregel für den Schlüssel „Brücke: {key}\", daher kann kein Inhalt gespeichert werden: er könnte personenbezogene Daten vollständig enthalten. Fügen Sie eine Regel (Felder maskieren oder hashen) hinzu.",
-        "conceals_nothing": "Die Regel für den Schlüssel „Brücke: {key}\" verbirgt, maskiert und hasht nichts, daher kann kein Inhalt gespeichert werden. Fügen Sie Maske oder Hash hinzu.",
-        "key_refused": "Dieses Topic hat nur Regeln für ausgewählte Personen und weist API-Schlüssel ab, auch „Brücke: {key}\". Fügen Sie eine Regel für alle oder für diesen Schlüssel hinzu.",
+        "needs_rule": "Dieses Topic hat keine Verbergungsregel für den Schlüssel „Brücke: {key}\", daher kann kein maskierter Inhalt gespeichert werden. Fügen Sie eine Regel (Felder maskieren oder hashen) für den Schlüssel hinzu oder wählen Sie den vollständigen Inhalt ohne Maskierung und bestätigen Sie mit dem Topic-Namen.",
+        "conceals_nothing": "Die Regel für den Schlüssel „Brücke: {key}\" verbirgt, maskiert und hasht nichts, daher kann kein maskierter Inhalt gespeichert werden. Fügen Sie eine Maske oder einen Hash hinzu oder wählen Sie den vollständigen Inhalt ohne Maskierung.",
+        "key_refused": "Dieses Topic hat nur Regeln für ausgewählte Personen und weist API-Schlüssel ab, auch „Brücke: {key}\"; daher kann kein Inhalt gespeichert werden, auch nicht vollständig. Fügen Sie eine Regel für diesen Schlüssel hinzu.",
         "binary": "Dieses Topic überträgt Binärdaten: Inhalte werden nie gespeichert, nur Metadaten.",
         "confirmed": "Topic-Name bestätigt: Der Inhalt kann vollständig gespeichert werden, weil keine Regel für den Schlüssel „Brücke: {key}\" darin etwas verbirgt. Er enthält auch personenbezogene Daten."
       },
       "add_rule": "Verbergungsregel für diesen Schlüssel hinzufügen",
-      "confirm_label": "Trotzdem vollständigen Inhalt speichern: Topicnamen eingeben",
+      "confirm_label": "Vollständigen Inhalt bestätigen: Topic-Namen eingeben",
       "confirm_note": "Geben Sie genau „{topic}\" ein, um zu bestätigen, dass der gesamte Inhalt samt personenbezogener Daten gespeichert wird. Die Bestätigung wird im Audit-Protokoll festgehalten.",
       "max_payload": "Größter gespeicherter Inhalt",
       "max_note": "Längerer Inhalt wird gekürzt und die Zeile als „gekürzt\" markiert. Metadaten werden immer geschrieben. 1 bis 8192 KB.",
-      "max_na": "Gilt nur für „Inhalt nach Maskierung\".",
+      "max_na": "Gilt nur, wenn Inhalt gespeichert wird.",
       "max_invalid": "Zahl von 1 bis {max} eingeben.",
       "status_of": "Status der Brücke „{name}\"",
       "effect": {
@@ -15524,7 +15582,17 @@
       "none_title": "Noch keine Journal-Brücke",
       "none_text": "Legen Sie eine Brücke „Nachrichtenjournal\" an und schalten Sie hier das Journal dieses Topics ein.",
       "add_bridge": "Journal-Brücke hinzufügen",
-      "saved": "Journal-Einstellungen gespeichert"
+      "saved": "Journal-Einstellungen gespeichert",
+      "full": "Vollständiger Inhalt ohne Maskierung",
+      "full_text": "Wir speichern den gesamten Inhalt samt personenbezogener Daten, wenn die Regeln des Brückenschlüssels nichts verbergen. Dafür muss der Topic-Name eingegeben werden; das wird im Audit-Protokoll festgehalten.",
+      "full_pill": "mit personenbezogenen Daten",
+      "full_masked_now": "Die Regel des Schlüssels „Brücke: {key}\" verbirgt jetzt Felder; trotz der Bestätigung erhält das Journal maskierten Inhalt. Wählen Sie „Inhalt nach Maskierung\", um die Bestätigung zu entfernen.",
+      "stopped_title": "Das Journaling steht",
+      "stopped": {
+        "needs_rule": "Die Brücke „{key}\" soll Inhalte speichern, ihr Schlüssel hat auf diesem Topic aber keine Verbergungsregel. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält.",
+        "conceals_nothing": "Die Regel des Schlüssels der Brücke „{key}\" verbirgt nichts mehr, die Route speichert aber maskierten Inhalt. Nichts davon gelangt ins Journal. Fügen Sie eine Maske oder einen Hash hinzu oder wechseln Sie zum vollständigen Inhalt ohne Maskierung.",
+        "key_refused": "Das Topic weist den Schlüssel der Brücke „{key}\" ab, weil es nur Regeln für ausgewählte Personen hat. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält."
+      }
     }
   },
   "composer": {
@@ -20529,8 +20597,8 @@
       "other": "Die Brücke meldete einen Zustand, den diese Version der App nicht beschreiben kann.",
       "secret_missing": "Das Geheimnis „{secret}“ fehlt, ohne das sich die Brücke nicht verbinden kann.",
       "topic_environment_mismatch": "Das Topic stammt aus der Umgebung „{topic}“, und dieser Node läuft in der Umgebung „{node}“.",
-      "journal_content_needs_rule": "Die Route speichert Inhalt, aber der Brückenschlüssel hat auf dem Topic {topic} keine Leseregel. Fügen Sie eine Regel hinzu oder bestätigen Sie das Speichern des vollständigen Inhalts.",
-      "journal_rule_conceals_nothing": "Die Leseregel auf dem Topic {topic} verbirgt nichts mehr. Fügen Sie eine Maske oder Ausblendung hinzu oder bestätigen Sie das Speichern des vollständigen Inhalts."
+      "journal_content_needs_rule": "Die Route speichert Inhalte, der Brückenschlüssel hat auf dem Topic {topic} aber keine Verbergungsregel. Fügen Sie unter Datenverbergung eine Regel für den Brückenschlüssel hinzu.",
+      "journal_rule_conceals_nothing": "Die Leseregel des Brückenschlüssels auf dem Topic {topic} verbirgt nichts mehr. Fügen Sie eine Maske oder einen Hash hinzu oder wählen Sie auf der Topic-Karte den vollständigen Inhalt ohne Maskierung."
     },
     "direction": {
       "both": "In beide Richtungen",
@@ -20613,8 +20681,8 @@
       },
       "server_says": "Der Server meldet: {detail}",
       "topic_used_by_bridge": "Das Thema {topic} kann nicht gelöscht werden: Es hat eine Route in der Brücke {bridge}. Entfernen Sie zuerst die Route.",
-      "bridge_content_needs_rule": "Die Route speichert den Nachrichteninhalt, aber der Brückenschlüssel hat keine Leseregel, die etwas ausblendet, maskiert oder hasht. Fügen Sie eine solche Regel hinzu oder bestätigen Sie „Vollständigen Inhalt speichern“.",
-      "bridge_content_conceals_nothing": "Die Leseregel des Brückenschlüssels verbirgt nichts, das Journal würde also den ganzen Inhalt erhalten. Blenden Sie mindestens ein Feld aus, maskieren oder hashen Sie es, oder bestätigen Sie „Vollständigen Inhalt speichern“.",
+      "bridge_content_needs_rule": "Die Route speichert Nachrichteninhalte, der Brückenschlüssel hat aber keine Leseregel, die etwas verbirgt, maskiert oder hasht. Fügen Sie eine solche Regel hinzu oder wählen Sie auf der Topic-Karte „Vollständiger Inhalt ohne Maskierung\".",
+      "bridge_content_conceals_nothing": "Die Leseregel des Brückenschlüssels verbirgt nichts, das Journal erhielte also den gesamten Inhalt. Verbergen, maskieren oder hashen Sie mindestens ein Feld oder wählen Sie auf der Topic-Karte „Vollständiger Inhalt ohne Maskierung\".",
       "log_secret_unavailable": "Kein Knoten hat das Passwort der Journal-Datenbank, daher kann sie nicht abgefragt werden. Setzen Sie das Brückenpasswort auf einem der Knoten.",
       "log_timeout": "Die Journal-Datenbank hat nicht innerhalb von 5 Sekunden geantwortet. Grenzen Sie den Zeitraum oder die Filter ein.",
       "log_backend_error": "Das Journal konnte nicht gelesen werden. Prüfen Sie die Verbindung der Brücke zur Datenbank.",
@@ -20874,7 +20942,7 @@
         "retentionDays": "Aufbewahrung 1 bis 3650 Tage.",
         "maxFileMb": "Schwelle mindestens 1 MB."
       },
-      "script_title": "SQL-Skript für die Journaltabelle",
+      "script_title": "SQL-Skript für den Datenbankadministrator",
       "script_lead": "So sieht die Journaltabelle aus. Geben Sie das Skript dem Datenbankadministrator, wenn das Konto keine Tabellen anlegen darf.",
       "script_loading": "Skript wird geladen...",
       "script_note": "Aus diesem Fenster wird nichts auf Ihrer Datenbank ausgeführt.",
@@ -20910,7 +20978,12 @@
       "created_next": "Schalten Sie die Brücke ein. Öffnen Sie dann auf einer Topic-Seite „Journal in einer Datenbank\", schalten Sie es ein und wählen Sie diese Brücke. Standardmäßig nur Metadaten.",
       "file_id": "<Brücken-ID>",
       "file_edit": "Dateieinstellungen ändern",
-      "created_sub": "Sie hat einen eigenen Schlüssel. Sie hat keine Routen: Topics schalten Sie auf deren Seiten ein."
+      "created_sub": "Sie hat einen eigenen Schlüssel. Sie hat keine Routen: Topics schalten Sie auf deren Seiten ein.",
+      "mode_content_full": "Vollständiger Inhalt ohne Maskierung",
+      "script_which": "Welches Skript",
+      "script_journal": "Journaltabelle",
+      "script_stats": "Statistiktabellen",
+      "script_stats_lead": "Die Tabellen der gemeinsamen Statistikhistorie in derselben Datenbank und demselben Schema. Geben Sie das Skript dem Datenbankadministrator, wenn das Konto keine Tabellen anlegen darf."
     },
     "journal_key": {
       "attempted": "Versuch: {value}",
@@ -21053,7 +21126,9 @@
       "maintenance_permission_denied": "das Konto darf alte Zeilen nicht entfernen",
       "partition_missing": "die heutige Partition fehlt in der Tabelle",
       "permission_denied": "Datenbank hat das Schreiben abgelehnt: fehlende Rechte",
-      "table_missing": "die Journaltabelle fehlt"
+      "table_missing": "die Journaltabelle fehlt",
+      "content_needs_rule": "der Brückenschlüssel hat keine Verbergungsregel, der Inhalt wird nicht gespeichert",
+      "rule_conceals_nothing": "die Regel des Brückenschlüssels verbirgt nichts, der Inhalt wird nicht gespeichert"
     },
     "list": {
       "add": "Brücke hinzufügen",
