@@ -964,8 +964,23 @@ pub(super) async fn log_sources_v1(
     };
     let db = ctx.state.db.clone();
     let topic = topic.map(str::to_string);
-    let sources = run_blocking(move || {
+    let (svc, bctx) = (g.svc.clone(), super::bus_ctx(&g));
+    let (sources, readable_topics, key_search_since_ms) = run_blocking(move || {
         let (instance, org) = (g.instance.as_str(), g.org_id.as_str());
+        let readable_topics = match &topic {
+            Some(_) => None,
+            None => Some(
+                svc.journal_readable_topics(&bctx)
+                    .map_err(super::map_bus_error)?,
+            ),
+        };
+        // `rotated_at_ms` and not the creation: a row hashed with a replaced
+        // key is not found by the current one.
+        let key_search_since_ms = svc
+            .field_hash_keys()
+            .info(org)
+            .map_err(super::map_bus_error)?
+            .map(|key| key.rotated_at_ms);
         let mut sources = Vec::new();
         for row in store::list(&db, instance, org).map_err(store_error)? {
             // An unreadable configuration is reported by the bridge list; it
@@ -999,10 +1014,14 @@ pub(super) async fn log_sources_v1(
                 content_rule,
             });
         }
-        Ok(sources)
+        Ok((sources, readable_topics, key_search_since_ms))
     })
     .await?;
-    Ok(BusPayload::LogSourcesResponse { sources })
+    Ok(BusPayload::LogSourcesResponse {
+        sources,
+        readable_topics,
+        key_search_since_ms,
+    })
 }
 
 // -----------------------------------------------------------------------------

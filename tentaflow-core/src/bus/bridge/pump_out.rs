@@ -453,9 +453,10 @@ pub async fn run(env: PumpEnv) {
                 // The content mode needs a read rule for the key of the
                 // bridge: without one nothing of the content is journaled.
                 open = None;
-                env.stats.record_error(
+                env.stats.hold_fault(
                     "content_needs_rule",
                     &format!("the bridge key has no read rule on '{topic}'"),
+                    ErrorScope::Route,
                     env.now_ms(),
                 );
                 env.set_state(
@@ -477,9 +478,10 @@ pub async fn run(env: PumpEnv) {
                 // everything, and the route does not say it stores the full
                 // content (decision 12): nothing of the content is journaled.
                 open = None;
-                env.stats.record_error(
+                env.stats.hold_fault(
                     "rule_conceals_nothing",
                     &format!("the read rule of the bridge key on '{topic}' conceals nothing"),
+                    ErrorScope::Route,
                     env.now_ms(),
                 );
                 env.set_state(

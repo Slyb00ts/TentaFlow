@@ -77,7 +77,7 @@ default = "deny"
 [[permission]]
 id = "bus.log"
 display_name = "View the message journal"
-description = "Browse the message journal of a bridge: topic, time, key, partition, offset and, when the bridge stores it, the (masked) content of messages that went over the bus. Reading the journal is separate from administering the bus and from managing bridges; every browse is audited."
+description = "Browse the message journal of a bridge: topic, time, key, partition, offset and, when the bridge stores it, the content of messages that went over the bus: masked, or in full without masking where the route confirms that. Reading the journal is separate from administering the bus and from managing bridges; every browse is audited."
 risk = "medium"
 default = "deny"
 

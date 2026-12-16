@@ -2409,6 +2409,15 @@ pub enum BusPayload {
     },
     LogSourcesResponse {
         sources: Vec<BusLogSourceWire>,
+        /// Only for a request without a topic: the topics whose journal rows
+        /// the caller may see, so a screen offers no topic it would refuse.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        readable_topics: Option<Vec<String>>,
+        /// Since when rows carry a key hash, so a search by key can find them:
+        /// the age of the organization's hashing key. `None` while there is
+        /// no key and no row can be found that way.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_search_since_ms: Option<i64>,
     },
 }
 

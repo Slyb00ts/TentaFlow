@@ -209,29 +209,40 @@ impl TrafficSettings {
         Ok(())
     }
 
-    /// Validates and writes the four rows; they replicate to the other nodes.
-    pub fn save(&self, pool: &DbPool) -> Result<(), SettingsError> {
+    /// Validates, then writes the four rows, the recording switch and what
+    /// `also` adds (the audit entry) in one transaction: all of it or none.
+    /// The rows replicate to the other nodes.
+    pub fn save(
+        &self,
+        pool: &DbPool,
+        enabled: bool,
+        also: impl FnOnce(&rusqlite::Transaction<'_>) -> anyhow::Result<()>,
+    ) -> Result<(), SettingsError> {
         self.validate()?;
-        repository::set_setting(pool, STORAGE_KEY, self.storage.as_str())?;
-        repository::set_setting(
-            pool,
-            MINUTE_RETENTION_KEY,
-            &self.minute_retention_hours.to_string(),
-        )?;
-        repository::set_setting(
-            pool,
-            HOUR_RETENTION_KEY,
-            &self.hour_retention_days.to_string(),
-        )?;
-        repository::set_setting(
-            pool,
-            PG_BRIDGE_KEY,
-            &self
-                .pg_bridge
-                .as_ref()
-                .map(PgBridgeRef::to_json)
-                .unwrap_or_default(),
-        )?;
+        let pg_bridge = self
+            .pg_bridge
+            .as_ref()
+            .map(PgBridgeRef::to_json)
+            .unwrap_or_default();
+        let conn = pool.write().map_err(anyhow::Error::from)?;
+        let tx = conn.unchecked_transaction().map_err(anyhow::Error::from)?;
+        for (key, value) in [
+            (STORAGE_KEY, self.storage.as_str()),
+            (
+                MINUTE_RETENTION_KEY,
+                self.minute_retention_hours.to_string().as_str(),
+            ),
+            (
+                HOUR_RETENTION_KEY,
+                self.hour_retention_days.to_string().as_str(),
+            ),
+            (PG_BRIDGE_KEY, pg_bridge.as_str()),
+            (ENABLED_KEY, if enabled { "on" } else { "off" }),
+        ] {
+            repository::set_setting_tx(&tx, key, value)?;
+        }
+        also(&tx)?;
+        tx.commit().map_err(anyhow::Error::from)?;
         Ok(())
     }
 }

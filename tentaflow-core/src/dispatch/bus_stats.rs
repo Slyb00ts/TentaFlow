@@ -55,7 +55,7 @@ use crate::dispatch::{HandlerContext, SessionAuthKind};
 use crate::metrics::traffic::cluster::{ClusterAnswer, ClusterQuery, HistorySource, NodeMissing};
 use crate::metrics::traffic::query::{SeriesKey, Totals, TrafficRow, MAX_POINTS};
 use crate::metrics::traffic::recorder::OTHER_SUBJECT;
-use crate::metrics::traffic::settings::{SettingsError, ENABLED_KEY};
+use crate::metrics::traffic::settings::SettingsError;
 use crate::metrics::traffic::{
     service, PgBridgeRef, ShipAlarm, StatsStorage, TrafficFilter, TrafficKind, TrafficQuery,
     TrafficSettings,
@@ -226,7 +226,10 @@ impl Access {
             .cloned()
             .collect();
         let existing: HashSet<String> = catalog.topics.iter().cloned().collect();
-        let user_topics = |name: &&String| !name.starts_with(dlq::DLQ_TOPIC_PREFIX);
+        // Counted as the topic list counts them: no technical topics.
+        let user_topics = |name: &&String| {
+            !name.starts_with(dlq::DLQ_TOPIC_PREFIX) && !name.starts_with(topics::RESERVED_PREFIX)
+        };
         Self {
             all_visible: readable.len() == existing.len(),
             topics_visible: readable.iter().filter(user_topics).count() as u32,
@@ -1139,45 +1142,54 @@ pub(super) async fn stats_settings_set_v1(
         if chosen || storage == StatsStorage::Postgres {
             check_pg_bridge(&db, settings.pg_bridge.as_ref())?;
         }
-        settings.save(&db).map_err(|e| match e {
-            SettingsError::MinuteRetention => {
-                ProtocolError::bad_request("bus.stats_invalid_settings: minute_retention")
-            }
-            SettingsError::HourRetention => {
-                ProtocolError::bad_request("bus.stats_invalid_settings: hour_retention")
-            }
-            SettingsError::PgBridgeMissing => {
-                ProtocolError::bad_request("bus.stats_invalid_settings: pg_bridge_not_set")
-            }
-            SettingsError::Store(e) => db_err("bus.stats_settings", e),
-        })?;
         let switch = if change.enabled { "on" } else { "off" };
-        repository::set_setting(&db, ENABLED_KEY, switch)
-            .map_err(|e| db_err("bus.stats_settings", e))?;
         let bridge = settings
             .pg_bridge
             .as_ref()
             .map_or("none", |chosen| chosen.bridge_id.as_str());
-        let _ = repository::log_audit(
-            &db,
-            Some(&actor),
-            None,
-            "bus.stats.settings_update",
-            Some("stats"),
-            Some(&format!(
-                "enabled={switch} storage={} minute_retention_hours={} hour_retention_days={} \
-                 pg_bridge={bridge}",
-                settings.storage.as_str(),
-                settings.minute_retention_hours,
-                settings.hour_retention_days,
-            )),
-            None,
-            Some(&node_id),
+        let details = format!(
+            "enabled={switch} storage={} minute_retention_hours={} hour_retention_days={} \
+             pg_bridge={bridge}",
+            settings.storage.as_str(),
+            settings.minute_retention_hours,
+            settings.hour_retention_days,
         );
+        // The audit entry commits with the change: a change that cannot be
+        // recorded is not made.
+        settings
+            .save(&db, change.enabled, |tx| {
+                repository::log_audit_tx(
+                    tx,
+                    Some(&actor),
+                    None,
+                    "bus.stats.settings_update",
+                    Some("stats"),
+                    Some(&details),
+                    None,
+                    Some(&node_id),
+                )
+            })
+            .map_err(|e| match e {
+                SettingsError::MinuteRetention => {
+                    ProtocolError::bad_request("bus.stats_invalid_settings: minute_retention")
+                }
+                SettingsError::HourRetention => {
+                    ProtocolError::bad_request("bus.stats_invalid_settings: hour_retention")
+                }
+                SettingsError::PgBridgeMissing => {
+                    ProtocolError::bad_request("bus.stats_invalid_settings: pg_bridge_not_set")
+                }
+                SettingsError::Store(e) => db_err("bus.stats_settings", e),
+            })?;
         Ok(())
     })
     .await?;
-    let settings = settings_answer(ctx, g).await?;
+    let settings = settings_answer(ctx, g).await.map_err(|e| {
+        ProtocolError::new(
+            e.code,
+            format!("bus.stats_settings_saved_unread: {}", e.message),
+        )
+    })?;
     Ok(BusPayload::StatsSettingsSetResponse { settings })
 }
 
