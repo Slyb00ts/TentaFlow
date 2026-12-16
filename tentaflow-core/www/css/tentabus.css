@@ -681,14 +681,6 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-journal [data-role="missing"]:empty, .tb-journal [data-role="state"]:empty { display: none; }
 .tb-journal tf-input { min-width: 150px; }
 .tb-journal tf-select { min-width: 170px; }
-/* A long topic name wraps in its column instead of pushing the row's button off the screen, and the button stays at the
-   right edge. These rules act inside the table's shadow root, which adopts this sheet. */
-.tb-journal-topic { display: inline-block; max-width: 28ch; white-space: normal; overflow-wrap: anywhere; }
-:host(.tb-journal-table) td.tf-table__actions-cell,
-:host(.tb-journal-table) th.tf-table__actions-col { position: sticky; right: 0; z-index: 1; background: var(--tf-bg-card); }
-@media (max-width: 720px) {
-  .tb-journal-topic { max-width: 16ch; }
-}
 .tb-journal-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .tb-journal .tb-journal-pager tf-select { flex: 0 0 170px; }
 .tb-journal-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--tf-text-2); }

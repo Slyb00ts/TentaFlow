@@ -15394,8 +15394,6 @@
       "total_shown": "Total (filas mostradas)",
       "chart": {
         "column": "Gráfico",
-        "add": "Al gráfico",
-        "shown": "En el gráfico",
         "add_row": "Mostrar en el gráfico: {name}",
         "remove_row": "Quitar del gráfico: {name}",
         "busiest": "El gráfico muestra las más usadas.",

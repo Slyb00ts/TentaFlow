@@ -535,12 +535,12 @@ export function createJournalView(ctx) {
     const table = q('table');
     table.hidden = !rows.length;
     setRowsIfChanged(table, rows.map((r) => ({
-      time: `<span class="mono">${escapeHtml(when(r.publishedAtMs))}</span>`,
+      time: `<span class="mono tb-journal-time">${escapeHtml(when(r.publishedAtMs))}</span>`,
       topic: `<span class="mono tb-journal-topic">${escapeHtml(r.topic)}</span>`,
       partition: fmtCount(r.partition),
       offset: fmtCount(r.offset),
       keyHash: r.keyHash ? `<span class="mono" title="${escapeAttr(r.keyHash)}">${escapeHtml(r.keyHash.slice(0, HASH_SHOWN))}</span>` : DASH,
-      correlation: r.correlationId ? `<span class="mono">${escapeHtml(r.correlationId)}</span>` : DASH,
+      correlation: r.correlationId ? `<span class="mono tb-journal-corr" title="${escapeAttr(r.correlationId)}">${escapeHtml(r.correlationId)}</span>` : DASH,
       producer: r.producer ? `<span class="mono" title="${escapeAttr(r.producer)}">${escapeHtml(r.producer.slice(0, HASH_SHOWN))}</span>` : DASH,
       size: fmtBytes(r.sizeBytes),
       node: ctx.nodeName(r.loggedBy, r.nodeLabel),

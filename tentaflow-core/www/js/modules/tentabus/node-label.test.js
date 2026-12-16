@@ -18,4 +18,7 @@ test('a label two nodes share gets the short id beside it, a label of its own do
   assert.equal(nodeLabel(b), 'mac (bbbbbbbb)');
   assert.equal(nodeLabel(c), 'rig');
   assert.equal(nodeLabel({ nodeId: 'dddddddd4444' }), 'dddddddd');
+  // A node without mesh answers as `local`: the same machine, not a second one.
+  assert.equal(nodeLabel({ nodeId: 'local', label: 'rig' }), 'rig');
+  assert.equal(nodeLabel(c), 'rig');
 });

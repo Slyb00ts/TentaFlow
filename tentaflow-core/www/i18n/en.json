@@ -15394,8 +15394,6 @@
       "total_shown": "Total (rows shown)",
       "chart": {
         "column": "Chart",
-        "add": "Chart it",
-        "shown": "On the chart",
         "add_row": "Show on the chart: {name}",
         "remove_row": "Remove from the chart: {name}",
         "busiest": "The chart shows the busiest rows.",

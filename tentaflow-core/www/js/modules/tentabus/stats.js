@@ -84,7 +84,7 @@ function skeletonHtml() {
           <span class="tb-stats-note" data-role="chosen-note"></span>
           <tf-button variant="ghost" size="sm" icon="x" data-role="unchoose" hidden>${escapeHtml(S('chart.clear'))}</tf-button>
         </div>
-        <tf-table data-role="table" variant="flush" sortable></tf-table>
+        <tf-table data-role="table" class="tb-stats-table" variant="flush" sortable></tf-table>
         <div data-role="state"></div>
         <div class="tb-stats-note" data-role="foot"></div>
       </div>
@@ -231,8 +231,10 @@ export function createStatsView(ctx) {
       b.setAttribute('variant', row._chosen ? 'secondary' : 'ghost');
       b.setAttribute('size', 'sm');
       b.setAttribute('icon', row._chosen ? 'check' : 'activity');
-      b.setAttribute('aria-label', S(row._chosen ? 'chart.remove_row' : 'chart.add_row', { name: row._label }));
-      b.textContent = S(row._chosen ? 'chart.shown' : 'chart.add');
+      // Icon only: the column must leave the figures beside it on screen.
+      const what = S(row._chosen ? 'chart.remove_row' : 'chart.add_row', { name: row._label });
+      b.setAttribute('aria-label', what);
+      b.setAttribute('title', what);
       b.addEventListener('click', (ev) => { ev.stopPropagation(); choose((currentRow?.() ?? row)._choice); });
       return b;
     };
