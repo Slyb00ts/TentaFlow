@@ -197,6 +197,8 @@ export function createJournalView(ctx) {
   let sourcesTurn = 0;
   let range = null;
   let wanted = null;
+  /** The tab was opened for a topic that names no journal: with several of them the reader says which. */
+  let choosing = false;
   /** Topics the server lets this person see in the journal; `null` until it says. */
   let readable = null;
   let keySinceMs = null;
@@ -225,11 +227,12 @@ export function createJournalView(ctx) {
       failure = null;
       if (wanted) {
         filters = { ...blank(), ...wanted };
+        choosing = !wanted.bridgeId;
         wanted = null;
         applied = true;
       }
       // A journal the person or a topic chose stays chosen when it is gone: the screen says so instead of showing another one's rows.
-      if (!filters.bridgeId) filters.bridgeId = sources[0]?.bridgeId || '';
+      if (!filters.bridgeId && (!choosing || sources.length === 1)) filters.bridgeId = sources[0]?.bridgeId || '';
     } catch (err) {
       if (mine !== sourcesTurn) return;
       if (loadErrorKind(err) === 'denied') { denied = true; sources = null; } else failure = err;
@@ -479,6 +482,7 @@ export function createJournalView(ctx) {
     const bridge = q('bridge');
     const bridgeOptions = sources.map((s) => ({ value: s.bridgeId, label: J(s.enabled ? 'bridge_option' : 'bridge_option_paused', { name: s.name, backend: backendName(s.backend) }) }));
     if (filters.bridgeId && !source()) bridgeOptions.unshift({ value: filters.bridgeId, label: J('bridge_gone_option') });
+    if (!filters.bridgeId) bridgeOptions.unshift({ value: '', label: J('bridge_choose_option') });
     const bridgeSig = JSON.stringify(bridgeOptions);
     if (bridge.__tbSig !== bridgeSig) { bridge.__tbSig = bridgeSig; bridge.setOptions(bridgeOptions, filters.bridgeId); }
     else if (bridge.value !== filters.bridgeId) bridge.value = filters.bridgeId;
@@ -552,6 +556,7 @@ export function createJournalView(ctx) {
     let empty = '';
     if (deniedTopic) empty = `<tf-alert tone="warning" title="${escapeAttr(J('topic_denied_title', { topic: deniedTopic }))}" message="${escapeAttr(J('topic_denied_text'))}"></tf-alert><tf-button variant="secondary" icon="layers" data-role="all-topics">${escapeHtml(J('all_topics'))}</tf-button>`;
     else if (failure) empty = `<tf-alert tone="error" message="${escapeAttr(ctx.describeError(failure))}"></tf-alert>`;
+    else if (!filters.bridgeId) empty = `<tf-empty-state icon="database" title="${escapeAttr(J('choose_title'))}" message="${escapeAttr(J('choose_text'))}"></tf-empty-state>`;
     else if (loading && !answer) empty = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
     else if (answer && !rows.length) empty = `<tf-empty-state icon="database" title="${escapeAttr(J('empty_title'))}" message="${escapeAttr(J('empty_text'))}"></tf-empty-state>`;
     if (patchHtml(q('empty'), empty)) {
@@ -614,7 +619,8 @@ export function createJournalView(ctx) {
     /** Opens the tab on the rows of one topic ("Otwórz dziennik tego topiku"). */
     show({ topic, bridgeId }) {
       wanted = { topic, bridgeId: bridgeId || '' };
-      if (body) loadSources();
+      // A read on the way takes the choice when it lands, so the list is asked once.
+      if (body && !listing) loadSources();
     },
   };
 }

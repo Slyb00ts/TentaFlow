@@ -15418,7 +15418,10 @@
         "partial_text": "Der frühere Teil des gewählten Zeitraums wurde durch die Aufbewahrungsfrist entfernt. Die Zahlen umfassen nur die Zeit ab {since}.",
         "none_title": "Der gewählte Zeitraum ist älter als die aufbewahrten Daten (seit {since})",
         "none_text": "Statistiken aus diesem Zeitraum sind nicht mehr vorhanden. Das heißt nicht, dass es keinen Verkehr gab. Wählen Sie einen Zeitraum nach {since}."
-      }
+      },
+      "no_flows_partial_title": "Kein Flow in den verfügbaren Daten",
+      "no_flows_partial": "Die für diesen Zeitraum verfügbaren Daten enthalten keinen Lauf eines Flows. Was fehlt, steht in der Warnung oben.",
+      "steps_missing_title": "Flow-Schritte: keine Daten von {count} {n|Knoten|Knoten}"
     },
     "journal": {
       "title": "Nachrichtenjournal",
@@ -15548,7 +15551,10 @@
       "bridge_gone_title": "Diese Brücke gibt es nicht mehr",
       "bridge_gone_text": "Die Brücke, deren Journal hier geöffnet werden sollte, wurde entfernt oder führt kein Journal mehr. An ihrer Stelle wird kein anderes Journal gezeigt: Wählen Sie eine Brücke aus der Liste.",
       "missing_rows_other": "Die Liste kann unvollständig sein.",
-      "missing_title_unknown": "Die Liste kann unvollständig sein"
+      "missing_title_unknown": "Die Liste kann unvollständig sein",
+      "bridge_choose_option": "Brücke wählen",
+      "choose_title": "Journal wählen",
+      "choose_text": "Dieses Topic hat derzeit keine gespeicherte Route zu einem Journal. Wählen Sie die Brücke, deren Zeilen Sie lesen möchten."
     },
     "journal_topic": {
       "explain": "Verzeichnis der Nachrichten dieses Topics außerhalb von TentaBus: in Ihrer PostgreSQL-Datenbank oder in einer SQLite-Datei auf einem Node.",
@@ -15607,7 +15613,8 @@
         "needs_rule": "Die Brücke „{key}\" soll Inhalte speichern, ihr Schlüssel hat auf diesem Topic aber keine Verbergungsregel. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält.",
         "conceals_nothing": "Die Regel des Schlüssels der Brücke „{key}\" verbirgt nichts mehr, die Route speichert aber maskierten Inhalt. Nichts davon gelangt ins Journal. Fügen Sie eine Maske oder einen Hash hinzu oder wechseln Sie zum vollständigen Inhalt ohne Maskierung.",
         "key_refused": "Das Topic weist den Schlüssel der Brücke „{key}\" ab, weil es nur Regeln für ausgewählte Personen hat. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält."
-      }
+      },
+      "on_note_stopped": "Das Journal ist in den Einstellungen eingeschaltet, steht aber gerade. Den Grund nennt die Warnung oben."
     }
   },
   "composer": {

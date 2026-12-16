@@ -55,6 +55,42 @@ export function coverageOf(answer) {
 /** The most lines a chart draws, so the most rows that can be chosen for it. */
 export const MAX_CHART_ROWS = 8;
 
+// A chosen entry is `{ kind, subject, nodeId? }`: with a node it is that node's
+// row of the split table, without one it is the row on every node.
+
+/** A row of the table regardless of the node it was counted on. */
+const chartKey = (row) => subjectKey(row.kind, row.subject, '');
+
+export const subjectKey = (kind, subject, nodeId) => [kind, ...(subject || []), nodeId || ''].join('\u0001');
+
+export const isChosen = (row, chosen) => chosen.some((c) => chartKey(c) === chartKey(row) && (!c.nodeId || c.nodeId === row.nodeId));
+
+/** The rows the chart draws: the chosen ones, or all when none is chosen. */
+export const chosenRows = (rows, chosen) => (chosen.length ? rows.filter((row) => isChosen(row, chosen)) : rows);
+
+/** The chosen entries without their nodes, except where `keeps(nodeId)`; each row once. */
+export function foldChosen(chosen, keeps = () => false) {
+  const entries = chosen.map(({ kind, subject, nodeId }) => (nodeId && keeps(nodeId) ? { kind, subject, nodeId } : { kind, subject }));
+  const whole = new Set(entries.filter((e) => !e.nodeId).map(chartKey));
+  const byKey = new Map(entries.filter((e) => !e.nodeId || !whole.has(chartKey(e))).map((e) => [subjectKey(e.kind, e.subject, e.nodeId), e]));
+  return [...byKey.values()];
+}
+
+/**
+ * Under the split by node an entry without a node stands for one line per node:
+ * names those of `rows`, so that one entry is one line, as many as the chart draws.
+ */
+export function splitChosen(chosen, rows) {
+  const kept = [];
+  const named = [];
+  for (const entry of chosen) {
+    const own = entry.nodeId ? [] : rows.filter((row) => row.nodeId && chartKey(row) === chartKey(entry));
+    if (own.length) named.push(...own.map(({ kind, subject, nodeId }) => ({ kind, subject, nodeId })));
+    else kept.push(entry);
+  }
+  return [...kept, ...named].slice(0, MAX_CHART_ROWS);
+}
+
 /** The scope (`BusStatsScopeWire` in the builder's names) of the tab's filters; `chosen` = the rows picked for the chart. */
 export function scopeOf({ kind, node, split, flowId, chosen = [] }, { series = true } = {}) {
   return {
@@ -63,14 +99,10 @@ export function scopeOf({ kind, node, split, flowId, chosen = [] }, { series = t
     nodes: node ? [node] : [],
     groupByNode: Boolean(split),
     series,
-    ...(series && chosen.length ? { seriesOf: chosen.map(({ kind: wire, subject }) => ({ kind: wire, subject })) } : {}),
+    // The server draws every node of a kind and subject, so each pair is asked once.
+    ...(series && chosen.length ? { seriesOf: foldChosen(chosen) } : {}),
   };
 }
-
-/** A row of the table regardless of the node it was counted on. */
-export const chartKey = (row) => subjectKey(row.kind, row.subject, '');
-
-export const subjectKey = (kind, subject, nodeId) => [kind, ...(subject || []), nodeId || ''].join('\u0001');
 
 /**
  * How a row is named: `{ name, sub, tag }`. `names` gives what the answer does
@@ -161,6 +193,12 @@ export function chartSeries(answer, metric, { names, nodeName, rows = sortedRows
 
 const decimals = (value, digits, lang) => new Intl.NumberFormat(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: 'always' }).format(value);
 
+/** The key (under `stats`) of the text naming what the figures of an answer were read from. */
+export const sourceKey = (answer) => {
+  if (answer.history === 'shared') return 'source.shared';
+  return answer.resolutionMs >= 3_600_000 ? 'source.hours' : 'source.minutes';
+};
+
 /** A call's time: "0,9 ms", "453 ms", "5,40 s"; `-` when nothing was timed. */
 export function fmtLatency(us, lang) {
   if (us == null) return '-';
@@ -227,7 +265,7 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
     const stepId = r.kind === 'step' ? r.subject?.[1] || '' : '';
     return [
       stamp(fromMs), stamp(answer.toMs), csvNode(r, { node, nodeName, allNodes }), kindName(kindOfWire(r.kind)),
-      name, r.kind === 'step' ? flows.get(flowId) || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
+      name, r.kind === 'step' ? r.label || flows.get(flowId) || flowId : sub || tag, flowId, stepId, r.calls, r.records, r.errors, r.bytes,
       num(r.sizeAvg, 1024, 1), num(r.sizeMax, 1024, 1), num(r.sizeP50, 1024, 1), num(r.sizeP95, 1024, 1),
       num(r.durAvgUs, 1000, 3), num(r.durP50Us, 1000, 3), num(r.durP95Us, 1000, 3), num(r.durP99Us, 1000, 3), num(r.durMaxUs, 1000, 3),
       answered, total,

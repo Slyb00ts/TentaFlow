@@ -15418,7 +15418,10 @@
         "partial_text": "La rétention a supprimé la partie antérieure de la période choisie. Les chiffres ne couvrent que le temps à partir de {since}.",
         "none_title": "La période choisie est antérieure aux données conservées (depuis {since})",
         "none_text": "Les statistiques de cette période ne sont plus conservées. Cela ne signifie pas qu’il n’y a eu aucun trafic. Choisissez une période après {since}."
-      }
+      },
+      "no_flows_partial_title": "Aucun flux dans les données disponibles",
+      "no_flows_partial": "Les données disponibles pour cette période ne contiennent aucune exécution de flux. L'avertissement en haut indique ce qui manque.",
+      "steps_missing_title": "Étapes du flux : aucune donnée de {count} {n|nœud|nœuds}"
     },
     "journal": {
       "title": "Journal des messages",
@@ -15548,7 +15551,10 @@
       "bridge_gone_title": "Ce pont n’existe plus",
       "bridge_gone_text": "Le pont dont le journal devait s’ouvrir a été supprimé ou ne tient plus de journal. Aucun autre journal n’est affiché à sa place : choisissez un pont dans la liste.",
       "missing_rows_other": "La liste peut être incomplète.",
-      "missing_title_unknown": "La liste peut être incomplète"
+      "missing_title_unknown": "La liste peut être incomplète",
+      "bridge_choose_option": "Choisir une passerelle",
+      "choose_title": "Choisir un journal",
+      "choose_text": "Ce topic n'a actuellement aucune route enregistrée vers un journal. Choisissez la passerelle dont vous voulez lire les lignes."
     },
     "journal_topic": {
       "explain": "Relevé des messages de ce topic, tenu hors de TentaBus : dans votre base PostgreSQL ou dans un fichier SQLite sur un node.",
@@ -15607,7 +15613,8 @@
         "needs_rule": "Le pont « {key} » doit garder le contenu, mais sa clé n’a pas de règle de masquage sur ce topic. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages.",
         "conceals_nothing": "La règle de la clé du pont « {key} » ne masque plus rien alors que la route garde un contenu masqué. Rien n’arrive dans le journal. Ajoutez un masque ou un hachage, ou passez au contenu complet sans masquage.",
         "key_refused": "Le topic refuse la clé du pont « {key} » car ses règles ne visent que certaines personnes. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages."
-      }
+      },
+      "on_note_stopped": "La journalisation est activée dans les réglages, mais elle est arrêtée pour le moment. L'avertissement ci-dessus indique pourquoi."
     }
   },
   "composer": {

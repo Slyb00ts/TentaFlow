@@ -15418,7 +15418,10 @@
         "partial_text": "La retención eliminó la parte anterior del periodo elegido. Las cifras solo cubren el tiempo desde {since}.",
         "none_title": "El periodo elegido es anterior a los datos conservados (desde {since})",
         "none_text": "Las estadísticas de este periodo ya no se conservan. Eso no significa que no hubiera tráfico. Elija un periodo posterior a {since}."
-      }
+      },
+      "no_flows_partial_title": "Ningún flujo en los datos disponibles",
+      "no_flows_partial": "Los datos disponibles de este periodo no contienen ninguna ejecución de flujos. El aviso de arriba indica qué falta.",
+      "steps_missing_title": "Pasos del flujo: sin datos de {count} {n|nodo|nodos}"
     },
     "journal": {
       "title": "Registro de mensajes",
@@ -15548,7 +15551,10 @@
       "bridge_gone_title": "Este puente ya no existe",
       "bridge_gone_text": "El puente cuyo registro debía abrirse se eliminó o ya no lleva registro. No se muestra otro registro en su lugar: elige un puente de la lista.",
       "missing_rows_other": "La lista puede estar incompleta.",
-      "missing_title_unknown": "La lista puede estar incompleta"
+      "missing_title_unknown": "La lista puede estar incompleta",
+      "bridge_choose_option": "Elegir un puente",
+      "choose_title": "Elige un diario",
+      "choose_text": "Este topic no tiene ahora ninguna ruta guardada hacia un diario. Elige el puente cuyas filas quieres leer."
     },
     "journal_topic": {
       "explain": "Registro de los mensajes de este tópico fuera de TentaBus: en tu base PostgreSQL o en un archivo SQLite de un nodo.",
@@ -15607,7 +15613,8 @@
         "needs_rule": "El puente \"{key}\" debe guardar contenido, pero su clave no tiene regla de ocultación en este tópico. Nada llega al registro. Añade una regla para la clave; el puente se pone al día mientras el tópico conserve los mensajes.",
         "conceals_nothing": "La regla de la clave del puente \"{key}\" ya no oculta nada y la ruta guarda contenido enmascarado. Nada llega al registro. Añade una máscara o un hash, o cambia a contenido completo sin enmascarar.",
         "key_refused": "El tópico rechaza la clave del puente \"{key}\" porque solo tiene reglas para sujetos concretos. Nada llega al registro. Añade una regla para la clave; el puente se pone al día mientras el tópico conserve los mensajes."
-      }
+      },
+      "on_note_stopped": "El diario está activado en los ajustes, pero ahora está detenido. El aviso de arriba indica el motivo."
     }
   },
   "composer": {
