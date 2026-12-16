@@ -46,6 +46,7 @@
 #   S3_STAGES=g3 S3_G3_ROWS=1000000 ./scripts/s3-gates.sh
 #   S3_STAGES=g4 S3_VOLUME=/dev/shm/tf-s3-vol S3_DURABILITY=relaxed ./scripts/s3-gates.sh
 #   S3_GATES_UPDATE_RATCHET=1 S3_STAGES=g1 ./scripts/s3-gates.sh   # add new s3-tests passes
+#   S3_PAB=on S3_STAGES=g5 ./scripts/s3-gates.sh        # G5 in the default configuration
 #
 # Variables:
 #   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
@@ -60,6 +61,11 @@
 #   S3_PORT / S3_PLAIN_PORT  TLS and plain-HTTP ports (default 19300 / 19301)
 #   S3_VOLUME                server volume (default $LOG_DIR/vol)
 #   S3_DURABILITY            strict (default) | relaxed
+#   S3_PAB                   off (default) | on: the instance switch "Blokuj dostęp
+#                            publiczny". The gates turn it off so ceph/s3-tests can
+#                            set policies for everyone; `on` is the installation
+#                            default, for the G5 run in the default configuration
+#                            (S3_PAB=on S3_STAGES=g5; G1 then fails by design)
 #   S3_G2_BIG_MB             size of the AWS CLI multipart file (default 1024)
 #   S3_G3_ROWS               rows of the G3 base table (default 10000000)
 #   S3_G4_DURATION           warp duration per operation (default 15s)
@@ -102,6 +108,7 @@ S3_PORT="${S3_PORT:-19300}"
 S3_PLAIN_PORT="${S3_PLAIN_PORT:-19301}"
 S3_TF_API_PORT="${S3_TF_API_PORT:-19310}"
 S3_DURABILITY="${S3_DURABILITY:-strict}"
+export S3_PAB="${S3_PAB:-off}"
 S3_KEEP_STACK="${S3_KEEP_STACK:-0}"
 export S3_G2_BIG_MB="${S3_G2_BIG_MB:-1024}"
 export S3_G3_ROWS="${S3_G3_ROWS:-10000000}"
@@ -261,7 +268,7 @@ start_devserver() {
         --bind "$S3_HOST:$S3_PORT" --plain-bind "$S3_HOST:$S3_PLAIN_PORT" \
         --tls-cert "$TFS3_WORK/certs/server.pem" --tls-key "$TFS3_WORK/certs/server.key" \
         --durability "$S3_DURABILITY" "${keys[@]}" --bucket-quota g5-quota=1048576 \
-        --block-public-access off --sts on \
+        --block-public-access "$S3_PAB" --sts on \
         >"$LOG_DIR/server.log" 2>&1 &
     SERVER_PID=$!
     export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"
@@ -302,7 +309,7 @@ start_tentaflow() {
         --env-out "$LOG_DIR/keys.env" --volume "$vol" --bind "$S3_HOST:$S3_PORT" \
         --plain-bind "$S3_HOST:$S3_PLAIN_PORT" --cert "$TFS3_WORK/certs/server.pem" \
         --key "$TFS3_WORK/certs/server.key" --durability "$S3_DURABILITY" --region "$S3_REGION" \
-        >"$LOG_DIR/provision.log" 2>&1; then
+        --pab "$S3_PAB" >"$LOG_DIR/provision.log" 2>&1; then
         record "s3: tentaflow instance, buckets and keys through the API" FAIL
         tail -n 30 "$LOG_DIR/provision.log"
         tail -n 30 "$LOG_DIR/server.log"
@@ -312,6 +319,10 @@ start_tentaflow() {
     # shellcheck disable=SC1091
     source "$LOG_DIR/keys.env"
     set +a
+    # The node API for the G5 cases that change instance settings while they
+    # run (STS off and on, the instance switch, key bundles); it listens on
+    # every interface, so the client containers reach it on S3_HOST.
+    export S3_TF_API="$S3_HOST:$S3_TF_API_PORT"
     export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"
     export S3_ENDPOINT_PLAIN="http://$S3_HOST:$S3_PLAIN_PORT"
     if ! wait_port "$S3_ENDPOINT" || ! wait_port "$S3_ENDPOINT_PLAIN"; then
@@ -374,9 +385,15 @@ judge_stage() {
             continue
         fi
         if [[ "$sstatus" == "ONLY" ]]; then
-            local servers="${rest%% *}"
-            if [[ ",$servers," != *",$S3_SERVER,"* ]]; then
-                record "$sid (S3_SERVER=$servers only: ${rest#* })" "BLOCKED $S3_SERVER"
+            # Modes: `tentaflow`, `tentaflow@pab-on`, `@pab-off` (any server).
+            local modes="${rest%% *}" mode ok=0
+            for mode in ${modes//,/ }; do
+                case "$mode" in
+                    "$S3_SERVER" | "$S3_SERVER@pab-$S3_PAB" | "@pab-$S3_PAB") ok=1 ;;
+                esac
+            done
+            if [[ $ok -eq 0 ]]; then
+                record "$sid (only $modes: ${rest#* })" "BLOCKED $S3_SERVER@pab-$S3_PAB"
                 blocked=$((blocked + 1))
                 continue
             fi
@@ -472,7 +489,7 @@ stage_g4() {
 }
 
 echo "=========================================================================="
-echo " tentaflow-s3 gates - server=$S3_SERVER stages=$S3_STAGES"
+echo " tentaflow-s3 gates - server=$S3_SERVER stages=$S3_STAGES public access block=$S3_PAB"
 echo " logs: $LOG_DIR"
 echo "=========================================================================="
 

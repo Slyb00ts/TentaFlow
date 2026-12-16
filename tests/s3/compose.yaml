@@ -44,6 +44,13 @@ x-client-env: &client-env
   S3_G3_ROWS: ${S3_G3_ROWS:-10000000}
   S3_G2_BIG_MB: ${S3_G2_BIG_MB:-1024}
   S3_SERVER_KIND: ${S3_SERVER_KIND:-devserver}
+  S3_PAB: ${S3_PAB:-off}
+  # S3_SERVER=tentaflow: the node API of the scratch node (G5 cases that
+  # change instance settings while they run).
+  S3_TF_API: ${S3_TF_API:-}
+  S3_TF_INSTANCE: ${S3_TF_INSTANCE:-}
+  S3_TF_ADMIN_PASSWORD: ${S3_TF_ADMIN_PASSWORD:-}
+  S3_TF_SCHEMA_VERSION: ${S3_TF_SCHEMA_VERSION:-}
   AWS_CA_BUNDLE: /certs/ca.pem
   REQUESTS_CA_BUNDLE: /certs/ca.pem
   SSL_CERT_FILE: /certs/ca.pem

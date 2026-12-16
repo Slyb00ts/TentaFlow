@@ -68,6 +68,7 @@ def fp(label):
 
 fp("t_sts.before")
 t = load("g3s.t_sts")
+# expect.py restates this append (10 000 rows, tag p) for run.sh's checks.
 lo, hi = sts_rows + 100001, sts_rows + 110001
 ids = pa.array(range(lo, hi), pa.int64())
 t.append(pa.table({
