@@ -1021,6 +1021,7 @@ const statsContext = {
     knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: n.label || '' })),
     canSeeSettings: canAdmin(),
     stale: Boolean(state.shell.liveError),
+    outdated: Boolean(state.shell.liveError) && loadErrorKind(state.shell.liveError) === 'outdated',
   }),
   openCsv: ({ answer, filters }) => openStatsExport({
     answer,
