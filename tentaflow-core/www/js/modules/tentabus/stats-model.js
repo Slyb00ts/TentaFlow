@@ -179,7 +179,7 @@ export function csvLines(answer, { header, separator, names, nodeName, allNodes,
   const cell = (value) => {
     let text = String(value ?? '');
     // A spreadsheet would run a name that starts like a formula.
-    if (/^[=+@\t\r]/.test(text) || /^-[^0-9]/.test(text)) text = `'${text}`;
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
     return text.includes('"') || text.includes(separator) || /[\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   const rows = sortedRows(answer).map((r) => {
