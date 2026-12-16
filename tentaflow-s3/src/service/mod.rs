@@ -1345,8 +1345,9 @@ impl S3 for S3Engine {
             .map(|p| p.owner_id.clone());
         let is_secure = secure(&req.extensions);
         let i = req.input;
-        // The SSE-C headers are optional here; when given they must be valid.
-        customer_key(
+        // SSE-C headers: required for an SSE-C upload (the engine checks
+        // them against its key), refused for any other.
+        let sse_c = customer_key(
             i.sse_customer_algorithm.as_ref(),
             i.sse_customer_key.as_ref(),
             i.sse_customer_key_md5.as_ref(),
@@ -1406,6 +1407,7 @@ impl S3 for S3Engine {
                     })
                 })
                 .transpose()?,
+            sse_c,
         };
         // Runs to the end even if the client disconnects: an interrupted
         // complete would leave the upload locked until the next restart.

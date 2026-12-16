@@ -1336,8 +1336,72 @@ async fn sse_c_needs_the_customer_key() {
         .await
         .unwrap();
     assert!(invalid(
-        try_read(&e, "s", with(Some(key))).await.map(|_| ())
+        try_read(&e, "s", with(Some(key.clone()))).await.map(|_| ())
     ));
+
+    // An SSE-C upload is completed only with its key (as in AWS); a
+    // refused Complete leaves the upload as it was.
+    let (id, mode) = e
+        .create_multipart_sse(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+            SseRequest::Customer(key.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mode, Some(SseMode::Customer));
+    let part = e
+        .upload_part_sse(
+            "b",
+            "m",
+            &id,
+            1,
+            body(&data),
+            Some(data.len() as u64),
+            None,
+            Default::default(),
+            Some(key.clone()),
+        )
+        .await
+        .unwrap();
+    for (k, ok) in [
+        (None, false),
+        (Some(CustomerKey::from_bytes([8; 32])), false),
+        (Some(key.clone()), true),
+    ] {
+        let r = e
+            .complete_multipart(
+                "b",
+                "m",
+                &id,
+                vec![CompletePart {
+                    part_number: 1,
+                    etag: part.etag.clone(),
+                    checksum: None,
+                }],
+                None,
+                WriteCond::None,
+                CompleteChecks {
+                    sse_c: k,
+                    ..Default::default()
+                },
+            )
+            .await;
+        if ok {
+            assert_eq!(r.unwrap().sse, Some(SseMode::Customer));
+        } else {
+            assert!(invalid(r.map(|_| ())));
+        }
+    }
+    assert_eq!(
+        try_read(&e, "m", with(Some(key.clone()))).await.unwrap(),
+        data
+    );
     e.close();
 }
 

@@ -186,6 +186,9 @@ pub struct CompleteChecks {
     pub object_size: Option<u64>,
     /// Who completes the upload (`Principal::owner_id`), for the object event.
     pub actor: Option<String>,
+    /// SSE-C headers of the Complete: required for an SSE-C upload and
+    /// checked against its key, refused for any other upload (as in AWS).
+    pub sse_c: Option<CustomerKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -1590,6 +1593,14 @@ impl Engine {
     ) -> Result<GetOutcome> {
         let h = self.bucket(bucket).await?;
         let rec = self.read_version(&h, key, p.version_id.clone()).await?;
+        let parts_count = rec.segments.as_ref().map(|s| s.len() as u32);
+        // A part number out of range is refused before the SSE-C key is
+        // asked for (as in S3).
+        if let (Some(n), None) = (p.part_number, &p.range) {
+            if n == 0 || n > parts_count.unwrap_or(1) {
+                return Err(part_not_satisfiable());
+            }
+        }
         // SSE-C needs the customer's key also without a body (HEAD); an
         // SSE-S3 data key is opened only to read.
         let read_key = match &rec.sse {
@@ -1601,7 +1612,6 @@ impl Engine {
         };
         evaluate_read_conditions(&p.cond, &rec.etag, rec.last_modified_ms, false)?;
         let size = rec.size;
-        let parts_count = rec.segments.as_ref().map(|s| s.len() as u32);
         let (start, end, partial) = match (p.part_number, p.range) {
             (Some(_), Some(_)) => {
                 return Err(Error::InvalidRequest(
@@ -1611,12 +1621,7 @@ impl Engine {
             (Some(n), None) => {
                 let sizes = rec.segments.clone().unwrap_or_else(|| vec![size]);
                 if n == 0 || n as usize > sizes.len() {
-                    // RGW and ceph/s3-tests answer 400 InvalidPart here
-                    // (AWS uses 416 InvalidPartNumber); no client relies on
-                    // either, the gate suite decides.
-                    return Err(Error::InvalidPart(
-                        "The requested partnumber is not satisfiable".into(),
-                    ));
+                    return Err(part_not_satisfiable());
                 }
                 let start: u64 = sizes[..n as usize - 1].iter().sum();
                 (start, start + sizes[n as usize - 1], rec.segments.is_some())
@@ -2371,6 +2376,11 @@ impl Engine {
             if up.lock.wants_compliance() {
                 self.require_compliance_archive(bucket).await?;
             }
+            // SSE-C: only the holder of the upload's key may complete it.
+            let customer = up.sse.as_ref().is_some_and(|s| s.mode == SseMode::Customer);
+            if customer || checks.sse_c.is_some() {
+                self.upload_data_key(&h, up, checks.sse_c.as_ref()).await?;
+            }
         }
         // A Complete retried while the first one still runs (the SDK timed
         // out, or the first response was lost) waits for it and then sees
@@ -2726,6 +2736,13 @@ fn needs_customer_key() -> Error {
         "The object was stored using a form of Server Side Encryption. The correct parameters must be provided to retrieve the object."
             .into(),
     )
+}
+
+/// RGW and ceph/s3-tests answer 400 InvalidPart for a part number out of
+/// range (AWS uses 416 InvalidPartNumber); no client relies on either, the
+/// gate suite decides.
+fn part_not_satisfiable() -> Error {
+    Error::InvalidPart("The requested partnumber is not satisfiable".into())
 }
 
 fn not_applicable() -> Error {
