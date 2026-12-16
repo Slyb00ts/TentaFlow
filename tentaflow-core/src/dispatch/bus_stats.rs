@@ -694,6 +694,25 @@ fn percentile_within<S: Scale>(hist: &Histogram<S>, q: f64, max: u64) -> u64 {
     hist.percentile(q).min(max)
 }
 
+/// The mean message size of a row. Bytes are counted with the records the
+/// caller passed, refused ones included, while the size histogram (`sized`
+/// entries) holds only what was taken (PLAN-TB05 §4.1): bytes over `sized` made
+/// a topic whose publishes were often refused show a mean of 0.4 KB next to a
+/// maximum of 0.1 KB. The mean is bytes over records; a row without records (a
+/// flow step, one size per run) divides by its sizes. Like a percentile it never
+/// goes above the maximum, which covers only what was taken.
+fn mean_size(totals: &Totals, sized: u64) -> u64 {
+    let count = if totals.records > 0 {
+        totals.records
+    } else {
+        sized
+    };
+    (totals.bytes + count / 2)
+        .checked_div(count)
+        .unwrap_or(0)
+        .min(totals.size_max)
+}
+
 fn row_wire(catalog: &Catalog, row: &TrafficRow) -> StatsRowWire {
     let totals: &Totals = &row.totals;
     let (sizes, durations) = (totals.size_hist(), totals.dur_hist());
@@ -726,7 +745,7 @@ fn row_wire(catalog: &Catalog, row: &TrafficRow) -> StatsRowWire {
         records: totals.records,
         errors: totals.errors,
         bytes: totals.bytes,
-        size_avg: measured(sized, || mean(totals.bytes, sized)),
+        size_avg: measured(sized, || mean_size(totals, sized)),
         size_max: measured(sized, || totals.size_max),
         size_p50: measured(sized, || percentile_within(&sizes, 0.5, totals.size_max)),
         size_p95: measured(sized, || percentile_within(&sizes, 0.95, totals.size_max)),
@@ -2672,6 +2691,53 @@ mod tests {
             spread.add(size);
         }
         assert_eq!(percentile_within(&spread, 0.5, 4_000), 96);
+    }
+
+    /// Refused publishes count their records and bytes but leave no size in the
+    /// histogram (PLAN-TB05 §4.1). In the acceptance run a topic with 35 407
+    /// refused calls of 55 818 showed a mean size of 0.4 KB next to a maximum of
+    /// 0.1 KB.
+    #[test]
+    fn the_mean_size_counts_refused_records_with_their_bytes() {
+        use crate::metrics::traffic::hist::{DurHist, SizeHist};
+        let row = |kind: TrafficKind, records: u64, bytes: u64, size_max: u64, taken: &[u64]| {
+            let mut sizes = SizeHist::new();
+            for size in taken {
+                sizes.add(*size);
+            }
+            TrafficRow {
+                kind,
+                subject: parts(&["orders"]),
+                node_id: None,
+                totals: Totals {
+                    calls: records.max(taken.len() as u64),
+                    records,
+                    errors: 0,
+                    bytes,
+                    size_max,
+                    dur_sum_us: 0,
+                    dur_max_us: 0,
+                    size_hist: serde_bytes::ByteBuf::from(sizes.encode()),
+                    dur_hist: serde_bytes::ByteBuf::from(DurHist::new().encode()),
+                },
+            }
+        };
+        let cat = catalog("inst-a", &["orders"], &[]);
+        // 10 records of 142 B taken, 20 refused: bytes cover all 30.
+        let refused = row_wire(&cat, &row(TrafficKind::Publish, 30, 4_260, 142, &[142; 10]));
+        assert_eq!((refused.size_avg, refused.size_max), (Some(142), Some(142)));
+        // A flow step has no records and one size per run.
+        let step = row_wire(&cat, &row(TrafficKind::Step, 0, 800, 500, &[300, 500]));
+        assert_eq!((step.size_avg, step.size_max), (Some(400), Some(500)));
+        // Refused records larger than every taken one: the mean stays at the maximum.
+        let larger = row_wire(
+            &cat,
+            &row(TrafficKind::Publish, 20, 11_000, 100, &[100; 10]),
+        );
+        assert_eq!((larger.size_avg, larger.size_max), (Some(100), Some(100)));
+        // Nothing taken: no size at all.
+        let none = row_wire(&cat, &row(TrafficKind::Publish, 5, 710, 0, &[]));
+        assert_eq!((none.size_avg, none.size_max), (None, None));
     }
 
     /// A route moved from a secret topic to a public one within one minute:
