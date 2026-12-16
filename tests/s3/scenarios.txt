@@ -48,7 +48,7 @@ g5.double-authorization
 g5.foreign-bucket            ONLY tentaflow bucket ACL of the core (StaticPlatform allows every signed key)
 g5.disabled-key              ONLY tentaflow key lifecycle of the core
 g5.policy-deny               BLOCKED S3-6 bucket policies
-g5.quota                     BLOCKED S3-5 quotas
+g5.quota
 g5.object-lock
 
 # ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)

@@ -5,6 +5,7 @@
 //!     --key AK:SK [--tls-cert cert.pem --tls-key key.pem]
 //!     [--durability strict|relaxed] [--provider ring|aws-lc] [--threads N]
 //!     [--plain-bind 127.0.0.1:9001] [--sweep-interval-secs N] [--sweep-min-age-secs N]
+//!     [--bucket-quota NAME=BYTES]
 //! ```
 //!
 //! `--plain-bind` adds a second, plain-HTTP listener on the same engine (the
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
+use tentaflow_s3::store::quota::QuotaLimits;
 use tentaflow_s3::store::volume::Durability;
 use tentaflow_s3::store::{Engine, EngineConfig};
 use tentaflow_s3::StaticPlatform;
@@ -31,6 +33,7 @@ struct Args {
     plain_bind: Option<String>,
     sweep_interval: std::time::Duration,
     sweep_min_age: std::time::Duration,
+    quotas: Vec<(String, u64)>,
 }
 
 fn parse() -> Args {
@@ -46,6 +49,7 @@ fn parse() -> Args {
         plain_bind: None,
         sweep_interval: std::time::Duration::from_secs(3600),
         sweep_min_age: std::time::Duration::from_secs(24 * 3600),
+        quotas: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -77,6 +81,12 @@ fn parse() -> Args {
                 a.sweep_min_age =
                     std::time::Duration::from_secs(val().parse().expect("--sweep-min-age-secs N"))
             }
+            "--bucket-quota" => {
+                let v = val();
+                let (b, n) = v.split_once('=').expect("--bucket-quota NAME=BYTES");
+                a.quotas
+                    .push((b.into(), n.parse().expect("--bucket-quota NAME=BYTES")));
+            }
             other => panic!("unknown flag {other}"),
         }
     }
@@ -104,18 +114,26 @@ fn main() {
 
 async fn run(args: Args) {
     std::fs::create_dir_all(&args.volume).expect("volume dir");
-    let platform = Arc::new(
-        StaticPlatform::new(
-            args.keys.clone(),
-            Some(args.volume.join(".tfs3").join("registry.json")),
-        )
-        .expect("platform"),
-    );
+    let mut platform = StaticPlatform::new(
+        args.keys.clone(),
+        Some(args.volume.join(".tfs3").join("registry.json")),
+    )
+    .expect("platform");
+    for (b, bytes) in &args.quotas {
+        platform = platform.with_bucket_quota(
+            b,
+            QuotaLimits {
+                bytes: Some(*bytes),
+                objects: None,
+            },
+        );
+    }
+    let platform = Arc::new(platform);
     let mut cfg = EngineConfig::new(&args.volume);
     cfg.durability = args.durability;
-    let engine = Engine::open(cfg, platform.clone()).expect("engine");
+    let engine = Engine::open(cfg, platform).expect("engine");
     engine.spawn_sweeper(args.sweep_interval, args.sweep_min_age);
-    let service = tentaflow_s3::service::s3_service(engine);
+    let service = tentaflow_s3::service::s3_service(engine.clone());
 
     let provider = match args.provider.as_str() {
         "ring" => TlsProvider::Ring,
@@ -143,9 +161,9 @@ async fn run(args: Args) {
             .await
             .expect("bind plain");
         tracing::info!(bind = %plain, "plain HTTP listener on the same engine");
-        let (service, platform, rx) = (service.clone(), platform.clone(), rx.clone());
+        let (service, engine, rx) = (service.clone(), engine.clone(), rx.clone());
         tokio::spawn(async move {
-            server::serve(listener, service, platform, ServerOptions::default(), rx)
+            server::serve(listener, service, engine, ServerOptions::default(), rx)
                 .await
                 .expect("serve plain")
         });
@@ -153,7 +171,7 @@ async fn run(args: Args) {
     server::serve(
         listener,
         service,
-        platform,
+        engine,
         ServerOptions {
             tls,
             ..Default::default()

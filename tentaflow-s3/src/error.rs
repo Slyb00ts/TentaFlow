@@ -90,4 +90,11 @@ pub enum Error {
     /// The engine was closed (instance stopped or restarting).
     #[error("the storage engine is stopped")]
     Stopped,
+    /// A write would exceed a bucket, project or instance quota (403).
+    #[error("quota exceeded: {0}")]
+    QuotaExceeded(String),
+    /// Writes are paused for a snapshot (`Engine::quiesce`) longer than a
+    /// request waits (503 SlowDown; clients retry).
+    #[error("writes are paused for a snapshot")]
+    WritesPaused,
 }

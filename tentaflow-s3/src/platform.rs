@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::store::lock::BucketConfig;
+use crate::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 
 /// Who signed a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +162,23 @@ pub trait Platform: Send + Sync + 'static {
     ) -> Result<()> {
         Ok(())
     }
+
+    /// The quotas a write to `bucket` falls under (its own, its project's,
+    /// the instance's), each with the buckets it sums. Empty = no quota.
+    async fn quota_scopes(&self, _bucket: &str) -> Result<Vec<QuotaScope>> {
+        Ok(Vec::new())
+    }
+
+    /// A soft threshold (80 or 90 percent) was crossed upward. Must not block.
+    fn quota_alert(&self, alert: &QuotaAlert) {
+        tracing::warn!(
+            scope = %alert.scope.id,
+            percent = alert.percent,
+            used_bytes = alert.used_bytes,
+            used_objects = alert.used_objects,
+            "s3 quota threshold crossed"
+        );
+    }
 }
 
 /// Configuration-backed platform: fixed keys, every signed request allowed,
@@ -171,6 +189,7 @@ pub struct StaticPlatform {
     buckets: RwLock<HashMap<String, BucketRecord>>,
     token_key: [u8; 32],
     compliance_archives: bool,
+    bucket_quotas: HashMap<String, QuotaLimits>,
 }
 
 impl StaticPlatform {
@@ -214,6 +233,7 @@ impl StaticPlatform {
             buckets: RwLock::new(buckets),
             token_key,
             compliance_archives: true,
+            bucket_quotas: HashMap::new(),
         })
     }
 
@@ -223,6 +243,12 @@ impl StaticPlatform {
     /// by one instead.
     pub fn with_compliance_archives(mut self, on: bool) -> Self {
         self.compliance_archives = on;
+        self
+    }
+
+    /// A quota on one bucket (development server `--bucket-quota`, tests).
+    pub fn with_bucket_quota(mut self, bucket: &str, limits: QuotaLimits) -> Self {
+        self.bucket_quotas.insert(bucket.to_string(), limits);
         self
     }
 
@@ -321,5 +347,18 @@ impl Platform for StaticPlatform {
 
     fn max_requests_per_key(&self) -> usize {
         0
+    }
+
+    async fn quota_scopes(&self, bucket: &str) -> Result<Vec<QuotaScope>> {
+        Ok(self
+            .bucket_quotas
+            .get(bucket)
+            .map(|l| QuotaScope {
+                id: format!("bucket:{bucket}"),
+                limits: *l,
+                buckets: vec![bucket.to_string()],
+            })
+            .into_iter()
+            .collect())
     }
 }

@@ -19,15 +19,27 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
+use super::cors::CorsConfig;
+use super::events::{EventsConfig, ObjectEvent, Origin};
+use super::lifecycle::LifecycleConfig;
 use super::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
 };
+use super::quota::Usage;
 use crate::error::{Error, Result};
 use writer::{Job, Op, OpResult};
 
-pub use writer::ConfigChange;
+pub use writer::{ConfigChange, LifecycleTarget};
 
 const MAX_READERS: usize = 8;
+
+/// The engine's write gate: every metadata write holds it shared for its
+/// round trip through the writer; `Engine::quiesce` takes it exclusively, so
+/// while it is held no bucket database has a transaction open.
+pub type WriteGate = Arc<tokio::sync::RwLock<()>>;
+
+/// How long a write waits for a quiesce to end before it gives up (plan §6.8).
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Content headers and user metadata kept with an object version.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +135,8 @@ pub struct DeleteResult {
     pub removed: Option<DataRef>,
     /// An active GOVERNANCE retention was bypassed.
     pub bypassed: bool,
+    /// Size of the version removed.
+    pub bytes: u64,
 }
 
 /// What a retention change did.
@@ -174,6 +188,8 @@ pub struct BucketStats {
 
 pub struct MetaDb {
     path: PathBuf,
+    gate: WriteGate,
+    usage: Arc<Usage>,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     readers: Mutex<Vec<Connection>>,
     writer_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -196,10 +212,32 @@ fn configure(conn: &Connection, strict: bool) -> Result<()> {
 
 impl MetaDb {
     /// Opens (creating and migrating if needed) a bucket database.
-    pub fn open(path: &Path, strict: bool) -> Result<Arc<Self>> {
+    pub fn open(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
+        Self::open_with(path, strict, gate, true)
+    }
+
+    /// `may_write = false` (the engine is quiesced) opens only a database
+    /// that needs no migration and no reset of interrupted completes, and
+    /// answers `WritesPaused` otherwise.
+    fn open_with(path: &Path, strict: bool, gate: WriteGate, may_write: bool) -> Result<Arc<Self>> {
         let mut conn = Connection::open(path)?;
         configure(&conn, strict)?;
+        if !may_write {
+            let current = schema::user_version(&conn)? == schema::head();
+            if !current
+                || conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM uploads WHERE state = 1)",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Err(Error::WritesPaused);
+            }
+        }
         schema::migrate(&mut conn)?;
+        let usage = Arc::new(Usage::default());
+        let (bytes, objects) = writer::read_usage(&conn)?;
+        usage.set(bytes, objects);
         // A complete interrupted by a crash: its part files are untouched
         // (segments are hard links), so the upload simply becomes usable again.
         let stuck = conn.execute("UPDATE uploads SET state = 0 WHERE state = 1", [])?;
@@ -216,12 +254,15 @@ impl MetaDb {
                 .take(8)
                 .collect::<String>()
         );
+        let u = usage.clone();
         let handle = std::thread::Builder::new()
             .name(name)
-            .spawn(move || writer::run(conn, rx))
+            .spawn(move || writer::run(conn, rx, u))
             .map_err(Error::Io)?;
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
+            gate,
+            usage,
             jobs: Mutex::new(Some(tx)),
             readers: Mutex::new(Vec::new()),
             writer_thread: Mutex::new(Some(handle)),
@@ -230,15 +271,25 @@ impl MetaDb {
 
     /// Opens the database of a registered bucket; a missing file means the
     /// bucket is gone (never re-created here).
-    pub fn open_existing(path: &Path, strict: bool) -> Result<Arc<Self>> {
+    pub fn open_existing(
+        path: &Path,
+        strict: bool,
+        gate: WriteGate,
+        may_write: bool,
+    ) -> Result<Arc<Self>> {
         if !path.is_file() {
             return Err(Error::NoSuchBucket);
         }
-        Self::open(path, strict)
+        Self::open_with(path, strict, gate, may_write)
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Committed usage, current after every commit (quota checks).
+    pub fn usage(&self) -> Arc<Usage> {
+        self.usage.clone()
     }
 
     /// Stops the writer after the queued operations and waits for it.
@@ -250,7 +301,16 @@ impl MetaDb {
         self.readers.lock().clear();
     }
 
+    /// Sends a write through the gate: while the engine is quiesced it waits
+    /// (up to `GATE_WAIT`) instead of opening a transaction.
     async fn submit(&self, op: Op) -> Result<OpResult> {
+        let _permit = tokio::time::timeout(GATE_WAIT, self.gate.read())
+            .await
+            .map_err(|_| Error::WritesPaused)?;
+        self.submit_ungated(op).await
+    }
+
+    async fn submit_ungated(&self, op: Op) -> Result<OpResult> {
         let (tx, rx) = oneshot::channel();
         {
             let g = self.jobs.lock();
@@ -271,8 +331,17 @@ impl MetaDb {
         rec: ObjectRecord,
         cond: WriteCond,
         lock: LockRequest,
+        origin: Origin,
     ) -> Result<PutResult> {
-        match self.submit(Op::Put { rec, cond, lock }).await? {
+        match self
+            .submit(Op::Put {
+                rec,
+                cond,
+                lock,
+                origin,
+            })
+            .await?
+        {
             OpResult::Put(r) => Ok(r),
             _ => unreachable!(),
         }
@@ -285,12 +354,14 @@ impl MetaDb {
         key: String,
         version_id: Option<String>,
         bypass_governance: bool,
+        origin: Origin,
     ) -> Result<DeleteResult> {
         match self
             .submit(Op::Delete {
                 key,
                 version_id,
                 bypass_governance,
+                origin,
             })
             .await?
         {
@@ -397,6 +468,7 @@ impl MetaDb {
         rec: ObjectRecord,
         cond: WriteCond,
         lock: LockRequest,
+        origin: Origin,
     ) -> Result<PutResult> {
         match self
             .submit(Op::FinishComplete {
@@ -404,6 +476,7 @@ impl MetaDb {
                 rec,
                 cond,
                 lock,
+                origin,
             })
             .await?
         {
@@ -412,12 +485,16 @@ impl MetaDb {
         }
     }
 
+    /// Ungated: the caller (`Engine::delete_bucket`) already holds a write
+    /// permit, and a second read of the fair gate behind a waiting quiesce
+    /// would deadlock.
     pub async fn close_if_empty(&self) -> Result<()> {
-        self.submit(Op::CloseIfEmpty).await.map(|_| ())
+        self.submit_ungated(Op::CloseIfEmpty).await.map(|_| ())
     }
 
+    /// Ungated for the same reason as `close_if_empty`.
     pub async fn reopen(&self) -> Result<()> {
-        self.submit(Op::Reopen).await.map(|_| ())
+        self.submit_ungated(Op::Reopen).await.map(|_| ())
     }
 
     pub async fn cancel_complete(&self, upload_id: String) -> Result<()> {
@@ -431,6 +508,57 @@ impl MetaDb {
             OpResult::Parts(p) => Ok(p),
             _ => unreachable!(),
         }
+    }
+
+    /// One lifecycle removal, done only if the version is still in the
+    /// state it was selected in; `None` = it no longer is (skipped).
+    pub async fn lifecycle_remove(&self, target: LifecycleTarget) -> Result<Option<DeleteResult>> {
+        match self.submit(Op::Lifecycle(target)).await? {
+            OpResult::Lifecycle(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Drops the outbox rows up to `seq` (delivered).
+    pub async fn ack_events(&self, seq: i64) -> Result<()> {
+        self.submit(Op::AckEvents(seq)).await.map(|_| ())
+    }
+
+    /// `wal_checkpoint(TRUNCATE)`. Not gated: the quiesce that holds the
+    /// gate asks for it.
+    pub async fn checkpoint(&self) -> Result<()> {
+        self.submit_ungated(Op::Checkpoint).await.map(|_| ())
+    }
+
+    /// The oldest undelivered events, at most `limit`.
+    pub async fn pending_events(self: &Arc<Self>, limit: usize) -> Result<Vec<ObjectEvent>> {
+        self.read(move |c| {
+            let mut st = c.prepare_cached(
+                "SELECT seq, time_ms, kind, key, version_id, size, etag, actor FROM events \
+                 ORDER BY seq LIMIT ?1",
+            )?;
+            let rows = st.query_map([limit as i64], |r| {
+                Ok(ObjectEvent {
+                    seq: r.get(0)?,
+                    time_ms: r.get(1)?,
+                    kind: r.get(2)?,
+                    key: r.get(3)?,
+                    version_id: r.get(4)?,
+                    size: r.get::<_, i64>(5)? as u64,
+                    etag: r.get(6)?,
+                    actor: r.get(7)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    pub async fn pending_event_count(self: &Arc<Self>) -> Result<u64> {
+        self.read(|c| {
+            Ok(c.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))? as u64)
+        })
+        .await
     }
 
     /// Runs `f` on a pooled read-only connection in the blocking pool.
@@ -570,10 +698,30 @@ pub(crate) fn get_version(
 /// The bucket settings. An unreadable row is an error, so a write that would
 /// depend on it (versioning, locks) is refused rather than guessed.
 pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
-    let (v, lock, default, tags): (String, i64, Option<String>, Option<Vec<u8>>) = c.query_row(
-        "SELECT versioning, object_lock, default_retention, tags FROM bucket_config WHERE id = 1",
+    type Row = (
+        String,
+        i64,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let (v, lock, default, tags, lifecycle, cors, events): Row = c.query_row(
+        "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events \
+         FROM bucket_config WHERE id = 1",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        },
     )?;
     let unreadable = |what: &str| {
         tracing::error!("s3: bucket configuration unreadable ({what})");
@@ -596,11 +744,23 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         None => None,
         Some(b) => Some(cbor_de::<Tags>(&b).ok_or_else(|| unreadable("tags"))?),
     };
+    let lifecycle = lifecycle
+        .map(|j| serde_json::from_str::<LifecycleConfig>(&j).map_err(|_| unreadable("lifecycle")))
+        .transpose()?;
+    let cors = cors
+        .map(|j| serde_json::from_str::<CorsConfig>(&j).map_err(|_| unreadable("cors")))
+        .transpose()?;
+    let events = events
+        .map(|j| serde_json::from_str::<EventsConfig>(&j).map_err(|_| unreadable("events")))
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
         default_retention,
         tags,
+        lifecycle,
+        cors,
+        events,
     })
 }
 

@@ -69,6 +69,15 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Error::NotImplemented(m) => (C::NotImplemented, Some(m)),
         Error::BodyStream(src) => return body_error(src),
         Error::Stopped => (C::ServiceUnavailable, None),
+        Error::QuotaExceeded(m) => {
+            let mut e = S3Error::with_message(C::Custom("QuotaExceeded".into()), m);
+            e.set_status_code(http::StatusCode::FORBIDDEN);
+            return e;
+        }
+        Error::WritesPaused => (
+            C::SlowDown,
+            Some("Writes are paused for a snapshot; retry.".into()),
+        ),
         e @ (Error::Io(_) | Error::Db(_) | Error::Internal(_)) => {
             tracing::error!("s3 internal error: {e}");
             (C::InternalError, None)

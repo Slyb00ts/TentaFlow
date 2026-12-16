@@ -20,6 +20,8 @@ use tokio_rustls::TlsAcceptor;
 use crate::access::AccessSlot;
 use crate::error::{Error, Result};
 use crate::platform::{AccessRecord, Platform};
+use crate::store::cors::CorsRule;
+use crate::store::Engine;
 
 /// rustls crypto provider. `ring` is the product choice (as in tentaflow-core);
 /// `aws-lc-rs` exists only behind the `bench-aws-lc` feature for measurements.
@@ -82,7 +84,9 @@ impl Default for ServerOptions {
 }
 
 /// Front of s3s for one connection: refuses ambiguous requests, admits the
-/// request into the access log and records it when the response ends.
+/// request into the access log and records it when the response ends. It
+/// also answers CORS preflights (`OPTIONS`, which s3s does not route) and
+/// adds the CORS headers of the bucket's rules to cross-origin responses.
 ///
 /// s3s 0.17.0 serves a request with several `Authorization` headers as
 /// anonymous (fixed on its `main`, #934); such a request is refused here
@@ -90,18 +94,128 @@ impl Default for ServerOptions {
 #[derive(Clone)]
 pub struct GuardedService {
     inner: S3Service,
+    engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
     peer: Option<SocketAddr>,
 }
 
 impl GuardedService {
-    pub fn new(inner: S3Service, platform: Arc<dyn Platform>, peer: Option<SocketAddr>) -> Self {
+    pub fn new(inner: S3Service, engine: Arc<Engine>, peer: Option<SocketAddr>) -> Self {
         Self {
             inner,
-            platform,
+            platform: engine.platform().clone(),
+            engine,
             peer,
         }
     }
+}
+
+/// The bucket of a path-style request (`/<bucket>/<key>`).
+fn path_bucket(uri: &http::Uri) -> Option<String> {
+    let b = uri.path().trim_start_matches('/').split('/').next()?;
+    (!b.is_empty()).then(|| b.to_string())
+}
+
+fn header_str(h: &http::HeaderMap, name: impl http::header::AsHeaderName) -> Option<String> {
+    h.get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+fn forbidden(msg: &'static str) -> Result<HttpResponse, HttpError> {
+    let mut e = s3s::S3Error::with_message(s3s::S3ErrorCode::Custom("AccessForbidden".into()), msg);
+    e.set_status_code(http::StatusCode::FORBIDDEN);
+    e.to_http_response()
+        .map_err(|e| HttpError::from_std_error(Box::new(std::io::Error::other(e.to_string()))))
+}
+
+/// The CORS response headers of a matched rule.
+fn cors_headers(h: &mut http::HeaderMap, rule: &CorsRule, origin: &str) {
+    let mut set = |name: &'static str, v: &str| {
+        if let Ok(v) = http::HeaderValue::from_str(v) {
+            h.insert(name, v);
+        }
+    };
+    if rule.any_origin() {
+        set("access-control-allow-origin", "*");
+    } else {
+        set("access-control-allow-origin", origin);
+        set("access-control-allow-credentials", "true");
+        set("vary", "Origin");
+    }
+    set(
+        "access-control-allow-methods",
+        &rule.allowed_methods.join(", "),
+    );
+    if !rule.expose_headers.is_empty() {
+        set(
+            "access-control-expose-headers",
+            &rule.expose_headers.join(", "),
+        );
+    }
+    if let Some(age) = rule.max_age_secs {
+        set("access-control-max-age", &age.to_string());
+    }
+}
+
+/// Answers a CORS preflight from the bucket's rules (as S3: 400 without
+/// `Origin` or `Access-Control-Request-Method`, 403 when no rule allows it).
+async fn preflight(
+    engine: &Engine,
+    bucket: Option<&str>,
+    headers: &http::HeaderMap,
+) -> Result<HttpResponse, HttpError> {
+    let origin = header_str(headers, http::header::ORIGIN);
+    let method = header_str(headers, http::header::ACCESS_CONTROL_REQUEST_METHOD);
+    let (Some(origin), Some(method)) = (origin, method) else {
+        return error_response(
+            s3s::S3ErrorCode::InvalidRequest,
+            "Insufficient information. Origin and Access-Control-Request-Method headers are needed.",
+        );
+    };
+    let Some(bucket) = bucket else {
+        return forbidden("CORSResponse: This CORS request is not allowed.");
+    };
+    let cfg = match engine.cors_of(bucket).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return forbidden("CORSResponse: CORS is not enabled for this bucket."),
+        Err(Error::NoSuchBucket) => {
+            return error_response(
+                s3s::S3ErrorCode::NoSuchBucket,
+                "The specified bucket does not exist",
+            )
+        }
+        Err(e) => {
+            tracing::warn!(bucket, "s3 CORS preflight: {e}");
+            return error_response(
+                s3s::S3ErrorCode::InternalError,
+                "We encountered an internal error.",
+            );
+        }
+    };
+    let requested = header_str(headers, http::header::ACCESS_CONTROL_REQUEST_HEADERS);
+    let wanted: Vec<&str> = requested
+        .as_deref()
+        .map(|v| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let Some(rule) = cfg.preflight(&origin, &method, &wanted) else {
+        return forbidden(
+            "CORSResponse: This CORS request is not allowed. This is usually because the evalution of Origin, request method / Access-Control-Request-Method or Access-Control-Request-Headers are not whitelisted by the resource's CORS spec.",
+        );
+    };
+    let mut resp = http::Response::new(s3s::Body::empty());
+    cors_headers(resp.headers_mut(), rule, &origin);
+    if let Some(r) = requested.filter(|r| !r.trim().is_empty()) {
+        if let Ok(v) = http::HeaderValue::from_str(&r) {
+            resp.headers_mut().insert("access-control-allow-headers", v);
+        }
+    }
+    Ok(resp)
 }
 
 fn error_response(code: s3s::S3ErrorCode, msg: &'static str) -> Result<HttpResponse, HttpError> {
@@ -263,6 +377,10 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
                 .map(|v| v.chars().take(256).collect()),
         };
         req.extensions_mut().insert(slot.clone());
+        let bucket = path_bucket(req.uri());
+        if req.method() == http::Method::OPTIONS {
+            slot.set_target("PreflightCORS", bucket.clone());
+        }
         let mut finish = Finish {
             platform: self.platform.clone(),
             rec: Some(rec),
@@ -270,6 +388,34 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
             started,
             bytes_out: 0,
         };
+        let engine = self.engine.clone();
+        if req.method() == http::Method::OPTIONS {
+            let headers = req.headers().clone();
+            return Box::pin(async move {
+                let resp = match preflight(&engine, bucket.as_deref(), &headers).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if let Some(rec) = finish.rec.as_mut() {
+                            rec.status = 500;
+                        }
+                        return Err(e);
+                    }
+                };
+                let (mut parts, body) = resp.into_parts();
+                if let Ok(v) = http::HeaderValue::from_str(&request_id) {
+                    parts.headers.entry("x-amz-request-id").or_insert(v);
+                }
+                if let Some(rec) = finish.rec.as_mut() {
+                    rec.status = parts.status.as_u16();
+                    rec.error_code = body.bytes().as_deref().and_then(error_code);
+                }
+                finish.bytes_out = body.bytes().map_or(0, |b| b.len() as u64);
+                drop(finish);
+                Ok(http::Response::from_parts(parts, body))
+            });
+        }
+        let origin = header_str(req.headers(), http::header::ORIGIN);
+        let method = req.method().as_str().to_string();
         let fut = hyper::service::Service::call(&self.inner, req);
         Box::pin(async move {
             let resp = match fut.await {
@@ -284,6 +430,15 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
             let (mut parts, mut body) = resp.into_parts();
             if let Ok(v) = http::HeaderValue::from_str(&request_id) {
                 parts.headers.entry("x-amz-request-id").or_insert(v);
+            }
+            // Cross-origin request: the headers of the bucket's matching
+            // rule, on errors too (a browser reads neither otherwise).
+            if let (Some(origin), Some(b)) = (origin, bucket) {
+                if let Ok(Some(cfg)) = engine.cors_of(&b).await {
+                    if let Some(rule) = cfg.actual(&origin, &method) {
+                        cors_headers(&mut parts.headers, rule, &origin);
+                    }
+                }
             }
             if let Some(rec) = finish.rec.as_mut() {
                 rec.status = parts.status.as_u16();
@@ -310,7 +465,7 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
 pub async fn serve(
     listener: TcpListener,
     service: S3Service,
-    platform: Arc<dyn Platform>,
+    engine: Arc<Engine>,
     opts: ServerOptions,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
@@ -346,7 +501,7 @@ pub async fn serve(
             }
         };
         let _ = tcp.set_nodelay(true);
-        let service = GuardedService::new(service.clone(), platform.clone(), Some(peer));
+        let service = GuardedService::new(service.clone(), engine.clone(), Some(peer));
         let acceptor = acceptor.clone();
         let opts = opts.clone();
         let stop = shutdown.clone();

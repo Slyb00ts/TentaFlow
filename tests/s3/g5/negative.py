@@ -164,3 +164,34 @@ s3.put_object_legal_hold(Bucket=lb, Key="h", VersionId=h, LegalHold={"Status": "
 for key, vid in (("g", g), ("h", h)):
     s3.delete_object(Bucket=lb, Key=key, VersionId=vid, BypassGovernanceRetention=True)
 s3.delete_bucket(Bucket=lb)
+
+# Quota (S3-5): bucket g5-quota has 1 MiB (provisioned on the binary, the
+# devserver's --bucket-quota). A second 600 KiB object is refused, and so is
+# an overwrite under versioning (the old version still counts).
+qb = "g5-quota"
+try:
+    s3.create_bucket(Bucket=qb)
+except s3.exceptions.ClientError as e:
+    if e.response["Error"]["Code"] != "BucketAlreadyOwnedByYou":
+        raise
+s3.put_bucket_versioning(Bucket=qb, VersioningConfiguration={"Status": "Enabled"})
+blob = os.urandom(600 * 1024)
+failures = []
+try:
+    s3.put_object(Bucket=qb, Key="a", Body=blob)
+except s3.exceptions.ClientError as e:
+    failures.append(f"first PUT refused: {e.response['Error']['Code']}")
+for key in ("b", "a"):
+    try:
+        s3.put_object(Bucket=qb, Key=key, Body=blob)
+        failures.append(f"PUT {key} over the quota succeeded")
+    except s3.exceptions.ClientError as e:
+        st, code = e.response["ResponseMetadata"]["HTTPStatusCode"], e.response["Error"]["Code"]
+        if (st, code) != (403, "QuotaExceeded"):
+            failures.append(f"PUT {key}: {st} {code}")
+if failures:
+    print(f"RESULT g5.quota FAIL {'; '.join(failures)[:300]}")
+else:
+    print("RESULT g5.quota PASS 403 QuotaExceeded (new key and overwrite under versioning)")
+for v in s3.list_object_versions(Bucket=qb).get("Versions", []):
+    s3.delete_object(Bucket=qb, Key=v["Key"], VersionId=v["VersionId"])

@@ -11,7 +11,8 @@ uses:
      disabled key (G5 disabled-key);
   5. buckets `warehouse` and `landing` owned by MAIN with read+write ACL
      grants for the lakehouse keys (G3), as an operator would set them up;
-  6. writes the S3_* variables as an env file.
+  6. bucket `g5-quota` owned by MAIN with a 1 MiB quota (G5 quota);
+  7. writes the S3_* variables as an env file.
 
 Standard library only (a minimal CBOR codec and WebSocket client), so it runs
 with the host's python3 next to the node. Secrets go only to the env file
@@ -352,6 +353,12 @@ def main():
                     "subject_type": "key", "subject_id": keys[role], "action": action,
                     "effect": "allow"}})
     print("buckets warehouse and landing (owner MAIN) with lakehouse grants")
+    ws.s3("BucketCreateRequest", {"instance_id": inst, "name": "g5-quota",
+                                  "owner_access_key_id": keys["MAIN"]})
+    ws.s3("BucketQuotaSetRequest", {"instance_id": inst, "bucket": "g5-quota",
+                                    "limits": {"bytes": 1 << 20, "objects": None},
+                                    "project_id": None})
+    print("bucket g5-quota (owner MAIN) with a 1 MiB quota")
     ws.close()
 
     fd = os.open(a.env_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

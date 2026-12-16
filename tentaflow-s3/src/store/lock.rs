@@ -147,6 +147,9 @@ pub struct BucketConfig {
     pub default_retention: Option<DefaultRetention>,
     /// `None` = no tag set (GetBucketTagging answers NoSuchTagSet).
     pub tags: Option<Tags>,
+    pub lifecycle: Option<super::lifecycle::LifecycleConfig>,
+    pub cors: Option<super::cors::CorsConfig>,
+    pub events: Option<super::events::EventsConfig>,
 }
 
 /// Object Lock settings a write asks for (`x-amz-object-lock-*` headers of
