@@ -407,3 +407,33 @@ test('a stream a server older than the page refused: no spinner, the reload mess
   assert.equal(reload(), false);
   assert.equal(m.q('table').rows.length > 0, true);
 });
+
+/** The `view` of the statistics context of tentabus.js: the parenthesised object it returns. */
+function shellStatsView() {
+  const source = readFileSync(new URL('../tentabus.js', import.meta.url), 'utf8');
+  const head = 'view: () => (';
+  const start = source.indexOf(head, source.indexOf('const statsContext = {')) + head.length - 1;
+  let depth = 0;
+  let i = start;
+  for (; i < source.length; i += 1) {
+    if (source[i] === '(') depth += 1;
+    else if (source[i] === ')' && --depth === 0) break;
+  }
+  return source.slice(start, i + 1);
+}
+
+test('the page tells the statistics that a server older than it ended the stream, and a silence that it did not', async () => {
+  const { loadErrorKind } = await import('./format.js');
+  const { STREAM_OUTDATED } = await import('./stats-stream.js');
+  const state = { tab: 'overview', view: null, shell: { statsError: null, liveError: null }, statsView: null };
+  const shell = new Function('state', 'paintShell', 'renderPanel', 'statsNames', 'shellNodes', 'canAdmin', 'loadErrorKind',
+    `${shellFunction('onStatsError')}\nreturn { onStatsError, view: () => ${shellStatsView()} };`)(
+    state, () => {}, () => {}, names, () => [], () => false, loadErrorKind);
+  assert.equal(shell.view().stale, false);
+
+  shell.onStatsError(Object.assign(new Error('silent'), { parts: ['live'] }));
+  assert.deepEqual([shell.view().stale, shell.view().outdated], [true, false], 'a silence is stale, not the end');
+
+  shell.onStatsError(Object.assign(new Error('older'), { code: STREAM_OUTDATED }));
+  assert.deepEqual([shell.view().stale, shell.view().outdated], [true, true]);
+});
