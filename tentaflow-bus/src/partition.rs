@@ -5117,6 +5117,34 @@ mod tests {
         assert_eq!(record_offsets(&rest, 9), [9, 10, 11]);
     }
 
+    /// A rewrite of a segment whose previous rewrite committed but was not
+    /// moved into place finishes that one before staging its own: killed
+    /// with its index staged, it must not leave that index to be paired
+    /// with the previous rewrite's log.
+    #[test]
+    fn a_second_rewrite_finishes_an_unfinished_first_one_before_staging() {
+        let dir = temp_dir("partition-rewrite-twice");
+        let log = log_path(&dir, 0);
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::Rename { to, .. } if to == hook_log => {
+                segment::faults::Fault::Fail
+            }
+            _ => segment::faults::Fault::None,
+        });
+        remove_from_segment_zero(&part).unwrap();
+        segment::faults::clear(&dir);
+        assert!(segment::swap_path(&log).exists());
+
+        // Offset 0 goes too, which moves every later batch of the segment.
+        let (from, to, _) = rewrite_renames(&dir).swap_remove(0);
+        crash_at_rename(&dir, &from, &to, RenameCrash::AfterKept, move || {
+            let _ = part.rewrite_sealed_segment(0, |offset, _| offset != 0);
+        });
+        assert_opens_whole(&dir, true, "a second rewrite killed with its index staged");
+    }
+
     /// A failed fsync of the commit rename leaves it unknown whether an open
     /// after a crash finds the rewrite: the partition takes no writes or
     /// rewrites until an open settles it.
