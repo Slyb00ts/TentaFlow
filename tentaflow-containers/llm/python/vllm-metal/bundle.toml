@@ -18,17 +18,17 @@ python_version = "3.12"
 source = "vllm-metal"
 # Plugin and core are pinned as a PAIR: a vllm-metal X.Y.* release requires
 # vLLM core X.Y (`.github/vllm-release-tag.commit` in the plugin repo). The
-# vLLM 0.33.0 wheels are assets of GitHub Release v0.33.0rc3 (same commit); the
-# v0.33.0 tag has no Release and therefore no assets.
-vllm_version = "0.33.0"
-vllm_release_tag = "v0.33.0rc3"
-vllm_metal_version = "0.33.0"
+# release tag is a separate field because a final tag does not always carry a
+# Release with wheel assets (0.33.0 shipped them only under v0.33.0rc3).
+vllm_version = "0.35.0"
+vllm_release_tag = "v0.35.0"
+vllm_metal_version = "0.35.0"
 # SHA-256 of the exact wheels the install downloads; changing a version above
 # requires recomputing the matching hash.
-# vllm-0.33.0+cpu-cp38-abi3-macosx_11_0_arm64.whl (vllm-project/vllm v0.33.0rc3)
-vllm_core_wheel_sha256 = "74840d3eec2ec097de26c331f803e276b5c7eb235709e624cd9b58ee3cc5b5c8"
-# vllm_metal-0.33.0-cp312-cp312-macosx_15_0_arm64.whl (vllm-project/vllm-metal v0.33.0)
-vllm_metal_wheel_sha256 = "fcf2224250976412a3a8304ec6f48525060f6d30a38c1afad0a97844e03c8dd0"
+# vllm-0.35.0+cpu-cp38-abi3-macosx_11_0_arm64.whl (vllm-project/vllm v0.35.0)
+vllm_core_wheel_sha256 = "31e7b8ca7809374be4040c48911f433a8e8a1a27909e7f96231585a0388653c7"
+# vllm_metal-0.35.0-cp312-cp312-macosx_15_0_arm64.whl (vllm-project/vllm-metal v0.35.0)
+vllm_metal_wheel_sha256 = "71ae9c25f49e533e223bd4e1a7abababe79c968ec80389b7acd899ea66e352dc"
 vllm_metal_repo = "vllm-project/vllm-metal"
 
 [launch]
