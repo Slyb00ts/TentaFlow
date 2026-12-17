@@ -15269,6 +15269,8 @@
         "max": "Czas maks."
       },
       "incomplete": "niepełne",
+      "sizes": "Średnia wielkość liczy każdą policzoną publikację, także odrzuconą (bajty przez rekordy). Maksimum, p50 i p95 dotyczą tylko przyjętych rekordów.",
+      "sizes_marker": "* Średnia powyżej maksimum: wiersz ma odrzucone publikacje większe od przyjętych, więc średnia nie jest błędem.",
       "total": "Razem",
       "steps_title": "Kroki przepływu: {name}",
       "empty_title": "Brak danych w tym okresie",
@@ -15297,6 +15299,7 @@
         "file_name": "Nazwa pliku",
         "preview": "Podgląd pierwszych wierszy",
         "units": "Czasy są w milisekundach, rozmiary w KB i bajtach. Przy średniku liczby mają przecinek dziesiętny.",
+        "sizes": "Rozmiar średni KB to bajty wszystkich policzonych publikacji, także odrzuconych, podzielone przez ich liczbę. Rozmiar maks., p50 i p95 dotyczą tylko przyjętych rekordów, więc średnia może być większa od maksimum.",
         "zabbix": "Do monitoringu użyj Zabbix.",
         "download": "Pobierz",
         "semicolon": "Średnik (;)",

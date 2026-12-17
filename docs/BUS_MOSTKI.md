@@ -1227,6 +1227,16 @@ milisekundach) i partycję `<tabela>_default`. Układ schematu to 2: wiersz `-2`
 w `<schemat>.schema_version`, tej samej tabeli, w której dziennik trzyma swoją
 wersję.
 
+Rozmiary w wierszach statystyk (kolumny `bytes`, `records`, `size_max` i
+histogram rozmiarów) mają różny zakres. `bytes` i `records` obejmują każdą
+policzoną publikację, także odrzuconą (np. `PayloadTooLarge`), bo paczka jest
+liczona przed sprawdzeniem limitu. `size_max` i histogram (z którego konsola
+liczy p50 i p95) obejmują tylko rekordy przyjęte. Średni rozmiar w konsoli i w
+eksporcie CSV (`size_avg_kb`) to `bytes` podzielone przez `records`, więc
+obejmuje także odrzucone i może być większy od maksimum; konsola oznacza taki
+wiersz gwiazdką. Przykład: limit 4096 B, przyjęte 1024 B i 3072 B, odrzucone
+8192 B daje 12 288 B, 3 rekordy, średnią 4096 B i maksimum 3072 B.
+
 - **Tryb `managed`.** Node sam zakłada albo przenosi schemat i partycje. Rola
   mostka musi móc tworzyć w schemacie (a przy nowym schemacie w bazie) i być
   właścicielem tabel statystyk.

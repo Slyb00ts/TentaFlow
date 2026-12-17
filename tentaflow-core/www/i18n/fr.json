@@ -15269,6 +15269,8 @@
         "max": "Durée max."
       },
       "incomplete": "incomplet",
+      "sizes": "La taille moyenne compte chaque publication comptabilisée, refusées comprises (octets divisés par les enregistrements). Le maximum, p50 et p95 ne concernent que les enregistrements acceptés.",
+      "sizes_marker": "* Moyenne supérieure au maximum : la ligne contient des publications refusées plus grandes que les acceptées, la moyenne n'est donc pas une erreur.",
       "total": "Total",
       "steps_title": "Étapes du flux : {name}",
       "empty_title": "Aucune donnée sur cette période",
@@ -15297,6 +15299,7 @@
         "file_name": "Nom du fichier",
         "preview": "Aperçu des premières lignes",
         "units": "Les durées sont en millisecondes, les tailles en Ko et en octets. Avec le point-virgule, les nombres ont une virgule décimale.",
+        "sizes": "Taille moy. Ko correspond aux octets de toutes les publications comptabilisées, refusées comprises, divisés par leur nombre. Taille max., p50 et p95 ne concernent que les enregistrements acceptés, donc la moyenne peut dépasser le maximum.",
         "zabbix": "Pour la supervision, utilisez Zabbix.",
         "download": "Télécharger",
         "semicolon": "Point-virgule (;)",

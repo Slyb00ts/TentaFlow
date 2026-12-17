@@ -15269,6 +15269,8 @@
         "max": "Tiempo máx."
       },
       "incomplete": "incompleto",
+      "sizes": "El tamaño medio cuenta cada publicación contada, también las rechazadas (bytes entre registros). El máximo, p50 y p95 solo cubren los registros aceptados.",
+      "sizes_marker": "* Media por encima del máximo: la fila tiene publicaciones rechazadas mayores que las aceptadas, así que la media no es un error.",
       "total": "Total",
       "steps_title": "Pasos del flujo: {name}",
       "empty_title": "No hay datos en este periodo",
@@ -15297,6 +15299,7 @@
         "file_name": "Nombre del archivo",
         "preview": "Vista previa de las primeras filas",
         "units": "Los tiempos van en milisegundos y los tamaños en KB y bytes. Con punto y coma los números usan coma decimal.",
+        "sizes": "Tamaño medio KB son los bytes de todas las publicaciones contadas, también las rechazadas, divididos entre su número. Tamaño máx., p50 y p95 solo cubren los registros aceptados, así que la media puede superar el máximo.",
         "zabbix": "Para la monitorización usa Zabbix.",
         "download": "Descargar",
         "semicolon": "Punto y coma (;)",
