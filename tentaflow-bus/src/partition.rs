@@ -5697,6 +5697,105 @@ mod tests {
         }
     }
 
+    /// A power cut after a roll can take the last entries of the sealed
+    /// segment's index, or the whole file, while the log, synced at the
+    /// roll, keeps every batch. The open then goes by the log: it reaches
+    /// the next segment, so both indexes are rebuilt from it as they were,
+    /// and every offset reads back through them. A log that itself stops
+    /// short of the next segment, or does not read back before it, still
+    /// refuses the open, with nothing changed.
+    #[test]
+    fn a_sealed_index_that_lost_entries_is_rebuilt_from_its_log() {
+        let dir = temp_dir("partition-sealed-index-short");
+        drop(open_with_one_sealed_segment(&dir, HwTracking::FollowLeo));
+        let (oidx, tidx) = (
+            segment::offset_index_path(&dir, 0),
+            segment::time_index_path(&dir, 0),
+        );
+        let full_oidx = std::fs::read(&oidx).unwrap();
+        let full_tidx = std::fs::read(&tidx).unwrap();
+        assert_eq!(full_oidx.len(), 3 * OffsetEntry::ENCODED_LEN);
+        let entries = |n: usize| full_oidx[..n * OffsetEntry::ENCODED_LEN].to_vec();
+
+        let lost: [(&str, Option<Vec<u8>>); 3] = [
+            ("its last entry", Some(entries(2))),
+            ("every entry", Some(entries(0))),
+            ("both files", None),
+        ];
+        for (what, kept) in &lost {
+            match kept {
+                Some(kept) => std::fs::write(&oidx, kept).unwrap(),
+                None => {
+                    std::fs::remove_file(&oidx).unwrap();
+                    std::fs::remove_file(&tidx).unwrap();
+                }
+            }
+            for open in ["rebuilt", "reopened"] {
+                let case = format!("lost {what}, {open}");
+                let part = open_three_batches_per_segment(&dir);
+                assert_eq!(part.log_end_offset(), 12, "{case}");
+                assert_eq!(std::fs::read(&oidx).unwrap(), full_oidx, "{case}");
+                assert_eq!(std::fs::read(&tidx).unwrap(), full_tidx, "{case}");
+                assert_eq!(part.sealed_segments().len(), 1, "{case}");
+                assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>(), "{case}");
+                let from_seven = part.open_reader().fetch_from_offset(7, usize::MAX).unwrap();
+                assert_eq!(from_seven[0].header().base_offset, 6, "{case}");
+                drop(part);
+            }
+        }
+
+        let log = log_path(&dir, 0);
+        let full_log = std::fs::read(&log).unwrap();
+        let batch_at_six = u64::from(u32::from_le_bytes(
+            full_oidx[2 * OffsetEntry::ENCODED_LEN + 4..3 * OffsetEntry::ENCODED_LEN]
+                .try_into()
+                .unwrap(),
+        ));
+        std::fs::write(&oidx, entries(2)).unwrap();
+        let crc_at = batch_at_six + BATCH_HEADER_LEN as u64 - 4;
+        let damaged: [(&str, Vec<u8>); 2] = [
+            ("stops short", full_log[..batch_at_six as usize].to_vec()),
+            ("does not read back", {
+                let mut damaged = full_log.clone();
+                damaged[crc_at as usize] ^= 1;
+                damaged
+            }),
+        ];
+        for (how, damaged) in &damaged {
+            std::fs::write(&log, damaged).unwrap();
+            let policy = RollPolicy {
+                max_batches: 3,
+                ..RollPolicy::default()
+            };
+            match (
+                *how,
+                Partition::open(&dir, policy, Durability::FsyncBatch, 8),
+            ) {
+                (_, Ok(part)) => panic!("{how}: opened at {}", part.log_end_offset()),
+                (
+                    "stops short",
+                    Err(BusError::SegmentOffsetMismatch {
+                        expected_offset: 6,
+                        found_offset: 9,
+                        ..
+                    }),
+                ) => {}
+                (
+                    "does not read back",
+                    Err(BusError::SegmentCorrupt {
+                        file_pos, source, ..
+                    }),
+                ) => {
+                    assert_eq!(file_pos, batch_at_six);
+                    assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+                }
+                (_, Err(e)) => panic!("{how}: {e}"),
+            }
+            assert_eq!(std::fs::read(&log).unwrap(), *damaged, "{how}");
+            assert_eq!(std::fs::read(&oidx).unwrap(), entries(2), "{how}");
+        }
+    }
+
     /// The bytes recovery saved from a segment go with that segment,
     /// whether retention deletes it or a truncate drops it whole; what was
     /// saved from another segment stays, and does not disturb an open.
