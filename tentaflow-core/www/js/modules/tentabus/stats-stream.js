@@ -12,12 +12,18 @@
 // answer only when there is a new one. Each part is passed on once per
 // making: the overview for as long as this stream exists, the live answer for
 // as long as its question is the same, since a new subscription to a round
-// somebody else keeps running starts with what that round made last. Both
-// parts are watched for silence, and a silence of both is said once, naming
-// both; a repeated overview is not a new measurement, and a stream of
-// overviews does not hide a stalled live question (or the other way round).
-// A server without `snapshotAtMs` is older than this page: the stream stops
-// and says so, instead of taking every repeated overview for a new one.
+// somebody else keeps running starts with what that round made last.
+//
+// Each part has a deadline of its own, by this clock and not by the
+// subscription: set when the stream is made (the overview), when the question
+// changes (the live part) and when the part is new; a new subscription, a
+// wait for one or a repeated making moves neither. A part past its deadline
+// is said once (parts past it together, in one error) and starts the
+// subscription over; said, it is not said again before it is new, though a
+// part still silent starts the subscription over every `SILENCE_MS`. A
+// server without `snapshotAtMs` is older than this page: the stream stops
+// for good (until it is made anew) and says so, instead of taking every
+// repeated overview for a new one.
 
 export const STREAM_INTERVAL_MS = 2000;
 const RETRY_MIN_MS = 1000;
@@ -31,7 +37,8 @@ export const STREAM_OUTDATED = 'stats_stream_outdated';
  * `onOverview(event)` gets an event whose overview is new, `onLive(event)` one
  * with a new answer to the live question; `onError(err)` a failure, with
  * `err.parts` (`overview`, `live` or both) when parts fell silent, and
- * `err.code` `STREAM_OUTDATED` on a server older than this page (not retried).
+ * `err.code` `STREAM_OUTDATED` on a server older than this page (the stream
+ * then asks nothing more).
  */
 export function createStatsStream({ instanceId, subscribe, onOverview, onLive, onError, timers = globalThis, now = () => Date.now() }) {
   let live = null;
@@ -42,11 +49,17 @@ export function createStatsStream({ instanceId, subscribe, onOverview, onLive, o
   let retryMs = RETRY_MIN_MS;
   let waiting = [];
   let stopped = false;
+  let outdated = false;
   // When the parts last passed on were made (see the head of the file).
   let overviewAt = null;
   let liveAt = null;
-  // When each part was last new, or the subscription opened, by this clock.
-  const heard = { overview: 0, live: 0 };
+  // When each part falls silent; the live part only while there is a question.
+  const due = { overview: now() + SILENCE_MS, live: Infinity };
+  // The parts whose silence was said and that were not new since.
+  const said = new Set();
+
+  const ended = () => stopped || outdated;
+  const watched = () => (live ? ['overview', 'live'] : ['overview']);
 
   const settle = () => {
     const done = waiting;
@@ -54,53 +67,82 @@ export function createStatsStream({ instanceId, subscribe, onOverview, onLive, o
     done.forEach((resolve) => resolve());
   };
 
+  /** Ends the subscription; the deadlines go on. */
   function close() {
     turn += 1;
     timers.clearTimeout(retryTimer);
     retryTimer = null;
-    timers.clearTimeout(watchdog);
-    watchdog = null;
     const off = unsubscribe;
     unsubscribe = null;
     off?.();
   }
 
-  function fail(err, retry = true) {
-    close();
-    onError(err);
-    settle();
-    if (stopped || !retry) return;
+  function retry() {
+    if (ended()) return;
     retryTimer = timers.setTimeout(open, retryMs);
     retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
   }
 
-  // One timer for both parts, due when the first of them would fall silent;
-  // every part silent by then is named.
-  function arm(mine) {
-    const parts = live ? ['overview', 'live'] : ['overview'];
-    const due = Math.min(...parts.map((part) => heard[part] + SILENCE_MS));
-    watchdog = timers.setTimeout(() => {
-      if (mine !== turn) return;
-      const silent = parts.filter((part) => now() - heard[part] >= SILENCE_MS);
-      if (silent.length) fail(Object.assign(new Error(`statistics stream: no new ${silent.join(' and ')} in time`), { parts: silent }));
-      else arm(mine);
-    }, Math.max(due - now(), 0));
+  function fail(err) {
+    close();
+    onError(err);
+    settle();
+    retry();
+  }
+
+  // One timer, due at the earliest deadline of the parts watched.
+  function arm() {
+    timers.clearTimeout(watchdog);
+    watchdog = null;
+    if (ended()) return;
+    const at = Math.min(...watched().map((part) => due[part]));
+    if (Number.isFinite(at)) watchdog = timers.setTimeout(check, Math.max(at - now(), 0));
+  }
+
+  function check() {
+    watchdog = null;
+    const at = now();
+    const parts = watched();
+    const late = parts.filter((part) => due[part] <= at);
+    if (late.length) {
+      const fresh = late.filter((part) => !said.has(part));
+      fresh.forEach((part) => said.add(part));
+      // One new subscription for every part still silent, not one each.
+      parts.filter((part) => said.has(part)).forEach((part) => { due[part] = at + SILENCE_MS; });
+      close();
+      if (fresh.length) onError(Object.assign(new Error(`statistics stream: no new ${fresh.join(' and ')} in time`), { parts: fresh }));
+      settle();
+      retry();
+    }
+    arm();
+  }
+
+  /** A part was made anew: its silence, if said, is over. */
+  function heard(part) {
+    said.delete(part);
+    due[part] = now() + SILENCE_MS;
+    arm();
+  }
+
+  function refuse() {
+    outdated = true;
+    close();
+    arm();
+    onError(Object.assign(new Error('statistics stream: the server is older than this page'), { code: STREAM_OUTDATED }));
+    settle();
   }
 
   function open() {
-    if (stopped) return;
+    if (ended()) return;
     close();
     const mine = turn;
-    const current = () => !stopped && mine === turn;
-    heard.overview = now();
-    heard.live = heard.overview;
-    arm(mine);
+    const current = () => !ended() && mine === turn;
     subscribe('busStatsSubscribeRequest', { instanceId, intervalMs: STREAM_INTERVAL_MS, overview: true, live }, {
       onChunk: (body) => {
         const event = body?.payload?.StatsEvent;
         if (!current() || !event) return;
         if (event.snapshot && event.snapshotAtMs == null) {
-          fail(Object.assign(new Error('statistics stream: the server is older than this page'), { code: STREAM_OUTDATED }), false);
+          refuse();
           return;
         }
         retryMs = RETRY_MIN_MS;
@@ -108,12 +150,12 @@ export function createStatsStream({ instanceId, subscribe, onOverview, onLive, o
         const newLive = Boolean(live && event.live) && event.atMs !== liveAt;
         if (newOverview) {
           overviewAt = event.snapshotAtMs;
-          heard.overview = now();
+          heard('overview');
           onOverview(event);
         }
         if (newLive && current()) {
           liveAt = event.atMs;
-          heard.live = now();
+          heard('live');
           onLive(event);
         }
         settle();
@@ -128,24 +170,31 @@ export function createStatsStream({ instanceId, subscribe, onOverview, onLive, o
     }, (err) => { if (current()) fail(err); });
   }
 
+  arm();
   return {
     /** The question of the statistics tab, `{ scope, windowMs }`, or `null`. */
     setLive(next) {
       if (JSON.stringify(next) === JSON.stringify(live)) return;
       live = next;
       liveAt = null;
-      if (!stopped) open();
+      said.delete('live');
+      due.live = next ? now() + SILENCE_MS : Infinity;
+      if (ended()) return;
+      arm();
+      open();
     },
-    /** Subscribes again; resolves with the first event (or failure) of the new stream. */
+    /** Subscribes again; resolves with the first event (or failure) of the new stream, at once when it asks nothing more. */
     restart() {
+      if (ended()) return Promise.resolve();
       retryMs = RETRY_MIN_MS;
       const first = new Promise((resolve) => waiting.push(resolve));
       open();
-      return stopped ? Promise.resolve() : first;
+      return first;
     },
     stop() {
       stopped = true;
       close();
+      arm();
       settle();
     },
   };

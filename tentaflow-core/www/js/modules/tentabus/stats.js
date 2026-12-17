@@ -295,9 +295,13 @@ export function createStatsView(ctx) {
     q('unchoose').hidden = !filters.chosen.length;
   }
 
-  function paintAlerts() {
+  /** The stream that answers the live question stopped for good: a server older than the page. */
+  const streamEnded = (view) => following() && Boolean(view.outdated);
+
+  function paintAlerts(view) {
     const out = [];
     const alert = (tone, title, message) => out.push(`<tf-alert tone="${tone}" title="${escapeAttr(title)}" message="${escapeAttr(message)}"></tf-alert>`);
+    if (streamEnded(view)) alert('error', T('shell.status_outdated'), T('shell.error.outdated'));
     if (failure) alert('error', S('error.request_title'), ctx.describeError(failure));
     const listing = filters.kind === 'step' ? flowListing : null;
     const error = answer?.error || listing?.error;
@@ -493,7 +497,8 @@ export function createStatsView(ctx) {
     setRowsIfChanged(table, tableRows(view, rows, lines));
     table.hidden = rows.length === 0;
     let state = '';
-    if (loading) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
+    // No answer is coming for the live question: nothing is being waited for.
+    if (loading && !streamEnded(view)) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
     // Nothing kept is not the same as nothing happened: the alert above says since when.
     else if (answer && !(answer.rows || []).length && !answer.error && coverageOf(answer)?.none) state = `<tf-empty-state icon="clock" title="${escapeAttr(S('retention.none_title', { since: stamp(coverageOf(answer).sinceMs) }))}"></tf-empty-state>`;
     else if (answer && !(answer.rows || []).length && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
@@ -510,7 +515,7 @@ export function createStatsView(ctx) {
     if (!body) return;
     const view = ctx.view();
     paintFilters(view);
-    paintAlerts();
+    paintAlerts(view);
     paintMeta(view);
     // The chart is the answer's, whatever the search hides in the table.
     const lines = paintCharts(view, chosenRows(sortedRows(answer), filters.chosen));

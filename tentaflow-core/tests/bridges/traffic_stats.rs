@@ -135,9 +135,19 @@ pub fn node(dir: &tempfile::TempDir, name: &str) -> Arc<StatsStore> {
     store
 }
 
+/// The recorder is one for the whole test binary: tests that record and drain
+/// it at once take each other's calls. Whoever records and drains holds this.
+pub fn recording() -> std::sync::MutexGuard<'static, ()> {
+    static RECORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    RECORDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Writes one minute of `calls` calls on each of the topics into the file of
 /// `store`, as the dump loop would.
 pub fn dump_minute(store: &StatsStore, bucket_ms: i64, calls: u64) {
+    let _recording = recording();
     for topic in TOPICS {
         let cell = recorder().cell(TrafficKind::Publish, "inst", ORG, &subject(&[topic]));
         for _ in 0..calls {

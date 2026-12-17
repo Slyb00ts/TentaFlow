@@ -44,7 +44,9 @@
 //                           history under both the old and the new names, a partition
 //                           named another way); nothing was changed
 //   partition_missing       `external` mode and tomorrow's partition is missing
-//   stats_maintenance_failed  a step of the hourly maintenance failed
+//   stats_maintenance_failed  a step of the hourly maintenance failed, or it found a
+//                           partition that is not the UTC day its name says
+//                           (`partition_mismatch` in the detail; kept, never dropped)
 //   buffer_overrun          the database was away longer than the buffer and rows went unshipped
 //   late_rows               rows of a closed minute were counted in a later one
 //   rows_conflicted         the database already had rows sent for the first time
