@@ -63,6 +63,7 @@ use crate::dispatch::subscription::{
 };
 use crate::dispatch::{HandlerContext, SessionAuthKind};
 use crate::metrics::traffic::cluster::{ClusterAnswer, ClusterQuery, HistorySource, NodeMissing};
+use crate::metrics::traffic::hist::{Histogram, Scale};
 use crate::metrics::traffic::query::{SeriesKey, Totals, TrafficPoint, TrafficRow, MAX_POINTS};
 use crate::metrics::traffic::recorder::OTHER_SUBJECT;
 use crate::metrics::traffic::settings::SettingsError;
@@ -700,6 +701,34 @@ fn measured(count: u64, value: impl FnOnce() -> u64) -> Option<u64> {
     (count > 0).then(value)
 }
 
+/// Percentile `q` of `hist`, never above `max`, the largest value measured.
+/// The scale gives the middle of the bucket the percentile falls into, and that
+/// middle can lie above every value in the bucket: payloads of 142 B fall into
+/// [128, 256), whose middle is 192 B, so without the cap the screen and the CSV
+/// showed a size p50 of 0.2 KB next to a maximum of 0.1 KB.
+fn percentile_within<S: Scale>(hist: &Histogram<S>, q: f64, max: u64) -> u64 {
+    hist.percentile(q).min(max)
+}
+
+/// The mean message size of a row. Bytes are counted with the records the
+/// caller passed, refused ones included, while the size histogram (`sized`
+/// entries) holds only what was taken (PLAN-TB05 §4.1): bytes over `sized` made
+/// a topic whose publishes were often refused show a mean of 0.4 KB next to a
+/// maximum of 0.1 KB. The mean is bytes over records; a row without records (a
+/// flow step, one size per run) divides by its sizes. Like a percentile it never
+/// goes above the maximum, which covers only what was taken.
+fn mean_size(totals: &Totals, sized: u64) -> u64 {
+    let count = if totals.records > 0 {
+        totals.records
+    } else {
+        sized
+    };
+    (totals.bytes + count / 2)
+        .checked_div(count)
+        .unwrap_or(0)
+        .min(totals.size_max)
+}
+
 fn row_wire(catalog: &Catalog, access: &Access, row: &TrafficRow) -> StatsRowWire {
     let totals: &Totals = &row.totals;
     let (sizes, durations) = (totals.size_hist(), totals.dur_hist());
@@ -735,14 +764,20 @@ fn row_wire(catalog: &Catalog, access: &Access, row: &TrafficRow) -> StatsRowWir
         records: totals.records,
         errors: totals.errors,
         bytes: totals.bytes,
-        size_avg: measured(sized, || mean(totals.bytes, sized)),
+        size_avg: measured(sized, || mean_size(totals, sized)),
         size_max: measured(sized, || totals.size_max),
-        size_p50: measured(sized, || sizes.percentile(0.5)),
-        size_p95: measured(sized, || sizes.percentile(0.95)),
+        size_p50: measured(sized, || percentile_within(&sizes, 0.5, totals.size_max)),
+        size_p95: measured(sized, || percentile_within(&sizes, 0.95, totals.size_max)),
         dur_avg_us: measured(timed, || mean(totals.dur_sum_us, timed)),
-        dur_p50_us: measured(timed, || durations.percentile(0.5)),
-        dur_p95_us: measured(timed, || durations.percentile(0.95)),
-        dur_p99_us: measured(timed, || durations.percentile(0.99)),
+        dur_p50_us: measured(timed, || {
+            percentile_within(&durations, 0.5, totals.dur_max_us)
+        }),
+        dur_p95_us: measured(timed, || {
+            percentile_within(&durations, 0.95, totals.dur_max_us)
+        }),
+        dur_p99_us: measured(timed, || {
+            percentile_within(&durations, 0.99, totals.dur_max_us)
+        }),
         dur_max_us: measured(timed, || totals.dur_max_us),
     }
 }
@@ -839,7 +874,9 @@ fn answer_wire(
                 records: point.totals.records,
                 errors: point.totals.errors,
                 bytes: point.totals.bytes,
-                dur_p95_us: measured(durations.total(), || durations.percentile(0.95)),
+                dur_p95_us: measured(durations.total(), || {
+                    percentile_within(&durations, 0.95, point.totals.dur_max_us)
+                }),
             }
         })
         .collect();
@@ -2967,6 +3004,118 @@ mod tests {
             size_hist: Default::default(),
             dur_hist: Default::default(),
         }
+    }
+
+    /// A percentile is the middle of the bucket it falls into, and that middle
+    /// can lie above everything measured: 142 B payloads fall into [128, 256)
+    /// (middle 192 B), 960 us calls into [960, 1024) (middle 992 us). The row
+    /// and the chart point never show a percentile above the maximum.
+    #[test]
+    fn a_percentile_is_never_shown_above_the_maximum() {
+        use crate::metrics::traffic::hist::{DurHist, SizeHist};
+        let (mut sizes, mut durations) = (SizeHist::new(), DurHist::new());
+        for _ in 0..10 {
+            sizes.add(142);
+            durations.add(960);
+        }
+        // The scale alone puts both above the maximum.
+        assert_eq!(
+            (sizes.percentile(0.5), durations.percentile(0.5)),
+            (192, 992)
+        );
+        let totals = Totals {
+            calls: 10,
+            records: 10,
+            errors: 0,
+            bytes: 1_420,
+            size_max: 142,
+            dur_sum_us: 9_600,
+            dur_max_us: 960,
+            size_hist: serde_bytes::ByteBuf::from(sizes.encode()),
+            dur_hist: serde_bytes::ByteBuf::from(durations.encode()),
+        };
+        let row = TrafficRow {
+            kind: TrafficKind::Publish,
+            subject: parts(&["orders"]),
+            node_id: None,
+            totals,
+        };
+        let cat = catalog("inst-a", &["orders"], &[]);
+        let wire = row_wire(&cat, &access(&cat, &["orders"], false), &row);
+        assert_eq!((wire.size_avg, wire.size_max), (Some(142), Some(142)));
+        assert_eq!((wire.size_p50, wire.size_p95), (Some(142), Some(142)));
+        assert_eq!(
+            (
+                wire.dur_p50_us,
+                wire.dur_p95_us,
+                wire.dur_p99_us,
+                wire.dur_max_us
+            ),
+            (Some(960), Some(960), Some(960), Some(960))
+        );
+        // Below the maximum the percentile is the scale's, as before.
+        let mut spread = SizeHist::new();
+        for size in [100, 100, 100, 4_000] {
+            spread.add(size);
+        }
+        assert_eq!(percentile_within(&spread, 0.5, 4_000), 96);
+    }
+
+    /// Refused publishes count their records and bytes but leave no size in the
+    /// histogram (PLAN-TB05 §4.1). In the acceptance run a topic with 35 407
+    /// refused calls of 55 818 showed a mean size of 0.4 KB next to a maximum of
+    /// 0.1 KB.
+    #[test]
+    fn the_mean_size_counts_refused_records_with_their_bytes() {
+        use crate::metrics::traffic::hist::{DurHist, SizeHist};
+        let row = |kind: TrafficKind, records: u64, bytes: u64, size_max: u64, taken: &[u64]| {
+            let mut sizes = SizeHist::new();
+            for size in taken {
+                sizes.add(*size);
+            }
+            TrafficRow {
+                kind,
+                subject: parts(&["orders"]),
+                node_id: None,
+                totals: Totals {
+                    calls: records.max(taken.len() as u64),
+                    records,
+                    errors: 0,
+                    bytes,
+                    size_max,
+                    dur_sum_us: 0,
+                    dur_max_us: 0,
+                    size_hist: serde_bytes::ByteBuf::from(sizes.encode()),
+                    dur_hist: serde_bytes::ByteBuf::from(DurHist::new().encode()),
+                },
+            }
+        };
+        let cat = catalog("inst-a", &["orders"], &[]);
+        let reader = access(&cat, &["orders"], false);
+        // 10 records of 142 B taken, 20 refused: bytes cover all 30.
+        let refused = row_wire(
+            &cat,
+            &reader,
+            &row(TrafficKind::Publish, 30, 4_260, 142, &[142; 10]),
+        );
+        assert_eq!((refused.size_avg, refused.size_max), (Some(142), Some(142)));
+        // A flow step has no records and one size per run.
+        let step = row_wire(
+            &cat,
+            &reader,
+            &row(TrafficKind::Step, 0, 800, 500, &[300, 500]),
+        );
+        assert_eq!((step.size_avg, step.size_max), (Some(400), Some(500)));
+        // Refused records larger than every taken one: the mean stays at the maximum.
+        let larger = row_wire(
+            &cat,
+            &reader,
+            &row(TrafficKind::Publish, 20, 11_000, 100, &[100; 10]),
+        );
+        assert_eq!((larger.size_avg, larger.size_max), (Some(100), Some(100)));
+        // Nothing taken: no size at all.
+        let none = row_wire(&cat, &reader, &row(TrafficKind::Publish, 5, 710, 0, &[]));
+        assert_eq!((none.size_avg, none.size_max), (None, None));
     }
 
     /// A route moved from a secret topic to a public one within one minute:

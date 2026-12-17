@@ -1667,10 +1667,10 @@
                             <trigger_prototypes>
                                 <trigger_prototype>
                                     <uuid>7c8e39e09ffe4f489fd6651bc9eb2631</uuid>
-                                    <expression>min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],5m)&gt;0</expression>
-                                    <name>TentaBus {#BUS_INSTANCE}: bridge not running for more than 5 minutes</name>
+                                    <expression>min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR})&gt;0</expression>
+                                    <name>TentaBus {#BUS_INSTANCE}: bridge not running for more than {$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}</name>
                                     <priority>HIGH</priority>
-                                    <description>At least one enabled bridge of the bus instance {#BUS_INSTANCE} on this node has not been running for 5 minutes (reconnecting, access refused, key disabled, waiting for replication, ...). A bridge that is switched off, or idle because another node runs it, does not count.</description>
+                                    <description>At least one enabled bridge of the bus instance {#BUS_INSTANCE} on this node has not been running for {$TENTAFLOW.BUS.BRIDGE_FAILING_FOR} (reconnecting, access refused, key disabled, waiting for replication, ...). A bridge that is switched off, or idle because another node runs it, does not count.</description>
                                 </trigger_prototype>
                             </trigger_prototypes>
                         </item_prototype>
@@ -1930,6 +1930,11 @@
                 </discovery_rule>
             </discovery_rules>
             <macros>
+                <macro>
+                    <macro>{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}</macro>
+                    <value>5m</value>
+                    <description>How long a bridge must not run before the trigger of its bus instance fires (a Zabbix time suffix). The items are read once a minute, so less than 1m means at most one sample. A message journal whose database goes away for a few minutes needs it shorter than the default.</description>
+                </macro>
                 <macro>
                     <macro>{$TENTAFLOW.METRICS.URL}</macro>
                     <value>https://tentaflow-node:8090/v1/metrics/zabbix</value>

@@ -1650,7 +1650,9 @@ mod tests {
     /// an item type of 6.0 (`DEPENDENT`; the import refuses `DEPENDENT_ITEM`),
     /// a discovery rule type, a preprocessing step, a value type,
     /// `YES`/`NO` where no macro is taken, the uuids it wants and none it
-    /// refuses; and every dependent item and prototype names its master item.
+    /// refuses; every dependent item and prototype names its master item; and
+    /// every user macro the template uses is one it defines (an undefined one
+    /// leaves a trigger that never fires).
     #[test]
     fn the_template_uses_only_constants_the_xml_of_zabbix_6_0_takes() {
         use quick_xml::events::Event;
@@ -1731,6 +1733,8 @@ mod tests {
         let (mut items, mut dependent) = (0usize, 0usize);
         let mut group_uuids = 0usize;
         let mut problems: Vec<String> = Vec::new();
+        let mut macros_used: std::collections::BTreeSet<String> = Default::default();
+        let mut macros_defined: std::collections::BTreeSet<String> = Default::default();
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Eof) => break,
@@ -1774,6 +1778,17 @@ mod tests {
                         .checked_sub(2)
                         .map(|i| path[i].as_str())
                         .unwrap_or_default();
+                    let mut rest = text.as_str();
+                    while let Some(start) = rest.find("{$") {
+                        let Some(len) = rest[start..].find('}') else {
+                            break;
+                        };
+                        macros_used.insert(rest[start..start + len + 1].to_string());
+                        rest = &rest[start + len + 1..];
+                    }
+                    if (parent, leaf) == ("macro", "macro") {
+                        macros_defined.insert(text.clone());
+                    }
                     let check = |allowed: &[&str], problems: &mut Vec<String>| {
                         if !allowed.contains(&text.as_str()) {
                             problems.push(format!("{at} = {text}"));
@@ -1828,6 +1843,12 @@ mod tests {
         assert!(problems.is_empty(), "{problems:#?}");
         assert!(dependent > 0 && items > dependent);
         assert_eq!(group_uuids, 1, "6.0 wants the uuid of the template group");
+        let undefined: Vec<_> = macros_used.difference(&macros_defined).collect();
+        assert!(
+            undefined.is_empty(),
+            "macros used but not defined: {undefined:?}"
+        );
+        assert!(macros_used.contains("{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}"));
     }
 
     #[test]
