@@ -100,4 +100,10 @@ pub enum Error {
     /// request waits (503 SlowDown; clients retry).
     #[error("writes are paused for a snapshot")]
     WritesPaused,
+    /// The path is not this instance's volume (owner decision P14): its
+    /// identity file is missing although the instance keeps buckets there
+    /// (not mounted, not unlocked, another path), names another instance, or
+    /// cannot be read. Nothing was written to the path.
+    #[error("volume identity: {0}")]
+    VolumeIdentity(String),
 }

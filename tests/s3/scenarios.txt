@@ -1,4 +1,4 @@
-# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5.).
+# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5., restore.).
 # A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
 # a listed id without a RESULT line is a FAIL (did not run).
 # `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
@@ -73,8 +73,11 @@ g5.key-bundle                ONLY tentaflow key bundle export and import through
 g5.volume-encryption         ONLY tentaflow bucket security answer of the node API
 g5.pab-instance-default      ONLY @pab-on the installation default: the instance switch on
 g5.pab-existing-policy       ONLY tentaflow@pab-on switching it on silences a public policy stored before
+# S3-6-2 re-check fixes
+g5.legal-hold-off            ONLY tentaflow removing a legal hold needs admin rights on the bucket (core ACL), never a policy grant
 
 # ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
+g3.expected-model
 g3.lakekeeper-warehouse
 g3.trino-write
 g3.trino-maintenance
@@ -94,3 +97,16 @@ g3.sts-spark-merge
 g3.sts-pyiceberg-append
 g3.sts-scope
 g3.sts-trino-reads
+
+# ---- Restore into a fresh node (S3_SERVER=tentaflow S3_STAGES=restore; plan section 18.3)
+restore.seed                 ONLY tentaflow objects, locks and the key bundle on the first node
+restore.identity             ONLY tentaflow a volume of another instance is refused, the status says why (P14)
+restore.claim                ONLY tentaflow the volume is claimed with a typed confirmation
+restore.adopt                ONLY tentaflow bucket trees are reported, never removed, and registered again (P12)
+restore.keys-import          ONLY tentaflow the bundle brings the KEKs, a new STS key is made (P15)
+restore.restart              ONLY tentaflow the instance restarts with no orphan left
+restore.rewrap               ONLY tentaflow the data keys of the copy move from the imported KEKs to the node's own
+restore.read                 ONLY tentaflow every version reads back with the same bytes
+restore.locks                ONLY tentaflow legal hold and retention as before, locked versions refuse deletion
+restore.upload               ONLY tentaflow an upload started before the copy completes on the restored node
+restore.sweeper              ONLY tentaflow the sweeper removed no data file, database or open upload part of the two-day-old copy

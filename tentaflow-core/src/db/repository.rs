@@ -19208,6 +19208,21 @@ pub fn upsert_addon_config_value(
 ) -> Result<()> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    upsert_addon_config_value_tx(&tx, addon_id, key, value, is_secret, updated_by)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`upsert_addon_config_value`] joined to a caller's transaction, so a
+/// setting commits together with the audit row that records it.
+pub fn upsert_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+    value: &str,
+    is_secret: bool,
+    updated_by: Option<&str>,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO addon_config (addon_id, key, value, is_secret, updated_by, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, datetime('now')) \
@@ -19221,7 +19236,7 @@ pub fn upsert_addon_config_value(
     // Replicate NON-secret config of bundled instances (secrets stay node-local
     // by design). If a previously-synced key flips to secret, emit a Delete so
     // peers drop the now-secret value instead of keeping a stale plaintext copy.
-    if addon_is_syncable_tx(&tx, addon_id)? {
+    if addon_is_syncable_tx(tx, addon_id)? {
         use crate::sync::core_registry::CoreSyncResourceKind::AddonConfig;
         use crate::sync::runtime::SqlWriteAction::{Delete, Insert};
         // Both actions carry addon_id+key (apply_addon_config reads them from the
@@ -19235,7 +19250,7 @@ pub fn upsert_addon_config_value(
             (Insert, addon_config_changed_fields(addon_id, key, value))
         };
         record_core_capture_tx(
-            &tx,
+            tx,
             AddonConfig,
             addon_config_resource_id(addon_id, key),
             action,
@@ -19243,7 +19258,6 @@ pub fn upsert_addon_config_value(
             updated_by.map(String::from),
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 

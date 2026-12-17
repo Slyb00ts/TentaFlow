@@ -10,6 +10,7 @@ use super::{
     ObjectRecord, PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
+use crate::platform::AuditEvent;
 use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
@@ -116,20 +117,37 @@ pub(super) enum Op {
     Lifecycle(LifecycleTarget),
     /// Drops the outbox rows up to and including the sequence number.
     AckEvents(i64),
+    /// Drops the audit outbox rows up to and including the sequence number
+    /// (delivered to the host's audit log).
+    AckAudit(i64),
     /// `wal_checkpoint(TRUNCATE)`, outside any transaction (quiesce).
     Checkpoint,
-    SetConfig(ConfigChange),
+    /// A settings change; `audit` is written into the audit outbox in the
+    /// same transaction (a change is never committed without its entry).
+    SetConfig {
+        change: ConfigChange,
+        audit: Option<AuditEvent>,
+    },
+    /// The writer completes `audit` with the version id and the old and
+    /// new retention.
     SetRetention {
         key: String,
         version_id: Option<String>,
         retention: Option<Retention>,
         bypass_governance: bool,
+        audit: Option<AuditEvent>,
     },
+    /// The writer completes `audit` with the version id and the previous
+    /// state of the hold.
     SetLegalHold {
         key: String,
         version_id: Option<String>,
         on: bool,
+        audit: Option<AuditEvent>,
     },
+    /// Records the bucket's registration (JSON of `BucketRecord`) in the
+    /// database itself, for a later re-registration (P12).
+    SetIdentity(String),
     SetTags {
         key: String,
         version_id: Option<String>,
@@ -348,35 +366,85 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             tx.execute("DELETE FROM events WHERE seq <= ?1", [up_to])?;
             Ok(OpResult::Done)
         }
+        Op::AckAudit(up_to) => {
+            tx.execute("DELETE FROM audit_outbox WHERE seq <= ?1", [up_to])?;
+            Ok(OpResult::Done)
+        }
         Op::Checkpoint => unreachable!("handled by run"),
-        Op::SetConfig(change) => set_config(tx, change).map(OpResult::Config),
+        Op::SetConfig { change, audit } => {
+            let previous_policy = match (&change, &audit) {
+                (ConfigChange::Policy(_), Some(_)) => {
+                    tx.query_row("SELECT policy FROM bucket_config WHERE id = 1", [], |r| {
+                        r.get::<_, Option<String>>(0)
+                    })?
+                }
+                _ => None,
+            };
+            let cfg = set_config(tx, change)?;
+            if let Some(mut ev) = audit {
+                if let Some(old) = previous_policy {
+                    // The document as it was stored, also one the parser
+                    // no longer accepts (the repair of audit W5).
+                    ev.details["previous_policy"] = serde_json::Value::String(old);
+                }
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Config(cfg))
+        }
         Op::SetRetention {
             key,
             version_id,
             retention,
             bypass_governance,
-        } => set_retention(
-            tx,
-            &key,
-            version_id.as_deref(),
-            retention,
-            bypass_governance,
-            now,
-        )
-        .map(OpResult::Retention),
+            audit,
+        } => {
+            let ch = set_retention(
+                tx,
+                &key,
+                version_id.as_deref(),
+                retention,
+                bypass_governance,
+                now,
+            )?;
+            if let Some(mut ev) = audit {
+                ev.version_id = Some(ch.version_id.clone());
+                ev.details = serde_json::json!({
+                    "old": ch.old.map(retention_json),
+                    "new": ch.new.map(retention_json),
+                    "bypass_governance": ch.bypassed,
+                });
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Retention(ch))
+        }
         Op::SetLegalHold {
             key,
             version_id,
             on,
+            audit,
         } => {
             require_lock_bucket(tx)?;
             let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
-            read_lock(tx, &key, s)?;
+            let (_, before) = read_lock(tx, &key, s)?;
             tx.execute(
                 "UPDATE versions SET legal_hold = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, on as i64],
             )?;
+            if let Some(mut ev) = audit {
+                ev.version_id = Some(vid.clone());
+                ev.details["legal_hold"] = serde_json::Value::Bool(on);
+                ev.details["previous"] = serde_json::Value::Bool(before);
+                write_audit(tx, &ev, now)?;
+            }
             Ok(OpResult::Version(vid))
+        }
+        Op::SetIdentity(record) => {
+            tx.execute(
+                "INSERT INTO identity (id, record) VALUES (1, ?1) \
+                 ON CONFLICT(id) DO UPDATE SET record = excluded.record",
+                [record],
+            )?;
+            Ok(OpResult::Done)
         }
         Op::SetTags {
             key,
@@ -655,6 +723,21 @@ fn ensure_removable(
         )),
         Some(_) => Ok(true),
     }
+}
+
+/// Puts a main audit entry into the outbox, inside the transaction of the
+/// change it records. The engine delivers it to the host afterwards.
+fn write_audit(tx: &Transaction<'_>, ev: &AuditEvent, now: i64) -> Result<()> {
+    let json = serde_json::to_string(ev).map_err(|e| Error::Internal(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+        params![now, json],
+    )?;
+    Ok(())
+}
+
+fn retention_json(r: Retention) -> serde_json::Value {
+    serde_json::json!({ "mode": r.mode.as_str(), "until_ms": r.until_ms })
 }
 
 fn require_lock_bucket(tx: &Transaction<'_>) -> Result<BucketConfig> {
@@ -1323,10 +1406,16 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let principals = cfg
+        .policy
+        .as_ref()
+        .map(|p| serde_json::to_string(p.parsed.bindings()))
+        .transpose()
+        .map_err(ser)?;
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
-         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10 \
-         WHERE id = 1",
+         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
+         policy_principals = ?11 WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1337,13 +1426,28 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             events,
             cfg.encryption.map(|e| e.as_str()),
             cfg.policy.as_ref().map(|p| p.text.as_str()),
-            pab
+            pab,
+            principals
         ],
     )?;
     Ok(())
 }
 
 fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig> {
+    if let ConfigChange::Policy(p) = change {
+        // Only the policy columns: a stored policy that no longer parses
+        // (audit W5) must not block its own replacement or removal.
+        let principals = p
+            .as_ref()
+            .map(|p| serde_json::to_string(p.parsed.bindings()))
+            .transpose()
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        tx.execute(
+            "UPDATE bucket_config SET policy = ?1, policy_principals = ?2 WHERE id = 1",
+            params![p.as_ref().map(|p| p.text.as_str()), principals],
+        )?;
+        return load_config(tx);
+    }
     let mut cfg = load_config(tx)?;
     match change {
         ConfigChange::Versioning(v) => {
@@ -1384,7 +1488,7 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
             cfg.events = e;
         }
         ConfigChange::Encryption(e) => cfg.encryption = e,
-        ConfigChange::Policy(p) => cfg.policy = p,
+        ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
     }
     store_config(tx, &cfg)?;

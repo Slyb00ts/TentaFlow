@@ -293,20 +293,19 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
 
     // Inicjalizacja tracing
-    // lapin logs a returned message with its payload and, at trace, whole
-    // frames: bridge payloads are medical data. These directives come after
-    // RUST_LOG so that even RUST_LOG=trace cannot bring them back. rskafka
-    // (the Kafka bridge) is held at `warn` for the same reason: its debug and
-    // trace lines carry the cluster metadata, the text of the SASL exchange
-    // and the positions of the records that are read.
-    const LAPIN_FILTER: &str = "lapin=warn,lapin::returned_messages=error,rskafka=warn";
+    // Libraries that log secrets or medical data (lapin, rskafka, s3s) are
+    // capped by the same core directives the server uses; they come after
+    // RUST_LOG so that even RUST_LOG=trace cannot bring those lines back.
     let base = std::env::var("RUST_LOG")
         .ok()
         .filter(|value| EnvFilter::try_new(value).is_ok())
         .unwrap_or_else(|| {
             "info,iroh::net_report=error,iroh_relay=error,noq_proto=error,mdns_sd=off".to_string()
         });
-    let filter = EnvFilter::new(format!("{base},{LAPIN_FILTER}"));
+    let filter = EnvFilter::new(format!(
+        "{base},{}",
+        tentaflow_core::util::log_filter::SENSITIVE_LOG_DIRECTIVES
+    ));
 
     tracing_subscriber::fmt()
         .with_env_filter(filter)

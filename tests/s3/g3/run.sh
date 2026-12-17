@@ -101,6 +101,15 @@ check() {   # <scenario> <expect.py label> <got fp> <what>: the step produced th
     same "$1" "$want" "$3" "$4 vs computed expectation $2"
 }
 
+# ---- 0. the closed-form model against plain row enumeration ----------------
+# Small row counts only: enumeration of S3_G3_ROWS itself would take minutes.
+sid=g3.expected-model
+if out="$(python3 "$G/expect_check.py" 50000 59999 2>&1)"; then
+    result $sid PASS "$out"
+else
+    fail $sid "$(echo "$out" | tail -n 1 | cut -c1-400)"
+fi
+
 # ---- 1. buckets and the Lakekeeper warehouse --------------------------------
 sid=g3.lakekeeper-warehouse
 if py "python3 /gates/g3/lakekeeper_setup.py" >"$W/lakekeeper.log" 2>&1; then

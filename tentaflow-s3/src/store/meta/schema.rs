@@ -129,6 +129,24 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE bucket_config ADD COLUMN public_access_block TEXT;
     CREATE INDEX versions_kek ON versions(sse_kek_id) WHERE sse_kek_id IS NOT NULL;
     "#,
+    // v6 (S3-6 fixes): the bucket's own registration (name, owner, creation
+    // time as JSON), so a bucket found on a volume without its registration
+    // can be registered again under the same id (owner decision P12); the
+    // ids the principals of the policy were bound to (audit N9); the outbox
+    // of main audit entries, written in the transaction of the change they
+    // record and delivered to the host's audit log afterwards (D12, P11).
+    r#"
+    CREATE TABLE identity (
+      id     INTEGER PRIMARY KEY CHECK (id = 1),
+      record TEXT NOT NULL
+    );
+    ALTER TABLE bucket_config ADD COLUMN policy_principals TEXT;
+    CREATE TABLE audit_outbox (
+      seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+      time_ms INTEGER NOT NULL,
+      event   TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub fn head() -> i64 {

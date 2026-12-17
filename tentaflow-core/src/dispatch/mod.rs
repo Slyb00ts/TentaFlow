@@ -454,6 +454,8 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleExportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
         )
     ) {
         return true;
@@ -3273,6 +3275,22 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::KeyBundleExportResponse { .. } => "S3KeyBundleExportResponse",
                 S::KeyBundleImportRequest { .. } => "S3KeyBundleImportRequest",
                 S::KeyBundleImportResponse { .. } => "S3KeyBundleImportResponse",
+                S::VolumeOrphansRequest { .. } => "S3VolumeOrphansRequest",
+                S::VolumeOrphansResponse { .. } => "S3VolumeOrphansResponse",
+                S::VolumeOrphanAdoptRequest { .. } => "S3VolumeOrphanAdoptRequest",
+                S::VolumeOrphanAdoptResponse { .. } => "S3VolumeOrphanAdoptResponse",
+                S::VolumeOrphanPurgeRequest { .. } => "S3VolumeOrphanPurgeRequest",
+                S::VolumeOrphanPurgeResponse { .. } => "S3VolumeOrphanPurgeResponse",
+                S::VolumeClaimRequest { .. } => "S3VolumeClaimRequest",
+                S::VolumeClaimResponse { .. } => "S3VolumeClaimResponse",
+                S::RemovedInstanceKeysListRequest { .. } => "S3RemovedInstanceKeysListRequest",
+                S::RemovedInstanceKeysListResponse { .. } => "S3RemovedInstanceKeysListResponse",
+                S::RemovedInstanceKeysExportRequest { .. } => "S3RemovedInstanceKeysExportRequest",
+                S::RemovedInstanceKeysExportResponse { .. } => {
+                    "S3RemovedInstanceKeysExportResponse"
+                }
+                S::RemovedInstanceKeysPurgeRequest { .. } => "S3RemovedInstanceKeysPurgeRequest",
+                S::RemovedInstanceKeysPurgeResponse { .. } => "S3RemovedInstanceKeysPurgeResponse",
             }
         }
     }
@@ -3491,6 +3509,17 @@ mod tests {
                 imported: vec![],
                 replaced: vec![],
                 already_present: vec![],
+                ignored_sts: vec![],
+                sts_key_id: "sts-1".into(),
+            },
+            P::RemovedInstanceKeysExportRequest {
+                instance_id: id(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::RemovedInstanceKeysExportResponse {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                key_ids: vec![],
             },
         ] {
             assert!(is_sensitive_variant(&MessageBody::S3Body(body)));

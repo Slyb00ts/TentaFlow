@@ -18,8 +18,12 @@
 //! matches nothing fails open: an action that is no S3 IAM action (and a
 //! pattern that matches none), a principal with a wildcard or of another
 //! shape, a resource outside the bucket the policy is set on, a JSON key
-//! given twice. The host also refuses a Deny naming a principal it does not
-//! know (`Platform::check_policy`).
+//! given twice, a Deny whose actions act only on objects while its resources
+//! name only the bucket (or the reverse). The host binds every `user/` and
+//! `group/` principal to the immutable id of that account or group when the
+//! policy is stored (`Platform::bind_principals`) and refuses a principal it
+//! does not know: a renamed group keeps its Deny, and a name created later
+//! never inherits an Allow (audit S3-6-2 N9).
 //!
 //! Evaluation: an explicit Deny of any matching statement wins, otherwise an
 //! Allow of a matching statement allows, otherwise the policy says nothing.
@@ -333,6 +337,17 @@ struct Statement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Policy {
     statements: Vec<Statement>,
+    /// Principal ARN as written -> the id the caller's
+    /// `Principal::policy_ids` carry for it (see [`Policy::bind`]).
+    bindings: std::collections::BTreeMap<String, String>,
+}
+
+/// A principal ARN that names a mutable name (a login or a group) and so
+/// must be bound to an id before the policy is used.
+pub fn needs_binding(arn: &str) -> bool {
+    arn.strip_prefix("arn:aws:iam::")
+        .and_then(|r| r.split_once(':'))
+        .is_some_and(|(_, who)| who.starts_with("user/") || who.starts_with("group/"))
 }
 
 /// What kind of policy a document is checked as.
@@ -449,6 +464,18 @@ impl StoredPolicy {
         Ok(Self {
             text: text.to_string(),
             parsed: Arc::new(Policy::parse(text, kind)?),
+        })
+    }
+
+    /// A parsed policy with the ids its principals were bound to.
+    pub fn bound(
+        text: &str,
+        kind: Kind<'_>,
+        bindings: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            text: text.to_string(),
+            parsed: Arc::new(Policy::parse(text, kind)?.bind(bindings)?),
         })
     }
 }
@@ -702,6 +729,111 @@ fn parse_conditions(v: &Value) -> Result<Vec<Condition>, String> {
     Ok(out)
 }
 
+/// The IAM actions that act on an object (resource `arn:aws:s3:::b/key`);
+/// the other actions of [`S3_ACTIONS`] act on a bucket or the account.
+const OBJECT_ACTIONS: &[&str] = &[
+    "AbortMultipartUpload",
+    "BypassGovernanceRetention",
+    "DeleteObject",
+    "DeleteObjectTagging",
+    "DeleteObjectVersion",
+    "DeleteObjectVersionTagging",
+    "GetObject",
+    "GetObjectAcl",
+    "GetObjectAttributes",
+    "GetObjectLegalHold",
+    "GetObjectRetention",
+    "GetObjectTagging",
+    "GetObjectTorrent",
+    "GetObjectVersion",
+    "GetObjectVersionAcl",
+    "GetObjectVersionAttributes",
+    "GetObjectVersionForReplication",
+    "GetObjectVersionTagging",
+    "GetObjectVersionTorrent",
+    "InitiateReplication",
+    "ListMultipartUploadParts",
+    "ObjectOwnerOverrideToBucketOwner",
+    "PutObject",
+    "PutObjectAcl",
+    "PutObjectLegalHold",
+    "PutObjectRetention",
+    "PutObjectTagging",
+    "PutObjectVersionAcl",
+    "PutObjectVersionTagging",
+    "ReplicateDelete",
+    "ReplicateObject",
+    "ReplicateTags",
+    "RestoreObject",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Object,
+    Bucket,
+    Both,
+}
+
+/// What the actions a pattern matches act on.
+fn action_reach(pattern: &str) -> Reach {
+    let p = pattern.to_ascii_lowercase();
+    let (mut object, mut bucket) = (false, false);
+    for a in S3_ACTIONS {
+        if glob(&p, &format!("s3:{}", a.to_ascii_lowercase())) {
+            if OBJECT_ACTIONS.contains(a) {
+                object = true;
+            } else {
+                bucket = true;
+            }
+        }
+    }
+    match (object, bucket) {
+        (true, false) => Reach::Object,
+        (false, true) => Reach::Bucket,
+        _ => Reach::Both,
+    }
+}
+
+/// What a resource pattern can name: `.../key` only objects, a bucket name
+/// without wildcards only the bucket.
+fn resource_reach(r: &str) -> Reach {
+    match r.strip_prefix("arn:aws:s3:::") {
+        Some(rest) if rest.contains('/') => Reach::Object,
+        Some(rest) if !rest.contains(['*', '?']) => Reach::Bucket,
+        _ => Reach::Both,
+    }
+}
+
+/// A Deny whose actions all act on objects while its resources all name the
+/// bucket itself (or the reverse) matches no request: it would fail open
+/// silently, so the policy is refused (audit S3-6-2 N15). `NotAction` and
+/// `NotResource` reach everything else and are not judged here.
+fn check_deny_reach(st: &Statement) -> Result<(), String> {
+    if st.actions.negated || st.resources.negated {
+        return Ok(());
+    }
+    let one = |it: &mut dyn Iterator<Item = Reach>| {
+        let mut all = it.collect::<Vec<_>>();
+        all.dedup();
+        match all.as_slice() {
+            [r] => *r,
+            _ => Reach::Both,
+        }
+    };
+    let actions = one(&mut st.actions.list.iter().map(|a| action_reach(a)));
+    let resources = one(&mut st.resources.list.iter().map(|r| resource_reach(r)));
+    match (actions, resources) {
+        (Reach::Object, Reach::Bucket) => Err(
+            "a Deny of object actions on the bucket itself matches nothing (use arn:aws:s3:::bucket/*)"
+                .into(),
+        ),
+        (Reach::Bucket, Reach::Object) => Err(
+            "a Deny of bucket actions on objects matches nothing (use arn:aws:s3:::bucket)".into(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 fn parse_statement(v: &Value, kind: Kind<'_>) -> Result<Statement, String> {
     let Value::Object(m) = v else {
         return Err("each statement must be an object".into());
@@ -814,7 +946,33 @@ impl Policy {
             Some(s @ Value::Object(_)) => vec![parse_statement(s, kind)?],
             _ => return Err("the policy needs at least one Statement".into()),
         };
-        Ok(Self { statements })
+        for st in statements.iter().filter(|st| st.effect == Effect::Deny) {
+            check_deny_reach(st)?;
+        }
+        Ok(Self {
+            statements,
+            bindings: Default::default(),
+        })
+    }
+
+    /// Attaches the ids the host bound the principals to. Every `user/` and
+    /// `group/` principal needs one: an unbound name would be compared as
+    /// text and a Deny naming it would miss the caller.
+    pub fn bind(
+        mut self,
+        bindings: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        for (arn, _) in self.named_principals() {
+            if needs_binding(arn) && !bindings.contains_key(arn) {
+                return Err(format!("the principal {arn:?} is not bound to an id"));
+            }
+        }
+        self.bindings = bindings;
+        Ok(self)
+    }
+
+    pub fn bindings(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.bindings
     }
 
     /// An Allow open to everyone (`Principal: "*"`): refused while public
@@ -825,18 +983,24 @@ impl Policy {
             .any(|s| s.effect == Effect::Allow && s.principals == Some(Principals::Any))
     }
 
-    /// The principals of Deny statements: the host refuses a policy whose
-    /// Deny names someone it does not know (a typo would deny no one).
-    pub fn deny_principals(&self) -> Vec<&str> {
-        self.statements
-            .iter()
-            .filter(|s| s.effect == Effect::Deny)
-            .filter_map(|s| match &s.principals {
-                Some(Principals::Arns(a)) => Some(a.iter().map(String::as_str)),
-                _ => None,
-            })
-            .flatten()
-            .collect()
+    /// Every principal ARN the statements name, with whether a Deny names
+    /// it (the host refuses any principal of a Deny it does not know, and a
+    /// `user/` or `group/` name of either effect).
+    pub fn named_principals(&self) -> Vec<(&str, bool)> {
+        let mut out: Vec<(&str, bool)> = Vec::new();
+        for st in &self.statements {
+            let Some(Principals::Arns(a)) = &st.principals else {
+                continue;
+            };
+            for arn in a {
+                let deny = st.effect == Effect::Deny;
+                match out.iter_mut().find(|(x, _)| *x == arn.as_str()) {
+                    Some(e) => e.1 |= deny,
+                    None => out.push((arn.as_str(), deny)),
+                }
+            }
+        }
+        out
     }
 
     /// Some condition reads the tags of the object acted on.
@@ -851,7 +1015,7 @@ impl Policy {
     pub fn evaluate(&self, req: &Request<'_>) -> Decision {
         let mut allowed = false;
         for s in &self.statements {
-            if !statement_matches(s, req) {
+            if !statement_matches(s, &self.bindings, req) {
                 continue;
             }
             match s.effect {
@@ -867,7 +1031,11 @@ impl Policy {
     }
 }
 
-fn statement_matches(s: &Statement, req: &Request<'_>) -> bool {
+fn statement_matches(
+    s: &Statement,
+    bindings: &std::collections::BTreeMap<String, String>,
+    req: &Request<'_>,
+) -> bool {
     if req.ignore_public_allow && s.effect == Effect::Allow && s.principals == Some(Principals::Any)
     {
         return false;
@@ -877,9 +1045,10 @@ fn statement_matches(s: &Statement, req: &Request<'_>) -> bool {
         Some(Principals::Any) => true,
         Some(Principals::Arns(arns)) => {
             !req.anonymous
-                && arns
-                    .iter()
-                    .any(|a| req.principal_ids.iter().any(|p| p == a))
+                && arns.iter().any(|a| {
+                    let want = bindings.get(a).unwrap_or(a);
+                    req.principal_ids.iter().any(|p| p == want)
+                })
         }
     };
     principal_ok
@@ -1112,6 +1281,16 @@ pub fn iam_action(op: &str, version: bool) -> String {
         "PutObjectLockConfiguration" => "s3:PutBucketObjectLockConfiguration",
         "DeleteBucketTagging" => "s3:PutBucketTagging",
         "DeleteBucketPolicy" => "s3:DeleteBucketPolicy",
+        "GetBucketAccelerateConfiguration" => "s3:GetAccelerateConfiguration",
+        "PutBucketAccelerateConfiguration" => "s3:PutAccelerateConfiguration",
+        "GetBucketNotificationConfiguration" => "s3:GetBucketNotification",
+        "PutBucketNotificationConfiguration" => "s3:PutBucketNotification",
+        "GetBucketReplication" => "s3:GetReplicationConfiguration",
+        "PutBucketReplication" | "DeleteBucketReplication" => "s3:PutReplicationConfiguration",
+        // Removing a legal hold is its own operation in TentaFlow (owner
+        // decision P11) but the same IAM action: a Deny of
+        // s3:PutObjectLegalHold keeps covering it.
+        "RemoveObjectLegalHold" => "s3:PutObjectLegalHold",
         other => return format!("s3:{other}"),
     };
     a.to_string()
@@ -1234,6 +1413,15 @@ mod tests {
                 r#""s3:DeleteObject""#,
                 r#""arn:aws:s3:::wyniki/*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a""#,
             ),
+            // Audit S3-6-2 N15: object actions on the bucket itself, bucket
+            // actions on its objects.
+            (r#""*""#, r#""s3:DeleteObject""#, r#""arn:aws:s3:::wyniki""#),
+            (
+                r#""*""#,
+                r#"["s3:GetObject","s3:PutObject*"]"#,
+                r#"["arn:aws:s3:::wyniki"]"#,
+            ),
+            (r#""*""#, r#""s3:ListBucket""#, r#""arn:aws:s3:::wyniki/*""#),
         ] {
             let text = doc(principal, action, resource);
             assert!(Policy::parse(&text, bucket).is_err(), "{text}");
@@ -1251,6 +1439,14 @@ mod tests {
                 r#"["arn:aws:s3:::*","arn:aws:s3:::*/*"]"#,
             ),
             (r#"{"AWS":"*"}"#, r#""*""#, r#""arn:aws:s3:::wyn*""#),
+            // Mixed actions or resources reach something.
+            (r#""*""#, r#""s3:*""#, r#""arn:aws:s3:::wyniki""#),
+            (
+                r#""*""#,
+                r#"["s3:GetObject","s3:ListBucket"]"#,
+                r#"["arn:aws:s3:::wyniki","arn:aws:s3:::wyniki/*"]"#,
+            ),
+            (r#""*""#, r#""s3:DeleteObject""#, r#""arn:aws:s3:::wyn*""#),
         ] {
             let text = doc(principal, action, resource);
             assert!(Policy::parse(&text, bucket).is_ok(), "{text}");
@@ -1269,8 +1465,187 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            p.deny_principals(),
-            ["arn:aws:iam::o:user/a", "arn:aws:iam::o:group/g"]
+            p.named_principals(),
+            [
+                ("arn:aws:iam::o:user/a", true),
+                ("arn:aws:iam::o:group/g", true),
+                ("arn:aws:iam::o:user/b", false)
+            ]
+        );
+    }
+
+    /// Audit S3-6-2 N9: principals compare by the ids they were bound to
+    /// when the policy was stored, so a renamed group keeps its Deny and a
+    /// user created later under a name the policy allows gets nothing. A
+    /// login or group name left unbound refuses the policy.
+    #[test]
+    fn principals_match_by_the_ids_they_were_bound_to() {
+        let text = r#"{"Statement":[
+            {"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::o:group/rezydenci"},"Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/*"},
+            {"Effect":"Allow","Principal":{"AWS":["arn:aws:iam::o:user/ann","arn:aws:iam::o:key/AK1"]},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+        let bindings: std::collections::BTreeMap<String, String> = [
+            (
+                "arn:aws:iam::o:group/rezydenci",
+                "arn:aws:iam::o:group-id/g-1",
+            ),
+            ("arn:aws:iam::o:user/ann", "arn:aws:iam::o:user-id/u-1"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let p = Policy::parse(text, Kind::Bucket("b"))
+            .unwrap()
+            .bind(bindings.clone())
+            .unwrap();
+        let none = Facts::default();
+        // A member of the group, whatever the group is called now.
+        assert_eq!(
+            ask(
+                &p,
+                &["arn:aws:iam::o:group-id/g-1"],
+                "s3:DeleteObject",
+                "arn:aws:s3:::b/x",
+                &none
+            ),
+            Decision::Deny
+        );
+        // The old name as text no longer matches anyone; another group
+        // created under the name has another id.
+        assert_eq!(
+            ask(
+                &p,
+                &["arn:aws:iam::o:group-id/g-2"],
+                "s3:DeleteObject",
+                "arn:aws:s3:::b/x",
+                &none
+            ),
+            Decision::NotApplicable
+        );
+        assert_eq!(
+            ask(
+                &p,
+                &["arn:aws:iam::o:user-id/u-1"],
+                "s3:GetObject",
+                "arn:aws:s3:::b/x",
+                &none
+            ),
+            Decision::Allow
+        );
+        assert_eq!(
+            ask(
+                &p,
+                &["arn:aws:iam::o:user-id/u-9"],
+                "s3:GetObject",
+                "arn:aws:s3:::b/x",
+                &none
+            ),
+            Decision::NotApplicable
+        );
+        // Access keys are ids already.
+        assert_eq!(
+            ask(
+                &p,
+                &["arn:aws:iam::o:key/AK1"],
+                "s3:GetObject",
+                "arn:aws:s3:::b/x",
+                &none
+            ),
+            Decision::Allow
+        );
+        // Unbound names refuse the policy.
+        let mut partial = bindings;
+        partial.remove("arn:aws:iam::o:user/ann");
+        assert!(Policy::parse(text, Kind::Bucket("b"))
+            .unwrap()
+            .bind(partial)
+            .is_err());
+    }
+
+    /// Audit S3-6-2 N15: every operation the service authorizes maps to an
+    /// IAM action a policy may name, so a Deny with the documented name
+    /// covers it.
+    #[test]
+    fn every_served_operation_has_a_known_iam_action() {
+        for op in [
+            "AbortMultipartUpload",
+            "CompleteMultipartUpload",
+            "CopyObject",
+            "CreateBucket",
+            "CreateMultipartUpload",
+            "DeleteBucket",
+            "DeleteBucketCors",
+            "DeleteBucketEncryption",
+            "DeleteBucketLifecycle",
+            "DeleteBucketPolicy",
+            "DeleteBucketTagging",
+            "DeleteObject",
+            "DeleteObjectTagging",
+            "DeleteObjects",
+            "DeletePublicAccessBlock",
+            "GetBucketAccelerateConfiguration",
+            "GetBucketAcl",
+            "GetBucketCors",
+            "GetBucketEncryption",
+            "GetBucketLifecycleConfiguration",
+            "GetBucketLocation",
+            "GetBucketLogging",
+            "GetBucketNotificationConfiguration",
+            "GetBucketOwnershipControls",
+            "GetBucketPolicy",
+            "GetBucketPolicyStatus",
+            "GetBucketReplication",
+            "GetBucketRequestPayment",
+            "GetBucketTagging",
+            "GetBucketVersioning",
+            "GetBucketWebsite",
+            "GetObject",
+            "GetObjectAcl",
+            "GetObjectAttributes",
+            "GetObjectLegalHold",
+            "GetObjectLockConfiguration",
+            "GetObjectRetention",
+            "GetObjectTagging",
+            "GetPublicAccessBlock",
+            "HeadBucket",
+            "HeadObject",
+            "ListBuckets",
+            "ListMultipartUploads",
+            "ListObjectVersions",
+            "ListObjects",
+            "ListObjectsV2",
+            "ListParts",
+            "PutBucketAcl",
+            "PutBucketCors",
+            "PutBucketEncryption",
+            "PutBucketLifecycleConfiguration",
+            "PutBucketPolicy",
+            "PutBucketTagging",
+            "PutBucketVersioning",
+            "PutObject",
+            "PutObjectAcl",
+            "PutObjectLegalHold",
+            "RemoveObjectLegalHold",
+            "PutObjectLockConfiguration",
+            "PutObjectRetention",
+            "PutObjectTagging",
+            "PutPublicAccessBlock",
+            "UploadPart",
+            "UploadPartCopy",
+            "BypassGovernanceRetention",
+        ] {
+            for version in [false, true] {
+                let a = iam_action(op, version);
+                let name = a.strip_prefix("s3:").unwrap();
+                assert!(S3_ACTIONS.contains(&name), "{op} -> {a}");
+            }
+        }
+        assert_eq!(
+            iam_action("GetBucketReplication", false),
+            "s3:GetReplicationConfiguration"
+        );
+        assert_eq!(
+            iam_action("RemoveObjectLegalHold", false),
+            "s3:PutObjectLegalHold"
         );
     }
 

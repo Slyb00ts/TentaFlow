@@ -202,6 +202,13 @@ pub(crate) async fn verify_session(
             return Err(s3_error!(InternalError));
         }
     }
+    // A token issued by a node whose clock runs ahead would outlive the
+    // revocations of the others by the difference (audit S3-6-2 N11).
+    if claims.issued_ms > now_ms + MAX_ISSUED_AHEAD_MS {
+        return Err(invalid_token(
+            "The session was issued in the future; check the clocks of the nodes.",
+        ));
+    }
     let longest_ms = i64::from(security.sts_max_session_secs) * 1000;
     if now_ms >= claims.expires_ms || now_ms - claims.issued_ms >= longest_ms {
         return Err(s3s::S3Error::with_message(
@@ -237,7 +244,29 @@ pub(crate) async fn verify_session(
         }
     };
     principal.session_key = Some(access_key.to_string());
+    principal.session_name = claims.session_name.clone();
     Ok((principal, claims))
+}
+
+/// How far ahead of this node's clock a session's issue time may be: the
+/// tolerance of the instance keys' dates (`MAX_VERSION_LEAD_MS` of the
+/// host's key sync).
+pub const MAX_ISSUED_AHEAD_MS: i64 = 120_000;
+
+/// The in-flight limit's key of an unsigned request: the client address,
+/// for IPv6 its /64 (one host gets a whole /64 and could take a new
+/// address per request, audit S3-6-2 N17).
+fn anonymous_permit_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => format!("anon:{v4}"),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => format!("anon:{v4}"),
+            None => {
+                let s = v6.segments();
+                format!("anon:{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
 }
 
 /// Unsigned requests that look signed are refused instead of being served
@@ -445,7 +474,7 @@ impl S3Access for PlatformAccess {
         // Unsigned requests (a public bucket) are limited per client address.
         let permit_key = match (&caller.principal, caller.conn.ip) {
             (Some(p), _) => Some(p.access_key.clone()),
-            (None, Some(ip)) => Some(format!("anon:{ip}")),
+            (None, Some(ip)) => Some(anonymous_permit_key(ip)),
             (None, None) => None,
         };
         if let Some(k) = permit_key {
@@ -551,6 +580,15 @@ mod tests {
         let who = check(&p, &s, T0 + 1).await.unwrap();
         assert_eq!(who.access_key, "AKPARENT");
         assert_eq!(who.session_key.as_deref(), Some(s.access_key.as_str()));
+        assert_eq!(who.session_name.as_deref(), Some("s"));
+
+        // Audit S3-6-2 N11: a session issued by a node whose clock runs
+        // ahead is refused beyond the tolerance, not kept alive past the
+        // revocations of the others.
+        let ahead = session(&p, "AKPARENT", 3600, T0 + 10 * 60_000).await;
+        assert_eq!(code(check(&p, &ahead, T0).await), C::InvalidToken);
+        let near = session(&p, "AKPARENT", 3600, T0 + 60_000).await;
+        assert!(check(&p, &near, T0).await.is_ok());
 
         // Expired.
         assert_eq!(code(check(&p, &s, T0 + HOUR_MS).await), C::ExpiredToken);
@@ -631,5 +669,17 @@ mod tests {
         // A session cannot be the parent of a session (no chaining).
         let chained = session(&p, &a.access_key, 3600, T0).await;
         assert_eq!(code(check(&p, &chained, T0 + 1).await), C::InvalidToken);
+    }
+
+    /// Audit S3-6-2 N17: unsigned requests share one in-flight limit per
+    /// IPv4 address and per IPv6 /64.
+    #[test]
+    fn anonymous_requests_are_limited_per_address_and_ipv6_prefix() {
+        let k = |s: &str| anonymous_permit_key(s.parse().unwrap());
+        assert_eq!(k("192.0.2.7"), "anon:192.0.2.7");
+        assert_ne!(k("192.0.2.7"), k("192.0.2.8"));
+        assert_eq!(k("2001:db8:1:2::1"), k("2001:db8:1:2:ffff:1:2:3"));
+        assert_ne!(k("2001:db8:1:2::1"), k("2001:db8:1:3::1"));
+        assert_eq!(k("::ffff:192.0.2.7"), "anon:192.0.2.7");
     }
 }

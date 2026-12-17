@@ -47,10 +47,13 @@
 #   S3_STAGES=g4 S3_VOLUME=/dev/shm/tf-s3-vol S3_DURABILITY=relaxed ./scripts/s3-gates.sh
 #   S3_GATES_UPDATE_RATCHET=1 S3_STAGES=g1 ./scripts/s3-gates.sh   # add new s3-tests passes
 #   S3_PAB=on S3_STAGES=g5 ./scripts/s3-gates.sh        # G5 in the default configuration
+#   S3_SERVER=tentaflow S3_STAGES=restore ./scripts/s3-gates.sh   # restore into a fresh node
 #
 # Variables:
 #   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
-#   S3_STAGES                default "g1 g2 g5"; "all" = "g1 g2 g3 g5"
+#   S3_STAGES                default "g1 g2 g5"; "all" = "g1 g2 g3 g5"; `restore`
+#                            (S3_SERVER=tentaflow, plan section 18.3) stops the
+#                            first node, so it runs last
 #   S3_SERVER                devserver (default) | tentaflow | external
 #   S3_SERVER_BIN            prebuilt devserver or tentaflow binary (skips cargo build)
 #   S3_GATES_PROFILE         cargo profile of the server build (default release-fast)
@@ -78,8 +81,8 @@
 #   S3_GATES_LOCK_FILE       one run per host at a time (flock)
 #
 # Exit code: 0 no FAIL (BLOCKED scenarios of later waves are allowed),
-# 1 at least one FAIL, 3 blocked (no docker, other run holds the lock,
-# stage BLOCKED as a whole).
+# 1 at least one FAIL, 2 bad input (S3_PAB other than on/off), 3 blocked
+# (no docker, other run holds the lock, stage BLOCKED as a whole).
 # =============================================================================
 set -uo pipefail
 
@@ -97,6 +100,16 @@ if command -v flock >/dev/null 2>&1; then
     fi
 fi
 
+export S3_PAB="${S3_PAB:-off}"
+# Any other value would match no `@pab-` mode, so every mode-bound scenario
+# would be skipped instead of judged.
+case "$S3_PAB" in
+    on | off) ;;
+    *)
+        echo "[s3-gates] S3_PAB must be 'on' or 'off', not '$S3_PAB'" >&2
+        exit 2
+        ;;
+esac
 LOG_DIR="${LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/tf-s3-gates.XXXXXX")}"
 mkdir -p "$LOG_DIR"
 LOG_DIR="$(cd "$LOG_DIR" && pwd)"
@@ -108,7 +121,6 @@ S3_PORT="${S3_PORT:-19300}"
 S3_PLAIN_PORT="${S3_PLAIN_PORT:-19301}"
 S3_TF_API_PORT="${S3_TF_API_PORT:-19310}"
 S3_DURABILITY="${S3_DURABILITY:-strict}"
-export S3_PAB="${S3_PAB:-off}"
 S3_KEEP_STACK="${S3_KEEP_STACK:-0}"
 export S3_G2_BIG_MB="${S3_G2_BIG_MB:-1024}"
 export S3_G3_ROWS="${S3_G3_ROWS:-10000000}"
@@ -123,6 +135,7 @@ declare -a GATE_STATUS=()
 FAIL=0
 HARD_BLOCKED=0
 SERVER_PID=""
+TF_BIN=""
 
 log() { echo "[s3-gates] $*"; }
 
@@ -160,7 +173,8 @@ cleanup() {
     fi
     # The scratch node's home holds its master key and the env file holds the
     # key secrets: neither outlives the run.
-    rm -rf "$LOG_DIR/tf-home" "$LOG_DIR/keys.env"
+    rm -rf "$LOG_DIR/tf-home" "$LOG_DIR/keys.env" "$LOG_DIR/tf-home-b" "$LOG_DIR/restore.env" \
+        "$LOG_DIR/vol-restored"
 }
 trap cleanup EXIT
 
@@ -297,6 +311,7 @@ start_tentaflow() {
         target="$(cargo_target_dir)" || return 1
         bin="$target/$S3_GATES_PROFILE/tentaflow"
     fi
+    TF_BIN="$bin"
     make_certs || { record "s3: certificates" FAIL; return 1; }
     local home="$LOG_DIR/tf-home" vol="${S3_VOLUME:-$LOG_DIR/vol}"
     [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
@@ -393,6 +408,15 @@ judge_stage() {
                 esac
             done
             if [[ $ok -eq 0 ]]; then
+                # The driver skips a scenario outside its modes. A RESULT for
+                # one means the driver and this list disagree: judged as a
+                # FAIL, so a failure there is never hidden as "not this mode".
+                got="$(grep -E "^RESULT $sid( |$)" "$LOG_DIR/results.txt" 2>/dev/null | tail -n 1)"
+                if [[ -n "$got" ]]; then
+                    record "$sid (ran outside its modes $modes: $(echo "$got" | cut -d' ' -f3-))" FAIL
+                    fail=$((fail + 1))
+                    continue
+                fi
                 record "$sid (only $modes: ${rest#* })" "BLOCKED $S3_SERVER@pab-$S3_PAB"
                 blocked=$((blocked + 1))
                 continue
@@ -483,6 +507,99 @@ stage_g3() {
     judge_stage g3
 }
 
+# Restore into a fresh node (plan section 18.3, owner decisions P12-P15):
+# objects with legal hold, GOVERNANCE and COMPLIANCE, versions, multipart and
+# SSE-C on the first node and its key bundle; the first node stops; its volume
+# is copied with every file time set two days back (older than the sweeper's
+# grace, as on a copy from a backup); a fresh node (new home, new instance)
+# refuses the volume, claims it, registers its buckets again, imports the
+# bundle and restarts; the objects read back, an open upload completes and
+# the sweeper removed nothing but leftovers of uploads completed before.
+stage_restore() {
+    if [[ "$S3_SERVER" != "tentaflow" ]]; then
+        judge_stage restore
+        return
+    fi
+    run_driver "restore seed" compose_run py -c "python3 /gates/restore/objects.py seed"
+    if ! grep -qE '^RESULT restore\.seed PASS' "$LOG_DIR/results.txt"; then
+        judge_stage restore
+        return
+    fi
+    log "restore: stopping the first node"
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null
+    SERVER_PID=""
+    local vol="${S3_VOLUME:-$LOG_DIR/vol}" copy="$LOG_DIR/vol-restored" home="$LOG_DIR/tf-home-b"
+    rm -rf "$copy" "$home"
+    cp -a "$vol" "$copy" || { record "restore: copy of the volume" FAIL; return; }
+    python3 - "$copy" <<'PY'
+import os, sys, time
+old = time.time() - 2 * 86400
+for d, dirs, files in os.walk(sys.argv[1]):
+    for n in dirs + files:
+        os.utime(os.path.join(d, n), (old, old), follow_symlinks=False)
+PY
+    # SQLite side files come and go with the connections; every other file
+    # (data, bucket databases, uploads) must survive the restore.
+    local listing='find . -type f ! -name "*-wal" ! -name "*-shm" ! -name "*-journal"'
+    (cd "$copy" && eval "$listing" | LC_ALL=C sort) >"$LOG_DIR/restore-files-before.txt"
+    mkdir -p "$home"
+    log "restore: starting a fresh node on a copy of the volume (home $home)"
+    (cd "$home" && HOME="$home" RUST_LOG="${RUST_LOG:-info}" exec "$TF_BIN" --home "$home" \
+        --config "$home/config.toml" --port "$S3_TF_API_PORT" --no-mesh) >"$LOG_DIR/server-b.log" 2>&1 &
+    SERVER_PID=$!
+    run_driver "restore node" python3 "$GATES/restore/node_b.py" --api "127.0.0.1:$S3_TF_API_PORT" \
+        --env-out "$LOG_DIR/restore.env" --volume "$copy" --bind "$S3_HOST:$S3_PORT" \
+        --plain-bind "$S3_HOST:$S3_PLAIN_PORT" --cert "$TFS3_WORK/certs/server.pem" \
+        --key "$TFS3_WORK/certs/server.key" --work "$TFS3_WORK/data"
+    if [[ -f "$LOG_DIR/restore.env" ]] && wait_port "$S3_ENDPOINT"; then
+        # Two sweeper passes have run by now (start and restart). The listing
+        # comes before `verify`, which completes the pending upload and so
+        # legitimately consumes its part files.
+        (cd "$copy" && eval "$listing" | LC_ALL=C sort) >"$LOG_DIR/restore-files-after.txt"
+        set -a
+        # shellcheck disable=SC1091
+        source "$LOG_DIR/restore.env"
+        set +a
+        run_driver "restore verify" compose_run -e S3_RESTORE_AK -e S3_RESTORE_SK py \
+            -c "python3 /gates/restore/objects.py verify"
+        # Parts of an upload completed on the first node stay on the copy when
+        # that node stopped within its 30 s delete grace: interrupted writes
+        # of a known bucket, which the sweeper removes (P12). Any other file
+        # gone, or a removal of data files or bucket trees, fails.
+        python3 - "$LOG_DIR/restore-files-before.txt" "$LOG_DIR/restore-files-after.txt" \
+            "$TFS3_WORK/data/restore/manifest.json" "$LOG_DIR/server-b.log" <<'PY' |
+import json, re, sys
+before = set(open(sys.argv[1]).read().split())
+after = set(open(sys.argv[2]).read().split())
+done = set(json.load(open(sys.argv[3]))["completed_uploads"])
+log = open(sys.argv[4], errors="replace").read()
+
+
+def leftover(p):
+    parts = p.split("/")
+    return p.startswith("./.tfs3/tmp/mpu/") and len(parts) == 7 and parts[5] in done
+
+
+gone = sorted(before - after)
+bad = [p for p in gone if not leftover(p)]
+removals = re.findall(r"data_files: (\d+), bucket_trees: (\d+)", log)
+data = sum(int(d) + int(t) for d, t in removals)
+if bad or data:
+    print(f"RESULT restore.sweeper FAIL gone: {' '.join(bad[:5])} data files or trees removed: {data}")
+else:
+    print(f"RESULT restore.sweeper PASS {len(before) - len(gone)} of {len(before)} files of the copy "
+          f"(two days old) kept; removed only {len(gone)} part file(s) of the upload completed "
+          f"on the first node; no data file, database or part of the open upload")
+PY
+            tee -a "$LOG_DIR/results.txt"
+    fi
+    if grep -qE 'panicked at' "$LOG_DIR/server-b.log" 2>/dev/null; then
+        record "restore: second node log without panics" FAIL
+    fi
+    judge_stage restore
+}
+
 stage_g4() {
     # Information only (owner decision 15.12: no durable 500 MB/s verdict on rig26).
     run_driver "g4 warp" bash "$GATES/g4/run.sh"
@@ -505,6 +622,7 @@ elif start_server; then
             g3) stage_g3 ;;
             g4) stage_g4 ;;
             g5) stage_g5 ;;
+            restore) stage_restore ;;
             *) record "s3: unknown stage '$stage'" FAIL ;;
         esac
     done

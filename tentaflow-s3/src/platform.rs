@@ -32,6 +32,13 @@ pub struct Principal {
     /// temporary access key; `access_key` is then the parent key's.
     #[serde(default)]
     pub session_key: Option<String>,
+    /// `RoleSessionName` of that session (audit entries name it, P11).
+    #[serde(default)]
+    pub session_name: Option<String>,
+    /// The host's organization the caller acts in, when the host has
+    /// several; a new bucket records it.
+    #[serde(default)]
+    pub tenant: Option<String>,
 }
 
 impl Principal {
@@ -43,6 +50,8 @@ impl Principal {
             display_name: "anonymous".to_string(),
             policy_ids: Vec::new(),
             session_key: None,
+            session_name: None,
+            tenant: None,
         }
     }
 
@@ -95,7 +104,11 @@ pub struct SecuritySettings {
     pub sts_max_session_secs: u32,
     /// Sessions issued at or before this instant (ms) are refused: set when
     /// STS is switched on or off and by "revoke all sessions", so a
-    /// re-enabled STS never revives an old token.
+    /// re-enabled STS never revives an old token. Not part of the stored
+    /// settings: the host keeps it apart and only moves it forward (audit
+    /// S3-6-2 N10), so a settings change made from an older copy never
+    /// lowers it.
+    #[serde(skip)]
     pub sts_not_before_ms: i64,
 }
 
@@ -165,14 +178,20 @@ pub struct BucketRecord {
     /// so it would block erasure under GDPR art. 17).
     #[serde(default)]
     pub compliance_archive: bool,
+    /// The host's organization the bucket belongs to (its creator's), kept
+    /// in the bucket's database so a bucket registered again from the
+    /// volume stays in it.
+    #[serde(default)]
+    pub tenant: Option<String>,
 }
 
 /// A security-relevant change for the host's main audit log (not the access
-/// log): GOVERNANCE bypass, retention and legal hold changes.
-#[derive(Debug, Clone)]
+/// log): GOVERNANCE bypass, retention and legal hold changes. Entries of
+/// bucket changes pass through the bucket's audit outbox (stored as JSON).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
     /// E.g. `s3.lock.bypass`, `s3.retention.change`, `s3.legal_hold.set`.
-    pub action: &'static str,
+    pub action: String,
     pub principal: Option<Principal>,
     pub bucket: String,
     pub key: Option<String>,
@@ -228,6 +247,17 @@ pub trait Platform: Send + Sync + 'static {
     /// `BucketAlreadyExists` when the name is taken.
     async fn create_bucket(&self, record: BucketRecord) -> Result<()>;
     async fn delete_bucket(&self, name: &str) -> Result<()>;
+    /// Registers a bucket found on this node's volume again under its own id
+    /// (restore, owner decision P12). The default registers it like a new
+    /// bucket; a host that keeps registrations of other nodes moves an
+    /// existing registration with the same id to this node instead.
+    async fn adopt_bucket(
+        &self,
+        record: BucketRecord,
+        _principal: Option<&Principal>,
+    ) -> Result<()> {
+        self.create_bucket(record).await
+    }
 
     /// 32-byte key sealing listing continuation tokens of this instance.
     fn token_key(&self) -> [u8; 32];
@@ -247,7 +277,7 @@ pub trait Platform: Send + Sync + 'static {
     /// unrecorded).
     async fn audit(&self, ev: AuditEvent) -> Result<()> {
         tracing::info!(
-            action = ev.action,
+            action = %ev.action,
             bucket = %ev.bucket,
             key = ev.key.as_deref().unwrap_or("-"),
             version_id = ev.version_id.as_deref().unwrap_or("-"),
@@ -287,14 +317,24 @@ pub trait Platform: Send + Sync + 'static {
         false
     }
 
-    /// Checks the principals the `Deny` statements of a new bucket policy
-    /// name (`arn:aws:iam::...` forms, the parser checked their syntax): one
-    /// this instance does not know (another organization, a misspelled login,
-    /// a deleted key) would deny nobody, so the policy is refused with
-    /// `MalformedPolicy` instead of being stored as a silent no-op. `Allow`
-    /// statements naming unknown callers grant nothing and stay accepted.
-    async fn check_deny_principals(&self, _principals: &[&str]) -> Result<()> {
-        Ok(())
+    /// Binds the principals a new bucket policy names (`arn:aws:iam::...`
+    /// forms, the parser checked their syntax; `true` = a Deny names it) to
+    /// the ids `Principal::policy_ids` carry: a `user/` or `group/` name to
+    /// the immutable id of that account or group, so a rename keeps the
+    /// policy's meaning and a name created later inherits nothing (audit
+    /// S3-6-2 N9). A principal this instance does not know is refused with
+    /// `MalformedPolicy`: a Deny naming it would deny nobody, an Allow of a
+    /// login or group would wait for someone to take the name. An Allow of
+    /// an unknown key (random ids, never reused) grants nothing and stays.
+    /// The default binds every name to itself.
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        Ok(principals
+            .iter()
+            .map(|(p, _)| (p.to_string(), p.to_string()))
+            .collect())
     }
 
     /// STS sessions of this parent key issued at or before this instant
@@ -351,7 +391,12 @@ pub struct StaticPlatform {
     revoked_sessions: RwLock<HashMap<String, i64>>,
     audit_fails: std::sync::atomic::AtomicBool,
     keks_unreadable: std::sync::atomic::AtomicBool,
+    /// The latest audit entries, newest last (at most [`AUDIT_KEPT`]).
+    audited: parking_lot::Mutex<std::collections::VecDeque<AuditEvent>>,
 }
+
+/// Audit entries a [`StaticPlatform`] keeps for inspection.
+const AUDIT_KEPT: usize = 1000;
 
 /// Instance keys of a [`StaticPlatform`]; the last of each list is current.
 #[derive(Default, Serialize, Deserialize)]
@@ -386,6 +431,8 @@ impl StaticPlatform {
                     display_name: ak.clone(),
                     policy_ids: vec![format!("arn:aws:iam::{ak}:root")],
                     session_key: None,
+                    session_name: None,
+                    tenant: None,
                 };
                 (
                     ak,
@@ -428,7 +475,13 @@ impl StaticPlatform {
             revoked_sessions: RwLock::new(HashMap::new()),
             audit_fails: std::sync::atomic::AtomicBool::new(false),
             keks_unreadable: std::sync::atomic::AtomicBool::new(false),
+            audited: Default::default(),
         })
+    }
+
+    /// The audit entries written so far (the latest [`AUDIT_KEPT`]).
+    pub fn audited(&self) -> Vec<AuditEvent> {
+        self.audited.lock().iter().cloned().collect()
     }
 
     /// Makes every audit entry fail (tests of "never unrecorded").
@@ -646,30 +699,41 @@ impl Platform for StaticPlatform {
             return Err(Error::Internal("the audit log is unavailable".into()));
         }
         tracing::info!(
-            action = ev.action,
+            action = %ev.action,
             bucket = %ev.bucket,
             key = ev.key.as_deref().unwrap_or("-"),
             principal = ev.principal.as_ref().map(|p| p.owner_id.as_str()).unwrap_or("-"),
             details = %ev.details,
             "s3 audit"
         );
+        let mut kept = self.audited.lock();
+        if kept.len() == AUDIT_KEPT {
+            kept.pop_front();
+        }
+        kept.push_back(ev);
         Ok(())
     }
 
-    /// The callers of this platform are its keys, `arn:aws:iam::<key>:root`.
-    async fn check_deny_principals(&self, principals: &[&str]) -> Result<()> {
-        for p in principals {
+    /// The callers of this platform are its keys, `arn:aws:iam::<key>:root`;
+    /// their names never change, so each binds to itself.
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut out = std::collections::BTreeMap::new();
+        for (p, deny) in principals {
             let known = self
                 .keys
                 .values()
                 .any(|k| k.principal.policy_ids.iter().any(|id| id == p));
-            if !known {
+            if !known && (*deny || crate::policy::needs_binding(p)) {
                 return Err(Error::MalformedPolicy(format!(
-                    "Deny names {p}, which is not a principal of this instance"
+                    "the policy names {p}, which is not a principal of this instance"
                 )));
             }
+            out.insert(p.to_string(), p.to_string());
         }
-        Ok(())
+        Ok(out)
     }
 
     async fn sessions_revoked_until(&self, parent: &str) -> Result<i64> {

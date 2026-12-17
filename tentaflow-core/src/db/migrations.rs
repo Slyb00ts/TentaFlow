@@ -1400,6 +1400,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
         ),
         (225, "s3_instance_keys", MigrationStep::Sql(S3_INSTANCE_KEYS)),
+        (
+            226,
+            "s3_removed_instances_and_host_announcements",
+            MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
+        ),
     ]
 }
 
@@ -2421,6 +2426,32 @@ CREATE TABLE IF NOT EXISTS s3_instance_keys (
     retired_at    INTEGER,
     PRIMARY KEY (instance_id, kind, key_id)
 );
+"#;
+
+/// v226 - after the second audit of S3-6 (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md,
+/// owner decision P13 and finding N4). Both local, never replicated.
+/// `s3_removed_instances`: an instance removed on this node; its keys stay in
+/// `s3_instance_keys` ("keys of a removed instance") until an administrator of
+/// that organization exports and purges them. `s3_host_announcements`: the
+/// first time this node saw a node announce itself as a host of an instance
+/// (a `__s3_node/<node>` settings row), so the console can warn. The hosts
+/// known before this migration are recorded with `seen_at` 0: they are not
+/// news, and a warning about each of them would bury a real one.
+const S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_removed_instances (
+    instance_id TEXT PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    removed_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS s3_host_announcements (
+    instance_id TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    seen_at     INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, node_id)
+);
+INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
+    SELECT addon_id, substr(key, 11), 0 FROM addon_config
+    WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
 "#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -15695,7 +15726,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 225);
+        assert_eq!(head, 226);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15716,7 +15747,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 46);
+        assert_eq!(applied_after_179.len(), 47);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15751,6 +15782,10 @@ mod tests {
         assert_eq!(applied_after_179[43], "s3_storage");
         assert_eq!(applied_after_179[44], "s3_bucket_compliance_archive");
         assert_eq!(applied_after_179[45], "s3_instance_keys");
+        assert_eq!(
+            applied_after_179[46],
+            "s3_removed_instances_and_host_announcements"
+        );
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

@@ -765,12 +765,15 @@ def sts_revoked(api):
 
 
 def key_bundle(api):
-    # P9: every instance key sealed with a passphrase; the import of the same
-    # bundle finds every key already present; a wrong passphrase, a short one
-    # and a damaged bundle are refused.
+    # P9, P15: every KEK sealed with a passphrase, no STS key; the import of
+    # the same bundle finds every KEK already present and makes a new STS
+    # key, so sessions issued before end; a wrong passphrase, a short one and
+    # a damaged bundle are refused.
     f = []
     keys = api.s3("SecurityGetRequest", {"instance_id": INST})["keys"]
-    ids = sorted(f"{k['kind']}:{k['key_id']}" for k in keys)
+    ids = sorted(f"{k['kind']}:{k['key_id']}" for k in keys if k["kind"] == "kek")
+    sts_before = [k["key_id"] for k in keys if k["kind"] == "sts" and k["current"]]
+    before = session("before-import")
     pp = "g5 bundle " + uuid.uuid4().hex
     if (e := api_error(lambda: api.s3("KeyBundleExportRequest",
                                       {"instance_id": INST, "passphrase": "short"}))) is None:
@@ -793,8 +796,13 @@ def key_bundle(api):
         f.append("a damaged bundle was imported")
     r = api.s3("KeyBundleImportRequest", {"instance_id": INST, "bundle": text, "passphrase": pp})
     if r["imported"] or r["replaced"] or sorted(r["already_present"]) != ids \
-            or r["source_instance_id"] != INST:
-        f.append(f"import into the same instance: {r}")
+            or r["source_instance_id"] != INST or r["ignored_sts"] \
+            or not r["sts_key_id"] or [r["sts_key_id"]] == sts_before:
+        f.append(f"import into the same instance: {r} (STS key before {sts_before})")
+    if (got := reads(before)) is None:
+        f.append("a session issued before the import still reads")
+    if (got := reads(session("after-import"))) is not None:
+        f.append(f"session issued after the import: {got}")
     return f
 
 
@@ -806,6 +814,10 @@ def volume_encryption(api):
     state = sec.get("volume_encryption")
     if state not in ("encrypted", "not_encrypted", "unknown") or not sec.get("volume_encryption_detail"):
         f.append(f"volume encryption {state!r} ({sec.get('volume_encryption_detail')!r})")
+    # N6: the access log lives in the node's home, not on the volume.
+    logs = sec.get("data_dir_encryption")
+    if logs not in ("encrypted", "not_encrypted", "unknown") or not sec.get("data_dir_encryption_detail"):
+        f.append(f"access log directory encryption {logs!r} ({sec.get('data_dir_encryption_detail')!r})")
     keys = api.s3("SecurityGetRequest", {"instance_id": INST})["keys"]
     kek = [k for k in keys if k["kind"] == "kek" and k["current"]]
     if len(kek) != 1 or not isinstance(kek[0].get("data_keys_here"), int) or kek[0]["data_keys_here"] < 1:
@@ -814,7 +826,58 @@ def volume_encryption(api):
     if any(k.get("data_keys_here") is not None for k in sts_keys):
         f.append(f"STS keys with data keys: {sts_keys}")
     if not f:
-        print(f"  volume of the gate: {state} ({sec['volume_encryption_detail']})")
+        print(f"  volume of the gate: {state} ({sec['volume_encryption_detail']}); "
+              f"access log: {logs} ({sec['data_dir_encryption_detail']})")
+    return f
+
+
+def legal_hold_removal(api):
+    # P11: setting a legal hold is a write; removing it needs admin rights on
+    # the bucket (the owner here), never a policy grant, and an explicit Deny
+    # of s3:PutObjectLegalHold still binds the owner.
+    f = []
+    alt_ak, alt_sk = os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"]
+    alt = client(alt_ak, alt_sk)
+    lb = f"g5-hold-{uuid.uuid4().hex[:8]}"
+    s3.create_bucket(Bucket=lb, ObjectLockEnabledForBucket=True)
+    api.s3("AclSetRequest", {"instance_id": INST, "bucket": lb, "grant": {
+        "subject_type": "key", "subject_id": alt_ak, "action": "write", "effect": "allow"}})
+    vid = s3.put_object(Bucket=lb, Key="h", Body=b"h")["VersionId"]
+    hold = lambda cl, st: cl.put_object_legal_hold(  # noqa: E731
+        Bucket=lb, Key="h", VersionId=vid, LegalHold={"Status": st})
+    try:
+        try:
+            hold(alt, "ON")
+        except ClientError as e:
+            f.append(f"setting the hold with a write grant: {err(e)}")
+        if (r := refused(lambda: hold(alt, "OFF"))) is not None:
+            f.append(f"removing it with a write grant: {r}")
+        policy = {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Principal": {"AWS": [os.environ["S3_ALT_ARN"]]},
+             "Action": "s3:PutObjectLegalHold", "Resource": f"arn:aws:s3:::{lb}/*"},
+            {"Effect": "Deny", "Principal": {"AWS": [os.environ["S3_MAIN_ARN"]]},
+             "Action": "s3:PutObjectLegalHold", "Resource": f"arn:aws:s3:::{lb}/*"}]}
+        s3.put_bucket_policy(Bucket=lb, Policy=json.dumps(policy))
+        if (r := refused(lambda: hold(alt, "OFF"))) is not None:
+            f.append(f"removing it with a policy grant: {r}")
+        if (r := refused(lambda: hold(s3, "OFF"))) is not None:
+            f.append(f"the owner removing it under an explicit Deny: {r}")
+        s3.delete_bucket_policy(Bucket=lb)
+        try:
+            hold(s3, "OFF")
+        except ClientError as e:
+            f.append(f"the owner removing it: {err(e)}")
+        st = s3.get_object_legal_hold(Bucket=lb, Key="h", VersionId=vid)["LegalHold"]["Status"]
+        if st != "OFF":
+            f.append(f"legal hold after the owner removed it: {st}")
+    finally:
+        try:
+            s3.delete_bucket_policy(Bucket=lb)
+            hold(s3, "OFF")
+        except ClientError:
+            pass
+        s3.delete_object(Bucket=lb, Key="h", VersionId=vid)
+        s3.delete_bucket(Bucket=lb)
     return f
 
 
@@ -825,10 +888,16 @@ if TENTAFLOW:
              "and disabling the parent key (also once enabled again)",
              lambda: sts_revoked(api))
     scenario("g5.key-bundle",
-             "bundle of every key; same bundle imports as already present; bad passphrase or bundle refused",
+             "bundle of every KEK and no STS key; same bundle imports as already present with a new STS "
+             "key that ends older sessions; bad passphrase or bundle refused",
              lambda: key_bundle(api))
-    scenario("g5.volume-encryption", "encrypted | not_encrypted | unknown, data keys per KEK",
+    scenario("g5.volume-encryption",
+             "encrypted | not_encrypted | unknown for the volume and the access log, data keys per KEK",
              lambda: volume_encryption(api))
+    scenario("g5.legal-hold-off",
+             "a write grant sets a legal hold but cannot remove it, nor can a policy grant; "
+             "the owner can, unless an explicit Deny says otherwise",
+             lambda: legal_hold_removal(api))
 
 
 def pab_instance_default():
