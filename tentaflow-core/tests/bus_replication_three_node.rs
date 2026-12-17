@@ -130,8 +130,11 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use tentaflow_core::bus::replication::assignment::PartitionAssignment;
 use tentaflow_core::bus::replication::election::LogPosition;
 use tentaflow_core::bus::replication::follower::FollowerConfig;
-use tentaflow_core::bus::replication::forward::ForwardedPublishHandler;
-use tentaflow_core::bus::replication::frames::{self, ReplFrame, ReplHello, ReplReject};
+use tentaflow_core::bus::replication::forward::{ForwardUnavailable, ForwardedPublishHandler};
+use tentaflow_core::bus::replication::frames::{
+    self, CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
+    ProduceForwardReply, ReplFrame, ReplHello, ReplReject, StatsQueryForward, StatsQueryReply,
+};
 use tentaflow_core::bus::replication::glue::{
     AuditLogReplAudit, GlueFollowerFactory, GlueLeaderFactory, PartitionProvider,
 };
@@ -141,10 +144,11 @@ use tentaflow_core::bus::replication::manager::{
     ReplicationManager, ReplicationManagerConfig, Transport,
 };
 use tentaflow_core::bus::replication::metrics::LeaderMetrics;
-use tentaflow_core::bus::topics::{AckGuarantee, Acks, TopicOptions};
+use tentaflow_core::bus::topics::{AckGuarantee, Acks, TopicOptions, WriteRule};
 use tentaflow_core::bus::{
-    BusAction, BusCallContext, BusInitConfig, BusService, BusServiceError, ConsumerConfig,
-    PartitionRole, PublishBatch, PublishRecord, ReplError, ReplicationCoordinator, TopicPartition,
+    AckOutcome, BusAction, BusCallContext, BusInitConfig, BusService, BusServiceError,
+    ConsumerConfig, ExpectedLeader, NodeForwarding, PartitionRole, PublishBatch, PublishRecord,
+    ReplError, ReplicationCoordinator, ReplicationSnapshot, TopicPartition, WriteTerm,
 };
 use tentaflow_core::db::DbPool;
 use tentaflow_core::sync::ledger::OperationId;
@@ -4128,4 +4132,395 @@ async fn a_replica_whose_mesh_failed_to_start_writes_nothing_until_a_retry_wires
     }
     shutdown_all(&nodes);
     drop(mesh);
+}
+
+// ===== Round 3, blocker 1: the append and its first wait share one term ====
+
+/// Node A's coordinator with one write that is held: after the write is
+/// admitted (`preflight_rule`) `on_admitted` runs once, and the write's
+/// first wait for copies (`await_acks_rule`) does not start until
+/// `release` is sent. Everything else is A's own `ReplicationManager`.
+struct HeldWrite {
+    inner: Arc<dyn ReplicationCoordinator>,
+    armed: AtomicBool,
+    hold: AtomicBool,
+    paused: AtomicBool,
+    on_admitted: Box<dyn Fn() + Send + Sync>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl ReplicationCoordinator for HeldWrite {
+    fn role(&self, org: &str, topic: &str, partition: u32) -> PartitionRole {
+        self.inner.role(org, topic, partition)
+    }
+    fn preflight(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        acks: Acks,
+    ) -> Result<u32, ReplError> {
+        self.inner.preflight(org, topic, partition, acks)
+    }
+    fn preflight_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        rule: WriteRule,
+    ) -> Result<WriteTerm, ReplError> {
+        let term = self.inner.preflight_rule(org, topic, partition, rule)?;
+        if self.armed.swap(false, Ordering::SeqCst) {
+            (self.on_admitted)();
+            self.hold.store(true, Ordering::SeqCst);
+        }
+        Ok(term)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn await_acks_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        next_offset: u64,
+        rule: WriteRule,
+        term: WriteTerm,
+        timeout: Duration,
+    ) -> Result<AckOutcome, ReplError> {
+        if self.hold.swap(false, Ordering::SeqCst) {
+            self.paused.store(true, Ordering::SeqCst);
+            if let Some(release) = self.release.lock().take() {
+                let _ = release.recv();
+            }
+        }
+        self.inner
+            .await_acks_rule(org, topic, partition, next_offset, rule, term, timeout)
+    }
+    fn note_offset_commit(
+        &self,
+        org: &str,
+        group: &str,
+        topic: &str,
+        partition: u32,
+        offset: u64,
+        attempts: u32,
+    ) {
+        self.inner
+            .note_offset_commit(org, group, topic, partition, offset, attempts)
+    }
+    fn note_dlq_handled(&self, org: &str, dlq_topic: &str, partition: u32, offset: u64) {
+        self.inner
+            .note_dlq_handled(org, dlq_topic, partition, offset)
+    }
+    fn note_group_rows_changed(&self, org: &str, topic: &str) {
+        self.inner.note_group_rows_changed(org, topic)
+    }
+    fn evict_node_from_replica_sets(
+        &self,
+        node_id: &str,
+        reason: &'static str,
+    ) -> Result<u32, ReplError> {
+        self.inner.evict_node_from_replica_sets(node_id, reason)
+    }
+    fn transfer_leader(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+    ) -> Result<u32, ReplError> {
+        self.inner.transfer_leader(org, topic, partition, target)
+    }
+    fn transfer_leader_restoring(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .transfer_leader_restoring(org, topic, partition, target, replicas)
+    }
+    fn transfer_leader_expecting(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+        replicas: &[String],
+        expected: &ExpectedLeader,
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .transfer_leader_expecting(org, topic, partition, target, replicas, expected)
+    }
+    fn replica_record_gap(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        node: &str,
+    ) -> Option<u64> {
+        self.inner.replica_record_gap(org, topic, partition, node)
+    }
+    fn check_transfer(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+    ) -> Result<(), ReplError> {
+        self.inner.check_transfer(org, topic, partition, target)
+    }
+    fn add_replicas(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        expected_epoch: u32,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .add_replicas(org, topic, partition, expected_epoch, replicas)
+    }
+    fn reassign(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: Option<u32>,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner.reassign(org, topic, partition, replicas)
+    }
+    fn reorder_replicas(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        expected_epoch: u32,
+        order: &[String],
+    ) -> Result<Option<u32>, ReplError> {
+        self.inner
+            .reorder_replicas(org, topic, partition, expected_epoch, order)
+    }
+    fn snapshot(&self, org: &str, topic: Option<&str>) -> ReplicationSnapshot {
+        self.inner.snapshot(org, topic)
+    }
+    fn local_node_id(&self) -> String {
+        self.inner.local_node_id()
+    }
+    fn isr_shrink_total(&self) -> u64 {
+        self.inner.isr_shrink_total()
+    }
+    fn can_forward_publish(&self) -> bool {
+        self.inner.can_forward_publish()
+    }
+    fn forward_publish(
+        &self,
+        target: &str,
+        request: ProduceForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<ProduceForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_publish(target, request, timeout, still_valid)
+    }
+    fn forward_consume(
+        &self,
+        target: &str,
+        request: ConsumeForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<ConsumeForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_consume(target, request, timeout, still_valid)
+    }
+    fn forward_commit(
+        &self,
+        target: &str,
+        request: CommitForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<CommitForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_commit(target, request, timeout, still_valid)
+    }
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
+        self.inner
+            .forward_stats_query(target, request, timeout, still_valid)
+    }
+    fn assigned_leader(&self, org_id: &str, topic: &str, partition: u32) -> Option<(String, u32)> {
+        self.inner.assigned_leader(org_id, topic, partition)
+    }
+    fn assigned_leader_read(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+    ) -> Result<Option<(String, u32)>, ()> {
+        self.inner.assigned_leader_read(org_id, topic, partition)
+    }
+    fn assignment_generation(&self) -> u64 {
+        self.inner.assignment_generation()
+    }
+    fn wait_for_assignment_change(&self, seen: u64, timeout: Duration) -> bool {
+        self.inner.wait_for_assignment_change(seen, timeout)
+    }
+    fn node_reachable(&self, node_id: &str) -> bool {
+        self.inner.node_reachable(node_id)
+    }
+    fn node_forwarding(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.inner.node_forwarding(nodes, probe_within)
+    }
+    fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.inner.node_bridge_support(nodes, probe_within)
+    }
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
+        self.inner
+            .node_feature_support(nodes, probe_within, feature)
+    }
+    fn leader_counts(&self) -> HashMap<String, u32> {
+        self.inner.leader_counts()
+    }
+    fn instance_assignments(&self) -> Result<Vec<PartitionAssignment>, ReplError> {
+        self.inner.instance_assignments()
+    }
+}
+
+/// Moves the leadership of partition 0 from `from` to `to`, asking again
+/// while the target is not ready for it.
+async fn transfer_leadership(from: &TestNode, to: &str) -> u32 {
+    for _ in 0..100 {
+        let (manager, target) = (Arc::clone(&from.manager), to.to_string());
+        let done = tokio::task::spawn_blocking(move || {
+            ReplicationCoordinator::transfer_leader(&*manager, ORG, TOPIC, 0, &target)
+        })
+        .await
+        .expect("transfer task");
+        match done {
+            Ok(epoch) => return epoch,
+            Err(
+                ReplError::NoAssignment { .. }
+                | ReplError::NotAReplica { .. }
+                | ReplError::TransferTargetBehind { .. },
+            ) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(e) => panic!("transfer {} -> {to}: {e:?}", from.id),
+        }
+    }
+    panic!("the transfer to {to} kept being refused");
+}
+
+/// The review's round 2 blocker 1, on three real nodes. RF 3, `majority`,
+/// A leads. A admits X, is cut off from B and C before X can reach them,
+/// and appends X at offset k; its publish thread is then held before it
+/// reads the handle to wait on. Meanwhile B or C is elected, writes Y at k
+/// onto both of them, A comes back, gives up X for Y, and leadership moves
+/// back to A, whose copies all hold offset k+1. Released, the write of X
+/// waits under a leadership that is not the one it was admitted under: it
+/// must not be acknowledged (it is uncertain), and every copy keeps Y at k.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_held_across_a_lost_and_regained_leadership_is_never_acknowledged() {
+    let (nodes, _ledger, registry) = build_cluster_guaranteeing(
+        1,
+        Acks::Quorum,
+        AckGuarantee::Majority,
+        &["A", "B", "C"],
+        |_| "A".to_string(),
+    )
+    .await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+        "replication never came up"
+    );
+    let a = find_node(&nodes, "A");
+    assert!(
+        publish_until_accepted(a, "first", Duration::from_secs(10)).await,
+        "A never acknowledged the first write"
+    );
+    let k = log_end_offset(a, 0);
+
+    let (release, released) = std::sync::mpsc::channel();
+    let cut_from = Arc::clone(&registry);
+    let held = Arc::new(HeldWrite {
+        inner: Arc::clone(&a.manager) as Arc<dyn ReplicationCoordinator>,
+        armed: AtomicBool::new(true),
+        hold: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        on_admitted: Box::new(move || {
+            cut_from.cut_and_sever("A", "B");
+            cut_from.cut_and_sever("A", "C");
+        }),
+        release: Mutex::new(Some(released)),
+    });
+    a.svc
+        .set_replication(Arc::clone(&held) as Arc<dyn ReplicationCoordinator>);
+    let a_svc = Arc::clone(&a.svc);
+    let write_x = tokio::spawn(async move { publish_text_to(&a_svc, Some(0), "X").await });
+    assert!(
+        wait_until(Duration::from_secs(10), || held
+            .paused
+            .load(Ordering::SeqCst))
+        .await,
+        "the write of X never reached its wait"
+    );
+    assert_eq!(log_end_offset(a, 0), k + 1, "X is appended on A alone");
+
+    // B or C takes over and writes Y at k on both. Nothing is published
+    // through A, which may still take itself for the leader.
+    assert_eq!(nodes[0].id, "A");
+    let successor = leader_accepting(&nodes[1..], "Y", Duration::from_secs(30))
+        .await
+        .expect("B or C leads and acknowledges Y");
+
+    // A comes back, gives X up for Y, and leads again.
+    registry.heal();
+    assert!(
+        wait_until(Duration::from_secs(30), || text_payloads(a)
+            == ["first", "Y"])
+        .await,
+        "A never took Y in place of X: {:?}",
+        text_payloads(a)
+    );
+    transfer_leadership(successor, "A").await;
+    assert!(
+        wait_until(Duration::from_secs(30), || {
+            matches!(a.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. })
+                && high_watermark(a, 0) >= k + 1
+        })
+        .await,
+        "A does not lead with a majority holding offset k+1"
+    );
+
+    release.send(()).expect("the held write waits");
+    let outcome = tokio::time::timeout(Duration::from_secs(30), write_x)
+        .await
+        .expect("the write of X ends")
+        .expect("publish task");
+    for id in ["A", "B", "C"] {
+        assert_eq!(
+            text_payloads(find_node(&nodes, id)),
+            ["first", "Y"],
+            "{id} must hold Y at offset k"
+        );
+    }
+    shutdown_all(&nodes);
+    match outcome {
+        Err(BusServiceError::PartialPublish { source, .. })
+            if matches!(*source, BusServiceError::AckTimeout { .. }) => {}
+        other => panic!("X must end uncertain, never acknowledged: {other:?}"),
+    }
 }
