@@ -198,11 +198,11 @@ public class BusDecodeTests
 
     private static byte[] EmptyBatch()
     {
-        // {0: "empty", 1: []}
+        // {0: 1 (empty), 1: []}
         var w = new CborWriter(32);
         w.WriteMapHeader(2);
         w.WriteUInt(0);
-        w.WriteText("empty");
+        w.WriteUInt(1);
         w.WriteUInt(1);
         w.WriteArrayHeader(0);
         return w.ToArray();
@@ -284,7 +284,7 @@ public class BusDecodeTests
         var w = new CborWriter(64);
         w.WriteMapHeader(2);
         w.WriteUInt(0);
-        w.WriteText("batch");
+        w.WriteUInt(0);
         w.WriteUInt(1);
         w.WriteArrayHeader(1);
         WriteRecordWithKeyOmitted(w);
@@ -308,7 +308,7 @@ public class BusDecodeTests
         var w = new CborWriter(64);
         w.WriteMapHeader(2);
         w.WriteUInt(0);
-        w.WriteText("batch");
+        w.WriteUInt(0);
         w.WriteUInt(1);
         w.WriteArrayHeader(1);
         WriteRecordWithKeyNull(w);
@@ -325,7 +325,7 @@ public class BusDecodeTests
         var w = new CborWriter(64);
         w.WriteMapHeader(2);
         w.WriteUInt(0);
-        w.WriteText("batch");
+        w.WriteUInt(0);
         w.WriteUInt(1);
         w.WriteArrayHeader(1);
         WriteRecordWithKeyPresent(w);

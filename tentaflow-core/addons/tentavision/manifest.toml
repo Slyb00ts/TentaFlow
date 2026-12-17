@@ -1,7 +1,7 @@
 [addon]
 id = "tentavision"
 name = "TentaVision"
-version = "0.0.1"
+version = "0.0.7"
 description = "Analiza obrazu z kamer - podstawowy podgląd i zarządzanie kamerami (MVP bez AI)"
 category = "surveillance"
 keywords = ["video", "camera", "cctv", "surveillance"]

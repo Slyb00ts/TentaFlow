@@ -60,19 +60,49 @@ pub const NODE_STATUS_KEY_PREFIX: &str = "__node_status/";
 /// ("ready" | "unsupported" | "init_error"). Best-effort: a status write must
 /// never fail the reconcile that produced it.
 pub fn record_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str, detail: &str) {
-    let node_id =
-        crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
     let value = serde_json::json!({ "status": status, "detail": detail }).to_string();
     if let Err(e) = crate::db::repository::upsert_addon_config_value(
         db,
         addon_id,
-        &format!("{NODE_STATUS_KEY_PREFIX}{node_id}"),
+        &local_node_status_key(),
         &value,
         false,
         None,
     ) {
         tracing::warn!("native app '{addon_id}': node status write failed: {e}");
     }
+}
+
+/// The status THIS node recorded for `addon_id`, if any.
+pub fn node_status(db: &crate::db::DbPool, addon_id: &str) -> Option<String> {
+    let key = local_node_status_key();
+    crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(rest, _, _)| rest.is_empty())
+        .and_then(|(_, value, _)| {
+            serde_json::from_str::<serde_json::Value>(&value)
+                .ok()?
+                .get("status")?
+                .as_str()
+                .map(str::to_owned)
+        })
+}
+
+/// Drops THIS node's status row of `addon_id` when it records `status`; any
+/// other status is left alone. Best-effort, like [`record_node_status`].
+pub fn clear_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str) {
+    if node_status(db, addon_id).as_deref() == Some(status) {
+        let key = local_node_status_key();
+        if let Err(e) = crate::db::repository::delete_addon_config_value(db, addon_id, &key) {
+            tracing::warn!("addon '{addon_id}': node status clear failed: {e}");
+        }
+    }
+}
+
+fn local_node_status_key() -> String {
+    let node_id = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
+    format!("{NODE_STATUS_KEY_PREFIX}{node_id}")
 }
 
 /// One entry of the teardown manifest: what uninstall is about to remove (or
@@ -203,14 +233,22 @@ pub struct PublishedBlock {
 pub fn record_teardown_blocks(db: &crate::db::DbPool, addon_id: &str, blocks: &[PublishedBlock]) {
     let node_id = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
     let key = format!("{TEARDOWN_BLOCKS_KEY_PREFIX}{node_id}");
-    let Ok(value) = serde_json::to_string(blocks) else { return };
+    let Ok(value) = serde_json::to_string(blocks) else {
+        return;
+    };
     let current = crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)
         .ok()
-        .and_then(|rows| rows.into_iter().find(|(rest, _, _)| rest.is_empty()).map(|(_, v, _)| v));
+        .and_then(|rows| {
+            rows.into_iter()
+                .find(|(rest, _, _)| rest.is_empty())
+                .map(|(_, v, _)| v)
+        });
     if current.as_deref() == Some(value.as_str()) {
         return;
     }
-    if let Err(e) = crate::db::repository::upsert_addon_config_value(db, addon_id, &key, &value, false, None) {
+    if let Err(e) =
+        crate::db::repository::upsert_addon_config_value(db, addon_id, &key, &value, false, None)
+    {
         tracing::warn!("native app '{addon_id}': teardown blockers not published: {e}");
     }
 }
@@ -224,7 +262,11 @@ pub fn published_teardown_blocks(
     crate::db::repository::list_addon_config_prefixed(db, addon_id, TEARDOWN_BLOCKS_KEY_PREFIX)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(node, value, _)| serde_json::from_str(&value).ok().map(|blocks| (node, blocks)))
+        .filter_map(|(node, value, _)| {
+            serde_json::from_str(&value)
+                .ok()
+                .map(|blocks| (node, blocks))
+        })
         .collect()
 }
 
@@ -252,7 +294,11 @@ pub struct PeerForTeardown {
 /// `LOST` for a node that never told one (its id is never shown).
 pub fn teardown_ack_word(name: &str) -> String {
     let name = name.trim();
-    if name.is_empty() { "LOST".to_string() } else { name.to_string() }
+    if name.is_empty() {
+        "LOST".to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// A node the uninstall proceeds without, for the audit: why it would have
@@ -300,11 +346,20 @@ pub fn peer_teardown_refusal(
         // 3, MAJOR C). It is resolved on that node - its arrays dissolved or
         // moved - not acknowledged. Offline and unknown nodes can be.
         let acknowledgeable = !(reason == "blocked" && node.online);
-        if acknowledgeable && acks.get(&node.node_id).map(|typed| typed.trim()) == Some(expected.as_str()) {
-            acknowledged.push(AcknowledgedPeer { name: expected, reason });
+        if acknowledgeable
+            && acks.get(&node.node_id).map(|typed| typed.trim()) == Some(expected.as_str())
+        {
+            acknowledged.push(AcknowledgedPeer {
+                name: expected,
+                reason,
+            });
             continue;
         }
-        let shown = if node.name.trim().is_empty() { "a node without a name".to_string() } else { node.name.clone() };
+        let shown = if node.name.trim().is_empty() {
+            "a node without a name".to_string()
+        } else {
+            node.name.clone()
+        };
         return Err(match reason {
             "unknown" => format!("refusal:teardown_peer_unknown - {shown} has not published what its teardown would refuse"),
             _ => format!(
@@ -364,7 +419,11 @@ pub mod teardown_status {
     pub fn begin(addon_id: &str) {
         registry().lock().unwrap_or_else(|p| p.into_inner()).insert(
             addon_id.to_string(),
-            Status { state: "running", phase: "app_teardown".to_string(), warnings: Vec::new() },
+            Status {
+                state: "running",
+                phase: "app_teardown".to_string(),
+                warnings: Vec::new(),
+            },
         );
     }
 
@@ -397,7 +456,11 @@ pub mod teardown_status {
     }
 
     pub fn get(addon_id: &str) -> Option<Status> {
-        registry().lock().unwrap_or_else(|p| p.into_inner()).get(addon_id).cloned()
+        registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(addon_id)
+            .cloned()
     }
 }
 
@@ -819,14 +882,22 @@ title_key = "test.step.boom"
         run: &InstallStepRun,
     ) -> Result<InstallStepOutcome> {
         STEP_CALLS.fetch_add(1, Ordering::SeqCst);
-        let details = run.values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let details = run
+            .values
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let status = match run.step_id {
             "pass" => InstallStepStatus::Ok,
             "warn" => InstallStepStatus::Warning,
             "fail" => InstallStepStatus::Failed,
             other => anyhow::bail!("fixture step '{other}' blew up"),
         };
-        Ok(InstallStepOutcome { status, message: format!("{} finished", run.step_id), details })
+        Ok(InstallStepOutcome {
+            status,
+            message: format!("{} finished", run.step_id),
+            details,
+        })
     }
 
     pub(super) static HOOKS: NativeAppHooks = NativeAppHooks {
@@ -964,7 +1035,14 @@ mod tests {
     use super::*;
 
     fn peer(id: &str, name: &str, status: &str, unpaired: bool) -> PeerForTeardown {
-        PeerForTeardown { node_id: id.into(), name: name.into(), status: status.into(), unpaired, online: false, absent: false }
+        PeerForTeardown {
+            node_id: id.into(),
+            name: name.into(),
+            status: status.into(),
+            unpaired,
+            online: false,
+            absent: false,
+        }
     }
 
     /// MAJOR A of round 2: how the preflight judges each peer, and the two
@@ -973,32 +1051,76 @@ mod tests {
     #[test]
     fn the_preflight_passes_unpaired_and_acknowledged_nodes_only() {
         use std::collections::BTreeMap;
-        let blocked = vec![PublishedBlock { kind: "tentanas_elastic_arrays".into(), count_vars: BTreeMap::new() }];
-        let published: BTreeMap<String, Vec<PublishedBlock>> =
-            [("vega".to_string(), blocked), ("atlas".to_string(), Vec::new())].into_iter().collect();
+        let blocked = vec![PublishedBlock {
+            kind: "tentanas_elastic_arrays".into(),
+            count_vars: BTreeMap::new(),
+        }];
+        let published: BTreeMap<String, Vec<PublishedBlock>> = [
+            ("vega".to_string(), blocked),
+            ("atlas".to_string(), Vec::new()),
+        ]
+        .into_iter()
+        .collect();
         let none = BTreeMap::new();
         // Clean, unsupported and unpaired nodes never hold it back.
-        assert_eq!(peer_teardown_refusal(&published, &[
-            peer("atlas", "atlas", "ready", false),
-            peer("tabbie", "tabbie", "unsupported", false),
-            peer("gone", "gone", "ready", true),
-        ], &none), Ok(vec![]));
-        // Never published, and a last plan that blocks.
-        assert!(peer_teardown_refusal(&published, &[peer("orion", "orion", "unknown", false)], &none)
-            .unwrap_err().starts_with("refusal:teardown_peer_unknown"));
-        assert!(peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false)], &none)
-            .unwrap_err().starts_with("refusal:teardown_peer_blocked"));
-        // Acknowledged by name: passed and reported; a wrong name is not.
-        let acks: BTreeMap<String, String> =
-            [("vega".to_string(), "vega".to_string()), ("orion".to_string(), "Orion".to_string()), ("x".to_string(), "LOST".to_string())].into_iter().collect();
         assert_eq!(
-            peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false), peer("x", "", "init_error", false)], &acks),
+            peer_teardown_refusal(
+                &published,
+                &[
+                    peer("atlas", "atlas", "ready", false),
+                    peer("tabbie", "tabbie", "unsupported", false),
+                    peer("gone", "gone", "ready", true),
+                ],
+                &none
+            ),
+            Ok(vec![])
+        );
+        // Never published, and a last plan that blocks.
+        assert!(peer_teardown_refusal(
+            &published,
+            &[peer("orion", "orion", "unknown", false)],
+            &none
+        )
+        .unwrap_err()
+        .starts_with("refusal:teardown_peer_unknown"));
+        assert!(
+            peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false)], &none)
+                .unwrap_err()
+                .starts_with("refusal:teardown_peer_blocked")
+        );
+        // Acknowledged by name: passed and reported; a wrong name is not.
+        let acks: BTreeMap<String, String> = [
+            ("vega".to_string(), "vega".to_string()),
+            ("orion".to_string(), "Orion".to_string()),
+            ("x".to_string(), "LOST".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            peer_teardown_refusal(
+                &published,
+                &[
+                    peer("vega", "vega", "ready", false),
+                    peer("x", "", "init_error", false)
+                ],
+                &acks
+            ),
             Ok(vec![
-                AcknowledgedPeer { name: "vega".into(), reason: "blocked" },
-                AcknowledgedPeer { name: "LOST".into(), reason: "unknown" },
+                AcknowledgedPeer {
+                    name: "vega".into(),
+                    reason: "blocked"
+                },
+                AcknowledgedPeer {
+                    name: "LOST".into(),
+                    reason: "unknown"
+                },
             ])
         );
-        assert!(peer_teardown_refusal(&published, &[peer("orion", "orion", "ready", false)], &acks).is_err(), "names are retyped exactly");
+        assert!(
+            peer_teardown_refusal(&published, &[peer("orion", "orion", "ready", false)], &acks)
+                .is_err(),
+            "names are retyped exactly"
+        );
         // MAJOR C (round 3): a CONNECTED node that refuses now cannot be
         // acknowledged - only resolved on that node.
         let online_vega = PeerForTeardown {
@@ -1010,8 +1132,14 @@ mod tests {
             .starts_with("refusal:teardown_peer_blocked"));
         // An online node that never published (the mesh reaches it, but its
         // record is missing) may still be acknowledged.
-        let online_x = PeerForTeardown { online: true, ..peer("x", "", "init_error", false) };
-        assert_eq!(peer_teardown_refusal(&published, &[online_x], &acks).map(|a| a.len()), Ok(1));
+        let online_x = PeerForTeardown {
+            online: true,
+            ..peer("x", "", "init_error", false)
+        };
+        assert_eq!(
+            peer_teardown_refusal(&published, &[online_x], &acks).map(|a| a.len()),
+            Ok(1)
+        );
     }
 
     /// MAJOR 22: a node's teardown record - the step it is in, what it could
@@ -1026,15 +1154,29 @@ mod tests {
         teardown_status::warn(id, "tentanas_pools_not_exported");
         teardown_status::finish(id, false);
         let failed = teardown_status::get(id).expect("recorded");
-        assert_eq!((failed.state, failed.phase.as_str()), ("failed", "tentanas_pools"), "failed IN the step it reached");
-        assert_eq!(failed.warnings, vec!["tentanas_pools_not_exported"], "a warning is said once");
+        assert_eq!(
+            (failed.state, failed.phase.as_str()),
+            ("failed", "tentanas_pools"),
+            "failed IN the step it reached"
+        );
+        assert_eq!(
+            failed.warnings,
+            vec!["tentanas_pools_not_exported"],
+            "a warning is said once"
+        );
         // A phase after the end changes nothing; a new attempt starts clean.
         teardown_status::phase(id, "data_dir");
-        assert_eq!(teardown_status::get(id).expect("recorded").phase, "tentanas_pools");
+        assert_eq!(
+            teardown_status::get(id).expect("recorded").phase,
+            "tentanas_pools"
+        );
         teardown_status::begin(id);
         teardown_status::finish(id, true);
         let done = teardown_status::get(id).expect("recorded");
-        assert_eq!((done.state, done.phase.as_str(), done.warnings.len()), ("done", "done", 0));
+        assert_eq!(
+            (done.state, done.phase.as_str(), done.warnings.len()),
+            ("done", "done", 0)
+        );
     }
 
     #[test]
@@ -1071,7 +1213,11 @@ mod tests {
                 .iter()
                 .find(|e| e.path == tmp.path())
                 .unwrap_or_else(|| panic!("{}: data dir missing from plan", hooks.package_id));
-            assert!(data_dir.removed, "{}: data dir must be removed", hooks.package_id);
+            assert!(
+                data_dir.removed,
+                "{}: data dir must be removed",
+                hooks.package_id
+            );
             assert!(
                 tmp.path().join("content.db").exists(),
                 "{}: plan must not touch the data dir",
@@ -1151,7 +1297,12 @@ fn benchmark_init(ctx: &NativeAppContext) -> Result<()> {
     // current right after install/reconcile - the first request never pays
     // for it, and a migration failure surfaces as `init_error` node status
     // instead of a failing handler later.
-    crate::addon::app_db::open(ctx.db, ctx.org_id, ctx.addon_id, crate::benchmark::db::migrate)?;
+    crate::addon::app_db::open(
+        ctx.db,
+        ctx.org_id,
+        ctx.addon_id,
+        crate::benchmark::db::migrate,
+    )?;
     tracing::info!(
         "native app '{}': instance initialized at {:?}",
         ctx.addon_id,

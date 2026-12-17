@@ -496,16 +496,17 @@ test('CodeBlock renderuje <pre> z language data-attr', () => {
     [1, 'javascript'], [2, false], [3, false],
   ]));
   assertEq(el.getAttribute('data-language'), 'javascript');
-  assert(el.classList.contains('tf-codeblock--lang-javascript'));
 });
 
-test('CodeBlock invalid language throws', () => {
+// The catalog leaves the language list open; `c++` once failed the panel.
+test('CodeBlock displays any language name', () => {
   setup();
   const engine = makeEngine();
-  assertThrows(() => engine.render(comp(CODE_BLOCK_TAG, [
+  const el = engine.render(comp(CODE_BLOCK_TAG, [
     [0, { kind: 'literal', value: 'x' }],
-    [1, 'Java Script!'], [2, false], [3, false],
-  ])));
+    [1, 'c++'], [2, false], [3, false],
+  ]));
+  assertEq(el.getAttribute('data-language'), 'c++');
 });
 
 test('CodeBlock show_line_numbers=true renderuje gutter z numerami', () => {

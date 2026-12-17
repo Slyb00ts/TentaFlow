@@ -26,6 +26,7 @@ import {
 } from './data-chart-shared.js';
 import { renderIcon } from './icon-renderer.js';
 import { BUTTON_TAG } from './action-button-renderer.js';
+import { checkLimits } from './ui-limits.js';
 
 // Reactively mirrors a BindRef into an attribute on `el`.
 function bindAttribute(el, attr, bindRef, ctx) {
@@ -209,8 +210,10 @@ function renderPopover(component, ctx) {
         bubbles: false,
       }));
     };
-    document.addEventListener('keydown', onEsc);
-    ctx.registerCleanup(() => document.removeEventListener('keydown', onEsc));
+    ctx.effect(() => {
+      document.addEventListener('keydown', onEsc);
+      return () => document.removeEventListener('keydown', onEsc);
+    });
   }
 
   return wrapper;
@@ -235,9 +238,8 @@ function renderSheet(component, ctx) {
   const footerSlot = ctx.readField(component.fields, 2);
   if (footerSlot != null) requireString(footerSlot, 'Sheet.footer_slot');
   const detentsRaw = ctx.readField(component.fields, 3);
-  if (!Array.isArray(detentsRaw) || detentsRaw.length === 0) {
-    throw new TypeError('Sheet.detents is required (non-empty Vec<String>)');
-  }
+  if (!Array.isArray(detentsRaw)) throw new TypeError('Sheet.detents is required (Vec<String>)');
+  checkLimits('Sheet', { detents: detentsRaw });
   for (let i = 0; i < detentsRaw.length; i++) {
     requireEnum(detentsRaw[i], SHEET_DETENTS, `Sheet.detents[${i}]`);
   }

@@ -11,34 +11,38 @@
 //       osobne sloty (Split renderuje puste data-slot-id, tresc kazdego idzie
 //       osobnym SlotContent). Historia czatu zyje w KV (`chat_log:{collection_id}`),
 //       bo addon nie czyta stanu panelu hosta - dymki buduje z KV przy renderze.
+//       Every user-visible text is a `BindRef::I18n` key of `i18n/<locale>.json`,
+//       resolved by the browser in the viewer's locale; data (names, answers,
+//       excerpts, status codes) stays literal.
 // =============================================================================
 
 use serde_json::{json, Value as JsonValue};
 
+use tentaflow_addon_sdk::{log, ui_v1};
 use tentaflow_sdk_spec::protocol::control::CborMap;
-use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind};
+use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind, Visibility};
 use tentaflow_sdk_spec::protocol::ui::actions::Button;
 use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
-use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap};
+use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap, TestId};
+use tentaflow_sdk_spec::protocol::ui::data::tables::List;
 use tentaflow_sdk_spec::protocol::ui::data::{Avatar, Badge, Heading, Markdown, Table, Tag, Text};
 use tentaflow_sdk_spec::protocol::ui::form::{FileInput, Input, Select, Textarea};
-use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
+use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
 use tentaflow_sdk_spec::protocol::ui::icon_name::IconName;
 use tentaflow_sdk_spec::protocol::ui::inline::{
-    AvatarRef, BorderToken, DimensionToken, IconRef, NavTab, SelectOption, SelectValue, SplitSize,
-    TableColumn, TableColumnWidth,
+    AvatarRef, BorderToken, DimensionToken, I18nArg, IconRef, NavTab, SelectOption, SelectValue,
+    SplitSize, TableColumn, TableColumnWidth,
 };
 use tentaflow_sdk_spec::protocol::ui::layout::{
     Box, Card, Cluster, Divider, NavTabs, ScrollContainer, SectionCard, Split, Stack,
 };
 use tentaflow_sdk_spec::protocol::ui::molecules::EmptyState;
-use tentaflow_sdk_spec::protocol::ui::panel::PanelShell;
+use tentaflow_sdk_spec::protocol::ui::panel::{PanelShell, TemplateDecl};
 use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
 use tentaflow_sdk_spec::protocol::ui::slot::{
     CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
 };
 use tentaflow_sdk_spec::protocol::ui::slot_msg::SlotContent;
-use tentaflow_sdk_spec::protocol::ui::state::StatePatch;
 use tentaflow_sdk_spec::protocol::ui::tokens::{
     AvatarShape, AvatarSize, BackgroundToken, BadgeVariant, ButtonSize, ButtonVariant, CardVariant,
     ColumnRender, Density, DividerOrientation, DividerVariant, EmptyStateVariant, FlexAlign,
@@ -48,11 +52,6 @@ use tentaflow_sdk_spec::protocol::ui::tokens::{
 };
 use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
 use tentaflow_sdk_spec::protocol::value::Value as CborValue;
-
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn ui_render_cbor(cbor_ptr: i32, cbor_len: i32) -> i32;
-}
 
 // =============================================================================
 // Stale i identyfikatory
@@ -82,27 +81,58 @@ const SP_SELECTED_COLLECTION: &str = "selected_collection";
 const SP_SELECTED_COLLECTION_NAME: &str = "selected_collection_name";
 const SP_WS_DOCCOUNT: &str = "ws_doc_count";
 const SP_DOCUMENT_ROWS: &str = "document_rows";
+/// Counts of the collection's ingest (`total`, `ingested`, `pending`,
+/// `failed`, `graph_partial`) and which of the two texts shows (`ready` /
+/// `missing`).
 const SP_INGEST_SUMMARY: &str = "ingest_summary";
 const SP_CHAT_INPUT: &str = "chat_input";
 const SP_CHAT_MESSAGES: &str = "chat_messages";
+/// Answer of the question in flight: Core writes the streamed text here and
+/// holds `SP_ASK_STREAMING` true until the stream ends.
+const SP_ASK_ANSWER: &str = "ask_answer";
+const SP_ASK_STREAMING: &str = "ask_streaming";
 const SP_GRAPH_QUERY: &str = "graph_query";
+/// Name of the explored entity; `SP_GRAPH_CENTER_SHOWN` shows its line.
 const SP_GRAPH_CENTER: &str = "graph_center";
+const SP_GRAPH_CENTER_SHOWN: &str = "graph_center_shown";
 const SP_NEIGHBOR_ROWS: &str = "neighbor_rows";
 const SP_FACT_ROWS: &str = "fact_rows";
 const SP_CONFLICT_STATUS: &str = "conflict_status_filter";
 const SP_CONFLICT_ROWS: &str = "conflict_rows";
-const SP_CONFLICT_DETAIL: &str = "conflict_detail_text";
-const SP_STATUS_MESSAGE: &str = "status_message";
+/// The conflict opened in the detail section (`conflict_detail_state`).
+const SP_CONFLICT_DETAIL: &str = "conflict_detail";
+/// One boolean per status line message (`Status::flag`), true for the one shown.
+const SP_STATUS: &str = "status";
+/// Arguments of the shown status message, by name.
+const SP_STATUS_ARGS: &str = "status_args";
+
+/// Template of a document row's graph cell (`custom_template` column).
+const TEMPLATE_DOC_GRAPH: &str = "doc-graph-flag";
+/// Template of one fact of the opened conflict.
+const TEMPLATE_CONFLICT_MEMBER: &str = "conflict-member";
+
+// `data-testid`s of the ask flow, for browser tests.
+const TEST_QUESTION_INPUT: &str = "rag-question-input";
+const TEST_ASK_BUTTON: &str = "rag-ask";
+/// The answer streaming in, until its completion keeps it in the history.
+const TEST_ANSWER_LIVE: &str = "rag-answer-live";
+/// Text of a kept answer (every bubble; the last one is the newest).
+const TEST_ANSWER: &str = "rag-answer";
+const TEST_SOURCES_TITLE: &str = "rag-sources-title";
+const TEST_SOURCES: &str = "rag-sources";
 /// Sciezka stanu panelu wiazaca Select przelacznika "Baza grafowa" w zakladce Kolekcje.
 /// Wartosc "1"/"0" (string) odzwierciedla aktualny config instancji (graph_enabled).
 const SP_GRAPH_ENABLED: &str = "graph_enabled_toggle";
 
 // =============================================================================
-// Stan modulu (epoch + rewizja stanu + aktywna zakladka)
+// Call context (panel epoch and user of the call in progress)
 // =============================================================================
 
-static mut PANEL_EPOCH: u64 = 1;
-static mut STATE_REVISION: u64 = 0;
+/// Panel epoch of the call in progress. Every browser tab has its own epoch and
+/// one pooled instance serves them all, so this is set at the start of EVERY
+/// UI call (panel open, action) from what the host passed, never carried over
+/// from an earlier call. State revisions are the host's to assign.
+static mut PANEL_EPOCH: u64 = 0;
 
 /// Tozsamosc uzytkownika biezacego wywolania (z request JSON `user_id`, ktore host
 /// nadaje per-call w `call_tool`). Instancja WASM jest pulowana per-(addon,user),
@@ -147,78 +177,45 @@ fn session_key(field: &str) -> String {
     format!("f:{}:{field}", session_id())
 }
 
-/// Reset stanu modulu na reopen panelu (host nadaje swiezy epoch, resetuje rewizje do 0).
-/// Best-effort GC kluczy pol sesji, ktora ta instancja obslugiwala ostatnio (stary
-/// `SESSION_USER_ID` + stary epoch), PRZED adopcja nowego epocha - zeby nie zostawic
-/// osieroconych wpisow `f:{user}:{epoch}:{field}`. Backstop dla przypadkow, w ktorych
-/// instancja jest reuzyta dla innego usera bez reopen: tier `Ephemeral` (RAM-only,
-/// eksmitowany pod per-addon cap), wiec wpisy nie utrwalaja sie na dysku.
-pub fn reset_for_open(epoch: u64) {
-    gc_session_fields();
-    set_panel_epoch(epoch);
-}
-
-/// Adoptuje nowy epoch panelu i zeruje licznik rewizji - bez GC (czysta mutacja
-/// statykow). Wydzielone z `reset_for_open`, by testy mogly ustawiac epoch bez
-/// wywolywania host-fn `state_delete` (niedostepnego poza wasm).
-fn set_panel_epoch(epoch: u64) {
+/// Sets the panel epoch of the call in progress: the epoch `on_panel_open`
+/// received or the host-validated `__panel_epoch` of a UI action. Field keys
+/// (`session_key`) and every emitted message use it. Form fields of a closed
+/// or reopened tab are not collected here: a pooled instance cannot tell
+/// which other tab's epoch is dead, and deleting by the previous call's epoch
+/// would wipe a live tab's fields. They sit in the `Ephemeral` tier (RAM-only,
+/// oldest evicted under the per-addon cap).
+pub fn set_call_epoch(epoch: u64) {
     unsafe {
         PANEL_EPOCH = epoch;
-        STATE_REVISION = 0;
     }
 }
-
-/// Adopcja epocha NIESIONEGO przez akcje UI (host-zwalidowany `params.__panel_epoch`).
-/// ZRODLO PRAWDY dla biezacego wywolania: statyk PANEL_EPOCH jest tylko cache, bo
-/// instancje WASM sa pulowane/reuzywane (statyk moze byc cudzy/stale). Bez tego
-/// `session_key`, `set_kv`, `field_value` kluczowalyby pola pod zlym epoch, a emisja
-/// StatePatch/SlotContent szlaby z epoch, ktory host odrzuca jako stale.
-///
-/// Gdy epoch akcji == biezacy: NO-OP - zachowujemy licznik rewizji tej sesji (host
-/// sledzi rewizje per-epoch; reset zlamalby base_revision kolejnych patchy). Gdy
-/// epoch akcji != biezacy: instancja zostala reuzyta dla innego panelu/karty - adoptujemy
-/// nowy epoch i zerujemy rewizje (host startuje licznik per-epoch od 0). Bez GC: to nie
-/// reopen, a samo przeklucze biezacego wywolania na poprawny epoch.
-pub fn adopt_action_epoch(epoch: u64) {
-    if epoch != panel_epoch() {
-        set_panel_epoch(epoch);
-    }
-}
-
-/// Usuwa z KV wszystkie pola formularza sesji identyfikowanej przez biezacy
-/// `session_id` (stary user + stary epoch). Wolane przy reopen panelu.
-fn gc_session_fields() {
-    for field in KNOWN_FIELDS {
-        let _ = crate::state_delete(&session_key(field));
-    }
-}
-
-/// Lista pol formularza utrzymywanych w KV per-sesja (zrodlo prawdy dla GC,
-/// allowlisty `set-field` i hydratacji renderu).
-const KNOWN_FIELDS: &[&str] = &[
-    SP_NEW_COLLECTION,
-    SP_SIDEBAR_SEARCH,
-    SP_SELECTED_COLLECTION,
-    SP_SELECTED_COLLECTION_NAME,
-    SP_CHAT_INPUT,
-    SP_GRAPH_QUERY,
-    SP_CONFLICT_STATUS,
-];
 
 // =============================================================================
 // Wysylka CBOR
 // =============================================================================
 
-fn send_ui(payload: &UiPayload) -> i32 {
-    let mut buf = Vec::with_capacity(2048);
-    minicbor::encode(payload, &mut buf).expect("kodowanie UiPayload");
-    unsafe { ui_render_cbor(buf.as_ptr() as i32, buf.len() as i32) }
+/// Sends one UI message; a refusal (tab closed meanwhile, call superseded by a
+/// newer one) leaves nothing to repaint, so it is logged and dropped.
+fn send_ui(payload: &UiPayload) {
+    if let Err(e) = ui_v1::render(payload) {
+        log::warn(&format!("rag: ui message not delivered: {e}"));
+    }
 }
 
 fn state_path(key: &str) -> StatePath {
     StatePath::new(vec![PathSegment::Key(key.into())])
 }
 
+/// A path below the top-level key `parent` (`status.<flag>`): the flag is one
+/// segment whatever characters it holds.
+fn child_path(parent: &str, child: &str) -> StatePath {
+    StatePath::new(vec![
+        PathSegment::Key(parent.into()),
+        PathSegment::Key(child.into()),
+    ])
+}
+
+/// Data shown as is (names, answers, excerpts); UI text goes through `t`.
 fn lit(text: &str) -> BindRef {
     BindRef::Literal(CborValue::Text(text.into()))
 }
@@ -227,12 +224,57 @@ fn bound(key: &str) -> BindRef {
     BindRef::Bound(state_path(key))
 }
 
+fn bound_child(parent: &str, child: &str) -> BindRef {
+    BindRef::Bound(child_path(parent, child))
+}
+
+/// Path relative to the item a template renders.
+fn item(field: &str) -> BindRef {
+    bound_child("__item", field)
+}
+
+/// Text `key` of the panel's i18n table.
+fn t(key: &str) -> BindRef {
+    t_with(key, Vec::new())
+}
+
+/// Text `key` with its `{name}` arguments (a literal or a path each).
+fn t_with(key: &str, args: Vec<(&str, BindRef)>) -> BindRef {
+    BindRef::I18n {
+        key: key.into(),
+        args: args
+            .into_iter()
+            .map(|(name, value)| I18nArg {
+                name: name.into(),
+                value,
+            })
+            .collect(),
+    }
+}
+
+/// Shows `c` only while `visible` resolves to true. The renderer hides an
+/// element only on an explicit `false`, so every such flag is written as a
+/// boolean, never left absent.
+fn shown_when(mut c: Component, visible: BindRef) -> Component {
+    c.visibility = Some(Visibility {
+        visible: Some(visible),
+        ..Visibility::default()
+    });
+    c
+}
+
+/// Sets `test_id` (rendered as `data-testid`) for browser tests.
+fn tested(mut c: Component, test_id: &str) -> Component {
+    c.test_id = TestId::new(test_id).ok();
+    c
+}
+
 /// Nadaje komponentowi dostepna nazwe (ARIA label) przez pole `a11y`. Renderer
 /// wymaga jej dla pol formularza bez widocznego `label` (inaczej `tf-input`/`tf-select`
 /// odrzucaja caly SlotContent z bledem "without 'label' field requires a11y.label").
-fn with_a11y_label(mut c: Component, label: &str) -> Component {
+fn with_a11y_label(mut c: Component, label_key: &str) -> Component {
     c.a11y = Some(Accessibility {
-        label: Some(lit(label)),
+        label: Some(t(label_key)),
         ..Accessibility::default()
     });
     c
@@ -242,18 +284,18 @@ fn with_a11y_label(mut c: Component, label: &str) -> Component {
 // PanelShell - NavTabs (5 zakladek) + host slotu tresci
 // =============================================================================
 
-fn nav_tab(id: &str, label: &str) -> NavTab {
-    nav_tab_locked(id, label, false)
+fn nav_tab(id: &str, label_key: &str) -> NavTab {
+    nav_tab_locked(id, label_key, false)
 }
 
 /// Zakladka NavTabs z opcjonalnym zamkiem. Graf i Konflikty sa `locked` gdy warstwa
-/// grafu jest wylaczona (czysty RAG wektorowy nie ma grafu ani konfliktow do pokazania)
-/// - uzytkownik widzi, ze funkcja istnieje, ale jest niedostepna do czasu zalaczenia
+/// grafu jest wylaczona (czysty RAG wektorowy nie ma grafu ani konfliktow do pokazania):
+/// uzytkownik widzi, ze funkcja istnieje, ale jest niedostepna do czasu zalaczenia
 /// grafu w zakladce Kolekcje.
-fn nav_tab_locked(id: &str, label: &str, locked: bool) -> NavTab {
+fn nav_tab_locked(id: &str, label_key: &str, locked: bool) -> NavTab {
     NavTab {
         id: id.into(),
-        label: lit(label),
+        label: t(label_key),
         icon: None,
         badge: None,
         panel_id: None,
@@ -261,7 +303,7 @@ fn nav_tab_locked(id: &str, label: &str, locked: bool) -> NavTab {
     }
 }
 
-fn backend_handler(event: EventKind, action_id: &str) -> (EventKind, Handler) {
+fn backend_handler(event: EventKind, action_id: &str, lane: ActionLane) -> (EventKind, Handler) {
     (
         event,
         Handler::Backend {
@@ -269,6 +311,8 @@ fn backend_handler(event: EventKind, action_id: &str) -> (EventKind, Handler) {
             params: CborMap(vec![]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane,
+            include_state: Vec::new(),
         },
     )
 }
@@ -289,11 +333,21 @@ fn set_field_handler(event: EventKind, field_key: &str) -> (EventKind, Handler) 
             params: CborMap(vec![("field".into(), CborValue::Text(field_key.into()))]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )
 }
 
 pub fn send_panel_shell() {
+    send_ui(&UiPayload::PanelShell(build_shell()));
+
+    // Split renderuje puste sloty - wypchnij tresc obu osobnym SlotContent.
+    send_sidebar();
+    send_workspace(&active_tab());
+}
+
+fn build_shell() -> PanelShell {
     // Split: 22% sidebar (baz wiedzy) | 78% workspace (czat-first). Renderer zostawia
     // dwa puste data-slot-id; tresc kazdego panelu idzie osobnym SlotContent ponizej.
     let layout = Split {
@@ -307,11 +361,12 @@ pub fn send_panel_shell() {
         collapse_below: None,
         divider: None,
         grow: None,
+        size_path: None,
     }
     .into_component("root")
     .expect("kodowanie Split root");
 
-    let shell = PanelShell {
+    PanelShell {
         addon_id: ADDON_ID.into(),
         panel_id: PANEL_ID.into(),
         panel_epoch: panel_epoch(),
@@ -324,6 +379,7 @@ pub fn send_panel_shell() {
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Always,
                 max_payload_bytes: None,
+                owner: None,
             },
             SlotDecl {
                 id: SLOT_WORKSPACE.into(),
@@ -332,17 +388,30 @@ pub fn send_panel_shell() {
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Always,
                 max_payload_bytes: None,
+                owner: None,
             },
         ],
         initial_state: initial_state_entries(),
         initial_commands: vec![],
-    };
-
-    send_ui(&UiPayload::PanelShell(shell));
-
-    // Split renderuje puste sloty - wypchnij tresc obu osobnym SlotContent.
-    send_sidebar();
-    send_workspace(&active_tab());
+        ui: None,
+        templates: vec![
+            TemplateDecl {
+                id: TEMPLATE_DOC_GRAPH.into(),
+                root: doc_graph_template(),
+            },
+            TemplateDecl {
+                id: TEMPLATE_CONFLICT_MEMBER.into(),
+                root: conflict_member_template(),
+            },
+        ],
+        collections: Vec::new(),
+        // Core fills the table from `i18n/` for the viewer's locale.
+        i18n: None,
+        shortcuts: Vec::new(),
+        palette: None,
+        client: None,
+        client_unavailable: None,
+    }
 }
 
 /// Stan poczatkowy panelu - wszystkie sciezki, ktorych dotykaja bind-y/tabele,
@@ -377,7 +446,7 @@ fn initial_state_entries() -> Vec<StateEntry> {
         },
         StateEntry {
             path: state_path(SP_WS_DOCCOUNT),
-            value: empty_str(),
+            value: CborValue::I64(0),
         },
         StateEntry {
             path: state_path(SP_DOCUMENT_ROWS),
@@ -385,7 +454,7 @@ fn initial_state_entries() -> Vec<StateEntry> {
         },
         StateEntry {
             path: state_path(SP_INGEST_SUMMARY),
-            value: empty_str(),
+            value: cbor_from_json(&ingest_summary_state(IngestSummary::NotRead)),
         },
         StateEntry {
             path: state_path(SP_CHAT_INPUT),
@@ -396,12 +465,24 @@ fn initial_state_entries() -> Vec<StateEntry> {
             value: empty_arr(),
         },
         StateEntry {
+            path: state_path(SP_ASK_ANSWER),
+            value: empty_str(),
+        },
+        StateEntry {
+            path: state_path(SP_ASK_STREAMING),
+            value: CborValue::Bool(false),
+        },
+        StateEntry {
             path: state_path(SP_GRAPH_QUERY),
             value: empty_str(),
         },
         StateEntry {
             path: state_path(SP_GRAPH_CENTER),
             value: empty_str(),
+        },
+        StateEntry {
+            path: state_path(SP_GRAPH_CENTER_SHOWN),
+            value: CborValue::Bool(false),
         },
         StateEntry {
             path: state_path(SP_NEIGHBOR_ROWS),
@@ -421,11 +502,15 @@ fn initial_state_entries() -> Vec<StateEntry> {
         },
         StateEntry {
             path: state_path(SP_CONFLICT_DETAIL),
-            value: empty_str(),
+            value: cbor_from_json(&conflict_detail_state(None)),
         },
         StateEntry {
-            path: state_path(SP_STATUS_MESSAGE),
-            value: empty_str(),
+            path: state_path(SP_STATUS),
+            value: status_flags(None),
+        },
+        StateEntry {
+            path: state_path(SP_STATUS_ARGS),
+            value: CborValue::Map(Vec::new()),
         },
         StateEntry {
             path: state_path(SP_GRAPH_ENABLED),
@@ -507,7 +592,7 @@ fn workspace_data_overlay(tab: &str) -> Vec<StateEntry> {
             },
             StateEntry {
                 path: state_path(SP_INGEST_SUMMARY),
-                value: CborValue::Text(load_ingest_summary(&collection)),
+                value: load_ingest_summary(&collection),
             },
         ],
         TAB_CONFLICTS => vec![StateEntry {
@@ -530,7 +615,7 @@ fn workspace_field_overlay(tab: &str) -> Vec<StateEntry> {
         hydrate(SP_SELECTED_COLLECTION_NAME, ""),
         StateEntry {
             path: state_path(SP_WS_DOCCOUNT),
-            value: CborValue::Text(field_value(SP_WS_DOCCOUNT).unwrap_or_default()),
+            value: CborValue::I64(stored_doc_count()),
         },
         StateEntry {
             path: state_path(SP_GRAPH_ENABLED),
@@ -567,11 +652,11 @@ fn sidebar_filter() -> String {
 /// Widok sidebara: naglowek + przycisk "Nowa", wyszukiwarka, lista kart kolekcji.
 /// Karty buduje JAWNIE (Sidebar.items sa plaskie - nie obsluguja bogatych itemow).
 fn sidebar_view() -> Component {
-    let title = heading("sb-title", "Bazy wiedzy");
+    let title = heading("sb-title", "sidebar.title");
     let mut new_btn = Button {
         variant: ButtonVariant::Ghost,
         tone: Tone::Primary,
-        label: lit("Nowa"),
+        label: t("sidebar.new"),
         icon_leading: None,
         icon_trailing: None,
         size: ButtonSize::Sm,
@@ -579,19 +664,21 @@ fn sidebar_view() -> Component {
         disabled: None,
         loading: None,
         density: Density::Compact,
+        icon_position: None,
     }
     .into_component("sb-new")
     .expect("kodowanie Button new");
     new_btn.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::Click,
         "start-create-collection",
+        ActionLane::Serial,
     )]));
     let header = cluster_between("sb-header", vec![title, new_btn]);
 
     let mut search = Input {
         r#type: InputType::Text,
         bind_path: state_path(SP_SIDEBAR_SEARCH),
-        placeholder: Some(lit("Szukaj bazy…")),
+        placeholder: Some(t("sidebar.search.placeholder")),
         label: None,
         hint: None,
         leading_icon: None,
@@ -625,9 +712,13 @@ fn sidebar_view() -> Component {
             )]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Each keystroke carries the whole filter text: the newest one is
+            // all that matters.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
-    let search = with_a11y_label(search, "Szukaj bazy wiedzy");
+    let search = with_a11y_label(search, "sidebar.search.label");
 
     let collections = list_collections_data();
     let filter = sidebar_filter();
@@ -651,8 +742,8 @@ fn sidebar_view() -> Component {
         empty_state(
             "sb-empty",
             IconName::Database,
-            "Brak baz wiedzy",
-            Some("Utwórz pierwszą bazę przyciskiem „Nowa”."),
+            "sidebar.empty.title",
+            Some("sidebar.empty.message"),
             EmptyStateVariant::Compact,
             None,
         )
@@ -695,8 +786,14 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
         gap: Spacing::Xxs,
         align: FlexAlign::Start,
         children: vec![
-            strong_text(&format!("cc-name-{index}"), name),
-            muted_caption(&format!("cc-docs-{index}"), lit(&format!("{docs} dok"))),
+            strong_text(&format!("cc-name-{index}"), lit(name)),
+            muted_caption(
+                &format!("cc-docs-{index}"),
+                t_with(
+                    "collection.doc_count",
+                    vec![("count", BindRef::Literal(CborValue::I64(docs)))],
+                ),
+            ),
         ],
         padding: None,
         justify: None,
@@ -713,7 +810,11 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
         } else {
             Tone::Neutral
         },
-        label: lit(if graph_on { "graf" } else { "wektor" }),
+        label: t(if graph_on {
+            "collection.mode.graph"
+        } else {
+            "collection.mode.vector"
+        }),
         icon: None,
         count: None,
         // Dot badge nie pokazuje liczby, ale renderer (data-stat-labels-renderer.js:495)
@@ -778,6 +879,9 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
             params: CborMap(vec![("id".into(), CborValue::Text(id.into()))]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Selection: a newer click makes an older one moot.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
     card
@@ -785,17 +889,22 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
 
 /// Inline-karta tworzenia kolekcji na dole sidebara (gdy SP_CREATE_OPEN == "1").
 fn sidebar_create_card() -> Component {
-    let name = text_input("sb-new-name", SP_NEW_COLLECTION, "", "Nazwa nowej bazy");
+    let name = text_input(
+        "sb-new-name",
+        SP_NEW_COLLECTION,
+        None,
+        "sidebar.create.placeholder",
+    );
     let create = action_button(
         "sb-create-ok",
-        "Utwórz",
+        "sidebar.create.submit",
         "create-collection",
         ButtonVariant::Primary,
         Tone::Primary,
     );
     let cancel = action_button(
         "sb-create-cancel",
-        "Anuluj",
+        "sidebar.create.cancel",
         "cancel-create-collection",
         ButtonVariant::Ghost,
         Tone::Neutral,
@@ -806,6 +915,7 @@ fn sidebar_create_card() -> Component {
         justify: FlexJustify::Start,
         children: vec![create, cancel],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("sb-create-actions")
     .expect("kodowanie Cluster create");
@@ -838,7 +948,7 @@ fn workspace_view(tab: &str) -> Component {
     if selected_collection().is_empty() {
         let new_btn = action_button(
             "ws-empty-new",
-            "Nowa baza wiedzy",
+            "workspace.empty.new",
             "start-create-collection",
             ButtonVariant::Primary,
             Tone::Primary,
@@ -848,8 +958,8 @@ fn workspace_view(tab: &str) -> Component {
         return empty_state(
             "ws-empty",
             IconName::Database,
-            "Wybierz bazę wiedzy",
-            Some("Wybierz bazę z listy po lewej albo utwórz nową, aby zacząć rozmowę."),
+            "workspace.empty.title",
+            Some("workspace.empty.message"),
             EmptyStateVariant::Default,
             Some(new_btn),
         );
@@ -882,7 +992,10 @@ fn workspace_header() -> Component {
 
     let doc_tag = Tag {
         tone: Tone::Info,
-        label: bound(SP_WS_DOCCOUNT),
+        label: t_with(
+            "collection.doc_count",
+            vec![("count", bound(SP_WS_DOCCOUNT))],
+        ),
         size: TagSize::Sm,
     }
     .into_component("ws-doctag")
@@ -905,12 +1018,13 @@ fn workspace_header() -> Component {
     graph_toggle.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::Change,
         "set-graph-enabled",
+        ActionLane::Serial,
     )]));
-    let graph_toggle = with_a11y_label(graph_toggle, "Baza grafowa");
+    let graph_toggle = with_a11y_label(graph_toggle, "workspace.graph_toggle.label");
 
     let delete = action_button(
         "ws-delete",
-        "Usuń bazę",
+        "workspace.delete",
         "delete-collection",
         ButtonVariant::Ghost,
         Tone::Critical,
@@ -922,6 +1036,7 @@ fn workspace_header() -> Component {
         justify: FlexJustify::Start,
         children: vec![name, doc_tag],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("ws-header-left")
     .expect("kodowanie Cluster header left");
@@ -931,6 +1046,7 @@ fn workspace_header() -> Component {
         justify: FlexJustify::End,
         children: vec![graph_toggle, delete],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("ws-header-right")
     .expect("kodowanie Cluster header right");
@@ -943,10 +1059,10 @@ fn workspace_nav(_tab: &str) -> Component {
     let graph_on = ui_graph_enabled();
     let mut nav = NavTabs {
         items: vec![
-            nav_tab(TAB_CHAT, "Czat"),
-            nav_tab(TAB_DOCUMENTS, "Dokumenty"),
-            nav_tab_locked(TAB_GRAPH, "Graf", !graph_on),
-            nav_tab_locked(TAB_CONFLICTS, "Konflikty", !graph_on),
+            nav_tab(TAB_CHAT, "tab.chat"),
+            nav_tab(TAB_DOCUMENTS, "tab.documents"),
+            nav_tab_locked(TAB_GRAPH, "tab.graph", !graph_on),
+            nav_tab_locked(TAB_CONFLICTS, "tab.conflicts", !graph_on),
         ],
         active_id: bound(SP_ACTIVE_TAB),
         variant: NavTabsVariant::Underlined,
@@ -954,9 +1070,11 @@ fn workspace_nav(_tab: &str) -> Component {
     }
     .into_component("ws-nav")
     .expect("kodowanie NavTabs workspace");
+    // Only the newest tab switch of a burst is worth painting.
     nav.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::Select,
         "panel-navigate",
+        ActionLane::Latest,
     )]));
     nav
 }
@@ -970,25 +1088,29 @@ fn chat_view() -> Component {
     let collection = selected_collection();
     let log = load_chat_log(&collection);
 
-    let bubbles: Vec<Component> = log
+    let mut bubbles: Vec<Component> = log
         .iter()
         .enumerate()
-        .filter_map(|(i, m)| {
-            let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
-            let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            if role.is_empty() {
-                return None;
-            }
-            Some(message_bubble(i, role, content))
-        })
+        .filter_map(|(i, m)| message_bubble(i, m))
         .collect();
+    // The question in flight answers into the panel state Core streams into.
+    let now = crate::now_unix_ms();
+    if pending_ask().is_some_and(|p| ask_collection(&p) == collection && !ask_expired(&p, now)) {
+        bubbles.push(assistant_bubble(
+            log.len(),
+            vec![tested(
+                markdown(&format!("msg-md-{}", log.len()), bound(SP_ASK_ANSWER)),
+                TEST_ANSWER_LIVE,
+            )],
+        ));
+    }
 
     let scroll: Component = if bubbles.is_empty() {
         empty_state(
             "chat-empty",
             IconName::Chat,
-            "Zadaj pierwsze pytanie",
-            Some("Np. „Podsumuj kluczowe wnioski z dokumentów w tej bazie.”"),
+            "chat.empty.title",
+            Some("chat.empty.message"),
             EmptyStateVariant::Default,
             None,
         )
@@ -1009,7 +1131,7 @@ fn chat_view() -> Component {
 
     let mut input = Textarea {
         bind_path: state_path(SP_CHAT_INPUT),
-        placeholder: Some(lit("Zadaj pytanie…")),
+        placeholder: Some(t("chat.input.placeholder")),
         label: None,
         hint: None,
         validators: vec![],
@@ -1031,14 +1153,20 @@ fn chat_view() -> Component {
         set_field_handler(EventKind::Change, SP_CHAT_INPUT),
         set_field_handler(EventKind::Submit, SP_CHAT_INPUT),
     ]));
-    let input = with_a11y_label(input, "Treść pytania");
+    let input = tested(
+        with_a11y_label(input, "chat.input.label"),
+        TEST_QUESTION_INPUT,
+    );
 
-    let send = action_button(
-        "chat-send",
-        "Wyślij",
-        "ask-question",
-        ButtonVariant::Primary,
-        Tone::Primary,
+    let send = tested(
+        action_button(
+            "chat-send",
+            "chat.send",
+            "ask-question",
+            ButtonVariant::Primary,
+            Tone::Primary,
+        ),
+        TEST_ASK_BUTTON,
     );
     let input_bar = Cluster {
         gap: Spacing::Sm,
@@ -1048,6 +1176,7 @@ fn chat_view() -> Component {
         // Pole tekstowe rosnie (box_grow), przycisk „Wyslij" zostaje staly po prawej;
         // bez zawijania, by pasek wejscia byl jednym spojnym rzedem przyklejonym na dole.
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("chat-input-bar")
     .expect("kodowanie Cluster input bar");
@@ -1067,82 +1196,136 @@ fn chat_view() -> Component {
     .expect("kodowanie Stack chat")
 }
 
-/// Dymek wiadomosci. user => karta wyrownana do prawej z akcentem; assistant =>
-/// avatar + karta z Markdownem wyrownana do lewej.
-fn message_bubble(index: usize, role: &str, content: &str) -> Component {
-    if role == "user" {
-        let card = Card {
-            variant: CardVariant::Filled,
-            padding: Spacing::Sm,
-            gap: Spacing::Xs,
-            radius: RadiusToken::Lg,
-            shadow: ShadowToken::None,
-            border: BorderToken::None,
-            background: BackgroundToken::Accent,
-            accent: Some(Tone::Primary),
-            children: vec![body_text(&format!("msg-u-{index}"), lit(content))],
-            interactive: false,
-            clickable: false,
-            style: None,
-        }
-        .into_component(format!("msg-card-{index}"))
-        .expect("kodowanie Card user");
-        Cluster {
-            gap: Spacing::Sm,
-            align: FlexAlign::Start,
-            justify: FlexJustify::End,
-            children: vec![card],
-            wrap: Some(false),
-        }
-        .into_component(format!("msg-{index}"))
-        .expect("kodowanie Cluster user bubble")
-    } else {
-        let avatar = Avatar {
-            source: AvatarRef::Initials {
-                initials: "AI".into(),
-            },
-            size: AvatarSize::Sm,
-            shape: AvatarShape::Circle,
-            status: None,
-            tone: Some(Tone::Primary),
-        }
-        .into_component(format!("msg-av-{index}"))
-        .expect("kodowanie Avatar");
-        let card = Card {
-            variant: CardVariant::Filled,
-            padding: Spacing::Sm,
-            gap: Spacing::Xs,
-            radius: RadiusToken::Lg,
-            shadow: ShadowToken::None,
-            border: BorderToken::None,
-            // Muted (8%) zamiast Subtle (4%) - dymek asystenta ma byc wyrazna
-            // powierzchnia odrozniona od tla panelu, podobnie jak karty kolekcji.
-            background: BackgroundToken::Muted,
-            accent: None,
-            children: vec![chat_markdown(&format!("msg-md-{index}"), content)],
-            interactive: false,
-            clickable: false,
-            style: None,
-        }
-        .into_component(format!("msg-card-{index}"))
-        .expect("kodowanie Card assistant");
-        Cluster {
-            gap: Spacing::Sm,
-            align: FlexAlign::Start,
-            justify: FlexJustify::Start,
-            // Avatar staly, dymek rosnie - bez zawijania, by avatar nie odskakiwal pod tresc.
-            children: vec![avatar, box_grow(&format!("msg-grow-{index}"), card)],
-            wrap: Some(false),
-        }
-        .into_component(format!("msg-{index}"))
-        .expect("kodowanie Cluster assistant bubble")
+/// Bubble of one history entry (`{role, content, notice?, citations?}`); an
+/// entry without a role is skipped. user => karta wyrownana do prawej z
+/// akcentem; assistant => avatar + karta wyrownana do lewej.
+fn message_bubble(index: usize, entry: &JsonValue) -> Option<Component> {
+    let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
+    let content = entry.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    match role {
+        "" => None,
+        "user" => Some(user_bubble(index, content)),
+        _ => Some(assistant_bubble(index, assistant_body(index, entry))),
     }
 }
 
-/// Markdown odpowiedzi asystenta (literal - tresc juz wbudowana w dymek z KV).
-fn chat_markdown(id: &str, content: &str) -> Component {
+fn user_bubble(index: usize, content: &str) -> Component {
+    let card = Card {
+        variant: CardVariant::Filled,
+        padding: Spacing::Sm,
+        gap: Spacing::Xs,
+        radius: RadiusToken::Lg,
+        shadow: ShadowToken::None,
+        border: BorderToken::None,
+        background: BackgroundToken::Accent,
+        accent: Some(Tone::Primary),
+        children: vec![body_text(&format!("msg-u-{index}"), lit(content))],
+        interactive: false,
+        clickable: false,
+        style: None,
+    }
+    .into_component(format!("msg-card-{index}"))
+    .expect("kodowanie Card user");
+    Cluster {
+        gap: Spacing::Sm,
+        align: FlexAlign::Start,
+        justify: FlexJustify::End,
+        children: vec![card],
+        wrap: Some(false),
+        overflow_indicator: None,
+    }
+    .into_component(format!("msg-{index}"))
+    .expect("kodowanie Cluster user bubble")
+}
+
+/// Content of a kept answer: its text (data), the notice it carries (an i18n
+/// key, see `ChatNotice`) and the sources it cites.
+fn assistant_body(index: usize, entry: &JsonValue) -> Vec<Component> {
+    let mut body = Vec::new();
+    let content = entry.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    if !content.is_empty() {
+        body.push(tested(
+            markdown(&format!("msg-md-{index}"), lit(content)),
+            TEST_ANSWER,
+        ));
+    }
+    if let Some(notice) = entry
+        .get("notice")
+        .and_then(|v| v.as_str())
+        .and_then(ChatNotice::from_key)
+    {
+        let id = format!("msg-notice-{index}");
+        body.push(if notice.is_note() {
+            muted_caption(&id, t(notice.key()))
+        } else {
+            body_text(&id, t(notice.key()))
+        });
+    }
+    let sources = entry
+        .get("citations")
+        .and_then(|c| c.as_array())
+        .map(|c| sources_markdown(c))
+        .unwrap_or_default();
+    if !sources.is_empty() {
+        body.push(tested(
+            strong_text(&format!("msg-src-title-{index}"), t("chat.sources")),
+            TEST_SOURCES_TITLE,
+        ));
+        body.push(tested(
+            markdown(&format!("msg-src-{index}"), lit(&sources)),
+            TEST_SOURCES,
+        ));
+    }
+    body
+}
+
+/// Assistant bubble around `body`: avatar + card, left-aligned.
+fn assistant_bubble(index: usize, body: Vec<Component>) -> Component {
+    let avatar = Avatar {
+        source: AvatarRef::Initials {
+            initials: "AI".into(),
+        },
+        size: AvatarSize::Sm,
+        shape: AvatarShape::Circle,
+        status: None,
+        tone: Some(Tone::Primary),
+    }
+    .into_component(format!("msg-av-{index}"))
+    .expect("kodowanie Avatar");
+    let card = Card {
+        variant: CardVariant::Filled,
+        padding: Spacing::Sm,
+        gap: Spacing::Xs,
+        radius: RadiusToken::Lg,
+        shadow: ShadowToken::None,
+        border: BorderToken::None,
+        // Muted (8%) zamiast Subtle (4%) - dymek asystenta ma byc wyrazna
+        // powierzchnia odrozniona od tla panelu, podobnie jak karty kolekcji.
+        background: BackgroundToken::Muted,
+        accent: None,
+        children: body,
+        interactive: false,
+        clickable: false,
+        style: None,
+    }
+    .into_component(format!("msg-card-{index}"))
+    .expect("kodowanie Card assistant");
+    Cluster {
+        gap: Spacing::Sm,
+        align: FlexAlign::Start,
+        justify: FlexJustify::Start,
+        // Avatar staly, dymek rosnie - bez zawijania, by avatar nie odskakiwal pod tresc.
+        children: vec![avatar, box_grow(&format!("msg-grow-{index}"), card)],
+        wrap: Some(false),
+        overflow_indicator: None,
+    }
+    .into_component(format!("msg-{index}"))
+    .expect("kodowanie Cluster assistant bubble")
+}
+
+fn markdown(id: &str, content: BindRef) -> Component {
     Markdown {
-        content: lit(content),
+        content,
         allowed_features: vec![
             MarkdownFeature::Heading,
             MarkdownFeature::List,
@@ -1164,9 +1347,9 @@ fn chat_markdown(id: &str, content: &str) -> Component {
 // Buildery komponentow (typowane SDK)
 // =============================================================================
 
-fn heading(id: &str, content: &str) -> Component {
+fn heading(id: &str, key: &str) -> Component {
     Heading {
-        content: lit(content),
+        content: t(key),
         level: 3,
         tone: None,
         align: None,
@@ -1197,6 +1380,7 @@ fn cluster_between(id: &str, children: Vec<Component>) -> Component {
         // Naglowki sidebara/workspace nie moga sie zawijac - tytul i akcje zostaja
         // w jednym rzedzie nawet przy ciasnej szerokosci.
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("kodowanie Cluster between")
@@ -1211,6 +1395,7 @@ fn cluster_row_between(id: &str, children: Vec<Component>) -> Component {
         justify: FlexJustify::SpaceBetween,
         children,
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("kodowanie Cluster row")
@@ -1232,6 +1417,7 @@ fn box_grow(id: &str, child: Component) -> Component {
         align: None,
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(id)
     .expect("kodowanie Box grow")
@@ -1241,14 +1427,14 @@ fn box_grow(id: &str, child: Component) -> Component {
 /// podtytul/akcje, jednolita ramka. Daje sekcjom „oddech" bez recznych Spacerow.
 fn section_card(
     id: &str,
-    title: &str,
-    subtitle: Option<&str>,
+    title_key: &str,
+    subtitle_key: Option<&str>,
     header_actions: Vec<Component>,
     body: Vec<Component>,
 ) -> Component {
     SectionCard {
-        title: lit(title),
-        subtitle: subtitle.map(lit),
+        title: t(title_key),
+        subtitle: subtitle_key.map(t),
         header_actions,
         header_divider: true,
         body,
@@ -1271,8 +1457,8 @@ fn section_card(
 fn empty_state(
     id: &str,
     icon: IconName,
-    heading_text: &str,
-    message: Option<&str>,
+    heading_key: &str,
+    message_key: Option<&str>,
     variant: EmptyStateVariant,
     primary: Option<Component>,
 ) -> Component {
@@ -1282,8 +1468,8 @@ fn empty_state(
             size: None,
             tone: None,
         },
-        heading: lit(heading_text),
-        message: message.map(lit),
+        heading: t(heading_key),
+        message: message_key.map(t),
         primary_action: primary,
         secondary_action: None,
         variant,
@@ -1302,6 +1488,7 @@ fn body_text(id: &str, content: BindRef) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text")
@@ -1309,9 +1496,9 @@ fn body_text(id: &str, content: BindRef) -> Component {
 
 /// Pogrubiony tekst (np. nazwa kolekcji w karcie) - wyrazna hierarchia wzgledem
 /// sekundarnego podpisu „N dok".
-fn strong_text(id: &str, content: &str) -> Component {
+fn strong_text(id: &str, content: BindRef) -> Component {
     Text {
-        content: lit(content),
+        content,
         style: TextStyle::BodyStrong,
         tone: None,
         align: None,
@@ -1319,6 +1506,7 @@ fn strong_text(id: &str, content: &str) -> Component {
         max_lines: Some(1),
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text strong")
@@ -1334,6 +1522,7 @@ fn muted_caption(id: &str, content: BindRef) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text caption")
@@ -1387,7 +1576,7 @@ fn section_stack(id: &str, children: Vec<Component>) -> Component {
 
 fn action_button(
     id: &str,
-    label: &str,
+    label_key: &str,
     action_id: &str,
     variant: ButtonVariant,
     tone: Tone,
@@ -1395,7 +1584,7 @@ fn action_button(
     let mut button = Button {
         variant,
         tone,
-        label: lit(label),
+        label: t(label_key),
         icon_leading: None,
         icon_trailing: None,
         size: ButtonSize::Md,
@@ -1403,22 +1592,31 @@ fn action_button(
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(id)
     .expect("kodowanie Button");
     button.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::Click,
         action_id,
+        ActionLane::Serial,
     )]));
     button
 }
 
-fn text_input(id: &str, bind_key: &str, label: &str, placeholder: &str) -> Component {
+/// Text field bound to `bind_key`. Without a visible label the placeholder
+/// text also names the field for assistive technology.
+fn text_input(
+    id: &str,
+    bind_key: &str,
+    label_key: Option<&str>,
+    placeholder_key: &str,
+) -> Component {
     let mut input = Input {
         r#type: InputType::Text,
         bind_path: state_path(bind_key),
-        placeholder: Some(lit(placeholder)),
-        label: Some(lit(label)),
+        placeholder: Some(t(placeholder_key)),
+        label: label_key.map(t),
         hint: None,
         leading_icon: None,
         trailing_icon: None,
@@ -1444,14 +1642,17 @@ fn text_input(id: &str, bind_key: &str, label: &str, placeholder: &str) -> Compo
         set_field_handler(EventKind::Change, bind_key),
         set_field_handler(EventKind::Submit, bind_key),
     ]));
-    input
+    match label_key {
+        Some(_) => input,
+        None => with_a11y_label(input, placeholder_key),
+    }
 }
 
 /// Kolumna tabeli czytajaca pole `field` z wiersza (field_path rooted at row).
-fn col(id: &str, header: &str, field: &str, width: TableColumnWidth) -> TableColumn {
+fn col(id: &str, header_key: &str, field: &str, width: TableColumnWidth) -> TableColumn {
     TableColumn {
         id: id.into(),
-        header: lit(header),
+        header: t(header_key),
         field_path: vec![PathSegment::Key(field.into())],
         width,
         render: ColumnRender::Text,
@@ -1460,6 +1661,7 @@ fn col(id: &str, header: &str, field: &str, width: TableColumnWidth) -> TableCol
         sortable: false,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
@@ -1498,11 +1700,11 @@ fn table(
 
 /// Przycisk akcji per-wiersz (Table.row_actions). Host wola "ui.main.<action>" z
 /// kluczem wiersza (row_key_field) w params.
-fn row_action(id: &str, label: &str, action_id: &str, tone: Tone) -> Component {
+fn row_action(id: &str, label_key: &str, action_id: &str, tone: Tone) -> Component {
     let mut button = Button {
         variant: ButtonVariant::Ghost,
         tone,
-        label: lit(label),
+        label: t(label_key),
         icon_leading: None,
         icon_trailing: None,
         size: ButtonSize::Sm,
@@ -1510,12 +1712,14 @@ fn row_action(id: &str, label: &str, action_id: &str, tone: Tone) -> Component {
         disabled: None,
         loading: None,
         density: Density::Compact,
+        icon_position: None,
     }
     .into_component(id)
     .expect("kodowanie Button row-action");
     button.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::Click,
         action_id,
+        ActionLane::Serial,
     )]));
     button
 }
@@ -1525,7 +1729,18 @@ fn row_action(id: &str, label: &str, action_id: &str, tone: Tone) -> Component {
 // =============================================================================
 
 fn documents_tab() -> Component {
-    let summary = muted_caption("doc-ingest-summary", bound(SP_INGEST_SUMMARY));
+    let summary_args = ["total", "ingested", "pending", "failed", "graph_partial"]
+        .into_iter()
+        .map(|name| (name, bound_child(SP_INGEST_SUMMARY, name)))
+        .collect();
+    let summary = shown_when(
+        muted_caption("doc-ingest-summary", t_with("docs.summary", summary_args)),
+        bound_child(SP_INGEST_SUMMARY, "ready"),
+    );
+    let summary_missing = shown_when(
+        muted_caption("doc-ingest-summary-missing", t("docs.summary_missing")),
+        bound_child(SP_INGEST_SUMMARY, "missing"),
+    );
 
     // FileInput: upload PDF/obraz/tekst. Po wyborze plikow renderer hosta robi
     // chunked-upload kazdego pliku do document store instancji, a NA KONIEC emituje
@@ -1554,10 +1769,9 @@ fn documents_tab() -> Component {
         drag_and_drop: true,
         capture: None,
         upload_action_id: "ingest-uploaded".into(),
-        label: Some(lit("Wgraj dokumenty (PDF / obrazy / xlsx / docx / tekst)")),
-        hint: Some(lit(
-            "Po wgraniu uruchamiany jest pełny ingest (PDF / obrazy / xlsx / docx / tekst): parse -> chunk -> embedding.",
-        )),
+        lane: None,
+        label: Some(t("docs.upload.label")),
+        hint: Some(t("docs.upload.hint")),
     }
     .into_component("doc-upload")
     .expect("kodowanie FileInput");
@@ -1565,16 +1779,27 @@ fn documents_tab() -> Component {
     upload.handlers = Some(HandlerMap(vec![backend_handler(
         EventKind::UploadComplete,
         "ingest-uploaded",
+        ActionLane::Serial,
     )]));
 
     let refresh = action_button(
         "doc-refresh",
-        "Odśwież",
+        "docs.refresh",
         "refresh-documents",
         ButtonVariant::Secondary,
         Tone::Neutral,
     );
 
+    let graph_col = TableColumn {
+        render: ColumnRender::CustomTemplate,
+        template_id: Some(TEMPLATE_DOC_GRAPH.into()),
+        ..col(
+            "d-graph",
+            "docs.col.graph",
+            "graph_partial",
+            TableColumnWidth::Fr { value: 1 },
+        )
+    };
     let tbl = table(
         "doc-table",
         SP_DOCUMENT_ROWS,
@@ -1582,45 +1807,45 @@ fn documents_tab() -> Component {
         vec![
             col(
                 "d-name",
-                "Nazwa",
+                "docs.col.name",
                 "filename",
                 TableColumnWidth::Fr { value: 3 },
             ),
-            col("d-mime", "Typ", "mime", TableColumnWidth::Fr { value: 2 }),
+            col(
+                "d-mime",
+                "docs.col.type",
+                "mime",
+                TableColumnWidth::Fr { value: 2 },
+            ),
             col(
                 "d-chunks",
-                "Chunki",
+                "docs.col.chunks",
                 "chunk_count",
                 TableColumnWidth::Fr { value: 1 },
             ),
             col(
                 "d-ents",
-                "Encje",
+                "docs.col.entities",
                 "entity_count",
                 TableColumnWidth::Fr { value: 1 },
             ),
             col(
                 "d-rels",
-                "Relacje",
+                "docs.col.relations",
                 "relation_count",
                 TableColumnWidth::Fr { value: 1 },
             ),
-            col(
-                "d-graph",
-                "Graf",
-                "graph_flag",
-                TableColumnWidth::Fr { value: 1 },
-            ),
+            graph_col,
             col(
                 "d-status",
-                "Status",
+                "docs.col.status",
                 "status",
                 TableColumnWidth::Fr { value: 1 },
             ),
         ],
         vec![row_action(
             "doc-delete",
-            "Usuń",
+            "docs.delete",
             "delete-document",
             Tone::Critical,
         )],
@@ -1629,26 +1854,52 @@ fn documents_tab() -> Component {
     // Sekcja „Wgraj dokumenty": dropzone + podsumowanie statusu ingestu.
     let ingest_section = section_card(
         "doc-ingest-section",
-        "Wgraj dokumenty",
-        Some("Po wgraniu uruchamiany jest pełny ingest: parse -> chunk -> embedding."),
+        "docs.ingest.title",
+        Some("docs.ingest.subtitle"),
         vec![],
-        vec![
-            upload,
-            summary,
-            muted_caption("doc-status", bound(SP_STATUS_MESSAGE)),
-        ],
+        vec![upload, summary, summary_missing, status_line("doc-status")],
     );
 
     // Sekcja „Dokumenty": akcja odswiezenia w naglowku, tabela z oddechem ponizej.
     let list_section = section_card(
         "doc-list-section",
-        "Dokumenty",
+        "docs.list.title",
         None,
         vec![refresh],
         vec![tbl],
     );
 
     section_stack("tab-documents", vec![ingest_section, list_section])
+}
+
+/// Graph cell of a document row: whether its graph is partial or full.
+fn doc_graph_template() -> Component {
+    Box {
+        width: None,
+        grow: None,
+        align_self: None,
+        padding: None,
+        margin: None,
+        children: vec![
+            shown_when(
+                body_text("dg-partial", t("docs.graph.partial")),
+                item("graph_partial"),
+            ),
+            shown_when(
+                body_text("dg-full", t("docs.graph.full")),
+                item("graph_full"),
+            ),
+        ],
+        style: None,
+        direction: None,
+        gap: None,
+        align: None,
+        justify: None,
+        responsive: None,
+        collapse_priority: None,
+    }
+    .into_component("dg")
+    .expect("kodowanie Box graph cell")
 }
 
 // =============================================================================
@@ -1659,17 +1910,23 @@ fn graph_tab() -> Component {
     let query = text_input(
         "graph-query",
         SP_GRAPH_QUERY,
-        "Encja",
-        "Nazwa encji (np. albert einstein)",
+        Some("graph.query.label"),
+        "graph.query.placeholder",
     );
     let explore = action_button(
         "graph-explore",
-        "Eksploruj",
+        "graph.explore",
         "explore-graph",
         ButtonVariant::Primary,
         Tone::Neutral,
     );
-    let center = body_text("graph-center", bound(SP_GRAPH_CENTER));
+    let center = shown_when(
+        body_text(
+            "graph-center",
+            t_with("graph.center", vec![("name", bound(SP_GRAPH_CENTER))]),
+        ),
+        bound(SP_GRAPH_CENTER_SHOWN),
+    );
 
     let neighbors = table(
         "graph-neighbors",
@@ -1678,21 +1935,26 @@ fn graph_tab() -> Component {
         vec![
             col(
                 "n-name",
-                "Sąsiad",
+                "graph.col.neighbor",
                 "name",
                 TableColumnWidth::Fr { value: 3 },
             ),
-            col("n-rel", "Relacja", "rel", TableColumnWidth::Fr { value: 2 }),
+            col(
+                "n-rel",
+                "graph.col.relation",
+                "rel",
+                TableColumnWidth::Fr { value: 2 },
+            ),
             col(
                 "n-weight",
-                "Waga",
+                "graph.col.weight",
                 "weight",
                 TableColumnWidth::Fr { value: 1 },
             ),
         ],
         vec![row_action(
             "n-open",
-            "Wejdź",
+            "graph.neighbor.open",
             "explore-neighbor",
             Tone::Primary,
         )],
@@ -1705,15 +1967,25 @@ fn graph_tab() -> Component {
         vec![
             col(
                 "f-src",
-                "Źródło",
+                "graph.col.source",
                 "source",
                 TableColumnWidth::Fr { value: 2 },
             ),
-            col("f-rel", "Relacja", "rel", TableColumnWidth::Fr { value: 2 }),
-            col("f-tgt", "Cel", "target", TableColumnWidth::Fr { value: 2 }),
+            col(
+                "f-rel",
+                "graph.col.relation",
+                "rel",
+                TableColumnWidth::Fr { value: 2 },
+            ),
+            col(
+                "f-tgt",
+                "graph.col.target",
+                "target",
+                TableColumnWidth::Fr { value: 2 },
+            ),
             col(
                 "f-prov",
-                "Provenance (dok)",
+                "graph.col.provenance",
                 "provenance_document_id",
                 TableColumnWidth::Fr { value: 2 },
             ),
@@ -1729,30 +2001,33 @@ fn graph_tab() -> Component {
         justify: FlexJustify::Start,
         children: vec![box_grow("graph-query-grow", query), explore],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("graph-explore-row")
     .expect("kodowanie Cluster graph explore");
 
     let explore_section = section_card(
         "graph-explore-section",
-        "Graf wiedzy",
-        Some("Eksploruj encje i ich powiązania w bazie."),
+        "graph.explore.title",
+        Some("graph.explore.subtitle"),
         vec![],
-        vec![
-            explore_row,
-            center,
-            muted_caption("graph-status", bound(SP_STATUS_MESSAGE)),
-        ],
+        vec![explore_row, center, status_line("graph-status")],
     );
 
     let neighbors_section = section_card(
         "graph-neighbors-section",
-        "Sąsiedztwo",
+        "graph.neighbors.title",
         None,
         vec![],
         vec![neighbors],
     );
-    let facts_section = section_card("graph-facts-section", "Fakty", None, vec![], vec![facts]);
+    let facts_section = section_card(
+        "graph-facts-section",
+        "graph.facts.title",
+        None,
+        vec![],
+        vec![facts],
+    );
 
     section_stack(
         "tab-graph",
@@ -1768,8 +2043,8 @@ fn conflicts_tab() -> Component {
     let mut status_select = Select {
         bind_path: state_path(SP_CONFLICT_STATUS),
         options: conflict_status_options(),
-        placeholder: Some(lit("Status")),
-        label: Some(lit("Filtr statusu")),
+        placeholder: Some(t("conflicts.status.placeholder")),
+        label: Some(t("conflicts.status.label")),
         searchable: false,
         clearable: false,
         virtualize: false,
@@ -1786,40 +2061,29 @@ fn conflicts_tab() -> Component {
 
     let refresh = action_button(
         "conf-refresh",
-        "Filtruj",
+        "conflicts.filter",
         "filter-conflicts",
         ButtonVariant::Secondary,
         Tone::Neutral,
     );
 
     // Reczne wyzwolenie agentow (admin).
-    let scan = action_button(
-        "conf-scan",
-        "A_det: skan",
-        "run-conflict-scan",
-        ButtonVariant::Ghost,
-        Tone::Neutral,
-    );
-    let resolve = action_button(
-        "conf-resolve",
-        "A_res: adjudykuj",
-        "run-conflict-resolve",
-        ButtonVariant::Ghost,
-        Tone::Neutral,
-    );
-    let merge = action_button(
-        "conf-merge",
-        "A_uni: scal encje",
-        "run-entity-merge-scan",
-        ButtonVariant::Ghost,
-        Tone::Neutral,
-    );
+    let [scan, resolve, merge] = Agent::ALL.map(|agent| {
+        action_button(
+            agent.button_id(),
+            agent.button_key(),
+            agent.action_id(),
+            ButtonVariant::Ghost,
+            Tone::Neutral,
+        )
+    });
     let admin_row = Cluster {
         gap: Spacing::Sm,
         align: FlexAlign::Center,
         justify: FlexJustify::Start,
         children: vec![scan, resolve, merge],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component("conf-admin-row")
     .expect("kodowanie Stack admin");
@@ -1831,48 +2095,58 @@ fn conflicts_tab() -> Component {
         vec![
             col(
                 "k-type",
-                "Typ",
+                "conflicts.col.type",
                 "conflict_type",
                 TableColumnWidth::Fr { value: 2 },
             ),
             col(
                 "k-head",
-                "Encja (head)",
+                "conflicts.col.head",
                 "head_id",
                 TableColumnWidth::Fr { value: 2 },
             ),
-            col("k-rel", "Relacja", "rel", TableColumnWidth::Fr { value: 2 }),
+            col(
+                "k-rel",
+                "conflicts.col.relation",
+                "rel",
+                TableColumnWidth::Fr { value: 2 },
+            ),
             col(
                 "k-members",
-                "Fakty",
+                "conflicts.col.facts",
                 "member_count",
                 TableColumnWidth::Fr { value: 1 },
             ),
             col(
                 "k-status",
-                "Status",
+                "conflicts.col.status",
                 "status",
                 TableColumnWidth::Fr { value: 2 },
             ),
             col(
                 "k-decision",
-                "Decyzja",
+                "conflicts.col.decision",
                 "decision_action",
                 TableColumnWidth::Fr { value: 2 },
             ),
         ],
         vec![
-            row_action("k-detail", "Szczegóły", "conflict-detail", Tone::Primary),
+            row_action(
+                "k-detail",
+                "conflicts.detail",
+                "conflict-detail",
+                Tone::Primary,
+            ),
             row_action(
                 "k-approve",
-                "Zatwierdź (escalated)",
+                "conflicts.approve",
                 "approve-escalated",
                 Tone::Success,
             ),
         ],
     );
 
-    let detail = body_text("conf-detail", bound(SP_CONFLICT_DETAIL));
+    let detail = conflict_detail_view();
 
     // Pasek filtra: select statusu (rosnie) + przycisk „Filtruj".
     let filter_row = Cluster {
@@ -1881,6 +2155,7 @@ fn conflicts_tab() -> Component {
         justify: FlexJustify::Start,
         children: vec![box_grow("conf-status-grow", status_select), refresh],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("conf-filter-row")
     .expect("kodowanie Cluster conf filter");
@@ -1888,26 +2163,22 @@ fn conflicts_tab() -> Component {
     // Sekcja sterowania: filtr + reczne wyzwalacze agentow + biezacy status.
     let controls_section = section_card(
         "conf-controls-section",
-        "Konflikty",
-        Some("Filtruj listę i ręcznie wyzwalaj agentów detekcji/adjudykacji."),
+        "conflicts.controls.title",
+        Some("conflicts.controls.subtitle"),
         vec![],
-        vec![
-            filter_row,
-            admin_row,
-            muted_caption("conf-status-msg", bound(SP_STATUS_MESSAGE)),
-        ],
+        vec![filter_row, admin_row, status_line("conf-status-msg")],
     );
 
     let list_section = section_card(
         "conf-list-section",
-        "Lista konfliktów",
+        "conflicts.list.title",
         None,
         vec![],
         vec![tbl],
     );
     let detail_section = section_card(
         "conf-detail-section",
-        "Szczegóły konfliktu",
+        "conflicts.detail.title",
         None,
         vec![],
         vec![detail],
@@ -1917,6 +2188,119 @@ fn conflicts_tab() -> Component {
         "tab-conflicts",
         vec![controls_section, list_section, detail_section],
     )
+}
+
+/// Detail of the opened conflict, read from `SP_CONFLICT_DETAIL`
+/// (`conflict_detail_state`); hidden until one is opened.
+fn conflict_detail_view() -> Component {
+    let field = |name: &str| bound_child(SP_CONFLICT_DETAIL, name);
+    let summary = shown_when(
+        body_text(
+            "conf-detail-summary",
+            t_with(
+                "conflicts.detail.summary",
+                ["type", "head", "rel", "status"]
+                    .into_iter()
+                    .map(|name| (name, field(name)))
+                    .collect(),
+            ),
+        ),
+        field("shown"),
+    );
+    let decision = shown_when(
+        body_text(
+            "conf-detail-decision",
+            t_with(
+                "conflicts.detail.decision",
+                vec![("action", field("decision"))],
+            ),
+        ),
+        field("has_decision"),
+    );
+    let facts = shown_when(
+        body_text(
+            "conf-detail-facts",
+            t_with(
+                "conflicts.detail.facts",
+                vec![("count", field("fact_count"))],
+            ),
+        ),
+        field("has_members"),
+    );
+    let members = List {
+        items_path: child_path(SP_CONFLICT_DETAIL, "members"),
+        item_template_id: TEMPLATE_CONFLICT_MEMBER.into(),
+        divider: false,
+        density: Density::Compact,
+        virtualize: false,
+        empty_state: None,
+        max_visible: None,
+        collection_id: None,
+        query: None,
+        row_height_px: None,
+        selected_path: None,
+        orientation: None,
+    }
+    .into_component("conf-detail-members")
+    .expect("kodowanie List members");
+    Stack {
+        gap: Spacing::Xs,
+        align: FlexAlign::Stretch,
+        children: vec![summary, decision, facts, members],
+        padding: None,
+        justify: None,
+        style: None,
+        responsive: None,
+    }
+    .into_component("conf-detail")
+    .expect("kodowanie Stack conflict detail")
+}
+
+/// One fact of the opened conflict with up to two passages of its evidence.
+fn conflict_member_template() -> Component {
+    let ends = || {
+        ["head", "rel", "tail"]
+            .into_iter()
+            .map(|name| (name, item(name)))
+            .collect()
+    };
+    let evidence = |n: u8| {
+        shown_when(
+            muted_caption(
+                &format!("cm-evidence-{n}"),
+                t_with(
+                    "conflicts.detail.evidence",
+                    vec![("passage", item(&format!("evidence_{n}")))],
+                ),
+            ),
+            item(&format!("has_evidence_{n}")),
+        )
+    };
+    Stack {
+        gap: Spacing::Xxs,
+        align: FlexAlign::Stretch,
+        children: vec![
+            shown_when(
+                body_text("cm-active", t_with("conflicts.detail.fact_active", ends())),
+                item("active"),
+            ),
+            shown_when(
+                body_text(
+                    "cm-inactive",
+                    t_with("conflicts.detail.fact_inactive", ends()),
+                ),
+                item("inactive"),
+            ),
+            evidence(1),
+            evidence(2),
+        ],
+        padding: None,
+        justify: None,
+        style: None,
+        responsive: None,
+    }
+    .into_component("cm")
+    .expect("kodowanie Stack conflict member")
 }
 
 // =============================================================================
@@ -2030,11 +2414,35 @@ fn load_chat_log(collection_id: &str) -> Vec<JsonValue> {
         .unwrap_or_default()
 }
 
-/// Dopisuje wiadomosc {role, content} do historii czatu bazy w KV (Ephemeral).
-fn append_chat_message(collection_id: &str, role: &str, content: &str) {
+/// Dopisuje pytanie usera do historii czatu bazy w KV (Ephemeral).
+fn append_question(collection_id: &str, question: &str) {
+    push_chat_entry(
+        collection_id,
+        json!({ "role": "user", "content": question }),
+    );
+}
+
+/// Appends an answer: its text (data), the i18n key of its notice and the
+/// sources it cites (`{n, name, location, excerpt}`). The key, not a rendered
+/// text, is kept: bubbles are rebuilt from this history on every render and
+/// resolved by the browser, so each viewer reads them in their own locale.
+fn append_answer(
+    collection_id: &str,
+    content: &str,
+    notice: Option<ChatNotice>,
+    citations: Vec<JsonValue>,
+) {
+    let mut entry = json!({ "role": "assistant", "content": content, "citations": citations });
+    if let Some(notice) = notice {
+        entry["notice"] = json!(notice.key());
+    }
+    push_chat_entry(collection_id, entry);
+}
+
+fn push_chat_entry(collection_id: &str, mut entry: JsonValue) {
     let mut log = load_chat_log(collection_id);
-    let id = log.len();
-    log.push(json!({ "id": id, "role": role, "content": content }));
+    entry["id"] = json!(log.len());
+    log.push(entry);
     if let Ok(bytes) = serde_json::to_vec(&log) {
         let _ = crate::state_set(
             &chat_log_key(collection_id),
@@ -2066,7 +2474,9 @@ fn load_document_rows(collection_id: &str) -> CborValue {
                 "chunk_count": d.get("chunk_count").and_then(|v| v.as_i64()).unwrap_or(0),
                 "entity_count": d.get("entity_count").and_then(|v| v.as_i64()).unwrap_or(0),
                 "relation_count": d.get("relation_count").and_then(|v| v.as_i64()).unwrap_or(0),
-                "graph_flag": if partial { "częściowy" } else { "pełny" },
+                // Two flags, because the cell template shows a text per flag.
+                "graph_partial": partial,
+                "graph_full": !partial,
                 "status": d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
             })
         })
@@ -2074,20 +2484,42 @@ fn load_document_rows(collection_id: &str) -> CborValue {
     rows_to_cbor(rows)
 }
 
-fn load_ingest_summary(collection_id: &str) -> String {
+fn load_ingest_summary(collection_id: &str) -> CborValue {
     let res = crate::handle_collection_ingest_status(&json!({ "collection_id": collection_id }));
-    let d = match res.get("data") {
-        Some(d) => d,
-        None => return "Brak danych statusu ingestu.".to_string(),
+    let summary = match res.get("data") {
+        Some(counts) => IngestSummary::Counts(counts),
+        None => IngestSummary::Missing,
     };
-    format!(
-        "Dokumenty: {} | gotowe: {} | w toku: {} | błędy: {} | graf częściowy: {}",
-        d.get("total").and_then(|v| v.as_i64()).unwrap_or(0),
-        d.get("ingested").and_then(|v| v.as_i64()).unwrap_or(0),
-        d.get("pending").and_then(|v| v.as_i64()).unwrap_or(0),
-        d.get("failed").and_then(|v| v.as_i64()).unwrap_or(0),
-        d.get("graph_partial").and_then(|v| v.as_i64()).unwrap_or(0),
-    )
+    cbor_from_json(&ingest_summary_state(summary))
+}
+
+/// What the ingest summary line shows.
+enum IngestSummary<'a> {
+    /// No collection read yet: no line.
+    NotRead,
+    /// The status tool returned no data.
+    Missing,
+    /// The status tool's counts.
+    Counts(&'a JsonValue),
+}
+
+/// State of the summary line: the counts and which of its two texts shows.
+fn ingest_summary_state(summary: IngestSummary) -> JsonValue {
+    let counts = match summary {
+        IngestSummary::Counts(d) => Some(d),
+        _ => None,
+    };
+    let mut state = json!({
+        "ready": counts.is_some(),
+        "missing": matches!(summary, IngestSummary::Missing),
+    });
+    for name in ["total", "ingested", "pending", "failed", "graph_partial"] {
+        state[name] = json!(counts
+            .and_then(|d| d.get(name))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0));
+    }
+    state
 }
 
 fn load_conflict_rows(status: &str) -> CborValue {
@@ -2126,39 +2558,37 @@ fn load_conflict_rows(status: &str) -> CborValue {
 }
 
 fn conflict_status_options() -> Vec<SelectOption> {
-    let opt = |value: &str, label: &str| SelectOption {
-        value: SelectValue::Text(value.to_string()),
-        label: lit(label),
-        icon: None,
-        disabled: false,
-        group_id: None,
-        description: None,
-    };
-    vec![
-        opt("open", "Otwarte"),
-        opt("resolving", "W trakcie"),
-        opt("escalated", "Eskalowane"),
-        opt("resolved_auto", "Rozwiązane (auto)"),
-        opt("resolved_merge_pending", "Do scalenia"),
-        opt("all", "Wszystkie"),
+    [
+        "open",
+        "resolving",
+        "escalated",
+        "resolved_auto",
+        "resolved_merge_pending",
+        "all",
     ]
+    .into_iter()
+    .map(|value| select_option(value, &format!("conflicts.option.{value}")))
+    .collect()
 }
 
 /// Opcje przelacznika warstwy grafu. Wartosci "1"/"0" odpowiadaja parsowaniu w
 /// `lib.rs::parse_graph_enabled` ("1"/"true" => on); zapisujemy "1"/"0" dla zwiezlosci.
 fn graph_enabled_options() -> Vec<SelectOption> {
-    let opt = |value: &str, label: &str| SelectOption {
+    vec![
+        select_option("0", "workspace.graph_toggle.off"),
+        select_option("1", "workspace.graph_toggle.on"),
+    ]
+}
+
+fn select_option(value: &str, label_key: &str) -> SelectOption {
+    SelectOption {
         value: SelectValue::Text(value.to_string()),
-        label: lit(label),
+        label: t(label_key),
         icon: None,
         disabled: false,
         group_id: None,
         description: None,
-    };
-    vec![
-        opt("0", "Wyłączona (czysty RAG wektorowy)"),
-        opt("1", "Włączona (MemGraphRAG)"),
-    ]
+    }
 }
 
 // =============================================================================
@@ -2166,6 +2596,10 @@ fn graph_enabled_options() -> Vec<SelectOption> {
 // =============================================================================
 
 pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
+    // Completion of the bound answer stream; host-only like the job ones below.
+    if let Some(token) = action_id.strip_prefix(ASK_DONE_PREFIX) {
+        return done_ask(token, params);
+    }
     match action_id {
         "set-field" => action_set_field(params),
         "ingest-uploaded" => action_ingest_uploaded(params),
@@ -2218,9 +2652,14 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
         }
         "conflict-detail" => action_conflict_detail(params),
         "approve-escalated" => action_approve_escalated(params),
-        "run-conflict-scan" => action_run_agent(params, "conflict_scan", "A_det skan"),
-        "run-conflict-resolve" => action_run_agent(params, "conflict_resolve", "A_res adjudykacja"),
-        "run-entity-merge-scan" => action_run_agent(params, "entity_merge_scan", "A_uni scalanie"),
+        "run-conflict-scan" => action_run_agent(Agent::ConflictScan),
+        "run-conflict-resolve" => action_run_agent(Agent::ConflictResolve),
+        "run-entity-merge-scan" => action_run_agent(Agent::EntityMerge),
+        // Completion actions of background jobs: host-only, never declared by
+        // the panel, so a browser cannot call them.
+        DONE_AGENT => done_agent(params),
+        DONE_DELETE_COLLECTION => done_delete_collection(params),
+        DONE_DELETE_DOCUMENT => done_delete_document(params),
         other => json!({"ok": true, "ignored": other}),
     }
 }
@@ -2243,7 +2682,7 @@ fn action_set_graph_enabled(params: &JsonValue) -> JsonValue {
         stored.as_bytes(),
         crate::StateTier::Durable,
     ) {
-        return json!({"ok": false, "error": format!("Zapis ustawienia grafu nieudany: {e:?}")});
+        return json!({"ok": false, "error": format!("graph setting not stored: {e:?}")});
     }
     // Re-render: sidebar (Badge grafu na kartach) + workspace (NavTabs Graf/Konflikty
     // zmieniaja stan locked, przelacznik pokazuje nowa wartosc) na aktualnej zakladce.
@@ -2284,11 +2723,11 @@ fn field_value(field: &str) -> Option<String> {
 fn action_set_field(params: &JsonValue) -> JsonValue {
     let field = match params.get("field").and_then(|v| v.as_str()) {
         Some(f) if !f.is_empty() => f,
-        None => return json!({"ok": false, "error": "brak 'field'"}),
-        _ => return json!({"ok": false, "error": "puste 'field'"}),
+        None => return json!({"ok": false, "error": "missing 'field'"}),
+        _ => return json!({"ok": false, "error": "empty 'field'"}),
     };
     if !is_known_field(field) {
-        return json!({"ok": false, "error": format!("nieznane pole: {field}")});
+        return json!({"ok": false, "error": format!("unknown field: {field}")});
     }
     let value = params.get("value").and_then(|v| v.as_str()).unwrap_or("");
     set_kv(field, value.trim());
@@ -2306,18 +2745,18 @@ fn is_known_field(field: &str) -> bool {
 
 /// Czysty parser detailu eventu `upload_complete` -> (doc_ref, mime, filename).
 /// Renderer emituje `{doc_ref, filename, mime, name, size}`; `name` jest aliasem
-/// `filename`. Zwraca czytelny blad gdy brak wymaganych pol.
-fn parse_upload_detail(params: &JsonValue) -> Result<(String, String, String), String> {
+/// `filename`. A missing required field gives the status to show.
+fn parse_upload_detail(params: &JsonValue) -> Result<(String, String, String), Status> {
     let doc_ref = params
         .get("doc_ref")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Upload nie zwrócił referencji pliku (doc_ref).".to_string())?;
+        .ok_or(Status::UploadNoRef)?;
     let mime = params
         .get("mime")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Upload bez typu MIME pliku.".to_string())?;
+        .ok_or(Status::UploadNoMime)?;
     let filename = params
         .get("filename")
         .or_else(|| params.get("name"))
@@ -2336,13 +2775,10 @@ fn parse_upload_detail(params: &JsonValue) -> Result<(String, String, String), S
 fn patch_documents_view(collection: &str) {
     let count = collection_doc_count(collection);
     // KV utrzymany dla hydratacji przy pelnym renderze zakladki; patch dla live UI.
-    set_kv(SP_WS_DOCCOUNT, &format!("{count} dok"));
-    patch_set(SP_WS_DOCCOUNT, CborValue::Text(format!("{count} dok")));
+    set_kv(SP_WS_DOCCOUNT, &count.to_string());
+    patch_set(SP_WS_DOCCOUNT, CborValue::I64(count));
     patch_set(SP_DOCUMENT_ROWS, load_document_rows(collection));
-    patch_set(
-        SP_INGEST_SUMMARY,
-        CborValue::Text(load_ingest_summary(collection)),
-    );
+    patch_set(SP_INGEST_SUMMARY, load_ingest_summary(collection));
 }
 
 /// Akcja `ingest-uploaded`: wpiecie uploadu (upload_complete -> ingest). FileInput
@@ -2352,14 +2788,14 @@ fn patch_documents_view(collection: &str) {
 fn action_ingest_uploaded(params: &JsonValue) -> JsonValue {
     let collection = selected_collection();
     if collection.is_empty() {
-        patch_status("Najpierw wybierz bazę wiedzy w panelu po lewej.");
-        return json!({"ok": false, "error": "brak wybranej kolekcji"});
+        show_status(Status::IngestNoCollection);
+        return json!({"ok": false, "error": "no collection selected"});
     }
     let (doc_ref, mime, filename) = match parse_upload_detail(params) {
         Ok(parts) => parts,
-        Err(msg) => {
-            patch_status(&msg);
-            return json!({"ok": false, "error": msg});
+        Err(status) => {
+            show_status(status);
+            return json!({"ok": false, "error": status.key()});
         }
     };
 
@@ -2378,15 +2814,26 @@ fn action_ingest_uploaded(params: &JsonValue) -> JsonValue {
             .and_then(|d| d.get("status"))
             .and_then(|s| s.as_str())
             .unwrap_or("");
-        if status == "duplicate" {
-            patch_status(&format!(
-                "Pominięto duplikat '{filename}' - ta sama treść już w bazie."
-            ));
+        let shown = if status == "duplicate" {
+            Status::IngestDuplicate
         } else {
-            patch_status(&format!("Dodano '{filename}' do kolejki ingestu."));
-        }
+            Status::IngestQueued
+        };
+        show_status_with(shown, vec![("filename", text_arg(&filename))]);
     } else {
-        patch_status(&format!("Nie dodano '{filename}': {}", error_text(&res)));
+        match tool_error(&res) {
+            Some(error) => show_status_with(
+                Status::IngestFailed,
+                vec![
+                    ("filename", text_arg(&filename)),
+                    ("error", text_arg(error)),
+                ],
+            ),
+            None => show_status_with(
+                Status::IngestFailedUnknown,
+                vec![("filename", text_arg(&filename))],
+            ),
+        }
     }
     // Chirurgiczne odswiezenie listy (nowy dokument jako 'pending') - NIE wolno
     // re-pushowac calej zakladki, bo zabija to file-input trwajacego uploadu.
@@ -2400,13 +2847,13 @@ fn action_create_collection(_params: &JsonValue) -> JsonValue {
     let name = match field_value(SP_NEW_COLLECTION) {
         Some(n) => n,
         None => {
-            patch_status("Podaj nazwę kolekcji.");
-            return json!({"ok": false, "error": "brak nazwy"});
+            show_status(Status::CreateNoName);
+            return json!({"ok": false, "error": "no name"});
         }
     };
     let res = crate::handle_create_collection(&json!({ "name": name }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status(&format!("Utworzono bazę '{name}'."));
+        show_status_with(Status::CreateDone, vec![("name", text_arg(&name))]);
         // Zamknij inline-create i wyczysc pole nazwy; nowa kolekcja staje sie aktywna,
         // wiec ustaw wybor i otworz workspace na czacie.
         set_kv(SP_NEW_COLLECTION, "");
@@ -2421,7 +2868,7 @@ fn action_create_collection(_params: &JsonValue) -> JsonValue {
         send_sidebar();
         send_workspace(TAB_CHAT);
     } else {
-        patch_status(&error_text(&res));
+        show_tool_error(&res);
         send_sidebar();
     }
     res
@@ -2431,27 +2878,51 @@ fn action_delete_collection(_params: &JsonValue) -> JsonValue {
     // Usuwamy AKTUALNIE wybrana baze (przycisk w naglowku workspace), nie wiersz tabeli.
     let id = selected_collection();
     if id.is_empty() {
-        return json!({"ok": false, "error": "brak wybranej kolekcji"});
+        return json!({"ok": false, "error": "no collection selected"});
     }
-    let res = crate::handle_delete_collection(&json!({ "collection_id": id }));
-    if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Usunięto bazę wiedzy.");
-        // Wyczysc wybor - workspace wroci do EmptyState.
-        set_kv(SP_SELECTED_COLLECTION, "");
-        set_kv(SP_SELECTED_COLLECTION_NAME, "");
-        set_kv(SP_WS_DOCCOUNT, "");
-        send_sidebar();
-        send_workspace(TAB_CHAT);
-    } else {
-        patch_status(&error_text(&res));
-    }
-    res
+    // Deleting vectors chunk by chunk grows with the collection, so it runs as
+    // a job. The queue mark set here hides the collection at once and keeps
+    // the drain off it while the job waits; a deletion the job cannot finish
+    // is completed by the ingest drain.
+    let table = crate::DeletionTable::Collections;
+    let stamp = match crate::queue_deletion(table, &id) {
+        Ok(Some(stamp)) => stamp,
+        Ok(None) => {
+            show_status(Status::CollectionGone);
+            send_sidebar();
+            return json!({"ok": false, "error": "no collection"});
+        }
+        Err(e) => {
+            show_status_with(Status::DeleteStartFailed, vec![("error", text_arg(&e))]);
+            return json!({"ok": false, "error": e});
+        }
+    };
+    let job = match start_job(
+        JOB_DELETE_COLLECTION,
+        json!({ "collection_id": id }),
+        DONE_DELETE_COLLECTION,
+    ) {
+        Ok(job) => job,
+        Err(e) => {
+            crate::unqueue_deletion(table, &id, stamp);
+            show_job_start_error(&e);
+            return json!({"ok": false, "error": e.to_string()});
+        }
+    };
+    show_status(Status::CollectionDeleting);
+    // Wyczysc wybor - workspace wroci do EmptyState.
+    set_kv(SP_SELECTED_COLLECTION, "");
+    set_kv(SP_SELECTED_COLLECTION_NAME, "");
+    set_kv(SP_WS_DOCCOUNT, "");
+    send_sidebar();
+    send_workspace(TAB_CHAT);
+    json!({"ok": true, "job_id": job})
 }
 
 fn action_open_collection(params: &JsonValue) -> JsonValue {
     let id = match row_key(params, "id") {
         Some(id) => id,
-        None => return json!({"ok": false, "error": "brak collection_id"}),
+        None => return json!({"ok": false, "error": "missing collection_id"}),
     };
     let name = collection_name(&id).unwrap_or_else(|| id.clone());
     select_collection(&id, &name);
@@ -2471,21 +2942,53 @@ fn select_collection(id: &str, name: &str) {
 /// Odswieza licznik dokumentow wybranej bazy (Tag w naglowku workspace).
 fn refresh_ws_doc_count(id: &str) {
     let count = collection_doc_count(id);
-    set_kv(SP_WS_DOCCOUNT, &format!("{count} dok"));
+    set_kv(SP_WS_DOCCOUNT, &count.to_string());
+}
+
+/// Document count of the selected collection kept for the header tag.
+fn stored_doc_count() -> i64 {
+    field_value(SP_WS_DOCCOUNT)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 fn action_delete_document(params: &JsonValue) -> JsonValue {
     let id = match row_key(params, "id") {
         Some(id) => id,
-        None => return json!({"ok": false, "error": "brak document_id"}),
+        None => return json!({"ok": false, "error": "missing document_id"}),
     };
-    let res = crate::handle_delete_document(&json!({ "document_id": id }));
-    if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Usunięto dokument.");
-        patch_documents_view(&selected_collection());
-    } else {
-        patch_status(&error_text(&res));
-    }
+    // The queue mark hides the document at once and keeps the drain from
+    // ingesting or deleting it while the job waits; vectors and graph rows
+    // go in the job.
+    let table = crate::DeletionTable::Documents;
+    let stamp = match crate::queue_deletion(table, &id) {
+        Ok(Some(stamp)) => stamp,
+        Ok(None) => {
+            show_status(Status::DocumentGone);
+            patch_documents_view(&selected_collection());
+            return json!({"ok": false, "error": "no document"});
+        }
+        Err(e) => {
+            show_status_with(Status::DeleteStartFailed, vec![("error", text_arg(&e))]);
+            return json!({"ok": false, "error": e});
+        }
+    };
+    let res = match start_job(
+        JOB_DELETE_DOCUMENT,
+        json!({ "document_id": id }),
+        DONE_DELETE_DOCUMENT,
+    ) {
+        Ok(job) => {
+            show_status(Status::DocumentDeleting);
+            json!({"ok": true, "job_id": job})
+        }
+        Err(e) => {
+            crate::unqueue_deletion(table, &id, stamp);
+            show_job_start_error(&e);
+            json!({"ok": false, "error": e.to_string()})
+        }
+    };
+    patch_documents_view(&selected_collection());
     res
 }
 
@@ -2494,37 +2997,83 @@ fn action_ask(_params: &JsonValue) -> JsonValue {
     let question = match field_value(SP_CHAT_INPUT) {
         Some(q) => q,
         None => {
-            patch_status("Wpisz pytanie.");
-            return json!({"ok": false, "error": "brak pytania"});
+            show_status(Status::AskNoQuestion);
+            return json!({"ok": false, "error": "no question"});
         }
     };
     let collection = selected_collection();
     if collection.is_empty() {
-        patch_status("Wybierz bazę wiedzy do pytania.");
-        return json!({"ok": false, "error": "brak kolekcji"});
+        show_status(Status::AskNoCollection);
+        return json!({"ok": false, "error": "no collection"});
+    }
+    // One question per tab at a time: answers are appended to the history in
+    // the order they finish, so a second one would interleave with the first.
+    let now = crate::now_unix_ms();
+    if let Some(earlier) = pending_ask() {
+        if !ask_expired(&earlier, now) {
+            show_status(Status::AskBusy);
+            return json!({"ok": false, "error": "question in flight"});
+        }
+        // Its binding ended without a completion: close the question so the
+        // history does not end on it.
+        append_answer(
+            ask_collection(&earlier),
+            "",
+            Some(ChatNotice::Lost),
+            Vec::new(),
+        );
+    }
+    if let Err(e) = crate::check_collection_live(&collection) {
+        match &e {
+            crate::CollectionUnavailable::Missing => show_status(Status::AskCollectionMissing),
+            crate::CollectionUnavailable::CheckFailed(error) => show_status_with(
+                Status::AskCollectionCheckFailed,
+                vec![("error", text_arg(error))],
+            ),
+        }
+        return json!({"ok": false, "error": e.to_string()});
     }
 
-    // Dopisz pytanie usera do historii i wyczysc pole wejscia (UI + KV).
-    append_chat_message(&collection, "user", &question);
-    set_kv(SP_CHAT_INPUT, "");
+    // The query flow runs in Core and Core streams its answer into the panel
+    // state, so this action returns at once; `ask_done-<token>` keeps the
+    // answer and its sources once the stream ends.
+    let token = next_ask_token(now);
+    let options = crate::ask_options(&collection, None);
+    let bound = tentaflow_addon_sdk::generate_stream_start(
+        &question,
+        Some(crate::QUERY_FLOW_MODEL),
+        options,
+    )
+    .and_then(|stream| {
+        stream.bind_to_panel(
+            state_path(SP_ASK_ANSWER),
+            state_path(SP_ASK_STREAMING),
+            None,
+            Some(&format!("{ASK_DONE_PREFIX}{token}")),
+        )
+    });
+    if let Err(e) = bound {
+        match e {
+            crate::AbiError::QuotaExceeded => show_status(Status::AskQuota),
+            other => show_status_with(
+                Status::AskStartFailed,
+                vec![("error", text_arg(&format!("{other:?}")))],
+            ),
+        }
+        return json!({"ok": false, "error": format!("{e:?}")});
+    }
+    set_kv(
+        SP_ASK_PENDING,
+        &json!({ "token": token, "collection_id": collection, "started_ms": now as u64 })
+            .to_string(),
+    );
 
-    patch_status("Pytanie w toku...");
-    let res = crate::handle_ask(&json!({ "collection_id": collection, "question": question }));
-    let answer = if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        res.get("data")
-            .and_then(|d| d.get("answer"))
-            .and_then(|a| a.as_str())
-            .unwrap_or("")
-            .to_string()
-    } else {
-        // Blad zapisujemy jako dymek asystenta, zeby kontekst rozmowy byl spojny.
-        format!("Błąd: {}", error_text(&res))
-    };
-    append_chat_message(&collection, "assistant", &answer);
-    patch_status("Gotowe.");
-    // Przebuduj workspace na czacie - dymki czyta z KV historii.
+    // Dopisz pytanie usera do historii i wyczysc pole wejscia (UI + KV).
+    append_question(&collection, &question);
+    set_kv(SP_CHAT_INPUT, "");
+    show_status(Status::AskRunning);
     send_workspace(TAB_CHAT);
-    res
+    json!({"ok": true})
 }
 
 fn action_explore_graph(params: &JsonValue, from_neighbor: bool) -> JsonValue {
@@ -2532,23 +3081,23 @@ fn action_explore_graph(params: &JsonValue, from_neighbor: bool) -> JsonValue {
     let req = if from_neighbor {
         match row_key(params, "key").or_else(|| row_key(params, "id")) {
             Some(node_id) => json!({ "node_id": node_id }),
-            None => return json!({"ok": false, "error": "brak node_id sąsiada"}),
+            None => return json!({"ok": false, "error": "no neighbour node_id"}),
         }
     } else {
         // Zapytanie tekstowe czytane z KV (zapisane przez `set-field` on-change).
         match field_value(SP_GRAPH_QUERY) {
             Some(q) => json!({ "entity_query": q }),
             None => {
-                patch_status("Wpisz nazwę encji.");
-                return json!({"ok": false, "error": "brak zapytania"});
+                show_status(Status::GraphNoQuery);
+                return json!({"ok": false, "error": "no query"});
             }
         }
     };
 
     let res = crate::handle_graph_explore(&req);
     if !res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status(&error_text(&res));
-        patch_set(SP_GRAPH_CENTER, CborValue::Text("".into()));
+        show_tool_error(&res);
+        patch_set(SP_GRAPH_CENTER_SHOWN, CborValue::Bool(false));
         patch_set(SP_NEIGHBOR_ROWS, CborValue::Array(vec![]));
         patch_set(SP_FACT_ROWS, CborValue::Array(vec![]));
         return res;
@@ -2594,36 +3143,36 @@ fn action_explore_graph(params: &JsonValue, from_neighbor: bool) -> JsonValue {
         })
         .collect();
 
-    patch_set(
-        SP_GRAPH_CENTER,
-        CborValue::Text(format!("Encja: {center_name}")),
-    );
+    patch_set(SP_GRAPH_CENTER, CborValue::Text(center_name.into()));
+    patch_set(SP_GRAPH_CENTER_SHOWN, CborValue::Bool(true));
     patch_set(SP_NEIGHBOR_ROWS, rows_to_cbor(neighbor_rows));
     patch_set(SP_FACT_ROWS, rows_to_cbor(fact_rows));
-    patch_status(&format!(
-        "{} sąsiadów, {} faktów.",
-        neighbors.len(),
-        facts.len()
-    ));
+    show_status_with(
+        Status::GraphFound,
+        vec![
+            ("neighbors", CborValue::U64(neighbors.len() as u64)),
+            ("facts", CborValue::U64(facts.len() as u64)),
+        ],
+    );
     res
 }
 
 fn action_conflict_detail(params: &JsonValue) -> JsonValue {
     let dedup_key = match row_key(params, "dedup_key") {
         Some(k) => k,
-        None => return json!({"ok": false, "error": "brak dedup_key"}),
+        None => return json!({"ok": false, "error": "no dedup_key"}),
     };
     let res = crate::handle_conflict_detail(&json!({ "dedup_key": dedup_key }));
     if !res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status(&error_text(&res));
+        show_tool_error(&res);
         return res;
     }
     let d = res.get("data").cloned().unwrap_or(json!({}));
     patch_set(
         SP_CONFLICT_DETAIL,
-        CborValue::Text(format_conflict_detail(&d)),
+        cbor_from_json(&conflict_detail_state(Some(&d))),
     );
-    patch_status("Wczytano szczegóły konfliktu.");
+    show_status(Status::ConflictLoaded);
     res
 }
 
@@ -2633,14 +3182,14 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
     // szczegolow + recznego wywolania resolve_escalated; tu szybka sciezka.
     let dedup_key = match row_key(params, "dedup_key") {
         Some(k) => k,
-        None => return json!({"ok": false, "error": "brak dedup_key"}),
+        None => return json!({"ok": false, "error": "no dedup_key"}),
     };
     let detail = crate::handle_conflict_detail(&json!({ "dedup_key": dedup_key }));
     let data = detail.get("data").cloned().unwrap_or(json!({}));
     let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "escalated" {
-        patch_status("Zatwierdzić można tylko konflikt eskalowany.");
-        return json!({"ok": false, "error": "konflikt nie jest eskalowany"});
+        show_status(Status::ConflictNotEscalated);
+        return json!({"ok": false, "error": "conflict not escalated"});
     }
     let conflict_id = data.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let winner = data
@@ -2655,8 +3204,8 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
     let winner = match winner {
         Some(w) => w,
         None => {
-            patch_status("Brak aktywnego faktu do uznania za zwycięzcę.");
-            return json!({"ok": false, "error": "brak zwycięzcy"});
+            show_status(Status::ConflictNoWinner);
+            return json!({"ok": false, "error": "no winner"});
         }
     };
     let res = crate::handle_resolve_escalated(&json!({
@@ -2665,28 +3214,679 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
         "winner_fact_key": winner,
     }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Konflikt rozstrzygnięty (keep_winner).");
+        show_status(Status::ConflictResolved);
         send_workspace(TAB_CONFLICTS);
     } else {
-        patch_status(&error_text(&res));
+        show_tool_error(&res);
     }
     res
 }
 
-fn action_run_agent(_params: &JsonValue, tool: &str, label: &str) -> JsonValue {
-    let res = match tool {
-        "conflict_scan" => crate::handle_conflict_scan(&json!({})),
-        "conflict_resolve" => crate::handle_conflict_resolve(&json!({})),
-        "entity_merge_scan" => crate::handle_entity_merge_scan(&json!({})),
-        _ => json!({"ok": false, "error": "nieznany agent"}),
-    };
-    if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status(&format!("{label}: wykonano."));
-        send_workspace(TAB_CONFLICTS);
-    } else {
-        patch_status(&format!("{label}: {}", error_text(&res)));
+fn action_run_agent(agent: Agent) -> JsonValue {
+    // A_res calls the model once per conflict and the scans walk the whole
+    // ledger: a job, reporting back through `agent-done`.
+    match start_job(JOB_AGENT, json!({ "tool": agent.tool() }), DONE_AGENT) {
+        Ok(job) => {
+            show_status(agent.status(AgentStage::Running));
+            json!({"ok": true, "job_id": job})
+        }
+        Err(JobStartError::Quota) => {
+            show_status(agent.status(AgentStage::Quota));
+            json!({"ok": false, "error": JobStartError::Quota.to_string()})
+        }
+        Err(JobStartError::Failed(e)) => {
+            show_status_with(
+                agent.status(AgentStage::StartFailed),
+                vec![("error", text_arg(&e))],
+            );
+            json!({"ok": false, "error": e})
+        }
     }
+}
+
+// =============================================================================
+// Agents of the conflicts tab
+// =============================================================================
+
+/// An agent the conflicts tab runs by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Agent {
+    /// A_det: conflict detection over the fact ledger.
+    ConflictScan,
+    /// A_res: adjudication of open conflicts.
+    ConflictResolve,
+    /// A_uni: merge of duplicate entities.
+    EntityMerge,
+}
+
+/// Where an agent run stands, for its status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentStage {
+    Running,
+    Done,
+    Error,
+    ErrorUnknown,
+    Quota,
+    StartFailed,
+}
+
+impl Agent {
+    const ALL: [Agent; 3] = [
+        Agent::ConflictScan,
+        Agent::ConflictResolve,
+        Agent::EntityMerge,
+    ];
+
+    /// Tool the job runs; also how the job's params and result name the agent.
+    fn tool(self) -> &'static str {
+        match self {
+            Agent::ConflictScan => "conflict_scan",
+            Agent::ConflictResolve => "conflict_resolve",
+            Agent::EntityMerge => "entity_merge_scan",
+        }
+    }
+
+    fn from_tool(tool: &str) -> Option<Agent> {
+        Agent::ALL.into_iter().find(|a| a.tool() == tool)
+    }
+
+    fn action_id(self) -> &'static str {
+        match self {
+            Agent::ConflictScan => "run-conflict-scan",
+            Agent::ConflictResolve => "run-conflict-resolve",
+            Agent::EntityMerge => "run-entity-merge-scan",
+        }
+    }
+
+    fn button_id(self) -> &'static str {
+        match self {
+            Agent::ConflictScan => "conf-scan",
+            Agent::ConflictResolve => "conf-resolve",
+            Agent::EntityMerge => "conf-merge",
+        }
+    }
+
+    fn button_key(self) -> &'static str {
+        match self {
+            Agent::ConflictScan => "conflicts.agent.scan",
+            Agent::ConflictResolve => "conflicts.agent.resolve",
+            Agent::EntityMerge => "conflicts.agent.merge",
+        }
+    }
+
+    fn status(self, stage: AgentStage) -> Status {
+        use AgentStage as S;
+        match (self, stage) {
+            (Agent::ConflictScan, S::Running) => Status::ScanRunning,
+            (Agent::ConflictScan, S::Done) => Status::ScanDone,
+            (Agent::ConflictScan, S::Error) => Status::ScanError,
+            (Agent::ConflictScan, S::ErrorUnknown) => Status::ScanErrorUnknown,
+            (Agent::ConflictScan, S::Quota) => Status::ScanQuota,
+            (Agent::ConflictScan, S::StartFailed) => Status::ScanStartFailed,
+            (Agent::ConflictResolve, S::Running) => Status::ResolveRunning,
+            (Agent::ConflictResolve, S::Done) => Status::ResolveDone,
+            (Agent::ConflictResolve, S::Error) => Status::ResolveError,
+            (Agent::ConflictResolve, S::ErrorUnknown) => Status::ResolveErrorUnknown,
+            (Agent::ConflictResolve, S::Quota) => Status::ResolveQuota,
+            (Agent::ConflictResolve, S::StartFailed) => Status::ResolveStartFailed,
+            (Agent::EntityMerge, S::Running) => Status::MergeRunning,
+            (Agent::EntityMerge, S::Done) => Status::MergeDone,
+            (Agent::EntityMerge, S::Error) => Status::MergeError,
+            (Agent::EntityMerge, S::ErrorUnknown) => Status::MergeErrorUnknown,
+            (Agent::EntityMerge, S::Quota) => Status::MergeQuota,
+            (Agent::EntityMerge, S::StartFailed) => Status::MergeStartFailed,
+        }
+    }
+}
+
+// =============================================================================
+// Background jobs (`job.<name>`) and their completion actions
+// =============================================================================
+
+/// Param carrying the starting tab's epoch into a job: the job writes that
+/// tab's session fields, and Core addresses the job's messages to that tab.
+pub const JOB_EPOCH_PARAM: &str = "panel_epoch";
+
+const JOB_AGENT: &str = "agent";
+const JOB_DELETE_COLLECTION: &str = "delete-collection";
+const JOB_DELETE_DOCUMENT: &str = "delete-document";
+
+/// Completion action ids. None may appear in a component or handler of the
+/// panel: Core refuses a completion the browser could call.
+const DONE_AGENT: &str = "agent-done";
+const DONE_DELETE_COLLECTION: &str = "delete-collection-done";
+const DONE_DELETE_DOCUMENT: &str = "delete-document-done";
+
+/// Why a job did not start.
+#[derive(Debug, PartialEq)]
+enum JobStartError {
+    /// Too many jobs queued for the addon.
+    Quota,
+    /// Any other refusal, as the host reported it.
+    Failed(String),
+}
+
+impl std::fmt::Display for JobStartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            JobStartError::Quota => f.write_str("job quota exceeded"),
+            JobStartError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+/// Status line of a job that did not start (deletions; agents name themselves).
+fn show_job_start_error(error: &JobStartError) {
+    match error {
+        JobStartError::Quota => show_status(Status::JobQuota),
+        JobStartError::Failed(e) => {
+            show_status_with(Status::JobStartFailed, vec![("error", text_arg(e))])
+        }
+    }
+}
+
+/// Starts job `name` for the current tab.
+fn start_job(
+    name: &str,
+    mut params: JsonValue,
+    on_complete: &str,
+) -> Result<String, JobStartError> {
+    params[JOB_EPOCH_PARAM] = json!(panel_epoch());
+    tentaflow_addon_sdk::job_start(name, &params, Some(on_complete))
+        .map(|id| id.as_str().to_string())
+        .map_err(|e| match e {
+            crate::AbiError::QuotaExceeded => JobStartError::Quota,
+            other => JobStartError::Failed(format!("{other:?}")),
+        })
+}
+
+/// Runs job handler `job.<name>`. Session user and epoch are already set.
+pub fn handle_job(name: &str, params: &JsonValue) -> JsonValue {
+    match name {
+        JOB_AGENT => job_agent(params),
+        JOB_DELETE_COLLECTION => {
+            crate::handle_delete_collection(params, crate::DeletionStart::QueuedJob)
+        }
+        JOB_DELETE_DOCUMENT => {
+            crate::handle_delete_document(params, crate::DeletionStart::QueuedJob)
+        }
+        other => json!({"ok": false, "error": format!("unknown job: {other}")}),
+    }
+}
+
+fn job_agent(params: &JsonValue) -> JsonValue {
+    let tool = params
+        .get("tool")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let mut res = match Agent::from_tool(tool) {
+        Some(Agent::ConflictScan) => crate::handle_conflict_scan(&json!({})),
+        Some(Agent::ConflictResolve) => crate::handle_conflict_resolve(&json!({})),
+        Some(Agent::EntityMerge) => crate::handle_entity_merge_scan(&json!({})),
+        None => json!({"ok": false, "error": "unknown agent"}),
+    };
+    // The completion names the agent in its status line.
+    res["tool"] = json!(tool);
     res
+}
+
+/// How a job ended, read from its completion params.
+#[derive(Debug)]
+enum JobEnd {
+    /// The handler returned; its JSON result.
+    Returned(JsonValue),
+    /// The handler ran past 10 min.
+    TimedOut,
+    /// The handler failed; the host's error text, when it gave one.
+    Failed(Option<String>),
+}
+
+fn job_end(params: &JsonValue) -> JobEnd {
+    match params
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+    {
+        "ok" => JobEnd::Returned(params.get("result").cloned().unwrap_or(JsonValue::Null)),
+        "timed_out" => JobEnd::TimedOut,
+        _ => JobEnd::Failed(
+            params
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        ),
+    }
+}
+
+/// Whether a returned job result reports success.
+fn result_ok(res: &JsonValue) -> bool {
+    res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+// =============================================================================
+// The question in flight (bound answer stream) and its completion
+// =============================================================================
+
+/// Prefix of the completion action of a question; the token after it names
+/// the question, so a late completion of an older one is told apart.
+const ASK_DONE_PREFIX: &str = "ask_done-";
+
+/// Session key of the question in flight: `{token, collection_id, started_ms}`.
+const SP_ASK_PENDING: &str = "ask_pending";
+
+/// Session key of the last token handed out.
+const SP_ASK_SEQ: &str = "ask_seq";
+
+/// A binding Core ends without a completion (panel reset, addon stopped)
+/// leaves its question pending; Core ends every binding within 180 s, so one
+/// older than this has no completion coming and no longer blocks a new one.
+const ASK_PENDING_TTL_MS: u128 = 200_000;
+
+/// The question in flight in this tab, if any.
+fn pending_ask() -> Option<JsonValue> {
+    crate::state_get(&session_key(SP_ASK_PENDING))
+        .ok()
+        .flatten()
+        .and_then(|b| serde_json::from_slice::<JsonValue>(&b).ok())
+        .filter(|v| !ask_token(v).is_empty())
+}
+
+fn ask_token(pending: &JsonValue) -> &str {
+    pending
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+}
+
+fn ask_collection(pending: &JsonValue) -> &str {
+    pending
+        .get("collection_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+}
+
+fn ask_expired(pending: &JsonValue, now_ms: u128) -> bool {
+    let started = pending
+        .get("started_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u128;
+    now_ms.saturating_sub(started) > ASK_PENDING_TTL_MS
+}
+
+/// A token unique within the tab's session: a counter, plus the time so a
+/// restarted instance (counter back at 0) cannot reuse one.
+fn next_ask_token(now_ms: u128) -> String {
+    let seq = field_value(SP_ASK_SEQ)
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    set_kv(SP_ASK_SEQ, &seq.to_string());
+    format!("{now_ms}-{seq}")
+}
+
+/// Why an answer stream ended short of a whole answer (`finish_reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopReason {
+    /// The model's own answer length limit.
+    Length,
+    /// Core's 64 KiB text cap.
+    Cap,
+    /// No progress for 60 s.
+    Stall,
+    /// The 180 s answer deadline.
+    Deadline,
+    /// Replaced by a newer stream.
+    Replaced,
+    /// Generation failed (any reason Core does not name).
+    Error,
+}
+
+impl StopReason {
+    const ALL: [StopReason; 6] = [
+        StopReason::Length,
+        StopReason::Cap,
+        StopReason::Stall,
+        StopReason::Deadline,
+        StopReason::Replaced,
+        StopReason::Error,
+    ];
+
+    /// The reason a `finish_reason` names; one Core does not name is an error.
+    fn parse(finish_reason: &str) -> StopReason {
+        StopReason::ALL
+            .into_iter()
+            .find(|r| r.name() == finish_reason)
+            .unwrap_or(StopReason::Error)
+    }
+
+    /// `finish_reason` of the stream.
+    fn name(self) -> &'static str {
+        match self {
+            StopReason::Length => "length",
+            StopReason::Cap => "cap",
+            StopReason::Stall => "stall",
+            StopReason::Deadline => "deadline",
+            StopReason::Replaced => "replaced",
+            StopReason::Error => "error",
+        }
+    }
+
+    /// Status of a question that kept part of an answer.
+    fn partial_status(self) -> Status {
+        match self {
+            StopReason::Length => Status::AskPartialLength,
+            StopReason::Cap => Status::AskPartialCap,
+            StopReason::Stall => Status::AskPartialStall,
+            StopReason::Deadline => Status::AskPartialDeadline,
+            StopReason::Replaced => Status::AskPartialReplaced,
+            StopReason::Error => Status::AskPartialError,
+        }
+    }
+
+    /// Status of a question that kept nothing.
+    fn failed_status(self) -> Status {
+        match self {
+            StopReason::Length => Status::AskFailedLength,
+            StopReason::Cap => Status::AskFailedCap,
+            StopReason::Stall => Status::AskFailedStall,
+            StopReason::Deadline => Status::AskFailedDeadline,
+            StopReason::Replaced => Status::AskFailedReplaced,
+            StopReason::Error => Status::AskFailedError,
+        }
+    }
+}
+
+/// UI text an answer in the history carries besides its own text, kept as
+/// an i18n key (`notice`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChatNotice {
+    /// A whole answer with no text.
+    Empty,
+    /// The completion never arrived.
+    Lost,
+    /// Under a cut answer: why it is incomplete.
+    Cut(StopReason),
+    /// Instead of an answer: why there is none.
+    Failed(StopReason),
+}
+
+impl ChatNotice {
+    fn all() -> impl Iterator<Item = ChatNotice> {
+        [ChatNotice::Empty, ChatNotice::Lost]
+            .into_iter()
+            .chain(StopReason::ALL.into_iter().map(ChatNotice::Cut))
+            .chain(StopReason::ALL.into_iter().map(ChatNotice::Failed))
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            ChatNotice::Empty => "chat.notice.empty",
+            ChatNotice::Lost => "chat.notice.lost",
+            ChatNotice::Cut(r) => match r {
+                StopReason::Length => "chat.notice.cut.length",
+                StopReason::Cap => "chat.notice.cut.cap",
+                StopReason::Stall => "chat.notice.cut.stall",
+                StopReason::Deadline => "chat.notice.cut.deadline",
+                StopReason::Replaced => "chat.notice.cut.replaced",
+                StopReason::Error => "chat.notice.cut.error",
+            },
+            ChatNotice::Failed(r) => match r {
+                StopReason::Length => "chat.notice.failed.length",
+                StopReason::Cap => "chat.notice.failed.cap",
+                StopReason::Stall => "chat.notice.failed.stall",
+                StopReason::Deadline => "chat.notice.failed.deadline",
+                StopReason::Replaced => "chat.notice.failed.replaced",
+                StopReason::Error => "chat.notice.failed.error",
+            },
+        }
+    }
+
+    /// The notice a stored key names; anything else is not shown.
+    fn from_key(key: &str) -> Option<ChatNotice> {
+        ChatNotice::all().find(|n| n.key() == key)
+    }
+
+    /// A side note under an answer (muted), not the bubble's message itself.
+    fn is_note(self) -> bool {
+        matches!(self, ChatNotice::Empty | ChatNotice::Cut(_))
+    }
+}
+
+/// What a finished question leaves: the bubble's text and notice, the sources
+/// it keeps and the status line.
+#[derive(Debug, PartialEq)]
+struct AskOutcome {
+    content: String,
+    notice: Option<ChatNotice>,
+    citations: Vec<JsonValue>,
+    status: Status,
+}
+
+/// Reads the completion of a question. Only `stop` is a whole answer; a cut
+/// one keeps its text with a notice, and an empty failed one becomes an error
+/// bubble, so the history never ends with an unanswered question.
+fn ask_outcome(finish_reason: &str, text: &str, citations: &[JsonValue]) -> AskOutcome {
+    let text = text.trim();
+    if finish_reason == "stop" {
+        return AskOutcome {
+            content: text.to_string(),
+            notice: text.is_empty().then_some(ChatNotice::Empty),
+            citations: citations.to_vec(),
+            status: Status::AskDone,
+        };
+    }
+    let why = StopReason::parse(finish_reason);
+    if text.is_empty() {
+        return AskOutcome {
+            content: String::new(),
+            notice: Some(ChatNotice::Failed(why)),
+            citations: Vec::new(),
+            status: why.failed_status(),
+        };
+    }
+    AskOutcome {
+        content: text.to_string(),
+        notice: Some(ChatNotice::Cut(why)),
+        // Sources come only with an answer that reached its end.
+        citations: citations.to_vec(),
+        status: why.partial_status(),
+    }
+}
+
+/// Longest excerpt of a cited fragment kept in the history.
+const CITATION_EXCERPT_CHARS: usize = 240;
+
+/// The part of a cited fragment the history keeps: its number in the answer,
+/// the document's name, where in it, and a short excerpt. `name_of` resolves
+/// a document id to its file name.
+fn compact_citation(c: &JsonValue, name_of: &dyn Fn(&str) -> Option<String>) -> Option<JsonValue> {
+    let n = c.get("n").and_then(|v| v.as_u64())?;
+    let doc_id = c.get("doc_id").and_then(|v| v.as_str()).unwrap_or_default();
+    let name = c
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .or_else(|| (!doc_id.is_empty()).then(|| name_of(doc_id)).flatten())
+        .unwrap_or_else(|| doc_id.to_string());
+    let excerpt = c
+        .get("text")
+        .and_then(|v| v.as_str())
+        .map(|t| {
+            truncate_chars(
+                &t.split_whitespace().collect::<Vec<_>>().join(" "),
+                CITATION_EXCERPT_CHARS,
+            )
+        })
+        .unwrap_or_default();
+    Some(json!({
+        "n": n,
+        "name": name,
+        "location": c.get("location").and_then(|v| v.as_str()).unwrap_or_default(),
+        "excerpt": excerpt,
+    }))
+}
+
+/// Sources under an answer, as Markdown data: one numbered line per cited
+/// fragment. The header above them is a translated text of its own.
+fn sources_markdown(citations: &[JsonValue]) -> String {
+    citations
+        .iter()
+        .filter_map(|c| {
+            let n = c.get("n").and_then(|v| v.as_u64())?;
+            let name = c.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+            let location = c
+                .get("location")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let excerpt = c
+                .get("excerpt")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let mut line = format!("- [{n}] **{name}**");
+            if !location.is_empty() {
+                line.push_str(&format!(" ({location})"));
+            }
+            if !excerpt.is_empty() {
+                line.push_str(&format!(" - _{excerpt}_"));
+            }
+            Some(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Host-only completion of a question (see `action_ask`): keeps the answer and
+/// its sources in the history of the question's collection.
+fn done_ask(token: &str, params: &JsonValue) -> JsonValue {
+    let Some(pending) = pending_ask() else {
+        return json!({"ok": true, "stale": true});
+    };
+    // A late completion of a question this tab already gave up on.
+    if ask_token(&pending) != token {
+        return json!({"ok": true, "stale": true});
+    }
+    set_kv(SP_ASK_PENDING, "");
+    let collection = ask_collection(&pending).to_string();
+    let reason = params
+        .get("finish_reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let text = params
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let citations: Vec<JsonValue> = params
+        .get("citations")
+        .and_then(|v| v.as_array())
+        .map(|given| {
+            given
+                .iter()
+                .filter_map(|c| compact_citation(c, &crate::document_filename))
+                .collect()
+        })
+        .unwrap_or_default();
+    let outcome = ask_outcome(reason, text, &citations);
+    append_answer(
+        &collection,
+        &outcome.content,
+        outcome.notice,
+        outcome.citations,
+    );
+    show_status(outcome.status);
+    if active_tab() == TAB_CHAT && selected_collection() == collection {
+        send_workspace(TAB_CHAT);
+    }
+    json!({"ok": true})
+}
+
+fn done_agent(params: &JsonValue) -> JsonValue {
+    let agent = params
+        .get("result")
+        .and_then(|r| r.get("tool"))
+        .and_then(|v| v.as_str())
+        .and_then(Agent::from_tool);
+    match (job_end(params), agent) {
+        (JobEnd::Returned(res), Some(agent)) if result_ok(&res) => {
+            show_status(agent.status(AgentStage::Done));
+        }
+        (JobEnd::Returned(res), Some(agent)) => match tool_error(&res) {
+            Some(e) => show_status_with(
+                agent.status(AgentStage::Error),
+                vec![("error", text_arg(e))],
+            ),
+            None => show_status(agent.status(AgentStage::ErrorUnknown)),
+        },
+        (JobEnd::Returned(res), None) => show_status_with(
+            Status::AgentFailed,
+            vec![(
+                "error",
+                text_arg(tool_error(&res).unwrap_or("unknown agent")),
+            )],
+        ),
+        // A job that never returned has no result naming its agent.
+        (JobEnd::TimedOut, _) => show_status(Status::AgentTimedOut),
+        (JobEnd::Failed(Some(e)), _) => {
+            show_status_with(Status::AgentFailed, vec![("error", text_arg(&e))])
+        }
+        (JobEnd::Failed(None), _) => show_status(Status::AgentFailedUnknown),
+    }
+    if active_tab() == TAB_CONFLICTS {
+        send_workspace(TAB_CONFLICTS);
+    }
+    json!({"ok": true})
+}
+
+/// Statuses a deletion job ends with: done, cut off, failed with and without
+/// the host's error text.
+struct DeletionEnd {
+    done: Status,
+    timed_out: Status,
+    failed: Status,
+    failed_unknown: Status,
+}
+
+fn show_deletion_end(params: &JsonValue, end: DeletionEnd) {
+    match job_end(params) {
+        JobEnd::Returned(res) if result_ok(&res) => show_status(end.done),
+        JobEnd::Returned(res) => show_tool_error(&res),
+        JobEnd::TimedOut => show_status(end.timed_out),
+        JobEnd::Failed(Some(e)) => show_status_with(end.failed, vec![("error", text_arg(&e))]),
+        JobEnd::Failed(None) => show_status(end.failed_unknown),
+    }
+}
+
+fn done_delete_collection(params: &JsonValue) -> JsonValue {
+    show_deletion_end(
+        params,
+        DeletionEnd {
+            done: Status::CollectionDeleted,
+            timed_out: Status::CollectionDeleteTimedOut,
+            failed: Status::CollectionDeleteFailed,
+            failed_unknown: Status::CollectionDeleteFailedUnknown,
+        },
+    );
+    // A failed deletion keeps the collection hidden for the drain to finish;
+    // the sidebar is re-sent in case the mark was taken back meanwhile.
+    send_sidebar();
+    json!({"ok": true})
+}
+
+fn done_delete_document(params: &JsonValue) -> JsonValue {
+    show_deletion_end(
+        params,
+        DeletionEnd {
+            done: Status::DocumentDeleted,
+            timed_out: Status::DocumentDeleteTimedOut,
+            failed: Status::DocumentDeleteFailed,
+            failed_unknown: Status::DocumentDeleteFailedUnknown,
+        },
+    );
+    let collection = selected_collection();
+    if !collection.is_empty() && active_tab() == TAB_DOCUMENTS {
+        patch_documents_view(&collection);
+    }
+    json!({"ok": true})
 }
 
 // =============================================================================
@@ -2718,11 +3918,18 @@ fn collection_name(id: &str) -> Option<String> {
         })
 }
 
-fn error_text(res: &JsonValue) -> String {
-    res.get("error")
-        .and_then(|e| e.as_str())
-        .unwrap_or("Nieznany błąd")
-        .to_string()
+/// The error text a tool result carries. It is the tool's own text (data for
+/// the panel), shown as an argument of a translated status.
+fn tool_error(res: &JsonValue) -> Option<&str> {
+    res.get("error").and_then(|e| e.as_str())
+}
+
+/// Status line of a tool that refused or failed.
+fn show_tool_error(res: &JsonValue) {
+    match tool_error(res) {
+        Some(e) => show_status_with(Status::ToolError, vec![("error", text_arg(e))]),
+        None => show_status(Status::ToolErrorUnknown),
+    }
 }
 
 fn fmt_score(v: Option<&JsonValue>) -> String {
@@ -2736,53 +3943,275 @@ fn truncate_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-fn format_conflict_detail(d: &JsonValue) -> String {
-    let mut out = String::new();
-    out.push_str(&format!(
-        "Typ: {} | head: {} | rel: {} | status: {}\n",
-        d.get("conflict_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("-"),
-        d.get("head_id").and_then(|v| v.as_str()).unwrap_or("-"),
-        d.get("rel").and_then(|v| v.as_str()).unwrap_or("-"),
-        d.get("status").and_then(|v| v.as_str()).unwrap_or("-"),
-    ));
-    if let Some(action) = d
+/// State of the conflict detail section (`conflict_detail_view`): the
+/// conflict's fields, its facts with up to two evidence passages each, and the
+/// flags that show each line. `None`: nothing opened.
+fn conflict_detail_state(d: Option<&JsonValue>) -> JsonValue {
+    let Some(d) = d else {
+        return json!({
+            "shown": false,
+            "has_decision": false,
+            "has_members": false,
+            "members": [],
+        });
+    };
+    let text = |v: &JsonValue, name: &str, absent: &str| {
+        v.get(name)
+            .and_then(|x| x.as_str())
+            .unwrap_or(absent)
+            .to_string()
+    };
+    let decision = d
         .get("decision")
         .and_then(|x| x.get("action"))
-        .and_then(|a| a.as_str())
-    {
-        out.push_str(&format!("Decyzja A_res: {action}\n"));
-    }
-    if let Some(members) = d.get("members").and_then(|m| m.as_array()) {
-        out.push_str(&format!("\nFakty ({}):\n", members.len()));
-        for m in members {
+        .and_then(|a| a.as_str());
+    let members = d.get("members").and_then(|m| m.as_array());
+    let member_rows: Vec<JsonValue> = members
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, m)| {
             let active = m.get("active").and_then(|a| a.as_bool()).unwrap_or(false);
-            out.push_str(&format!(
-                " - {} -[{}]-> {} [{}]\n",
-                m.get("head_id").and_then(|v| v.as_str()).unwrap_or(""),
-                m.get("rel").and_then(|v| v.as_str()).unwrap_or(""),
-                m.get("tail_id").and_then(|v| v.as_str()).unwrap_or(""),
-                if active { "aktywny" } else { "nieaktywny" },
-            ));
-            if let Some(ev) = m.get("evidence").and_then(|e| e.as_array()) {
-                for e in ev.iter().take(2) {
-                    let passage = e.get("passage").and_then(|v| v.as_str()).unwrap_or("");
-                    out.push_str(&format!("     dowód: {}\n", truncate_chars(passage, 160)));
+            let passages: Vec<String> = m
+                .get("evidence")
+                .and_then(|e| e.as_array())
+                .into_iter()
+                .flatten()
+                .take(2)
+                .map(|e| truncate_chars(&text(e, "passage", ""), 160))
+                .collect();
+            json!({
+                "id": i.to_string(),
+                "head": text(m, "head_id", ""),
+                "rel": text(m, "rel", ""),
+                "tail": text(m, "tail_id", ""),
+                "active": active,
+                "inactive": !active,
+                "evidence_1": passages.first().cloned().unwrap_or_default(),
+                "has_evidence_1": !passages.is_empty(),
+                "evidence_2": passages.get(1).cloned().unwrap_or_default(),
+                "has_evidence_2": passages.len() > 1,
+            })
+        })
+        .collect();
+    json!({
+        "shown": true,
+        "type": text(d, "conflict_type", "-"),
+        "head": text(d, "head_id", "-"),
+        "rel": text(d, "rel", "-"),
+        "status": text(d, "status", "-"),
+        "has_decision": decision.is_some(),
+        "decision": decision.unwrap_or_default(),
+        "has_members": members.is_some(),
+        "fact_count": member_rows.len(),
+        "members": member_rows,
+    })
+}
+
+// =============================================================================
+// Status line
+// =============================================================================
+
+/// Declares the messages of the status line: variant, i18n key, argument names.
+macro_rules! status_messages {
+    ($($variant:ident => $key:literal [$($arg:literal),*]),+ $(,)?) => {
+        /// One message of the panel's status line.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Status {
+            $($variant),+
+        }
+
+        impl Status {
+            const ALL: &'static [Status] = &[$(Status::$variant),+];
+
+            fn key(self) -> &'static str {
+                match self {
+                    $(Status::$variant => $key),+
+                }
+            }
+
+            /// Names of the `{name}` arguments its text uses.
+            fn arg_names(self) -> &'static [&'static str] {
+                match self {
+                    $(Status::$variant => &[$($arg),*]),+
                 }
             }
         }
+    };
+}
+
+status_messages! {
+    IngestNoCollection => "status.ingest.no_collection" [],
+    UploadNoRef => "status.upload.no_ref" [],
+    UploadNoMime => "status.upload.no_mime" [],
+    IngestDuplicate => "status.ingest.duplicate" ["filename"],
+    IngestQueued => "status.ingest.queued" ["filename"],
+    IngestFailed => "status.ingest.failed" ["filename", "error"],
+    IngestFailedUnknown => "status.ingest.failed_unknown" ["filename"],
+    CreateNoName => "status.create.no_name" [],
+    CreateDone => "status.create.done" ["name"],
+    ToolError => "status.error" ["error"],
+    ToolErrorUnknown => "status.error_unknown" [],
+    DeleteStartFailed => "status.delete.start_failed" ["error"],
+    JobQuota => "status.job.quota" [],
+    JobStartFailed => "status.job.start_failed" ["error"],
+    CollectionGone => "status.collection.gone" [],
+    CollectionDeleting => "status.collection.deleting" [],
+    CollectionDeleted => "status.collection.deleted" [],
+    CollectionDeleteTimedOut => "status.collection.delete_timed_out" [],
+    CollectionDeleteFailed => "status.collection.delete_failed" ["error"],
+    CollectionDeleteFailedUnknown => "status.collection.delete_failed_unknown" [],
+    DocumentGone => "status.document.gone" [],
+    DocumentDeleting => "status.document.deleting" [],
+    DocumentDeleted => "status.document.deleted" [],
+    DocumentDeleteTimedOut => "status.document.delete_timed_out" [],
+    DocumentDeleteFailed => "status.document.delete_failed" ["error"],
+    DocumentDeleteFailedUnknown => "status.document.delete_failed_unknown" [],
+    AskNoQuestion => "status.ask.no_question" [],
+    AskNoCollection => "status.ask.no_collection" [],
+    AskBusy => "status.ask.busy" [],
+    AskCollectionMissing => "status.ask.collection_missing" [],
+    AskCollectionCheckFailed => "status.ask.collection_check_failed" ["error"],
+    AskQuota => "status.ask.quota" [],
+    AskStartFailed => "status.ask.start_failed" ["error"],
+    AskRunning => "status.ask.running" [],
+    AskDone => "status.ask.done" [],
+    AskPartialLength => "status.ask.partial.length" [],
+    AskPartialCap => "status.ask.partial.cap" [],
+    AskPartialStall => "status.ask.partial.stall" [],
+    AskPartialDeadline => "status.ask.partial.deadline" [],
+    AskPartialReplaced => "status.ask.partial.replaced" [],
+    AskPartialError => "status.ask.partial.error" [],
+    AskFailedLength => "status.ask.failed.length" [],
+    AskFailedCap => "status.ask.failed.cap" [],
+    AskFailedStall => "status.ask.failed.stall" [],
+    AskFailedDeadline => "status.ask.failed.deadline" [],
+    AskFailedReplaced => "status.ask.failed.replaced" [],
+    AskFailedError => "status.ask.failed.error" [],
+    GraphNoQuery => "status.graph.no_query" [],
+    GraphFound => "status.graph.found" ["neighbors", "facts"],
+    ConflictLoaded => "status.conflict.loaded" [],
+    ConflictNotEscalated => "status.conflict.not_escalated" [],
+    ConflictNoWinner => "status.conflict.no_winner" [],
+    ConflictResolved => "status.conflict.resolved" [],
+    ScanRunning => "status.agent.scan.running" [],
+    ScanDone => "status.agent.scan.done" [],
+    ScanError => "status.agent.scan.error" ["error"],
+    ScanErrorUnknown => "status.agent.scan.error_unknown" [],
+    ScanQuota => "status.agent.scan.quota" [],
+    ScanStartFailed => "status.agent.scan.start_failed" ["error"],
+    ResolveRunning => "status.agent.resolve.running" [],
+    ResolveDone => "status.agent.resolve.done" [],
+    ResolveError => "status.agent.resolve.error" ["error"],
+    ResolveErrorUnknown => "status.agent.resolve.error_unknown" [],
+    ResolveQuota => "status.agent.resolve.quota" [],
+    ResolveStartFailed => "status.agent.resolve.start_failed" ["error"],
+    MergeRunning => "status.agent.merge.running" [],
+    MergeDone => "status.agent.merge.done" [],
+    MergeError => "status.agent.merge.error" ["error"],
+    MergeErrorUnknown => "status.agent.merge.error_unknown" [],
+    MergeQuota => "status.agent.merge.quota" [],
+    MergeStartFailed => "status.agent.merge.start_failed" ["error"],
+    AgentTimedOut => "status.agent.timed_out" [],
+    AgentFailed => "status.agent.failed" ["error"],
+    AgentFailedUnknown => "status.agent.failed_unknown" [],
+}
+
+impl Status {
+    /// Its flag under `SP_STATUS`: the key below `status.`, one path segment.
+    fn flag(self) -> String {
+        self.key()
+            .strip_prefix("status.")
+            .unwrap_or(self.key())
+            .replace('.', "-")
     }
-    out
 }
 
-/// Komunikat statusu w panelu (caption widoczny w kazdej zakladce).
-fn patch_status(text: &str) {
-    patch_set(SP_STATUS_MESSAGE, CborValue::Text(text.into()));
+/// The value of `SP_STATUS`: every flag written, `shown`'s alone true.
+fn status_flags(shown: Option<Status>) -> CborValue {
+    CborValue::Map(
+        Status::ALL
+            .iter()
+            .map(|s| {
+                (
+                    CborValue::Text(s.flag()),
+                    CborValue::Bool(Some(*s) == shown),
+                )
+            })
+            .collect(),
+    )
 }
 
-/// Pojedynczy StatePatch ustawiajacy jedna sciezke. Rewizje advance'ujemy tylko gdy
-/// host zaakceptowal patch (jak sdk-showcase) - inaczej liczniki rozjechalyby sie.
+/// The status line of a tab: one caption per message, each shown by its flag.
+/// The texts sit in the panel so a patch picks one without re-rendering the
+/// tab, which would cut off an upload in progress.
+fn status_line(id: &str) -> Component {
+    let lines = Status::ALL
+        .iter()
+        .map(|status| {
+            let args = status
+                .arg_names()
+                .iter()
+                .map(|name| (*name, bound_child(SP_STATUS_ARGS, name)))
+                .collect();
+            shown_when(
+                muted_caption(
+                    &format!("{id}-{}", status.flag()),
+                    t_with(status.key(), args),
+                ),
+                bound_child(SP_STATUS, &status.flag()),
+            )
+        })
+        .collect();
+    Stack {
+        gap: Spacing::Xxs,
+        align: FlexAlign::Stretch,
+        children: lines,
+        padding: None,
+        justify: None,
+        style: None,
+        responsive: None,
+    }
+    .into_component(id)
+    .expect("kodowanie Stack status line")
+}
+
+fn text_arg(text: &str) -> CborValue {
+    CborValue::Text(text.into())
+}
+
+fn show_status(status: Status) {
+    show_status_with(status, Vec::new());
+}
+
+/// Shows `status` in the status line of every tab, with its arguments.
+fn show_status_with(status: Status, args: Vec<(&'static str, CborValue)>) {
+    debug_assert_eq!(
+        args.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        status.arg_names(),
+        "arguments of {}",
+        status.key()
+    );
+    let args = CborValue::Map(
+        args.into_iter()
+            .map(|(name, value)| (CborValue::Text(name.into()), value))
+            .collect(),
+    );
+    send_state_patch(vec![
+        PatchOp {
+            path: state_path(SP_STATUS_ARGS),
+            op: PatchOpKind::Set { value: args },
+        },
+        PatchOp {
+            path: state_path(SP_STATUS),
+            op: PatchOpKind::Set {
+                value: status_flags(Some(status)),
+            },
+        },
+    ]);
+}
+
+/// Pojedynczy StatePatch ustawiajacy jedna sciezke.
 fn patch_set(key: &str, value: CborValue) {
     send_state_patch(vec![PatchOp {
         path: state_path(key),
@@ -2791,20 +4220,8 @@ fn patch_set(key: &str, value: CborValue) {
 }
 
 fn send_state_patch(ops: Vec<PatchOp>) {
-    let base = unsafe { STATE_REVISION };
-    let new = base + 1;
-    let patch = StatePatch {
-        addon_id: ADDON_ID.into(),
-        panel_id: PANEL_ID.into(),
-        panel_epoch: panel_epoch(),
-        base_revision: base,
-        new_revision: new,
-        ops,
-    };
-    if send_ui(&UiPayload::StatePatch(patch)) == 0 {
-        unsafe {
-            STATE_REVISION = new;
-        }
+    if let Err(e) = ui_v1::render_state_patch(ADDON_ID, PANEL_ID, panel_epoch(), ops) {
+        log::warn(&format!("rag: state patch not delivered: {e}"));
     }
 }
 
@@ -2923,17 +4340,28 @@ mod tests {
     }
 
     #[test]
-    fn error_text_extracts_message_with_fallback() {
-        assert_eq!(error_text(&json!({"error": "boom"})), "boom");
-        assert_eq!(error_text(&json!({"ok": false})), "Nieznany błąd");
+    fn tool_error_reads_the_tool_text() {
+        assert_eq!(tool_error(&json!({"error": "boom"})), Some("boom"));
+        assert_eq!(tool_error(&json!({"ok": false})), None);
+    }
+
+    /// The session globals are process-wide; tests that set them run one at
+    /// a time.
+    static SESSION_GLOBALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn session_globals() -> std::sync::MutexGuard<'static, ()> {
+        SESSION_GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]
     fn session_key_isolates_users_and_epochs() {
+        let _globals = session_globals();
         // Pola formularza musza byc kluczowane per-sesja, inaczej KV hosta (scope =
         // addon_id) przeciekaloby miedzy userami/sesjami tej samej instancji.
         // User A, epoch 1.
-        set_panel_epoch(1);
+        set_call_epoch(1);
         set_session_user(Some("user-A"));
         let a1 = session_key(SP_NEW_COLLECTION);
         // User B, ten sam epoch 1 - INNY klucz (izolacja userow).
@@ -2943,7 +4371,7 @@ mod tests {
 
         // Ten sam user, INNY epoch (np. druga karta / reopen) - INNY klucz.
         set_session_user(Some("user-A"));
-        set_panel_epoch(2);
+        set_call_epoch(2);
         let a2 = session_key(SP_NEW_COLLECTION);
         assert_ne!(a1, a2, "rozne otwarcia panelu nie moga dzielic klucza pola");
 
@@ -2955,7 +4383,7 @@ mod tests {
 
         // Format klucza: prefix `f:` + sesja + pole (rozne pola => rozne klucze).
         set_session_user(Some("user-A"));
-        set_panel_epoch(7);
+        set_call_epoch(7);
         assert_eq!(
             session_key(SP_NEW_COLLECTION),
             "f:user-A:7:new_collection_name"
@@ -2968,90 +4396,232 @@ mod tests {
     }
 
     #[test]
-    fn adopt_action_epoch_is_source_of_truth_for_session_key() {
-        // Instancja pulowana: statyk zostawiony z poprzedniego wywolania jest cudzy.
-        set_panel_epoch(99);
+    fn every_call_keys_fields_by_its_own_epoch() {
+        let _globals = session_globals();
+        // A pooled instance serves several tabs of one user; the epoch left by
+        // the previous call belongs to another tab.
+        set_call_epoch(99);
         set_session_user(Some("user-A"));
-        let stale = session_key(SP_NEW_COLLECTION);
-        assert_eq!(stale, "f:user-A:99:new_collection_name");
-
-        // Akcja niesie epoch=5 -> adopcja przeklucza session_key na epoch akcji, nie statyk.
-        adopt_action_epoch(5);
-        assert_eq!(panel_epoch(), 5, "epoch akcji jest zrodlem prawdy");
         assert_eq!(
             session_key(SP_NEW_COLLECTION),
-            "f:user-A:5:new_collection_name"
+            "f:user-A:99:new_collection_name"
         );
 
-        // Ten sam user, dwie karty (rozne epoch z akcji) => rozne klucze pol (brak kolizji).
-        adopt_action_epoch(6);
-        let card_b = session_key(SP_NEW_COLLECTION);
-        assert_ne!(
-            session_key_for(5, "user-A", SP_NEW_COLLECTION),
-            card_b,
-            "dwie karty (rozne epoch akcji) nie moga dzielic klucza pola"
+        // Tab A (epoch 5), tab B (epoch 6), tab A again: each call keys by its
+        // own epoch, and coming back to A needs no reset of any counter.
+        set_call_epoch(5);
+        let tab_a = session_key(SP_NEW_COLLECTION);
+        assert_eq!(panel_epoch(), 5);
+        assert_eq!(tab_a, "f:user-A:5:new_collection_name");
+        set_call_epoch(6);
+        let tab_b = session_key(SP_NEW_COLLECTION);
+        assert_ne!(tab_a, tab_b, "two tabs must not share a field key");
+        set_call_epoch(5);
+        assert_eq!(session_key(SP_NEW_COLLECTION), tab_a);
+    }
+
+    fn cited() -> Vec<JsonValue> {
+        vec![json!({"n": 2, "name": "ustawa.pdf", "location": "Art. 27", "excerpt": "Skala"})]
+    }
+
+    /// A whole answer keeps its text and sources.
+    #[test]
+    fn a_finished_answer_is_kept_with_its_sources() {
+        let out = ask_outcome("stop", "  Stawka to 12% [2].\n", &cited());
+        assert_eq!(
+            out,
+            AskOutcome {
+                content: "Stawka to 12% [2].".into(),
+                notice: None,
+                citations: cited(),
+                status: Status::AskDone,
+            }
+        );
+        let empty = ask_outcome("stop", "", &[]);
+        assert_eq!(empty.content, "");
+        assert_eq!(empty.notice, Some(ChatNotice::Empty));
+        assert_eq!(empty.status, Status::AskDone);
+    }
+
+    /// A cut answer keeps what arrived, marked as incomplete, so the history
+    /// never shows it as a whole one.
+    #[test]
+    fn a_cut_answer_keeps_its_text_with_the_reason() {
+        for reason in StopReason::ALL {
+            let out = ask_outcome(reason.name(), "Częściowa odpowiedź", &cited());
+            assert_eq!(out.content, "Częściowa odpowiedź", "{reason:?}");
+            assert_eq!(out.notice, Some(ChatNotice::Cut(reason)));
+            assert_eq!(out.status, reason.partial_status());
+            assert_eq!(out.citations, cited());
+        }
+        // A reason Core does not name is a generation error.
+        assert_eq!(
+            ask_outcome("weird", "x", &[]).notice,
+            Some(ChatNotice::Cut(StopReason::Error))
         );
     }
 
-    /// Buduje oczekiwany klucz pola dla zadanego epocha/usera bez mutowania statykow.
-    fn session_key_for(epoch: u64, user: &str, field: &str) -> String {
-        format!("f:{user}:{epoch}:{field}")
+    /// A question that produced nothing gets an error bubble instead of
+    /// leaving the history ending on the question.
+    #[test]
+    fn an_empty_failed_answer_becomes_an_error_bubble() {
+        for reason in ["error", "stall", "deadline", "unknown"] {
+            let out = ask_outcome(reason, "   ", &cited());
+            let why = StopReason::parse(reason);
+            assert_eq!(out.content, "", "{reason}");
+            assert_eq!(out.notice, Some(ChatNotice::Failed(why)));
+            assert!(out.citations.is_empty(), "{reason}");
+            assert_eq!(out.status, why.failed_status());
+        }
+    }
+
+    /// The history stores a notice by its key and reads back only keys it
+    /// knows; a cut note sits under an answer, a failure stands for it.
+    #[test]
+    fn chat_notices_round_trip_through_their_keys() {
+        let all: Vec<ChatNotice> = ChatNotice::all().collect();
+        assert_eq!(all.len(), 14);
+        for notice in &all {
+            assert_eq!(ChatNotice::from_key(notice.key()), Some(*notice));
+        }
+        assert_eq!(ChatNotice::from_key("Błąd: odpowiedź nie dotarła."), None);
+        assert!(ChatNotice::Cut(StopReason::Cap).is_note());
+        assert!(!ChatNotice::Failed(StopReason::Cap).is_note());
+        assert!(!ChatNotice::Lost.is_note());
+    }
+
+    /// The history keeps a compact source: its number, the document's name
+    /// (path, else the file name of the document id), location and excerpt.
+    #[test]
+    fn a_citation_is_kept_compact_with_the_document_name() {
+        let name_of = |id: &str| (id == "doc-1").then(|| "raport.pdf".to_string());
+        let long = "słowo ".repeat(100);
+        let c = json!({"n": 3, "doc_id": "doc-1", "chunk_index": 4, "text": long,
+                       "location": "s. 7", "score": 0.9});
+        let kept = compact_citation(&c, &name_of).unwrap();
+        assert_eq!(kept["n"], 3);
+        assert_eq!(kept["name"], "raport.pdf");
+        assert_eq!(kept["location"], "s. 7");
+        assert_eq!(
+            kept["excerpt"].as_str().unwrap().chars().count(),
+            CITATION_EXCERPT_CHARS
+        );
+        assert!(kept.get("score").is_none() && kept.get("text").is_none());
+
+        let with_path = json!({"n": 1, "doc_id": "doc-1", "path": "a/b.md", "text": "x"});
+        assert_eq!(
+            compact_citation(&with_path, &name_of).unwrap()["name"],
+            "a/b.md"
+        );
+        let unknown = json!({"n": 1, "doc_id": "gone"});
+        assert_eq!(
+            compact_citation(&unknown, &name_of).unwrap()["name"],
+            "gone"
+        );
+        // Core numbers every fragment it keeps; one without `n` is no source.
+        assert!(compact_citation(&json!({"doc_id": "doc-1"}), &name_of).is_none());
     }
 
     #[test]
-    fn adopt_action_epoch_same_epoch_preserves_revision() {
-        // Adopcja TEGO SAMEGO epocha to NO-OP: licznik rewizji sesji nie moze sie zerowac
-        // mid-sesja (host sledzi rewizje per-epoch; reset zlamalby base_revision patchy).
-        set_panel_epoch(4);
-        unsafe {
-            STATE_REVISION = 12;
+    fn sources_render_as_a_numbered_list_under_the_answer() {
+        assert_eq!(
+            sources_markdown(&cited()),
+            "- [2] **ustawa.pdf** (Art. 27) - _Skala_"
+        );
+        assert_eq!(sources_markdown(&[]), "");
+    }
+
+    /// A question whose binding Core ended without a completion stops
+    /// blocking new ones once no binding can still be alive.
+    #[test]
+    fn a_pending_question_expires_after_the_longest_binding() {
+        let pending = json!({"token": "t", "collection_id": "c", "started_ms": 1_000u64});
+        assert!(!ask_expired(&pending, 1_000 + ASK_PENDING_TTL_MS));
+        assert!(ask_expired(&pending, 1_001 + ASK_PENDING_TTL_MS));
+        assert_eq!(ask_token(&pending), "t");
+        assert_eq!(ask_collection(&pending), "c");
+    }
+
+    /// Core accepts a completion id of 1-128 ASCII letters, digits, `_`, `-`,
+    /// `.` without a `__` prefix; a token from the clock and the counter fits.
+    #[test]
+    fn the_completion_id_of_a_question_has_the_shape_core_accepts() {
+        let id = format!("{ASK_DONE_PREFIX}{}-{}", u128::from(u64::MAX), u64::MAX);
+        assert!(id.len() <= 128, "{}", id.len());
+        assert!(!id.starts_with("__"));
+        assert!(id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')));
+    }
+
+    /// Completion params map onto what the panel reports: the handler's
+    /// result, its error text, or the deadline.
+    #[test]
+    fn job_end_reads_status_result_and_error() {
+        let ok = job_end(&json!({"status": "ok", "result": {"ok": true}}));
+        assert!(matches!(ok, JobEnd::Returned(r) if r["ok"] == json!(true)));
+        let failed = job_end(&json!({"status": "error", "result": null, "error": "boom"}));
+        assert!(matches!(failed, JobEnd::Failed(Some(m)) if m == "boom"));
+        let bare = job_end(&json!({"status": "error", "result": null}));
+        assert!(matches!(bare, JobEnd::Failed(None)));
+        let late = job_end(&json!({"status": "timed_out", "result": null}));
+        assert!(matches!(late, JobEnd::TimedOut));
+    }
+
+    /// Every agent names itself by its tool and has a status per stage.
+    #[test]
+    fn agents_round_trip_through_their_tool_and_have_own_statuses() {
+        let stages = [
+            AgentStage::Running,
+            AgentStage::Done,
+            AgentStage::Error,
+            AgentStage::ErrorUnknown,
+            AgentStage::Quota,
+            AgentStage::StartFailed,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for agent in Agent::ALL {
+            assert_eq!(Agent::from_tool(agent.tool()), Some(agent));
+            for stage in stages {
+                assert!(
+                    seen.insert(agent.status(stage).key()),
+                    "{agent:?} {stage:?}"
+                );
+            }
         }
-        adopt_action_epoch(4);
-        assert_eq!(
-            unsafe { STATE_REVISION },
-            12,
-            "ten sam epoch => rewizja zachowana"
-        );
-        // Inny epoch (reuzyta instancja) => rewizja startuje per-epoch od 0.
-        adopt_action_epoch(8);
-        assert_eq!(
-            unsafe { STATE_REVISION },
-            0,
-            "nowy epoch => rewizja per-epoch od 0"
-        );
+        assert_eq!(Agent::from_tool("conflict_scan_v2"), None);
+    }
+
+    /// Completion ids are host-only: none may be the action of a component
+    /// the panel declares, or Core refuses the job.
+    #[test]
+    fn completion_ids_are_not_panel_actions() {
+        let source = include_str!("ui.rs");
+        for done in [
+            ASK_DONE_PREFIX,
+            DONE_AGENT,
+            DONE_DELETE_COLLECTION,
+            DONE_DELETE_DOCUMENT,
+        ] {
+            let quoted = format!("\"{done}\"");
+            assert_eq!(
+                source.matches(&quoted).count(),
+                1,
+                "{done} must appear only in its constant"
+            );
+        }
     }
 
     #[test]
     fn set_session_user_trims_and_treats_blank_as_anon() {
-        set_panel_epoch(3);
+        let _globals = session_globals();
+        set_call_epoch(3);
         // Biale znaki sa trimowane.
         set_session_user(Some("  user-X  "));
         assert_eq!(session_key("k"), "f:user-X:3:k");
         // Pusty / czysto bialy user => anon.
         set_session_user(Some("   "));
         assert!(session_key("k").starts_with("f:anon:3:"));
-    }
-
-    #[test]
-    fn known_fields_cover_form_allowlist_for_gc() {
-        // KNOWN_FIELDS (zrodlo GC + hydratacji) musi zawierac wszystkie pola, ktore
-        // `set-field` moze zapisac (is_known_field), inaczej GC zostawialby sieroty.
-        for f in KNOWN_FIELDS {
-            // selected_collection* nie sa polami set-field, ale sa per-sesja i tez GC-owane.
-            let _ = f;
-        }
-        for f in [
-            SP_NEW_COLLECTION,
-            SP_SIDEBAR_SEARCH,
-            SP_CHAT_INPUT,
-            SP_GRAPH_QUERY,
-            SP_CONFLICT_STATUS,
-        ] {
-            assert!(
-                KNOWN_FIELDS.contains(&f),
-                "pole set-field {f} musi byc GC-owane (brak w KNOWN_FIELDS)"
-            );
-        }
     }
 
     #[test]
@@ -3074,5 +4644,320 @@ mod tests {
         ] {
             assert!(values.contains(&expected), "brak statusu {expected}");
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Translations: every UI text is an i18n key of the tables, and the
+    // tables carry exactly the keys the panel uses.
+    // -------------------------------------------------------------------------
+
+    use std::collections::BTreeSet;
+    use tentaflow_sdk_spec::protocol::ui::walk::{
+        validate_shell, validate_tree, walk_component, Site, TreeScope, TreeVisitor, WalkContext,
+    };
+
+    const LOCALES: [&str; 5] = ["de", "en", "es", "fr", "pl"];
+
+    fn table(locale: &str) -> serde_json::Map<String, JsonValue> {
+        let path = format!("{}/i18n/{locale}.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(path).expect("table");
+        serde_json::from_str(&text).expect("json")
+    }
+
+    fn table_keys(locale: &str) -> BTreeSet<String> {
+        table(locale).keys().cloned().collect()
+    }
+
+    /// Literal texts a tree shows (data, or a UI text that escaped i18n).
+    #[derive(Default)]
+    struct Literals(Vec<String>);
+
+    impl TreeVisitor for Literals {
+        fn bind_ref(&mut self, bind: &BindRef, _site: &Site<'_>, _ctx: &WalkContext) {
+            if let BindRef::Literal(CborValue::Text(text)) = bind {
+                if !text.is_empty() {
+                    self.0.push(text.clone());
+                }
+            }
+        }
+    }
+
+    fn literals(root: &Component, in_template: bool) -> Vec<String> {
+        let mut found = Literals::default();
+        walk_component(root, in_template, &mut found).expect("tree walks");
+        found.0
+    }
+
+    /// A kept answer with a notice and a source, and one bubble per notice.
+    fn history_bubbles() -> Vec<Component> {
+        let answer = json!({
+            "role": "assistant",
+            "content": "Odpowiedź",
+            "notice": ChatNotice::Cut(StopReason::Length).key(),
+            "citations": cited(),
+        });
+        let mut bubbles = vec![message_bubble(0, &answer).expect("answer bubble")];
+        for (i, notice) in ChatNotice::all().enumerate() {
+            let entry = json!({"role": "assistant", "content": "", "notice": notice.key()});
+            bubbles.push(message_bubble(i + 1, &entry).expect("notice bubble"));
+        }
+        bubbles
+    }
+
+    /// Everything the panel renders apart from the shell, with no data.
+    fn fragments() -> Vec<Component> {
+        let collection = json!({"id": "c1", "name": "Ustawy"});
+        let mut all = vec![
+            sidebar_view(),
+            sidebar_create_card(),
+            collection_card(0, &collection, "c1", true),
+            collection_card(1, &collection, "", false),
+            // No collection is selected here: the workspace's empty state.
+            workspace_view(TAB_CHAT),
+            workspace_header(),
+            workspace_nav(TAB_CHAT),
+            chat_view(),
+            documents_tab(),
+            graph_tab(),
+            conflicts_tab(),
+        ];
+        all.extend(history_bubbles());
+        all
+    }
+
+    #[test]
+    fn shell_templates_and_fragments_pass_the_spec_walk() {
+        let shell = build_shell();
+        let mut keys = validate_shell(&shell).expect("shell is valid").i18n_keys;
+        let templates: BTreeSet<String> = shell.templates.iter().map(|t| t.id.clone()).collect();
+        for template in &shell.templates {
+            let report = validate_tree(&template.root, TreeScope::Template).expect("template");
+            keys.extend(report.i18n_keys);
+        }
+        for fragment in fragments() {
+            let report = validate_tree(&fragment, TreeScope::Panel)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", fragment.id));
+            assert!(
+                report.template_refs.is_subset(&templates),
+                "{}: {:?}",
+                fragment.id,
+                report.template_refs
+            );
+            keys.extend(report.i18n_keys);
+        }
+        assert_eq!(keys, table_keys("en"), "keys used vs. keys in the tables");
+    }
+
+    /// With no data loaded nothing literal is shown: every text is a key. The
+    /// rest is data (a collection's name, an answer and its sources).
+    #[test]
+    fn no_ui_text_is_a_literal() {
+        let shell = build_shell();
+        assert_eq!(literals(&shell.layout, false), Vec::<String>::new());
+        for template in &shell.templates {
+            assert_eq!(literals(&template.root, true), Vec::<String>::new());
+        }
+        let data: BTreeSet<String> = [
+            "Ustawy".to_string(),
+            "Odpowiedź".to_string(),
+            sources_markdown(&cited()),
+        ]
+        .into();
+        for fragment in fragments() {
+            for text in literals(&fragment, false) {
+                assert!(data.contains(&text), "{}: literal '{text}'", fragment.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_locale_has_the_same_keys_and_no_em_dash() {
+        let en = table_keys("en");
+        for locale in LOCALES {
+            assert_eq!(table_keys(locale), en, "locale {locale}");
+            for (key, text) in table(locale) {
+                let text = text.as_str().expect("text");
+                assert!(!text.trim().is_empty(), "{locale}: empty '{key}'");
+                assert!(!text.contains('\u{2014}'), "{locale}: em dash in '{key}'");
+            }
+        }
+    }
+
+    /// Placeholders of every translation are exactly the arguments the panel
+    /// passes, so no text shows a raw `{name}` or drops a value.
+    #[test]
+    fn translations_use_exactly_the_arguments_given() {
+        fn placeholders(text: &str) -> BTreeSet<String> {
+            text.split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split('}').next())
+                .map(|inner| inner.split('|').next().unwrap_or(inner).to_string())
+                .collect()
+        }
+        let mut expected: std::collections::BTreeMap<&str, BTreeSet<String>> = Status::ALL
+            .iter()
+            .map(|s| {
+                (
+                    s.key(),
+                    s.arg_names().iter().map(|a| a.to_string()).collect(),
+                )
+            })
+            .collect();
+        let args = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        expected.insert("collection.doc_count", args(&["count"]));
+        expected.insert(
+            "docs.summary",
+            args(&["total", "ingested", "pending", "failed", "graph_partial"]),
+        );
+        expected.insert("graph.center", args(&["name"]));
+        expected.insert(
+            "conflicts.detail.summary",
+            args(&["type", "head", "rel", "status"]),
+        );
+        expected.insert("conflicts.detail.decision", args(&["action"]));
+        expected.insert("conflicts.detail.facts", args(&["count"]));
+        expected.insert(
+            "conflicts.detail.fact_active",
+            args(&["head", "rel", "tail"]),
+        );
+        expected.insert(
+            "conflicts.detail.fact_inactive",
+            args(&["head", "rel", "tail"]),
+        );
+        expected.insert("conflicts.detail.evidence", args(&["passage"]));
+        for locale in LOCALES {
+            for (key, text) in table(locale) {
+                let want = expected.get(key.as_str()).cloned().unwrap_or_default();
+                assert_eq!(
+                    placeholders(text.as_str().expect("text")),
+                    want,
+                    "{locale}: {key}"
+                );
+            }
+        }
+    }
+
+    /// Polish reads as the panel did before its texts moved to the tables.
+    #[test]
+    fn polish_texts_read_as_before() {
+        let pl = table("pl");
+        for (key, text) in [
+            ("chat.sources", "Źródła"),
+            ("chat.send", "Wyślij"),
+            ("chat.notice.lost", "Błąd: odpowiedź nie dotarła."),
+            ("chat.notice.empty", "(Brak odpowiedzi.)"),
+            (
+                "chat.notice.cut.length",
+                "(odpowiedź ucięta - limit długości odpowiedzi modelu)",
+            ),
+            (
+                "chat.notice.failed.deadline",
+                "Błąd: przerwano - przekroczono limit czasu odpowiedzi (180 s).",
+            ),
+            (
+                "status.ask.partial.cap",
+                "Odpowiedź niepełna: odpowiedź ucięta - limit 64 KiB tekstu.",
+            ),
+            ("status.ask.failed.stall", "Pytanie nieudane: przerwano - brak postępu przez 60 s."),
+            ("status.ask.running", "Pytanie w toku..."),
+            ("status.ask.done", "Gotowe."),
+            ("status.ingest.queued", "Dodano '{filename}' do kolejki ingestu."),
+            ("status.agent.resolve.running", "A_res adjudykacja: w toku..."),
+            (
+                "status.collection.delete_timed_out",
+                "Usuwanie bazy przerwane (przekroczono limit czasu zadania (10 min)); zostanie dokończone w tle.",
+            ),
+            ("status.agent.failed_unknown", "Agent: błąd zadania"),
+            ("collection.doc_count", "{count} dok"),
+            (
+                "docs.summary",
+                "Dokumenty: {total} | gotowe: {ingested} | w toku: {pending} | błędy: {failed} | graf częściowy: {graph_partial}",
+            ),
+        ] {
+            assert_eq!(pl[key], text, "{key}");
+        }
+    }
+
+    #[test]
+    fn status_flags_are_distinct_and_one_is_shown() {
+        let flags: BTreeSet<String> = Status::ALL.iter().map(|s| s.flag()).collect();
+        assert_eq!(flags.len(), Status::ALL.len());
+        let CborValue::Map(entries) = status_flags(Some(Status::AskRunning)) else {
+            panic!("flags are a map");
+        };
+        assert_eq!(entries.len(), Status::ALL.len());
+        let shown: Vec<_> = entries
+            .iter()
+            .filter(|(_, v)| *v == CborValue::Bool(true))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![&(CborValue::Text("ask-running".into()), CborValue::Bool(true))]
+        );
+        let CborValue::Map(none) = status_flags(None) else {
+            panic!("flags are a map");
+        };
+        // Every flag is an explicit false: the renderer hides only on `false`.
+        assert!(none.iter().all(|(_, v)| *v == CborValue::Bool(false)));
+    }
+
+    #[test]
+    fn conflict_detail_state_carries_fields_flags_and_two_passages() {
+        let closed = conflict_detail_state(None);
+        assert_eq!(closed["shown"], false);
+        assert_eq!(closed["has_decision"], false);
+        assert_eq!(closed["has_members"], false);
+
+        let long = "x".repeat(400);
+        let d = json!({
+            "conflict_type": "functional", "head_id": "e1", "rel": "born_in", "status": "open",
+            "members": [
+                {"head_id": "e1", "rel": "born_in", "tail_id": "Ulm", "active": true,
+                 "evidence": [{"passage": "a"}, {"passage": long}, {"passage": "c"}]},
+                {"head_id": "e1", "rel": "born_in", "tail_id": "Berlin", "active": false}
+            ]
+        });
+        let state = conflict_detail_state(Some(&d));
+        assert_eq!(state["shown"], true);
+        assert_eq!(state["type"], "functional");
+        assert_eq!(state["has_decision"], false);
+        assert_eq!(state["fact_count"], 2);
+        let m = &state["members"];
+        assert_eq!(
+            (m[0]["active"].clone(), m[0]["inactive"].clone()),
+            (json!(true), json!(false))
+        );
+        assert_eq!(m[0]["evidence_1"], "a");
+        assert_eq!(m[0]["evidence_2"].as_str().unwrap().chars().count(), 160);
+        assert_eq!(m[1]["inactive"], true);
+        assert_eq!(m[1]["has_evidence_1"], false);
+
+        let decided = json!({"decision": {"action": "keep_winner"}});
+        let state = conflict_detail_state(Some(&decided));
+        assert_eq!(state["has_decision"], true);
+        assert_eq!(state["decision"], "keep_winner");
+        assert_eq!(state["type"], "-");
+        assert_eq!(state["has_members"], false);
+    }
+
+    #[test]
+    fn ingest_summary_shows_counts_or_the_missing_text() {
+        let none = ingest_summary_state(IngestSummary::NotRead);
+        assert_eq!(
+            (none["ready"].clone(), none["missing"].clone()),
+            (json!(false), json!(false))
+        );
+        let missing = ingest_summary_state(IngestSummary::Missing);
+        assert_eq!(
+            (missing["ready"].clone(), missing["missing"].clone()),
+            (json!(false), json!(true))
+        );
+        let data =
+            json!({"total": 5, "ingested": 3, "pending": 1, "failed": 1, "graph_partial": 2});
+        let counts = ingest_summary_state(IngestSummary::Counts(&data));
+        assert_eq!(counts["ready"], true);
+        assert_eq!(counts["missing"], false);
+        assert_eq!(counts["total"], 5);
+        assert_eq!(counts["graph_partial"], 2);
     }
 }

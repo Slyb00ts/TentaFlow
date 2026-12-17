@@ -52,6 +52,23 @@ public class CborReaderTests
     }
 
     [Fact]
+    public void NestingDepthMatchesRustBound()
+    {
+        // n nested arrays: n - 1 one-element headers around an empty array.
+        // Rust's Value decoder takes 64 containers and refuses the 65th.
+        static byte[] Nested(int n)
+        {
+            var bytes = new byte[n];
+            System.Array.Fill(bytes, (byte)0x81);
+            bytes[n - 1] = 0x80;
+            return bytes;
+        }
+        Value.Decode(new CborReader(Nested(Value.MaxNestingDepth)));
+        Assert.Throws<FormatException>(
+            () => Value.Decode(new CborReader(Nested(Value.MaxNestingDepth + 1))));
+    }
+
+    [Fact]
     public void WellFormedNestedValueRoundTrips()
     {
         var value = Value.Array(

@@ -107,28 +107,25 @@ Zmiana wlasciciela, przypisania, dzialu albo scope musi aktualizowac ACL. Od teg
 
 ## Interfejs SDK
 
-Addon nie powinien pisac bezposrednio do tabel Core. SDK udostepnia host functions dla ACL przez binarny payload CBOR:
+Addon nie powinien pisac bezposrednio do tabel Core. Host functions ACL przyjmuja `(payload_ptr, payload_len) -> i32`, gdzie payload to mapa CBOR z kluczami liczbowymi (`tentaflow-sdk-spec/src/protocol/sync_acl.rs`). Wymagane uprawnienie: `sync.acl`.
 
-```text
-sync_acl_upsert(resource_type, resource_id, owner_user_id, assigned_user_id, department_id, manager_user_id, visibility_scope)
-sync_acl_delete(resource_type, resource_id)
-sync_share_grant(resource_type, resource_id, subject_type, subject_id, action, granted_by)
-sync_share_revoke(resource_type, resource_id, subject_type, subject_id, action)
-```
+| Host function | Wejscie CBOR |
+|---------------|--------------|
+| `sync_acl_upsert_v1` | `SyncAclUpsertInput {0: resource_type, 1: resource_id, 2?: owner_user_id, 3?: assigned_user_id, 4?: department_id, 5?: manager_user_id, 6: visibility_scope}` |
+| `sync_acl_delete_v1` | `SyncAclDeleteInput {0: resource_type, 1: resource_id}` |
+| `sync_share_grant_v1`, `sync_share_revoke_v1` | `SyncShareInput {0: resource_type, 1: resource_id, 2: subject_type, 3: subject_id, 4: action}` |
 
-`subject_type` okresla, komu nadajemy wyjatek:
+`resource_type` ma 1-128 bajtow, `resource_id` i `subject_id` 1-256 bajtow. Nadajacym udostepnienie jest zawsze uzytkownik wywolania - addon go nie podaje.
 
-| `subject_type` | `subject_id` |
-|----------------|--------------|
-| `user` | ID uzytkownika |
-| `node` | ID konkretnego noda |
+Zamkniete slowniki sa liczbami na drucie (`wire_enum!`):
 
-`action` powinno byc jednym z:
+| Pole | Wartosci |
+|------|----------|
+| `visibility_scope` | `private`=0, `own`=1, `assigned`=2, `department`=3, `manager_subtree`=4, `explicit_share`=5, `all`=6 |
+| `subject_type` | `user`=0 (ID uzytkownika), `node`=1 (ID noda) |
+| `action` | `read`=0, `write`=1, `sync_receive`=2, `admin`=3 |
 
-- `read`,
-- `write`,
-- `sync_receive`,
-- `admin`.
+SDK Rust: `sync_acl_upsert(&SyncAclUpsertInput)`, `sync_acl_delete(&SyncAclDeleteInput)`, `sync_share_grant(&SyncShareInput)`, `sync_share_revoke(&SyncShareInput)`.
 
 Te funkcje aktualizuja tabele Core i podbijaja `sync.permission_epoch:{org_id}`. Zmiana ACL albo share jest rowniez zapisywana jako core sync capture, wiec control-plane dochodzi do innych nodow przez Sync Ledger.
 

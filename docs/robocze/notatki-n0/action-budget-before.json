@@ -1,0 +1,249 @@
+{
+  "label": "before",
+  "generated_at": "2026-12-07T20:42:25.073Z",
+  "binary": {
+    "path": "target_shared/release-fast/tentaflow",
+    "mtime": "2026-12-03T21:21:10.082Z"
+  },
+  "method": "Playwright, headless Chromium. t0 = user event (click / focusout) in capture phase on window; t1 = first moment the concrete DOM change holds (MutationObserver on the addon shell + 4 ms poll). Server RUST_LOG=info.",
+  "budgets_ref": "docs/NOTATKI_PLAN.md section 3",
+  "sanity_max_ms": 2000,
+  "histogram_edges_ms": [
+    16,
+    50,
+    100,
+    200,
+    400,
+    800
+  ],
+  "actions": {
+    "new_note": {
+      "n": 8,
+      "min": 26.3,
+      "p50": 27,
+      "p95": 40.2,
+      "p99": 40.2,
+      "max": 40.2,
+      "mean": 28.9,
+      "histogram": {
+        "<16": 0,
+        "<50": 8,
+        "<100": 0,
+        "<200": 0,
+        "<400": 0,
+        "<800": 0,
+        ">=800": 0
+      },
+      "target_p95_ms": 2000,
+      "enforced": false
+    },
+    "save_title": {
+      "n": 8,
+      "min": 8.1,
+      "p50": 10.3,
+      "p95": 13,
+      "p99": 13,
+      "max": 13,
+      "mean": 10.4,
+      "histogram": {
+        "<16": 8,
+        "<50": 0,
+        "<100": 0,
+        "<200": 0,
+        "<400": 0,
+        "<800": 0,
+        ">=800": 0
+      },
+      "target_p95_ms": 600,
+      "enforced": false
+    },
+    "open_note": {
+      "n": 60,
+      "min": 20.3,
+      "p50": 22.5,
+      "p95": 23.5,
+      "p99": 1520.1,
+      "max": 1520.1,
+      "mean": 47.4,
+      "histogram": {
+        "<16": 0,
+        "<50": 59,
+        "<100": 0,
+        "<200": 0,
+        "<400": 0,
+        "<800": 0,
+        ">=800": 1
+      },
+      "target_p95_ms": 150,
+      "enforced": false
+    },
+    "set_mode": {
+      "n": 24,
+      "min": 15.6,
+      "p50": 17.2,
+      "p95": 17.7,
+      "p99": 17.8,
+      "max": 17.8,
+      "mean": 17.1,
+      "histogram": {
+        "<16": 1,
+        "<50": 23,
+        "<100": 0,
+        "<200": 0,
+        "<400": 0,
+        "<800": 0,
+        ">=800": 0
+      },
+      "target_p95_ms": 16,
+      "enforced": false
+    }
+  },
+  "samples_ms": {
+    "new_note": [
+      40.2,
+      28,
+      26.5,
+      26.3,
+      26.9,
+      27.7,
+      27,
+      28.2
+    ],
+    "save_title": [
+      9.9,
+      8.1,
+      13,
+      10.3,
+      11.2,
+      9.1,
+      10.5,
+      11.2
+    ],
+    "open_note": [
+      1520.1,
+      25.4,
+      22.6,
+      22.3,
+      22,
+      22.6,
+      22.7,
+      22.5,
+      22.5,
+      22.4,
+      22.5,
+      22.8,
+      22,
+      22.3,
+      22.9,
+      22.4,
+      23.5,
+      21.1,
+      22.1,
+      21.5,
+      20.7,
+      21.2,
+      22.4,
+      23.1,
+      22.8,
+      23,
+      22.7,
+      23.3,
+      22.4,
+      22.9,
+      20.3,
+      22.8,
+      23.8,
+      22.4,
+      22.9,
+      22.6,
+      22.2,
+      22.5,
+      22.1,
+      22.4,
+      22.3,
+      22.4,
+      22.7,
+      21.9,
+      22.5,
+      21.6,
+      22.6,
+      22.5,
+      22.2,
+      22.7,
+      22.3,
+      22.3,
+      22.4,
+      22.6,
+      21.9,
+      22.6,
+      21.7,
+      22.9,
+      22.6,
+      21.8
+    ],
+    "set_mode": [
+      17.8,
+      17.3,
+      17,
+      17.7,
+      16.8,
+      17.2,
+      16.7,
+      17.3,
+      17.2,
+      17,
+      17.2,
+      17.3,
+      15.6,
+      17.3,
+      17.5,
+      16.8,
+      17.1,
+      17.1,
+      16.9,
+      17.2,
+      17.4,
+      17.5,
+      17,
+      17.5
+    ]
+  },
+  "all_actions": {
+    "n": 100,
+    "min": 8.1,
+    "p50": 22.3,
+    "p95": 27,
+    "p99": 40.2,
+    "max": 1520.1,
+    "mean": 35.7,
+    "histogram": {
+      "<16": 9,
+      "<50": 90,
+      "<100": 0,
+      "<200": 0,
+      "<400": 0,
+      "<800": 0,
+      ">=800": 1
+    }
+  },
+  "privacy": {
+    "console": {
+      "pass": false,
+      "hits": 4,
+      "evidence": [
+        "[log] : {\"kind\":\"backend\",\"action_id\":\"save_note\",\"params\":{\"egen\":\"8\",\"field\":\"title\",\"note_id\":\"note_1a2523e2a45_0\"},\"on_failure\":{\"kind\":\"toast\"}} detail: {value: PRIVMARKmxdqkvnolg57qj tytul, kind: tstr}",
+        "[log] [addon-app] sendAction: save_note {\"egen\":\"8\",\"field\":\"title\",\"note_id\":\"note_1a2523e2a45_0\",\"value\":\"PRIVMARKmxdqkvnolg57qj tytul\",\"kind\":\"tstr\"} epoch: undefined",
+        "[log] {\"kind\":\"backend\",\"action_id\":\"save_note\",\"params\":{\"egen\":\"8\",\"field\":\"content\",\"note_id\":\"note_1a2523e2a45_0\"},\"on_failure\":{\"kind\":\"toast\"}} detail: {value: PRIVMARKmxdqkvnolg57qj tresc notatki, ktora nie moze trafic do logow., kind: tstr}",
+        "[log] [addon-app] sendAction: save_note {\"egen\":\"8\",\"field\":\"content\",\"note_id\":\"note_1a2523e2a45_0\",\"value\":\"PRIVMARKmxdqkvnolg57qj tresc notatki, ktora nie moze trafic do logow.\",\"kind\":\"tstr\"} epoch: undefined"
+      ]
+    },
+    "server_log": {
+      "pass": false,
+      "hits": 2,
+      "evidence": [
+        "FO tentaflow-core/src/dispatch/ui_channel.rs:445: UI action calling addon tool tool=ui.main.save_note params={\"egen\":\"8\",\"kind\":\"tstr\",\"field\":\"title\",\"value\":\"PRIVMARKmxdqkvnolg57qj tytul\",\"note_id\":\"note_1a2523e2a45_0\",\"__panel_epoch\":1}",
+        "tentaflow-core/src/dispatch/ui_channel.rs:445: UI action calling addon tool tool=ui.main.save_note params={\"egen\":\"8\",\"kind\":\"tstr\",\"field\":\"content\",\"value\":\"PRIVMARKmxdqkvnolg57qj tresc notatki, ktora nie moze trafic do logow.\",\"note_id\":\"note_1a2523e2a45_0\","
+      ]
+    }
+  }
+}

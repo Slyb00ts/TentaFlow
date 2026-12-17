@@ -23,14 +23,18 @@ use tentaflow_core::addon::{AddonCallProvenance, AddonManifest, AddonState};
 use tentaflow_core::crypto::SettingsCipher;
 use tentaflow_core::db;
 
-/// Sciezka do WASM zbudowanego przez dotnet publish (build.rs core buduje go
-/// automatycznie gdy dotnet SDK + WASI SDK sa dostepne).
-const DOTNET_ADDON_WASM: &str =
-    "addons/hello-dotnet/bin/Release/net10.0/wasi-wasm/publish/HelloDotnet.wasm";
-
-/// Sciezka do WASM addonu Tłumacz (.NET) - buduje go ta sama sciezka build.rs.
-const TRANSLATOR_ADDON_WASM: &str =
-    "addons/translator/bin/Release/net10.0/wasi-wasm/publish/Translator.wasm";
+fn bundled_wasm(id: &str) -> &'static [u8] {
+    let bytes = tentaflow_core::addon::bundled::BUNDLED_ADDONS
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap_or_else(|| panic!("missing bundled .NET addon {id}"))
+        .wasm_bytes;
+    assert_eq!(
+        tentaflow_addon_wasm_check::wire_rev(bytes).unwrap(),
+        tentaflow_addon_wasm_check::WIRE_REV
+    );
+    bytes
+}
 
 fn create_test_db() -> db::DbPool {
     let conn = rusqlite::Connection::open_in_memory().expect("in-memory DB");
@@ -41,19 +45,6 @@ fn create_test_db() -> db::DbPool {
     .expect("pragmas");
     db::migrations::run(&conn).expect("migrations");
     Arc::new(db::Db::from_connection(conn))
-}
-
-fn load_dotnet_wasm() -> Vec<u8> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(DOTNET_ADDON_WASM);
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Nie udalo sie wczytac WASM z {:?}: {}. Zbuduj addon: \
-             cd addons/hello-dotnet && WASI_SDK_PATH=<wasi-sdk> \
-             dotnet publish -c Release -r wasi-wasm",
-            wasm_path, e
-        )
-    })
 }
 
 fn create_addon_state(db: db::DbPool, permissions: Vec<String>) -> AddonState {
@@ -76,7 +67,6 @@ fn create_addon_state(db: db::DbPool, permissions: Vec<String>) -> AddonState {
         memory_limit: 256 * 1024 * 1024,
         router: None,
         oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
-        ui_panels: None,
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }
 }
@@ -87,9 +77,9 @@ fn boot_dotnet_instance(
     db: db::DbPool,
     permissions: Vec<String>,
 ) -> (wasmtime::Store<AddonState>, wasmtime::Instance) {
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let state = create_addon_state(db, permissions);
     let mut store = wasmtime::Store::new(&engine, state);
@@ -202,9 +192,9 @@ fn call_on_request(
 
 #[test]
 fn dotnet_addon_exports_match_adapter_contract() {
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let exports: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
     for name in [
@@ -281,21 +271,16 @@ fn dotnet_addon_storage_roundtrip() {
     assert_eq!(response["data"]["read"], "dotnet_value");
 }
 
-/// Laduje dowolny zbudowany addon .NET po sciezce wzglednej i bootuje instancje
-/// z podanym addon_id (kontrakt DotnetAdapter: _initialize + on_start).
+/// Exercise the same stamped bytes that Core boots.
 fn boot_named_instance(
     db: db::DbPool,
     addon_id: &str,
-    wasm_rel_path: &str,
+    package: &str,
     permissions: Vec<String>,
 ) -> (wasmtime::Store<AddonState>, wasmtime::Instance) {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(wasm_rel_path);
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .unwrap_or_else(|e| panic!("Nie udalo sie wczytac WASM z {:?}: {}", wasm_path, e));
-
+    let wasm_bytes = bundled_wasm(package);
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let mut state = create_addon_state(db, permissions);
     state.addon_id = addon_id.to_string();
@@ -349,12 +334,9 @@ fn call_on_panel_open(
 
 #[test]
 fn translator_addon_exports_match_adapter_contract() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(TRANSLATOR_ADDON_WASM);
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .unwrap_or_else(|e| panic!("Zbuduj addon translator (dotnet publish): {e}"));
+    let wasm_bytes = bundled_wasm("translator");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
     let exports: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
     for name in [
         "_initialize",
@@ -377,12 +359,8 @@ fn translator_addon_exports_match_adapter_contract() {
 #[test]
 fn translator_addon_panel_open_renders() {
     let db = create_test_db();
-    let (mut store, instance) = boot_named_instance(
-        db,
-        "translator",
-        TRANSLATOR_ADDON_WASM,
-        vec!["ui".to_string()],
-    );
+    let (mut store, instance) =
+        boot_named_instance(db, "translator", "translator", vec!["ui".to_string()]);
 
     // on_panel_open renderuje PanelShell + SlotContent + StatePatch przez
     // ui_render_cbor - musi przejsc bez trapa/bledu (kanoniczny CBOR).
@@ -390,39 +368,46 @@ fn translator_addon_panel_open_renders() {
     assert_eq!(rc, 0, "tentaflow_on_panel_open powinno zwrocic 0");
 }
 
-/// Kolektuje wszystkie zdarzenia `ui.cbor_message` z ring buffera event busa,
-/// ktore pojawily sie od `since` (indeks). Zwraca pary (tag, cbor_bytes).
-fn drain_ui_cbor(store: &wasmtime::Store<AddonState>, since: usize) -> Vec<(u16, Vec<u8>)> {
-    // recent_events zwraca najnowsze-pierwsze; odwracamy do chronologicznego,
-    // zeby skip(since) pominal wczesniejsze wiadomosci a nie najnowsze.
-    let mut events = store.data().event_bus.recent_events(1000);
-    events.reverse();
-    events
-        .into_iter()
-        .filter(|e| e.event_type == "ui.cbor_message")
-        .skip(since)
-        .filter_map(|e| {
-            let tag = e.payload.get("tag").and_then(|t| t.as_u64())? as u16;
-            let cbor = e
-                .payload
-                .get("cbor")?
-                .as_array()?
-                .iter()
-                .map(|n| n.as_u64().unwrap_or(0) as u8)
-                .collect::<Vec<u8>>();
-            Some((tag, cbor))
+/// Takes the UI messages queued on a connection's outbox since the previous
+/// call, as (tag, payload cbor) pairs in send order - the payload bytes the
+/// browser decodes out of each envelope.
+fn drain_ui_cbor(outbox: &tentaflow_core::addon::ui_session::UiOutbox) -> Vec<(u16, Vec<u8>)> {
+    use tentaflow_sdk_spec::{Envelope, UiPayload};
+    std::iter::from_fn(|| outbox.pop_encoded())
+        .map(|bytes| {
+            let envelope: Envelope<UiPayload> =
+                minicbor::decode(&bytes).expect("UI envelope decodes");
+            let tag = envelope.payload.tag().as_u16();
+            (
+                tag,
+                minicbor::to_vec(&envelope.payload).expect("payload encodes"),
+            )
         })
         .collect()
 }
 
-fn count_ui_cbor(store: &wasmtime::Store<AddonState>) -> usize {
-    store
-        .data()
-        .event_bus
-        .recent_events(1000)
-        .into_iter()
-        .filter(|e| e.event_type == "ui.cbor_message")
-        .count()
+/// Marks the next call of `store` as a request of `connection_id`'s panel, so
+/// its UI messages land on that connection's outbox.
+fn stamp_ui_call(
+    store: &mut wasmtime::Store<tentaflow_core::addon::AddonState>,
+    connection_id: u64,
+    epoch: u64,
+    intent: u64,
+    kind: tentaflow_core::addon::ui_session::UiCallKind,
+) {
+    use tentaflow_core::addon::ui_session::{LaneTicket, UiCallStamp};
+    store.data_mut().call_provenance =
+        tentaflow_core::addon::AddonCallProvenance::ui(UiCallStamp {
+            connection_id,
+            panel_id: "main".into(),
+            panel_epoch: epoch,
+            intent,
+            kind,
+            lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
+            action_id: None,
+            ticket: LaneTicket::new(),
+            org_id: tentaflow_core::services::org::DEFAULT_ORG_ID.into(),
+        });
 }
 
 /// Przechwytuje realne payloady UI (PanelShell + SlotContent + StatePatch) z
@@ -440,28 +425,44 @@ fn translator_capture_payloads() {
     let (mut store, instance) = boot_named_instance(
         db,
         "translator",
-        TRANSLATOR_ADDON_WASM,
+        "translator",
         vec!["ui".to_string(), "storage".to_string()],
     );
+
+    // Messages reach a browser only through a UI session: open the panel on
+    // a connection of the process-wide registry, as the dashboard does.
+    use tentaflow_core::addon::ui_session::{self, SessionRegistry, UiCallKind};
+    ui_session::init_global_registry(std::sync::Arc::new(SessionRegistry::new()));
+    let registry = ui_session::global_registry().expect("global registry");
+    const CONN: u64 = 9_201;
+    let outbox = registry.register(
+        CONN,
+        "capture-user",
+        false,
+        Arc::new(Some("org-default".into()).into()),
+    );
+    let epoch = registry
+        .open_panel(CONN, "translator", "main")
+        .expect("open panel");
 
     // Segmentuje przechwycone wiadomosci per wywolanie (panel_open + set_mode).
     let mut segments: Vec<(String, Vec<(u16, Vec<u8>)>)> = Vec::new();
 
-    let mark = count_ui_cbor(&store);
-    let rc = call_on_panel_open(&mut store, &instance, "main", 7);
+    stamp_ui_call(&mut store, CONN, epoch, 1, UiCallKind::PanelOpen);
+    let rc = call_on_panel_open(&mut store, &instance, "main", epoch as i64);
     assert_eq!(rc, 0, "panel_open trap");
-    segments.push(("open".to_string(), drain_ui_cbor(&store, mark)));
+    segments.push(("open".to_string(), drain_ui_cbor(&outbox)));
 
-    for mode in ["live", "settings", "text"] {
-        let mark = count_ui_cbor(&store);
+    for (intent, mode) in (2..).zip(["live", "settings", "text"]) {
+        stamp_ui_call(&mut store, CONN, epoch, intent, UiCallKind::Action);
         let resp = call_on_request(
             &mut store,
             &instance,
             "ui.main.set_mode",
-            serde_json::json!({ "value": mode, "__panel_epoch": 7 }),
+            serde_json::json!({ "value": mode, "__panel_epoch": epoch }),
         );
         assert_eq!(resp["ok"], true, "set_mode {mode}: {resp:?}");
-        segments.push((mode.to_string(), drain_ui_cbor(&store, mark)));
+        segments.push((mode.to_string(), drain_ui_cbor(&outbox)));
     }
 
     // Serializuj: [{ call, messages: [{ tag, cbor: [u8...] }] }]
@@ -501,9 +502,9 @@ fn dotnet_addon_instantiates_under_wasmi_mobile_shim() {
     use tentaflow_core::addon::runtime::runtime_wasmi;
     use tentaflow_core::addon::AddonState;
 
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = runtime_wasmi::create_engine().expect("wasmi engine");
-    let module = runtime_wasmi::compile_module(&engine, &wasm_bytes).expect("wasmi compile");
+    let module = runtime_wasmi::compile_module(&engine, wasm_bytes).expect("wasmi compile");
 
     // Real production WASI shim (wire_wasi_preview1) under test.
     let mut linker = runtime_wasmi::create_linker(&engine);

@@ -9,12 +9,16 @@
 //              jest wymuszony przez zapytania SQL.
 // =============================================================================
 
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::write_cbor_capped;
 use super::{
     audit_log, check_permission, get_memory, read_guest_bytes, read_guest_string,
     write_guest_output, AddonState, WasmCaller, ABI_ERR_NOT_FOUND, ABI_ERR_OPERATION,
     ABI_ERR_PERMISSION, ABI_ERR_TIMEOUT, ABI_OK,
 };
+use crate::addon::errors::AbiError;
 use tentaflow_protocol::mesh::{StorageProxyRequestKind, StorageProxyRequestPayload};
+use tentaflow_sdk_spec::StorageListOutput;
 
 /// CR-009: Maksymalna dlugosc klucza storage (1024 bajtow)
 const MAX_KEY_LENGTH: usize = 1024;
@@ -619,9 +623,9 @@ fn storage_delete_error<E: std::fmt::Display>(data: &AddonState, key: &str, erro
 ///
 /// ABI:
 /// - prefix_ptr/prefix_len: prefix filtrowania (0,0 = wszystkie)
-/// - out_ptr/out_cap: bufor na JSON array of strings
-/// - out_len_ptr: ile bajtow zapisano
-/// - Zwraca: ABI_OK lub kod bledu
+/// - out_ptr/out_cap/out_len_ptr: output CBOR `StorageListOutput`; a buffer
+///   too small returns `OutputBufferTooSmall` with the required size
+/// - Returns 0 or an `AbiError` code
 pub fn storage_list(
     mut caller: WasmCaller<'_, AddonState>,
     prefix_ptr: i32,
@@ -632,7 +636,7 @@ pub fn storage_list(
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let prefix = if prefix_ptr != 0 && prefix_len > 0 {
@@ -651,7 +655,7 @@ pub fn storage_list(
             "denied",
             None,
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
     let addon_id = caller.data().addon_id.clone();
@@ -688,10 +692,6 @@ pub fn storage_list(
             crate::services::storage_proxy::DEFAULT_STORAGE_PROXY_TIMEOUT,
         )) {
             Ok(keys) => {
-                let json = match serde_json::to_vec(&keys) {
-                    Ok(j) => j,
-                    Err(_) => return ABI_ERR_OPERATION,
-                };
                 audit_log(
                     caller.data(),
                     "storage.list",
@@ -700,16 +700,24 @@ pub fn storage_list(
                     "ok",
                     Some("central_authority"),
                 );
-                write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &json)
+                write_cbor_capped(
+                    &memory,
+                    &mut caller,
+                    &StorageListOutput { keys },
+                    out_ptr,
+                    out_cap,
+                    out_len_ptr,
+                    PayloadKind::ServiceCall,
+                )
             }
-            Err(e) => storage_proxy_error_to_legacy(&e),
+            Err(e) => storage_proxy_error_to_abi(&e).as_i32(),
         };
     }
 
     let keys: Vec<String> = {
         let conn = match caller.data().db.read() {
             Ok(c) => c,
-            Err(_) => return ABI_ERR_OPERATION,
+            Err(_) => return AbiError::Operation.as_i32(),
         };
 
         let result = if let Some(ref pfx) = prefix {
@@ -721,14 +729,14 @@ pub fn storage_list(
                  ORDER BY storage_key",
             ) {
                 Ok(s) => s,
-                Err(_) => return ABI_ERR_OPERATION,
+                Err(_) => return AbiError::Operation.as_i32(),
             };
             let rows: Vec<String> = match stmt.query_map(
                 rusqlite::params![&addon_id, &instance_id, &like_pattern],
                 |row| row.get::<_, String>(0),
             ) {
                 Ok(r) => r.filter_map(|r| r.ok()).collect(),
-                Err(_) => return ABI_ERR_OPERATION,
+                Err(_) => return AbiError::Operation.as_i32(),
             };
             rows
         } else {
@@ -739,25 +747,19 @@ pub fn storage_list(
                  ORDER BY storage_key",
             ) {
                 Ok(s) => s,
-                Err(_) => return ABI_ERR_OPERATION,
+                Err(_) => return AbiError::Operation.as_i32(),
             };
             let rows: Vec<String> = match stmt
                 .query_map(rusqlite::params![&addon_id, &instance_id], |row| {
                     row.get::<_, String>(0)
                 }) {
                 Ok(r) => r.filter_map(|r| r.ok()).collect(),
-                Err(_) => return ABI_ERR_OPERATION,
+                Err(_) => return AbiError::Operation.as_i32(),
             };
             rows
         };
 
         result
-    };
-
-    // Serializuj do JSON
-    let json = match serde_json::to_vec(&keys) {
-        Ok(j) => j,
-        Err(_) => return ABI_ERR_OPERATION,
     };
 
     audit_log(
@@ -769,7 +771,15 @@ pub fn storage_list(
         None,
     );
 
-    write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &json)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &StorageListOutput { keys },
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 fn central_kv_target(
@@ -824,6 +834,22 @@ fn storage_proxy_error_to_legacy(error: &crate::services::storage_proxy::Storage
     }
 }
 
+/// The same mapping as `storage_proxy_error_to_legacy`, for `storage_list`,
+/// which answers in `AbiError` codes.
+fn storage_proxy_error_to_abi(
+    error: &crate::services::storage_proxy::StorageProxyError,
+) -> AbiError {
+    match error {
+        crate::services::storage_proxy::StorageProxyError::Timeout(_) => AbiError::Timeout,
+        crate::services::storage_proxy::StorageProxyError::Remote { code, .. }
+            if code == "authority_denied" =>
+        {
+            AbiError::Permission
+        }
+        _ => AbiError::Operation,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,7 +885,6 @@ mod tests {
                 crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
             ),
             router: None,
-            ui_panels: None,
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
         }

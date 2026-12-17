@@ -727,11 +727,13 @@ jobs:
           # build.rs builds these too and reuses this derived data. Doing it here
           # first means a broken Swift toolchain costs ten minutes instead of a
           # full compile that then fails at packaging.
+          # MACOSX_DEPLOYMENT_TARGET must equal SWIFT_BRIDGE_DEPLOYMENT_TARGET of
+          # tentaflow/build.rs (pinned mlx-swift needs 26.4).
           for pkg in MLXBridge KokoroBridge; do
             ( cd "tentaflow-desktop/macos/swift/$pkg" \
               && xcodebuild -scheme "$pkg" -destination 'platform=macOS,arch=arm64' \
                    -configuration Release -skipMacroValidation -skipPackagePluginValidation \
-                   -derivedDataPath build-xcode build )
+                   -derivedDataPath build-xcode MACOSX_DEPLOYMENT_TARGET=26.4 build )
           done
 
       - name: Build

@@ -7,10 +7,15 @@
 pub mod data;
 pub mod data_unions;
 pub mod types;
+#[cfg(test)]
+mod wire_lock;
 
-pub use data::{ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS};
-pub use data_unions::ALL_TAGGED_UNIONS;
-pub use types::{section, ComponentMeta, EnumMeta, FieldMeta, InlineMeta, UnionMeta, VariantMeta};
+pub use data::{ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS, ALL_WIRE_ENUMS};
+pub use data_unions::{ALL_MESSAGE_STRUCTS, ALL_TAGGED_UNIONS, ALL_WIRE_UNIONS};
+pub use types::{
+    section, ComponentMeta, EnumMeta, EnumVariantMeta, FieldMeta, InlineMeta, UnionMeta,
+    VariantMeta,
+};
 
 #[cfg(test)]
 mod tests {
@@ -64,6 +69,7 @@ mod tests {
             section::ACTION,
             section::FEEDBACK,
             section::SPECIALIZED,
+            section::DOMAIN,
         ];
         for c in ALL_COMPONENTS {
             assert!(
@@ -88,8 +94,10 @@ mod tests {
             "i64",
             "f64",
             "tstr",
+            "bstr",
             "BindRef",
             "StatePath",
+            "PathSegment",
             "Component",
             "CborMap",
             "Value",
@@ -143,7 +151,7 @@ mod tests {
                 }
             }
         }
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             for f in s.fields {
                 if let Err(e) = validate_wire(f.wire) {
                     panic!(
@@ -191,32 +199,17 @@ mod tests {
 
     #[test]
     fn enum_registry_has_no_duplicate_names() {
+        // Also keeps `wire-numbers.lock` keys (`Type.Variant`) unambiguous.
         let mut seen: HashSet<&'static str> = HashSet::new();
-        for e in ALL_ENUMS {
+        for e in ALL_WIRE_ENUMS {
             assert!(seen.insert(e.name), "duplicate enum name '{}'", e.name);
-        }
-    }
-
-    #[test]
-    fn enum_registry_variants_have_unique_wire_strings() {
-        for e in ALL_ENUMS {
-            let mut seen: HashSet<&'static str> = HashSet::new();
-            for (rust, wire) in e.variants {
-                assert!(
-                    seen.insert(wire),
-                    "{}: duplicate wire string '{}' (variant {})",
-                    e.name,
-                    wire,
-                    rust,
-                );
-            }
         }
     }
 
     #[test]
     fn inline_registry_has_no_duplicate_names() {
         let mut seen: HashSet<&'static str> = HashSet::new();
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             assert!(
                 seen.insert(s.name),
                 "duplicate inline struct name '{}'",
@@ -227,7 +220,7 @@ mod tests {
 
     #[test]
     fn inline_registry_field_keys_unique_per_struct() {
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             let mut seen: HashSet<u8> = HashSet::new();
             for f in s.fields {
                 assert!(
@@ -241,9 +234,19 @@ mod tests {
         }
     }
 
+    /// Every `Enum<X>` / `Inline<X>` a field names - in a component, an
+    /// inline struct or a union variant - resolves in the registries the
+    /// walker and the browser projection read, so neither ever meets a name
+    /// it cannot check (an unknown name is refused by both).
     #[test]
-    fn registry_referenced_enums_exist_in_registry() {
-        let enum_names: HashSet<&str> = ALL_ENUMS.iter().map(|e| e.name).collect();
+    fn every_referenced_enum_and_inline_resolves() {
+        let enums: HashSet<&str> = ALL_WIRE_ENUMS.iter().map(|e| e.name).collect();
+        let inlines: HashSet<&str> = ALL_INLINE_STRUCTS
+            .iter()
+            .chain(ALL_MESSAGE_STRUCTS)
+            .map(|s| s.name)
+            .chain(ALL_WIRE_UNIONS.iter().map(|u| u.name))
+            .collect();
         let check = |wire: &'static str, ctx: String| {
             let mut w = wire;
             while let Some(inner) = w
@@ -255,8 +258,14 @@ mod tests {
             }
             if let Some(name) = w.strip_prefix("Enum<").and_then(|s| s.strip_suffix('>')) {
                 assert!(
-                    enum_names.contains(name),
-                    "{ctx}: Enum<{name}> not present in ALL_ENUMS",
+                    enums.contains(name),
+                    "{ctx}: Enum<{name}> is not registered"
+                );
+            }
+            if let Some(name) = w.strip_prefix("Inline<").and_then(|s| s.strip_suffix('>')) {
+                assert!(
+                    inlines.contains(name),
+                    "{ctx}: Inline<{name}> is not registered"
                 );
             }
         };
@@ -265,53 +274,84 @@ mod tests {
                 check(f.wire, format!("{}.{}", c.name, f.name));
             }
         }
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             for f in s.fields {
                 check(f.wire, format!("{}.{}", s.name, f.name));
+            }
+        }
+        for u in ALL_WIRE_UNIONS {
+            for v in u.variants {
+                for f in v.fields {
+                    check(f.wire, format!("{}::{}.{}", u.name, v.rust_name, f.name));
+                }
             }
         }
     }
 
+    /// Every `wire_enum!` / `wire_union_meta!` of the crate sources is in
+    /// `ALL_WIRE_ENUMS` / `ALL_WIRE_UNIONS`: a type missing there has its
+    /// numbers unpinned by `wire-numbers.lock` and unknown to the walker.
     #[test]
-    fn registry_referenced_inline_structs_exist_in_registry_or_tagged_union() {
-        // Inline<X> may resolve to either a field-keyed inline struct (in
-        // ALL_INLINE_STRUCTS) OR a manually-encoded tagged union which is
-        // not yet captured by the registry. We accept the latter for now
-        // via an allowlist, so that this test still catches typos.
-        let inline_names: HashSet<&str> = ALL_INLINE_STRUCTS.iter().map(|s| s.name).collect();
-        // Tagged-union inline types tracked manually until UnionMeta lands.
-        // Tagged unions now live in the dedicated `ALL_TAGGED_UNIONS` registry.
-        // Any `Inline<X>` reference must resolve to either an inline-struct
-        // entry OR a tagged-union entry. `BreadcrumbItem`/`SidebarItem` are
-        // captured in `ALL_INLINE_STRUCTS` since chunk 2a relaxed the matcher.
-        let tagged_unions: HashSet<&str> = ALL_TAGGED_UNIONS.iter().map(|u| u.name).collect();
-        let check = |wire: &'static str, ctx: String| {
-            let mut w = wire;
-            while let Some(inner) = w
-                .strip_prefix("Option<")
-                .and_then(|s| s.strip_suffix('>'))
-                .or_else(|| w.strip_prefix("Array<").and_then(|s| s.strip_suffix('>')))
-            {
-                w = inner;
-            }
-            if let Some(name) = w.strip_prefix("Inline<").and_then(|s| s.strip_suffix('>')) {
-                assert!(
-                    inline_names.contains(name) || tagged_unions.contains(name),
-                    "{ctx}: Inline<{name}> not present in ALL_INLINE_STRUCTS \
-                    nor in the tagged-union allowlist",
-                );
-            }
-        };
-        for c in ALL_COMPONENTS {
-            for f in c.fields {
-                check(f.wire, format!("{}.{}", c.name, f.name));
+    fn wire_registries_list_every_declared_type() {
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
             }
         }
-        for s in ALL_INLINE_STRUCTS {
-            for f in s.fields {
-                check(f.wire, format!("{}.{}", s.name, f.name));
+        let mut files = Vec::new();
+        rust_files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut enums = HashSet::new();
+        let mut unions = HashSet::new();
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let mut lines = src.lines();
+            while let Some(line) = lines.next() {
+                let line = line.trim();
+                if line == "wire_enum! {" {
+                    let name = lines
+                        .by_ref()
+                        .find_map(|l| l.trim().strip_prefix("pub enum "))
+                        .and_then(|rest| rest.split_whitespace().next())
+                        .unwrap_or_else(|| {
+                            panic!("{}: wire_enum! without an enum", file.display())
+                        });
+                    enums.insert(name.to_owned());
+                } else if line == "wire_union_meta! {" {
+                    let name = lines
+                        .by_ref()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty() && !l.starts_with("//"))
+                        .and_then(|l| l.split_whitespace().next())
+                        .unwrap_or_else(|| panic!("{}: empty wire_union_meta!", file.display()));
+                    unions.insert(name.to_owned());
+                }
             }
         }
+        let listed_enums: HashSet<String> =
+            ALL_WIRE_ENUMS.iter().map(|e| e.name.to_owned()).collect();
+        let listed_unions: HashSet<String> =
+            ALL_WIRE_UNIONS.iter().map(|u| u.name.to_owned()).collect();
+        assert!(!enums.is_empty() && !unions.is_empty());
+        let mut missing: Vec<_> = enums.difference(&listed_enums).collect();
+        missing.sort();
+        assert!(
+            missing.is_empty(),
+            "wire_enum! not in ALL_WIRE_ENUMS: {missing:?}"
+        );
+        let mut missing: Vec<_> = unions.difference(&listed_unions).collect();
+        missing.sort();
+        assert!(
+            missing.is_empty(),
+            "wire_union_meta! not in ALL_WIRE_UNIONS: {missing:?}"
+        );
     }
 
     #[test]
@@ -350,30 +390,14 @@ mod tests {
     #[test]
     fn union_registry_has_no_duplicate_names() {
         let mut seen: HashSet<&'static str> = HashSet::new();
-        for u in ALL_TAGGED_UNIONS {
+        for u in ALL_WIRE_UNIONS {
             assert!(seen.insert(u.name), "duplicate union name '{}'", u.name);
         }
     }
 
     #[test]
-    fn union_registry_variants_have_unique_wire_kinds() {
-        for u in ALL_TAGGED_UNIONS {
-            let mut seen: HashSet<&'static str> = HashSet::new();
-            for v in u.variants {
-                assert!(
-                    seen.insert(v.wire_kind),
-                    "{}: duplicate wire_kind '{}' (variant {})",
-                    u.name,
-                    v.wire_kind,
-                    v.rust_name,
-                );
-            }
-        }
-    }
-
-    #[test]
     fn union_registry_field_wire_strings_conform_to_grammar() {
-        for u in ALL_TAGGED_UNIONS {
+        for u in ALL_WIRE_UNIONS {
             for v in u.variants {
                 for f in v.fields {
                     if let Err(e) = validate_wire(f.wire) {
@@ -388,63 +412,16 @@ mod tests {
     }
 
     #[test]
-    fn union_registry_known_wire_kinds_match_catalog() {
-        // Spot-check unions whose wire_kinds came from manual overrides or
-        // computed helpers - guards against future regressions in the
-        // generator.
-        let by_name = |n: &str| {
-            ALL_TAGGED_UNIONS
-                .iter()
-                .copied()
-                .find(|u| u.name == n)
-                .unwrap()
-        };
-        let select_value = by_name("SelectValue");
-        let aspect_ratio = by_name("AspectRatio");
-        let path_segment = by_name("PathSegment");
-        let resume_status = by_name("ResumeStatus");
-        let handler = by_name("Handler");
-        let bind_ref = by_name("BindRef");
-        let lookup = |u: &UnionMeta, v: &str| -> &VariantMeta {
-            u.variants.iter().find(|x| x.rust_name == v).unwrap()
-        };
-        assert_eq!(lookup(select_value, "Text").wire_kind, "tstr");
-        assert_eq!(lookup(select_value, "UInt").wire_kind, "u32");
-        assert_eq!(lookup(select_value, "Int").wire_kind, "i32");
-        assert_eq!(lookup(select_value, "Bool").wire_kind, "bool");
-        assert_eq!(lookup(aspect_ratio, "R1To1").wire_kind, "1:1");
-        assert_eq!(lookup(aspect_ratio, "R16To9").wire_kind, "16:9");
-        assert_eq!(lookup(aspect_ratio, "R3To4").wire_kind, "3:4");
-        assert_eq!(lookup(aspect_ratio, "Custom").wire_kind, "custom");
-        assert_eq!(lookup(path_segment, "Key").wire_kind, "key");
-        assert_eq!(lookup(path_segment, "Index").wire_kind, "index");
-        // Tuple field-name resolution.
-        let bind_bound = lookup(bind_ref, "Bound");
-        assert_eq!(bind_bound.fields.len(), 1);
-        assert_eq!(bind_bound.fields[0].name, "path");
-        assert_eq!(bind_bound.fields[0].wire, "StatePath");
-        let bind_literal = lookup(bind_ref, "Literal");
-        assert_eq!(bind_literal.fields[0].name, "value");
-        assert_eq!(bind_literal.fields[0].wire, "Value");
-        let handler_local = lookup(handler, "Local");
-        assert_eq!(handler_local.fields[0].name, "action");
-        assert_eq!(handler_local.fields[0].wire, "Inline<LocalAction>");
-        // ResumeStatus.mode must be Enum<ResumeMode>, not Inline<ResumeMode>.
-        let resumed = lookup(resume_status, "Resumed");
-        let mode = resumed.fields.iter().find(|f| f.name == "mode").unwrap();
-        assert_eq!(mode.wire, "Enum<ResumeMode>");
-    }
-
-    #[test]
     fn registry_covers_all_chunks() {
         // Sanity counts per chunk - keeps the generator output honest.
         let by_section = |s: &'static str| ALL_COMPONENTS.iter().filter(|c| c.section == s).count();
         assert_eq!(by_section(section::MOLECULES), 12, "§2 Molecules");
         assert_eq!(by_section(section::LAYOUT), 19, "§3 Layout");
-        assert_eq!(by_section(section::DATA), 38, "§4 Data Display");
+        assert_eq!(by_section(section::DATA), 39, "§4 Data Display");
         assert_eq!(by_section(section::FORM), 29, "§5 Form");
         assert_eq!(by_section(section::ACTION), 12, "§6 Action");
         assert_eq!(by_section(section::FEEDBACK), 15, "§7 Feedback");
-        assert_eq!(by_section(section::SPECIALIZED), 15, "§8 Specialized");
+        assert_eq!(by_section(section::SPECIALIZED), 17, "§8 Specialized");
+        assert_eq!(by_section(section::DOMAIN), 1, "§9 Domain-specific");
     }
 }

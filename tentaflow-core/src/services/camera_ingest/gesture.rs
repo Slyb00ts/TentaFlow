@@ -1464,9 +1464,13 @@ fn react(robot_id: String, gesture: Gesture) {
         return;
     };
     tokio::task::spawn_blocking(move || {
+        // The robot's own automation acts in the organization the robot is
+        // advertised in: the one its service was started for.
+        let org_id = crate::mesh::robot_dispatch::robot_org_id(&ctx.addon_manager, &robot_id);
         let resp = crate::mesh::robot_control::execute_system_action(
             &ctx.addon_manager,
             &robot_id,
+            &org_id,
             &gesture.action(),
         );
         if resp.ok {

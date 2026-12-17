@@ -9,34 +9,17 @@
 // tokens.rs (chart enums).
 // =============================================================================
 
-import { formatValue } from './bind-resolver.js';
+import { assertValueFormat } from './bind-resolver.js';
+import { checkLimits } from './ui-limits.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
-export const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
+// Spec `Tone`; `tag` is the colour of the tag kind (the `#` before a tag).
+export const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted', 'tag']);
 export const CHART_SERIES_STYLES = new Set(['solid', 'dashed', 'dotted']);
 export const CHART_AXIS_SCALES = new Set(['linear', 'log', 'time', 'category']);
 export const CHART_LEGEND_POSITIONS = new Set(['top', 'bottom', 'left', 'right', 'none']);
 export const CHART_LEGEND_ALIGNS = new Set(['start', 'center', 'end']);
 export const CHART_ZOOM_MODES = new Set(['none', 'x', 'y', 'both']);
-export const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
-// Mirror Rust value_format.rs enum variants - kazdy wariant ma exact key set.
-// Currency: tylko `code` (NIE decimals). Walidator odrzuca obce klucze.
-export const VALUE_FORMAT_VARIANT_KEYS = {
-  plain:    new Set(['kind']),
-  number:   new Set(['kind', 'decimals', 'thousands_sep']),
-  currency: new Set(['kind', 'code']),
-  percent:  new Set(['kind', 'decimals']),
-  bytes:    new Set(['kind', 'base']),
-  duration: new Set(['kind', 'style']),
-  date:     new Set(['kind', 'style']),
-  time:     new Set(['kind', 'style']),
-  datetime: new Set(['kind', 'style']),
-  relative: new Set(['kind']),
-};
-export const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const CHART_SERIES_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 const CHART_AXIS_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 const CHART_LEGEND_KEYS = new Set([0, 1]);
@@ -88,23 +71,6 @@ export function assertOnlyKnownFields(fields, allowedKeys, name) {
   }
 }
 
-export function assertValueFormat(fmt, ctx, locale) {
-  if (fmt == null) return;
-  if (typeof fmt !== 'object' || Array.isArray(fmt)) {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
-  }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
-  }
-  const allowed = VALUE_FORMAT_VARIANT_KEYS[fmt.kind];
-  for (const k of Object.keys(fmt)) {
-    if (!allowed.has(k)) throw new TypeError(`${ctx}: unexpected key '${k}' for kind=${fmt.kind}`);
-  }
-  try { formatValue(0, fmt, locale); }
-  catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
-  }
-}
 
 // =============================================================================
 // ChartSeries / ChartAxis / ChartLegend / ChartTooltip parsing
@@ -123,7 +89,6 @@ export function parseChartSeries(raw, ctx) {
     switch (k) {
       case 0: {
         const id = requireString(v, `${ctx}.id`);
-        if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
         s.id = id;
         break;
       }
@@ -162,9 +127,7 @@ export function parseChartAxis(raw, ctx, locale) {
     }
   }
   if (a.scale == null) throw new TypeError(`${ctx}: scale required`);
-  if (a.min != null && a.max != null && a.min >= a.max) {
-    throw new TypeError(`${ctx}: min must be < max`);
-  }
+  checkLimits('ChartAxis', a, ctx);
   return a;
 }
 

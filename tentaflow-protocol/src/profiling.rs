@@ -723,6 +723,7 @@ pub struct ProfilingDownloadResponse {
     /// Suggested filename - `profiling-<session_id>.tar.gz`.
     pub filename: String,
     /// Tar.gz of the session directory (manifest.json, summary.bin, raw/).
+    #[serde(with = "serde_bytes")]
     pub tarball_bytes: Vec<u8>,
 }
 

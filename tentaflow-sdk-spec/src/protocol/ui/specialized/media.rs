@@ -13,6 +13,7 @@ use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_tag, missing_field,
     unknown_field, IntoComponentError,
 };
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -267,13 +268,16 @@ pub struct AudioCapture {
     pub active_path: Option<StatePath>,
     /// Layout variant. Default `standalone`.
     pub variant: Option<AudioCaptureVariant>,
+    /// Lane the host runs `action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl AudioCapture {
     pub const TAG: u16 = 0x0612;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(9);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(10);
         e.push((0, encode_to_value(&self.action_id)?));
         e.push((1, encode_to_value(&self.mode)?));
         if let Some(v) = &self.silence_ms {
@@ -297,6 +301,9 @@ impl AudioCapture {
         if let Some(v) = &self.variant {
             e.push((8, encode_to_value(v)?));
         }
+        if let Some(v) = &self.lane {
+            e.push((9, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -312,6 +319,7 @@ impl AudioCapture {
         let mut disabled = None;
         let mut active_path = None;
         let mut variant = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => action_id = Some(decode_from_value(v)?),
@@ -323,6 +331,7 @@ impl AudioCapture {
                 6 => disabled = Some(decode_from_value(v)?),
                 7 => active_path = Some(decode_from_value(v)?),
                 8 => variant = Some(decode_from_value(v)?),
+                9 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("AudioCapture", *other)),
             }
         }
@@ -336,6 +345,7 @@ impl AudioCapture {
             disabled,
             active_path,
             variant,
+            lane,
         })
     }
 }

@@ -1867,7 +1867,13 @@ async fn handle_audio_transcriptions(
 
     // Routuj do odpowiedniego backendu
     match router
-        .route_audio_transcription_for_user(transcription_request, user_ctx, FlowOrigin::Api, actor)
+        .route_audio_transcription_for_user(
+            transcription_request,
+            user_ctx,
+            FlowOrigin::Api,
+            actor,
+            false,
+        )
         .await
     {
         Ok(route_result) => {

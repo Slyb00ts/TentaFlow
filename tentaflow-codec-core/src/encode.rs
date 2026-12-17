@@ -506,6 +506,21 @@ mod tests {
     }
 
     #[test]
+    fn ui_channel_envelope_encodes_like_the_typed_path() {
+        let bytes = encode_body(&[], "UiChannelEnvelope", &json!([171, 0, 1])).unwrap();
+        let typed = tentaflow_protocol::cbor::encode(&MessageBody::UiChannelEnvelope(vec![171, 0, 1])).unwrap();
+        assert_eq!(bytes, typed);
+        let referenced = encode_body_with(&[], "UiChannelEnvelope", &json!({"$bytes": 0}), &[&[171, 0, 1]]).unwrap();
+        assert_eq!(referenced, typed);
+        // Browser-to-Core UI frames: the attached buffer becomes a byte string,
+        // exactly as the typed path encodes it.
+        let action = encode_body_with(&[], "UiChannelCbor", &json!({"$bytes": 0}), &[&[171, 0, 1]]).unwrap();
+        let typed = tentaflow_protocol::cbor::encode(&MessageBody::UiChannelCbor(vec![171, 0, 1])).unwrap();
+        assert_eq!(action, typed);
+        assert!(action.ends_with(&[0x43, 171, 0, 1]), "{action:02x?}");
+    }
+
+    #[test]
     fn a_missing_required_field_names_itself() {
         let error = encode_body(&["ServiceBody"], "ReqOauthStart", &json!({})).unwrap_err();
         assert_eq!(error.to_string(), "ReqOauthStart: missing field `provider`");

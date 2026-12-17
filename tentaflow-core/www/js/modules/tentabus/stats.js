@@ -12,7 +12,7 @@ import { setAttr, setText, patchHtml, setRowsIfChanged, setClass } from '/js/lib
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import {
   PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, rowName,
-  sortedRows, matchesSearch, totalsOf, coverageOf, chartSeries, fmtLatency, fmtSizes, stamp, withoutInternal,
+  sortedRows, matchesSearch, totalsOf, coverageOf, chartSeries, fmtLatency, fmtSizes, meanAboveMax, stamp, withoutInternal,
   isChosen, chosenRows, foldChosen, splitChosen, sourceKey,
 } from '/js/modules/tentabus/stats-model.js';
 import { STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
@@ -88,6 +88,7 @@ function skeletonHtml() {
         <tf-table data-role="table" class="tb-stats-table" variant="flush" sortable></tf-table>
         <div data-role="state"></div>
         <div class="tb-stats-note" data-role="foot"></div>
+        <div class="tb-stats-note" data-role="sizes"></div>
       </div>
       <tf-alert tone="info" message="${escapeAttr(S('about'))}"></tf-alert>
     </div>`;
@@ -509,6 +510,10 @@ export function createStatsView(ctx) {
     } else if (answer && !answer.error && answer.rows?.length && !rows.length) state = `<div class="tb-state">${escapeHtml(S('search_none'))}</div>`;
     patchHtml(q('state'), state);
     setText(q('foot'), rows.length ? S(`foot.${filters.kind}`) : '');
+    // The mean covers refused publishes too, the maximum only accepted ones: said under the table, and
+    // the marker of a row whose mean lies above its maximum is explained only when such a row is shown.
+    const marked = rows.some((r) => meanAboveMax(r.sizeAvg, r.sizeMax));
+    setText(q('sizes'), rows.length && filters.kind !== 'flow' && filters.kind !== 'step' ? [S('sizes'), marked ? S('sizes_marker') : ''].filter(Boolean).join(' ') : '');
   }
 
   function paint() {

@@ -188,18 +188,22 @@ pub struct BusConsumeNextInput {
     pub max_wait_ms: u32,
 }
 
-/// Discriminator for the `bus_consume_next_v1` output variant.
-pub const BUS_CONSUME_NEXT_KIND_BATCH: &str = "batch";
-pub const BUS_CONSUME_NEXT_KIND_EMPTY: &str = "empty";
+wire_enum! {
+    /// Which variant a `bus_consume_next_v1` output is.
+    pub enum BusConsumeNextKind {
+        Batch = 0 => "batch",
+        Empty = 1 => "empty",
+    }
+}
 
-/// Output of `bus_consume_next_v1`. `kind == "empty"` means the long-poll
+/// Output of `bus_consume_next_v1`. `kind == Empty` means the long-poll
 /// window elapsed with nothing new (a normal, expected outcome - the addon
 /// should call `next` again), never an error.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct BusConsumeNextOutput {
     #[n(0)]
-    pub kind: String,
+    pub kind: BusConsumeNextKind,
     #[n(1)]
     pub records: Vec<BusRecordOut>,
 }
@@ -207,14 +211,14 @@ pub struct BusConsumeNextOutput {
 impl BusConsumeNextOutput {
     pub fn batch(records: Vec<BusRecordOut>) -> Self {
         Self {
-            kind: BUS_CONSUME_NEXT_KIND_BATCH.to_string(),
+            kind: BusConsumeNextKind::Batch,
             records,
         }
     }
 
     pub fn empty() -> Self {
         Self {
-            kind: BUS_CONSUME_NEXT_KIND_EMPTY.to_string(),
+            kind: BusConsumeNextKind::Empty,
             records: Vec::new(),
         }
     }

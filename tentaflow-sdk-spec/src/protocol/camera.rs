@@ -4,10 +4,73 @@
 // ten `camera_*_v1` host functions. Shared verbatim by the core host (decode
 // input / encode output) and the addon SDK (encode input / decode output) so
 // the wire format cannot drift between the two. Maps use integer keys (compact
-// canonical form) via `#[cbor(map)]` + `#[n(N)]`.
+// canonical form) via `#[cbor(map)]` + `#[n(N)]`. Zones and CV pipelines are
+// free-form `Value`s; Core keeps them as JSON columns and converts at the host
+// boundary.
 // =============================================================================
 
 use minicbor::{Decode, Encode};
+
+use crate::protocol::value::Value;
+
+wire_enum! {
+    /// Run state of a camera's ingest session (the `cameras.status` column).
+    pub enum CameraRunStatus {
+        Offline = 0 => "offline",
+        Starting = 1 => "starting",
+        Online = 2 => "online",
+        Error = 3 => "error",
+        Stopping = 4 => "stopping",
+    }
+}
+
+wire_enum! {
+    /// How the calling addon reaches a camera: it owns it, or a cross-addon
+    /// grant lets it read it.
+    pub enum CameraAccessLevel {
+        Owner = 0 => "owner",
+        Granted = 1 => "granted",
+    }
+}
+
+wire_enum! {
+    /// Kind of camera source (the `cameras.vendor` column, closed by its CHECK).
+    pub enum CameraVendor {
+        FakeFile = 0 => "fake_file",
+        Rtsp = 1 => "rtsp",
+        Onvif = 2 => "onvif",
+        LocalCamera = 3 => "local_camera",
+        V4l2 = 4 => "v4l2",
+        Webrtc = 5 => "webrtc",
+        Mjpeg = 6 => "mjpeg",
+    }
+}
+
+wire_enum! {
+    /// Retention class of a camera and of what it records (the
+    /// `retention_class` columns, closed by their CHECKs).
+    pub enum RetentionClass {
+        A = 0 => "A",
+        B = 1 => "B",
+        C = 2 => "C",
+        Unclassified = 3 => "Unclassified",
+    }
+}
+
+wire_enum! {
+    /// Level of a cross-addon camera grant (the `camera_grants.level` column).
+    pub enum CameraGrantLevel {
+        Read = 0 => "read",
+    }
+}
+
+wire_enum! {
+    /// Layout of a frame buffer handed to an addon.
+    pub enum PixelFormat {
+        Rgb24 = 0 => "rgb24",
+        Nv12 = 1 => "nv12",
+    }
+}
 
 // -----------------------------------------------------------------------------
 // Input payloads
@@ -27,7 +90,7 @@ pub struct CameraAddInput {
     #[n(0)]
     pub display_name: String,
     #[n(1)]
-    pub vendor: String,
+    pub vendor: CameraVendor,
     #[n(2)]
     pub url: String,
     #[n(3)]
@@ -37,7 +100,7 @@ pub struct CameraAddInput {
     #[n(5)]
     pub resolution_height: Option<u32>,
     #[n(6)]
-    pub retention_class: Option<String>,
+    pub retention_class: Option<RetentionClass>,
     #[n(7)]
     pub profile: Option<String>,
     #[n(8)]
@@ -57,7 +120,7 @@ pub const CAMERA_ADD_DEFAULT_TARGET_FPS: u32 = 30;
 /// Default AI analysis frame rate when `analysis_fps` is absent on the wire.
 pub const CAMERA_DEFAULT_ANALYSIS_FPS: u32 = 10;
 /// Legacy TOML default for `retention_class` when the payload omits it.
-pub const CAMERA_ADD_DEFAULT_RETENTION_CLASS: &str = "C";
+pub const CAMERA_ADD_DEFAULT_RETENTION_CLASS: RetentionClass = RetentionClass::C;
 /// Legacy TOML default for `profile` when the payload omits it.
 pub const CAMERA_ADD_DEFAULT_PROFILE: &str = "default";
 
@@ -68,10 +131,9 @@ impl CameraAddInput {
     }
 
     /// `retention_class` with the legacy default applied when absent.
-    pub fn retention_class_or_default(&self) -> String {
+    pub fn retention_class_or_default(&self) -> RetentionClass {
         self.retention_class
-            .clone()
-            .unwrap_or_else(|| CAMERA_ADD_DEFAULT_RETENTION_CLASS.to_string())
+            .unwrap_or(CAMERA_ADD_DEFAULT_RETENTION_CLASS)
     }
 
     /// `profile` with the legacy default applied when absent.
@@ -96,26 +158,27 @@ pub struct CameraIdInput {
     pub camera_id: String,
 }
 
-/// Detection zones of a camera - normalized polygons serialized as JSON,
-/// mirroring the `cameras.zones_json` column. An empty list means "analyse the
-/// whole frame".
+/// Detection zones of a camera: an array of polygons, each an array of
+/// `[x, y]` points normalized to 0..1 (the `cameras.zones_json` column). An
+/// empty array means "analyse the whole frame".
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraZonesOut {
     #[n(0)]
     pub camera_id: String,
     #[n(1)]
-    pub zones_json: String,
+    pub zones: Value,
 }
 
-/// Input for `camera_zones_set_v1` - replaces the whole polygon set.
+/// Input for `camera_zones_set_v1` - replaces the whole polygon set. Core
+/// refuses a polygon with fewer than 3 points or a coordinate outside 0..1.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraZonesSetInput {
     #[n(0)]
     pub camera_id: String,
     #[n(1)]
-    pub zones_json: String,
+    pub zones: Value,
 }
 
 /// Input for `camera_update_v1`. Every field except `camera_id` is optional -
@@ -134,7 +197,7 @@ pub struct CameraUpdateInput {
     #[n(4)]
     pub resolution_height: Option<u32>,
     #[n(5)]
-    pub retention_class: Option<String>,
+    pub retention_class: Option<RetentionClass>,
     #[n(6)]
     pub profile: Option<String>,
     /// Patch the per-camera AI analysis frame rate. `Some(0)` = unlimited,
@@ -168,7 +231,7 @@ impl CameraUpdateInput {
 #[cbor(map)]
 pub struct CameraTestConnectionInput {
     #[n(0)]
-    pub vendor: String,
+    pub vendor: CameraVendor,
     #[n(1)]
     pub url: String,
 }
@@ -195,7 +258,7 @@ pub struct CameraAddOutput {
     #[n(0)]
     pub camera_id: String,
     #[n(1)]
-    pub status: String,
+    pub status: CameraRunStatus,
 }
 
 /// One camera as returned by `camera_get_v1` / `camera_update_v1` and as an
@@ -209,7 +272,7 @@ pub struct CameraInfoOut {
     #[n(1)]
     pub display_name: String,
     #[n(2)]
-    pub vendor: String,
+    pub vendor: CameraVendor,
     #[n(3)]
     pub url: String,
     #[n(4)]
@@ -219,7 +282,7 @@ pub struct CameraInfoOut {
     #[n(6)]
     pub resolution_height: Option<i64>,
     #[n(7)]
-    pub status: String,
+    pub status: CameraRunStatus,
     #[n(8)]
     pub status_message: Option<String>,
     #[n(9)]
@@ -227,7 +290,7 @@ pub struct CameraInfoOut {
     #[n(10)]
     pub last_frame_at: Option<i64>,
     #[n(11)]
-    pub retention_class: String,
+    pub retention_class: RetentionClass,
     #[n(12)]
     pub profile: String,
     /// Per-camera analysis Flow id (empty/absent = none assigned). Lets the UI
@@ -239,11 +302,10 @@ pub struct CameraInfoOut {
     /// `None` on legacy owner-only surfaces that never set it.
     #[n(14)]
     pub owner_addon_id: Option<String>,
-    /// Access level of the calling addon to this camera: `"owner"` when the
-    /// caller owns it, `"granted"` when reached through a cross-addon grant.
-    /// `None` on surfaces that do not compute it.
+    /// Access level of the calling addon to this camera. `None` on surfaces
+    /// that do not compute it.
     #[n(15)]
-    pub access_level: Option<String>,
+    pub access_level: Option<CameraAccessLevel>,
     /// Per-camera CV pipeline id (empty/absent = the default pipeline). Lets
     /// the UI preselect the camera's current pipeline assignment.
     #[n(16)]
@@ -258,8 +320,7 @@ pub struct CameraListOut {
     pub camera: Vec<CameraInfoOut>,
 }
 
-/// Input for `camera_grant_v1` - creates a cross-addon read grant. `level` is
-/// an allowlisted access level (currently only `"read"`).
+/// Input for `camera_grant_v1` - creates a cross-addon read grant.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraGrantInput {
@@ -268,7 +329,7 @@ pub struct CameraGrantInput {
     #[n(1)]
     pub grantee_addon_id: String,
     #[n(2)]
-    pub level: String,
+    pub level: CameraGrantLevel,
 }
 
 /// Input for `camera_revoke_v1` - removes a previously issued grant.
@@ -280,7 +341,7 @@ pub struct CameraRevokeInput {
     #[n(1)]
     pub grantee_addon_id: String,
     #[n(2)]
-    pub level: String,
+    pub level: CameraGrantLevel,
 }
 
 /// Output of `camera_grant_v1` / `camera_revoke_v1`. `ok` is `true` when the
@@ -299,7 +360,7 @@ pub struct CameraGrantInfo {
     #[n(0)]
     pub grantee_addon_id: String,
     #[n(1)]
-    pub level: String,
+    pub level: CameraGrantLevel,
     #[n(2)]
     pub created_by: String,
 }
@@ -375,8 +436,8 @@ pub struct CameraCvPipelineIdInput {
     pub id: String,
 }
 
-/// Output of `camera_cv_pipeline_get_v1` - one pipeline with its full JSON
-/// body (`{"stages":[...]}` per `cv_pipeline::CvPipeline`).
+/// Output of `camera_cv_pipeline_get_v1` - one pipeline with its full body
+/// (`{"stages": [...]}` per `cv_pipeline::CvPipeline`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraCvPipelineOut {
@@ -385,7 +446,7 @@ pub struct CameraCvPipelineOut {
     #[n(1)]
     pub name: String,
     #[n(2)]
-    pub pipeline_json: String,
+    pub pipeline: Value,
 }
 
 /// Input for `camera_cv_pipeline_save_v1`. `id = None` creates a new pipeline
@@ -399,7 +460,7 @@ pub struct CameraCvPipelineSaveInput {
     #[n(1)]
     pub name: String,
     #[n(2)]
-    pub pipeline_json: String,
+    pub pipeline: Value,
 }
 
 /// Output of `camera_cv_pipeline_save_v1`. Validation failures (structural
@@ -426,8 +487,8 @@ pub struct CameraCvPipelineDeleteOut {
     pub error: Option<String>,
 }
 
-/// Output of `camera_snapshot_v1`. `data_b64` is the base64-encoded RGB24
-/// frame buffer.
+/// Output of `camera_snapshot_v1`. `data_b64` is the base64-encoded frame
+/// buffer in `pixel_format`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraSnapshotOut {
@@ -438,7 +499,7 @@ pub struct CameraSnapshotOut {
     #[n(2)]
     pub height: u32,
     #[n(3)]
-    pub pixel_format: String,
+    pub pixel_format: PixelFormat,
     #[n(4)]
     pub timestamp_unix_ms: u64,
     #[n(5)]
@@ -452,7 +513,7 @@ pub struct CameraHealthOut {
     #[n(0)]
     pub camera_id: String,
     #[n(1)]
-    pub status: String,
+    pub status: CameraRunStatus,
     #[n(2)]
     pub status_message: String,
     #[n(3)]
@@ -530,7 +591,7 @@ pub struct LocalCameraDeviceOut {
     #[n(1)]
     pub label: String,
     #[n(2)]
-    pub vendor: String,
+    pub vendor: CameraVendor,
 }
 
 /// Output of `camera_local_devices_v1`. An empty list is a valid result on
@@ -540,218 +601,4 @@ pub struct LocalCameraDeviceOut {
 pub struct LocalCameraDevicesOut {
     #[n(0)]
     pub devices: Vec<LocalCameraDeviceOut>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn roundtrip<T>(value: &T)
-    where
-        T: Encode<()> + for<'b> Decode<'b, ()> + PartialEq + core::fmt::Debug,
-    {
-        let mut buf = Vec::new();
-        minicbor::encode(value, &mut buf).unwrap();
-        let decoded: T = minicbor::decode(&buf).unwrap();
-        assert_eq!(&decoded, value);
-    }
-
-    #[test]
-    fn roundtrip_add_input_full() {
-        roundtrip(&CameraAddInput {
-            display_name: "front door".into(),
-            vendor: "onvif".into(),
-            url: "http://10.0.0.5/onvif/device_service".into(),
-            target_fps: Some(25),
-            resolution_width: Some(1920),
-            resolution_height: Some(1080),
-            retention_class: Some("A".into()),
-            profile: Some("default".into()),
-            credentials_b64: Some("dXNlcjpwYXNz".into()),
-            onvif_profile_token: Some("profile_1".into()),
-            analysis_fps: Some(5),
-        });
-    }
-
-    #[test]
-    fn roundtrip_add_input_minimal() {
-        roundtrip(&CameraAddInput {
-            display_name: "cam".into(),
-            vendor: "fake_file".into(),
-            url: "/tmp/sample.mp4".into(),
-            target_fps: None,
-            resolution_width: None,
-            resolution_height: None,
-            retention_class: None,
-            profile: None,
-            credentials_b64: None,
-            onvif_profile_token: None,
-            analysis_fps: None,
-        });
-    }
-
-    #[test]
-    fn omitted_optional_fields_resolve_to_legacy_defaults() {
-        let minimal = CameraAddInput {
-            display_name: "cam".into(),
-            vendor: "fake_file".into(),
-            url: "/tmp/sample.mp4".into(),
-            target_fps: None,
-            resolution_width: None,
-            resolution_height: None,
-            retention_class: None,
-            profile: None,
-            credentials_b64: None,
-            onvif_profile_token: None,
-            analysis_fps: None,
-        };
-        let mut buf = Vec::new();
-        minicbor::encode(&minimal, &mut buf).unwrap();
-        let decoded: CameraAddInput = minicbor::decode(&buf).unwrap();
-        assert_eq!(decoded.target_fps_or_default(), 30);
-        assert_eq!(decoded.retention_class_or_default(), "C");
-        assert_eq!(decoded.profile_or_default(), "default");
-        assert_eq!(decoded.analysis_fps_or_default(), 10);
-    }
-
-    #[test]
-    fn roundtrip_info_out() {
-        roundtrip(&CameraInfoOut {
-            camera_id: "cam_00000000-0000-0000-0000-000000000000".into(),
-            display_name: "cam".into(),
-            vendor: "rtsp".into(),
-            url: "rtsp://host/stream".into(),
-            target_fps: 30,
-            resolution_width: Some(1280),
-            resolution_height: Some(720),
-            status: "online".into(),
-            status_message: None,
-            fps_actual: Some(29.97),
-            last_frame_at: Some(1_700_000_000_000),
-            retention_class: "C".into(),
-            profile: "default".into(),
-            analysis_flow_id: Some("00000000-0000-4000-8000-000000000020".into()),
-            owner_addon_id: Some("go2".into()),
-            access_level: Some("granted".into()),
-            cv_pipeline_id: Some("00000000-0000-4000-8000-000000000030".into()),
-        });
-    }
-
-    #[test]
-    fn roundtrip_cv_pipeline_payloads() {
-        roundtrip(&CameraCvPipelinesOut {
-            pipelines: vec![CameraCvPipelineSummary {
-                id: "00000000-0000-4000-8000-000000000030".into(),
-                name: "Analiza domyślna (ADR)".into(),
-                is_default: true,
-                updated_at: 1_700_000_000,
-            }],
-        });
-        roundtrip(&CameraCvPipelineIdInput {
-            id: "00000000-0000-4000-8000-000000000030".into(),
-        });
-        roundtrip(&CameraCvPipelineOut {
-            id: "00000000-0000-4000-8000-000000000030".into(),
-            name: "Analiza domyślna (ADR)".into(),
-            pipeline_json: "{\"stages\":[]}".into(),
-        });
-        roundtrip(&CameraCvPipelineSaveInput {
-            id: None,
-            name: "Custom".into(),
-            pipeline_json: "{\"stages\":[]}".into(),
-        });
-        roundtrip(&CameraCvPipelineSaveOut {
-            id: Some("00000000-0000-4000-8000-000000000031".into()),
-            error: None,
-        });
-        roundtrip(&CameraCvPipelineSaveOut {
-            id: None,
-            error: Some("invalid pipeline: duplicate stage_id 'detect'".into()),
-        });
-        roundtrip(&CameraCvPipelineDeleteOut {
-            deleted: false,
-            error: Some("the default pipeline cannot be deleted".into()),
-        });
-    }
-
-    #[test]
-    fn roundtrip_grant_input() {
-        roundtrip(&CameraGrantInput {
-            camera_id: "cam_00000000-0000-0000-0000-000000000000".into(),
-            grantee_addon_id: "tentavision".into(),
-            level: "read".into(),
-        });
-    }
-
-    #[test]
-    fn roundtrip_revoke_input() {
-        roundtrip(&CameraRevokeInput {
-            camera_id: "cam_00000000-0000-0000-0000-000000000000".into(),
-            grantee_addon_id: "tentavision".into(),
-            level: "read".into(),
-        });
-    }
-
-    #[test]
-    fn roundtrip_grant_out() {
-        roundtrip(&CameraGrantOut { ok: true });
-    }
-
-    #[test]
-    fn roundtrip_grant_info() {
-        roundtrip(&CameraGrantInfo {
-            grantee_addon_id: "tentavision".into(),
-            level: "read".into(),
-            created_by: "user_42".into(),
-        });
-    }
-
-    #[test]
-    fn roundtrip_grant_list_input() {
-        roundtrip(&CameraGrantListInput {
-            camera_id: "cam_00000000-0000-0000-0000-000000000000".into(),
-        });
-    }
-
-    #[test]
-    fn roundtrip_grant_list_out() {
-        roundtrip(&CameraGrantListOut { grants: vec![] });
-        roundtrip(&CameraGrantListOut {
-            grants: vec![CameraGrantInfo {
-                grantee_addon_id: "*".into(),
-                level: "read".into(),
-                created_by: "go2".into(),
-            }],
-        });
-    }
-
-    #[test]
-    fn roundtrip_list_out() {
-        roundtrip(&CameraListOut { camera: vec![] });
-    }
-
-    #[test]
-    fn roundtrip_local_devices_out() {
-        roundtrip(&LocalCameraDevicesOut { devices: vec![] });
-        roundtrip(&LocalCameraDevicesOut {
-            devices: vec![LocalCameraDeviceOut {
-                device_path: "/dev/video0".into(),
-                label: "HD Webcam".into(),
-                vendor: "v4l2".into(),
-            }],
-        });
-    }
-
-    #[test]
-    fn roundtrip_discover_out() {
-        roundtrip(&CameraDiscoverOut {
-            discovered: vec![DiscoveredCameraOut {
-                address: "10.0.0.5".into(),
-                xaddrs: vec!["http://10.0.0.5/onvif/device_service".into()],
-                types: vec!["NetworkVideoTransmitter".into()],
-                manufacturer: "ACME".into(),
-                model: "X1".into(),
-            }],
-        });
-    }
 }

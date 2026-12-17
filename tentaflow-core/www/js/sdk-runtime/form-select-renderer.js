@@ -9,8 +9,13 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  registerTwoWayValueAdapter,
+  sameFieldsUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory
@@ -271,22 +276,24 @@ function renderSelect(component, ctx) {
     }
   }
 
+  // Store value -> the serialized option value the inner <select> holds.
+  const toOptionValue = (current) => {
+    if (current === undefined || current === null) return '';
+    for (const opt of options) {
+      if (selectValueEquals(opt.value, current)) return serializeValue(opt.value);
+    }
+    return '';
+  };
+  // A two_way bind on this Select writes store values to it as well; it must
+  // write the same serialized form, or it overwrites the sync below with a
+  // value no option carries.
+  registerTwoWayValueAdapter(el, toOptionValue);
+
   // Reactive value: sync store -> tf-select.value
   const syncValue = () => {
     let current;
     try { current = ctx.store.read(bindPath); } catch { current = undefined; }
-    if (current === undefined || current === null) {
-      el.value = '';
-      return;
-    }
-    // Find option matching current store value.
-    for (const opt of options) {
-      if (selectValueEquals(opt.value, current)) {
-        el.value = serializeValue(opt.value);
-        return;
-      }
-    }
-    el.value = '';
+    el.value = toOptionValue(current);
   };
   syncValue();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, syncValue));
@@ -330,7 +337,7 @@ function renderSelect(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Select.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -349,35 +356,50 @@ function renderSelect(component, ctx) {
   }
 
   // tf-select emits change with detail.value = the serialized option string
-  // (e.g. "tstr:Unclassified"). We must convert it back to the SDK SelectValue
-  // {value, kind} before it reaches the dispatcher - and block the raw event so
-  // the dispatcher never sees the serialized string (which would be stored
-  // verbatim and fail backend validation). Mirror the tf-input fix: the raw
-  // event is stopImmediatePropagation'd and a single synthetic event tagged
-  // `__tfReemit` carries the converted value through to the dispatcher.
-  const onChange = (e) => {
-    if (e.__tfReemit) return;
-    e.stopImmediatePropagation();
+  // (e.g. "tstr:Unclassified"), and a pick fires the inner <select>'s native
+  // `input` (no detail) before it. Both are converted back to the SDK
+  // SelectValue {value, kind} - and the raw events are blocked, so the
+  // dispatcher and a two_way bind never see the serialized string (stored
+  // verbatim it fails backend validation; written to `__ui` and synced back
+  // it matches no option and clears the control before `change` arrives).
+  // Mirror the tf-input fix: the raw event is stopImmediatePropagation'd and a
+  // single synthetic event tagged `__tfReemit` carries the converted value
+  // through to the dispatcher, so a declared Input handler fires too.
+  // Returns the SDK detail of the serialized option `selectedStr`, or null
+  // when the pick is not reported (a placeholder of a non-clearable Select,
+  // an unknown option).
+  const pickedDetail = (selectedStr) => {
+    if (!selectedStr) return clearable ? { value: null, kind: null } : null;
+    const opt = valueMap.get(selectedStr);
+    return opt ? { value: opt.value.value, kind: opt.value.tag } : null;
+  };
+  const reemit = (type, selectedStr) => {
     if (isDisabledFn()) return;
-    const selectedStr = e.detail?.value ?? el.value;
-    let ce;
-    if (!selectedStr) {
-      // Clear / placeholder selected
-      if (!clearable) return;
-      ce = new CustomEvent('change', { bubbles: false, detail: { value: null, kind: null } });
-    } else {
-      const opt = valueMap.get(selectedStr);
-      if (!opt) return;
-      ce = new CustomEvent('change', {
-        bubbles: false,
-        detail: { value: opt.value.value, kind: opt.value.tag },
-      });
-    }
+    const detail = pickedDetail(selectedStr);
+    if (!detail) return;
+    const ce = new CustomEvent(type, { bubbles: false, detail });
     ce.__tfReemit = true;
     el.dispatchEvent(tagBoundEdit(ce, bindPath));
   };
+  const onChange = (e) => {
+    if (e.__tfReemit) return;
+    e.stopImmediatePropagation();
+    reemit('change', e.detail?.value ?? el.value);
+  };
+  // The host's `value` is updated only by `change`; the inner <select>
+  // already holds the pick when its `input` fires.
+  const onInput = (e) => {
+    if (e.__tfReemit) return;
+    e.stopImmediatePropagation();
+    const source = e.target && e.target.tagName === 'SELECT' ? e.target : el.querySelector('select');
+    reemit('input', source ? source.value : el.value);
+  };
   el.addEventListener('change', onChange);
-  ctx.registerCleanup(() => el.removeEventListener('change', onChange));
+  el.addEventListener('input', onInput);
+  ctx.registerCleanup(() => {
+    el.removeEventListener('change', onChange);
+    el.removeEventListener('input', onInput);
+  });
 
   return el;
 }
@@ -390,4 +412,5 @@ export function registerFormSelectRenderers() {
   if (!lookupComponentRenderer(SELECT_TAG)) {
     registerComponentRenderer(SELECT_TAG, renderSelect);
   }
+  if (!lookupComponentUpdater(SELECT_TAG)) registerComponentUpdater(SELECT_TAG, sameFieldsUpdate);
 }

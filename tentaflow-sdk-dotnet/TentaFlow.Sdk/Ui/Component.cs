@@ -42,7 +42,10 @@ public sealed class FieldMap
     }
 }
 
-/// <summary>Ordered (EventKind, Handler) list; wire form is a tstr-keyed map.</summary>
+/// <summary>
+/// Ordered (EventKind, Handler) list; wire form is a map keyed by the
+/// EventKind uint, canonically sorted by number.
+/// </summary>
 public sealed class HandlerMap
 {
     private readonly List<KeyValuePair<EventKind, Handler>> _entries = new();
@@ -68,7 +71,7 @@ public sealed class HandlerMap
         foreach (var e in _entries)
         {
             entries.Add(new KeyValuePair<Value, Value>(
-                Value.Text(e.Key.WireName()), e.Value.ToValue()));
+                e.Key.ToWire(), e.Value.ToValue()));
         }
         return Value.Map(entries);
     }

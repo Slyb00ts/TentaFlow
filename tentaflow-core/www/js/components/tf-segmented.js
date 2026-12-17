@@ -5,7 +5,8 @@
 //       dzieci. `variant` na option: ok|warn|err|accent|neutral (domyslnie).
 //       Emituje event 'change' z detail.value. A11y: role=radiogroup + aria.
 // Przyklad:
-//   <tf-segmented value="auto" size="sm">   (size: sm | md - md = sentence-case filled pill)
+//   <tf-segmented value="auto" size="sm">   (size: sm | md | xs - md = sentence-case filled pill,
+//                                             xs = 20 px switch of a status row)
 //     <option value="auto" variant="neutral">Auto</option>
 //     <option value="allow" variant="ok">Zezwól</option>
 //     <option value="deny" variant="err">Odmów</option>
@@ -13,6 +14,8 @@
 //   `label` (optional): a visible caption above the control that also names the
 //   radiogroup (aria-labelledby). Without it nothing is rendered.
 // =============================================================================
+
+import { safeIconName } from './icon-name.js';
 
 let labelSeq = 0;
 
@@ -128,11 +131,16 @@ class TfSegmented extends HTMLElement {
         svg.setAttribute('stroke-linejoin', 'round');
         svg.setAttribute('aria-hidden', 'true');
         const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        use.setAttribute('href', `/img/icons.svg#icon-${opt.icon}`);
+        use.setAttribute('href', `#i-${safeIconName(opt.icon)}`);
         svg.appendChild(use);
         btn.appendChild(svg);
       }
-      btn.appendChild(document.createTextNode(opt.label));
+      const text = document.createElement('span');
+      text.className = 'tf-seg-text';
+      text.textContent = opt.label;
+      btn.appendChild(text);
+      // A narrow host may show only the icon; the option keeps its name.
+      if (opt.icon && opt.label) btn.setAttribute('aria-label', opt.label);
       wrap.appendChild(btn);
     }
     wrap.addEventListener('click', this._onClick);
@@ -153,6 +161,7 @@ class TfSegmented extends HTMLElement {
     else this._container.removeAttribute('aria-labelledby');
     this._container.classList.toggle('tf-segmented-sm', size === 'sm');
     this._container.classList.toggle('tf-segmented-md', size === 'md');
+    this._container.classList.toggle('tf-segmented-xs', size === 'xs');
     this._container.classList.toggle('tf-segmented-disabled', disabled);
     for (const btn of this._container.querySelectorAll('.tf-seg-opt')) {
       const active = btn.dataset.value === val;

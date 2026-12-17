@@ -45,14 +45,16 @@ function attachLiveDetections(wrapper, tile, readStreamId, ctx) {
 
   let overlay = null;
   let cancelled = false;
-  import('/js/modules/vision-detections-overlay.js')
-    .then(({ attachOverlayToVideoStreamTile }) => {
-      if (cancelled) return;
-      overlay = attachOverlayToVideoStreamTile(tile, cameraId);
-    })
-    .catch((e) => {
-      console.warn('[specialized-media] detections overlay load failed:', e?.message ?? e);
-    });
+  ctx.effect(() => {
+    import('/js/modules/vision-detections-overlay.js')
+      .then(({ attachOverlayToVideoStreamTile }) => {
+        if (cancelled) return;
+        overlay = attachOverlayToVideoStreamTile(tile, cameraId);
+      })
+      .catch((e) => {
+        console.warn('[specialized-media] detections overlay load failed:', e?.message ?? e);
+      });
+  });
 
   ctx.registerCleanup(() => {
     cancelled = true;
@@ -122,7 +124,8 @@ function renderVideoStream(component, ctx) {
   if (controls !== 'none') video.controls = true;
   if (autoplay) video.autoplay = true;
   if (muted) video.muted = true;
-  if (posterRef != null) video.poster = posterRef;
+  // Fetched only once the commit holds, like the source.
+  if (posterRef != null) ctx.effect(() => { video.poster = posterRef; });
   video.playsInline = true;
 
   const apply = () => {
@@ -131,7 +134,7 @@ function renderVideoStream(component, ctx) {
     if (/^javascript:/i.test(src.trim())) { video.removeAttribute('src'); return; }
     video.src = src;
   };
-  apply();
+  ctx.effect(apply);
   ctx.registerCleanup(subscribeBindRef(streamIdBind, ctx.store, apply));
   wrapper.appendChild(video);
   return wrapper;
@@ -220,7 +223,7 @@ function renderLiveCameraTile(component, ctx) {
       if (/^javascript:/i.test(src.trim())) { video.removeAttribute('src'); return; }
       video.src = src;
     };
-    applySrc();
+    ctx.effect(applySrc);
     ctx.registerCleanup(subscribeBindRef(streamIdBind, ctx.store, applySrc));
     wrapper.appendChild(video);
     resolveVideoEl = () => video;
@@ -267,8 +270,10 @@ function renderLiveCameraTile(component, ctx) {
     };
     applyProc();
     if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
-      const procTimer = window.setInterval(applyProc, 750);
-      ctx.registerCleanup(() => window.clearInterval(procTimer));
+      ctx.effect(() => {
+        const procTimer = window.setInterval(applyProc, 750);
+        return () => window.clearInterval(procTimer);
+      });
     }
     badges.appendChild(procEl);
 
@@ -355,12 +360,14 @@ function renderLiveCameraTile(component, ctx) {
       };
 
       if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
-        const fpsTimer = window.setInterval(sampleFps, SAMPLE_MS);
-        ctx.registerCleanup(() => {
-          window.clearInterval(fpsTimer);
-          if (rvfcVideo && rvfcHandle != null && typeof rvfcVideo.cancelVideoFrameCallback === 'function') {
-            rvfcVideo.cancelVideoFrameCallback(rvfcHandle);
-          }
+        ctx.effect(() => {
+          const fpsTimer = window.setInterval(sampleFps, SAMPLE_MS);
+          return () => {
+            window.clearInterval(fpsTimer);
+            if (rvfcVideo && rvfcHandle != null && typeof rvfcVideo.cancelVideoFrameCallback === 'function') {
+              rvfcVideo.cancelVideoFrameCallback(rvfcHandle);
+            }
+          };
         });
       }
     }
@@ -400,8 +407,10 @@ function renderLiveCameraTile(component, ctx) {
     timeEl.classList.add('tf-live-camera__time');
     timeEl.textContent = nowHms();
     if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
-      const timer = window.setInterval(() => { timeEl.textContent = nowHms(); }, 1000);
-      ctx.registerCleanup(() => window.clearInterval(timer));
+      ctx.effect(() => {
+        const timer = window.setInterval(() => { timeEl.textContent = nowHms(); }, 1000);
+        return () => window.clearInterval(timer);
+      });
     }
     bottom.appendChild(timeEl);
     wrapper.appendChild(bottom);
@@ -481,7 +490,7 @@ function renderMapView(component, ctx) {
 // =============================================================================
 
 export const CODE_EDITOR_TAG = 0x0607;
-const CE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+const CE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 const CE_THEMES = new Set(['auto', 'light', 'dark']);
 
 function renderCodeEditor(component, ctx) {
@@ -656,7 +665,7 @@ function renderAudio(component, ctx) {
     if (/^javascript:/i.test(src.trim())) { audio.removeAttribute('src'); return; }
     audio.src = src;
   };
-  apply();
+  ctx.effect(apply);
   ctx.registerCleanup(subscribeBindRef(srcBind, ctx.store, apply));
   wrapper.appendChild(audio);
   return wrapper;
@@ -715,7 +724,7 @@ function renderIFrame(component, ctx) {
 
   const iframe = document.createElement('iframe');
   iframe.classList.add('tf-iframe__frame');
-  iframe.src = src;
+  ctx.effect(() => { iframe.src = src; });
   iframe.title = title;
   iframe.referrerPolicy = referrerPolicy;
   // Build sandbox attribute: always sandbox; add individual allow-* tokens.

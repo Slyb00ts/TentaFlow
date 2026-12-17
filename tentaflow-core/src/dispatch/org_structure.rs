@@ -1431,6 +1431,7 @@ fn publish(ctx: &HandlerContext, org: &OrgContext, event_type: &str, mut payload
         map.insert("org_id".to_string(), json!(org.org_id));
     }
     bus.publish(crate::addon::event_bus::Event {
+        org_id: org.org_id.clone(),
         event_type: event_type.to_string(),
         source_addon: None,
         source_user: Some(org.user_id.clone()),

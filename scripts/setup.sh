@@ -861,8 +861,8 @@ wasi_sdk_cache() {
     printf '%s\n' "${TENTAFLOW_NATIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow-native-libs}"
 }
 
-# The pinned WASI SDK (scripts/versions.env) in the native cache. build.rs of
-# tentaflow-core picks the newest wasi-sdk-* there, which is this one.
+# The pinned WASI SDK (scripts/versions.env) in the native cache, the exact
+# directory build.rs of tentaflow-core resolves.
 wasi_sdk_path() {
     if [[ -n "${WASI_SDK_PATH:-}" ]]; then
         printf '%s\n' "$WASI_SDK_PATH"
@@ -931,6 +931,11 @@ install_wasi_sdk() {
         fi
         mv "$work/$name" "$cache/$name"
     ) || return 1
+    # tentaflow-core/build.rs watches this marker while the SDK is missing:
+    # Cargo cannot watch the not yet existing SDK directory itself.
+    local marker
+    marker="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target-addon-dotnet/wasi-sdk-installed"
+    mkdir -p "$(dirname "$marker")" && touch "$marker"
     INSTALLED+=("WASI SDK $version")
     log_ok "WASI SDK zainstalowane: $cache/$name"
 }

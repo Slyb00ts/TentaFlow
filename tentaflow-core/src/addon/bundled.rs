@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
+use tentaflow_addon_wasm_check as check;
+use tentaflow_sdk_spec::protocol::ui::panel::{ClientModuleRef, ClientUnavailable};
 use tracing::{error, info};
 
 use crate::db::DbPool;
@@ -54,7 +56,7 @@ pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
                 reconciled.insert(package_id);
             }
             Err(e) => {
-                error!("Blad reconcile wbudowanego pakietu '{}': {}", addon.name, e);
+                error!("Blad reconcile wbudowanego pakietu '{}': {}", addon.id, e);
                 // Kontynuuj z nastepnym addonem - nie przerywaj calego procesu
             }
         }
@@ -190,13 +192,14 @@ fn install_single_bundled_addon(addon: &BundledAddon, db: &DbPool) -> Result<Str
     let (addon_id, bundled_version) = match parse_addon_id_and_version(addon.manifest_toml) {
         Ok(v) => v,
         Err(e) => {
-            error!("Nie udalo sie sparsowac manifest.toml dla '{}': {}\nManifest (pierwsze 200 znakow): {}", addon.name, e, &addon.manifest_toml[..addon.manifest_toml.len().min(200)]);
+            error!("Nie udalo sie sparsowac manifest.toml dla '{}': {}\nManifest (pierwsze 200 znakow): {}", addon.id, e, &addon.manifest_toml[..addon.manifest_toml.len().min(200)]);
             return Err(anyhow::anyhow!(
                 "Nie udało się sparsować manifest.toml: {e}"
             ));
         }
     };
 
+    validate_bundle(addon)?;
     let bundle_hash = compute_bundle_hash(addon);
 
     // Reconciler jest CATALOG-ONLY: materializuje pakiet (szablon) na dysku w
@@ -244,6 +247,24 @@ fn write_bundled_addon_files(addon_dir: &std::path::Path, addon: &BundledAddon) 
     }
     write_bundled_migrations(addon_dir, addon)?;
     write_bundled_flows(addon_dir, addon)?;
+    write_bundled_i18n(addon_dir, addon)?;
+    Ok(())
+}
+
+/// Materializes the translation tables, dropping a table the binary no
+/// longer ships so the loader cannot serve it.
+fn write_bundled_i18n(addon_dir: &std::path::Path, addon: &BundledAddon) -> Result<()> {
+    let i18n_dir = addon_dir.join(crate::addon::i18n_tables::I18N_DIR);
+    let _ = std::fs::remove_dir_all(&i18n_dir);
+    if addon.i18n.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&i18n_dir)
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu i18n addonu: {e}"))?;
+    for (name, content) in addon.i18n {
+        std::fs::write(i18n_dir.join(name), content)
+            .map_err(|e| anyhow::anyhow!("Nie udało się zapisać tłumaczeń addonu '{name}': {e}"))?;
+    }
     Ok(())
 }
 
@@ -288,9 +309,254 @@ fn parse_addon_id_and_version(manifest_toml: &str) -> Result<(String, String)> {
     Ok((id.to_string(), version.to_string()))
 }
 
+fn validate_bundle(addon: &BundledAddon) -> Result<()> {
+    check::validate_server(addon.wasm_bytes, addon.server_fns_cbor)?;
+    match check::client_memory_mb(addon.manifest_toml)? {
+        Some(limit) => {
+            check::validate_client(addon.client_wasm_bytes, addon.client_fns_cbor, limit)
+        }
+        None => {
+            anyhow::ensure!(
+                addon.client_wasm_bytes.is_empty() && addon.client_fns_cbor.is_empty(),
+                "client artifacts without [client]"
+            );
+            Ok(())
+        }
+    }
+}
+
+pub struct LocalBundle {
+    id: String,
+    version: String,
+    pub(crate) hash: String,
+    pub addon: &'static BundledAddon,
+    derived_root: PathBuf,
+    derived: parking_lot::Mutex<Option<DerivedClient>>,
+}
+
+pub(crate) fn local_packages() -> &'static [LocalBundle] {
+    static PACKAGES: OnceLock<Vec<LocalBundle>> = OnceLock::new();
+    PACKAGES.get_or_init(|| {
+        BUNDLED_ADDONS
+            .iter()
+            .filter_map(|addon| {
+                LocalBundle::new(addon, packages_root().with_file_name("addon-derived")).ok()
+            })
+            .collect()
+    })
+}
+
+pub(super) fn local_bundle(id: &str, version: &str) -> Option<&'static BundledAddon> {
+    local_packages()
+        .iter()
+        .find(|b| b.id == id && b.version == version)
+        .map(|b| b.addon)
+}
+
+pub(super) fn validate_executor<'a>(
+    bundle: Option<&'a BundledAddon>,
+    bytes: &[u8],
+) -> Result<Option<&'a BundledAddon>> {
+    let server = bundle.filter(|b| !b.server_fns_cbor.is_empty());
+    if let Some(addon) = server {
+        if Sha256::digest(bytes) != Sha256::digest(addon.wasm_bytes) {
+            check::validate_server_without_rpc(bytes)?;
+            return Ok(None);
+        }
+    }
+    check::validate_server(bytes, server.map_or(&[][..], |b| b.server_fns_cbor))?;
+    Ok(server)
+}
+
+/// Read identity and approval in the same SQLite snapshot. The catalog can
+/// change independently and cannot confer approval on an instance.
+fn instance_package<'a>(
+    db: &DbPool,
+    addon_id: &str,
+    packages: &'a [LocalBundle],
+) -> Result<Option<(&'a LocalBundle, String)>> {
+    let conn = db.read().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let (id, version, approved): (String, String, String) = conn.query_row(
+        "SELECT package_id, package_version, installed_bundle_hash FROM addons WHERE addon_id=?1",
+        [addon_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    drop(conn);
+    Ok(packages
+        .iter()
+        .find(|b| b.id == id && b.version == version)
+        .map(|package| (package, approved)))
+}
+
+pub fn client_code_admitted(db: &DbPool, addon_id: &str) -> Result<Option<&'static LocalBundle>> {
+    admitted_package(db, addon_id, local_packages())
+}
+
+fn admitted_package<'a>(
+    db: &DbPool,
+    addon_id: &str,
+    packages: &'a [LocalBundle],
+) -> Result<Option<&'a LocalBundle>> {
+    let Some((package, approved)) = instance_package(db, addon_id, packages)? else {
+        return Ok(None);
+    };
+    if package.addon.client_wasm_bytes.is_empty() && package.addon.server_fns_cbor.is_empty() {
+        return Ok(None);
+    }
+    package.require_approval(&approved)?;
+    Ok(Some(package))
+}
+
+pub(crate) type PanelClient = Option<Result<ClientModuleRef, ClientUnavailable>>;
+
+struct DerivedClient {
+    bytes: std::sync::Arc<[u8]>,
+    hash: [u8; 32],
+    memory_mb: u16,
+}
+
+impl LocalBundle {
+    fn new(addon: &'static BundledAddon, derived_root: PathBuf) -> Result<Self> {
+        let (id, version) = parse_addon_id_and_version(addon.manifest_toml)?;
+        Ok(Self {
+            id,
+            version,
+            hash: compute_bundle_hash(addon),
+            addon,
+            derived_root,
+            derived: Default::default(),
+        })
+    }
+
+    fn require_approval(&self, approved: &str) -> Result<()> {
+        anyhow::ensure!(
+            !approved.is_empty() && approved == self.hash,
+            "client code not admitted"
+        );
+        Ok(())
+    }
+
+    fn derived(&self) -> Result<parking_lot::MappedMutexGuard<'_, DerivedClient>> {
+        let mut cache = self.derived.lock();
+        if cache.is_none() {
+            let memory_mb = check::client_memory_mb(self.addon.manifest_toml)?
+                .ok_or_else(|| anyhow::anyhow!("missing client configuration"))?;
+            let source = self.addon.client_wasm_bytes;
+            let bytes = check::instrument_fuel(source, self.addon.client_fns_cbor, memory_mb)?;
+            let dir = self
+                .derived_root
+                .join(hex::encode(Sha256::digest(source)))
+                .join(check::INSTRUMENTER_VERSION.to_string());
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("client.wasm");
+            // Disk is only an output. A previous run's file never authorizes or supplies code.
+            if !std::fs::read(&path).is_ok_and(|prior| prior == bytes) {
+                std::fs::write(path, &bytes)?;
+            }
+            *cache = Some(DerivedClient {
+                hash: Sha256::digest(&bytes).into(),
+                bytes: bytes.into(),
+                memory_mb,
+            });
+        }
+        Ok(parking_lot::MutexGuard::map(cache, |value| {
+            value.as_mut().unwrap()
+        }))
+    }
+}
+
+pub(crate) fn panel_client(
+    db: &DbPool,
+    addon_id: &str,
+    generation: u64,
+    packages: &[LocalBundle],
+) -> PanelClient {
+    use super::permissions::{approved_local_capabilities, approved_local_kinds, LocalActionKind};
+    use tentaflow_sdk_spec::protocol::ui::handler::LocalAction;
+    use tentaflow_sdk_spec::protocol::ui::{
+        client_module::{decode_client_fns, decode_server_fns},
+        panel::ServerFnInfo,
+    };
+    // NotAdmitted requires a known client declaration. An unknown instance
+    // or a server-only package cannot supply either shell field.
+    let (package, approved_hash) = instance_package(db, addon_id, packages).ok()??;
+    if package.addon.client_wasm_bytes.is_empty() {
+        return None;
+    }
+    let build = || -> Result<ClientModuleRef> {
+        package.require_approval(&approved_hash)?;
+        let addon = package.addon;
+        let declaration = super::lifecycle::parse_manifest_toml(addon.manifest_toml)?;
+        let approved = approved_local_capabilities(addon_id);
+        let allowed = approved_local_kinds(declaration.local_capabilities.as_deref(), |kind| {
+            approved.contains(&kind)
+        });
+        let local_caps = LocalAction::META
+            .variants
+            .iter()
+            .filter(|v| {
+                LocalActionKind::from_discriminant(v.discriminant)
+                    .is_some_and(|k| allowed.contains(&k))
+            })
+            .map(|v| u32::from(v.discriminant))
+            .collect();
+        let client = package.derived()?;
+        let reference = ClientModuleRef {
+            generation,
+            local_caps,
+            wire_rev: check::WIRE_REV,
+            size: client.bytes.len() as u32,
+            sha256: tentaflow_sdk_spec::protocol::ids::Hash32::from_bytes(client.hash),
+            max_memory_mb: client.memory_mb,
+            client_fns: decode_client_fns(addon.client_fns_cbor)?
+                .into_iter()
+                .map(|f| f.name)
+                .collect(),
+            server_fns: decode_server_fns(addon.server_fns_cbor)?
+                .into_iter()
+                .map(|f| ServerFnInfo {
+                    name: f.name,
+                    lane: f.lane,
+                    mutates: f.mutates,
+                    max_arg_bytes: f.max_arg_bytes,
+                    max_reply_bytes: f.max_reply_bytes,
+                })
+                .collect(),
+        };
+        reference.validate().map_err(anyhow::Error::msg)?;
+        Ok(reference)
+    };
+    Some(build().map_err(|e| {
+        tracing::warn!(addon=addon_id,error=%e,"client module unavailable");
+        ClientUnavailable::NotAdmitted
+    }))
+}
+
+pub(crate) fn client_module(
+    db: &DbPool,
+    addon_id: &str,
+    hash: &[u8],
+    packages: &[LocalBundle],
+) -> Option<std::sync::Arc<[u8]>> {
+    let package = admitted_package(db, addon_id, packages).ok()??;
+    let bytes = {
+        let module = package.derived().ok()?;
+        if hash != module.hash {
+            return None;
+        }
+        module.bytes.clone()
+    };
+    // First use may spend time instrumenting while sync replaces the instance.
+    let current = admitted_package(db, addon_id, packages).ok()??;
+    std::ptr::eq(current, package).then_some(bytes)
+}
+
 fn compute_bundle_hash(addon: &BundledAddon) -> String {
     let mut hasher = Sha256::new();
     hash_chunk(&mut hasher, b"addon.wasm", addon.wasm_bytes);
+    hash_chunk(&mut hasher, b"server_fns.cbor", addon.server_fns_cbor);
+    hash_chunk(&mut hasher, b"client.wasm", addon.client_wasm_bytes);
+    hash_chunk(&mut hasher, b"client_fns.cbor", addon.client_fns_cbor);
     hash_chunk(
         &mut hasher,
         b"manifest.toml",
@@ -308,6 +574,12 @@ fn compute_bundle_hash(addon: &BundledAddon) -> String {
     }
     for (name, content) in addon.flows {
         hash_chunk(&mut hasher, name.as_bytes(), content.as_bytes());
+    }
+    // Translations are part of what the operator approves: a changed text
+    // changes the hash and needs a new approval like any other file.
+    for (name, content) in addon.i18n {
+        let path = format!("{}/{name}", crate::addon::i18n_tables::I18N_DIR);
+        hash_chunk(&mut hasher, path.as_bytes(), content.as_bytes());
     }
     hex::encode(hasher.finalize())
 }
@@ -391,6 +663,71 @@ pub fn package_dir(package_id: &str, version: &str) -> PathBuf {
 // =============================================================================
 
 #[cfg(test)]
+fn server_fixture() -> &'static BundledAddon {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    static SERVER: OnceLock<BundledAddon> = OnceLock::new();
+    SERVER.get_or_init(|| BundledAddon {
+        id: "server",
+        name: "Server",
+        manifest_toml: "[addon]\nid='server'\nname='Server'\nversion='1.0.0'",
+        wasm_bytes: WASM.get_or_init(|| {
+            let wat = r#"(module
+                (func (export "tf_srv__save") (param i32 i32 i32 i32 i32) (result i32) i32.const 0)
+                (func (export "tf_auth__save") (param i32 i32) (result i32) i32.const 0))"#;
+            check::stamp(&wat::parse_str(wat).unwrap()).unwrap()
+        }),
+        client_wasm_bytes: &[],
+        client_fns_cbor: &[],
+        server_fns_cbor: b"\xa5\x00\x64save\x01\x00\x02\x01\x03\x01\x04\xf5",
+        skill_md: "",
+        description_md: "",
+        blocks_json: "",
+        migrations: &[],
+        flows: &[],
+        i18n: &[],
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn client_fixture(root: &std::path::Path) -> (DbPool, [LocalBundle; 2]) {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    static CLIENT: OnceLock<BundledAddon> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| BundledAddon {
+        id: "notes",
+        name: "Notes",
+        manifest_toml:
+            "[addon]\nid='notes'\nname='Notes'\nversion='1.0.0'\n[client]\nmax_memory_mb=8",
+        client_wasm_bytes: WASM.get_or_init(|| {
+            let wat = include_str!("../../addon-wasm-check/tests/client.wat");
+            check::stamp(&wat::parse_str(wat).unwrap()).unwrap()
+        }),
+        ..*server_fixture()
+    });
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    let packages = [client, server_fixture()].map(|addon| {
+        let package = LocalBundle::new(addon, root.into()).unwrap();
+        conn.execute(
+            "INSERT INTO addons (addon_id, name, version, package_id, package_version,
+             is_enabled, installed_bundle_hash, manifest_json)
+             VALUES (?1, ?1, '1.0.0', ?1, '1.0.0', 1, '', ?2)",
+            rusqlite::params![
+                package.id,
+                addon
+                    .manifest_toml
+                    .replace("max_memory_mb=8", "max_memory_mb=64")
+            ],
+        )
+        .unwrap();
+        package
+    });
+    (
+        std::sync::Arc::new(crate::db::Db::from_connection(conn)),
+        packages,
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -406,7 +743,10 @@ mod tests {
                     .join("www/i18n")
                     .join(format!("{l}.json"));
                 let text = std::fs::read_to_string(&path).expect("locale file");
-                (l.to_string(), serde_json::from_str(&text).expect("locale json"))
+                (
+                    l.to_string(),
+                    serde_json::from_str(&text).expect("locale json"),
+                )
             })
             .collect();
         let has_key = |root: &serde_json::Value, key: &str| {
@@ -421,7 +761,10 @@ mod tests {
             if manifest.install_steps.is_empty() {
                 continue;
             }
-            assert!(hooks.install_step.is_some(), "'{name}' declares install steps without a hook");
+            assert!(
+                hooks.install_step.is_some(),
+                "'{name}' declares install steps without a hook"
+            );
             for step in &manifest.install_steps {
                 let keys = std::iter::once(&step.title_key)
                     .chain(step.description_key.iter())
@@ -430,7 +773,11 @@ mod tests {
                     }));
                 for key in keys {
                     for (locale, root) in &locales {
-                        assert!(has_key(root, key), "'{name}' step '{}': key '{key}' missing in {locale}", step.id);
+                        assert!(
+                            has_key(root, key),
+                            "'{name}' step '{}': key '{key}' missing in {locale}",
+                            step.id
+                        );
                     }
                 }
             }
@@ -488,7 +835,11 @@ display_name = "Old Addon"
     #[test]
     fn test_bundle_hash_changes_when_manifest_changes() {
         let addon_a = BundledAddon {
-            name: "outlook",
+            id: "outlook",
+            name: "Microsoft Outlook",
+            client_wasm_bytes: &[],
+            client_fns_cbor: &[],
+            server_fns_cbor: &[],
             wasm_bytes: &[1, 2, 3],
             manifest_toml: "[addon]\nid=\"outlook\"\nversion=\"0.1.0\"\n",
             skill_md: "",
@@ -496,9 +847,14 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
         let addon_b = BundledAddon {
-            name: "outlook",
+            id: "outlook",
+            name: "Microsoft Outlook",
+            client_wasm_bytes: &[],
+            client_fns_cbor: &[],
+            server_fns_cbor: &[],
             wasm_bytes: &[1, 2, 3],
             manifest_toml: "[addon]\nid=\"outlook\"\nversion=\"0.1.1\"\n",
             skill_md: "",
@@ -506,41 +862,48 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
 
         assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
     }
 
     #[test]
-    fn test_bundle_hash_changes_when_wasm_changes() {
-        let addon_a = BundledAddon {
-            name: "outlook",
-            wasm_bytes: &[1, 2, 3],
-            manifest_toml: "[addon]\nid=\"outlook\"\nversion=\"0.1.0\"\n",
-            skill_md: "",
-            description_md: "",
-            blocks_json: "",
-            migrations: &[],
-            flows: &[],
+    fn bundle_approval_binds_both_modules_and_the_compiled_server() {
+        let server = server_fixture();
+        assert!(validate_executor(Some(server), server.wasm_bytes)
+            .unwrap()
+            .is_some());
+        // A changed module may keep the full RPC ABI or drop it. Either way
+        // the ordinary addon can run, but no server function can be bound.
+        let mut modified = server.wasm_bytes.to_vec();
+        modified.extend_from_slice(&[0, 2, 1, b'x']);
+        let plain = check::stamp(&wat::parse_str("(module)").unwrap()).unwrap();
+        for bytes in [modified, plain] {
+            assert!(validate_executor(Some(server), &bytes).unwrap().is_none());
+        }
+        let changed = BundledAddon {
+            client_wasm_bytes: b"changed",
+            ..*server
         };
-        let addon_b = BundledAddon {
-            name: "outlook",
-            wasm_bytes: &[1, 2, 4],
-            manifest_toml: "[addon]\nid=\"outlook\"\nversion=\"0.1.0\"\n",
-            skill_md: "",
-            description_md: "",
-            blocks_json: "",
-            migrations: &[],
-            flows: &[],
-        };
-
-        assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
+        let package = LocalBundle::new(server, PathBuf::new()).unwrap();
+        assert!(package.require_approval("").is_err());
+        assert!(package
+            .require_approval(&compute_bundle_hash(&changed))
+            .is_err());
+        package
+            .require_approval(&compute_bundle_hash(server))
+            .unwrap();
     }
 
     #[test]
     fn test_bundle_hash_changes_when_migration_changes() {
         let addon_a = BundledAddon {
-            name: "eureka",
+            id: "eureka",
+            name: "Eureka MF",
+            client_wasm_bytes: &[],
+            client_fns_cbor: &[],
+            server_fns_cbor: &[],
             wasm_bytes: &[1, 2, 3],
             manifest_toml: "[addon]\nid=\"eureka\"\nversion=\"1.0.0\"\n",
             skill_md: "",
@@ -548,9 +911,14 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[("001_init.sql", "CREATE TABLE eureka_entries (id INTEGER);")],
             flows: &[],
+            i18n: &[],
         };
         let addon_b = BundledAddon {
-            name: "eureka",
+            id: "eureka",
+            name: "Eureka MF",
+            client_wasm_bytes: &[],
+            client_fns_cbor: &[],
+            server_fns_cbor: &[],
             wasm_bytes: &[1, 2, 3],
             manifest_toml: "[addon]\nid=\"eureka\"\nversion=\"1.0.0\"\n",
             skill_md: "",
@@ -561,17 +929,51 @@ display_name = "Old Addon"
                 "CREATE TABLE eureka_entries (id INTEGER PRIMARY KEY);",
             )],
             flows: &[],
+            i18n: &[],
         };
 
         assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
     }
 
     #[test]
-    #[cfg_attr(fast_build, ignore = "TENTAFLOW_FAST_BUILD=1 leaves BUNDLED_ADDONS empty")]
+    fn test_bundle_hash_changes_when_a_translation_changes() {
+        let addon = |i18n: &'static [(&'static str, &'static str)]| BundledAddon {
+            id: "notes",
+            name: "Notatki",
+            client_wasm_bytes: &[],
+            client_fns_cbor: &[],
+            server_fns_cbor: &[],
+            wasm_bytes: &[1, 2, 3],
+            manifest_toml: "[addon]\nid=\"notes\"\nversion=\"1.0.0\"\n",
+            skill_md: "",
+            description_md: "",
+            blocks_json: "",
+            migrations: &[],
+            flows: &[],
+            i18n,
+        };
+        let without = compute_bundle_hash(&addon(&[]));
+        let en = compute_bundle_hash(&addon(&[("en.json", r#"{"a": "Notes"}"#)]));
+        let en_changed = compute_bundle_hash(&addon(&[("en.json", r#"{"a": "Notebook"}"#)]));
+        assert_ne!(without, en);
+        assert_ne!(en, en_changed, "an edited text needs a new approval");
+        // A table is told apart from a migration or flow of the same name.
+        let as_flow = BundledAddon {
+            flows: &[("en.json", r#"{"a": "Notes"}"#)],
+            ..addon(&[])
+        };
+        assert_ne!(compute_bundle_hash(&as_flow), en);
+    }
+
+    #[test]
+    #[cfg_attr(
+        fast_build,
+        ignore = "TENTAFLOW_FAST_BUILD=1 leaves BUNDLED_ADDONS empty"
+    )]
     fn test_eureka_bundle_contains_sql_migrations() {
         let eureka = BUNDLED_ADDONS
             .iter()
-            .find(|addon| addon.name == "eureka")
+            .find(|addon| addon.id == "eureka")
             .expect("eureka bundled addon");
 
         assert!(eureka
@@ -595,7 +997,10 @@ display_name = "Old Addon"
     /// declares at least one permission with a valid risk level and non-empty
     /// display name. Guards against manifests drifting from the format.
     #[test]
-    #[cfg_attr(fast_build, ignore = "TENTAFLOW_FAST_BUILD=1 leaves BUNDLED_ADDONS empty")]
+    #[cfg_attr(
+        fast_build,
+        ignore = "TENTAFLOW_FAST_BUILD=1 leaves BUNDLED_ADDONS empty"
+    )]
     fn bundled_manifests_use_canonical_format() {
         use crate::addon::lifecycle::parse_manifest_toml;
 
@@ -605,7 +1010,13 @@ display_name = "Old Addon"
 
         for addon in BUNDLED_ADDONS {
             let manifest = parse_manifest_toml(addon.manifest_toml)
-                .unwrap_or_else(|e| panic!("manifest parse failed for '{}': {}", addon.name, e));
+                .unwrap_or_else(|e| panic!("manifest parse failed for '{}': {}", addon.id, e));
+            assert_eq!(addon.id, manifest.addon_id);
+            assert_eq!(
+                addon.name, manifest.display_name,
+                "catalog name of {}",
+                addon.id
+            );
 
             assert!(
                 !manifest.declared_permissions.is_empty(),

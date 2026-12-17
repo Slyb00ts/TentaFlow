@@ -8,7 +8,7 @@
 [addon]
 id = "go2"
 name = "Unitree Go2"
-version = "0.1.0"
+version = "0.1.6"
 description = "Sterowanie robotem czworonożnym Unitree Go2 (Air) - ruch, pozy, akcje, telemetria, kamera, lidar przez WebRTC LAN."
 category = "robotics"
 keywords = ["robot", "quadruped", "unitree", "go2", "webrtc"]

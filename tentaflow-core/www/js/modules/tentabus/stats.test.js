@@ -437,3 +437,29 @@ test('the page tells the statistics that a server older than it ended the stream
   shell.onStatsError(Object.assign(new Error('older'), { code: STREAM_OUTDATED }));
   assert.deepEqual([shell.view().stale, shell.view().outdated], [true, true]);
 });
+
+test('the table shows the mean of every publish counted, marks it above the maximum and says what each figure covers', async () => {
+  // 1024 B and 3072 B taken, 8192 B refused: 12 288 B over 3 records, the maximum of the taken is 3072 B.
+  const refused = figures({ kind: 'publish', subject: ['orders'], calls: 3, records: 3, errors: 1, bytes: 12_288, sizeAvg: 4096, sizeMax: 3072, sizeP50: 1024, sizeP95: 3072 });
+  const plain = figures({ kind: 'publish', subject: ['plain'], calls: 2, records: 2, bytes: 4096, sizeAvg: 2048, sizeMax: 3072, sizeP50: 1024, sizeP95: 3072 });
+  const m = mount({ rows: [refused, plain] });
+  m.view.draw(m.host);
+  await settle();
+  m.view.onEvent({ live: answerOf([refused, plain]), atMs: 1 });
+  const size = (label) => String(m.q('table').rows.find((r) => r._label === label).size.display);
+  assert.equal(size('orders'), '4,0 / 3,0 KB *');
+  assert.equal(size('plain').endsWith('*'), false, 'a mean within the maximum has no marker');
+  const legend = m.q('sizes').textContent;
+  assert.match(legend, /także odrzuconą \(bajty przez rekordy\)\. Maksimum, p50 i p95 dotyczą tylko przyjętych rekordów\./);
+  assert.match(legend, /\* Średnia powyżej maksimum/, 'the marker is explained while a marked row is shown');
+  // Without a marked row the marker is not explained.
+  m.view.onEvent({ live: answerOf([plain]), atMs: 2 });
+  assert.equal(m.q('sizes').textContent.includes('* Średnia powyżej maksimum'), false);
+  assert.ok(m.q('sizes').textContent.length > 0);
+});
+
+test('the export window says which size figures cover refused publishes', async () => {
+  const win = await exportWindow(async () => answerOf([]));
+  assert.match(win.textContent, /Rozmiar średni KB to bajty wszystkich policzonych publikacji, także odrzuconych, podzielone przez ich liczbę\. Rozmiar maks\., p50 i p95 dotyczą tylko przyjętych rekordów/);
+  win.remove();
+});

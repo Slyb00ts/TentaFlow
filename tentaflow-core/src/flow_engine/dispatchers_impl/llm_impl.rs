@@ -124,6 +124,8 @@ impl LlmDispatcherImpl {
             agent_run_id: req.agent_run_id.clone(),
             correlation_id: req.correlation_id.clone(),
             flow_meta: std::collections::BTreeMap::new(),
+            flow_citations: None,
+            flow_steps: None,
         };
         let mut per_call = api_req.clone();
         per_call.user = None;

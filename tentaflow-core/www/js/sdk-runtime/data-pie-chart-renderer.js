@@ -20,6 +20,7 @@ import {
   requireEnum, requireBool, requireU8, requireU16,
   requirePath, assertOnlyKnownFields,
 } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 export const PIE_CHART_TAG = 0x0219;
 const PIE_CHART_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
@@ -33,9 +34,8 @@ function renderPieChart(component, ctx) {
   const showLabels = requireBool(ctx.readField(component.fields, 2), 'PieChart.show_labels');
   const showLegend = requireBool(ctx.readField(component.fields, 3), 'PieChart.show_legend');
   const maxSegments = requireU8(ctx.readField(component.fields, 4), 'PieChart.max_segments');
-  if (maxSegments === 0) throw new TypeError('PieChart.max_segments must be > 0');
   const heightPx = requireU16(ctx.readField(component.fields, 5), 'PieChart.height_px');
-  if (heightPx === 0) throw new TypeError('PieChart.height_px must be > 0');
+  checkLimits('PieChart', { max_segments: maxSegments, height_px: heightPx });
 
   const el = document.createElement('tf-pie-chart');
   el.variant = variant;

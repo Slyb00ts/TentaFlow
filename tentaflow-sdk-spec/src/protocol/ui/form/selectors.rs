@@ -11,6 +11,7 @@ use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_tag, missing_field,
     unknown_field, IntoComponentError,
 };
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -236,13 +237,16 @@ pub struct Combobox {
     pub min_search_chars: u8,
     pub remote_search: bool,
     pub remote_action_id: Option<String>,
+    /// Lane the host runs `remote_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl Combobox {
     pub const TAG: u16 = 0x0305;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(14);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(15);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.options)?));
         if let Some(v) = &self.placeholder {
@@ -268,6 +272,9 @@ impl Combobox {
         if let Some(v) = &self.remote_action_id {
             e.push((13, encode_to_value(v)?));
         }
+        if let Some(v) = &self.lane {
+            e.push((14, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -288,6 +295,7 @@ impl Combobox {
         let mut min_search_chars = None;
         let mut remote_search = None;
         let mut remote_action_id = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -312,6 +320,7 @@ impl Combobox {
                 11 => min_search_chars = Some(decode_from_value(v)?),
                 12 => remote_search = Some(decode_from_value(v)?),
                 13 => remote_action_id = Some(decode_from_value(v)?),
+                14 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Combobox", *other)),
             }
         }
@@ -334,6 +343,7 @@ impl Combobox {
             remote_search: remote_search
                 .ok_or_else(|| missing_field("Combobox", "remote_search"))?,
             remote_action_id,
+            lane,
         })
     }
 }
@@ -352,13 +362,16 @@ pub struct Autocomplete {
     pub debounce_ms: u16,
     pub placeholder: Option<BindRef>,
     pub label: Option<BindRef>,
+    /// Lane the host runs `remote_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl Autocomplete {
     pub const TAG: u16 = 0x0306;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(7);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(8);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.remote_action_id)?));
         if let Some(v) = &self.result_template_id {
@@ -371,6 +384,9 @@ impl Autocomplete {
         }
         if let Some(v) = &self.label {
             e.push((6, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.lane {
+            e.push((7, encode_to_value(v)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -385,6 +401,7 @@ impl Autocomplete {
         let mut debounce_ms = None;
         let mut placeholder = None;
         let mut label = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -394,6 +411,7 @@ impl Autocomplete {
                 4 => debounce_ms = Some(decode_from_value(v)?),
                 5 => placeholder = Some(decode_from_value(v)?),
                 6 => label = Some(decode_from_value(v)?),
+                7 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Autocomplete", *other)),
             }
         }
@@ -407,6 +425,7 @@ impl Autocomplete {
             debounce_ms: debounce_ms.ok_or_else(|| missing_field("Autocomplete", "debounce_ms"))?,
             placeholder,
             label,
+            lane,
         })
     }
 }

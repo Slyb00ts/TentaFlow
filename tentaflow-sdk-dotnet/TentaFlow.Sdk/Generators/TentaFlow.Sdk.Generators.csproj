@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ===== File: TentaFlow.Sdk.Generators.csproj - Roslyn source generator for [ServerFn] ===== -->
+  <!-- Runs inside the compiler (netstandard2.0), so it cannot reference
+       TentaFlow.Sdk; it matches the attribute by its metadata name. It lives
+       under TentaFlow.Sdk/ because the macOS container build mounts only the
+       SDK directory writable, and the SDK directory is part of the input
+       hash that decides whether a C# addon is published again. -->
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- Release tracking is for analyzers shipped as packages; this one is
+         built from source with the addon. -->
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

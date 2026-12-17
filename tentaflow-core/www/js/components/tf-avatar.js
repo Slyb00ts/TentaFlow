@@ -1,15 +1,18 @@
 // =============================================================================
 // File: tf-avatar.js
 // Opis: User avatar component. Shows an image when src is set, otherwise
-//       renders initials with a toned background. Supports sm/md/lg sizes.
+//       renders initials with a toned background. Supports xs/sm/md/lg sizes.
+//       `color` (#rrggbb) replaces the tone with a person's own colour, the
+//       one their caret and their changes carry in a shared document.
 // =============================================================================
 
-const VALID_SIZES = new Set(['sm', 'md', 'lg']);
+const VALID_SIZES = new Set(['xs', 'sm', 'md', 'lg']);
+const COLOR = /^#[0-9a-f]{6}$/i;
 const VALID_TONES = new Set(['accent', 'success', 'danger']);
 
 class TfAvatar extends HTMLElement {
   static get observedAttributes() {
-    return ['initials', 'size', 'tone', 'src'];
+    return ['initials', 'size', 'tone', 'src', 'color'];
   }
 
   constructor() {
@@ -44,10 +47,17 @@ class TfAvatar extends HTMLElement {
       : 'accent';
     const src = (this.getAttribute('src') || '').trim();
 
-    this._root.className = `tf-avatar ${size} ${tone}`;
+    const color = this.getAttribute('color') || '';
+    this._root.className = `tf-avatar ${size} ${COLOR.test(color) ? 'colored' : tone}`;
+    if (COLOR.test(color)) this._root.style.setProperty('--tf-avatar-color', color);
+    else this._root.style.removeProperty('--tf-avatar-color');
 
     if (src) {
-      this._root.innerHTML = `<img class="tf-avatar-img" src="${src}" alt="${initials}" />`;
+      const img = document.createElement('img');
+      img.className = 'tf-avatar-img';
+      img.alt = initials;
+      img.src = src;
+      this._root.replaceChildren(img);
     } else {
       this._root.textContent = initials;
     }

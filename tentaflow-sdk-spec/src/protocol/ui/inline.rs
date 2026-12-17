@@ -8,6 +8,8 @@
 // instances instead.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::value::Value;
@@ -16,7 +18,53 @@ use super::bind::{BindRef, StatePath};
 use super::handler::LocalAction;
 use super::icon_name::IconName;
 use super::tokens::{BadgeVariant, IconSize, Tone};
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use crate::protocol::wire_union::{count, prealloc, UnionReader, UnionWriter};
+
+// -----------------------------------------------------------------------------
+// I18nArg
+// -----------------------------------------------------------------------------
+
+/// One named argument of a `BindRef::I18n` reference. `value` is a literal or
+/// a bound path; the BindRef decoder rejects an i18n reference here so that
+/// resolving a text never recurses.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct I18nArg {
+    #[n(0)]
+    pub name: String,
+    #[n(1)]
+    pub value: BindRef,
+}
+
+// -----------------------------------------------------------------------------
+// MatchCase
+// -----------------------------------------------------------------------------
+
+/// One case of a `BindRef::Match`: when the matched value equals `when` (a
+/// null, bool, integer or text), the reference resolves to `then`.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct MatchCase {
+    #[n(0)]
+    pub when: Value,
+    #[n(1)]
+    pub then: BindRef,
+}
+
+// -----------------------------------------------------------------------------
+// RecordField
+// -----------------------------------------------------------------------------
+
+/// One field of a `BindRef::Record`: the map key `name` ([a-z0-9_]{1,32})
+/// and its value, a literal or a bound path.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct RecordField {
+    #[n(0)]
+    pub name: String,
+    #[n(1)]
+    pub value: BindRef,
+}
 
 // -----------------------------------------------------------------------------
 // IconRef
@@ -37,153 +85,68 @@ pub enum IconRef {
     },
 }
 
+wire_union_meta! {
+    IconRef => icon_ref {
+        Named = 0 => "named" {
+            name = 1: "Enum<IconName>",
+            size = 2: "Option<Enum<IconSize>>",
+            tone = 3: "Option<Enum<Tone>>",
+        },
+        Asset = 1 => "asset" {
+            ref_ = 1: "tstr",
+            size_px = 2: "Option<u16>",
+            alt = 3: "Option<tstr>",
+        },
+    }
+}
+
 impl<C> Encode<C> for IconRef {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key sort across both variants:
-        //   "alt"     0x63..
-        //   "kind"    0x64..
-        //   "name"    0x64..
-        //   "ref"     0x63..
-        //   "size"    0x64..
-        //   "size_px" 0x67..
-        //   "tone"    0x64..
-        // Sorted by bytes:
-        //   "alt"(0x63 61) < "ref"(0x63 72)
-        //   < "kind"(0x64 6b) < "name"(0x64 6e) < "size"(0x64 73) < "tone"(0x64 74)
-        //   < "size_px"(0x67 73)
+    ) -> Result<(), EncodeError<W::Error>> {
+        use icon_ref as k;
         match self {
-            IconRef::Named { name, size, tone } => {
-                let mut n: u64 = 2; // kind, name
-                if size.is_some() {
-                    n += 1;
-                }
-                if tone.is_some() {
-                    n += 1;
-                }
-                e.map(n)?;
-                e.str("kind")?.str("named")?;
-                e.str("name")?;
-                name.encode(e, ctx)?;
-                if let Some(s) = size {
-                    e.str("size")?;
-                    s.encode(e, ctx)?;
-                }
-                if let Some(t) = tone {
-                    e.str("tone")?;
-                    t.encode(e, ctx)?;
-                }
+            Self::Named { name, size, tone } => {
+                let mut w =
+                    UnionWriter::new(e, k::Named, count(1, &[size.is_some(), tone.is_some()]))?;
+                w.field(k::Named::name, name, ctx)?;
+                w.opt(k::Named::size, size, ctx)?;
+                w.opt(k::Named::tone, tone, ctx)?;
+                w.end()
             }
-            IconRef::Asset { ref_, size_px, alt } => {
-                let mut n: u64 = 2; // kind, ref
-                if alt.is_some() {
-                    n += 1;
-                }
-                if size_px.is_some() {
-                    n += 1;
-                }
-                e.map(n)?;
-                if let Some(a) = alt {
-                    e.str("alt")?.str(a)?;
-                }
-                e.str("ref")?.str(ref_)?;
-                e.str("kind")?.str("asset")?;
-                if let Some(sp) = size_px {
-                    e.str("size_px")?.u16(*sp)?;
-                }
+            Self::Asset { ref_, size_px, alt } => {
+                let mut w =
+                    UnionWriter::new(e, k::Asset, count(1, &[size_px.is_some(), alt.is_some()]))?;
+                w.field(k::Asset::ref_, ref_, ctx)?;
+                w.opt(k::Asset::size_px, size_px, ctx)?;
+                w.opt(k::Asset::alt, alt, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for IconRef {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut name: Option<IconName> = None;
-        let mut size: Option<IconSize> = None;
-        let mut tone: Option<Tone> = None;
-        let mut ref_: Option<String> = None;
-        let mut size_px: Option<u16> = None;
-        let mut alt: Option<String> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "IconRef", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "name" => {
-                    assert_no_dup_tstr(&name, "IconRef", "name")?;
-                    name = Some(IconName::decode(d, ctx)?);
-                }
-                "size" => {
-                    assert_no_dup_tstr(&size, "IconRef", "size")?;
-                    size = Some(IconSize::decode(d, ctx)?);
-                }
-                "tone" => {
-                    assert_no_dup_tstr(&tone, "IconRef", "tone")?;
-                    tone = Some(Tone::decode(d, ctx)?);
-                }
-                "ref" => {
-                    assert_no_dup_tstr(&ref_, "IconRef", "ref")?;
-                    ref_ = Some(d.str()?.to_string());
-                }
-                "size_px" => {
-                    assert_no_dup_tstr(&size_px, "IconRef", "size_px")?;
-                    size_px = Some(d.u16()?);
-                }
-                "alt" => {
-                    assert_no_dup_tstr(&alt, "IconRef", "alt")?;
-                    alt = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown IconRef key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind = kind.ok_or_else(|| minicbor::decode::Error::message("IconRef missing kind"))?;
-        match kind.as_str() {
-            "named" => {
-                if ref_.is_some() || size_px.is_some() || alt.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "IconRef.named must not carry ref/size_px/alt",
-                    ));
-                }
-                Ok(IconRef::Named {
-                    name: name.ok_or_else(|| {
-                        minicbor::decode::Error::message("IconRef.named missing name")
-                    })?,
-                    size,
-                    tone,
-                })
-            }
-            "asset" => {
-                if name.is_some() || size.is_some() || tone.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "IconRef.asset must not carry name/size/tone",
-                    ));
-                }
-                Ok(IconRef::Asset {
-                    ref_: ref_.ok_or_else(|| {
-                        minicbor::decode::Error::message("IconRef.asset missing ref")
-                    })?,
-                    size_px,
-                    alt,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown IconRef.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use icon_ref as k;
+        let (mut r, disc) = UnionReader::begin(d, "IconRef")?;
+        let v = match disc {
+            k::Named => Self::Named {
+                name: r.req(k::Named::name, "name", ctx)?,
+                size: r.opt(k::Named::size, ctx)?,
+                tone: r.opt(k::Named::tone, ctx)?,
+            },
+            k::Asset => Self::Asset {
+                ref_: r.req(k::Asset::ref_, "ref_", ctx)?,
+                size_px: r.opt(k::Asset::size_px, ctx)?,
+                alt: r.opt(k::Asset::alt, ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -199,114 +162,65 @@ pub enum AvatarRef {
     Icon { icon: IconRef },
 }
 
+wire_union_meta! {
+    AvatarRef => avatar_ref {
+        Image = 0 => "image" {
+            ref_ = 1: "tstr",
+        },
+        Initials = 1 => "initials" {
+            initials = 1: "tstr",
+        },
+        Icon = 2 => "icon" {
+            icon = 1: "Inline<IconRef>",
+        },
+    }
+}
+
 impl<C> Encode<C> for AvatarRef {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Keys: icon(0x64..), initials(0x68..), kind(0x64..), ref(0x63..).
-        // Sort: ref(0x63) < icon(0x64..69) < kind(0x64..6b) < initials(0x68).
+    ) -> Result<(), EncodeError<W::Error>> {
+        use avatar_ref as k;
         match self {
-            AvatarRef::Image { ref_ } => {
-                e.map(2)?;
-                e.str("ref")?.str(ref_)?;
-                e.str("kind")?.str("image")?;
+            Self::Image { ref_ } => {
+                let mut w = UnionWriter::new(e, k::Image, 1)?;
+                w.field(k::Image::ref_, ref_, ctx)?;
+                w.end()
             }
-            AvatarRef::Initials { initials } => {
-                e.map(2)?;
-                e.str("kind")?.str("initials")?;
-                e.str("initials")?.str(initials)?;
+            Self::Initials { initials } => {
+                let mut w = UnionWriter::new(e, k::Initials, 1)?;
+                w.field(k::Initials::initials, initials, ctx)?;
+                w.end()
             }
-            AvatarRef::Icon { icon } => {
-                e.map(2)?;
-                e.str("icon")?;
-                icon.encode(e, ctx)?;
-                e.str("kind")?.str("icon")?;
+            Self::Icon { icon } => {
+                let mut w = UnionWriter::new(e, k::Icon, 1)?;
+                w.field(k::Icon::icon, icon, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for AvatarRef {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut ref_: Option<String> = None;
-        let mut initials: Option<String> = None;
-        let mut icon: Option<IconRef> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "AvatarRef", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "ref" => {
-                    assert_no_dup_tstr(&ref_, "AvatarRef", "ref")?;
-                    ref_ = Some(d.str()?.to_string());
-                }
-                "initials" => {
-                    assert_no_dup_tstr(&initials, "AvatarRef", "initials")?;
-                    initials = Some(d.str()?.to_string());
-                }
-                "icon" => {
-                    assert_no_dup_tstr(&icon, "AvatarRef", "icon")?;
-                    icon = Some(IconRef::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown AvatarRef key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("AvatarRef missing kind"))?;
-        match kind.as_str() {
-            "image" => {
-                if initials.is_some() || icon.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "AvatarRef.image must only carry ref",
-                    ));
-                }
-                Ok(AvatarRef::Image {
-                    ref_: ref_.ok_or_else(|| {
-                        minicbor::decode::Error::message("AvatarRef.image missing ref")
-                    })?,
-                })
-            }
-            "initials" => {
-                if ref_.is_some() || icon.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "AvatarRef.initials must only carry initials",
-                    ));
-                }
-                Ok(AvatarRef::Initials {
-                    initials: initials.ok_or_else(|| {
-                        minicbor::decode::Error::message("AvatarRef.initials missing initials")
-                    })?,
-                })
-            }
-            "icon" => {
-                if ref_.is_some() || initials.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "AvatarRef.icon must only carry icon",
-                    ));
-                }
-                Ok(AvatarRef::Icon {
-                    icon: icon.ok_or_else(|| {
-                        minicbor::decode::Error::message("AvatarRef.icon missing icon")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown AvatarRef.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use avatar_ref as k;
+        let (mut r, disc) = UnionReader::begin(d, "AvatarRef")?;
+        let v = match disc {
+            k::Image => Self::Image {
+                ref_: r.req(k::Image::ref_, "ref_", ctx)?,
+            },
+            k::Initials => Self::Initials {
+                initials: r.req(k::Initials::initials, "initials", ctx)?,
+            },
+            k::Icon => Self::Icon {
+                icon: r.req(k::Icon::icon, "icon", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -334,12 +248,12 @@ pub struct InlineBadge {
     pub pulse: bool,
 }
 
-string_enum! {
+wire_enum! {
     /// Direction component of `Trend` (§1.5).
     pub enum TrendDirection {
-        Up = "up",
-        Down = "down",
-        Flat = "flat",
+        Up = 0 => "up",
+        Down = 1 => "down",
+        Flat = 2 => "flat",
     }
 }
 
@@ -384,89 +298,68 @@ pub enum SelectValue {
     Bool(bool),
 }
 
+wire_union_meta! {
+    SelectValue => select_value {
+        Text = 0 => "tstr" {
+            value = 1: "tstr",
+        },
+        UInt = 1 => "u32" {
+            value = 1: "u32",
+        },
+        Int = 2 => "i32" {
+            value = 1: "i32",
+        },
+        Bool = 3 => "bool" {
+            value = 1: "bool",
+        },
+    }
+}
+
 impl<C> Encode<C> for SelectValue {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical: kind(0x64..) < value(0x65..).
-        e.map(2)?;
-        e.str("kind")?;
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use select_value as k;
         match self {
-            SelectValue::Text(_) => {
-                e.str("tstr")?;
+            Self::Text(value) => {
+                let mut w = UnionWriter::new(e, k::Text, 1)?;
+                w.field(k::Text::value, value, ctx)?;
+                w.end()
             }
-            SelectValue::UInt(_) => {
-                e.str("u32")?;
+            Self::UInt(value) => {
+                let mut w = UnionWriter::new(e, k::UInt, 1)?;
+                w.field(k::UInt::value, value, ctx)?;
+                w.end()
             }
-            SelectValue::Int(_) => {
-                e.str("i32")?;
+            Self::Int(value) => {
+                let mut w = UnionWriter::new(e, k::Int, 1)?;
+                w.field(k::Int::value, value, ctx)?;
+                w.end()
             }
-            SelectValue::Bool(_) => {
-                e.str("bool")?;
+            Self::Bool(value) => {
+                let mut w = UnionWriter::new(e, k::Bool, 1)?;
+                w.field(k::Bool::value, value, ctx)?;
+                w.end()
             }
         }
-        e.str("value")?;
-        match self {
-            SelectValue::Text(s) => {
-                e.str(s)?;
-            }
-            SelectValue::UInt(n) => {
-                e.u32(*n)?;
-            }
-            SelectValue::Int(n) => {
-                e.i32(*n)?;
-            }
-            SelectValue::Bool(b) => {
-                e.bool(*b)?;
-            }
-        }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for SelectValue {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value_raw: Option<Value> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "SelectValue", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value_raw, "SelectValue", "value")?;
-                    value_raw = Some(Value::decode(d, _ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown SelectValue key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("SelectValue missing kind"))?;
-        let value = value_raw
-            .ok_or_else(|| minicbor::decode::Error::message("SelectValue missing value"))?;
-        match (kind.as_str(), value) {
-            ("tstr", Value::Text(s)) => Ok(SelectValue::Text(s)),
-            ("u32", Value::U64(n)) if n <= u32::MAX as u64 => Ok(SelectValue::UInt(n as u32)),
-            ("i32", Value::I64(n)) if n >= i32::MIN as i64 && n <= i32::MAX as i64 => {
-                Ok(SelectValue::Int(n as i32))
-            }
-            ("i32", Value::U64(n)) if n <= i32::MAX as u64 => Ok(SelectValue::Int(n as i32)),
-            ("bool", Value::Bool(b)) => Ok(SelectValue::Bool(b)),
-            (other, _) => Err(minicbor::decode::Error::message(format!(
-                "SelectValue.kind '{other}' does not match value type"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use select_value as k;
+        let (mut r, disc) = UnionReader::begin(d, "SelectValue")?;
+        let v = match disc {
+            k::Text => Self::Text(r.req(k::Text::value, "value", ctx)?),
+            k::UInt => Self::UInt(r.req(k::UInt::value, "value", ctx)?),
+            k::Int => Self::Int(r.req(k::Int::value, "value", ctx)?),
+            k::Bool => Self::Bool(r.req(k::Bool::value, "value", ctx)?),
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -650,7 +543,7 @@ impl<'b, C> Decode<'b, C> for SidebarItem {
                     let n = d.array()?.ok_or_else(|| {
                         minicbor::decode::Error::message("indefinite-length array forbidden")
                     })?;
-                    let mut v = Vec::with_capacity(n as usize);
+                    let mut v = Vec::with_capacity(prealloc(n));
                     for _ in 0..n {
                         v.push(SidebarItem::decode(d, ctx)?);
                     }
@@ -752,28 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn icon_ref_named_with_asset_field_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(3)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("named")
-            .unwrap()
-            .str("name")
-            .unwrap()
-            .str("search")
-            .unwrap()
-            .str("ref")
-            .unwrap()
-            .str("x")
-            .unwrap();
-        let res: Result<IconRef, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
     fn avatar_ref_all_variants_roundtrip() {
         rt(AvatarRef::Image {
             ref_: "url-1".into(),
@@ -827,25 +698,6 @@ mod tests {
         rt(SelectValue::UInt(42));
         rt(SelectValue::Int(-7));
         rt(SelectValue::Bool(true));
-    }
-
-    #[test]
-    fn select_value_kind_type_mismatch_rejected() {
-        // kind="u32" but value is a string - must reject.
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("u32")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("not_an_int")
-            .unwrap();
-        let res: Result<SelectValue, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 
     #[test]
@@ -920,21 +772,10 @@ mod tests {
         let mut enc = minicbor::Encoder::new(&mut buf);
         enc.map(4).unwrap();
         enc.u8(0).unwrap();
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("literal")
+        enc.encode(BindRef::Literal(Value::Text("Home".into())))
             .unwrap();
-        enc.str("value").unwrap().str("Home").unwrap();
         enc.u8(2).unwrap().str("nav.home").unwrap();
-        enc.u8(3).unwrap();
-        enc.map(1)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("noop")
-            .unwrap();
+        enc.u8(3).unwrap().encode(LocalAction::Noop).unwrap();
         enc.u8(4).unwrap().bool(false).unwrap();
         let res: Result<BreadcrumbItem, _> = minicbor::decode(&buf);
         assert!(
@@ -950,21 +791,10 @@ mod tests {
         enc.map(4).unwrap();
         enc.u8(0).unwrap().str("id1").unwrap();
         enc.u8(2).unwrap();
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("literal")
+        enc.encode(BindRef::Literal(Value::Text("X".into())))
             .unwrap();
-        enc.str("value").unwrap().str("X").unwrap();
         enc.u8(5).unwrap().str("nav.x").unwrap();
-        enc.u8(6).unwrap();
-        enc.map(1)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("noop")
-            .unwrap();
+        enc.u8(6).unwrap().encode(LocalAction::Noop).unwrap();
         let res: Result<SidebarItem, _> = minicbor::decode(&buf);
         assert!(res.is_err());
     }
@@ -1555,6 +1385,201 @@ pub struct TableColumn {
     pub hidden_by_default: bool,
     #[n(9)]
     pub sticky_left: bool,
+    /// Id of a `PanelShell.templates` entry the cell is rendered from, with
+    /// `["__item", ...]` paths relative to the row. Required exactly when
+    /// `render` is `custom_template` (see [`TableColumn::validate_template`]).
+    #[n(10)]
+    pub template_id: Option<String>,
+}
+
+impl TableColumn {
+    /// A `custom_template` column names its template; any other render
+    /// kind must not, so a stray id cannot silently change nothing.
+    pub fn validate_template(&self) -> Result<(), &'static str> {
+        let custom = self.render == super::tokens::ColumnRender::CustomTemplate;
+        match (custom, &self.template_id) {
+            (true, None) => Err("TableColumn: render custom_template requires template_id"),
+            (false, Some(_)) => {
+                Err("TableColumn: template_id is only valid with render custom_template")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Collection query (List.query) - fixed, non-recursive shape
+// -----------------------------------------------------------------------------
+
+/// One filter condition `field op value` over an item of the list. All
+/// conditions of a query are AND-ed; there is no OR and no nesting, so a
+/// client evaluates a query in one pass per item.
+///
+/// `field` names a top-level key of the item map. `value` is a literal, a
+/// path bound to client state (typically `__ui`, written by a filter
+/// control) or a field of another collection's item picked by an `__ui` id
+/// (`folder_id In collection_field(folders, __ui.folder, "subtree")` lists a
+/// folder's whole subtree); a value that is absent or null switches the
+/// condition off instead of matching nothing. The value is resolved once
+/// per evaluation, not per item, and an `In` list holds at most
+/// [`QUERY_MAX_IN_VALUES`] values, matched through a hash set: a longer one
+/// matches nothing.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct QueryCondition {
+    #[n(0)]
+    pub field: String,
+    #[n(1)]
+    pub op: super::tokens::QueryOp,
+    #[n(2)]
+    pub value: BindRef,
+}
+
+/// One sort key. Keys apply in order; the client appends an implicit final
+/// key `id` ascending, so equal rows keep one stable order everywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct QuerySortKey {
+    #[n(0)]
+    pub field: String,
+    #[n(1)]
+    pub direction: super::tokens::SortDirection,
+}
+
+/// A named sort order a user picks from a menu ("Newest first", "Pinned on
+/// top"). The client applies the preset whose `id` is the value at
+/// `CollectionQuery.sort_preset_path`; like `sort`, its keys end with the
+/// implicit `id` tiebreaker.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[cbor(map)]
+pub struct QuerySortPreset {
+    /// Lowercase letters, digits, `_` and `-`, 1..=64 bytes; unique within
+    /// the query.
+    #[n(0)]
+    pub id: String,
+    /// 1..=4 sort keys, most significant first.
+    #[n(1)]
+    pub sort: Vec<QuerySortKey>,
+}
+
+/// Client-side query a `List` applies to its items (§10.6). Text matching
+/// folds both sides with the spec's diacritic fold table
+/// (`protocol::ui::fold`), so `zolw` finds `Żółw`.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct CollectionQuery {
+    /// AND-ed filter conditions.
+    #[n(0)]
+    pub conditions: Vec<QueryCondition>,
+    /// Sort keys, most significant first; `id` is always the last tiebreaker.
+    #[n(1)]
+    pub sort: Vec<QuerySortKey>,
+    /// Item fields searched by `text`.
+    #[n(2)]
+    pub text_fields: Vec<String>,
+    /// Search text, usually bound to an `__ui` path written by a SearchBox.
+    /// Every whitespace-separated folded token must occur in the folded
+    /// concatenation of `text_fields`.
+    #[n(3)]
+    pub text: Option<BindRef>,
+    /// Sort orders the user can switch between; empty when the order is
+    /// fixed by `sort`.
+    #[n(4)]
+    #[cbor(skip_if = "is_empty_slice")]
+    pub sort_presets: Vec<QuerySortPreset>,
+    /// `__ui` path holding the `id` of the active preset. While it is
+    /// absent, null or names no preset, `sort` applies. Given exactly when
+    /// `sort_presets` is not empty.
+    #[n(5)]
+    pub sort_preset_path: Option<StatePath>,
+}
+
+fn is_empty_slice<T>(v: &[T]) -> bool {
+    v.is_empty()
+}
+
+/// Most buckets of a categorical heatmap scale.
+pub const HEATMAP_MAX_BUCKETS: usize = 64;
+/// Most explicit columns of a grid track.
+pub const GRID_MAX_COLUMNS: usize = 64;
+
+/// Limits of [`CollectionQuery`]; they keep a query cheap to evaluate per
+/// keystroke on 10 000 items.
+pub const QUERY_MAX_CONDITIONS: usize = 16;
+pub const QUERY_MAX_SORT_KEYS: usize = 4;
+pub const QUERY_MAX_TEXT_FIELDS: usize = 8;
+pub const QUERY_MAX_SORT_PRESETS: usize = 8;
+/// Most values of a resolved `In` list (a folder subtree of the largest
+/// folder collection fits).
+pub const QUERY_MAX_IN_VALUES: usize = 2048;
+
+impl CollectionQuery {
+    /// Structural checks a decoder cannot express: limits, non-empty field
+    /// names, `text` and `text_fields` given together, no i18n values.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.conditions.len() > QUERY_MAX_CONDITIONS {
+            return Err("CollectionQuery: more than 16 conditions");
+        }
+        if self.sort.len() > QUERY_MAX_SORT_KEYS {
+            return Err("CollectionQuery: more than 4 sort keys");
+        }
+        if self.text_fields.len() > QUERY_MAX_TEXT_FIELDS {
+            return Err("CollectionQuery: more than 8 text fields");
+        }
+        let names = self
+            .conditions
+            .iter()
+            .map(|c| c.field.as_str())
+            .chain(self.sort.iter().map(|s| s.field.as_str()))
+            .chain(self.text_fields.iter().map(String::as_str));
+        for name in names {
+            if name.is_empty() {
+                return Err("CollectionQuery: empty field name");
+            }
+        }
+        if self.text.is_some() != !self.text_fields.is_empty() {
+            return Err("CollectionQuery: text and text_fields go together");
+        }
+        for condition in &self.conditions {
+            super::collection::validate_condition_value(&condition.value)?;
+        }
+        if let Some(text) = &self.text {
+            if !matches!(text, BindRef::Literal(_) | BindRef::Bound(_)) {
+                return Err("CollectionQuery: text must be a literal or a bound path");
+            }
+        }
+        self.validate_presets()
+    }
+
+    fn validate_presets(&self) -> Result<(), &'static str> {
+        if self.sort_presets.len() > QUERY_MAX_SORT_PRESETS {
+            return Err("CollectionQuery: more than 8 sort presets");
+        }
+        match &self.sort_preset_path {
+            None if self.sort_presets.is_empty() => return Ok(()),
+            Some(path) if !self.sort_presets.is_empty() => {
+                if path.root_key() != Some(super::bind::roots::UI) {
+                    return Err("CollectionQuery: sort_preset_path must start with __ui");
+                }
+            }
+            _ => return Err("CollectionQuery: sort_presets and sort_preset_path go together"),
+        }
+        for (i, preset) in self.sort_presets.iter().enumerate() {
+            if !super::collection::is_valid_collection_id(&preset.id) {
+                return Err("CollectionQuery: a sort preset id must match [a-z0-9_-]{1,64}");
+            }
+            if self.sort_presets[..i].iter().any(|p| p.id == preset.id) {
+                return Err("CollectionQuery: sort preset ids must be unique");
+            }
+            if preset.sort.is_empty() || preset.sort.len() > QUERY_MAX_SORT_KEYS {
+                return Err("CollectionQuery: a sort preset needs 1..=4 sort keys");
+            }
+            if preset.sort.iter().any(|k| k.field.is_empty()) {
+                return Err("CollectionQuery: empty field name");
+            }
+        }
+        Ok(())
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1576,179 +1601,107 @@ pub enum DimensionToken {
     Spacing { value: super::tokens::Spacing },
 }
 
+wire_union_meta! {
+    DimensionToken => dimension_token {
+        Auto = 0 => "auto",
+        Full = 1 => "full",
+        FitContent = 2 => "fit_content",
+        Px = 3 => "px" {
+            value = 1: "u32",
+        },
+        Vh = 4 => "vh" {
+            value = 1: "u8",
+        },
+        Vw = 5 => "vw" {
+            value = 1: "u8",
+        },
+        Fr = 6 => "fr" {
+            value = 1: "u8",
+        },
+        Percent = 7 => "percent" {
+            value = 1: "u8",
+        },
+        Spacing = 8 => "spacing" {
+            value = 1: "Enum<Spacing>",
+        },
+    }
+}
+
 impl<C> Encode<C> for DimensionToken {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: kind(0x64..) < value(0x65..).
+    ) -> Result<(), EncodeError<W::Error>> {
+        use dimension_token as k;
         match self {
-            DimensionToken::Auto => {
-                e.map(1)?;
-                e.str("kind")?.str("auto")?;
+            Self::Auto => UnionWriter::new(e, k::Auto, 0)?.end(),
+            Self::Full => UnionWriter::new(e, k::Full, 0)?.end(),
+            Self::FitContent => UnionWriter::new(e, k::FitContent, 0)?.end(),
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
-            DimensionToken::Full => {
-                e.map(1)?;
-                e.str("kind")?.str("full")?;
+            Self::Vh { value } => {
+                let mut w = UnionWriter::new(e, k::Vh, 1)?;
+                w.field(k::Vh::value, value, ctx)?;
+                w.end()
             }
-            DimensionToken::FitContent => {
-                e.map(1)?;
-                e.str("kind")?.str("fit_content")?;
+            Self::Vw { value } => {
+                let mut w = UnionWriter::new(e, k::Vw, 1)?;
+                w.field(k::Vw::value, value, ctx)?;
+                w.end()
             }
-            DimensionToken::Px { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u32(*value)?;
+            Self::Fr { value } => {
+                let mut w = UnionWriter::new(e, k::Fr, 1)?;
+                w.field(k::Fr::value, value, ctx)?;
+                w.end()
             }
-            DimensionToken::Vh { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("vh")?;
-                e.str("value")?.u8(*value)?;
+            Self::Percent { value } => {
+                let mut w = UnionWriter::new(e, k::Percent, 1)?;
+                w.field(k::Percent::value, value, ctx)?;
+                w.end()
             }
-            DimensionToken::Vw { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("vw")?;
-                e.str("value")?.u8(*value)?;
-            }
-            DimensionToken::Fr { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("fr")?;
-                e.str("value")?.u8(*value)?;
-            }
-            DimensionToken::Percent { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("percent")?;
-                e.str("value")?.u8(*value)?;
-            }
-            DimensionToken::Spacing { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("spacing")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::Spacing { value } => {
+                let mut w = UnionWriter::new(e, k::Spacing, 1)?;
+                w.field(k::Spacing::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for DimensionToken {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        // Two-pass: buffer `value` as generic `Value` so decode stays
-        // independent of `kind` vs `value` ordering on the wire; the
-        // `spacing` token text is resolved after `kind` is known.
-        let mut kind: Option<String> = None;
-        let mut value_raw: Option<Value> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "DimensionToken", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value_raw, "DimensionToken", "value")?;
-                    value_raw = Some(Value::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown DimensionToken key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("DimensionToken missing kind"))?;
-        let need_no_value = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "DimensionToken.{k} must not carry value"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use dimension_token as k;
+        let (mut r, disc) = UnionReader::begin(d, "DimensionToken")?;
+        let v = match disc {
+            k::Auto => Self::Auto,
+            k::Full => Self::Full,
+            k::FitContent => Self::FitContent,
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            k::Vh => Self::Vh {
+                value: r.req(k::Vh::value, "value", ctx)?,
+            },
+            k::Vw => Self::Vw {
+                value: r.req(k::Vw::value, "value", ctx)?,
+            },
+            k::Fr => Self::Fr {
+                value: r.req(k::Fr::value, "value", ctx)?,
+            },
+            k::Percent => Self::Percent {
+                value: r.req(k::Percent::value, "value", ctx)?,
+            },
+            k::Spacing => Self::Spacing {
+                value: r.req(k::Spacing::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "auto" => {
-                need_no_value(value_raw.is_some(), "auto")?;
-                Ok(DimensionToken::Auto)
-            }
-            "full" => {
-                need_no_value(value_raw.is_some(), "full")?;
-                Ok(DimensionToken::Full)
-            }
-            "fit_content" => {
-                need_no_value(value_raw.is_some(), "fit_content")?;
-                Ok(DimensionToken::FitContent)
-            }
-            other => {
-                let take_u = || -> Result<u64, minicbor::decode::Error> {
-                    match value_raw {
-                        Some(Value::U64(n)) => Ok(n),
-                        _ => Err(minicbor::decode::Error::message(
-                            "DimensionToken numeric variant requires u-integer value",
-                        )),
-                    }
-                };
-                match other {
-                    "px" => Ok(DimensionToken::Px {
-                        value: take_u()?.try_into().map_err(|_| {
-                            minicbor::decode::Error::message(
-                                "DimensionToken.px value out of u32 range",
-                            )
-                        })?,
-                    }),
-                    "vh" => Ok(DimensionToken::Vh {
-                        value: take_u()?.try_into().map_err(|_| {
-                            minicbor::decode::Error::message(
-                                "DimensionToken.vh value out of u8 range",
-                            )
-                        })?,
-                    }),
-                    "vw" => Ok(DimensionToken::Vw {
-                        value: take_u()?.try_into().map_err(|_| {
-                            minicbor::decode::Error::message(
-                                "DimensionToken.vw value out of u8 range",
-                            )
-                        })?,
-                    }),
-                    "fr" => Ok(DimensionToken::Fr {
-                        value: take_u()?.try_into().map_err(|_| {
-                            minicbor::decode::Error::message(
-                                "DimensionToken.fr value out of u8 range",
-                            )
-                        })?,
-                    }),
-                    "percent" => Ok(DimensionToken::Percent {
-                        value: take_u()?.try_into().map_err(|_| {
-                            minicbor::decode::Error::message(
-                                "DimensionToken.percent value out of u8 range",
-                            )
-                        })?,
-                    }),
-                    "spacing" => match value_raw {
-                        Some(Value::Text(s)) => Ok(DimensionToken::Spacing {
-                            value: super::tokens::Spacing::from_wire(&s).ok_or_else(|| {
-                                minicbor::decode::Error::message(
-                                    "DimensionToken.spacing: unknown Spacing token",
-                                )
-                            })?,
-                        }),
-                        Some(_) => Err(minicbor::decode::Error::message(
-                            "DimensionToken.spacing value must be a Spacing token (tstr)",
-                        )),
-                        None => Err(minicbor::decode::Error::message(
-                            "DimensionToken.spacing missing value",
-                        )),
-                    },
-                    other => Err(minicbor::decode::Error::message(format!(
-                        "unknown DimensionToken.kind: {other}"
-                    ))),
-                }
-            }
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -1771,120 +1724,67 @@ pub enum AspectRatio {
     Custom { ratio: f64 },
 }
 
-impl AspectRatio {
-    const fn wire_kind(self) -> &'static str {
-        match self {
-            Self::R1To1 => "1:1",
-            Self::R16To9 => "16:9",
-            Self::R4To3 => "4:3",
-            Self::R21To9 => "21:9",
-            Self::R3To2 => "3:2",
-            Self::R2To1 => "2:1",
-            Self::R9To16 => "9:16",
-            Self::R3To4 => "3:4",
-            Self::Custom { .. } => "custom",
-        }
+wire_union_meta! {
+    AspectRatio => aspect_ratio {
+        R1To1 = 0 => "1:1",
+        R16To9 = 1 => "16:9",
+        R4To3 = 2 => "4:3",
+        R21To9 = 3 => "21:9",
+        R3To2 = 4 => "3:2",
+        R2To1 = 5 => "2:1",
+        R9To16 = 6 => "9:16",
+        R3To4 = 7 => "3:4",
+        Custom = 8 => "custom" {
+            ratio = 1: "f64",
+        },
     }
 }
 
 impl<C> Encode<C> for AspectRatio {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use aspect_ratio as k;
         match self {
-            AspectRatio::Custom { ratio } => {
-                e.map(2)?;
-                e.str("kind")?.str("custom")?;
-                e.str("ratio")?.f64(*ratio)?;
-            }
-            other => {
-                e.map(1)?;
-                e.str("kind")?.str(other.wire_kind())?;
+            Self::R1To1 => UnionWriter::new(e, k::R1To1, 0)?.end(),
+            Self::R16To9 => UnionWriter::new(e, k::R16To9, 0)?.end(),
+            Self::R4To3 => UnionWriter::new(e, k::R4To3, 0)?.end(),
+            Self::R21To9 => UnionWriter::new(e, k::R21To9, 0)?.end(),
+            Self::R3To2 => UnionWriter::new(e, k::R3To2, 0)?.end(),
+            Self::R2To1 => UnionWriter::new(e, k::R2To1, 0)?.end(),
+            Self::R9To16 => UnionWriter::new(e, k::R9To16, 0)?.end(),
+            Self::R3To4 => UnionWriter::new(e, k::R3To4, 0)?.end(),
+            Self::Custom { ratio } => {
+                let mut w = UnionWriter::new(e, k::Custom, 1)?;
+                w.field(k::Custom::ratio, ratio, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for AspectRatio {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut ratio: Option<f64> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "AspectRatio", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "ratio" => {
-                    assert_no_dup_tstr(&ratio, "AspectRatio", "ratio")?;
-                    ratio = Some(d.f64()?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown AspectRatio key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("AspectRatio missing kind"))?;
-        let no_ratio = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "AspectRatio.{k} must not carry ratio"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use aspect_ratio as k;
+        let (mut r, disc) = UnionReader::begin(d, "AspectRatio")?;
+        let v = match disc {
+            k::R1To1 => Self::R1To1,
+            k::R16To9 => Self::R16To9,
+            k::R4To3 => Self::R4To3,
+            k::R21To9 => Self::R21To9,
+            k::R3To2 => Self::R3To2,
+            k::R2To1 => Self::R2To1,
+            k::R9To16 => Self::R9To16,
+            k::R3To4 => Self::R3To4,
+            k::Custom => Self::Custom {
+                ratio: r.req(k::Custom::ratio, "ratio", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "1:1" => {
-                no_ratio(ratio.is_some(), "1:1")?;
-                Ok(AspectRatio::R1To1)
-            }
-            "16:9" => {
-                no_ratio(ratio.is_some(), "16:9")?;
-                Ok(AspectRatio::R16To9)
-            }
-            "4:3" => {
-                no_ratio(ratio.is_some(), "4:3")?;
-                Ok(AspectRatio::R4To3)
-            }
-            "21:9" => {
-                no_ratio(ratio.is_some(), "21:9")?;
-                Ok(AspectRatio::R21To9)
-            }
-            "3:2" => {
-                no_ratio(ratio.is_some(), "3:2")?;
-                Ok(AspectRatio::R3To2)
-            }
-            "2:1" => {
-                no_ratio(ratio.is_some(), "2:1")?;
-                Ok(AspectRatio::R2To1)
-            }
-            "9:16" => {
-                no_ratio(ratio.is_some(), "9:16")?;
-                Ok(AspectRatio::R9To16)
-            }
-            "3:4" => {
-                no_ratio(ratio.is_some(), "3:4")?;
-                Ok(AspectRatio::R3To4)
-            }
-            "custom" => Ok(AspectRatio::Custom {
-                ratio: ratio.ok_or_else(|| {
-                    minicbor::decode::Error::message("AspectRatio.custom missing ratio")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown AspectRatio.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -1902,116 +1802,63 @@ pub enum TableColumnWidth {
     Fr { value: u8 },
 }
 
+wire_union_meta! {
+    TableColumnWidth => table_column_width {
+        Auto = 0 => "auto",
+        MinContent = 1 => "min_content",
+        MaxContent = 2 => "max_content",
+        Px = 3 => "px" {
+            value = 1: "u32",
+        },
+        Fr = 4 => "fr" {
+            value = 1: "u8",
+        },
+    }
+}
+
 impl<C> Encode<C> for TableColumnWidth {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use table_column_width as k;
         match self {
-            TableColumnWidth::Auto => {
-                e.map(1)?;
-                e.str("kind")?.str("auto")?;
+            Self::Auto => UnionWriter::new(e, k::Auto, 0)?.end(),
+            Self::MinContent => UnionWriter::new(e, k::MinContent, 0)?.end(),
+            Self::MaxContent => UnionWriter::new(e, k::MaxContent, 0)?.end(),
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
-            TableColumnWidth::MinContent => {
-                e.map(1)?;
-                e.str("kind")?.str("min_content")?;
-            }
-            TableColumnWidth::MaxContent => {
-                e.map(1)?;
-                e.str("kind")?.str("max_content")?;
-            }
-            TableColumnWidth::Px { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u32(*value)?;
-            }
-            TableColumnWidth::Fr { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("fr")?;
-                e.str("value")?.u8(*value)?;
+            Self::Fr { value } => {
+                let mut w = UnionWriter::new(e, k::Fr, 1)?;
+                w.field(k::Fr::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for TableColumnWidth {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<u64> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "TableColumnWidth", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "TableColumnWidth", "value")?;
-                    value = Some(d.u64()?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown TableColumnWidth key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("TableColumnWidth missing kind"))?;
-        let no_val = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "TableColumnWidth.{k} must not carry value"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use table_column_width as k;
+        let (mut r, disc) = UnionReader::begin(d, "TableColumnWidth")?;
+        let v = match disc {
+            k::Auto => Self::Auto,
+            k::MinContent => Self::MinContent,
+            k::MaxContent => Self::MaxContent,
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            k::Fr => Self::Fr {
+                value: r.req(k::Fr::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "auto" => {
-                no_val(value.is_some(), "auto")?;
-                Ok(TableColumnWidth::Auto)
-            }
-            "min_content" => {
-                no_val(value.is_some(), "min_content")?;
-                Ok(TableColumnWidth::MinContent)
-            }
-            "max_content" => {
-                no_val(value.is_some(), "max_content")?;
-                Ok(TableColumnWidth::MaxContent)
-            }
-            "px" => Ok(TableColumnWidth::Px {
-                value: value
-                    .ok_or_else(|| {
-                        minicbor::decode::Error::message("TableColumnWidth.px missing value")
-                    })?
-                    .try_into()
-                    .map_err(|_| {
-                        minicbor::decode::Error::message(
-                            "TableColumnWidth.px value out of u32 range",
-                        )
-                    })?,
-            }),
-            "fr" => Ok(TableColumnWidth::Fr {
-                value: value
-                    .ok_or_else(|| {
-                        minicbor::decode::Error::message("TableColumnWidth.fr missing value")
-                    })?
-                    .try_into()
-                    .map_err(|_| {
-                        minicbor::decode::Error::message(
-                            "TableColumnWidth.fr value out of u8 range",
-                        )
-                    })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown TableColumnWidth.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -2038,176 +1885,90 @@ pub enum HeatmapScale {
     },
 }
 
+wire_union_meta! {
+    HeatmapScale => heatmap_scale {
+        Linear = 0 => "linear" {
+            min = 1: "f64",
+            max = 2: "f64",
+            color_from = 3: "Enum<Tone>",
+            color_to = 4: "Enum<Tone>",
+        },
+        Logarithmic = 1 => "logarithmic" {
+            min = 1: "f64",
+            max = 2: "f64",
+            base = 3: "f64",
+        },
+        Categorical = 2 => "categorical" {
+            buckets = 1: "Array<Inline<HeatmapBucket>>",
+        },
+    }
+}
+
 impl<C> Encode<C> for HeatmapScale {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+    ) -> Result<(), EncodeError<W::Error>> {
+        use heatmap_scale as k;
         match self {
-            HeatmapScale::Linear {
+            Self::Linear {
                 min,
                 max,
                 color_from,
                 color_to,
             } => {
-                // Keys with full encoded prefix:
-                //   "max"=0x63 6d 61.., "min"=0x63 6d 69..,
-                //   "kind"=0x64 6b.., "color_to"=0x68 63.., "color_from"=0x6a 63..
-                // Canonical sort: max < min < kind < color_to < color_from.
-                e.map(5)?;
-                e.str("max")?.f64(*max)?;
-                e.str("min")?.f64(*min)?;
-                e.str("kind")?.str("linear")?;
-                e.str("color_to")?;
-                color_to.encode(e, ctx)?;
-                e.str("color_from")?;
-                color_from.encode(e, ctx)?;
+                let mut w = UnionWriter::new(e, k::Linear, 4)?;
+                w.field(k::Linear::min, min, ctx)?;
+                w.field(k::Linear::max, max, ctx)?;
+                w.field(k::Linear::color_from, color_from, ctx)?;
+                w.field(k::Linear::color_to, color_to, ctx)?;
+                w.end()
             }
-            HeatmapScale::Logarithmic { min, max, base } => {
-                // Keys: base(0x64..), kind(0x64..), max(0x63..), min(0x63..).
-                // Sort: max(0x63 6d 61) < min(0x63 6d 69) < base(0x64 62) < kind(0x64 6b).
-                e.map(4)?;
-                e.str("max")?.f64(*max)?;
-                e.str("min")?.f64(*min)?;
-                e.str("base")?.f64(*base)?;
-                e.str("kind")?.str("logarithmic")?;
+            Self::Logarithmic { min, max, base } => {
+                let mut w = UnionWriter::new(e, k::Logarithmic, 3)?;
+                w.field(k::Logarithmic::min, min, ctx)?;
+                w.field(k::Logarithmic::max, max, ctx)?;
+                w.field(k::Logarithmic::base, base, ctx)?;
+                w.end()
             }
-            HeatmapScale::Categorical { buckets } => {
-                // Keys: buckets(0x67..), kind(0x64..). Sort: kind < buckets.
-                e.map(2)?;
-                e.str("kind")?.str("categorical")?;
-                e.str("buckets")?;
-                e.array(buckets.len() as u64)?;
-                for b in buckets {
-                    b.encode(e, ctx)?;
-                }
+            Self::Categorical { buckets } => {
+                let mut w = UnionWriter::new(e, k::Categorical, 1)?;
+                w.field(k::Categorical::buckets, buckets, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for HeatmapScale {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut min: Option<f64> = None;
-        let mut max: Option<f64> = None;
-        let mut color_from: Option<Tone> = None;
-        let mut color_to: Option<Tone> = None;
-        let mut base: Option<f64> = None;
-        let mut buckets: Option<Vec<HeatmapBucket>> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "HeatmapScale", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "min" => {
-                    assert_no_dup_tstr(&min, "HeatmapScale", "min")?;
-                    min = Some(d.f64()?);
-                }
-                "max" => {
-                    assert_no_dup_tstr(&max, "HeatmapScale", "max")?;
-                    max = Some(d.f64()?);
-                }
-                "color_from" => {
-                    assert_no_dup_tstr(&color_from, "HeatmapScale", "color_from")?;
-                    color_from = Some(Tone::decode(d, ctx)?);
-                }
-                "color_to" => {
-                    assert_no_dup_tstr(&color_to, "HeatmapScale", "color_to")?;
-                    color_to = Some(Tone::decode(d, ctx)?);
-                }
-                "base" => {
-                    assert_no_dup_tstr(&base, "HeatmapScale", "base")?;
-                    base = Some(d.f64()?);
-                }
-                "buckets" => {
-                    assert_no_dup_tstr(&buckets, "HeatmapScale", "buckets")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(HeatmapBucket::decode(d, ctx)?);
-                    }
-                    buckets = Some(v);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown HeatmapScale key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("HeatmapScale missing kind"))?;
-        match kind.as_str() {
-            "linear" => {
-                if base.is_some() || buckets.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "HeatmapScale.linear must not carry base/buckets",
-                    ));
-                }
-                Ok(HeatmapScale::Linear {
-                    min: min.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.linear missing min")
-                    })?,
-                    max: max.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.linear missing max")
-                    })?,
-                    color_from: color_from.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.linear missing color_from")
-                    })?,
-                    color_to: color_to.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.linear missing color_to")
-                    })?,
-                })
-            }
-            "logarithmic" => {
-                if color_from.is_some() || color_to.is_some() || buckets.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "HeatmapScale.logarithmic must not carry color_from/color_to/buckets",
-                    ));
-                }
-                Ok(HeatmapScale::Logarithmic {
-                    min: min.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.logarithmic missing min")
-                    })?,
-                    max: max.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.logarithmic missing max")
-                    })?,
-                    base: base.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.logarithmic missing base")
-                    })?,
-                })
-            }
-            "categorical" => {
-                if min.is_some()
-                    || max.is_some()
-                    || color_from.is_some()
-                    || color_to.is_some()
-                    || base.is_some()
-                {
-                    return Err(minicbor::decode::Error::message(
-                        "HeatmapScale.categorical must only carry buckets",
-                    ));
-                }
-                Ok(HeatmapScale::Categorical {
-                    buckets: buckets.ok_or_else(|| {
-                        minicbor::decode::Error::message("HeatmapScale.categorical missing buckets")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown HeatmapScale.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use heatmap_scale as k;
+        let (mut r, disc) = UnionReader::begin(d, "HeatmapScale")?;
+        let v = match disc {
+            k::Linear => Self::Linear {
+                min: r.req(k::Linear::min, "min", ctx)?,
+                max: r.req(k::Linear::max, "max", ctx)?,
+                color_from: r.req(k::Linear::color_from, "color_from", ctx)?,
+                color_to: r.req(k::Linear::color_to, "color_to", ctx)?,
+            },
+            k::Logarithmic => Self::Logarithmic {
+                min: r.req(k::Logarithmic::min, "min", ctx)?,
+                max: r.req(k::Logarithmic::max, "max", ctx)?,
+                base: r.req(k::Logarithmic::base, "base", ctx)?,
+            },
+            k::Categorical => Self::Categorical {
+                buckets: r.req_list(
+                    k::Categorical::buckets,
+                    HEATMAP_MAX_BUCKETS,
+                    "buckets",
+                    ctx,
+                )?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -2227,117 +1988,61 @@ pub enum DatePresetResolve {
     Custom { offset_days: i32 },
 }
 
+wire_union_meta! {
+    DatePresetResolve => date_preset_resolve {
+        Today = 0 => "today",
+        Yesterday = 1 => "yesterday",
+        Last7Days = 2 => "last_7_days",
+        Last30Days = 3 => "last_30_days",
+        ThisMonth = 4 => "this_month",
+        LastMonth = 5 => "last_month",
+        Custom = 6 => "custom" {
+            offset_days = 1: "i32",
+        },
+    }
+}
+
 impl<C> Encode<C> for DatePresetResolve {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use date_preset_resolve as k;
         match self {
-            DatePresetResolve::Today => {
-                e.map(1)?;
-                e.str("kind")?.str("today")?;
-            }
-            DatePresetResolve::Yesterday => {
-                e.map(1)?;
-                e.str("kind")?.str("yesterday")?;
-            }
-            DatePresetResolve::Last7Days => {
-                e.map(1)?;
-                e.str("kind")?.str("last_7_days")?;
-            }
-            DatePresetResolve::Last30Days => {
-                e.map(1)?;
-                e.str("kind")?.str("last_30_days")?;
-            }
-            DatePresetResolve::ThisMonth => {
-                e.map(1)?;
-                e.str("kind")?.str("this_month")?;
-            }
-            DatePresetResolve::LastMonth => {
-                e.map(1)?;
-                e.str("kind")?.str("last_month")?;
-            }
-            DatePresetResolve::Custom { offset_days } => {
-                // Keys: kind(0x64..), offset_days(0x6b..). Sort: kind < offset_days.
-                e.map(2)?;
-                e.str("kind")?.str("custom")?;
-                e.str("offset_days")?.i32(*offset_days)?;
+            Self::Today => UnionWriter::new(e, k::Today, 0)?.end(),
+            Self::Yesterday => UnionWriter::new(e, k::Yesterday, 0)?.end(),
+            Self::Last7Days => UnionWriter::new(e, k::Last7Days, 0)?.end(),
+            Self::Last30Days => UnionWriter::new(e, k::Last30Days, 0)?.end(),
+            Self::ThisMonth => UnionWriter::new(e, k::ThisMonth, 0)?.end(),
+            Self::LastMonth => UnionWriter::new(e, k::LastMonth, 0)?.end(),
+            Self::Custom { offset_days } => {
+                let mut w = UnionWriter::new(e, k::Custom, 1)?;
+                w.field(k::Custom::offset_days, offset_days, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for DatePresetResolve {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut offset_days: Option<i32> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "DatePresetResolve", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "offset_days" => {
-                    assert_no_dup_tstr(&offset_days, "DatePresetResolve", "offset_days")?;
-                    offset_days = Some(d.i32()?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown DatePresetResolve key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("DatePresetResolve missing kind"))?;
-        let no_offset = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "DatePresetResolve.{k} must not carry offset_days"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use date_preset_resolve as k;
+        let (mut r, disc) = UnionReader::begin(d, "DatePresetResolve")?;
+        let v = match disc {
+            k::Today => Self::Today,
+            k::Yesterday => Self::Yesterday,
+            k::Last7Days => Self::Last7Days,
+            k::Last30Days => Self::Last30Days,
+            k::ThisMonth => Self::ThisMonth,
+            k::LastMonth => Self::LastMonth,
+            k::Custom => Self::Custom {
+                offset_days: r.req(k::Custom::offset_days, "offset_days", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "today" => {
-                no_offset(offset_days.is_some(), "today")?;
-                Ok(DatePresetResolve::Today)
-            }
-            "yesterday" => {
-                no_offset(offset_days.is_some(), "yesterday")?;
-                Ok(DatePresetResolve::Yesterday)
-            }
-            "last_7_days" => {
-                no_offset(offset_days.is_some(), "last_7_days")?;
-                Ok(DatePresetResolve::Last7Days)
-            }
-            "last_30_days" => {
-                no_offset(offset_days.is_some(), "last_30_days")?;
-                Ok(DatePresetResolve::Last30Days)
-            }
-            "this_month" => {
-                no_offset(offset_days.is_some(), "this_month")?;
-                Ok(DatePresetResolve::ThisMonth)
-            }
-            "last_month" => {
-                no_offset(offset_days.is_some(), "last_month")?;
-                Ok(DatePresetResolve::LastMonth)
-            }
-            "custom" => Ok(DatePresetResolve::Custom {
-                offset_days: offset_days.ok_or_else(|| {
-                    minicbor::decode::Error::message("DatePresetResolve.custom missing offset_days")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown DatePresetResolve.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -2375,42 +2080,90 @@ mod tests_chunk_1_7b {
         assert_eq!(b1, b2);
     }
 
-    #[test]
-    fn split_size_decode_value_before_kind() {
-        // Wire form with `value` BEFORE `kind` (non-canonical order on input,
-        // host validator handles canonical wire enforcement separately).
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .f64(42.5)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("percent")
-            .unwrap();
-        let v: SplitSize = minicbor::decode(&buf).unwrap();
-        assert_eq!(v, SplitSize::Percent { value: 42.5 });
+    fn ui_path(key: &str) -> StatePath {
+        use crate::protocol::ui::bind::PathSegment;
+        StatePath::new(vec![
+            PathSegment::Key("__ui".into()),
+            PathSegment::Key(key.into()),
+        ])
     }
 
-    #[test]
-    fn split_size_decode_px_value_before_kind() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u32(120)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap();
-        let v: SplitSize = minicbor::decode(&buf).unwrap();
-        assert_eq!(v, SplitSize::Px { value: 120 });
+    fn sort_presets_roundtrip_and_rules(base: CollectionQuery) {
+        use crate::protocol::ui::bind::PathSegment;
+        let key = |field: &str, direction| QuerySortKey {
+            field: field.into(),
+            direction,
+        };
+        let with_presets = CollectionQuery {
+            sort_presets: vec![
+                QuerySortPreset {
+                    id: "updated".into(),
+                    sort: vec![key("updated_at", SortDirection::Desc)],
+                },
+                QuerySortPreset {
+                    id: "pinned".into(),
+                    sort: vec![
+                        key("pinned", SortDirection::Desc),
+                        key("updated_at", SortDirection::Desc),
+                    ],
+                },
+            ],
+            sort_preset_path: Some(ui_path("sort")),
+            ..base
+        };
+        assert_eq!(with_presets.validate(), Ok(()));
+        rt(with_presets.clone());
+        let bytes = minicbor::to_vec(&with_presets).unwrap();
+        assert_eq!(bytes[0], 0xa6, "keys 4 and 5 are written");
+        rt(QuerySortPreset {
+            id: "a".into(),
+            sort: vec![key("t", SortDirection::Asc)],
+        });
+
+        let refused = [
+            CollectionQuery {
+                sort_preset_path: None,
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_presets: vec![],
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_preset_path: Some(StatePath::new(vec![PathSegment::Key("sort".into())])),
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_presets: vec![with_presets.sort_presets[0].clone(); 2],
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_presets: vec![QuerySortPreset {
+                    id: "x".into(),
+                    sort: vec![],
+                }],
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_presets: vec![QuerySortPreset {
+                    id: "Bad Id".into(),
+                    sort: vec![key("t", SortDirection::Asc)],
+                }],
+                ..with_presets.clone()
+            },
+            CollectionQuery {
+                sort_presets: (0..=QUERY_MAX_SORT_PRESETS)
+                    .map(|i| QuerySortPreset {
+                        id: format!("p{i}"),
+                        sort: vec![key("t", SortDirection::Asc)],
+                    })
+                    .collect(),
+                ..with_presets
+            },
+        ];
+        for q in refused {
+            assert!(q.validate().is_err(), "{q:?}");
+        }
     }
 
     fn empty_comp() -> Component {
@@ -2440,70 +2193,6 @@ mod tests_chunk_1_7b {
     }
 
     #[test]
-    fn dimension_token_decode_value_before_kind() {
-        // Non-canonical key order on input (`value` before `kind`) must decode
-        // for both the numeric and the spacing-token variants.
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("md")
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("spacing")
-            .unwrap();
-        let v: DimensionToken = minicbor::decode(&buf).unwrap();
-        assert_eq!(v, DimensionToken::Spacing { value: Spacing::Md });
-
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u32(320)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap();
-        let v: DimensionToken = minicbor::decode(&buf).unwrap();
-        assert_eq!(v, DimensionToken::Px { value: 320 });
-    }
-
-    #[test]
-    fn dimension_token_spacing_unknown_token_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("spacing")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("gigantic")
-            .unwrap();
-        let res: Result<DimensionToken, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn dimension_token_auto_with_value_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2).unwrap();
-        enc.str("kind").unwrap().str("auto").unwrap();
-        enc.str("value").unwrap().u32(1).unwrap();
-        let res: Result<DimensionToken, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
     fn aspect_ratio_all_variants_roundtrip() {
         for r in [
             AspectRatio::R1To1,
@@ -2518,17 +2207,6 @@ mod tests_chunk_1_7b {
             rt(r);
         }
         rt(AspectRatio::Custom { ratio: 1.618 });
-    }
-
-    #[test]
-    fn aspect_ratio_unit_with_ratio_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2).unwrap();
-        enc.str("kind").unwrap().str("1:1").unwrap();
-        enc.str("ratio").unwrap().f32(2.0).unwrap();
-        let res: Result<AspectRatio, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 
     #[test]
@@ -2643,7 +2321,98 @@ mod tests_chunk_1_7b {
             sortable: true,
             hidden_by_default: false,
             sticky_left: true,
+            template_id: None,
         });
+        let custom = TableColumn {
+            id: "c2".into(),
+            header: BindRef::Literal(Value::Text("Note".into())),
+            field_path: vec![PathSegment::Key("note".into())],
+            width: TableColumnWidth::Auto,
+            render: ColumnRender::CustomTemplate,
+            format: None,
+            align: None,
+            sortable: false,
+            hidden_by_default: false,
+            sticky_left: false,
+            template_id: Some("note_cell".into()),
+        };
+        assert_eq!(custom.validate_template(), Ok(()));
+        rt(custom.clone());
+        assert!(TableColumn {
+            template_id: None,
+            ..custom.clone()
+        }
+        .validate_template()
+        .is_err());
+        assert!(TableColumn {
+            render: ColumnRender::Text,
+            ..custom
+        }
+        .validate_template()
+        .is_err());
+        rt(I18nArg {
+            name: "count".into(),
+            value: BindRef::Literal(Value::U64(3)),
+        });
+        let query = CollectionQuery {
+            conditions: vec![QueryCondition {
+                field: "tags".into(),
+                op: super::super::tokens::QueryOp::Contains,
+                value: BindRef::Literal(Value::Text("pilne".into())),
+            }],
+            sort: vec![QuerySortKey {
+                field: "title".into(),
+                direction: super::super::tokens::SortDirection::Asc,
+            }],
+            text_fields: vec!["title".into()],
+            text: Some(BindRef::Literal(Value::Text("żółw".into()))),
+            sort_presets: vec![],
+            sort_preset_path: None,
+        };
+        assert_eq!(query.validate(), Ok(()));
+        rt(query.clone());
+        // Without presets only keys 0-3 are written (N2 bytes).
+        let plain = minicbor::to_vec(&query).unwrap();
+        assert_eq!(plain[0], 0xa4);
+        assert!(CollectionQuery {
+            text_fields: vec![],
+            ..query.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(CollectionQuery {
+            conditions: vec![QueryCondition {
+                field: "x".into(),
+                op: super::super::tokens::QueryOp::Eq,
+                value: BindRef::I18n {
+                    key: "k".into(),
+                    args: vec![],
+                },
+            }],
+            ..query.clone()
+        }
+        .validate()
+        .is_err());
+        let subtree = |root: &str| CollectionQuery {
+            conditions: vec![QueryCondition {
+                field: "folder_id".into(),
+                op: super::super::tokens::QueryOp::In,
+                value: BindRef::CollectionField {
+                    collection_id: "folders".into(),
+                    id_path: StatePath {
+                        segments: vec![
+                            super::super::bind::PathSegment::Key(root.into()),
+                            super::super::bind::PathSegment::Key("folder".into()),
+                        ],
+                    },
+                    field: "subtree".into(),
+                },
+            }],
+            ..query.clone()
+        };
+        assert!(subtree("__ui").validate().is_ok());
+        assert!(subtree("__item").validate().is_err());
+        sort_presets_roundtrip_and_rules(query);
         rt(ChartSeries {
             id: "s".into(),
             name: BindRef::Literal(Value::Text("X".into())),
@@ -2807,113 +2576,55 @@ pub enum BorderToken {
     Accent { tone: Tone },
 }
 
+wire_union_meta! {
+    BorderToken => border_token {
+        None = 0 => "none",
+        Hairline = 1 => "hairline",
+        Thin = 2 => "thin",
+        Strong = 3 => "strong",
+        Accent = 4 => "accent" {
+            tone = 1: "Enum<Tone>",
+        },
+    }
+}
+
 impl<C> Encode<C> for BorderToken {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+    ) -> Result<(), EncodeError<W::Error>> {
+        use border_token as k;
         match self {
-            BorderToken::None => {
-                e.map(1)?;
-                e.str("kind")?.str("none")?;
-            }
-            BorderToken::Hairline => {
-                e.map(1)?;
-                e.str("kind")?.str("hairline")?;
-            }
-            BorderToken::Thin => {
-                e.map(1)?;
-                e.str("kind")?.str("thin")?;
-            }
-            BorderToken::Strong => {
-                e.map(1)?;
-                e.str("kind")?.str("strong")?;
-            }
-            BorderToken::Accent { tone } => {
-                e.map(2)?;
-                e.str("kind")?.str("accent")?;
-                e.str("tone")?;
-                tone.encode(e, ctx)?;
+            Self::None => UnionWriter::new(e, k::None, 0)?.end(),
+            Self::Hairline => UnionWriter::new(e, k::Hairline, 0)?.end(),
+            Self::Thin => UnionWriter::new(e, k::Thin, 0)?.end(),
+            Self::Strong => UnionWriter::new(e, k::Strong, 0)?.end(),
+            Self::Accent { tone } => {
+                let mut w = UnionWriter::new(e, k::Accent, 1)?;
+                w.field(k::Accent::tone, tone, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for BorderToken {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut tone: Option<Tone> = None;
-        let mut seen_kind = false;
-        let mut seen_tone = false;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    if seen_kind {
-                        return Err(minicbor::decode::Error::message(
-                            "BorderToken: duplicate `kind` key",
-                        ));
-                    }
-                    seen_kind = true;
-                    kind = Some(d.str()?.to_string());
-                }
-                "tone" => {
-                    if seen_tone {
-                        return Err(minicbor::decode::Error::message(
-                            "BorderToken: duplicate `tone` key",
-                        ));
-                    }
-                    seen_tone = true;
-                    tone = Some(Tone::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown BorderToken key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("BorderToken missing kind"))?;
-        let no_tone = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "BorderToken.{k} must not carry tone"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use border_token as k;
+        let (mut r, disc) = UnionReader::begin(d, "BorderToken")?;
+        let v = match disc {
+            k::None => Self::None,
+            k::Hairline => Self::Hairline,
+            k::Thin => Self::Thin,
+            k::Strong => Self::Strong,
+            k::Accent => Self::Accent {
+                tone: r.req(k::Accent::tone, "tone", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "none" => {
-                no_tone(tone.is_some(), "none")?;
-                Ok(BorderToken::None)
-            }
-            "hairline" => {
-                no_tone(tone.is_some(), "hairline")?;
-                Ok(BorderToken::Hairline)
-            }
-            "thin" => {
-                no_tone(tone.is_some(), "thin")?;
-                Ok(BorderToken::Thin)
-            }
-            "strong" => {
-                no_tone(tone.is_some(), "strong")?;
-                Ok(BorderToken::Strong)
-            }
-            "accent" => Ok(BorderToken::Accent {
-                tone: tone.ok_or_else(|| {
-                    minicbor::decode::Error::message("BorderToken.accent missing tone")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown BorderToken.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -2936,130 +2647,67 @@ fn validate_split_percent(value: f64) -> Result<(), &'static str> {
     if !value.is_finite() {
         return Err("SplitSize.percent value must be finite (no NaN/Inf)");
     }
-    if !(0.0..=100.0).contains(&value) {
+    if !super::limits::admits("SplitSize", "Percent", "value", value) {
         return Err("SplitSize.percent value out of range 0.0..=100.0");
     }
     Ok(())
 }
 
+wire_union_meta! {
+    SplitSize => split_size {
+        Auto = 0 => "auto",
+        Px = 1 => "px" {
+            value = 1: "u32",
+        },
+        Percent = 2 => "percent" {
+            value = 1: "f64",
+        },
+    }
+}
+
 impl<C> Encode<C> for SplitSize {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use split_size as k;
         match self {
-            SplitSize::Auto => {
-                e.map(1)?;
-                e.str("kind")?.str("auto")?;
+            Self::Auto => UnionWriter::new(e, k::Auto, 0)?.end(),
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
-            SplitSize::Px { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u32(*value)?;
-            }
-            SplitSize::Percent { value } => {
-                validate_split_percent(*value).map_err(minicbor::encode::Error::message)?;
-                e.map(2)?;
-                e.str("kind")?.str("percent")?;
-                e.str("value")?.f64(*value)?;
+            Self::Percent { value } => {
+                validate_split_percent(*value).map_err(EncodeError::message)?;
+                let mut w = UnionWriter::new(e, k::Percent, 1)?;
+                w.field(k::Percent::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for SplitSize {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        // Two-pass approach: buffer `value` as a generic `Value` regardless of
-        // key order, then resolve to u32/f64 in the variant match below using
-        // `kind`. This makes the decoder independent of `kind` vs `value`
-        // ordering on the wire.
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        let mut seen_kind = false;
-        let mut seen_value = false;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    if seen_kind {
-                        return Err(minicbor::decode::Error::message(
-                            "SplitSize: duplicate `kind` key",
-                        ));
-                    }
-                    seen_kind = true;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    if seen_value {
-                        return Err(minicbor::decode::Error::message(
-                            "SplitSize: duplicate `value` key",
-                        ));
-                    }
-                    seen_value = true;
-                    value = Some(Value::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown SplitSize key: {other}"
-                    )))
-                }
-            }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use split_size as k;
+        let (mut r, disc) = UnionReader::begin(d, "SplitSize")?;
+        let v = match disc {
+            k::Auto => Self::Auto,
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            k::Percent => Self::Percent {
+                value: r.req(k::Percent::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        if let Self::Percent { value } = v {
+            validate_split_percent(value).map_err(DecodeError::message)?;
         }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("SplitSize missing kind"))?;
-        match kind.as_str() {
-            "auto" => {
-                if value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "SplitSize.auto must not carry value",
-                    ));
-                }
-                Ok(SplitSize::Auto)
-            }
-            "px" => {
-                let v = value.ok_or_else(|| {
-                    minicbor::decode::Error::message("SplitSize.px missing value")
-                })?;
-                let n: u32 = match v {
-                    Value::U64(n) => u32::try_from(n).map_err(|_| {
-                        minicbor::decode::Error::message("SplitSize.px value out of u32 range")
-                    })?,
-                    _ => {
-                        return Err(minicbor::decode::Error::message(
-                            "SplitSize.px value must be a non-negative integer",
-                        ))
-                    }
-                };
-                Ok(SplitSize::Px { value: n })
-            }
-            "percent" => {
-                let v = value.ok_or_else(|| {
-                    minicbor::decode::Error::message("SplitSize.percent missing value")
-                })?;
-                // Strict: percent value MUST be CBOR float (RFC 8949 major
-                // type 7 float). Integer encodings are rejected - the SDK
-                // contract is `Percent { value: f64 }` and accepting integers
-                // would silently widen on encode/decode round-trip.
-                let f: f64 = match v {
-                    Value::F64(f) => f,
-                    _ => {
-                        return Err(minicbor::decode::Error::message(
-                            "SplitSize.percent value must be a CBOR float (f64)",
-                        ))
-                    }
-                };
-                validate_split_percent(f).map_err(minicbor::decode::Error::message)?;
-                Ok(SplitSize::Percent { value: f })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown SplitSize.kind: {other}"
-            ))),
-        }
+        Ok(v)
     }
 }
 
@@ -3078,127 +2726,66 @@ pub enum GridCol {
     Px { value: u32 },
 }
 
+wire_union_meta! {
+    GridCol => grid_col {
+        Auto = 0 => "auto",
+        Fill = 1 => "fill",
+        MinContent = 2 => "min_content",
+        MaxContent = 3 => "max_content",
+        Fr = 4 => "fr" {
+            value = 1: "u8",
+        },
+        Px = 5 => "px" {
+            value = 1: "u32",
+        },
+    }
+}
+
 impl<C> Encode<C> for GridCol {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use grid_col as k;
         match self {
-            GridCol::Auto => {
-                e.map(1)?;
-                e.str("kind")?.str("auto")?;
+            Self::Auto => UnionWriter::new(e, k::Auto, 0)?.end(),
+            Self::Fill => UnionWriter::new(e, k::Fill, 0)?.end(),
+            Self::MinContent => UnionWriter::new(e, k::MinContent, 0)?.end(),
+            Self::MaxContent => UnionWriter::new(e, k::MaxContent, 0)?.end(),
+            Self::Fr { value } => {
+                let mut w = UnionWriter::new(e, k::Fr, 1)?;
+                w.field(k::Fr::value, value, ctx)?;
+                w.end()
             }
-            GridCol::Fill => {
-                e.map(1)?;
-                e.str("kind")?.str("fill")?;
-            }
-            GridCol::MinContent => {
-                e.map(1)?;
-                e.str("kind")?.str("min_content")?;
-            }
-            GridCol::MaxContent => {
-                e.map(1)?;
-                e.str("kind")?.str("max_content")?;
-            }
-            GridCol::Fr { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("fr")?;
-                e.str("value")?.u8(*value)?;
-            }
-            GridCol::Px { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u32(*value)?;
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for GridCol {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<u64> = None;
-        let mut seen_kind = false;
-        let mut seen_value = false;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    if seen_kind {
-                        return Err(minicbor::decode::Error::message(
-                            "GridCol: duplicate `kind` key",
-                        ));
-                    }
-                    seen_kind = true;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    if seen_value {
-                        return Err(minicbor::decode::Error::message(
-                            "GridCol: duplicate `value` key",
-                        ));
-                    }
-                    seen_value = true;
-                    value = Some(d.u64()?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown GridCol key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind = kind.ok_or_else(|| minicbor::decode::Error::message("GridCol missing kind"))?;
-        let no_val = |has: bool, k: &str| -> Result<(), minicbor::decode::Error> {
-            if has {
-                return Err(minicbor::decode::Error::message(format!(
-                    "GridCol.{k} must not carry value"
-                )));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use grid_col as k;
+        let (mut r, disc) = UnionReader::begin(d, "GridCol")?;
+        let v = match disc {
+            k::Auto => Self::Auto,
+            k::Fill => Self::Fill,
+            k::MinContent => Self::MinContent,
+            k::MaxContent => Self::MaxContent,
+            k::Fr => Self::Fr {
+                value: r.req(k::Fr::value, "value", ctx)?,
+            },
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "auto" => {
-                no_val(value.is_some(), "auto")?;
-                Ok(GridCol::Auto)
-            }
-            "fill" => {
-                no_val(value.is_some(), "fill")?;
-                Ok(GridCol::Fill)
-            }
-            "min_content" => {
-                no_val(value.is_some(), "min_content")?;
-                Ok(GridCol::MinContent)
-            }
-            "max_content" => {
-                no_val(value.is_some(), "max_content")?;
-                Ok(GridCol::MaxContent)
-            }
-            "fr" => Ok(GridCol::Fr {
-                value: value
-                    .ok_or_else(|| minicbor::decode::Error::message("GridCol.fr missing value"))?
-                    .try_into()
-                    .map_err(|_| {
-                        minicbor::decode::Error::message("GridCol.fr value out of u8 range")
-                    })?,
-            }),
-            "px" => Ok(GridCol::Px {
-                value: value
-                    .ok_or_else(|| minicbor::decode::Error::message("GridCol.px missing value"))?
-                    .try_into()
-                    .map_err(|_| {
-                        minicbor::decode::Error::message("GridCol.px value out of u32 range")
-                    })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown GridCol.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -3213,121 +2800,54 @@ pub enum GridTrack {
     Explicit { cols: Vec<GridCol> },
 }
 
+wire_union_meta! {
+    GridTrack => grid_track {
+        Equal = 0 => "equal" {
+            count = 1: "u8",
+        },
+        Explicit = 1 => "explicit" {
+            cols = 1: "Array<Inline<GridCol>>",
+        },
+    }
+}
+
 impl<C> Encode<C> for GridTrack {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+    ) -> Result<(), EncodeError<W::Error>> {
+        use grid_track as k;
         match self {
-            GridTrack::Equal { count } => {
-                // Keys: "count"(0x65..), "kind"(0x64..). Sort: kind < count.
-                e.map(2)?;
-                e.str("kind")?.str("equal")?;
-                e.str("count")?.u8(*count)?;
+            Self::Equal { count } => {
+                let mut w = UnionWriter::new(e, k::Equal, 1)?;
+                w.field(k::Equal::count, count, ctx)?;
+                w.end()
             }
-            GridTrack::Explicit { cols } => {
-                // Keys: "cols"(0x64..), "kind"(0x64..).
-                //   "cols" = 0x64 63.., "kind" = 0x64 6b.. → cols < kind.
-                e.map(2)?;
-                e.str("cols")?;
-                e.array(cols.len() as u64)?;
-                for col in cols {
-                    col.encode(e, ctx)?;
-                }
-                e.str("kind")?.str("explicit")?;
+            Self::Explicit { cols } => {
+                let mut w = UnionWriter::new(e, k::Explicit, 1)?;
+                w.field(k::Explicit::cols, cols, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for GridTrack {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut count: Option<u8> = None;
-        let mut cols: Option<Vec<GridCol>> = None;
-        let mut seen_kind = false;
-        let mut seen_count = false;
-        let mut seen_cols = false;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    if seen_kind {
-                        return Err(minicbor::decode::Error::message(
-                            "GridTrack: duplicate `kind` key",
-                        ));
-                    }
-                    seen_kind = true;
-                    kind = Some(d.str()?.to_string());
-                }
-                "count" => {
-                    if seen_count {
-                        return Err(minicbor::decode::Error::message(
-                            "GridTrack: duplicate `count` key",
-                        ));
-                    }
-                    seen_count = true;
-                    count = Some(d.u8()?);
-                }
-                "cols" => {
-                    if seen_cols {
-                        return Err(minicbor::decode::Error::message(
-                            "GridTrack: duplicate `cols` key",
-                        ));
-                    }
-                    seen_cols = true;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(GridCol::decode(d, ctx)?);
-                    }
-                    cols = Some(v);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown GridTrack key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("GridTrack missing kind"))?;
-        match kind.as_str() {
-            "equal" => {
-                if cols.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "GridTrack.equal must not carry cols",
-                    ));
-                }
-                Ok(GridTrack::Equal {
-                    count: count.ok_or_else(|| {
-                        minicbor::decode::Error::message("GridTrack.equal missing count")
-                    })?,
-                })
-            }
-            "explicit" => {
-                if count.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "GridTrack.explicit must not carry count",
-                    ));
-                }
-                Ok(GridTrack::Explicit {
-                    cols: cols.ok_or_else(|| {
-                        minicbor::decode::Error::message("GridTrack.explicit missing cols")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown GridTrack.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use grid_track as k;
+        let (mut r, disc) = UnionReader::begin(d, "GridTrack")?;
+        let v = match disc {
+            k::Equal => Self::Equal {
+                count: r.req(k::Equal::count, "count", ctx)?,
+            },
+            k::Explicit => Self::Explicit {
+                cols: r.req_list(k::Explicit::cols, GRID_MAX_COLUMNS, "cols", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -3348,75 +2868,54 @@ pub enum SpaceValue {
     Px { value: u16 },
 }
 
+wire_union_meta! {
+    SpaceValue => space_value {
+        Token = 0 => "token" {
+            value = 1: "Enum<Spacing>",
+        },
+        Px = 1 => "px" {
+            value = 1: "u16",
+        },
+    }
+}
+
 impl<C> Encode<C> for SpaceValue {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: kind(0x64..) < value(0x65..).
-        e.map(2)?;
+    ) -> Result<(), EncodeError<W::Error>> {
+        use space_value as k;
         match self {
-            SpaceValue::Token { value } => {
-                e.str("kind")?.str("token")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::Token { value } => {
+                let mut w = UnionWriter::new(e, k::Token, 1)?;
+                w.field(k::Token::value, value, ctx)?;
+                w.end()
             }
-            SpaceValue::Px { value } => {
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u16(*value)?;
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for SpaceValue {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        // Two-pass: buffer `value` as generic `Value` so decode stays
-        // independent of `kind` vs `value` ordering on the wire.
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "SpaceValue", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "SpaceValue", "value")?;
-                    value = Some(Value::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown SpaceValue key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("SpaceValue missing kind"))?;
-        let value =
-            value.ok_or_else(|| minicbor::decode::Error::message("SpaceValue missing value"))?;
-        match (kind.as_str(), value) {
-            ("token", Value::Text(s)) => Ok(SpaceValue::Token {
-                value: super::tokens::Spacing::from_wire(&s).ok_or_else(|| {
-                    minicbor::decode::Error::message("SpaceValue.token: unknown Spacing token")
-                })?,
-            }),
-            ("px", Value::U64(n)) => Ok(SpaceValue::Px {
-                value: u16::try_from(n).map_err(|_| {
-                    minicbor::decode::Error::message("SpaceValue.px value out of u16 range")
-                })?,
-            }),
-            (other, _) => Err(minicbor::decode::Error::message(format!(
-                "SpaceValue.kind '{other}' does not match value type"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use space_value as k;
+        let (mut r, disc) = UnionReader::begin(d, "SpaceValue")?;
+        let v = match disc {
+            k::Token => Self::Token {
+                value: r.req(k::Token::value, "value", ctx)?,
+            },
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -3440,73 +2939,54 @@ pub enum RadiusValue {
     Px { value: u16 },
 }
 
+wire_union_meta! {
+    RadiusValue => radius_value {
+        Token = 0 => "token" {
+            value = 1: "Enum<RadiusToken>",
+        },
+        Px = 1 => "px" {
+            value = 1: "u16",
+        },
+    }
+}
+
 impl<C> Encode<C> for RadiusValue {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: kind(0x64..) < value(0x65..).
-        e.map(2)?;
+    ) -> Result<(), EncodeError<W::Error>> {
+        use radius_value as k;
         match self {
-            RadiusValue::Token { value } => {
-                e.str("kind")?.str("token")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::Token { value } => {
+                let mut w = UnionWriter::new(e, k::Token, 1)?;
+                w.field(k::Token::value, value, ctx)?;
+                w.end()
             }
-            RadiusValue::Px { value } => {
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u16(*value)?;
+            Self::Px { value } => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for RadiusValue {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "RadiusValue", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "RadiusValue", "value")?;
-                    value = Some(Value::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown RadiusValue key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("RadiusValue missing kind"))?;
-        let value =
-            value.ok_or_else(|| minicbor::decode::Error::message("RadiusValue missing value"))?;
-        match (kind.as_str(), value) {
-            ("token", Value::Text(s)) => Ok(RadiusValue::Token {
-                value: super::tokens::RadiusToken::from_wire(&s).ok_or_else(|| {
-                    minicbor::decode::Error::message("RadiusValue.token: unknown RadiusToken")
-                })?,
-            }),
-            ("px", Value::U64(n)) => Ok(RadiusValue::Px {
-                value: u16::try_from(n).map_err(|_| {
-                    minicbor::decode::Error::message("RadiusValue.px value out of u16 range")
-                })?,
-            }),
-            (other, _) => Err(minicbor::decode::Error::message(format!(
-                "RadiusValue.kind '{other}' does not match value type"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use radius_value as k;
+        let (mut r, disc) = UnionReader::begin(d, "RadiusValue")?;
+        let v = match disc {
+            k::Token => Self::Token {
+                value: r.req(k::Token::value, "value", ctx)?,
+            },
+            k::Px => Self::Px {
+                value: r.req(k::Px::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -3531,71 +3011,50 @@ pub enum ContainerWidth {
     Px(u16),
 }
 
+wire_union_meta! {
+    ContainerWidth => container_width {
+        Token = 0 => "token" {
+            value = 1: "Enum<Breakpoint>",
+        },
+        Px = 1 => "px" {
+            value = 1: "u16",
+        },
+    }
+}
+
 impl<C> Encode<C> for ContainerWidth {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: kind(0x64..) < value(0x65..).
-        e.map(2)?;
+    ) -> Result<(), EncodeError<W::Error>> {
+        use container_width as k;
         match self {
-            ContainerWidth::Token(value) => {
-                e.str("kind")?.str("token")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::Token(value) => {
+                let mut w = UnionWriter::new(e, k::Token, 1)?;
+                w.field(k::Token::value, value, ctx)?;
+                w.end()
             }
-            ContainerWidth::Px(value) => {
-                e.str("kind")?.str("px")?;
-                e.str("value")?.u16(*value)?;
+            Self::Px(value) => {
+                let mut w = UnionWriter::new(e, k::Px, 1)?;
+                w.field(k::Px::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for ContainerWidth {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "ContainerWidth", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "ContainerWidth", "value")?;
-                    value = Some(Value::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown ContainerWidth key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("ContainerWidth missing kind"))?;
-        let value = value
-            .ok_or_else(|| minicbor::decode::Error::message("ContainerWidth missing value"))?;
-        match (kind.as_str(), value) {
-            ("token", Value::Text(s)) => Ok(ContainerWidth::Token(
-                super::tokens::Breakpoint::from_wire(&s).ok_or_else(|| {
-                    minicbor::decode::Error::message("ContainerWidth.token: unknown Breakpoint")
-                })?,
-            )),
-            ("px", Value::U64(n)) => Ok(ContainerWidth::Px(u16::try_from(n).map_err(|_| {
-                minicbor::decode::Error::message("ContainerWidth.px value out of u16 range")
-            })?)),
-            (other, _) => Err(minicbor::decode::Error::message(format!(
-                "ContainerWidth.kind '{other}' does not match value type"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use container_width as k;
+        let (mut r, disc) = UnionReader::begin(d, "ContainerWidth")?;
+        let v = match disc {
+            k::Token => Self::Token(r.req(k::Token::value, "value", ctx)?),
+            k::Px => Self::Px(r.req(k::Px::value, "value", ctx)?),
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -3888,6 +3347,26 @@ impl BoxStyle {
     }
 }
 
+/// Short leading text of a chip in its own tone, e.g. the "#" of a tag in
+/// the tag colour before a neutral name. `text` is 1-8 bytes (`limits.rs`).
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct ChipPrefix {
+    #[n(0)]
+    pub text: String,
+    #[n(1)]
+    pub tone: Option<super::tokens::Tone>,
+}
+
+impl ChipPrefix {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !super::limits::admits("ChipPrefix", "", "text", self.text.len() as f64) {
+            return Err("ChipPrefix: text must be 1..=8 bytes");
+        }
+        Ok(())
+    }
+}
+
 /// One responsive override applied when the CONTAINER's own width is `<=
 /// max_width`. Addon declares layout adaptation semantically (container-query
 /// style) instead of shipping media-query CSS. Every override field is optional;
@@ -3918,6 +3397,20 @@ pub struct ResponsiveRule {
     /// full-width once the row stacks into a column).
     #[n(9)]
     pub width: Option<DimensionToken>,
+    /// Below the threshold the container shows only while the state value at
+    /// this path is truthy (one zone of a narrow layout at a time).
+    #[n(10)]
+    pub hidden_unless: Option<StatePath>,
+    /// Below the threshold the container leaves the flow and becomes a
+    /// bottom sheet of this height (a phone's context panel).
+    #[n(11)]
+    pub sheet: Option<super::tokens::SheetDetent>,
+    /// Below the threshold the container's children wrap onto further lines
+    /// instead of staying one row. A row that hides children by
+    /// `Box.collapse_priority` on a wide screen shows all of them wrapped on
+    /// a phone.
+    #[n(12)]
+    pub wrap: Option<bool>,
 }
 
 impl ResponsiveRule {
@@ -3934,6 +3427,9 @@ impl ResponsiveRule {
             order: None,
             hidden: None,
             width: None,
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }
     }
 
@@ -3981,6 +3477,21 @@ impl ResponsiveRule {
         self.width = Some(v);
         self
     }
+
+    pub fn hidden_unless(mut self, v: StatePath) -> Self {
+        self.hidden_unless = Some(v);
+        self
+    }
+
+    pub fn sheet(mut self, v: super::tokens::SheetDetent) -> Self {
+        self.sheet = Some(v);
+        self
+    }
+
+    pub fn wrap(mut self, v: bool) -> Self {
+        self.wrap = Some(v);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -4009,79 +3520,6 @@ mod tests_box_style {
         rt(SpaceValue::Token { value: Spacing::Md });
         rt(SpaceValue::Px { value: 0 });
         rt(SpaceValue::Px { value: 65535 });
-    }
-
-    #[test]
-    fn space_value_kind_type_mismatch_rejected() {
-        // kind="px" but value is a string - must reject.
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("md")
-            .unwrap();
-        let res: Result<SpaceValue, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn space_value_unknown_token_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("token")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("gigantic")
-            .unwrap();
-        let res: Result<SpaceValue, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn space_value_px_out_of_u16_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u32(70_000)
-            .unwrap();
-        let res: Result<SpaceValue, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn space_value_decode_value_before_kind() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u16(12)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap();
-        let v: SpaceValue = minicbor::decode(&buf).unwrap();
-        assert_eq!(v, SpaceValue::Px { value: 12 });
     }
 
     #[test]
@@ -4157,24 +3595,6 @@ mod tests_box_style {
     }
 
     #[test]
-    fn container_width_kind_type_mismatch_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("px")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("md")
-            .unwrap();
-        let res: Result<ContainerWidth, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
     fn responsive_rule_full_roundtrip() {
         rt(ResponsiveRule::at(460u16)
             .direction(FlexDirection::Column)
@@ -4184,7 +3604,8 @@ mod tests_box_style {
             .padding(EdgeValues::all(Spacing::Md))
             .min_height(DimensionToken::Px { value: 120 })
             .order(-1)
-            .hidden(true));
+            .hidden(true)
+            .wrap(true));
     }
 
     #[test]

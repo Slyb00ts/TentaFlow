@@ -1,22 +1,64 @@
 // =============================================================================
 // Plik: addon/host_functions/web_research.rs
 // Opis: Addon host function for the Core web research service: search, read URL
-//       and read search results through one JSON ABI.
+//       and read search results. The ABI is the typed CBOR of
+//       `tentaflow_sdk_spec::protocol::web_research`; the service keeps its own
+//       types, converted here.
 // =============================================================================
 
-use super::abi_helpers::{enforce_payload_size, write_output_with_retry_semantics, PayloadKind};
-use super::{
-    audit_log_with_risk, check_permission, get_memory, read_guest_bytes, AddonState, WasmCaller,
-};
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::{read_input_cbor, write_cbor_capped};
+use super::{audit_log_with_risk, check_permission, get_memory, AddonState, WasmCaller};
 use crate::addon::errors::AbiError;
 use crate::addon::rate_limiter::ResourceType;
 use crate::audit::RiskClass;
+use crate::db::DbPool;
+use crate::routing::router::Router;
 use crate::web_research::{
-    self, ReadMode, ReadSearchResultsRequest, ReadUrlRequest, WebResearchRequest,
+    self, ReadMode, ReadSearchResultsRequest, ReadUrlRequest, SearchProviderConfig,
+    WebResearchRequest,
 };
+use std::sync::Arc;
 use tentaflow_protocol::mesh::{MeshCommandResponsePayload, MeshCommandType};
+use tentaflow_sdk_spec::{
+    WebPage, WebReadMode, WebResearchInput, WebResearchOutput, WebSearchHit, WebSearchProvider,
+    WebSearchProviderKind, WebSearchResults, WebSkippedResult,
+};
 
 const PERM_WEB_RESEARCH: &str = "web.research";
+
+/// Model alias the pages of one search are ranked with - the same reranker the
+/// knowledge search uses (`rag-reranker`, the Polish cross-encoder by default).
+const RERANK_ALIAS: &str = crate::flow_engine::node_adapters::reranker::DEFAULT_MODEL_ALIAS;
+
+/// Text of one page the reranker reads. The opening of a page decides whether
+/// it is about the question, and 20 pages of 8000 characters rank in ~0.6 s.
+const RERANK_CHARS: usize = 8_000;
+
+/// What a read needs from the addon's state: the local service registry, the
+/// mesh for a service that runs on another node, and who is asking, for the
+/// reranker call. Owned rather than borrowed from `AddonState` so the pages of
+/// one search can be read on their own threads.
+#[derive(Clone)]
+struct Services {
+    db: DbPool,
+    router: Option<Arc<Router>>,
+    addon_id: String,
+    user_id: Option<String>,
+    provenance: crate::addon::AddonCallProvenance,
+}
+
+impl Services {
+    fn of(state: &AddonState) -> Self {
+        Self {
+            db: state.db.clone(),
+            router: state.router.clone(),
+            addon_id: state.addon_id.clone(),
+            user_id: state.user_id.clone(),
+            provenance: state.call_provenance.clone(),
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn web_research_v1(
@@ -42,15 +84,24 @@ pub fn web_research_v1(
         return AbiError::Permission.as_i32();
     }
 
-    if let Err(e) = enforce_payload_size(input_len.max(0) as usize, PayloadKind::ServiceCall) {
-        audit_web_research(
-            caller.data(),
-            "web_research.call",
-            "error",
-            Some("payload_too_large"),
-        );
-        return e.as_i32();
-    }
+    let input: WebResearchInput = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            audit_web_research(
+                caller.data(),
+                "web_research.call",
+                "error",
+                Some("invalid_input"),
+            );
+            return e.as_i32();
+        }
+    };
 
     if let Some(ref rate_limiter) = caller.data().rate_limiter {
         let addon_id = caller.data().addon_id.clone();
@@ -64,39 +115,16 @@ pub fn web_research_v1(
                 "error",
                 Some("rate_limit_exceeded"),
             );
-            return super::ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
         rate_limiter.record_usage(&addon_id, ResourceType::HttpRequests, 1);
     }
 
-    let input = match read_guest_bytes(&memory, &caller, input_ptr, input_len) {
-        Some(bytes) => bytes,
-        None => return AbiError::Operation.as_i32(),
-    };
-    let request: WebResearchRequest = match serde_json::from_slice(input) {
-        Ok(v) => v,
-        Err(e) => {
-            audit_web_research(
-                caller.data(),
-                "web_research.call",
-                "error",
-                Some("invalid_json"),
-            );
-            let payload = error_payload(&format!("invalid request json: {}", e));
-            return write_output_with_retry_semantics(
-                &memory,
-                &mut caller,
-                payload.as_bytes(),
-                out_ptr,
-                out_cap,
-                out_len_ptr,
-            );
-        }
-    };
-    let response = match execute_request(caller.data(), request) {
-        Ok(v) => {
+    let request = service_request(input, caller.data().user_id.clone());
+    let output = match execute_request(caller.data(), request).and_then(output_of) {
+        Ok(output) => {
             audit_web_research(caller.data(), "web_research.call", "ok", None);
-            serde_json::to_vec(&v)
+            output
         }
         Err(e) => {
             audit_web_research(
@@ -105,36 +133,175 @@ pub fn web_research_v1(
                 "error",
                 Some("operation_failed"),
             );
-            Ok(error_payload(&e.to_string()).into_bytes())
+            WebResearchOutput {
+                error: Some(e.to_string()),
+                ..Default::default()
+            }
         }
     };
 
-    match response {
-        Ok(bytes) => write_output_with_retry_semantics(
-            &memory,
-            &mut caller,
-            &bytes,
-            out_ptr,
-            out_cap,
-            out_len_ptr,
-        ),
-        Err(_) => AbiError::Operation.as_i32(),
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &output,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
+}
+
+/// The service request of an addon's input. The browser context of a page
+/// read is always the calling user's: the addon does not choose it.
+fn service_request(input: WebResearchInput, user_id: Option<String>) -> WebResearchRequest {
+    let mode = |m: Option<WebReadMode>| match m.unwrap_or(WebReadMode::Auto) {
+        WebReadMode::Auto => ReadMode::Auto,
+        WebReadMode::Static => ReadMode::Static,
+        WebReadMode::Browser => ReadMode::Browser,
+    };
+    let size = |v: Option<u32>, default: usize| v.map_or(default, |n| n as usize);
+    match input {
+        WebResearchInput::Search {
+            query,
+            limit,
+            provider,
+            language,
+            time_range,
+        } => WebResearchRequest::Search(web_research::SearchRequest {
+            query,
+            limit: size(limit, web_research::default_limit()),
+            provider: provider.map(provider_config),
+            language,
+            time_range: time_range.map(|t| t.as_str().to_string()),
+        }),
+        WebResearchInput::ReadUrl {
+            url,
+            max_chars,
+            mode: m,
+        } => WebResearchRequest::ReadUrl(ReadUrlRequest {
+            url,
+            max_chars: size(max_chars, web_research::default_max_chars()),
+            mode: mode(m),
+            user_id,
+        }),
+        WebResearchInput::ReadSearchResults {
+            query,
+            search_limit,
+            read_limit,
+            max_chars_per_page,
+            provider,
+            mode: m,
+            question,
+        } => WebResearchRequest::ReadSearchResults(ReadSearchResultsRequest {
+            query,
+            question,
+            search_limit: size(search_limit, web_research::default_limit()),
+            read_limit: size(read_limit, web_research::default_read_limit()),
+            max_chars_per_page: size(max_chars_per_page, web_research::default_max_chars()),
+            provider: provider.map(provider_config),
+            mode: mode(m),
+            user_id,
+        }),
     }
 }
 
-fn error_payload(message: &str) -> String {
-    serde_json::json!({
-        "type": "error",
-        "error": message,
+fn provider_config(provider: WebSearchProvider) -> SearchProviderConfig {
+    match provider {
+        WebSearchProvider::Searxng { base_url } => SearchProviderConfig::Searxng {
+            base_url,
+            internal: false,
+        },
+        WebSearchProvider::Brave { endpoint, api_key } => {
+            SearchProviderConfig::Brave { endpoint, api_key }
+        }
+        WebSearchProvider::Tavily {
+            endpoint,
+            api_key,
+            search_depth,
+        } => SearchProviderConfig::Tavily {
+            endpoint,
+            api_key,
+            search_depth: search_depth.map(|d| d.as_str().to_string()),
+        },
+        WebSearchProvider::Duckduckgo { endpoint } => SearchProviderConfig::Duckduckgo { endpoint },
+    }
+}
+
+fn output_of(
+    response: web_research::WebResearchResponse,
+) -> web_research::Result<WebResearchOutput> {
+    Ok(match response {
+        web_research::WebResearchResponse::Search(search) => WebResearchOutput {
+            search: Some(search_results(search)?),
+            ..Default::default()
+        },
+        web_research::WebResearchResponse::ReadUrl(page) => WebResearchOutput {
+            pages: vec![web_page(page)],
+            ..Default::default()
+        },
+        web_research::WebResearchResponse::ReadSearchResults(read) => WebResearchOutput {
+            search: Some(search_results(read.search)?),
+            pages: read.pages.into_iter().map(web_page).collect(),
+            skipped: read
+                .skipped
+                .into_iter()
+                .map(|s| WebSkippedResult {
+                    url: s.url,
+                    reason: s.reason,
+                })
+                .collect(),
+            error: None,
+        },
     })
-    .to_string()
+}
+
+fn search_results(search: web_research::SearchResponse) -> web_research::Result<WebSearchResults> {
+    let provider = WebSearchProviderKind::from_name(&search.provider).ok_or_else(|| {
+        web_research::WebResearchError::SearchProvider(format!(
+            "unknown search provider '{}'",
+            search.provider
+        ))
+    })?;
+    Ok(WebSearchResults {
+        query: search.query,
+        provider,
+        results: search
+            .results
+            .into_iter()
+            .map(|r| WebSearchHit {
+                title: r.title,
+                url: r.url,
+                snippet: r.snippet,
+                source: r.source,
+                rank: u32::try_from(r.rank).unwrap_or(u32::MAX),
+            })
+            .collect(),
+    })
+}
+
+fn web_page(page: web_research::ReadPageResult) -> WebPage {
+    WebPage {
+        url: page.url,
+        final_url: page.final_url,
+        title: page.title,
+        text: page.text,
+        excerpt: page.excerpt,
+        status: page.status,
+        content_type: page.content_type,
+        fetched_at: page.fetched_at,
+        method: page.extraction.method,
+        char_count: page.extraction.char_count as u64,
+        word_count: page.extraction.word_count as u64,
+        quality_score: page.extraction.quality_score,
+        truncated: page.extraction.truncated,
+    }
 }
 
 fn execute_request(
     state: &AddonState,
-    mut request: WebResearchRequest,
+    request: WebResearchRequest,
 ) -> web_research::Result<web_research::WebResearchResponse> {
-    set_user_id(&mut request, state.user_id.as_deref());
+    let state = &Services::of(state);
     match request {
         WebResearchRequest::Search(req) => {
             execute_search_request(state, req).map(web_research::WebResearchResponse::Search)
@@ -149,7 +316,7 @@ fn execute_request(
 }
 
 fn execute_remote_request(
-    state: &AddonState,
+    state: &Services,
     target_node: String,
     request: WebResearchRequest,
 ) -> web_research::Result<web_research::WebResearchResponse> {
@@ -190,7 +357,7 @@ fn execute_remote_request(
 }
 
 fn execute_search_request(
-    state: &AddonState,
+    state: &Services,
     mut req: web_research::SearchRequest,
 ) -> web_research::Result<web_research::SearchResponse> {
     if req.provider.is_some() {
@@ -226,7 +393,7 @@ fn execute_search_request(
 }
 
 fn execute_read_url_request(
-    state: &AddonState,
+    state: &Services,
     req: ReadUrlRequest,
 ) -> web_research::Result<web_research::ReadPageResult> {
     match req.mode {
@@ -237,7 +404,7 @@ fn execute_read_url_request(
 }
 
 fn execute_auto_read_url_request(
-    state: &AddonState,
+    state: &Services,
     req: ReadUrlRequest,
 ) -> web_research::Result<web_research::ReadPageResult> {
     match execute_browser_read_url_request(state, req.clone()) {
@@ -247,7 +414,7 @@ fn execute_auto_read_url_request(
 }
 
 fn execute_browser_read_url_request(
-    state: &AddonState,
+    state: &Services,
     req: ReadUrlRequest,
 ) -> web_research::Result<web_research::ReadPageResult> {
     if let Ok(endpoint) = web_research::resolve_local_browser_renderer_endpoint(&state.db) {
@@ -267,7 +434,7 @@ fn execute_browser_read_url_request(
 }
 
 fn execute_read_search_results_request(
-    state: &AddonState,
+    state: &Services,
     req: ReadSearchResultsRequest,
 ) -> web_research::Result<web_research::WebResearchResponse> {
     let search = execute_search_request(
@@ -280,42 +447,28 @@ fn execute_read_search_results_request(
             time_range: None,
         },
     )?;
-    let mut pages = Vec::new();
-    let mut skipped = Vec::new();
-    let target_pages = req.read_limit.clamp(1, 25);
-
-    for result in search.results.iter() {
-        if pages.len() >= target_pages {
-            break;
+    let services = state.clone();
+    // The pages are read on their own threads; a renderer on another node is
+    // reached through the mesh, which blocks on this runtime.
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    let (pages, skipped) = web_research::read_ranked(&search.results, &req, move |page_req| {
+        let _runtime = runtime.as_ref().map(|handle| handle.enter());
+        let page = execute_read_url_request(&services, page_req.clone())?;
+        if is_navigation_page(&page.text) {
+            // Read fine, carries nothing to read. A landing page returns its
+            // own menu, and taking the first N results meant a research
+            // finding held "Store Shop Mac iPad iPhone" - non-empty and
+            // worthless, which reads as success. Skipping lets the next
+            // candidate, usually the article the query was really about,
+            // take its place.
+            return Err(web_research::WebResearchError::Extraction(
+                "navigation page, no readable content".to_string(),
+            ));
         }
-        match execute_read_url_request(
-            state,
-            ReadUrlRequest {
-                url: result.url.clone(),
-                max_chars: req.max_chars_per_page,
-                mode: req.mode,
-                user_id: req.user_id.clone(),
-            },
-        ) {
-            Ok(page) if is_navigation_page(&page.text) => {
-                // Read fine, carries nothing to read. A landing page returns its
-                // own menu, and taking the first N results meant a research
-                // finding held "Store Shop Mac iPad iPhone" - non-empty and
-                // worthless, which reads as success. Skipping lets the next
-                // candidate, usually the article the query was really about,
-                // take its place.
-                skipped.push(web_research::SkippedResult {
-                    url: result.url.clone(),
-                    reason: "navigation page, no readable content".to_string(),
-                });
-            }
-            Ok(page) => pages.push(page),
-            Err(e) => skipped.push(web_research::SkippedResult {
-                url: result.url.clone(),
-                reason: e.to_string(),
-            }),
-        }
-    }
+        Ok(page)
+    });
+    let question = req.question.as_deref().unwrap_or(&req.query);
+    let pages = best_pages(state, question, pages, req.read_limit.clamp(1, 25));
 
     Ok(web_research::WebResearchResponse::ReadSearchResults(
         web_research::ReadSearchResultsResponse {
@@ -325,6 +478,94 @@ fn execute_read_search_results_request(
             skipped,
         },
     ))
+}
+
+/// The `limit` pages that best answer `question`, best first.
+///
+/// Every candidate was read, so which pages reach the agent is decided here, by
+/// content: search rank is a guess from a title and a snippet, and taking the
+/// pages that loaded first would pick by server speed. Without a reachable
+/// reranker the pages keep search rank order, so research degrades to what it
+/// was rather than failing.
+fn best_pages(
+    state: &Services,
+    question: &str,
+    pages: Vec<web_research::ReadPageResult>,
+    limit: usize,
+) -> Vec<web_research::ReadPageResult> {
+    let mut pages = if pages.len() > 1 {
+        match rerank_pages(state, question, &pages) {
+            Ok(scores) => {
+                let mut scored: Vec<_> = scores.into_iter().zip(pages).collect();
+                scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                scored.into_iter().map(|(_, page)| page).collect()
+            }
+            Err(e) => {
+                tracing::warn!("web research: pages kept in search order, reranker failed: {e}");
+                pages
+            }
+        }
+    } else {
+        pages
+    };
+    pages.truncate(limit);
+    pages
+}
+
+/// One reranker score per page, in the order of `pages`.
+fn rerank_pages(
+    state: &Services,
+    question: &str,
+    pages: &[web_research::ReadPageResult],
+) -> anyhow::Result<Vec<f32>> {
+    let executor = state
+        .router
+        .as_ref()
+        .and_then(|router| router.executor())
+        .ok_or_else(|| anyhow::anyhow!("model runtime not available"))?;
+    let documents: Vec<String> = pages
+        .iter()
+        .map(|page| {
+            let body: String = page.text.chars().take(RERANK_CHARS).collect();
+            // The title says what the page is about even when its body opens
+            // with something else.
+            format!("{}\n{}", page.title, body)
+        })
+        .collect();
+    let request = crate::api::openai::types::RerankRequest {
+        model: RERANK_ALIAS.to_string(),
+        query: question.to_string(),
+        documents,
+        top_n: None,
+    };
+    let user = state
+        .user_id
+        .clone()
+        .map(|user_id| crate::auth::acl::UserContext {
+            user_id,
+            role: "user".to_string(),
+            org_id: None,
+        });
+    let mut ctx = crate::services::runtime::context::ExecutionContext::new(
+        user,
+        state.provenance.origin,
+        state.provenance.actor_for(&state.addon_id),
+    );
+    ctx.addon_id = Some(state.addon_id.clone());
+    ctx.nested_in_run = state.provenance.parent.is_some();
+    let response = tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(executor.execute_rerank(request, &mut ctx))
+    })
+    .map_err(|e| e.into_anyhow())?;
+
+    let mut scores = vec![f32::NEG_INFINITY; pages.len()];
+    for entry in response.results {
+        let slot = scores
+            .get_mut(entry.index)
+            .ok_or_else(|| anyhow::anyhow!("reranker index {} out of range", entry.index))?;
+        *slot = entry.relevance_score;
+    }
+    Ok(scores)
 }
 
 /// Whether extracted text is a navigation menu rather than content.
@@ -367,9 +608,23 @@ mod navigation_tests {
     #[test]
     fn a_menu_is_recognised() {
         let menu = [
-            "Apple", "Store", "Shop", "Mac", "iPad", "iPhone", "Apple Watch",
-            "AirPods", "Accessories", "Find a Store", "Order Status", "Financing",
-            "Education", "Business", "Government", "Explore Mac", "MacBook Air",
+            "Apple",
+            "Store",
+            "Shop",
+            "Mac",
+            "iPad",
+            "iPhone",
+            "Apple Watch",
+            "AirPods",
+            "Accessories",
+            "Find a Store",
+            "Order Status",
+            "Financing",
+            "Education",
+            "Business",
+            "Government",
+            "Explore Mac",
+            "MacBook Air",
         ]
         .join("\n");
 
@@ -411,22 +666,7 @@ mod navigation_tests {
     }
 }
 
-fn set_user_id(request: &mut WebResearchRequest, user_id: Option<&str>) {
-    let Some(user_id) = user_id else {
-        return;
-    };
-    match request {
-        WebResearchRequest::ReadUrl(req) if req.user_id.is_none() => {
-            req.user_id = Some(user_id.to_string());
-        }
-        WebResearchRequest::ReadSearchResults(req) if req.user_id.is_none() => {
-            req.user_id = Some(user_id.to_string());
-        }
-        _ => {}
-    }
-}
-
-fn find_remote_service_node(state: &AddonState, engine_id: &str) -> Option<String> {
+fn find_remote_service_node(state: &Services, engine_id: &str) -> Option<String> {
     let router = state.router.as_ref()?;
     let guard = router.service_manager().mesh_services_registry.read();
     let registry = guard.as_ref()?;

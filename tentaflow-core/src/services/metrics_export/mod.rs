@@ -156,6 +156,25 @@ pub struct ExportedMetrics {
     pub sla_timeouts_total: u64,
     /// Calls in flight on governed flows right now.
     pub sla_inflight: u64,
+    // ---- Addon host-call audit (`events::addon_audit_outbox`).
+    /// Audit rows recorded but not yet in `audit_log`. A value that keeps
+    /// growing means delivery is failing.
+    pub addon_audit_outbox_backlog: u64,
+    /// Audit rows the process could not record since it started - every one
+    /// is a gap in the audit trail.
+    pub addon_audit_lost_total: u64,
+    /// Addon UI handler runs (actions, panel opens) that took longer than the
+    /// 2 s budget. The addon and action of each run are in the warn log.
+    pub addon_ui_action_over_budget_total: u64,
+    /// UI connections closed because host answers outgrew the outbox
+    /// reserve (close 4008).
+    pub addon_ui_outbox_reserve_exhausted_total: u64,
+    /// UI connections closed because more host answers had to survive a
+    /// reset than the outbox retains (close 4010).
+    pub addon_ui_retained_overflow_total: u64,
+    /// Collab connections closed because their owed control frames
+    /// exceeded the ledger (close 4009).
+    pub collab_control_overflow_total: u64,
     // ---- Traffic statistics (TB-05), of this node, last five minutes.
     /// p95 of the time of a flow run, in microseconds; 0 when none ran.
     pub flow_latency_p95_us: u64,
@@ -318,6 +337,11 @@ pub fn collect(
 
     let bus_instances = collect_bus_metrics(db);
     let sla = collect_sla_metrics(db);
+    // Best-effort like every source here: an event log that is not open yet
+    // reports an empty backlog rather than failing the scrape.
+    let addon_audit_outbox_backlog = crate::events::db::pool()
+        .and_then(|pool| crate::events::addon_audit_outbox::backlog(&pool))
+        .map_or(0, |n| n.max(0) as u64);
 
     ExportedMetrics {
         cpu_usage_percent: fast.cpu_usage_percent,
@@ -355,6 +379,12 @@ pub fn collect(
         sla_rejected_total: sla.rejected_total,
         sla_timeouts_total: sla.timeouts_total,
         sla_inflight: sla.inflight,
+        addon_audit_outbox_backlog,
+        addon_audit_lost_total: crate::events::addon_audit_outbox::lost_total(),
+        addon_ui_action_over_budget_total: crate::dispatch::ui_lanes::over_budget_total(),
+        addon_ui_outbox_reserve_exhausted_total: crate::addon::ui_session::reserve_exhausted_total(),
+        addon_ui_retained_overflow_total: crate::addon::ui_session::retained_overflow_total(),
+        collab_control_overflow_total: crate::collab::handles::control_overflow_total(),
         flow_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
             &[TrafficKind::Flow],
             None,
@@ -1005,6 +1035,36 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
     push_int(&mut lines, "tentaflow_sla_inflight", m.sla_inflight);
     push_int(
         &mut lines,
+        "tentaflow_addon_audit_outbox_backlog",
+        m.addon_audit_outbox_backlog,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_audit_lost_total",
+        m.addon_audit_lost_total,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_ui_action_over_budget_total",
+        m.addon_ui_action_over_budget_total,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_ui_outbox_reserve_exhausted_total",
+        m.addon_ui_outbox_reserve_exhausted_total,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_ui_retained_overflow_total",
+        m.addon_ui_retained_overflow_total,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_collab_control_overflow_total",
+        m.collab_control_overflow_total,
+    );
+    push_int(
+        &mut lines,
         "tentaflow_flow_latency_p95_us",
         m.flow_latency_p95_us,
     );
@@ -1500,6 +1560,12 @@ mod tests {
             sla_rejected_total: 0,
             sla_timeouts_total: 0,
             sla_inflight: 0,
+            addon_audit_outbox_backlog: 0,
+            addon_audit_lost_total: 0,
+            addon_ui_action_over_budget_total: 0,
+            addon_ui_outbox_reserve_exhausted_total: 0,
+            addon_ui_retained_overflow_total: 0,
+            collab_control_overflow_total: 0,
             flow_latency_p95_us: 0,
             traffic_stats_overflowed_total: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this

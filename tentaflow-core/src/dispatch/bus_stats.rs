@@ -710,23 +710,23 @@ fn percentile_within<S: Scale>(hist: &Histogram<S>, q: f64, max: u64) -> u64 {
     hist.percentile(q).min(max)
 }
 
-/// The mean message size of a row. Bytes are counted with the records the
-/// caller passed, refused ones included, while the size histogram (`sized`
-/// entries) holds only what was taken (PLAN-TB05 §4.1): bytes over `sized` made
-/// a topic whose publishes were often refused show a mean of 0.4 KB next to a
-/// maximum of 0.1 KB. The mean is bytes over records; a row without records (a
-/// flow step, one size per run) divides by its sizes. Like a percentile it never
-/// goes above the maximum, which covers only what was taken.
+/// The mean message size of a row: counted bytes over counted records, the
+/// plain quotient. Bytes and records cover every publish the caller passed,
+/// refused ones included (PLAN-TB05 §4.1), while the size histogram (`sized`
+/// entries) and `size_max` hold only what was taken. So the mean is not capped
+/// at the maximum: a topic with a 4096 B limit that took 1024 B and 3072 B and
+/// refused 8192 B has a mean of 4096 B (12288 B over 3 records) next to a
+/// maximum of 3072 B, and capping it showed 3072 B, which is neither the mean
+/// of all attempts nor the mean of the accepted ones (2048 B). The screen and
+/// the CSV say which figure covers what. A row without records (a flow step,
+/// one size per run) divides by its sizes.
 fn mean_size(totals: &Totals, sized: u64) -> u64 {
     let count = if totals.records > 0 {
         totals.records
     } else {
         sized
     };
-    (totals.bytes + count / 2)
-        .checked_div(count)
-        .unwrap_or(0)
-        .min(totals.size_max)
+    (totals.bytes + count / 2).checked_div(count).unwrap_or(0)
 }
 
 fn row_wire(catalog: &Catalog, access: &Access, row: &TrafficRow) -> StatsRowWire {
@@ -3062,7 +3062,8 @@ mod tests {
     }
 
     /// Refused publishes count their records and bytes but leave no size in the
-    /// histogram (PLAN-TB05 §4.1). In the acceptance run a topic with 35 407
+    /// histogram (PLAN-TB05 §4.1), and the mean is not capped at the maximum of
+    /// what was taken. In the acceptance run a topic with 35 407
     /// refused calls of 55 818 showed a mean size of 0.4 KB next to a maximum of
     /// 0.1 KB.
     #[test]
@@ -3106,16 +3107,56 @@ mod tests {
             &row(TrafficKind::Step, 0, 800, 500, &[300, 500]),
         );
         assert_eq!((step.size_avg, step.size_max), (Some(400), Some(500)));
-        // Refused records larger than every taken one: the mean stays at the maximum.
+        // Refused records larger than every taken one: the mean is the plain
+        // quotient, above the maximum of what was taken (no cap).
         let larger = row_wire(
             &cat,
             &reader,
             &row(TrafficKind::Publish, 20, 11_000, 100, &[100; 10]),
         );
-        assert_eq!((larger.size_avg, larger.size_max), (Some(100), Some(100)));
+        assert_eq!((larger.size_avg, larger.size_max), (Some(550), Some(100)));
         // Nothing taken: no size at all.
         let none = row_wire(&cat, &reader, &row(TrafficKind::Publish, 5, 710, 0, &[]));
         assert_eq!((none.size_avg, none.size_max), (None, None));
+    }
+
+    /// TB-05 review round 7, B2: on a topic with a 4096 B limit one window took
+    /// 1024 B and 3072 B and refused 8192 B (`PayloadTooLarge`). The recorder
+    /// counts the whole batch before the limit check, so the row holds 12 288 B,
+    /// 3 records and 1 error, while the size histogram and the maximum hold the
+    /// two taken records. The mean of the answer is 4096 B (every attempt, bytes
+    /// over records), not the maximum of the taken records (3072 B, what the old
+    /// cap showed) and not their mean (2048 B). The maximum stays 3072 B.
+    #[test]
+    fn a_refused_larger_publish_lifts_the_mean_above_the_maximum_of_the_taken() {
+        use crate::metrics::traffic::hist::{DurHist, SizeHist};
+        let mut sizes = SizeHist::new();
+        for size in [1_024, 3_072] {
+            sizes.add(size);
+        }
+        let row = TrafficRow {
+            kind: TrafficKind::Publish,
+            subject: parts(&["orders"]),
+            node_id: None,
+            totals: Totals {
+                calls: 3,
+                records: 3,
+                errors: 1,
+                bytes: 1_024 + 3_072 + 8_192,
+                size_max: 3_072,
+                dur_sum_us: 0,
+                dur_max_us: 0,
+                size_hist: serde_bytes::ByteBuf::from(sizes.encode()),
+                dur_hist: serde_bytes::ByteBuf::from(DurHist::new().encode()),
+            },
+        };
+        let cat = catalog("inst-a", &["orders"], &[]);
+        let wire = row_wire(&cat, &access(&cat, &["orders"], false), &row);
+        assert_eq!((wire.records, wire.errors, wire.bytes), (3, 1, 12_288));
+        assert_eq!(wire.size_avg, Some(4_096));
+        assert_eq!(wire.size_max, Some(3_072));
+        // The percentiles cover the taken records and stay within their maximum.
+        assert!(wire.size_p95.is_some_and(|p| p <= 3_072));
     }
 
     /// A route moved from a secret topic to a public one within one minute:

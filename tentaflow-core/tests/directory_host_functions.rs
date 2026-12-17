@@ -1,8 +1,8 @@
 // =============================================================================
 // File: tests/directory_host_functions.rs
 // Purpose: Integration tests for the read-only directory host functions
-//          (directory_users_v1 / directory_groups_v1 / directory_roles_v1 /
-//          directory_org_v1). Drives the same query layer as the WASM ABI
+//          (directory_users_v1 / directory_user_v1 / directory_groups_v1 /
+//          directory_roles_v1 / directory_org_v1). Drives the same query layer as the WASM ABI
 //          shells via `host_functions::directory::test_api`, covering: org
 //          scoping of the user list, inactive-user exclusion, org-scoped
 //          group member counts, role listing, org lookup, the CBOR wire
@@ -88,7 +88,6 @@ fn make_state(
             tentaflow_core::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
         ),
         router: None,
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }
@@ -173,6 +172,60 @@ fn users_carry_group_ids_and_no_credentials() {
     expected.sort();
     assert_eq!(groups, expected);
     assert_eq!(out.users[0].email.as_deref(), Some("g@x"));
+}
+
+// =============================================================================
+// directory_user - single entry, same rules as the list
+// =============================================================================
+
+/// The point lookup returns exactly the entry the full list carries for that
+/// user, and nothing for a user outside the caller org or inactive - the same
+/// NotFound for both, so the answer reveals no foreign account.
+#[test]
+fn user_lookup_matches_the_list_entry_and_respects_org_and_activity() {
+    let db = make_core_db();
+    let org_a = create_org(&db, "Org A", "org-a");
+    let org_b = create_org(&db, "Org B", "org-b");
+    let alice = create_user(&db, "alice", "alice@x");
+    let carol = create_user(&db, "carol", "carol@x");
+    let gone = create_user(&db, "gone", "gone@x");
+    add_org_member(&db, &org_a, &alice);
+    add_org_member(&db, &org_b, &carol);
+    add_org_member(&db, &org_a, &gone);
+    repository::update_user_account(&db, &gone, "gone", "gone@x", false).unwrap();
+    let g1 = repository::create_group(&db, "developers", "Dev team").unwrap();
+    let g2 = repository::create_group(&db, "testers", "QA").unwrap();
+    repository::add_user_to_group(&db, &g1, &alice).unwrap();
+    repository::add_user_to_group(&db, &g2, &alice).unwrap();
+
+    let one = test_api::user(&db, &org_a, &alice).unwrap();
+    let listed = test_api::users(&db, &org_a)
+        .unwrap()
+        .users
+        .into_iter()
+        .find(|u| u.id == alice)
+        .unwrap();
+    assert_eq!(one, listed);
+    assert_eq!(one.groups.len(), 2);
+
+    assert_eq!(
+        test_api::user(&db, &org_a, &carol).unwrap_err(),
+        AbiError::NotFound,
+        "a member of another org was returned"
+    );
+    assert_eq!(
+        test_api::user(&db, &org_a, &gone).unwrap_err(),
+        AbiError::NotFound,
+        "an inactive user was returned"
+    );
+    assert_eq!(
+        test_api::user(&db, &org_a, "no-such-id").unwrap_err(),
+        AbiError::NotFound
+    );
+
+    // Group membership is read live: a removal is visible on the next call.
+    repository::remove_user_from_group(&db, &g1, &alice).unwrap();
+    assert_eq!(test_api::user(&db, &org_a, &alice).unwrap().groups, vec![g2]);
 }
 
 // =============================================================================

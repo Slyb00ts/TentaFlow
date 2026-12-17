@@ -157,7 +157,7 @@ test('List XSS regression - HTML in item fields renders as text, never elements'
   assert(window.__pwn === undefined, 'onerror payload must not execute');
 });
 
-test('List item click re-emits item_click with item_id+item_index+template_id', () => {
+test('List item click re-emits item_click with { id, index }', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -170,7 +170,33 @@ test('List item click re-emits item_click with item_id+item_index+template_id', 
   let got = null;
   el.addEventListener('item_click', (e) => { got = e.detail; });
   el.querySelectorAll('.tf-list-item')[1].click();
-  assertEq(got, { item_id: 'b', item_index: 1, template_id: 'my_tpl' });
+  assertEq(got, { id: 'b', index: 1 });
+});
+
+test('List: a middle click or Mod+click goes to item_aux_click only when the list handles it', () => {
+  const rows = () => [{ id: 'a' }, { id: 'b' }];
+  const run = (handlers, fire) => {
+    setup();
+    const store = makeStore();
+    store.applySnapshot({ entries: [{ path: PATH('items'), value: rows() }], state_revision: 0, truncated: false });
+    const engine = makeEngine(store);
+    const el = engine.render(comp(LIST_TAG, listFields({ templateId: 'my_tpl' }), { handlers }));
+    document.body.appendChild(el);
+    const got = [];
+    for (const kind of ['item_click', 'item_aux_click']) {
+      el.addEventListener(kind, (e) => got.push([kind, e.detail]));
+    }
+    fire(el.querySelectorAll('.tf-list-item')[1]);
+    return got;
+  };
+  const middle = (row) => row.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+  const mod = (row) => row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, metaKey: true }));
+  const handler = { kind: 'backend', operation_id: 'open_aside' };
+  assertEq(run([['item_aux_click', handler]], middle), [['item_aux_click', { id: 'b', index: 1 }]]);
+  assertEq(run([['item_aux_click', handler]], mod), [['item_aux_click', { id: 'b', index: 1 }]]);
+  assertEq(run(null, middle), [['item_click', { id: 'b', index: 1 }]], 'no aux handler: a plain click');
+  assertEq(run([['item_aux_click', handler]], (row) => row.dispatchEvent(
+    new MouseEvent('auxclick', { bubbles: true, button: 2 }))), [], 'the right button is not aux');
 });
 
 test('List density=compact sets compact attribute on tf-list', () => {
@@ -250,12 +276,6 @@ test('List max_visible=0 throws', () => {
   assertThrows(() => engine.render(comp(LIST_TAG, listFields({ maxVisible: 0 }))));
 });
 
-test('List invalid item_template_id grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  assertThrows(() => engine.render(comp(LIST_TAG, listFields({ templateId: 'BAD ID!' }))));
-});
-
 test('List empty_state z innym tagiem throws', () => {
   setup();
   const engine = makeEngine();
@@ -291,7 +311,7 @@ test('List reactive rebuild - replaced items detach and stop emitting clicks', (
   assertEq(got, null);
   // the rebuilt item is live and bound to the new data
   el.querySelector('.tf-list-item').click();
-  assertEq(got.item_id, 'b');
+  assertEq(got.id, 'b');
 });
 
 test('List unknown field throws', () => {

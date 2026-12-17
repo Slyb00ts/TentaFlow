@@ -1168,6 +1168,13 @@ pub const CLUSTER_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 5,
+            name: "overflow_indicator",
+            wire: "Option<bool>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &[],
 };
@@ -1244,6 +1251,13 @@ pub const SPLIT_SCHEMA: ComponentMeta = ComponentMeta {
             key: 9,
             name: "grow",
             wire: "Option<bool>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 10,
+            name: "size_path",
+            wire: "Option<StatePath>",
             required: false,
             default: None,
         },
@@ -1395,6 +1409,13 @@ pub const BOX_SCHEMA: ComponentMeta = ComponentMeta {
             key: 11,
             name: "responsive",
             wire: "Option<Array<Inline<ResponsiveRule>>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 12,
+            name: "collapse_priority",
+            wire: "Option<u8>",
             required: false,
             default: None,
         },
@@ -2258,6 +2279,13 @@ pub const CHIP_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 8,
+            name: "prefix",
+            wire: "Option<Inline<ChipPrefix>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["click", "remove"],
 };
@@ -2813,6 +2841,29 @@ pub const LIVEREGIONCOMPONENT_SCHEMA: ComponentMeta = ComponentMeta {
     handlers: &[],
 };
 
+pub const ICON_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x0227,
+    name: "Icon",
+    section: section::DATA,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "glyph",
+            wire: "Inline<IconRef>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "label",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+    ],
+    handlers: &[],
+};
+
 pub const KEYVALUE_SCHEMA: ComponentMeta = ComponentMeta {
     tag: 0x0207,
     name: "KeyValue",
@@ -3155,8 +3206,43 @@ pub const LIST_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 7,
+            name: "collection_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 8,
+            name: "query",
+            wire: "Option<Inline<CollectionQuery>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 9,
+            name: "row_height_px",
+            wire: "Option<u32>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 10,
+            name: "selected_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 11,
+            name: "orientation",
+            wire: "Option<Enum<ListOrientation>>",
+            required: false,
+            default: None,
+        },
     ],
-    handlers: &["item_click"],
+    handlers: &["item_click", "item_aux_click"],
 };
 
 pub const TREE_SCHEMA: ComponentMeta = ComponentMeta {
@@ -3199,8 +3285,15 @@ pub const TREE_SCHEMA: ComponentMeta = ComponentMeta {
             required: true,
             default: None,
         },
+        FieldMeta {
+            key: 5,
+            name: "row_menu",
+            wire: "Option<Array<Inline<MenuItem>>>",
+            required: false,
+            default: None,
+        },
     ],
-    handlers: &["expand", "collapse", "select"],
+    handlers: &["expand", "collapse", "select", "context_menu"],
 };
 
 pub const EMPTYCELL_SCHEMA: ComponentMeta = ComponentMeta {
@@ -3274,6 +3367,13 @@ pub const TEXT_SCHEMA: ComponentMeta = ComponentMeta {
         FieldMeta {
             key: 7,
             name: "streaming",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 8,
+            name: "highlights",
             wire: "Option<BindRef>",
             required: false,
             default: None,
@@ -4032,6 +4132,13 @@ pub const FILEINPUT_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 10,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &[
         "files_selected",
@@ -4483,6 +4590,27 @@ pub const SEARCHBOX_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 6,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 7,
+            name: "size",
+            wire: "Option<Enum<InputSize>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 8,
+            name: "icon",
+            wire: "Option<Enum<IconName>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &[],
 };
@@ -4575,6 +4703,13 @@ pub const MENTIONINPUT_SCHEMA: ComponentMeta = ComponentMeta {
             key: 4,
             name: "placeholder",
             wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 5,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
             required: false,
             default: None,
         },
@@ -5189,7 +5324,7 @@ pub const COMBOBOX_SCHEMA: ComponentMeta = ComponentMeta {
             name: "searchable",
             wire: "bool",
             required: true,
-            default: None,
+            default: Some("true"),
         },
         FieldMeta {
             key: 5,
@@ -5254,6 +5389,13 @@ pub const COMBOBOX_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 14,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["change", "input"],
 };
@@ -5309,6 +5451,13 @@ pub const AUTOCOMPLETE_SCHEMA: ComponentMeta = ComponentMeta {
             key: 6,
             name: "label",
             wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 7,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
             required: false,
             default: None,
         },
@@ -5743,6 +5892,13 @@ pub const BUTTON_SCHEMA: ComponentMeta = ComponentMeta {
             required: true,
             default: None,
         },
+        FieldMeta {
+            key: 10,
+            name: "icon_position",
+            wire: "Option<Enum<ButtonIconPosition>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["click"],
 };
@@ -6005,6 +6161,13 @@ pub const MENUBUTTON_SCHEMA: ComponentMeta = ComponentMeta {
             name: "placement",
             wire: "Enum<MenuPlacement>",
             required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 5,
+            name: "selected_path",
+            wire: "Option<StatePath>",
+            required: false,
             default: None,
         },
     ],
@@ -6333,6 +6496,13 @@ pub const TOAST_SCHEMA: ComponentMeta = ComponentMeta {
             key: 5,
             name: "action_id",
             wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 6,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
             required: false,
             default: None,
         },
@@ -7347,6 +7517,13 @@ pub const AUDIOCAPTURE_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 9,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &[],
 };
@@ -7507,6 +7684,13 @@ pub const CODEEDITOR_SCHEMA: ComponentMeta = ComponentMeta {
             required: false,
             default: None,
         },
+        FieldMeta {
+            key: 13,
+            name: "lane",
+            wire: "Option<Enum<ActionLane>>",
+            required: false,
+            default: None,
+        },
     ],
     handlers: &["change", "blur", "save_shortcut"],
 };
@@ -7569,6 +7753,234 @@ pub const TERMINAL_SCHEMA: ComponentMeta = ComponentMeta {
     handlers: &[],
 };
 
+pub const RICHEDITOR_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x0613,
+    name: "RichEditor",
+    section: section::SPECIALIZED,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "doc_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "read_only",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "placeholder",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 3,
+            name: "toolbar",
+            wire: "bool",
+            required: false,
+            default: Some("true"),
+        },
+        FieldMeta {
+            key: 4,
+            name: "mode_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 5,
+            name: "status_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 6,
+            name: "dictation",
+            wire: "bool",
+            required: false,
+            default: Some("false"),
+        },
+        FieldMeta {
+            key: 7,
+            name: "link_action_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 8,
+            name: "link_collection_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 9,
+            name: "link_title_field",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 10,
+            name: "link_target_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 11,
+            name: "aside_slot",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 12,
+            name: "meta_slot",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 13,
+            name: "version_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 14,
+            name: "dictation_disabled_reason",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 15,
+            name: "focus_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 16,
+            name: "doc_id",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 17,
+            name: "writable",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 18,
+            name: "handles_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 19,
+            name: "version_map_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 20,
+            name: "pending_title",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 21,
+            name: "access_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 22,
+            name: "reissue_action_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 23,
+            name: "creating_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 24,
+            name: "create_action_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+    ],
+    handlers: &["item_click"],
+};
+
+pub const DOCHISTORY_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x0614,
+    name: "DocHistory",
+    section: section::SPECIALIZED,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "doc_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "version_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "doc_id",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 3,
+            name: "handles_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 4,
+            name: "version_map_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+    ],
+    handlers: &[],
+};
+
 pub const STEPPROGRESS_SCHEMA: ComponentMeta = ComponentMeta {
     tag: 0x060F,
     name: "StepProgress",
@@ -7604,6 +8016,57 @@ pub const STEPPROGRESS_SCHEMA: ComponentMeta = ComponentMeta {
         },
     ],
     handlers: &["step_click"],
+};
+
+pub const RELATIONGRAPH_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x0703,
+    name: "RelationGraph",
+    section: section::DOMAIN,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "nodes_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "edges_path",
+            wire: "StatePath",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "layout",
+            wire: "Enum<GraphLayout>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 3,
+            name: "interactive",
+            wire: "bool",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 4,
+            name: "max_nodes",
+            wire: "u32",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 5,
+            name: "selected_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+    ],
+    handlers: &["node_click", "edge_click", "deselect"],
 };
 
 /// All catalog components (ordered by file scan order).
@@ -7664,6 +8127,7 @@ pub const ALL_COMPONENTS: &[&ComponentMeta] = &[
     &IMAGE_SCHEMA,
     &VISUALLYHIDDEN_SCHEMA,
     &LIVEREGIONCOMPONENT_SCHEMA,
+    &ICON_SCHEMA,
     &KEYVALUE_SCHEMA,
     &STATCARD_SCHEMA,
     &STAT_SCHEMA,
@@ -7747,1597 +8211,432 @@ pub const ALL_COMPONENTS: &[&ComponentMeta] = &[
     &STOPWATCH_SCHEMA,
     &CODEEDITOR_SCHEMA,
     &TERMINAL_SCHEMA,
+    &RICHEDITOR_SCHEMA,
+    &DOCHISTORY_SCHEMA,
     &STEPPROGRESS_SCHEMA,
+    &RELATIONGRAPH_SCHEMA,
 ];
 
-pub const TONE_ENUM: EnumMeta = EnumMeta {
-    name: "Tone",
-    variants: &[
-        ("Neutral", "neutral"),
-        ("Primary", "primary"),
-        ("Success", "success"),
-        ("Warning", "warning"),
-        ("Critical", "critical"),
-        ("Info", "info"),
-        ("Muted", "muted"),
-    ],
-};
-
-pub const BUTTONVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "ButtonVariant",
-    variants: &[
-        ("Primary", "primary"),
-        ("Secondary", "secondary"),
-        ("Tertiary", "tertiary"),
-        ("Ghost", "ghost"),
-        ("Destructive", "destructive"),
-        ("Link", "link"),
-    ],
-};
-
-pub const BADGEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "BadgeVariant",
-    variants: &[
-        ("Solid", "solid"),
-        ("Soft", "soft"),
-        ("Outline", "outline"),
-        ("Pulse", "pulse"),
-        ("Dot", "dot"),
-    ],
-};
-
-pub const CHIPVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "ChipVariant",
-    variants: &[
-        ("Solid", "solid"),
-        ("Soft", "soft"),
-        ("Outline", "outline"),
-        ("Removable", "removable"),
-        ("Selectable", "selectable"),
-        ("Toggle", "toggle"),
-    ],
-};
-
-pub const DENSITY_ENUM: EnumMeta = EnumMeta {
-    name: "Density",
-    variants: &[
-        ("Compact", "compact"),
-        ("Default", "default"),
-        ("Comfortable", "comfortable"),
-    ],
-};
-
-pub const SPACING_ENUM: EnumMeta = EnumMeta {
-    name: "Spacing",
-    variants: &[
-        ("Zero", "zero"),
-        ("Xxs", "xxs"),
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-        ("Xxl", "xxl"),
-    ],
-};
-
-pub const TEXTSTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "TextStyle",
-    variants: &[
-        ("Display", "display"),
-        ("Title", "title"),
-        ("H1", "h1"),
-        ("H2", "h2"),
-        ("H3", "h3"),
-        ("H4", "h4"),
-        ("BodyLg", "body_lg"),
-        ("Body", "body"),
-        ("BodyStrong", "body_strong"),
-        ("Caption", "caption"),
-        ("CaptionStrong", "caption_strong"),
-        ("Overline", "overline"),
-        ("Code", "code"),
-        ("Mono", "mono"),
-        ("Quote", "quote"),
-    ],
-};
-
-pub const TEXTALIGN_ENUM: EnumMeta = EnumMeta {
-    name: "TextAlign",
-    variants: &[
-        ("Start", "start"),
-        ("Center", "center"),
-        ("End", "end"),
-        ("Justify", "justify"),
-    ],
-};
-
-pub const TEXTWRAP_ENUM: EnumMeta = EnumMeta {
-    name: "TextWrap",
-    variants: &[
-        ("Wrap", "wrap"),
-        ("Nowrap", "nowrap"),
-        ("Balance", "balance"),
-        ("Pretty", "pretty"),
-    ],
-};
-
-pub const RADIUSTOKEN_ENUM: EnumMeta = EnumMeta {
-    name: "RadiusToken",
-    variants: &[
-        ("None", "none"),
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-        ("Pill", "pill"),
-        ("Circle", "circle"),
-    ],
-};
-
-pub const SHADOWTOKEN_ENUM: EnumMeta = EnumMeta {
-    name: "ShadowToken",
-    variants: &[
-        ("None", "none"),
-        ("Subtle", "subtle"),
-        ("Medium", "medium"),
-        ("Elevated", "elevated"),
-        ("Floating", "floating"),
-        ("AccentGlow", "accent_glow"),
-    ],
-};
-
-pub const SPLITDIVIDER_ENUM: EnumMeta = EnumMeta {
-    name: "SplitDivider",
-    variants: &[("Handle", "handle"), ("Line", "line"), ("None", "none")],
-};
-
-pub const INPUTVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "InputVariant",
-    variants: &[("Outlined", "outlined"), ("Ghost", "ghost")],
-};
-
-pub const BREAKPOINT_ENUM: EnumMeta = EnumMeta {
-    name: "Breakpoint",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-        ("Xxl", "xxl"),
-    ],
-};
-
-pub const ICONSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "IconSize",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-    ],
-};
-
-pub const SCROLLBEHAVIOR_ENUM: EnumMeta = EnumMeta {
-    name: "ScrollBehavior",
-    variants: &[
-        ("Auto", "auto"),
-        ("Smooth", "smooth"),
-        ("Instant", "instant"),
-    ],
-};
-
-pub const DRAWERSIDE_ENUM: EnumMeta = EnumMeta {
-    name: "DrawerSide",
-    variants: &[
-        ("Left", "left"),
-        ("Right", "right"),
-        ("Top", "top"),
-        ("Bottom", "bottom"),
-    ],
-};
-
-pub const NAVIGATETARGET_ENUM: EnumMeta = EnumMeta {
-    name: "NavigateTarget",
-    variants: &[
-        ("NewTab", "new_tab"),
-        ("SameTab", "same_tab"),
-        ("SystemBrowser", "system_browser"),
-    ],
-};
-
-pub const LIVEREGION_ENUM: EnumMeta = EnumMeta {
-    name: "LiveRegion",
-    variants: &[
-        ("Off", "off"),
-        ("Polite", "polite"),
-        ("Assertive", "assertive"),
-    ],
-};
-
-pub const CURSORTOKEN_ENUM: EnumMeta = EnumMeta {
-    name: "CursorToken",
-    variants: &[
-        ("Default", "default"),
-        ("Pointer", "pointer"),
-        ("Text", "text"),
-        ("Move", "move"),
-        ("Grab", "grab"),
-        ("Grabbing", "grabbing"),
-        ("NotAllowed", "not_allowed"),
-        ("Crosshair", "crosshair"),
-        ("ColResize", "col_resize"),
-        ("RowResize", "row_resize"),
-    ],
-};
-
-pub const COLORTOKEN_ENUM: EnumMeta = EnumMeta {
-    name: "ColorToken",
-    variants: &[
-        ("BackgroundDefault", "background_default"),
-        ("BackgroundSubtle", "background_subtle"),
-        ("BackgroundMuted", "background_muted"),
-        ("SurfaceDefault", "surface_default"),
-        ("SurfaceRaised", "surface_raised"),
-        ("SurfaceOverlay", "surface_overlay"),
-        ("BorderDefault", "border_default"),
-        ("BorderStrong", "border_strong"),
-        ("BorderSubtle", "border_subtle"),
-        ("TextDefault", "text_default"),
-        ("TextMuted", "text_muted"),
-        ("TextInverse", "text_inverse"),
-        ("AccentPrimary", "accent_primary"),
-        ("AccentSecondary", "accent_secondary"),
-        ("ToneNeutral", "tone_neutral"),
-        ("ToneSuccess", "tone_success"),
-        ("ToneWarning", "tone_warning"),
-        ("ToneCritical", "tone_critical"),
-        ("ToneInfo", "tone_info"),
-    ],
-};
-
-pub const BACKGROUNDTOKEN_ENUM: EnumMeta = EnumMeta {
-    name: "BackgroundToken",
-    variants: &[
-        ("None", "none"),
-        ("Subtle", "subtle"),
-        ("Muted", "muted"),
-        ("Accent", "accent"),
-        ("Inverse", "inverse"),
-    ],
-};
-
-pub const FLEXALIGN_ENUM: EnumMeta = EnumMeta {
-    name: "FlexAlign",
-    variants: &[
-        ("Start", "start"),
-        ("End", "end"),
-        ("Center", "center"),
-        ("Baseline", "baseline"),
-        ("Stretch", "stretch"),
-    ],
-};
-
-pub const FLEXJUSTIFY_ENUM: EnumMeta = EnumMeta {
-    name: "FlexJustify",
-    variants: &[
-        ("Start", "start"),
-        ("End", "end"),
-        ("Center", "center"),
-        ("SpaceBetween", "space_between"),
-        ("SpaceAround", "space_around"),
-        ("SpaceEvenly", "space_evenly"),
-    ],
-};
-
-pub const SORTDIRECTION_ENUM: EnumMeta = EnumMeta {
-    name: "SortDirection",
-    variants: &[("Asc", "asc"), ("Desc", "desc")],
-};
-
-pub const FILEUPLOADSTATUS_ENUM: EnumMeta = EnumMeta {
-    name: "FileUploadStatus",
-    variants: &[
-        ("Queued", "queued"),
-        ("Uploading", "uploading"),
-        ("Complete", "complete"),
-        ("Error", "error"),
-    ],
-};
-
-pub const STEPSTATUS_ENUM: EnumMeta = EnumMeta {
-    name: "StepStatus",
-    variants: &[
-        ("Pending", "pending"),
-        ("Current", "current"),
-        ("Complete", "complete"),
-        ("Error", "error"),
-        ("Skipped", "skipped"),
-    ],
-};
-
-pub const SHEETDETENT_ENUM: EnumMeta = EnumMeta {
-    name: "SheetDetent",
-    variants: &[
-        ("Small", "small"),
-        ("Medium", "medium"),
-        ("Large", "large"),
-        ("Full", "full"),
-    ],
-};
-
-pub const CHARTSERIESSTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "ChartSeriesStyle",
-    variants: &[
-        ("Solid", "solid"),
-        ("Dashed", "dashed"),
-        ("Dotted", "dotted"),
-    ],
-};
-
-pub const CHARTAXISSCALE_ENUM: EnumMeta = EnumMeta {
-    name: "ChartAxisScale",
-    variants: &[
-        ("Linear", "linear"),
-        ("Log", "log"),
-        ("Time", "time"),
-        ("Category", "category"),
-    ],
-};
-
-pub const CHARTLEGENDPOSITION_ENUM: EnumMeta = EnumMeta {
-    name: "ChartLegendPosition",
-    variants: &[
-        ("Top", "top"),
-        ("Bottom", "bottom"),
-        ("Left", "left"),
-        ("Right", "right"),
-        ("None", "none"),
-    ],
-};
-
-pub const CHARTLEGENDALIGN_ENUM: EnumMeta = EnumMeta {
-    name: "ChartLegendAlign",
-    variants: &[("Start", "start"), ("Center", "center"), ("End", "end")],
-};
-
-pub const COLUMNRENDER_ENUM: EnumMeta = EnumMeta {
-    name: "ColumnRender",
-    variants: &[
-        ("Text", "text"),
-        ("Number", "number"),
-        ("Currency", "currency"),
-        ("Percent", "percent"),
-        ("Bytes", "bytes"),
-        ("Date", "date"),
-        ("Time", "time"),
-        ("Datetime", "datetime"),
-        ("Relative", "relative"),
-        ("Badge", "badge"),
-        ("Chip", "chip"),
-        ("Tag", "tag"),
-        ("Avatar", "avatar"),
-        ("AvatarGroup", "avatar_group"),
-        ("Icon", "icon"),
-        ("Stat", "stat"),
-        ("Trend", "trend"),
-        ("Progress", "progress"),
-        ("Rating", "rating"),
-        ("Actions", "actions"),
-        ("Checkbox", "checkbox"),
-        ("Boolean", "boolean"),
-        ("CustomTemplate", "custom_template"),
-    ],
-};
-
-pub const EMPTYSTATEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "EmptyStateVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Compact", "compact"),
-        ("Illustrated", "illustrated"),
-    ],
-};
-
-pub const FLEXDIRECTION_ENUM: EnumMeta = EnumMeta {
-    name: "FlexDirection",
-    variants: &[
-        ("Row", "row"),
-        ("RowReverse", "row_reverse"),
-        ("Column", "column"),
-        ("ColumnReverse", "column_reverse"),
-    ],
-};
-
-pub const FLEXWRAP_ENUM: EnumMeta = EnumMeta {
-    name: "FlexWrap",
-    variants: &[
-        ("NoWrap", "no_wrap"),
-        ("Wrap", "wrap"),
-        ("WrapReverse", "wrap_reverse"),
-    ],
-};
-
-pub const SPLITORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "SplitOrientation",
-    variants: &[("Horizontal", "horizontal"), ("Vertical", "vertical")],
-};
-
-pub const CARDVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "CardVariant",
-    variants: &[
-        ("Filled", "filled"),
-        ("Outlined", "outlined"),
-        ("Elevated", "elevated"),
-        ("Ghost", "ghost"),
-    ],
-};
-
-pub const DIVIDERORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "DividerOrientation",
-    variants: &[("Horizontal", "horizontal"), ("Vertical", "vertical")],
-};
-
-pub const DIVIDERVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "DividerVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Subtle", "subtle"),
-        ("Strong", "strong"),
-        ("Dashed", "dashed"),
-    ],
-};
-
-pub const SPACERAXIS_ENUM: EnumMeta = EnumMeta {
-    name: "SpacerAxis",
-    variants: &[("X", "x"), ("Y", "y"), ("Both", "both")],
-};
-
-pub const TABSVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "TabsVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Pills", "pills"),
-        ("Underlined", "underlined"),
-        ("Boxed", "boxed"),
-    ],
-};
-
-pub const NAVTABSVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "NavTabsVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Underlined", "underlined"),
-        ("Pills", "pills"),
-    ],
-};
-
-pub const ACCORDIONMODE_ENUM: EnumMeta = EnumMeta {
-    name: "AccordionMode",
-    variants: &[("Single", "single"), ("Multiple", "multiple")],
-};
-
-pub const BREADCRUMBSEPARATOR_ENUM: EnumMeta = EnumMeta {
-    name: "BreadcrumbSeparator",
-    variants: &[("Chevron", "chevron"), ("Slash", "slash"), ("Dot", "dot")],
-};
-
-pub const PAGINATIONVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "PaginationVariant",
-    variants: &[("Compact", "compact"), ("Full", "full"), ("Input", "input")],
-};
-
-pub const SCROLLORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "ScrollOrientation",
-    variants: &[
-        ("Vertical", "vertical"),
-        ("Horizontal", "horizontal"),
-        ("Both", "both"),
-    ],
-};
-
-pub const MARKDOWNMARK_ENUM: EnumMeta = EnumMeta {
-    name: "MarkdownMark",
-    variants: &[
-        ("Bold", "bold"),
-        ("Italic", "italic"),
-        ("Code", "code"),
-        ("Link", "link"),
-    ],
-};
-
-pub const MARKDOWNBLOCK_ENUM: EnumMeta = EnumMeta {
-    name: "MarkdownBlock",
-    variants: &[
-        ("Heading", "heading"),
-        ("List", "list"),
-        ("CodeBlock", "code_block"),
-        ("Blockquote", "blockquote"),
-        ("Table", "table"),
-    ],
-};
-
-pub const KVLAYOUT_ENUM: EnumMeta = EnumMeta {
-    name: "KvLayout",
-    variants: &[
-        ("Stacked", "stacked"),
-        ("Horizontal", "horizontal"),
-        ("Grid", "grid"),
-    ],
-};
-
-pub const STATSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "StatSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const TAGSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "TagSize",
-    variants: &[("Xs", "xs"), ("Sm", "sm"), ("Md", "md")],
-};
-
-pub const AVATARSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "AvatarSize",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-    ],
-};
-
-pub const AVATARSHAPE_ENUM: EnumMeta = EnumMeta {
-    name: "AvatarShape",
-    variants: &[
-        ("Circle", "circle"),
-        ("Rounded", "rounded"),
-        ("Square", "square"),
-    ],
-};
-
-pub const AVATARSTATUS_ENUM: EnumMeta = EnumMeta {
-    name: "AvatarStatus",
-    variants: &[
-        ("Online", "online"),
-        ("Offline", "offline"),
-        ("Busy", "busy"),
-        ("Away", "away"),
-    ],
-};
-
-pub const AVATAROVERLAP_ENUM: EnumMeta = EnumMeta {
-    name: "AvatarOverlap",
-    variants: &[
-        ("Tight", "tight"),
-        ("Default", "default"),
-        ("Loose", "loose"),
-    ],
-};
-
-pub const BULLETLISTVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "BulletListVariant",
-    variants: &[
-        ("Bullet", "bullet"),
-        ("Numbered", "numbered"),
-        ("Check", "check"),
-        ("Icon", "icon"),
-    ],
-};
-
-pub const TIMELINEORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "TimelineOrientation",
-    variants: &[("Vertical", "vertical"), ("Horizontal", "horizontal")],
-};
-
-pub const TABLEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "TableVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Striped", "striped"),
-        ("Borderless", "borderless"),
-        ("Compact", "compact"),
-    ],
-};
-
-pub const TABLESELECTMODE_ENUM: EnumMeta = EnumMeta {
-    name: "TableSelectMode",
-    variants: &[("None", "none"), ("Single", "single"), ("Multi", "multi")],
-};
-
-pub const TREEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "TreeVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Compact", "compact"),
-        ("WithIcons", "with_icons"),
-    ],
-};
-
-pub const EMPTYCELLVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "EmptyCellVariant",
-    variants: &[
-        ("Dash", "dash"),
-        ("EmDash", "em_dash"),
-        ("NA", "n_a"),
-        ("None", "none"),
-        ("Loading", "loading"),
-    ],
-};
-
-pub const SPARKLINEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "SparklineVariant",
-    variants: &[("Line", "line"), ("Area", "area"), ("Bar", "bar")],
-};
-
-pub const CHARTZOOMMODE_ENUM: EnumMeta = EnumMeta {
-    name: "ChartZoomMode",
-    variants: &[("None", "none"), ("X", "x"), ("Y", "y"), ("Both", "both")],
-};
-
-pub const CHARTORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "ChartOrientation",
-    variants: &[("Vertical", "vertical"), ("Horizontal", "horizontal")],
-};
-
-pub const BARSTACKING_ENUM: EnumMeta = EnumMeta {
-    name: "BarStacking",
-    variants: &[
-        ("None", "none"),
-        ("Stacked", "stacked"),
-        ("Percent", "percent"),
-    ],
-};
-
-pub const AREASTACKING_ENUM: EnumMeta = EnumMeta {
-    name: "AreaStacking",
-    variants: &[
-        ("None", "none"),
-        ("Stacked", "stacked"),
-        ("Percent", "percent"),
-    ],
-};
-
-pub const PIEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "PieVariant",
-    variants: &[("Pie", "pie"), ("Donut", "donut")],
-};
-
-pub const HEATMAPLEGENDPOSITION_ENUM: EnumMeta = EnumMeta {
-    name: "HeatmapLegendPosition",
-    variants: &[
-        ("TopRight", "top_right"),
-        ("Bottom", "bottom"),
-        ("None", "none"),
-    ],
-};
-
-pub const GAUGEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "GaugeVariant",
-    variants: &[("Circular", "circular"), ("Arc", "arc"), ("Semi", "semi")],
-};
-
-pub const PROGRESSVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "ProgressVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Striped", "striped"),
-        ("Indeterminate", "indeterminate"),
-    ],
-};
-
-pub const PROGRESSSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "ProgressSize",
-    variants: &[("Xs", "xs"), ("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const PROGRESSORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "ProgressOrientation",
-    variants: &[("Horizontal", "horizontal"), ("Vertical", "vertical")],
-};
-
-pub const RATINGVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "RatingVariant",
-    variants: &[
-        ("Stars", "stars"),
-        ("Hearts", "hearts"),
-        ("Circles", "circles"),
-        ("Numeric", "numeric"),
-    ],
-};
-
-pub const RATINGPRECISION_ENUM: EnumMeta = EnumMeta {
-    name: "RatingPrecision",
-    variants: &[("Full", "full"), ("Half", "half"), ("Decimal", "decimal")],
-};
-
-pub const DIFFVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "DiffVariant",
-    variants: &[
-        ("Split", "split"),
-        ("Inline", "inline"),
-        ("Unified", "unified"),
-    ],
-};
-
-pub const MARKDOWNFEATURE_ENUM: EnumMeta = EnumMeta {
-    name: "MarkdownFeature",
-    variants: &[
-        ("Heading", "heading"),
-        ("List", "list"),
-        ("CodeBlock", "code_block"),
-        ("Blockquote", "blockquote"),
-        ("Table", "table"),
-        ("Link", "link"),
-        ("Image", "image"),
-        ("Emphasis", "emphasis"),
-        ("Strong", "strong"),
-        ("CodeInline", "code_inline"),
-    ],
-};
-
-pub const LINKTARGET_ENUM: EnumMeta = EnumMeta {
-    name: "LinkTarget",
-    variants: &[
-        ("SelfTarget", "self"),
-        ("BlankViaCommand", "blank_via_command"),
-    ],
-};
-
-pub const DLLAYOUT_ENUM: EnumMeta = EnumMeta {
-    name: "DlLayout",
-    variants: &[("Stacked", "stacked"), ("TwoColumn", "two_column")],
-};
-
-pub const DAYOFWEEK_ENUM: EnumMeta = EnumMeta {
-    name: "DayOfWeek",
-    variants: &[("Sunday", "sunday"), ("Monday", "monday")],
-};
-
-pub const IMAGEFIT_ENUM: EnumMeta = EnumMeta {
-    name: "ImageFit",
-    variants: &[
-        ("Cover", "cover"),
-        ("Contain", "contain"),
-        ("Fill", "fill"),
-        ("None", "none"),
-    ],
-};
-
-pub const INPUTTYPE_ENUM: EnumMeta = EnumMeta {
-    name: "InputType",
-    variants: &[
-        ("Text", "text"),
-        ("Email", "email"),
-        ("Password", "password"),
-        ("Url", "url"),
-        ("Phone", "phone"),
-        ("Number", "number"),
-        ("Search", "search"),
-    ],
-};
-
-pub const AUTOCOMPLETEHINT_ENUM: EnumMeta = EnumMeta {
-    name: "AutocompleteHint",
-    variants: &[
-        ("Off", "off"),
-        ("On", "on"),
-        ("Name", "name"),
-        ("Email", "email"),
-        ("Username", "username"),
-        ("CurrentPassword", "current_password"),
-        ("NewPassword", "new_password"),
-        ("OneTimeCode", "one_time_code"),
-        ("Tel", "tel"),
-        ("Url", "url"),
-        ("StreetAddress", "street_address"),
-        ("PostalCode", "postal_code"),
-    ],
-};
-
-pub const INPUTMODE_ENUM: EnumMeta = EnumMeta {
-    name: "InputMode",
-    variants: &[
-        ("None", "none"),
-        ("Text", "text"),
-        ("Tel", "tel"),
-        ("Url", "url"),
-        ("Email", "email"),
-        ("Numeric", "numeric"),
-        ("Decimal", "decimal"),
-        ("Search", "search"),
-    ],
-};
-
-pub const INPUTSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "InputSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const SEARCHVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "SearchVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Subtle", "subtle"),
-        ("Prominent", "prominent"),
-    ],
-};
-
-pub const TOGGLESIZE_ENUM: EnumMeta = EnumMeta {
-    name: "ToggleSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const TOGGLEPOSITION_ENUM: EnumMeta = EnumMeta {
-    name: "TogglePosition",
-    variants: &[("Leading", "leading"), ("Trailing", "trailing")],
-};
-
-pub const CHECKBOXSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "CheckboxSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const RADIOGROUPORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "RadioGroupOrientation",
-    variants: &[("Horizontal", "horizontal"), ("Vertical", "vertical")],
-};
-
-pub const RADIOCARDVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "RadioCardVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Compact", "compact"),
-        ("Feature", "feature"),
-    ],
-};
-
-pub const SLIDERROWLAYOUT_ENUM: EnumMeta = EnumMeta {
-    name: "SliderRowLayout",
-    variants: &[("Horizontal", "horizontal"), ("Compact", "compact")],
-};
-
-pub const TIMEPRECISION_ENUM: EnumMeta = EnumMeta {
-    name: "TimePrecision",
-    variants: &[("Minute", "minute"), ("Second", "second")],
-};
-
-pub const FILECAPTURE_ENUM: EnumMeta = EnumMeta {
-    name: "FileCapture",
-    variants: &[("User", "user"), ("Environment", "environment")],
-};
-
-pub const COLORPICKERVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "ColorPickerVariant",
-    variants: &[
-        ("Swatch", "swatch"),
-        ("Wheel", "wheel"),
-        ("Compact", "compact"),
-        ("TokensOnly", "tokens_only"),
-    ],
-};
-
-pub const FORMFIELDLAYOUT_ENUM: EnumMeta = EnumMeta {
-    name: "FormFieldLayout",
-    variants: &[("Stacked", "stacked"), ("Horizontal", "horizontal")],
-};
-
-pub const FORMLAYOUT_ENUM: EnumMeta = EnumMeta {
-    name: "FormLayout",
-    variants: &[
-        ("Stacked", "stacked"),
-        ("Horizontal", "horizontal"),
-        ("Compact", "compact"),
-    ],
-};
-
-pub const BUTTONSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "ButtonSize",
-    variants: &[("Xs", "xs"), ("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const BUTTONGROUPORIENTATION_ENUM: EnumMeta = EnumMeta {
-    name: "ButtonGroupOrientation",
-    variants: &[("Horizontal", "horizontal"), ("Vertical", "vertical")],
-};
-
-pub const LINKUNDERLINE_ENUM: EnumMeta = EnumMeta {
-    name: "LinkUnderline",
-    variants: &[("Always", "always"), ("Hover", "hover"), ("Never", "never")],
-};
-
-pub const MENUPLACEMENT_ENUM: EnumMeta = EnumMeta {
-    name: "MenuPlacement",
-    variants: &[
-        ("BottomStart", "bottom_start"),
-        ("BottomEnd", "bottom_end"),
-        ("TopStart", "top_start"),
-        ("TopEnd", "top_end"),
-        ("LeftStart", "left_start"),
-        ("LeftEnd", "left_end"),
-        ("RightStart", "right_start"),
-        ("RightEnd", "right_end"),
-    ],
-};
-
-pub const SEGMENTSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "SegmentSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const FILTERCHIPSMODE_ENUM: EnumMeta = EnumMeta {
-    name: "FilterChipsMode",
-    variants: &[("Single", "single"), ("Multi", "multi")],
-};
-
-pub const FABSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "FabSize",
-    variants: &[("Sm", "sm"), ("Md", "md"), ("Lg", "lg")],
-};
-
-pub const FABPOSITION_ENUM: EnumMeta = EnumMeta {
-    name: "FabPosition",
-    variants: &[
-        ("BottomRight", "bottom_right"),
-        ("BottomLeft", "bottom_left"),
-        ("Inline", "inline"),
-    ],
-};
-
-pub const ALERTVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "AlertVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Filled", "filled"),
-        ("Outlined", "outlined"),
-        ("Soft", "soft"),
-    ],
-};
-
-pub const BANNERPOSITION_ENUM: EnumMeta = EnumMeta {
-    name: "BannerPosition",
-    variants: &[("Top", "top"), ("Inline", "inline")],
-};
-
-pub const SKELETONVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "SkeletonVariant",
-    variants: &[
-        ("Text", "text"),
-        ("Circle", "circle"),
-        ("Rectangle", "rectangle"),
-        ("Card", "card"),
-        ("TableRow", "table_row"),
-    ],
-};
-
-pub const SPINNERSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "SpinnerSize",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-    ],
-};
-
-pub const SPINNERVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "SpinnerVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Ring", "ring"),
-        ("Dots", "dots"),
-        ("Bars", "bars"),
-    ],
-};
-
-pub const MODALSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "ModalSize",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-        ("Fullscreen", "fullscreen"),
-    ],
-};
-
-pub const DRAWERSIZE_ENUM: EnumMeta = EnumMeta {
-    name: "DrawerSize",
-    variants: &[
-        ("Xs", "xs"),
-        ("Sm", "sm"),
-        ("Md", "md"),
-        ("Lg", "lg"),
-        ("Xl", "xl"),
-    ],
-};
-
-pub const POPOVERPLACEMENT_ENUM: EnumMeta = EnumMeta {
-    name: "PopoverPlacement",
-    variants: &[
-        ("Top", "top"),
-        ("TopStart", "top_start"),
-        ("TopEnd", "top_end"),
-        ("Bottom", "bottom"),
-        ("BottomStart", "bottom_start"),
-        ("BottomEnd", "bottom_end"),
-        ("Left", "left"),
-        ("LeftStart", "left_start"),
-        ("LeftEnd", "left_end"),
-        ("Right", "right"),
-        ("RightStart", "right_start"),
-        ("RightEnd", "right_end"),
-    ],
-};
-
-pub const GATEVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "GateVariant",
-    variants: &[
-        ("AuthRequired", "auth_required"),
-        ("PermissionDenied", "permission_denied"),
-        ("RateLimited", "rate_limited"),
-        ("Maintenance", "maintenance"),
-    ],
-};
-
-pub const VIDEOCONTROLS_ENUM: EnumMeta = EnumMeta {
-    name: "VideoControls",
-    variants: &[("None", "none"), ("Minimal", "minimal"), ("Full", "full")],
-};
-
-pub const CAMERASTATUS_ENUM: EnumMeta = EnumMeta {
-    name: "CameraStatus",
-    variants: &[
-        ("Online", "online"),
-        ("Offline", "offline"),
-        ("Buffering", "buffering"),
-        ("Error", "error"),
-    ],
-};
-
-pub const TILEPROVIDER_ENUM: EnumMeta = EnumMeta {
-    name: "TileProvider",
-    variants: &[
-        ("Osm", "osm"),
-        ("Mapbox", "mapbox"),
-        ("TileServer", "tile_server"),
-    ],
-};
-
-pub const CODEEDITORTHEME_ENUM: EnumMeta = EnumMeta {
-    name: "CodeEditorTheme",
-    variants: &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")],
-};
-
-pub const TERMINALTHEME_ENUM: EnumMeta = EnumMeta {
-    name: "TerminalTheme",
-    variants: &[
-        ("Default", "default"),
-        ("HighContrast", "high_contrast"),
-        ("Dim", "dim"),
-    ],
-};
-
-pub const AUDIOCONTROLS_ENUM: EnumMeta = EnumMeta {
-    name: "AudioControls",
-    variants: &[("None", "none"), ("Minimal", "minimal"), ("Full", "full")],
-};
-
-pub const AUDIOVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "AudioVariant",
-    variants: &[
-        ("Default", "default"),
-        ("Compact", "compact"),
-        ("Waveform", "waveform"),
-    ],
-};
-
-pub const AUDIOCAPTUREMODE_ENUM: EnumMeta = EnumMeta {
-    name: "AudioCaptureMode",
-    variants: &[("PushToTalk", "push_to_talk"), ("Vad", "vad")],
-};
-
-pub const AUDIOCAPTUREVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "AudioCaptureVariant",
-    variants: &[("Standalone", "standalone"), ("Docked", "docked")],
-};
-
-pub const FPSVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "FpsVariant",
-    variants: &[("Minimal", "minimal"), ("Detailed", "detailed")],
-};
-
-pub const STOPWATCHVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "StopwatchVariant",
-    variants: &[
-        ("Seconds", "seconds"),
-        ("Minutes", "minutes"),
-        ("Hours", "hours"),
-        ("Full", "full"),
-    ],
-};
-
-pub const CAROUSELGESTURES_ENUM: EnumMeta = EnumMeta {
-    name: "CarouselGestures",
-    variants: &[
-        ("Swipe", "swipe"),
-        ("ArrowsOnly", "arrows_only"),
-        ("None", "none"),
-    ],
-};
-
-pub const PDFZOOMMODE_ENUM: EnumMeta = EnumMeta {
-    name: "PdfZoomMode",
-    variants: &[
-        ("FitWidth", "fit_width"),
-        ("FitHeight", "fit_height"),
-        ("Actual", "actual"),
-        ("Custom", "custom"),
-    ],
-};
-
-pub const STEPPROGRESSVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "StepProgressVariant",
-    variants: &[
-        ("Horizontal", "horizontal"),
-        ("Vertical", "vertical"),
-        ("Compact", "compact"),
-    ],
-};
-
-pub const IFRAMESANDBOX_ENUM: EnumMeta = EnumMeta {
-    name: "IFrameSandbox",
-    variants: &[
-        ("AllowScripts", "allow-scripts"),
-        ("AllowForms", "allow-forms"),
-        ("AllowPopups", "allow-popups"),
-        ("AllowModals", "allow-modals"),
-    ],
-};
-
-pub const IFRAMEREFERRERPOLICY_ENUM: EnumMeta = EnumMeta {
-    name: "IFrameReferrerPolicy",
-    variants: &[
-        ("NoReferrer", "no-referrer"),
-        ("NoReferrerWhenDowngrade", "no-referrer-when-downgrade"),
-        ("Origin", "origin"),
-        ("OriginWhenCrossOrigin", "origin-when-cross-origin"),
-        ("SameOrigin", "same-origin"),
-        ("StrictOrigin", "strict-origin"),
-        (
-            "StrictOriginWhenCrossOrigin",
-            "strict-origin-when-cross-origin",
-        ),
-        ("UnsafeUrl", "unsafe-url"),
-    ],
-};
-
-pub const BORDERCOLOR_ENUM: EnumMeta = EnumMeta {
-    name: "BorderColor",
-    variants: &[
-        ("Default", "default"),
-        ("Hover", "hover"),
-        ("Accent", "accent"),
-        ("Success", "success"),
-        ("Warning", "warning"),
-        ("Danger", "danger"),
-        ("Transparent", "transparent"),
-    ],
-};
-
-pub const BORDERLINESTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "BorderLineStyle",
-    variants: &[("Solid", "solid"), ("Dashed", "dashed"), ("None", "none")],
-};
-
-pub const OVERFLOW_ENUM: EnumMeta = EnumMeta {
-    name: "Overflow",
-    variants: &[
-        ("Visible", "visible"),
-        ("Hidden", "hidden"),
-        ("Auto", "auto"),
-        ("Scroll", "scroll"),
-    ],
-};
-
-pub const LOGVARIANT_ENUM: EnumMeta = EnumMeta {
-    name: "LogVariant",
-    variants: &[
-        ("Compact", "compact"),
-        ("Default", "default"),
-        ("Expanded", "expanded"),
-    ],
-};
-
-pub const LOGLEVEL_ENUM: EnumMeta = EnumMeta {
-    name: "LogLevel",
-    variants: &[
-        ("Trace", "trace"),
-        ("Debug", "debug"),
-        ("Info", "info"),
-        ("Warn", "warn"),
-        ("Error", "error"),
-        ("Fatal", "fatal"),
-    ],
-};
-
-pub const BYTESBASE_ENUM: EnumMeta = EnumMeta {
-    name: "BytesBase",
-    variants: &[("Si", "1000"), ("Binary", "1024")],
-};
-
-pub const DURATIONSTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "DurationStyle",
-    variants: &[
-        ("Short", "short"),
-        ("Long", "long"),
-        ("Stopwatch", "stopwatch"),
-    ],
-};
-
-pub const DATESTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "DateStyle",
-    variants: &[
-        ("Short", "short"),
-        ("Medium", "medium"),
-        ("Long", "long"),
-        ("Full", "full"),
-    ],
-};
-
-pub const TIMESTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "TimeStyle",
-    variants: &[("Short", "short"), ("Medium", "medium"), ("Long", "long")],
-};
-
-pub const DATETIMESTYLE_ENUM: EnumMeta = EnumMeta {
-    name: "DateTimeStyle",
-    variants: &[
-        ("Short", "short"),
-        ("Medium", "medium"),
-        ("Long", "long"),
-        ("Full", "full"),
-    ],
-};
-
-pub const TRENDDIRECTION_ENUM: EnumMeta = EnumMeta {
-    name: "TrendDirection",
-    variants: &[("Up", "up"), ("Down", "down"), ("Flat", "flat")],
-};
-
-pub const ICONNAME_ENUM: EnumMeta = EnumMeta {
-    name: "IconName",
-    variants: &[
-        ("Add", "add"),
-        ("Alarms", "alarms"),
-        ("Alert", "alert"),
-        ("Apps", "apps"),
-        ("Arrow", "arrow"),
-        ("ArrowDown", "arrow_down"),
-        ("ArrowLeft", "arrow_left"),
-        ("ArrowOut", "arrow_out"),
-        ("ArrowRight", "arrow_right"),
-        ("ArrowUp", "arrow_up"),
-        ("Audit", "audit"),
-        ("Ban", "ban"),
-        ("BarChart", "bar_chart"),
-        ("Bell", "bell"),
-        ("Bolt", "bolt"),
-        ("Brain", "brain"),
-        ("Branch", "branch"),
-        ("Cameras", "cameras"),
-        ("Cancel", "cancel"),
-        ("Catalog", "catalog"),
-        ("ChartLine", "chart_line"),
-        ("Chat", "chat"),
-        ("Check", "check"),
-        ("ChevronDown", "chevron_down"),
-        ("ChevronLeft", "chevron_left"),
-        ("ChevronRight", "chevron_right"),
-        ("ChevronUp", "chevron_up"),
-        ("Chip", "chip"),
-        ("Clock", "clock"),
-        ("ClockGlance", "clock_glance"),
-        ("Close", "close"),
-        ("Cloud", "cloud"),
-        ("Cluster", "cluster"),
-        ("Code", "code"),
-        ("Collapse", "collapse"),
-        ("Copy", "copy"),
-        ("Core", "core"),
-        ("Cpu", "cpu"),
-        ("Cylinder", "cylinder"),
-        ("Danger", "danger"),
-        ("Dashboard", "dashboard"),
-        ("Database", "database"),
-        ("Delete", "delete"),
-        ("Desktop", "desktop"),
-        ("Docker", "docker"),
-        ("Document", "document"),
-        ("Download", "download"),
-        ("Edit", "edit"),
-        ("Evidence", "evidence"),
-        ("ExternalLink", "external_link"),
-        ("Eye", "eye"),
-        ("EyeOff", "eye_off"),
-        ("Face", "face"),
-        ("File", "file"),
-        ("FileText", "file_text"),
-        ("Filter", "filter"),
-        ("Flow", "flow"),
-        ("Folder", "folder"),
-        ("Globe", "globe"),
-        ("GlobeGrid", "globe_grid"),
-        ("Gpu", "gpu"),
-        ("GridRows", "grid_rows"),
-        ("Grip", "grip"),
-        ("Help", "help"),
-        ("Home", "home"),
-        ("HomeSimple", "home_simple"),
-        ("Host", "host"),
-        ("IfaceLan", "iface_lan"),
-        ("IfaceLoop", "iface_loop"),
-        ("IfaceTb", "iface_tb"),
-        ("IfaceVirt", "iface_virt"),
-        ("IfaceVpn", "iface_vpn"),
-        ("IfaceWifi", "iface_wifi"),
-        ("Image", "image"),
-        ("Info", "info"),
-        ("Key", "key"),
-        ("LineChart", "line_chart"),
-        ("List", "list"),
-        ("Lock", "lock"),
-        ("Locked", "locked"),
-        ("Logout", "logout"),
-        ("Management", "management"),
-        ("Max", "max"),
-        ("Meeting", "meeting"),
-        ("Message", "message"),
-        ("Mic", "mic"),
-        ("Min", "min"),
-        ("Model", "model"),
-        ("Models", "models"),
-        ("More", "more"),
-        ("Network", "network"),
-        ("NetworkSvg", "network_svg"),
-        ("Os", "os"),
-        ("Paperclip", "paperclip"),
-        ("Pause", "pause"),
-        ("Person", "person"),
-        ("Pi", "pi"),
-        ("Pin", "pin"),
-        ("Play", "play"),
-        ("Plus", "plus"),
-        ("Power", "power"),
-        ("Profiles", "profiles"),
-        ("Prompt", "prompt"),
-        ("Puzzle", "puzzle"),
-        ("Question", "question"),
-        ("RagDb", "rag_db"),
-        ("Ram", "ram"),
-        ("Record", "record"),
-        ("RecordDot", "record_dot"),
-        ("Refresh", "refresh"),
-        ("Registry", "registry"),
-        ("Rotate", "rotate"),
-        ("Rules", "rules"),
-        ("Save", "save"),
-        ("Search", "search"),
-        ("Send", "send"),
-        ("Services", "services"),
-        ("Settings", "settings"),
-        ("Settings2", "settings2"),
-        ("Share", "share"),
-        ("Shield", "shield"),
-        ("Sparkle", "sparkle"),
-        ("Speaker", "speaker"),
-        ("SpeakerAlt", "speaker_alt"),
-        ("Star", "star"),
-        ("Stop", "stop"),
-        ("Success", "success"),
-        ("Transform", "transform"),
-        ("Trash", "trash"),
-        ("Trend", "trend"),
-        ("Unlock", "unlock"),
-        ("Unlocked", "unlocked"),
-        ("User", "user"),
-        ("Users", "users"),
-        ("Vehicle", "vehicle"),
-        ("Video", "video"),
-        ("Volume", "volume"),
-        ("Warning", "warning"),
-        ("WorkflowApp", "workflow_app"),
-        ("X", "x"),
-        ("Zap", "zap"),
-        ("Zones", "zones"),
-    ],
-};
-
-pub const RESUMEMODE_ENUM: EnumMeta = EnumMeta {
-    name: "ResumeMode",
-    variants: &[("Replay", "replay"), ("Snapshot", "snapshot")],
-};
-
-pub const SESSIONENDCODE_ENUM: EnumMeta = EnumMeta {
-    name: "SessionEndCode",
-    variants: &[
-        ("UserInitiated", "user_initiated"),
-        ("ServerShutdown", "server_shutdown"),
-        ("IdleTimeout", "idle_timeout"),
-        ("ProtocolError", "protocol_error"),
-        ("AuthExpired", "auth_expired"),
-        ("Replaced", "replaced"),
-    ],
-};
-
-pub const GRANTRATIONALE_ENUM: EnumMeta = EnumMeta {
-    name: "GrantRationale",
-    variants: &[
-        ("InitialAdvertise", "initial_advertise"),
-        ("Refill", "refill"),
-        ("Recovery", "recovery"),
-    ],
-};
-
-pub const BACKPRESSURESEVERITY_ENUM: EnumMeta = EnumMeta {
-    name: "BackpressureSeverity",
-    variants: &[("Warn", "warn"), ("Critical", "critical")],
-};
-
-/// All catalog string-enums (tokens.rs `string_enum!` blocks).
+/// All catalog enums (`Enum<X>` wire types), from each `wire_enum!`'s `META`.
 pub const ALL_ENUMS: &[&EnumMeta] = &[
-    &TONE_ENUM,
-    &BUTTONVARIANT_ENUM,
-    &BADGEVARIANT_ENUM,
-    &CHIPVARIANT_ENUM,
-    &DENSITY_ENUM,
-    &SPACING_ENUM,
-    &TEXTSTYLE_ENUM,
-    &TEXTALIGN_ENUM,
-    &TEXTWRAP_ENUM,
-    &RADIUSTOKEN_ENUM,
-    &SHADOWTOKEN_ENUM,
-    &SPLITDIVIDER_ENUM,
-    &INPUTVARIANT_ENUM,
-    &BREAKPOINT_ENUM,
-    &ICONSIZE_ENUM,
-    &SCROLLBEHAVIOR_ENUM,
-    &DRAWERSIDE_ENUM,
-    &NAVIGATETARGET_ENUM,
-    &LIVEREGION_ENUM,
-    &CURSORTOKEN_ENUM,
-    &COLORTOKEN_ENUM,
-    &BACKGROUNDTOKEN_ENUM,
-    &FLEXALIGN_ENUM,
-    &FLEXJUSTIFY_ENUM,
-    &SORTDIRECTION_ENUM,
-    &FILEUPLOADSTATUS_ENUM,
-    &STEPSTATUS_ENUM,
-    &SHEETDETENT_ENUM,
-    &CHARTSERIESSTYLE_ENUM,
-    &CHARTAXISSCALE_ENUM,
-    &CHARTLEGENDPOSITION_ENUM,
-    &CHARTLEGENDALIGN_ENUM,
-    &COLUMNRENDER_ENUM,
-    &EMPTYSTATEVARIANT_ENUM,
-    &FLEXDIRECTION_ENUM,
-    &FLEXWRAP_ENUM,
-    &SPLITORIENTATION_ENUM,
-    &CARDVARIANT_ENUM,
-    &DIVIDERORIENTATION_ENUM,
-    &DIVIDERVARIANT_ENUM,
-    &SPACERAXIS_ENUM,
-    &TABSVARIANT_ENUM,
-    &NAVTABSVARIANT_ENUM,
-    &ACCORDIONMODE_ENUM,
-    &BREADCRUMBSEPARATOR_ENUM,
-    &PAGINATIONVARIANT_ENUM,
-    &SCROLLORIENTATION_ENUM,
-    &MARKDOWNMARK_ENUM,
-    &MARKDOWNBLOCK_ENUM,
-    &KVLAYOUT_ENUM,
-    &STATSIZE_ENUM,
-    &TAGSIZE_ENUM,
-    &AVATARSIZE_ENUM,
-    &AVATARSHAPE_ENUM,
-    &AVATARSTATUS_ENUM,
-    &AVATAROVERLAP_ENUM,
-    &BULLETLISTVARIANT_ENUM,
-    &TIMELINEORIENTATION_ENUM,
-    &TABLEVARIANT_ENUM,
-    &TABLESELECTMODE_ENUM,
-    &TREEVARIANT_ENUM,
-    &EMPTYCELLVARIANT_ENUM,
-    &SPARKLINEVARIANT_ENUM,
-    &CHARTZOOMMODE_ENUM,
-    &CHARTORIENTATION_ENUM,
-    &BARSTACKING_ENUM,
-    &AREASTACKING_ENUM,
-    &PIEVARIANT_ENUM,
-    &HEATMAPLEGENDPOSITION_ENUM,
-    &GAUGEVARIANT_ENUM,
-    &PROGRESSVARIANT_ENUM,
-    &PROGRESSSIZE_ENUM,
-    &PROGRESSORIENTATION_ENUM,
-    &RATINGVARIANT_ENUM,
-    &RATINGPRECISION_ENUM,
-    &DIFFVARIANT_ENUM,
-    &MARKDOWNFEATURE_ENUM,
-    &LINKTARGET_ENUM,
-    &DLLAYOUT_ENUM,
-    &DAYOFWEEK_ENUM,
-    &IMAGEFIT_ENUM,
-    &INPUTTYPE_ENUM,
-    &AUTOCOMPLETEHINT_ENUM,
-    &INPUTMODE_ENUM,
-    &INPUTSIZE_ENUM,
-    &SEARCHVARIANT_ENUM,
-    &TOGGLESIZE_ENUM,
-    &TOGGLEPOSITION_ENUM,
-    &CHECKBOXSIZE_ENUM,
-    &RADIOGROUPORIENTATION_ENUM,
-    &RADIOCARDVARIANT_ENUM,
-    &SLIDERROWLAYOUT_ENUM,
-    &TIMEPRECISION_ENUM,
-    &FILECAPTURE_ENUM,
-    &COLORPICKERVARIANT_ENUM,
-    &FORMFIELDLAYOUT_ENUM,
-    &FORMLAYOUT_ENUM,
-    &BUTTONSIZE_ENUM,
-    &BUTTONGROUPORIENTATION_ENUM,
-    &LINKUNDERLINE_ENUM,
-    &MENUPLACEMENT_ENUM,
-    &SEGMENTSIZE_ENUM,
-    &FILTERCHIPSMODE_ENUM,
-    &FABSIZE_ENUM,
-    &FABPOSITION_ENUM,
-    &ALERTVARIANT_ENUM,
-    &BANNERPOSITION_ENUM,
-    &SKELETONVARIANT_ENUM,
-    &SPINNERSIZE_ENUM,
-    &SPINNERVARIANT_ENUM,
-    &MODALSIZE_ENUM,
-    &DRAWERSIZE_ENUM,
-    &POPOVERPLACEMENT_ENUM,
-    &GATEVARIANT_ENUM,
-    &VIDEOCONTROLS_ENUM,
-    &CAMERASTATUS_ENUM,
-    &TILEPROVIDER_ENUM,
-    &CODEEDITORTHEME_ENUM,
-    &TERMINALTHEME_ENUM,
-    &AUDIOCONTROLS_ENUM,
-    &AUDIOVARIANT_ENUM,
-    &AUDIOCAPTUREMODE_ENUM,
-    &AUDIOCAPTUREVARIANT_ENUM,
-    &FPSVARIANT_ENUM,
-    &STOPWATCHVARIANT_ENUM,
-    &CAROUSELGESTURES_ENUM,
-    &PDFZOOMMODE_ENUM,
-    &STEPPROGRESSVARIANT_ENUM,
-    &IFRAMESANDBOX_ENUM,
-    &IFRAMEREFERRERPOLICY_ENUM,
-    &BORDERCOLOR_ENUM,
-    &BORDERLINESTYLE_ENUM,
-    &OVERFLOW_ENUM,
-    &LOGVARIANT_ENUM,
-    &LOGLEVEL_ENUM,
-    &BYTESBASE_ENUM,
-    &DURATIONSTYLE_ENUM,
-    &DATESTYLE_ENUM,
-    &TIMESTYLE_ENUM,
-    &DATETIMESTYLE_ENUM,
-    &TRENDDIRECTION_ENUM,
-    &ICONNAME_ENUM,
-    &RESUMEMODE_ENUM,
-    &SESSIONENDCODE_ENUM,
-    &GRANTRATIONALE_ENUM,
-    &BACKPRESSURESEVERITY_ENUM,
+    &crate::protocol::ui::tokens::Tone::META,
+    &crate::protocol::ui::tokens::ButtonVariant::META,
+    &crate::protocol::ui::tokens::BadgeVariant::META,
+    &crate::protocol::ui::tokens::ChipVariant::META,
+    &crate::protocol::ui::tokens::Density::META,
+    &crate::protocol::ui::tokens::Spacing::META,
+    &crate::protocol::ui::tokens::TextStyle::META,
+    &crate::protocol::ui::tokens::TextAlign::META,
+    &crate::protocol::ui::tokens::TextWrap::META,
+    &crate::protocol::ui::tokens::RadiusToken::META,
+    &crate::protocol::ui::tokens::ShadowToken::META,
+    &crate::protocol::ui::tokens::SplitDivider::META,
+    &crate::protocol::ui::tokens::InputVariant::META,
+    &crate::protocol::ui::tokens::Breakpoint::META,
+    &crate::protocol::ui::tokens::IconSize::META,
+    &crate::protocol::ui::tokens::ScrollBehavior::META,
+    &crate::protocol::ui::tokens::DrawerSide::META,
+    &crate::protocol::ui::tokens::NavigateTarget::META,
+    &crate::protocol::ui::tokens::LiveRegion::META,
+    &crate::protocol::ui::tokens::CursorToken::META,
+    &crate::protocol::ui::tokens::ColorToken::META,
+    &crate::protocol::ui::tokens::BackgroundToken::META,
+    &crate::protocol::ui::tokens::FlexAlign::META,
+    &crate::protocol::ui::tokens::FlexJustify::META,
+    &crate::protocol::ui::tokens::SortDirection::META,
+    &crate::protocol::ui::tokens::QueryOp::META,
+    &crate::protocol::ui::tokens::FileUploadStatus::META,
+    &crate::protocol::ui::tokens::StepStatus::META,
+    &crate::protocol::ui::tokens::SheetDetent::META,
+    &crate::protocol::ui::tokens::ChartSeriesStyle::META,
+    &crate::protocol::ui::tokens::ChartAxisScale::META,
+    &crate::protocol::ui::tokens::ChartLegendPosition::META,
+    &crate::protocol::ui::tokens::ChartLegendAlign::META,
+    &crate::protocol::ui::tokens::ColumnRender::META,
+    &crate::protocol::ui::tokens::EmptyStateVariant::META,
+    &crate::protocol::ui::tokens::FlexDirection::META,
+    &crate::protocol::ui::tokens::FlexWrap::META,
+    &crate::protocol::ui::tokens::ListOrientation::META,
+    &crate::protocol::ui::tokens::SplitOrientation::META,
+    &crate::protocol::ui::tokens::CardVariant::META,
+    &crate::protocol::ui::tokens::DividerOrientation::META,
+    &crate::protocol::ui::tokens::DividerVariant::META,
+    &crate::protocol::ui::tokens::SpacerAxis::META,
+    &crate::protocol::ui::tokens::TabsVariant::META,
+    &crate::protocol::ui::tokens::NavTabsVariant::META,
+    &crate::protocol::ui::tokens::AccordionMode::META,
+    &crate::protocol::ui::tokens::BreadcrumbSeparator::META,
+    &crate::protocol::ui::tokens::PaginationVariant::META,
+    &crate::protocol::ui::tokens::ScrollOrientation::META,
+    &crate::protocol::ui::tokens::MarkdownMark::META,
+    &crate::protocol::ui::tokens::MarkdownBlock::META,
+    &crate::protocol::ui::tokens::KvLayout::META,
+    &crate::protocol::ui::tokens::StatSize::META,
+    &crate::protocol::ui::tokens::TagSize::META,
+    &crate::protocol::ui::tokens::AvatarSize::META,
+    &crate::protocol::ui::tokens::AvatarShape::META,
+    &crate::protocol::ui::tokens::AvatarStatus::META,
+    &crate::protocol::ui::tokens::AvatarOverlap::META,
+    &crate::protocol::ui::tokens::BulletListVariant::META,
+    &crate::protocol::ui::tokens::TimelineOrientation::META,
+    &crate::protocol::ui::tokens::TableVariant::META,
+    &crate::protocol::ui::tokens::TableSelectMode::META,
+    &crate::protocol::ui::tokens::TreeVariant::META,
+    &crate::protocol::ui::tokens::EmptyCellVariant::META,
+    &crate::protocol::ui::tokens::SparklineVariant::META,
+    &crate::protocol::ui::tokens::ChartZoomMode::META,
+    &crate::protocol::ui::tokens::ChartOrientation::META,
+    &crate::protocol::ui::tokens::BarStacking::META,
+    &crate::protocol::ui::tokens::AreaStacking::META,
+    &crate::protocol::ui::tokens::PieVariant::META,
+    &crate::protocol::ui::tokens::HeatmapLegendPosition::META,
+    &crate::protocol::ui::tokens::GaugeVariant::META,
+    &crate::protocol::ui::tokens::ProgressVariant::META,
+    &crate::protocol::ui::tokens::ProgressSize::META,
+    &crate::protocol::ui::tokens::ProgressOrientation::META,
+    &crate::protocol::ui::tokens::RatingVariant::META,
+    &crate::protocol::ui::tokens::RatingPrecision::META,
+    &crate::protocol::ui::tokens::DiffVariant::META,
+    &crate::protocol::ui::tokens::MarkdownFeature::META,
+    &crate::protocol::ui::tokens::LinkTarget::META,
+    &crate::protocol::ui::tokens::DlLayout::META,
+    &crate::protocol::ui::tokens::DayOfWeek::META,
+    &crate::protocol::ui::tokens::ImageFit::META,
+    &crate::protocol::ui::tokens::InputType::META,
+    &crate::protocol::ui::tokens::AutocompleteHint::META,
+    &crate::protocol::ui::tokens::InputMode::META,
+    &crate::protocol::ui::tokens::InputSize::META,
+    &crate::protocol::ui::tokens::SearchVariant::META,
+    &crate::protocol::ui::tokens::ToggleSize::META,
+    &crate::protocol::ui::tokens::TogglePosition::META,
+    &crate::protocol::ui::tokens::CheckboxSize::META,
+    &crate::protocol::ui::tokens::RadioGroupOrientation::META,
+    &crate::protocol::ui::tokens::RadioCardVariant::META,
+    &crate::protocol::ui::tokens::SliderRowLayout::META,
+    &crate::protocol::ui::tokens::TimePrecision::META,
+    &crate::protocol::ui::tokens::FileCapture::META,
+    &crate::protocol::ui::tokens::ColorPickerVariant::META,
+    &crate::protocol::ui::tokens::FormFieldLayout::META,
+    &crate::protocol::ui::tokens::FormLayout::META,
+    &crate::protocol::ui::tokens::ButtonSize::META,
+    &crate::protocol::ui::tokens::ButtonIconPosition::META,
+    &crate::protocol::ui::tokens::ButtonGroupOrientation::META,
+    &crate::protocol::ui::tokens::LinkUnderline::META,
+    &crate::protocol::ui::tokens::MenuPlacement::META,
+    &crate::protocol::ui::tokens::SegmentSize::META,
+    &crate::protocol::ui::tokens::FilterChipsMode::META,
+    &crate::protocol::ui::tokens::FabSize::META,
+    &crate::protocol::ui::tokens::FabPosition::META,
+    &crate::protocol::ui::tokens::AlertVariant::META,
+    &crate::protocol::ui::tokens::BannerPosition::META,
+    &crate::protocol::ui::tokens::SkeletonVariant::META,
+    &crate::protocol::ui::tokens::SpinnerSize::META,
+    &crate::protocol::ui::tokens::SpinnerVariant::META,
+    &crate::protocol::ui::tokens::ModalSize::META,
+    &crate::protocol::ui::tokens::DrawerSize::META,
+    &crate::protocol::ui::tokens::PopoverPlacement::META,
+    &crate::protocol::ui::tokens::GateVariant::META,
+    &crate::protocol::ui::tokens::VideoControls::META,
+    &crate::protocol::ui::tokens::CameraStatus::META,
+    &crate::protocol::ui::tokens::TileProvider::META,
+    &crate::protocol::ui::tokens::CodeEditorTheme::META,
+    &crate::protocol::ui::tokens::TerminalTheme::META,
+    &crate::protocol::ui::tokens::AudioControls::META,
+    &crate::protocol::ui::tokens::AudioVariant::META,
+    &crate::protocol::ui::tokens::AudioCaptureMode::META,
+    &crate::protocol::ui::tokens::AudioCaptureVariant::META,
+    &crate::protocol::ui::tokens::FpsVariant::META,
+    &crate::protocol::ui::tokens::StopwatchVariant::META,
+    &crate::protocol::ui::tokens::CarouselGestures::META,
+    &crate::protocol::ui::tokens::PdfZoomMode::META,
+    &crate::protocol::ui::tokens::StepProgressVariant::META,
+    &crate::protocol::ui::tokens::IFrameSandbox::META,
+    &crate::protocol::ui::tokens::IFrameReferrerPolicy::META,
+    &crate::protocol::ui::tokens::BorderColor::META,
+    &crate::protocol::ui::tokens::BorderLineStyle::META,
+    &crate::protocol::ui::tokens::Overflow::META,
+    &crate::protocol::ui::tokens::LogVariant::META,
+    &crate::protocol::ui::tokens::LogLevel::META,
+    &crate::protocol::ui::tokens::GraphLayout::META,
+    &crate::protocol::ui::value_format::BytesBase::META,
+    &crate::protocol::ui::value_format::DurationStyle::META,
+    &crate::protocol::ui::value_format::DateStyle::META,
+    &crate::protocol::ui::value_format::TimeStyle::META,
+    &crate::protocol::ui::value_format::DateTimeStyle::META,
+    &crate::protocol::ui::inline::TrendDirection::META,
+    &crate::protocol::ui::icon_name::IconName::META,
+    &crate::protocol::control::ResumeMode::META,
+    &crate::protocol::control::SessionEndCode::META,
+    &crate::protocol::control::GrantRationale::META,
+    &crate::protocol::control::BackpressureSeverity::META,
+    &crate::protocol::ui::handler::ActionLane::META,
 ];
+
+/// Every `wire_enum!` of the crate: the catalog enums plus protocol enums
+/// (EventKind, CloseReason, ...). `wire-numbers.lock` pins all of them.
+pub const ALL_WIRE_ENUMS: &[&EnumMeta] = &[
+    &crate::protocol::alias::AliasStrategy::META,
+    &crate::protocol::alias::AliasOwnerKind::META,
+    &crate::protocol::alias::AliasGrantStatus::META,
+    &crate::protocol::alias::AliasVisibility::META,
+    &crate::protocol::bus::BusConsumeNextKind::META,
+    &crate::protocol::camera::CameraRunStatus::META,
+    &crate::protocol::camera::CameraAccessLevel::META,
+    &crate::protocol::camera::CameraVendor::META,
+    &crate::protocol::camera::RetentionClass::META,
+    &crate::protocol::camera::CameraGrantLevel::META,
+    &crate::protocol::camera::PixelFormat::META,
+    &crate::protocol::collab::CollabAccess::META,
+    &crate::protocol::collab::CollabApplyMode::META,
+    &crate::protocol::collab::CollabApplyStatus::META,
+    &crate::protocol::collab::CollabCloseReason::META,
+    &crate::protocol::collab::CollabOpenRefusal::META,
+    &crate::protocol::collab::CollabTaskError::META,
+    &crate::protocol::collab::VersionKind::META,
+    &crate::protocol::control::ResumeMode::META,
+    &crate::protocol::control::SessionEndCode::META,
+    &crate::protocol::control::GrantRationale::META,
+    &crate::protocol::control::BackpressureSeverity::META,
+    &crate::protocol::events::NotifyLevel::META,
+    &crate::protocol::file_store::FileMode::META,
+    &crate::protocol::file_store::FileAvailability::META,
+    &crate::protocol::file_store::FileAccess::META,
+    &crate::protocol::flow::FlowInvocationStatus::META,
+    &crate::protocol::http::HttpMethod::META,
+    &crate::protocol::inference::LlmTask::META,
+    &crate::protocol::inference::LlmFinishReason::META,
+    &crate::protocol::robot::RobotActionKind::META,
+    &crate::protocol::robot::RobotRejectReason::META,
+    &crate::protocol::services::ServiceKind::META,
+    &crate::protocol::services::ServiceStatus::META,
+    &crate::protocol::stream::StreamKind::META,
+    &crate::protocol::streaming::StreamNextKind::META,
+    &crate::protocol::sync_acl::SyncVisibilityScope::META,
+    &crate::protocol::sync_acl::SyncShareSubject::META,
+    &crate::protocol::sync_acl::SyncShareAction::META,
+    &crate::protocol::ui::a11y::EventKind::META,
+    &crate::protocol::ui::client_abi::CallContextKind::META,
+    &crate::protocol::ui::client_abi::ServerOutcome::META,
+    &crate::protocol::ui::client_abi::ClientWakeKind::META,
+    &crate::protocol::ui::client_module::ClientLogLevel::META,
+    &crate::protocol::ui::handler::ActionLane::META,
+    &crate::protocol::ui::icon_name::IconName::META,
+    &crate::protocol::ui::inline::TrendDirection::META,
+    &crate::protocol::ui::panel::ClientUnavailable::META,
+    &crate::protocol::ui::panel::CloseReason::META,
+    &crate::protocol::ui::slot::SlotSemantics::META,
+    &crate::protocol::ui::slot::SlotOwner::META,
+    &crate::protocol::ui::state::PatchRejectReason::META,
+    &crate::protocol::ui::tokens::Tone::META,
+    &crate::protocol::ui::tokens::ButtonVariant::META,
+    &crate::protocol::ui::tokens::BadgeVariant::META,
+    &crate::protocol::ui::tokens::ChipVariant::META,
+    &crate::protocol::ui::tokens::Density::META,
+    &crate::protocol::ui::tokens::Spacing::META,
+    &crate::protocol::ui::tokens::TextStyle::META,
+    &crate::protocol::ui::tokens::TextAlign::META,
+    &crate::protocol::ui::tokens::TextWrap::META,
+    &crate::protocol::ui::tokens::RadiusToken::META,
+    &crate::protocol::ui::tokens::ShadowToken::META,
+    &crate::protocol::ui::tokens::SplitDivider::META,
+    &crate::protocol::ui::tokens::InputVariant::META,
+    &crate::protocol::ui::tokens::Breakpoint::META,
+    &crate::protocol::ui::tokens::IconSize::META,
+    &crate::protocol::ui::tokens::ScrollBehavior::META,
+    &crate::protocol::ui::tokens::DrawerSide::META,
+    &crate::protocol::ui::tokens::NavigateTarget::META,
+    &crate::protocol::ui::tokens::LiveRegion::META,
+    &crate::protocol::ui::tokens::CursorToken::META,
+    &crate::protocol::ui::tokens::ColorToken::META,
+    &crate::protocol::ui::tokens::BackgroundToken::META,
+    &crate::protocol::ui::tokens::FlexAlign::META,
+    &crate::protocol::ui::tokens::FlexJustify::META,
+    &crate::protocol::ui::tokens::SortDirection::META,
+    &crate::protocol::ui::tokens::QueryOp::META,
+    &crate::protocol::ui::tokens::FileUploadStatus::META,
+    &crate::protocol::ui::tokens::StepStatus::META,
+    &crate::protocol::ui::tokens::SheetDetent::META,
+    &crate::protocol::ui::tokens::ChartSeriesStyle::META,
+    &crate::protocol::ui::tokens::ChartAxisScale::META,
+    &crate::protocol::ui::tokens::ChartLegendPosition::META,
+    &crate::protocol::ui::tokens::ChartLegendAlign::META,
+    &crate::protocol::ui::tokens::ColumnRender::META,
+    &crate::protocol::ui::tokens::EmptyStateVariant::META,
+    &crate::protocol::ui::tokens::FlexDirection::META,
+    &crate::protocol::ui::tokens::FlexWrap::META,
+    &crate::protocol::ui::tokens::ListOrientation::META,
+    &crate::protocol::ui::tokens::SplitOrientation::META,
+    &crate::protocol::ui::tokens::CardVariant::META,
+    &crate::protocol::ui::tokens::DividerOrientation::META,
+    &crate::protocol::ui::tokens::DividerVariant::META,
+    &crate::protocol::ui::tokens::SpacerAxis::META,
+    &crate::protocol::ui::tokens::TabsVariant::META,
+    &crate::protocol::ui::tokens::NavTabsVariant::META,
+    &crate::protocol::ui::tokens::AccordionMode::META,
+    &crate::protocol::ui::tokens::BreadcrumbSeparator::META,
+    &crate::protocol::ui::tokens::PaginationVariant::META,
+    &crate::protocol::ui::tokens::ScrollOrientation::META,
+    &crate::protocol::ui::tokens::MarkdownMark::META,
+    &crate::protocol::ui::tokens::MarkdownBlock::META,
+    &crate::protocol::ui::tokens::KvLayout::META,
+    &crate::protocol::ui::tokens::StatSize::META,
+    &crate::protocol::ui::tokens::TagSize::META,
+    &crate::protocol::ui::tokens::AvatarSize::META,
+    &crate::protocol::ui::tokens::AvatarShape::META,
+    &crate::protocol::ui::tokens::AvatarStatus::META,
+    &crate::protocol::ui::tokens::AvatarOverlap::META,
+    &crate::protocol::ui::tokens::BulletListVariant::META,
+    &crate::protocol::ui::tokens::TimelineOrientation::META,
+    &crate::protocol::ui::tokens::TableVariant::META,
+    &crate::protocol::ui::tokens::TableSelectMode::META,
+    &crate::protocol::ui::tokens::TreeVariant::META,
+    &crate::protocol::ui::tokens::EmptyCellVariant::META,
+    &crate::protocol::ui::tokens::SparklineVariant::META,
+    &crate::protocol::ui::tokens::ChartZoomMode::META,
+    &crate::protocol::ui::tokens::ChartOrientation::META,
+    &crate::protocol::ui::tokens::BarStacking::META,
+    &crate::protocol::ui::tokens::AreaStacking::META,
+    &crate::protocol::ui::tokens::PieVariant::META,
+    &crate::protocol::ui::tokens::HeatmapLegendPosition::META,
+    &crate::protocol::ui::tokens::GaugeVariant::META,
+    &crate::protocol::ui::tokens::ProgressVariant::META,
+    &crate::protocol::ui::tokens::ProgressSize::META,
+    &crate::protocol::ui::tokens::ProgressOrientation::META,
+    &crate::protocol::ui::tokens::RatingVariant::META,
+    &crate::protocol::ui::tokens::RatingPrecision::META,
+    &crate::protocol::ui::tokens::DiffVariant::META,
+    &crate::protocol::ui::tokens::MarkdownFeature::META,
+    &crate::protocol::ui::tokens::LinkTarget::META,
+    &crate::protocol::ui::tokens::DlLayout::META,
+    &crate::protocol::ui::tokens::DayOfWeek::META,
+    &crate::protocol::ui::tokens::ImageFit::META,
+    &crate::protocol::ui::tokens::InputType::META,
+    &crate::protocol::ui::tokens::AutocompleteHint::META,
+    &crate::protocol::ui::tokens::InputMode::META,
+    &crate::protocol::ui::tokens::InputSize::META,
+    &crate::protocol::ui::tokens::SearchVariant::META,
+    &crate::protocol::ui::tokens::ToggleSize::META,
+    &crate::protocol::ui::tokens::TogglePosition::META,
+    &crate::protocol::ui::tokens::CheckboxSize::META,
+    &crate::protocol::ui::tokens::RadioGroupOrientation::META,
+    &crate::protocol::ui::tokens::RadioCardVariant::META,
+    &crate::protocol::ui::tokens::SliderRowLayout::META,
+    &crate::protocol::ui::tokens::TimePrecision::META,
+    &crate::protocol::ui::tokens::FileCapture::META,
+    &crate::protocol::ui::tokens::ColorPickerVariant::META,
+    &crate::protocol::ui::tokens::FormFieldLayout::META,
+    &crate::protocol::ui::tokens::FormLayout::META,
+    &crate::protocol::ui::tokens::ButtonSize::META,
+    &crate::protocol::ui::tokens::ButtonIconPosition::META,
+    &crate::protocol::ui::tokens::ButtonGroupOrientation::META,
+    &crate::protocol::ui::tokens::LinkUnderline::META,
+    &crate::protocol::ui::tokens::MenuPlacement::META,
+    &crate::protocol::ui::tokens::SegmentSize::META,
+    &crate::protocol::ui::tokens::FilterChipsMode::META,
+    &crate::protocol::ui::tokens::FabSize::META,
+    &crate::protocol::ui::tokens::FabPosition::META,
+    &crate::protocol::ui::tokens::AlertVariant::META,
+    &crate::protocol::ui::tokens::BannerPosition::META,
+    &crate::protocol::ui::tokens::SkeletonVariant::META,
+    &crate::protocol::ui::tokens::SpinnerSize::META,
+    &crate::protocol::ui::tokens::SpinnerVariant::META,
+    &crate::protocol::ui::tokens::ModalSize::META,
+    &crate::protocol::ui::tokens::DrawerSize::META,
+    &crate::protocol::ui::tokens::PopoverPlacement::META,
+    &crate::protocol::ui::tokens::GateVariant::META,
+    &crate::protocol::ui::tokens::VideoControls::META,
+    &crate::protocol::ui::tokens::CameraStatus::META,
+    &crate::protocol::ui::tokens::TileProvider::META,
+    &crate::protocol::ui::tokens::CodeEditorTheme::META,
+    &crate::protocol::ui::tokens::TerminalTheme::META,
+    &crate::protocol::ui::tokens::AudioControls::META,
+    &crate::protocol::ui::tokens::AudioVariant::META,
+    &crate::protocol::ui::tokens::AudioCaptureMode::META,
+    &crate::protocol::ui::tokens::AudioCaptureVariant::META,
+    &crate::protocol::ui::tokens::FpsVariant::META,
+    &crate::protocol::ui::tokens::StopwatchVariant::META,
+    &crate::protocol::ui::tokens::CarouselGestures::META,
+    &crate::protocol::ui::tokens::PdfZoomMode::META,
+    &crate::protocol::ui::tokens::StepProgressVariant::META,
+    &crate::protocol::ui::tokens::IFrameSandbox::META,
+    &crate::protocol::ui::tokens::IFrameReferrerPolicy::META,
+    &crate::protocol::ui::tokens::BorderColor::META,
+    &crate::protocol::ui::tokens::BorderLineStyle::META,
+    &crate::protocol::ui::tokens::Overflow::META,
+    &crate::protocol::ui::tokens::LogVariant::META,
+    &crate::protocol::ui::tokens::LogLevel::META,
+    &crate::protocol::ui::tokens::GraphLayout::META,
+    &crate::protocol::ui::value_format::BytesBase::META,
+    &crate::protocol::ui::value_format::DurationStyle::META,
+    &crate::protocol::ui::value_format::DateStyle::META,
+    &crate::protocol::ui::value_format::TimeStyle::META,
+    &crate::protocol::ui::value_format::DateTimeStyle::META,
+    &crate::protocol::web_research::WebReadMode::META,
+    &crate::protocol::web_research::WebSearchProviderKind::META,
+    &crate::protocol::web_research::WebTimeRange::META,
+    &crate::protocol::web_research::TavilySearchDepth::META,
+    &crate::protocol::webrtc::WebRtcPeerState::META,
+];
+
+pub const I18NARG_INLINE: InlineMeta = InlineMeta {
+    name: "I18nArg",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "name",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "value",
+            wire: "BindRef",
+            required: true,
+            default: None,
+        },
+    ],
+};
+
+pub const MATCHCASE_INLINE: InlineMeta = InlineMeta {
+    name: "MatchCase",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "when",
+            wire: "Value",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "then",
+            wire: "BindRef",
+            required: true,
+            default: None,
+        },
+    ],
+};
+
+pub const RECORDFIELD_INLINE: InlineMeta = InlineMeta {
+    name: "RecordField",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "name",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "value",
+            wire: "BindRef",
+            required: true,
+            default: None,
+        },
+    ],
+};
 
 pub const INLINEBADGE_INLINE: InlineMeta = InlineMeta {
     name: "InlineBadge",
@@ -11065,7 +10364,7 @@ pub const TABLECOLUMN_INLINE: InlineMeta = InlineMeta {
         FieldMeta {
             key: 2,
             name: "field_path",
-            wire: "Array<Inline<PathSegment>>",
+            wire: "Array<PathSegment>",
             required: true,
             default: None,
         },
@@ -11116,6 +10415,128 @@ pub const TABLECOLUMN_INLINE: InlineMeta = InlineMeta {
             name: "sticky_left",
             wire: "bool",
             required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 10,
+            name: "template_id",
+            wire: "Option<tstr>",
+            required: false,
+            default: None,
+        },
+    ],
+};
+
+pub const QUERYCONDITION_INLINE: InlineMeta = InlineMeta {
+    name: "QueryCondition",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "field",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "op",
+            wire: "Enum<QueryOp>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "value",
+            wire: "BindRef",
+            required: true,
+            default: None,
+        },
+    ],
+};
+
+pub const QUERYSORTKEY_INLINE: InlineMeta = InlineMeta {
+    name: "QuerySortKey",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "field",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "direction",
+            wire: "Enum<SortDirection>",
+            required: true,
+            default: None,
+        },
+    ],
+};
+
+pub const QUERYSORTPRESET_INLINE: InlineMeta = InlineMeta {
+    name: "QuerySortPreset",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "id",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "sort",
+            wire: "Array<Inline<QuerySortKey>>",
+            required: true,
+            default: None,
+        },
+    ],
+};
+
+pub const COLLECTIONQUERY_INLINE: InlineMeta = InlineMeta {
+    name: "CollectionQuery",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "conditions",
+            wire: "Array<Inline<QueryCondition>>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "sort",
+            wire: "Array<Inline<QuerySortKey>>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 2,
+            name: "text_fields",
+            wire: "Array<tstr>",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 3,
+            name: "text",
+            wire: "Option<BindRef>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 4,
+            name: "sort_presets",
+            wire: "Option<Array<Inline<QuerySortPreset>>>",
+            required: false,
+            default: Some("[]"),
+        },
+        FieldMeta {
+            key: 5,
+            name: "sort_preset_path",
+            wire: "Option<StatePath>",
+            required: false,
             default: None,
         },
     ],
@@ -11436,6 +10857,26 @@ pub const BOXSTYLE_INLINE: InlineMeta = InlineMeta {
     ],
 };
 
+pub const CHIPPREFIX_INLINE: InlineMeta = InlineMeta {
+    name: "ChipPrefix",
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "text",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "tone",
+            wire: "Option<Enum<Tone>>",
+            required: false,
+            default: None,
+        },
+    ],
+};
+
 pub const RESPONSIVERULE_INLINE: InlineMeta = InlineMeta {
     name: "ResponsiveRule",
     fields: &[
@@ -11506,6 +10947,27 @@ pub const RESPONSIVERULE_INLINE: InlineMeta = InlineMeta {
             key: 9,
             name: "width",
             wire: "Option<Inline<DimensionToken>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 10,
+            name: "hidden_unless",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 11,
+            name: "sheet",
+            wire: "Option<Enum<SheetDetent>>",
+            required: false,
+            default: None,
+        },
+        FieldMeta {
+            key: 12,
+            name: "wrap",
+            wire: "Option<bool>",
             required: false,
             default: None,
         },
@@ -11656,9 +11118,12 @@ pub const PATCHOP_INLINE: InlineMeta = InlineMeta {
 
 /// All catalog inline structs (cbor(map)-derived structs in inline.rs).
 /// Tagged-union inline types (DimensionToken, SelectValue, BorderToken, …)
-/// have manual `Encode`/`Decode` and are not field-keyed maps; they are
-/// tracked separately when the union registry lands.
+/// have manual `Encode`/`Decode` and are listed in
+/// `data_unions::ALL_TAGGED_UNIONS`.
 pub const ALL_INLINE_STRUCTS: &[&InlineMeta] = &[
+    &I18NARG_INLINE,
+    &MATCHCASE_INLINE,
+    &RECORDFIELD_INLINE,
     &INLINEBADGE_INLINE,
     &TREND_INLINE,
     &FOOTNOTE_INLINE,
@@ -11704,6 +11169,10 @@ pub const ALL_INLINE_STRUCTS: &[&InlineMeta] = &[
     &TABLEPAGINATION_INLINE,
     &TABLESORT_INLINE,
     &TABLECOLUMN_INLINE,
+    &QUERYCONDITION_INLINE,
+    &QUERYSORTKEY_INLINE,
+    &QUERYSORTPRESET_INLINE,
+    &COLLECTIONQUERY_INLINE,
     &DATEPRESET_INLINE,
     &INLINECHIP_INLINE,
     &BORDERSIDE_INLINE,
@@ -11711,6 +11180,7 @@ pub const ALL_INLINE_STRUCTS: &[&InlineMeta] = &[
     &BORDEREDGES_INLINE,
     &CORNERVALUES_INLINE,
     &BOXSTYLE_INLINE,
+    &CHIPPREFIX_INLINE,
     &RESPONSIVERULE_INLINE,
     &LOGEVENT_INLINE,
     &FORMFIELDVALUE_INLINE,

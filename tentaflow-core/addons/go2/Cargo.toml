@@ -7,7 +7,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-tentaflow-sdk-spec = { workspace = true }
+tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 # Shared Go2 signaling crypto/framing (wasm32-compatible; no webrtc/tokio).
 tentaflow-hardware = { workspace = true, features = ["protocol"] }
 minicbor = { workspace = true, features = ["alloc"] }

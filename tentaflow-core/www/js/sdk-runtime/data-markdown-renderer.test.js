@@ -174,16 +174,16 @@ test('Markdown javascript: link rejected', () => {
   assert(el.querySelector('a') == null, 'javascript: link should not render');
 });
 
-test('Markdown image', () => {
+test('Markdown image from another origin is never loaded', () => {
   setup();
   const engine = makeEngine(makeStore());
   const el = engine.render(comp(MARKDOWN_TAG, mdFields({
-    content: LIT('![alt](https://example.com/img.png)'),
+    content: LIT('![alt](https://external.example/img.png)'),
   })));
   document.body.appendChild(el);
-  const img = el.querySelector('img');
-  assert(img != null);
-  assertEq(img.alt, 'alt');
+  assert(el.querySelector('img') == null, 'foreign image must not become <img>');
+  const ph = el.querySelector('.tf-markdown__image-external');
+  assert(ph != null && ph.textContent.includes('alt'), 'placeholder with alt text');
 });
 
 test('Markdown javascript: image src rejected', () => {
@@ -274,6 +274,32 @@ test('Markdown table without separator renders as paragraph', () => {
   document.body.appendChild(el);
   assert(el.querySelector('table') == null, 'no table without separator');
   assert(el.querySelector('p') != null, 'should render as paragraph');
+});
+
+test('Markdown backslash escapes show the punctuation itself (FTS snippet), code keeps them', () => {
+  setup();
+  const engine = makeEngine(makeStore());
+  const el = engine.render(comp(MARKDOWN_TAG, mdFields({
+    content: LIT('**\\[\\[Spotkanie** z Euvic \\- 28\\.11\\]\\]\\. \\*not em\\* `a\\*b`'),
+  })));
+  document.body.appendChild(el);
+  assertEq(el.textContent, '[[Spotkanie z Euvic - 28.11]]. *not em* a\\*b');
+  assertEq(el.querySelector('strong').textContent, '[[Spotkanie');
+  assert(el.querySelector('em') == null, 'an escaped star opens no emphasis');
+});
+
+// Regression (round 17 #8): escapes were masked by private-use code points and
+// decoded by value, so a private-use character the user wrote came out as an
+// ASCII letter, and `C:\` ended a code span at its backslash.
+test('Markdown escapes never decode user text, and a code span ending in a backslash stays code', () => {
+  setup();
+  const engine = makeEngine(makeStore());
+  const el = engine.render(comp(MARKDOWN_TAG, mdFields({
+    content: LIT('\uE041 \\[x\\] `C:\\` done'),
+  })));
+  document.body.appendChild(el);
+  assertEq(el.querySelector('code')?.textContent, 'C:\\');
+  assertEq(el.textContent, '\uE041 [x] C:\\ done');
 });
 
 test('Markdown nested **strong *em*** renders both', () => {

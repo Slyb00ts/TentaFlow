@@ -5,7 +5,6 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use base64::Engine;
 use dashmap::DashMap;
 use serde_json::Value as JsonValue;
 use thiserror::Error;
@@ -17,6 +16,9 @@ use tentaflow_protocol::mesh::{
     StorageProxyResponsePayload, StorageValueWire,
 };
 
+use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
+
+use crate::addon::storage_sql_exec::{sql_value_to_json, StorageSqlError};
 use crate::mesh::iroh_manager::IrohMeshManager;
 
 pub const DEFAULT_STORAGE_PROXY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -101,20 +103,31 @@ pub async fn remote_sql_exec(
     }
 }
 
+/// Reply of a proxied SQL read, in the shape the host writes to the guest.
+pub enum RemoteSqlReply {
+    Rows(SqlQueryOutput),
+    One(SqlQueryOneOutput),
+}
+
 pub async fn remote_sql_query(
     iroh: &IrohMeshManager,
     authority_node_id: &str,
     request: StorageProxyRequestPayload,
     timeout: Duration,
-) -> Result<JsonValue, StorageProxyError> {
+) -> Result<RemoteSqlReply, StorageProxyError> {
     let response = send_and_wait(iroh, authority_node_id, request, timeout).await?;
     match response.kind {
-        StorageProxyResponseKind::SqlRows { columns, rows } => Ok(serde_json::json!({
-            "columns": columns,
-            "rows": rows.into_iter().map(row_to_json).collect::<Vec<_>>(),
-        })),
-        StorageProxyResponseKind::SqlOne { row } => Ok(serde_json::json!({
-            "row": row.map(row_to_json).map(JsonValue::Array).unwrap_or(JsonValue::Null),
+        StorageProxyResponseKind::SqlRows { columns, rows } => {
+            Ok(RemoteSqlReply::Rows(SqlQueryOutput {
+                columns,
+                rows: rows
+                    .into_iter()
+                    .map(|row| row.into_iter().map(wire_to_sql).collect())
+                    .collect(),
+            }))
+        }
+        StorageProxyResponseKind::SqlOne { row } => Ok(RemoteSqlReply::One(SqlQueryOneOutput {
+            row: row.map(|row| row.into_iter().map(wire_to_sql).collect()),
         })),
         StorageProxyResponseKind::Error { code, message } => {
             Err(StorageProxyError::Remote { code, message })
@@ -287,35 +300,33 @@ async fn send_and_wait(
     }
 }
 
-pub fn json_to_wire(value: &JsonValue) -> StorageValueWire {
+pub fn sql_to_wire(value: SqlValue) -> StorageValueWire {
     match value {
-        JsonValue::Null => StorageValueWire::Null,
-        JsonValue::Bool(v) => StorageValueWire::Bool(*v),
-        JsonValue::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                StorageValueWire::I64(i)
-            } else {
-                StorageValueWire::F64(n.as_f64().unwrap_or_default())
-            }
-        }
-        JsonValue::String(s) => StorageValueWire::Text(s.clone()),
-        JsonValue::Array(_) | JsonValue::Object(_) => StorageValueWire::Text(value.to_string()),
+        SqlValue::Null => StorageValueWire::Null,
+        SqlValue::Bool(v) => StorageValueWire::Bool(v),
+        SqlValue::I64(v) => StorageValueWire::I64(v),
+        SqlValue::F64(v) => StorageValueWire::F64(v),
+        SqlValue::String(v) => StorageValueWire::Text(v),
+        SqlValue::Bytes(v) => StorageValueWire::Bytes(v),
     }
 }
 
-fn row_to_json(row: Vec<StorageValueWire>) -> Vec<JsonValue> {
-    row.into_iter().map(wire_to_json).collect()
+fn wire_to_sql(value: StorageValueWire) -> SqlValue {
+    match value {
+        StorageValueWire::Null => SqlValue::Null,
+        StorageValueWire::Bool(v) => SqlValue::Bool(v),
+        StorageValueWire::I64(v) => SqlValue::I64(v),
+        StorageValueWire::F64(v) => SqlValue::F64(v),
+        StorageValueWire::Text(v) => SqlValue::String(v),
+        StorageValueWire::Bytes(v) => SqlValue::Bytes(v),
+    }
 }
 
-pub fn wire_to_json(value: StorageValueWire) -> JsonValue {
-    match value {
-        StorageValueWire::Null => JsonValue::Null,
-        StorageValueWire::Bool(v) => JsonValue::Bool(v),
-        StorageValueWire::I64(v) => JsonValue::from(v),
-        StorageValueWire::F64(v) => JsonValue::from(v),
-        StorageValueWire::Text(v) => JsonValue::String(v),
-        StorageValueWire::Bytes(v) => {
-            JsonValue::String(base64::engine::general_purpose::STANDARD.encode(v))
-        }
-    }
+/// A proxied parameter in the JSON form `exec_for_addon` / `query_for_addon`
+/// bind and the write capture stores: BLOB as `{"$bytes": <base64>}`. A
+/// non-finite real is refused, exactly as on the local path - JSON has no
+/// NaN/infinity, and silently binding NULL instead would store a different
+/// value than the addon wrote.
+pub fn wire_to_json(value: StorageValueWire) -> Result<JsonValue, StorageSqlError> {
+    sql_value_to_json(wire_to_sql(value))
 }

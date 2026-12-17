@@ -16,10 +16,14 @@
 //     <div tabindex="0">Decode</div>
 //     <div slot="content" id="tip">…</div>
 //   </tf-tooltip>
+//
+//   `fixed` positions the bubble against the viewport, measured on every show,
+//   so a trigger inside a scrolling or clipping container (the sidebar's nav
+//   list) does not cut the bubble off.
 // =============================================================================
 
 class TfTooltip extends HTMLElement {
-  static get observedAttributes() { return ['text', 'side', 'delay', 'align', 'block']; }
+  static get observedAttributes() { return ['text', 'side', 'delay', 'align', 'block', 'fixed']; }
 
   constructor() {
     super();
@@ -52,6 +56,7 @@ class TfTooltip extends HTMLElement {
     if (name === 'text' && this._bubble) this._updateText();
     if ((name === 'side' || name === 'align') && this._bubble) this._updateSide();
     if (name === 'block' && this._wrap) this._wrap.classList.toggle('block', this.hasAttribute('block'));
+    if (name === 'fixed' && this._bubble) this._updateFixed();
   }
 
   get delay() { return parseInt(this.getAttribute('delay') || '400', 10); }
@@ -78,6 +83,7 @@ class TfTooltip extends HTMLElement {
       bubble.appendChild(content);
     }
     this._updateSideClass(bubble);
+    bubble.classList.toggle('fixed', this.hasAttribute('fixed'));
     wrap.appendChild(bubble);
 
     wrap.addEventListener('mouseenter', this._onEnter);
@@ -105,12 +111,57 @@ class TfTooltip extends HTMLElement {
     if (align === 'start' || align === 'end') el.classList.add(`align-${align}`);
   }
 
+  _updateFixed() {
+    const fixed = this.hasAttribute('fixed');
+    this._bubble.classList.toggle('fixed', fixed);
+    if (!fixed) this._bubble.removeAttribute('style');
+  }
+
+  // Inline coordinates override the side/align classes, which place the bubble
+  // relative to the wrap and would be wrong against the viewport.
+  _placeFixed() {
+    const r = this._wrap.getBoundingClientRect();
+    const gap = 6;
+    const midX = r.left + r.width / 2;
+    const midY = r.top + r.height / 2;
+    const align = this.getAttribute('align');
+    let left = midX;
+    let top = midY;
+    let transform = '';
+    switch (this.side) {
+      case 'right':
+        left = r.right + gap;
+        transform = 'translateY(-50%)';
+        break;
+      case 'left':
+        left = r.left - gap;
+        transform = 'translate(-100%, -50%)';
+        break;
+      default: {
+        const below = this.side === 'bottom';
+        top = below ? r.bottom + gap : r.top - gap;
+        let x = '-50%';
+        if (align === 'start') { left = r.left; x = '0'; }
+        else if (align === 'end') { left = r.right; x = '-100%'; }
+        transform = `translate(${x}, ${below ? '0' : '-100%'})`;
+      }
+    }
+    const s = this._bubble.style;
+    s.left = `${left}px`;
+    s.top = `${top}px`;
+    s.right = 'auto';
+    s.bottom = 'auto';
+    s.transform = transform;
+  }
+
   _clearTimer() {
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
   }
 
   _show() {
     this._clearTimer();
+    // Measured before the delay: a plain hover shows the bubble through CSS at once.
+    if (this.hasAttribute('fixed') && this._wrap) this._placeFixed();
     this._timer = setTimeout(() => {
       if (this._wrap) this._wrap.classList.add('show');
     }, this.delay);

@@ -77,6 +77,12 @@ function setup() {
 }
 function mount(el) { document.body.appendChild(el); return el; }
 
+// InlineBadge FieldMap, as the wasm codec delivers every inline struct:
+// 0=variant, 1=tone, 3=count, 5=pulse.
+function countBadge(count) {
+  return [[0, 'soft'], [1, 'neutral'], [3, count], [5, false]];
+}
+
 // SidebarItem FieldMap: 0=id, 1=icon, 2=label, 3=badge, 4=active_path,
 // 5=action_id, 6=local_action, 7=children.
 function sideItem({ id, icon, label, badge, activePath, actionId, localAction, children }) {
@@ -265,7 +271,7 @@ test('Sidebar badge from InlineBadge count BindRef', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(comp(SIDEBAR_TAG, [
-    [1, [sideItem({ id: 'x', label: LIT('X'), badge: { count: LIT('9') } })]],
+    [1, [sideItem({ id: 'x', label: LIT('X'), badge: countBadge(LIT('9')) })]],
   ]));
   assertEq(el.querySelector('.tf-sidebar__badge').textContent, '9');
 });
@@ -279,7 +285,7 @@ test('Sidebar badge count BindRef updates reactively', () => {
   });
   const engine = makeEngine(store);
   const el = mount(engine.render(comp(SIDEBAR_TAG, [
-    [1, [sideItem({ id: 'x', label: LIT('X'), badge: { count: BOUND('cnt') } })]],
+    [1, [sideItem({ id: 'x', label: LIT('X'), badge: countBadge(BOUND('cnt')) })]],
   ])));
   assertEq(el.querySelector('.tf-sidebar__badge').textContent, '3');
   store.applyPatch({
@@ -500,7 +506,7 @@ test('Tabs badge count BindRef updates the tab count reactively', () => {
   const engine = makeEngine(store);
   const el = mount(engine.render(comp(TABS_TAG, [
     [0, 'default'],
-    [1, [tabItem({ id: 't1', label: LIT('X'), locked: false, badge: { count: BOUND('cnt') } })]],
+    [1, [tabItem({ id: 't1', label: LIT('X'), locked: false, badge: countBadge(BOUND('cnt')) })]],
     [2, LIT('t1')],
     [3, 'cs'],
     [4, 'default'],
@@ -541,7 +547,7 @@ test('Tabs accepts BigInt locked via numeric path is bool-typed (BigInt toleranc
   const engine = makeEngine();
   const el = engine.render(comp(TABS_TAG, [
     [0, 'default'],
-    [1, [tabItem({ id: 't1', label: LIT('X'), locked: false, badge: { count: LIT(7n) } })]],
+    [1, [tabItem({ id: 't1', label: LIT('X'), locked: false, badge: countBadge(LIT(7n)) })]],
     [2, LIT('t1')],
     [3, 'cs'],
     [4, 'default'],
@@ -553,7 +559,7 @@ test('Sidebar accepts BigInt badge count (CBOR int tolerance)', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(comp(SIDEBAR_TAG, [
-    [1, [sideItem({ id: 'x', label: LIT('X'), badge: { count: LIT(42n) } })]],
+    [1, [sideItem({ id: 'x', label: LIT('X'), badge: countBadge(LIT(42n)) })]],
   ]));
   assertEq(el.querySelector('.tf-sidebar__badge').textContent, '42');
 });

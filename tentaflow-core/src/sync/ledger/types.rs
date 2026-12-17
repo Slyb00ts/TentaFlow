@@ -18,6 +18,11 @@ pub enum SyncLedgerError {
     EmptyIdentifier(&'static str),
     #[error("nie znaleziono operacji: {0}")]
     OperationNotFound(OperationId),
+    /// A local write whose operation could never fit one sync message. It is
+    /// refused before it reaches the ledger: shipped alone it would be dropped
+    /// by every receiver and hold the head of each target's queue forever.
+    #[error("sync operation too large: {bytes} bytes, limit {limit} bytes")]
+    OperationTooLarge { bytes: usize, limit: usize },
     #[error("nie znaleziono wpisu outbox: target={target}, op_id={op_id}")]
     OutboxEntryNotFound { target: String, op_id: OperationId },
     #[error("nie znaleziono wpisu inbox: peer={peer}, op_id={op_id}")]
@@ -597,6 +602,17 @@ pub struct InboxEntry {
     /// instead of cycling through reopen/exhaust on every drain.
     #[serde(default)]
     pub reopen_cycles: u8,
+    /// Set while a replicated addon-SQL write waits for the addon schema (a
+    /// table or column this node's migrations do not have yet, or the addon is
+    /// not installed). Such an entry is not drained until the addon's
+    /// migrations change or the node restarts.
+    #[serde(default)]
+    pub schema_pending: bool,
+    /// Local wall-clock ms at which the entry reached a final state (applied or
+    /// a terminal conflict); 0 before that and for entries settled before the
+    /// field existed. Retention measures an entry's age from here.
+    #[serde(default)]
+    pub settled_at_ms: i64,
 }
 
 /// What the local node has observed of one remote node's chain: the highest
@@ -917,6 +933,26 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> LedgerResult<Vec<u8>> {
     ciborium::ser::into_writer(value, &mut bytes)
         .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
     Ok(bytes)
+}
+
+/// Length of `encode(value)` without materializing the bytes: the size gate
+/// runs on every local write, and a large operation would otherwise be encoded
+/// twice only to be measured.
+pub(crate) fn encoded_len<T: Serialize>(value: &T) -> LedgerResult<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    ciborium::ser::into_writer(value, &mut counter)
+        .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
+    Ok(counter.0)
 }
 
 pub(crate) fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> LedgerResult<T> {

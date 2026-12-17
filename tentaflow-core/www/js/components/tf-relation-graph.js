@@ -102,6 +102,12 @@ export class TfRelationGraph extends HTMLElement {
 
     this._canvas = null;
     this._ro = null;
+    this._io = null;
+    // Unknown until the IntersectionObserver's first report. A hidden graph
+    // (a tab not shown, a collapsed ancestor, scrolled away) runs no frames:
+    // the force simulation is the dominant cost of every note open.
+    this._visible = null;
+    this._frameDeferred = false;
     this._raf = 0;
     this._entryStartTs = 0;
     this._colorCache = null;
@@ -137,6 +143,28 @@ export class TfRelationGraph extends HTMLElement {
       });
       this._ro.observe(this);
     }
+    if (typeof IntersectionObserver !== 'undefined' && !this._io) {
+      this._io = new IntersectionObserver((entries) => {
+        const shown = entries[entries.length - 1].isIntersecting;
+        const wasShown = this._visible === true;
+        this._visible = shown;
+        if (!shown) {
+          if (this._raf) cancelAnimationFrame(this._raf);
+          this._raf = 0;
+          this._frameDeferred = true;
+          return;
+        }
+        if (wasShown) return;
+        // Size and fit were skipped while hidden; the observer reports after
+        // layout, so reading the size here forces none.
+        this._resizeCanvas();
+        if (!this._userMovedView) this._fitViewIfNeeded(true);
+        if (!this._frameDeferred) return;
+        this._frameDeferred = false;
+        this._requestFrame();
+      });
+      this._io.observe(this);
+    }
     this._resizeCanvas();
     this._rebuild();
   }
@@ -145,6 +173,11 @@ export class TfRelationGraph extends HTMLElement {
     if (this._ro) {
       this._ro.disconnect();
       this._ro = null;
+    }
+    if (this._io) {
+      this._io.disconnect();
+      this._io = null;
+      this._visible = null;
     }
     if (this._raf) {
       cancelAnimationFrame(this._raf);
@@ -414,7 +447,7 @@ export class TfRelationGraph extends HTMLElement {
   // ---------------------------------------------------------------------------
 
   _fitViewIfNeeded(force) {
-    if ((this._viewFitted && !force) || this._sim.size === 0) return;
+    if ((this._viewFitted && !force) || this._sim.size === 0 || this._hidden()) return;
     const w = this.clientWidth || 800;
     const h = this.clientHeight || 500;
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
@@ -606,9 +639,15 @@ export class TfRelationGraph extends HTMLElement {
     return typeof performance !== 'undefined' ? performance.now() : Date.now();
   }
 
+  /// Not known to be on screen: reading its size would force a layout of a
+  /// box that is not drawn (a graph in a hidden tab, on every note open).
+  _hidden() {
+    return this._io !== null && this._visible !== true;
+  }
+
   _resizeCanvas() {
     const cv = this._canvas;
-    if (!cv) return;
+    if (!cv || this._hidden()) return;
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     const w = Math.max(1, this.clientWidth || 800);
     const h = Math.max(1, this.clientHeight || 500);
@@ -618,6 +657,12 @@ export class TfRelationGraph extends HTMLElement {
 
   _requestFrame() {
     if (this._raf || !this.isConnected) return;
+    // Before the observer's first report nothing is drawn either: a graph
+    // created inside a hidden tab must not run its first frames.
+    if (this._hidden()) {
+      this._frameDeferred = true;
+      return;
+    }
     this._raf = requestAnimationFrame(() => {
       this._raf = 0;
       this._frame();

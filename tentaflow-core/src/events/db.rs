@@ -164,7 +164,64 @@ fn run_migrations(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, INITIAL_SCHEMA),
+    (2, ADDON_AUDIT_OUTBOX),
+    (3, BROWSE_ORDER_INDEXES),
+];
+
+/// Addon host-call audit rows waiting for `audit_log` (`addon_audit_outbox.rs`).
+/// Self-contained like `audit_outbox`: every column `audit_log` needs is here,
+/// `created_at` is the time of the call, and `audit_key` (a random UUID, not
+/// the row id - a recreated file would reuse ids) is what delivery matches in
+/// `audit_log.request_id` to never write a row twice. A delivered row is DELETED rather than
+/// marked - this table sees a row per addon query, and the retention sweep
+/// never touches it, so a delivered row kept here would only grow the file.
+/// `(addon_id, id)` serves the per-addon "is an earlier row still waiting"
+/// check of the delivery query.
+const ADDON_AUDIT_OUTBOX: &str = "
+CREATE TABLE addon_audit_outbox (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  audit_key        TEXT    NOT NULL UNIQUE,
+  created_at       TEXT    NOT NULL,
+  user_id          TEXT,
+  addon_id         TEXT    NOT NULL,
+  instance_id      TEXT    NOT NULL,
+  org_id           TEXT    NOT NULL,
+  action           TEXT    NOT NULL,
+  resource_type    TEXT,
+  resource_id      TEXT,
+  result           TEXT    NOT NULL,
+  error_message    TEXT,
+  risk_class       TEXT    NOT NULL,
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  last_error       TEXT,
+  next_attempt_at  TEXT
+);
+CREATE INDEX ix_addon_audit_outbox_addon ON addon_audit_outbox(addon_id, id);
+";
+
+/// The browser orders by `at_ms DESC, run_id DESC, seq DESC`, and an index that
+/// stops at `at_ms` cannot give SQLite that order: on a log of 3.6 million rows
+/// it scanned the whole table and sorted it for every page (1.5-5 s, longer on
+/// a cold cache). With the full order key in the index a page is a walk of 200
+/// entries; with `origin` or `org_id` in front, SQLite merges the per-value
+/// ranges of an `IN` list and stops at the limit instead of sorting them.
+/// `(org_id, at_ms, ...)` still serves the retention sweep's range delete.
+///
+/// `ANALYZE` runs unsampled (1.5 s on that log). Without statistics, and with
+/// statistics sampled through `analysis_limit`, SQLite took the `org_id` index
+/// for `origin = 'api' AND org_id = ?` and walked every row of the organisation
+/// looking for its 245 API rows (3 s for an empty page).
+const BROWSE_ORDER_INDEXES: &str = "
+DROP INDEX ix_run_events_time;
+DROP INDEX ix_run_events_origin;
+DROP INDEX ix_run_events_org;
+CREATE INDEX ix_run_events_time    ON run_events(at_ms, run_id, seq);
+CREATE INDEX ix_run_events_origin  ON run_events(origin, at_ms, run_id, seq);
+CREATE INDEX ix_run_events_org     ON run_events(org_id, at_ms, run_id, seq);
+ANALYZE run_events;
+";
 
 /// §2.3, verbatim, plus the audit outbox.
 ///
@@ -328,9 +385,19 @@ mod tests {
         let expected_indexes: &[(&str, &[&str], bool, bool)] = &[
             ("ix_run_events_actor", &["actor_id", "at_ms"], false, false),
             ("ix_run_events_corr", &["correlation_id"], false, false),
-            ("ix_run_events_org", &["org_id", "at_ms"], false, false),
-            ("ix_run_events_origin", &["origin", "at_ms"], false, false),
-            ("ix_run_events_time", &["at_ms"], false, false),
+            (
+                "ix_run_events_org",
+                &["org_id", "at_ms", "run_id", "seq"],
+                false,
+                false,
+            ),
+            (
+                "ix_run_events_origin",
+                &["origin", "at_ms", "run_id", "seq"],
+                false,
+                false,
+            ),
+            ("ix_run_events_time", &["at_ms", "run_id", "seq"], false, false),
             (
                 "ux_run_events_idem",
                 &["run_id", "idempotency_key"],
@@ -442,6 +509,7 @@ mod tests {
     /// Reopening must not re-run a migration or lose the pragma.
     #[test]
     fn opening_an_existing_log_is_idempotent() {
+        use super::MIGRATIONS;
         let dir = tempfile::tempdir().unwrap();
         let first = super::open_pool_at(&dir.path().join("events.db")).unwrap();
         drop(first);
@@ -452,7 +520,11 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(versions, 1, "a migration was applied twice");
+        assert_eq!(
+            versions,
+            MIGRATIONS.len() as i64,
+            "a migration was applied twice"
+        );
         let auto_vacuum: i64 = conn
             .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
             .unwrap();

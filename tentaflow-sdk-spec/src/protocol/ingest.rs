@@ -3,7 +3,7 @@
 // Purpose: single source of truth for the CBOR request/response structs of the
 // `ingest_invoke_v1` host function (RAG Partia 3 prerequisite). The addon hands
 // the host a `doc_id_blob` (a reference into the addon's per-instance document
-// store) plus its mime, the flow model name and an opaque options JSON; the
+// store) plus its mime, the flow model name and a free-form options map; the
 // host loads the raw bytes itself, seeds a BINARY flow envelope and dispatches
 // the `<model>:ingest` flow. Output carries the reconstructed markdown and the
 // number of chunks the ingest flow persisted. Maps use integer keys via
@@ -11,6 +11,8 @@
 // =============================================================================
 
 use minicbor::{Decode, Encode};
+
+use crate::protocol::value::Value;
 
 // -----------------------------------------------------------------------------
 // Input payload
@@ -21,9 +23,10 @@ use minicbor::{Decode, Encode};
 /// addon's per-instance document store (`document_put_v1`), so the host reads
 /// the bytes once on its side (zero double-transfer of a multi-MB file).
 /// `mime` is the document type (drives image vs generic-file seeding), `model`
-/// selects the ingest flow (`<model>:ingest:<modality>`), and `options_json`
-/// is an opaque JSON blob (collection_id, graph toggle, chunking params, …)
-/// forwarded into the flow meta - the host validates it as JSON only.
+/// selects the ingest flow (`<model>:ingest:<modality>`), and `options` is a
+/// map with text keys (collection_id, graph toggle, chunking params, ...)
+/// copied into the flow meta key by key. It must have a JSON form: no byte
+/// strings, finite floats only.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct IngestInvokeInput {
@@ -34,7 +37,7 @@ pub struct IngestInvokeInput {
     #[n(2)]
     pub model: String,
     #[n(3)]
-    pub options_json: Option<String>,
+    pub options: Option<Value>,
 }
 
 // -----------------------------------------------------------------------------
@@ -81,13 +84,16 @@ mod tests {
             doc_id_blob: "doc-abc123".into(),
             mime: "application/pdf".into(),
             model: "rag".into(),
-            options_json: Some(r#"{"collection_id":"col-1","graph_enabled":true}"#.into()),
+            options: Some(Value::Map(vec![(
+                Value::Text("collection_id".into()),
+                Value::Text("col-1".into()),
+            )])),
         });
         roundtrip(&IngestInvokeInput {
             doc_id_blob: "doc-xyz".into(),
             mime: "image/png".into(),
             model: "rag".into(),
-            options_json: None,
+            options: None,
         });
     }
 

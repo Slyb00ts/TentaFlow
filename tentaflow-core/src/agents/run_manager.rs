@@ -2078,6 +2078,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             // admitted already, as before the SLA gate existed.
             slot_held_by_caller: principal.origin
                 == crate::flow_engine::dispatcher::FlowOrigin::Bus,
+            exact_model: false,
             settle: Default::default(),
             bus_source: None,
             progress_scope_override: None,

@@ -4,7 +4,11 @@
 // Columns mapped to <tf-column> children, data set via .rows property.
 // Sort, pagination, selection (incl. select-all), bulk actions, row actions,
 // row double-click, sticky columns, expandable rows, empty state - all SDK
-// features wired with reactive bindings.
+// features wired with reactive bindings. ColumnRender follows the spec enum:
+// `checkbox` shows a read-only tf-checkbox, `boolean` a localized yes/no, and
+// `custom_template` an instance of TableColumn.template_id per row; an expanded
+// row holds an instance of expanded_row_template_id. Templates read the raw
+// row through `__item`.
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs Table +
 // inline.rs (TableColumn, TablePagination, TableColumnWidth).
@@ -14,8 +18,9 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat } from './bind-resolver.js';
 import { I18n } from '../i18n.js';
+import { checkLimits } from './ui-limits.js';
 
 const TABLE_VARIANTS = new Set(['default', 'striped', 'borderless', 'compact']);
 const TABLE_SELECT_MODES = new Set(['none', 'single', 'multi']);
@@ -26,23 +31,18 @@ const COLUMN_RENDERS = new Set([
   'text', 'number', 'currency', 'percent', 'bytes',
   'date', 'time', 'datetime', 'relative',
   'badge', 'chip', 'tag', 'avatar', 'avatar_group', 'image', 'icon',
-  'stat', 'trend', 'progress', 'rating', 'actions', 'link', 'custom',
+  'stat', 'trend', 'progress', 'rating', 'actions',
+  'checkbox', 'boolean', 'custom_template',
 ]);
 const COLUMN_WIDTH_KINDS = new Set(['auto', 'min_content', 'max_content', 'px', 'fr']);
-const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
-const ID_RE = /^[a-z0-9_-]{1,64}$/;
 // Reserved flattened-row property carrying the ORIGINAL row key. transformRows
 // writes formatted cell values under column ids, so a column whose id equals
 // row_key_field would clobber row[rowKeyField] with a display value - every
 // row-key consumer reads this property instead.
 const ROW_KEY_PROP = '__tfRowKey';
-const TEMPLATE_ID_RE = /^[a-z0-9_-]{1,64}$/;
 const EMPTY_STATE_TAG = 0x0003;
 const BUTTON_TAG = 0x0401;
-const COLUMN_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const COLUMN_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 const PAGINATION_KEYS = new Set([0, 1, 2]);
 
 function requireEnum(v, set, ctx) {
@@ -88,35 +88,6 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
     }
   }
 }
-const VALUE_FORMAT_VARIANT_KEYS = {
-  plain:    new Set(['kind']),
-  number:   new Set(['kind', 'decimals', 'thousands_sep']),
-  currency: new Set(['kind', 'code']),
-  percent:  new Set(['kind', 'decimals']),
-  bytes:    new Set(['kind', 'base']),
-  duration: new Set(['kind', 'style']),
-  date:     new Set(['kind', 'style']),
-  time:     new Set(['kind', 'style']),
-  datetime: new Set(['kind', 'style']),
-  relative: new Set(['kind']),
-};
-function assertValueFormat(fmt, ctx, locale) {
-  if (fmt == null) return;
-  if (typeof fmt !== 'object' || Array.isArray(fmt)) {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
-  }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
-  }
-  const allowed = VALUE_FORMAT_VARIANT_KEYS[fmt.kind];
-  for (const k of Object.keys(fmt)) {
-    if (!allowed.has(k)) throw new TypeError(`${ctx}: unexpected key '${k}' for kind=${fmt.kind}`);
-  }
-  try { formatValue(0, fmt, locale); }
-  catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
-  }
-}
 
 function parseColumnWidth(raw, ctx) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -135,16 +106,9 @@ function parseColumnWidth(raw, ctx) {
     case 'px':
     case 'fr': {
       for (const k of Object.keys(raw)) if (k !== 'kind' && k !== 'value') throw new TypeError(`${ctx}: unexpected key '${k}'`);
-      const max = raw.kind === 'px' ? 0xFFFFFFFF : 0xFF;
-      let value = raw.value;
-      if (typeof value === 'bigint') {
-        if (value < 1n || value > BigInt(max)) {
-          throw new TypeError(`${ctx}.value must be ${raw.kind === 'px' ? 'u32 >= 1' : 'u8 >= 1'}`);
-        }
-        value = Number(value);
-      } else if (!Number.isInteger(value) || value < 1 || value > max) {
-        throw new TypeError(`${ctx}.value must be ${raw.kind === 'px' ? 'u32 >= 1' : 'u8 >= 1'}`);
-      }
+      const value = raw.kind === 'px' ? requireU32(raw.value, `${ctx}.value`) : requireU8(raw.value, `${ctx}.value`);
+      if (raw.kind === 'px') checkLimits('TableColumnWidth.Px', { value }, ctx);
+      else checkLimits('TableColumnWidth.Fr', { value }, ctx);
       return { kind: raw.kind, value };
     }
   }
@@ -154,7 +118,7 @@ function parseColumnWidth(raw, ctx) {
 function parseColumn(raw, ctx, locale) {
   if (!Array.isArray(raw)) throw new TypeError(`${ctx}: TableColumn must be FieldMap`);
   const seen = new Set();
-  const col = { id: null, header: null, field_path: null, width: null, render: null, format: null, align: null, sortable: null, hidden_by_default: null, sticky_left: null };
+  const col = { id: null, header: null, field_path: null, width: null, render: null, format: null, align: null, sortable: null, hidden_by_default: null, sticky_left: null, template_id: null };
   for (const entry of raw) {
     if (!Array.isArray(entry) || entry.length !== 2) throw new TypeError(`${ctx}: entry [u8, Value]`);
     const [k, v] = entry;
@@ -164,7 +128,6 @@ function parseColumn(raw, ctx, locale) {
     switch (k) {
       case 0: {
         const id = requireString(v, `${ctx}.id`);
-        if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
         col.id = id;
         break;
       }
@@ -201,6 +164,9 @@ function parseColumn(raw, ctx, locale) {
       case 7: col.sortable = requireBool(v, `${ctx}.sortable`); break;
       case 8: col.hidden_by_default = requireBool(v, `${ctx}.hidden_by_default`); break;
       case 9: col.sticky_left = requireBool(v, `${ctx}.sticky_left`); break;
+      case 10: if (v != null) {
+        col.template_id = requireString(v, `${ctx}.template_id`);
+      } break;
     }
   }
   if (col.id == null) throw new TypeError(`${ctx}: id required`);
@@ -211,6 +177,10 @@ function parseColumn(raw, ctx, locale) {
   if (col.sortable == null) throw new TypeError(`${ctx}: sortable required`);
   if (col.hidden_by_default == null) throw new TypeError(`${ctx}: hidden_by_default required`);
   if (col.sticky_left == null) throw new TypeError(`${ctx}: sticky_left required`);
+  // template_id names the template of a custom_template column and nothing else.
+  if ((col.render === 'custom_template') !== (col.template_id != null)) {
+    throw new TypeError(`${ctx}: template_id is required for render custom_template and only there`);
+  }
   return col;
 }
 
@@ -232,7 +202,7 @@ function parsePagination(raw, ctx) {
     }
   }
   if (p.page_size == null) throw new TypeError(`${ctx}: page_size required`);
-  if (p.page_size === 0) throw new TypeError(`${ctx}: page_size must be > 0`);
+  checkLimits('TablePagination', { page_size: p.page_size }, ctx);
   if (p.current_page_path == null) throw new TypeError(`${ctx}: current_page_path required`);
   if (p.show_size_picker == null) throw new TypeError(`${ctx}: show_size_picker required`);
   return p;
@@ -245,8 +215,8 @@ function assertComponentRef(c, expectedTag, ctxName) {
   if (c.tag !== expectedTag) {
     throw new TypeError(`${ctxName}: expected tag 0x${expectedTag.toString(16)}, got 0x${(c.tag || 0).toString(16)}`);
   }
-  if (typeof c.id !== 'string' || c.id.length === 0) {
-    throw new TypeError(`${ctxName}.id must be non-empty string`);
+  if (typeof c.id !== 'string') {
+    throw new TypeError(`${ctxName}.id must be a string`);
   }
   if (!Array.isArray(c.fields)) throw new TypeError(`${ctxName}.fields must be Array`);
 }
@@ -270,6 +240,19 @@ function readRowField(row, segments) {
     else return undefined;
   }
   return cur;
+}
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+}
+
+/// A checkbox cell is display only: tf-checkbox disabled and marked
+/// read-only, named by the column header. tf-table writes html cells from the
+/// source string and skips an identical one, so an unchanged row costs nothing.
+function readOnlyCheckboxHtml(checked, label) {
+  return `<tf-checkbox${checked ? ' checked' : ''} disabled aria-readonly="true"`
+    + ` aria-label="${escapeHtml(label)}"></tf-checkbox>`;
 }
 
 function formatCellValue(value, render, format, locale) {
@@ -308,23 +291,23 @@ function readComponentField(fields, key) {
   return undefined;
 }
 
-/// Extract the first backend (or both) Handler from a Button's handlers map.
-/// Row actions are backend-dispatched buttons; a row action without a backend
-/// handler is a no-op and is skipped.
-function extractBackendHandler(handlers) {
+const HANDLER_KINDS = new Set(['local', 'backend', 'both']);
+
+/// The first Handler of a Button's handlers map, of any kind: the event
+/// dispatcher runs a `local` one in the browser and sends a `backend` /
+/// `both` one with the row key in its params.
+function extractRowActionHandler(handlers) {
   if (!Array.isArray(handlers)) return null;
   for (const entry of handlers) {
     if (!Array.isArray(entry) || entry.length !== 2) continue;
     const handler = entry[1];
-    if (handler && (handler.kind === 'backend' || handler.kind === 'both')) {
-      return handler;
-    }
+    if (handler && HANDLER_KINDS.has(handler.kind)) return handler;
   }
   return null;
 }
 
 /// Pre-parse row_actions Button components into renderable descriptors:
-/// stable item id, reactive label BindRef and the backend handler. Parsing
+/// stable item id, reactive label BindRef and the handler. Parsing
 /// once (not per row) keeps per-row menu construction cheap.
 function parseRowActions(rowActions) {
   const descriptors = [];
@@ -334,9 +317,9 @@ function parseRowActions(rowActions) {
     if (labelBind == null) {
       throw new TypeError(`Table.row_actions[${i}]: Button.label (field 2) required`);
     }
-    const handler = extractBackendHandler(btn.handlers);
+    const handler = extractRowActionHandler(btn.handlers);
     if (handler == null) {
-      throw new TypeError(`Table.row_actions[${i}]: Button needs a backend/both handler`);
+      throw new TypeError(`Table.row_actions[${i}]: Button needs a handler`);
     }
     const iconRaw = readComponentField(btn.fields, 3);
     const iconName = (iconRaw && iconRaw.kind === 'named') ? iconRaw.name : null;
@@ -367,17 +350,20 @@ function renderTable(component, ctx) {
     if (!Array.isArray(columnsRaw)) throw new TypeError('Table.columns: expected Array<TableColumn>');
     return columnsRaw.map((c, i) => parseColumn(c, `Table.columns[${i}]`, ctx.locale));
   })();
-  const colIds = new Set();
   for (const col of columns) {
-    // ID_RE already rejects this name (uppercase letters), but the reserved
+    if (col.template_id != null && !ctx.templates.has(col.template_id)) {
+      throw new TypeError(`Table.columns[${col.id}].template_id: unknown template '${col.template_id}'`);
+    }
+  }
+  for (const col of columns) {
+    // The id grammar already rejects this name (uppercase letters), but the reserved
     // row-key property must never be writable via a column id - defensive.
     if (col.id === ROW_KEY_PROP) throw new TypeError(`Table.columns: id '${ROW_KEY_PROP}' is reserved`);
-    if (colIds.has(col.id)) throw new TypeError(`Table.columns: duplicate id '${col.id}'`);
-    colIds.add(col.id);
   }
+  const colIds = new Set(columns.map((col) => col.id));
   const rowsPath = requirePath(ctx.readField(component.fields, 1), 'Table.rows_path');
   const rowKeyField = requireString(ctx.readField(component.fields, 2), 'Table.row_key_field');
-  if (rowKeyField.length === 0) throw new TypeError('Table.row_key_field must be non-empty');
+  checkLimits('Table', { row_key_field: rowKeyField, columns: columnsRaw });
   const variant = requireEnum(ctx.readField(component.fields, 3), TABLE_VARIANTS, 'Table.variant');
   const density = requireEnum(ctx.readField(component.fields, 4), DENSITIES, 'Table.density');
   const sortable = requireBool(ctx.readField(component.fields, 5), 'Table.sortable');
@@ -418,13 +404,12 @@ function renderTable(component, ctx) {
   const expandedRowTemplateRaw = ctx.readField(component.fields, 17);
   const expandedRowTemplateId = expandedRowTemplateRaw == null
     ? null
-    : (() => {
-      const t = requireString(expandedRowTemplateRaw, 'Table.expanded_row_template_id');
-      if (!TEMPLATE_ID_RE.test(t)) throw new TypeError('Table.expanded_row_template_id: invalid grammar');
-      return t;
-    })();
+    : requireString(expandedRowTemplateRaw, 'Table.expanded_row_template_id');
   if (rowExpandable && expandedRowTemplateId == null) {
     throw new TypeError('Table.row_expandable=true requires expanded_row_template_id');
+  }
+  if (expandedRowTemplateId != null && !ctx.templates.has(expandedRowTemplateId)) {
+    throw new TypeError(`Table.expanded_row_template_id: unknown template '${expandedRowTemplateId}'`);
   }
 
   // Create <tf-table> web component
@@ -485,6 +470,10 @@ function renderTable(component, ctx) {
       tfCol.setAttribute('renderer', 'chip');
     } else if (col.render === 'image') {
       tfCol.setAttribute('renderer', 'img');
+    } else if (col.render === 'checkbox') {
+      tfCol.setAttribute('renderer', 'html');
+    } else if (col.render === 'custom_template') {
+      tfCol.setAttribute('renderer', 'node');
     } else {
       tfCol.setAttribute('renderer', 'text');
     }
@@ -524,6 +513,39 @@ function renderTable(component, ctx) {
   };
   ctx.registerCleanup(runRebuildCleanups);
 
+  // Template instances for custom_template cells and expanded rows, keyed by
+  // row key (and column id): a row that stays keeps its instance, and a new
+  // row element reaches only that instance's `__item` bindings.
+  const cellInstances = new Map();
+  const expandInstances = new Map();
+  const releaseStale = (map, liveKeys) => {
+    for (const [key, entry] of map) {
+      if (!liveKeys.has(entry.rowKey)) {
+        map.delete(key);
+        entry.instance.destroy();
+      }
+    }
+  };
+  const instanceFor = (map, key, rowKey, templateId, row) => {
+    let entry = map.get(key);
+    if (entry) {
+      entry.instance.setItem(row);
+      return entry.instance;
+    }
+    entry = { rowKey, instance: ctx.renderTemplate(templateId, row) };
+    map.set(key, entry);
+    return entry.instance;
+  };
+  ctx.registerCleanup(() => {
+    for (const map of [cellInstances, expandInstances]) {
+      for (const entry of map.values()) entry.instance.destroy();
+      map.clear();
+    }
+  });
+  // Raw rows of the current page by row key, for templates (`__item` reads the
+  // row as the addon sent it, not the formatted cell values).
+  let rawRowsByKey = new Map();
+
   // Rows reaching consumers are transformRows output, so the raw key lives
   // under ROW_KEY_PROP (row[rowKeyField] may hold a formatted display value).
   const extractRowId = (row) => {
@@ -535,7 +557,7 @@ function renderTable(component, ctx) {
   };
 
   // Build the per-row kebab menu for row_actions. Each menu item dispatches
-  // its Button's backend handler enriched with the row key, reusing the
+  // its Button's handler enriched with the row key, reusing the
   // same eventDispatcher merge path as native handlers
   // (params <- {...handler.params, ...dom_event.detail}).
   const buildRowActionsElement = (row, idx, currentRow) => {
@@ -564,6 +586,9 @@ function renderTable(component, ctx) {
       menu.toggle();
     };
     trigger.addEventListener('click', onTriggerClick);
+    // The trigger is the anchor: the panel opens in the top layer, the
+    // trigger's own click toggles it and its arrow keys open it.
+    menu.anchor = trigger;
 
     for (const desc of rowActionDescriptors) {
       const item = document.createElement('tf-menu-item');
@@ -621,10 +646,18 @@ function renderTable(component, ctx) {
     // sort/page changes instead of sticking to a visible index.
     tfTable.rowKey = ROW_KEY_PROP;
     tfTable.expandRenderer = (row) => {
+      let rowId = null;
+      try { rowId = extractRowId(row); } catch { /* row key absent */ }
+      const raw = rowId != null && rawRowsByKey.has(rowId) ? rawRowsByKey.get(rowId) : row;
+      const key = rowId ?? '';
+      const existing = expandInstances.get(key);
+      const instance = instanceFor(expandInstances, key, rowId, expandedRowTemplateId, raw);
+      if (existing) return instance.element.parentNode;
       const region = document.createElement('div');
       region.classList.add('tf-table__expanded-region');
       region.setAttribute('data-template-id', expandedRowTemplateId);
-      try { region.setAttribute('data-row-id', extractRowId(row)); } catch { /* row key absent */ }
+      if (rowId != null) region.setAttribute('data-row-id', rowId);
+      region.appendChild(instance.element);
       return region;
     };
   }
@@ -688,7 +721,21 @@ function renderTable(component, ctx) {
       // Formatted cell values live under the column id (the tf-column key).
       for (const col of columns) {
         if (col.hidden_by_default) continue;
+        if (col.render === 'custom_template') {
+          flat[col.id] = typeof rawKey === 'string'
+            ? instanceFor(cellInstances, `${rawKey}\u0000${col.id}`, rawKey, col.template_id, row).element
+            : null;
+          continue;
+        }
         const rawVal = readRowField(row, col.field_path);
+        if (col.render === 'checkbox') {
+          flat[col.id] = readOnlyCheckboxHtml(rawVal === true, headerText(col));
+          continue;
+        }
+        if (col.render === 'boolean') {
+          flat[col.id] = rawVal == null ? '' : I18n.t(rawVal === true ? 'common.yes' : 'common.no');
+          continue;
+        }
         const formatted = formatCellValue(rawVal, col.render, col.format, ctx.locale);
         if (col.render === 'chip' || col.render === 'badge' || col.render === 'tag') {
           // A chip cell may carry an explicit tone: when the raw cell value is
@@ -713,9 +760,22 @@ function renderTable(component, ctx) {
     });
   };
 
+  const headerText = (col) => {
+    const v = resolveBindRef(col.header, ctx.store);
+    return v == null ? col.id : String(v);
+  };
+
   const rebuild = () => {
     runRebuildCleanups();
     const rows = readVisibleRows();
+    rawRowsByKey = new Map();
+    for (const row of rows) {
+      const key = row != null && typeof row === 'object' ? row[rowKeyField] : undefined;
+      if (typeof key === 'string') rawRowsByKey.set(key, row);
+    }
+    const liveKeys = new Set(rawRowsByKey.keys());
+    releaseStale(cellInstances, liveKeys);
+    releaseStale(expandInstances, liveKeys);
     if (rows.length === 0) {
       tfTable.rows = [];
       if (emptyStateEl) emptyStateEl.hidden = false;

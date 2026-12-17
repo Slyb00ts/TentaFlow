@@ -12,6 +12,7 @@ pub mod audio_models;
 pub mod benchmark;
 pub mod bus;
 pub mod code_studio;
+pub mod collab;
 pub mod compliance;
 pub mod config;
 pub mod crypto;

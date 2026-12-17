@@ -1,0 +1,188 @@
+/* ===== File: n06.css - N06 Udostępnianie: share window, recipient list, graph-join illustration, "Udostępnione mi" list, co-editing extras ===== */
+/*
+   Loaded after shared/notatki.css and built only from its tokens. Motion: opacity, transform and colour only.
+   The illustration plays once when the window opens and rests; every @keyframes is switched off for reduced motion.
+*/
+
+@keyframes n6RowIn { from { background-color: var(--nt-tint-strong); } to { background-color: transparent; } }
+@keyframes n6SlideL { from { opacity: .35; transform: translateX(-20px); } to { opacity: 1; transform: none; } }
+@keyframes n6SlideR { from { opacity: .35; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+@keyframes n6Pop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+@keyframes n6Fade { from { opacity: 0; } to { opacity: 1; } }
+
+.nt-av.is-group[data-kind="project"] { --_k: var(--k-project); }
+.nt-av .icon { width: 13px; height: 13px; }
+
+/* ----- Share window: two columns (who / what they will see) ----- */
+.nt-page .window.n6-win { width: min(900px, 94%); max-height: 92%; }
+.n6-win .window-title { min-width: 0; }
+.n6-win-note { min-width: 0; padding-left: 10px; border-left: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n6-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; padding: 16px 18px 18px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.n6-col { min-width: 0; display: flex; flex-direction: column; }
+.n6-label { display: block; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.n6-col > .n6-label { margin-bottom: 7px; }
+
+.n6-add {
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 12px; border: 1px solid var(--border-hover); border-radius: var(--radius);
+  background: var(--bg-input); cursor: text; transition: border-color var(--dur-fast) var(--ease);
+}
+.n6-add:focus-within { border-color: var(--accent-1); }
+.n6-add > .icon { color: var(--text-3); }
+.n6-add input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 14px; font-weight: 500; }
+.n6-add input::placeholder { color: var(--text-3); }
+.n6-add kbd { font: 600 11px/1 var(--nt-mono); padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-3); color: var(--text-3); }
+
+.n6-sub { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 6px; }
+.n6-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n6-recips { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
+.n6-rec { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 7px 8px 7px 12px; }
+.n6-rec + .n6-rec { border-top: 1px solid var(--nt-line); }
+.n6-rec.is-new { animation: n6RowIn 1400ms var(--ease) both; }
+.n6-rec-main { flex: 1; min-width: 0; }
+.n6-rec-name { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text); }
+.n6-rec-name > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n6-you { flex-shrink: 0; padding: 0 6px; border-radius: 8px; background: var(--bg-3); font-size: 11px; font-weight: 700; color: var(--text-2); }
+.n6-rec-sub { margin-top: 1px; font-size: 11px; line-height: 1.45; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n6-owner { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; font-size: 11px; font-weight: 700; color: var(--text-2); }
+.n6-owner .icon { width: 12px; height: 12px; color: var(--warning); }
+.nt-page .n6-role { width: 104px; flex-shrink: 0; height: 30px; padding: 0 28px 0 10px; font-size: 12px; font-weight: 600; cursor: pointer; background-position: calc(100% - 15px) calc(50% + 1px), calc(100% - 10px) calc(50% + 1px); transition: border-color var(--dur-fast) var(--ease); }
+.n6-role:hover { border-color: var(--border-hover); }
+.n6-rec-empty { padding: 14px 12px; font-size: 12px; color: var(--text-3); }
+
+.n6-org { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.n6-org-name { font-size: 13px; font-weight: 700; color: var(--text); }
+.n6-org-sub { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.n6-perm { display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 11px; font-weight: 700; color: var(--success); }
+.n6-perm .icon { width: 12px; height: 12px; }
+/* the knob moves with transform, never with left/width */
+.n6-switch {
+  position: relative; width: 36px; height: 20px; flex-shrink: 0; margin-top: 1px; padding: 0; border: 1px solid var(--border-hover); border-radius: 10px;
+  background: var(--bg-3); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.n6-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-3); transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.n6-switch[aria-checked="true"] { background: var(--accent-1); border-color: var(--accent-1); }
+.n6-switch[aria-checked="true"]::after { transform: translateX(16px); background: white; }
+
+/* ----- "Co zobaczą odbiorcy" ----- */
+.n6-see { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
+.n6-steps { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.n6-steps li { display: flex; align-items: flex-start; gap: 10px; }
+.n6-step-ic { --_k: var(--k-note); width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--_k) 16%, transparent); color: var(--_k); }
+.n6-step-ic .icon { width: 14px; height: 14px; }
+.n6-steps b { display: block; font-size: 13px; font-weight: 700; color: var(--text); }
+.n6-steps span:not(.n6-step-ic) { display: block; margin-top: 1px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.n6-join { position: relative; margin-top: 12px; padding: 8px 10px 9px; border: 1px solid var(--nt-line); border-radius: var(--radius); background: var(--bg-2); }
+.n6-join svg { display: block; width: 100%; height: auto; max-height: 168px; }
+.n6-join figcaption { margin-top: 4px; font-size: 11px; line-height: 1.5; color: var(--text-3); text-align: center; }
+.n6-join-replay { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; }
+.n6-join-replay .icon { width: 12px; height: 12px; }
+.n6-j-node { fill: var(--_k); stroke: var(--bg-2); stroke-width: 2; }
+.n6-j-edge { fill: none; stroke: color-mix(in srgb, var(--_k) 45%, transparent); stroke-width: 1.25; }
+.n6-j-bridge { fill: none; stroke: var(--k-topic); stroke-width: 1.25; stroke-dasharray: 3 3; opacity: .8; }
+.n6-j-label { fill: var(--text-2); font: 600 11px 'Manrope', sans-serif; }
+.n6-j-name { fill: var(--text); font: 700 11px 'Manrope', sans-serif; }
+.n6-j-ent { transform-box: fill-box; transform-origin: center; }
+.n6-join.is-play .n6-j-left { animation: n6SlideL 700ms var(--ease-emph) both; }
+.n6-join.is-play .n6-j-right { animation: n6SlideR 700ms var(--ease-emph) both; }
+.n6-join.is-play .n6-j-ent { animation: n6Pop 360ms var(--ease-emph) 520ms both; }
+.n6-join.is-play .n6-j-ent.is-second { animation-delay: 660ms; }
+.n6-join.is-play .n6-j-bridge { animation: n6Fade 520ms var(--ease) 820ms both; }
+.n6-nocopy { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.n6-nocopy .icon { width: 13px; height: 13px; margin-top: 2px; color: var(--success); }
+
+.n6-foot { align-items: center; }
+.n6-foot > .btn-ghost { margin-right: auto; }
+.n6-dirty { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.n6-dirty[hidden] { display: none; }
+
+/* ----- Suggestions of the share field (a shared menu, re-placed on every keystroke, hence no entry animation) ----- */
+.tf-menu.n6-suggest { max-width: none; max-height: min(400px, 66%); animation: none; }
+.n6-suggest button { padding: 4px 9px; }
+.n6-suggest .mn-label { padding-top: 5px; }
+.n6-suggest button.is-active { background: var(--bg-3); color: var(--text); }
+.n6-sg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.n6-sg-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n6-sg-name mark { background: transparent; color: var(--text); font-weight: 800; text-decoration: underline; text-decoration-color: var(--accent-1); text-underline-offset: 3px; }
+.n6-sg-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n6-sg-ic { --_k: var(--k-project); width: 22px; height: 22px; flex-shrink: 0; display: grid; place-items: center; border-radius: 7px; background: color-mix(in srgb, var(--_k) 20%, var(--bg-3)); color: var(--_k); }
+.n6-sg-ic .icon { width: 12px; height: 12px; }
+.n6-kind { flex-shrink: 0; height: 18px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; font-size: 11px; font-weight: 700; color: var(--text-2); }
+.n6-kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--_k, var(--k-person)); }
+.n6-kind[data-kind="group"] { --_k: var(--k-note); }
+.n6-suggest .n6-none { padding: 12px 10px; font-size: 12px; color: var(--text-3); }
+
+/* ----- "Udostępnione mi": one sentence of context, author filter, rows with "Nowe" and who is in the note right now ----- */
+.n6-inbox { padding-bottom: 0; }
+.n6-sec-head { display: flex; align-items: center; gap: 8px; padding: 0 14px; }
+.n6-sec-title { font-size: 12px; font-weight: 700; color: var(--text); }
+.n6-sec-count { min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--bg-3); font-size: 11px; font-weight: 700; color: var(--text-2); text-align: center; font-variant-numeric: tabular-nums; }
+.n6-why { display: flex; align-items: flex-start; gap: 7px; margin: 10px 14px 10px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.n6-why .icon { width: 12px; height: 12px; margin-top: 2px; flex-shrink: 0; color: var(--k-note); }
+.n6-by { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.n6-by .nt-av { width: 18px; height: 18px; font-size: 10px; }
+.n6-by .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.n6-by .chip { margin-left: auto; flex-shrink: 0; }
+
+.n6-tools { padding: 8px 10px 6px; }
+.n6-authors { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 6px; }
+.n6-author {
+  height: 24px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px 0 3px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-3);
+  color: var(--text-2); cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.n6-author:first-child { padding-left: 8px; }
+.n6-author .nt-av { width: 18px; height: 18px; font-size: 10px; }
+.n6-author:hover { color: var(--text); border-color: var(--border-hover); }
+.n6-author.active { color: var(--text); border-color: var(--accent-1); background: var(--nt-tint); }
+.n6-list { outline: none; }
+.nt-shell .n6-list:focus-visible { outline: none; }
+.n6-row { position: relative; padding: 9px 12px 9px 14px; border-top: 1px solid var(--nt-line); cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.n6-row:hover { background: var(--nt-hover); }
+.n6-row.active { background: var(--nt-tint); }
+.n6-row.active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent-1); }
+.n6-row.cursor { box-shadow: inset 0 0 0 1px var(--accent-1); }
+.n6-row-top { display: flex; align-items: center; gap: 8px; }
+.n6-row-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n6-row-title mark { background: transparent; color: var(--text); font-weight: 800; text-decoration: underline; text-decoration-color: var(--accent-1); text-underline-offset: 3px; }
+.n6-row-date { flex-shrink: 0; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n6-row .n6-by { margin-top: 6px; }
+.n6-new { flex-shrink: 0; height: 16px; display: inline-flex; align-items: center; padding: 0 6px; border-radius: 8px; background: var(--nt-tint-strong); color: var(--k-note); font-size: 11px; font-weight: 800; }
+/* who is in the note right now: the ring is the person's colour from the shell (data-nt-c -> --nt-pc) */
+.n6-here { display: flex; align-items: center; gap: 7px; margin-top: 7px; min-width: 0; font-size: 11px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.n6-here .nt-av { width: 16px; height: 16px; font-size: 10px; --_k: var(--nt-pc); box-shadow: 0 0 0 1px var(--bg-2), 0 0 0 3px var(--nt-pc); margin: 0 3px; }
+.n6-here .nt-av + .nt-av { margin-left: 2px; }
+.n6-here .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.n6-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 16px; text-align: center; font-size: 12px; color: var(--text-3); }
+.n6-empty .icon { width: 20px; height: 20px; }
+.n6-empty b { font-size: 13px; color: var(--text-2); }
+
+/* ----- Someone else's note: read-only access list, the "live" line in the status bar, scenario buttons of the mockup ----- */
+.n6-live { min-width: 0; color: var(--text-2); }
+.n6-live[hidden] { display: none; }
+.n6-live > span:not(.nt-dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* while people are in the note the live line matters more than reading time, version and the index detail */
+.nt-status:has(.n6-live:not([hidden])) [data-opt2], .nt-status:has(.n6-live:not([hidden])) [data-nt="index"] [data-opt] { display: none; }
+@container ntwork (min-width: 480px) { .n6-live > .nt-dot + span { flex-shrink: 0; } }
+.n6-collab-tools { display: inline-flex; align-items: center; gap: 6px; }
+.n6-collab-tools[hidden] { display: none; }
+.tf-menu.n6-access { min-width: 268px; padding: 6px; }
+.n6-acc { display: flex; align-items: center; gap: 9px; padding: 6px 9px; font-size: 12px; color: var(--text-2); }
+.n6-acc .who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.n6-acc .role { flex-shrink: 0; font-size: 11px; color: var(--text-3); }
+.n6-acc-note { margin: 4px 2px 0; padding: 8px 8px 4px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.5; color: var(--text-3); }
+
+/* ----- Narrow frames: the window stacks its columns, on the phone it is a bottom sheet (shared rule) ----- */
+@container ntframe (max-width: 859px) {
+  .n6-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@container ntframe (max-width: 719px) {
+  .nt-page .window.n6-win { width: 100%; max-height: 92%; }
+  .n6-body { padding: 14px; }
+  .n6-win-note { display: none; }
+  .n6-foot { flex-wrap: wrap; }
+  .n6-dirty { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .n6-rec.is-new, .n6-join.is-play .n6-j-left, .n6-join.is-play .n6-j-right, .n6-join.is-play .n6-j-ent, .n6-join.is-play .n6-j-bridge { animation: none !important; }
+}

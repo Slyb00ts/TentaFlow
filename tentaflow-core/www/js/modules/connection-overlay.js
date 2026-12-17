@@ -1,26 +1,26 @@
-// ===== File: connection-overlay.js - connection overlays (platform + variants) =====
+// ===== File: connection-overlay.js - platform connection bar + module overlay cards =====
 //
-// One mechanism, two users.
+// `init()` mounts the PLATFORM bar: the browser lost the daemon. It is a slim
+// status bar at the top of the page (N09), not a modal: the app below keeps
+// working, an open note takes typing, and a request sent meanwhile either
+// waits in the socket's outbox for the reconnect or fails on its own timeout
+// with the screen's usual error. Blocking the whole app made "keep writing,
+// the changes go out when the connection is back" impossible.
 //
-// `init()` mounts the PLATFORM overlay: the browser lost the daemon, so nothing
-// on the page can talk to anything. It reacts to the ApiBinary lifecycle and
-// blurs the whole app.
+// `createConnectionOverlay()` builds the card a module uses to report a
+// DIFFERENT loss while the platform socket is healthy - head with a pulsing
+// dot, ringed icon, backoff ring with a 1 Hz countdown, timestamped log,
+// footer. Code Studio uses it for an unreachable owner node (G01), TentaNas for
+// a lost node link: the browser reaches the platform, the workspace's node does
+// not answer. The ring transition, the countdown dedup and the animation pause
+// on hide live here once.
 //
-// `createConnectionOverlay()` hands the same card - head with a pulsing dot,
-// ringed icon, backoff ring with a 1 Hz countdown, timestamped log, footer - to
-// a module that has to report a DIFFERENT loss while the platform socket is
-// healthy. Code Studio uses it for an unreachable owner node (G01): the browser
-// reaches the platform, the workspace's node does not answer. There is no
-// second overlay implementation: the ring transition, the countdown dedup and
-// the animation pause on hide live here once.
+// `isPlatformDown()` is the arbiter - a module card must not stand in for the
+// platform bar, because "the daemon is gone" outranks "one node is gone".
 //
-// `isPlatformDown()` is the arbiter - a module overlay must not cover the
-// platform one, because "the daemon is gone" outranks "one node is gone".
-//
-// The platform card answers three questions in this order: WHOSE connection
-// died (this device or the node), WHAT happens to the work that was running,
-// and WHEN we try again. A lost connection is a degradation, not a crash - the
-// node keeps executing - so the card wears the warning tone, not the danger one.
+// The bar says WHOSE connection died (this device or the node) and WHEN we
+// try again. A lost connection is a degradation, not a crash - the node keeps
+// executing - so it wears the warning tone, not the danger one.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
@@ -313,10 +313,15 @@ export function createConnectionOverlay(config = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Platform overlay - the browser lost the daemon
+// Platform bar - the browser lost the daemon
 // ---------------------------------------------------------------------------
 
-let overlay = null;
+let bar = null;
+let barResize = null;
+let retryAt = 0;
+let retryAttempt = 0;
+let shownSeconds = -1;
+let countdownTimer = null;
 let mounted = false;
 let platformState = 'ok'; // ok | disconnected
 let connectivityOff = null;
@@ -326,7 +331,7 @@ let learningNode = false;
 // asking again on every reconnect would write an audited failure each time. Two
 // tries cover "the socket opened before the session was signed in".
 let nameAttemptsLeft = 2;
-// The card is drawn when nothing answers, so the name cannot be fetched then.
+// The bar is drawn when nothing answers, so the name cannot be fetched then.
 // It is learned while the socket is healthy and survives a reload inside the
 // same tab; a different origin is a different node, so it keys on the origin.
 const NODE_NAME_KEY = `tf.node-name:${window.location.origin}`;
@@ -341,7 +346,7 @@ function storeNodeName(name) {
 
 /**
  * Asks the node what it is called. `hostname` is the same field the mesh screens
- * label nodes with, so the overlay names the machine the way the rest of the UI
+ * label nodes with, so the bar names the machine the way the rest of the UI
  * does instead of quoting the address bar back at the user.
  */
 async function learnNodeName() {
@@ -357,7 +362,7 @@ async function learnNodeName() {
       applyCause();
     }
   } catch {
-    // The node cannot tell us its name; the card falls back to the address and
+    // The node cannot tell us its name; the bar falls back to the address and
     // says so rather than passing the address off as a name.
   } finally {
     learningNode = false;
@@ -367,7 +372,7 @@ async function learnNodeName() {
 /**
  * Seeds the name from a directory a screen has ALREADY loaded - the mesh node
  * list, the Code Studio workspace registry. Both name the local node exactly the
- * way this card should, and a node that runs without mesh security has no
+ * way this bar should, and a node that runs without mesh security has no
  * identity endpoint to ask, so this is the only source it will ever get.
  */
 export function rememberNodeName(name) {
@@ -378,7 +383,7 @@ export function rememberNodeName(name) {
   applyCause();
 }
 
-/** True while the card has a real node name and not just the address it dials. */
+/** True while the bar has a real node name and not just the address it dials. */
 function hasNodeName() {
   return !!learnedNode;
 }
@@ -393,82 +398,112 @@ function nodeLabel() {
 }
 
 /**
- * Two different losses wear the same overlay, and the sentence must not lie
- * about which one happened: a device without network is the user's problem to
- * fix, an unanswering node is ours. A third thing the card must not fake is
- * knowing the machine - an address gets its own sentence.
+ * Two different losses wear the same bar, and the sentence must not lie about
+ * which one happened: a device without network is the user's problem to fix,
+ * an unanswering node is ours. A third thing the bar must not fake is knowing
+ * the machine - an address gets its own sentence.
  */
 function applyCause() {
-  if (!overlay) return;
+  if (!bar) return;
   const node = nodeLabel();
   const offline = !navigator.onLine;
   const named = hasNodeName();
   // A crossed-out signal would blame the browser's network for a node that
   // simply stopped answering, so each cause carries its own picture.
-  overlay.setIcon(offline ? OFFLINE_ICON : '<use href="#i-host"/>');
-  overlay.setTitle(I18n.t(offline ? 'connection.title_offline' : 'connection.title_node'));
-  if (offline) overlay.setHeading(I18n.t('connection.heading_offline'));
-  else overlay.setHeading(I18n.t(named ? 'connection.heading_node' : 'connection.heading_node_addr', { node }));
+  bar.icon.innerHTML = offline ? OFFLINE_ICON : '<use href="#i-host"/>';
+  bar.title.textContent = I18n.t(offline ? 'connection.title_offline' : 'connection.title_node');
   const descKey = offline
     ? (named ? 'connection.desc_offline' : 'connection.desc_offline_addr')
     : (named ? 'connection.desc_node' : 'connection.desc_node_addr');
-  overlay.setDesc(I18n.t(descKey, { node }));
+  bar.desc.textContent = I18n.t(descKey, { node });
 }
 
-/** True while the platform socket is down; a module overlay must yield to it. */
+/** True while the platform socket is down; a module card must yield to it. */
 export function isPlatformDown() {
   return platformState !== 'ok';
 }
 
-// Blur ONLY #app-root (or .main-app). Blurring <body> would blur the overlay
-// itself, which lives in the same tree.
-function appRoot() {
-  return document.getElementById('app-root') || document.querySelector('.main-app') || null;
+// 1 Hz text write while a retry is scheduled, deduplicated per second.
+function tickCountdown() {
+  if (!bar) return;
+  const seconds = Math.ceil(Math.max(0, retryAt - Date.now()) / 1000);
+  if (seconds === shownSeconds) return;
+  shownSeconds = seconds;
+  bar.countdown.textContent = retryAt > 0 && seconds > 0
+    ? I18n.t('connection.attempt_hint', { attempt: retryAttempt, delay: seconds })
+    : I18n.t('connection.next_attempt', { node: nodeLabel() });
+}
+
+function stopCountdown() {
+  if (countdownTimer) clearInterval(countdownTimer);
+  countdownTimer = null;
+  retryAt = 0;
+  shownSeconds = -1;
+}
+
+// The bar takes room at the top instead of covering the app: its height goes
+// to `--tf-conn-bar-h`, which the app shell subtracts from its own.
+function showBar() {
+  if (!bar || !bar.el.hidden) return;
+  bar.el.hidden = false;
+  barResize ??= new ResizeObserver(() => {
+    if (bar && !bar.el.hidden) document.documentElement.style.setProperty('--tf-conn-bar-h', `${bar.el.offsetHeight}px`);
+  });
+  barResize.observe(bar.el);
+}
+
+function hideBar() {
+  if (!bar) return;
+  stopCountdown();
+  barResize?.disconnect();
+  bar.el.hidden = true;
+  document.documentElement.style.removeProperty('--tf-conn-bar-h');
+}
+
+function buildBar() {
+  const el = document.createElement('div');
+  el.className = 'conn-bar';
+  el.setAttribute('role', 'status');
+  el.hidden = true;
+  el.innerHTML = `
+    <svg class="conn-bar-icon" viewBox="0 0 24 24" aria-hidden="true"></svg>
+    <span class="conn-bar-text"><b class="conn-bar-title"></b> <span class="conn-bar-desc"></span></span>
+    <span class="conn-bar-countdown"></span>
+    <span class="conn-bar-actions">
+      <tf-button size="sm" variant="primary" icon="refresh" data-action="retry-now"></tf-button>
+      <tf-button size="sm" variant="ghost" data-action="reload"></tf-button>
+    </span>
+  `;
+  const retry = el.querySelector('[data-action="retry-now"]');
+  const reload = el.querySelector('[data-action="reload"]');
+  retry.textContent = I18n.t('connection.btn_retry_now');
+  reload.textContent = I18n.t('connection.btn_reload');
+  // A tab can be stale (a restarted node ships a new front), and reloading is
+  // the one exit that does not depend on the retry loop.
+  reload.addEventListener('click', () => window.location.reload());
+  retry.addEventListener('click', () => ApiBinary.reconnectNow());
+  document.body.prepend(el);
+  return {
+    el,
+    icon: el.querySelector('.conn-bar-icon'),
+    title: el.querySelector('.conn-bar-title'),
+    desc: el.querySelector('.conn-bar-desc'),
+    countdown: el.querySelector('.conn-bar-countdown'),
+  };
 }
 
 export function init() {
   if (mounted) return;
   mounted = true;
   learnedNode = readStoredNodeName();
-
-  overlay = createConnectionOverlay({
-    iconTone: 'warn',
-    withExtra: true,
-    dim: { resolve: appRoot, className: 'app-blurred' },
-    // Waiting is not the only thing to do. Every screen of the app is behind
-    // this socket, so there is no other place in TentaFlow to send the user -
-    // but a tab can be stale (a restarted node ships a new front) and reloading
-    // is the one exit that does not depend on the retry loop.
-    actions: [
-      { id: 'reload', label: I18n.t('connection.btn_reload'), variant: 'ghost', icon: 'refresh' },
-      { spacer: true },
-      { id: 'retry-now', label: I18n.t('connection.btn_retry_now'), variant: 'primary', icon: 'refresh' },
-    ],
-    onAction: (action) => {
-      if (action === 'reload') {
-        window.location.reload();
-        return;
-      }
-      if (action !== 'retry-now') return;
-      overlay.log('info', I18n.t('connection.log_manual_retry'));
-      ApiBinary.reconnectNow();
-    },
-  });
-  overlay.extraEl.innerHTML = `
-    <div class="conn-keep">
-      <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-      <p><b>${escapeHtml(I18n.t('connection.keep_lead'))}</b> ${escapeHtml(I18n.t('connection.keep_body'))}</p>
-    </div>
-  `;
+  bar = buildBar();
   applyCause();
-  overlay.setRetryLines(I18n.t('connection.next_attempt', { node: nodeLabel() }), '');
+  tickCountdown();
 
-  // The device can come back online long before the node answers; the card must
-  // then stop blaming the browser.
+  // The device can come back online long before the node answers; the bar
+  // must then stop blaming the browser.
   const onConnectivity = () => {
-    if (platformState === 'ok') return;
-    applyCause();
-    overlay.log('info', I18n.t(navigator.onLine ? 'connection.log_back_online' : 'connection.log_lost_offline'));
+    if (platformState !== 'ok') applyCause();
   };
   window.addEventListener('online', onConnectivity);
   window.addEventListener('offline', onConnectivity);
@@ -482,38 +517,30 @@ export function init() {
       case 'disconnected':
         platformState = 'disconnected';
         applyCause();
-        overlay.log('err', I18n.t(navigator.onLine ? 'connection.log_lost_node' : 'connection.log_lost_offline', { node: nodeLabel() }));
-        overlay.show();
+        showBar();
         break;
-      // The attempt number has ONE source: the reconnect scheduler. The header
-      // and the log line written here quote the same `ev.info.attempt`, so the
-      // last number in the log is always the number in the header.
-      case 'reconnect-scheduled': {
+      // The attempt number has ONE source: the reconnect scheduler.
+      case 'reconnect-scheduled':
         platformState = 'disconnected';
-        const delay = Math.round((ev.info?.delayMs ?? 0) / 1000);
-        const attempt = ev.info?.attempt ?? 0;
         applyCause();
-        overlay.setRetryLines(
-          I18n.t('connection.next_attempt', { node: nodeLabel() }),
-          I18n.t('connection.attempt_hint', { attempt, delay }),
-        );
-        overlay.log('warn', I18n.t('connection.log_retry_scheduled', { attempt, delay }));
-        overlay.show();
-        overlay.startCountdown(ev.info?.delayMs ?? 0);
+        retryAttempt = ev.info?.attempt ?? 0;
+        retryAt = Date.now() + Math.max(0, ev.info?.delayMs ?? 0);
+        shownSeconds = -1;
+        tickCountdown();
+        if (!countdownTimer) countdownTimer = setInterval(tickCountdown, 1000);
+        showBar();
         break;
-      }
       case 'reconnect-attempt':
-        overlay.log('info', I18n.t('connection.log_retry_attempt', {
-          attempt: ev.info?.attempt ?? 0, node: nodeLabel(),
-        }));
+        retryAt = 0;
+        shownSeconds = -1;
+        tickCountdown();
         break;
       case 'open':
         // The only moment the node can be asked what it is called.
         void learnNodeName();
         if (platformState !== 'ok') {
-          overlay.log('ok', I18n.t('connection.log_restored'));
           platformState = 'ok';
-          overlay.hide();
+          hideBar();
         }
         break;
       case 'close':
@@ -522,7 +549,7 @@ export function init() {
         if (platformState === 'ok') {
           platformState = 'disconnected';
           applyCause();
-          overlay.show();
+          showBar();
         }
         break;
       default:
@@ -536,8 +563,9 @@ export function destroy() {
   if (!mounted) return;
   connectivityOff?.();
   connectivityOff = null;
-  overlay?.destroy();
-  overlay = null;
+  hideBar();
+  bar?.el.remove();
+  bar = null;
   platformState = 'ok';
   learnedNode = '';
   learningNode = false;

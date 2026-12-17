@@ -26,9 +26,9 @@ pub use index::{OffsetEntry, OffsetIndex, TimeEntry, TimeIndex};
 pub use meta::PartitionMeta;
 pub use partition::{
     AppendResult, AssignedHook, Durability, HwTracking, Partition, PartitionReader, RawBatch,
-    SealedSegmentInfo, WeakPartition,
+    RewriteOutcome, SealedSegmentInfo, WeakPartition,
 };
-pub use segment::{RecoveredBatch, RollPolicy, Segment};
+pub use segment::{IntactBatch, RecoveredBatch, RecoveryReport, RollPolicy, SavedCutFile, Segment};
 
 /// Test-only scratch directory helper shared by every module's unit tests.
 /// A hand-rolled `std::env::temp_dir()` wrapper instead of the `tempfile`

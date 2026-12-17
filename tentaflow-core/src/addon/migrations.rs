@@ -202,7 +202,8 @@ pub fn apply_migrations(
 
     let mut applied_count = 0usize;
     for mig in &migrations {
-        let outcome = apply_single_migration(addon_id, addon_version, mig, &pool, core_db)?;
+        let outcome =
+            apply_single_migration(addon_id, addon_version, mig, &pool, core_db, org_id)?;
         if outcome == ApplyOutcome::Applied {
             applied_count += 1;
         }
@@ -230,14 +231,16 @@ fn apply_single_migration(
     mig: &MigrationFile,
     addon_pool: &super::storage_sql::AddonDbPool,
     core_db: &DbPool,
+    org_id: &str,
 ) -> Result<ApplyOutcome, AbiError> {
     // 1. Sprawdz w core DB czy ta migracja juz byla applied.
     let prior: Option<(String, String)> = {
-        let conn = core_db.read().map_err(|_| AbiError::Operation)?;
+        // A pool that hands out no connection is an outage, not a bad package.
+        let conn = core_db.read().map_err(|_| AbiError::Timeout)?;
         conn.query_row(
             "SELECT migration_hash, status FROM addon_migrations_applied \
-             WHERE addon_id = ?1 AND migration_name = ?2",
-            params![addon_id, &mig.name],
+             WHERE addon_id = ?1 AND org_id = ?2 AND migration_name = ?3",
+            params![addon_id, org_id, &mig.name],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .ok()
@@ -273,10 +276,10 @@ fn apply_single_migration(
     // 2. Apply w transakcji per-addon SQLite (atomic).
     let start = Instant::now();
     let mut retried_idempotent = false;
+    // A connection the addon's pool did not hand out says nothing about the
+    // migration: it is not recorded failed, and the caller sees the timeout.
+    let mut conn = addon_pool.get()?;
     let mut apply_result: Result<(), String> = (|| {
-        let mut conn = addon_pool
-            .get()
-            .map_err(|_| "pool get failed".to_string())?;
         let tx = conn
             .transaction()
             .map_err(|e| format!("BEGIN failed: {e}"))?;
@@ -293,9 +296,6 @@ fn apply_single_migration(
             if idempotent_sql != mig.sql {
                 retried_idempotent = true;
                 apply_result = (|| {
-                    let mut conn = addon_pool
-                        .get()
-                        .map_err(|_| "pool get failed".to_string())?;
                     let tx = conn
                         .transaction()
                         .map_err(|e| format!("BEGIN failed: {e}"))?;
@@ -307,6 +307,7 @@ fn apply_single_migration(
             }
         }
     }
+    drop(conn);
     let duration_ms = start.elapsed().as_millis() as i64;
 
     // 3. Zapisz wynik do core DB (UPSERT - PRIMARY KEY (addon_id, migration_name)).
@@ -315,13 +316,13 @@ fn apply_single_migration(
         Err(e) => ("failed", Some(e.as_str())),
     };
     {
-        let conn = core_db.write().map_err(|_| AbiError::Operation)?;
+        let conn = core_db.write().map_err(|_| AbiError::Timeout)?;
         conn.execute(
             "INSERT INTO addon_migrations_applied \
-             (addon_id, migration_name, migration_hash, applied_in_addon_version, \
+             (addon_id, org_id, migration_name, migration_hash, applied_in_addon_version, \
               status, error_message, duration_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             ON CONFLICT(addon_id, migration_name) DO UPDATE SET \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(addon_id, org_id, migration_name) DO UPDATE SET \
                migration_hash = excluded.migration_hash, \
                applied_at = datetime('now'), \
                applied_in_addon_version = excluded.applied_in_addon_version, \
@@ -330,6 +331,7 @@ fn apply_single_migration(
                duration_ms = excluded.duration_ms",
             params![
                 addon_id,
+                org_id,
                 &mig.name,
                 &mig.hash,
                 addon_version,

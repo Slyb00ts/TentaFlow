@@ -1702,7 +1702,7 @@ function exportResultsPdf(rows, status) {
   if (!win) { toast(T('pdf_popup_blocked'), 'error'); return; }
   win.document.write(`<!doctype html><html lang="${escapeAttr(I18n.getLanguage())}"><head><meta charset="utf-8">
 <title>${escapeHtml(title)}</title>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/controls.css">
 <link rel="stylesheet" href="/css/benchmark-studio.css">

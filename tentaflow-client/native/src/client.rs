@@ -931,6 +931,7 @@ impl TentaFlowClient {
                     avg_logprob_threshold: None,
                     compression_ratio_threshold: None,
                     extra_params: None,
+                    exact_model: false,
                 },
             }),
             stream: false,
@@ -992,6 +993,7 @@ impl TentaFlowClient {
                     avg_logprob_threshold: options.avg_logprob_threshold,
                     compression_ratio_threshold: options.compression_ratio_threshold,
                     extra_params: None,
+                    exact_model: false,
                 },
             }),
             stream: false,
@@ -1086,7 +1088,10 @@ impl TentaFlowClient {
                 operation: AudioOperation::SpeakerEnroll {
                     speaker_id: speaker_id.to_string(),
                     speaker_name: speaker_name.to_string(),
-                    audio_samples,
+                    audio_samples: audio_samples
+                        .into_iter()
+                        .map(serde_bytes::ByteBuf::from)
+                        .collect(),
                     metadata: metadata.unwrap_or_default(),
                 },
             }),
@@ -1136,7 +1141,10 @@ impl TentaFlowClient {
             payload: ModelPayload::Audio(AudioPayload {
                 operation: AudioOperation::SpeakerAddSamples {
                     speaker_id: speaker_id.to_string(),
-                    audio_samples,
+                    audio_samples: audio_samples
+                        .into_iter()
+                        .map(serde_bytes::ByteBuf::from)
+                        .collect(),
                 },
             }),
             stream: false,

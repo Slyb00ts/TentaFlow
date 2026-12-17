@@ -14,13 +14,17 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+hex = { workspace = true, features = ["alloc"] }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 tentaflow-addon-sdk = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
 minicbor = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, default-features = true }
-serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 # Native-only: exercises the pure SQL string builders + their bind-param order
 # against a real in-memory SQLite (host fns are unavailable on the test target).
-rusqlite = { workspace = true, features = ["bundled"] }
+# `hooks`: the authorizer that mirrors Core's local-table classification.
+rusqlite = { workspace = true, features = ["bundled", "hooks"] }

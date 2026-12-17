@@ -22,6 +22,7 @@ import {
   requireEnum, requireBool, requireU8, requireF64,
   assertOnlyKnownFields,
 } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 // Map SDK tones to tf-progress-bar tone attribute values
 const TONE_MAP = {
@@ -32,6 +33,7 @@ const TONE_MAP = {
   'info': 'accent',
   'neutral': 'accent',
   'muted': 'accent',
+  'tag': 'accent',
 };
 
 // =============================================================================
@@ -53,7 +55,7 @@ function renderProgressBar(component, ctx) {
   let max = ctx.readField(component.fields, 1);
   if (max == null) max = 1.0;
   max = requireF64(max, 'ProgressBar.max');
-  if (!(max > 0)) throw new TypeError('ProgressBar.max must be > 0');
+  checkLimits('ProgressBar', { max });
   const variant = requireEnum(ctx.readField(component.fields, 2), PROGRESS_VARIANTS, 'ProgressBar.variant');
   const tone = requireEnum(ctx.readField(component.fields, 3), TONES, 'ProgressBar.tone');
   const showLabel = requireBool(ctx.readField(component.fields, 4), 'ProgressBar.show_label');
@@ -149,7 +151,7 @@ function renderRatingDisplay(component, ctx) {
   let max = ctx.readField(component.fields, 1);
   if (max == null) max = 5;
   max = requireU8(max, 'RatingDisplay.max');
-  if (max === 0) throw new TypeError('RatingDisplay.max must be > 0');
+  checkLimits('RatingDisplay', { max });
   const variant = requireEnum(ctx.readField(component.fields, 2), RATING_VARIANTS, 'RatingDisplay.variant');
   const showValue = requireBool(ctx.readField(component.fields, 3), 'RatingDisplay.show_value');
   const precision = requireEnum(ctx.readField(component.fields, 4), RATING_PRECISIONS, 'RatingDisplay.precision');

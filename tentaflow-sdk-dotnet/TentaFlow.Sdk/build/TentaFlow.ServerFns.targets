@@ -1,0 +1,84 @@
+<Project>
+
+  <!-- ===== File: TentaFlow.ServerFns.targets - [ServerFn] generator and server_fns.cbor ===== -->
+  <!-- Imported by every C# addon (tentaflow-core/addons/Directory.Build.props).
+       The generator emits the tf_srv__/tf_auth__ exports and, on the first
+       line of TentaflowServerFns.g.cs, the descriptor elements as hex. C# has
+       no link sections, so these targets keep the generated sources on disk
+       and write that line's bytes to server_fns.cbor beside the build output
+       and beside the published module, where tentaflow-core/build.rs reads it
+       (an addon without server functions gets an empty file). The RID of
+       `dotnet publish -r wasi-wasm` is removed for the generator, which runs
+       inside the compiler on the build machine. -->
+
+  <PropertyGroup>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Generators/TentaFlow.Sdk.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishTrimmed;NativeLib" />
+  </ItemGroup>
+
+  <UsingTask TaskName="TentaflowWriteServerFns"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Generated ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        const string Marker = "// tentaflow.server_fns: ";
+        if (Generated.Length != 1)
+        {
+            Log.LogError("expected one TentaflowServerFns.g.cs, found " + Generated.Length
+                + " (is the [ServerFn] generator referenced?)");
+            return false;
+        }
+        var path = Generated[0].ItemSpec;
+        var line = File.ReadLines(path).FirstOrDefault(l => l.StartsWith(Marker));
+        if (line == null)
+        {
+            Log.LogError(path + ": no descriptor line");
+            return false;
+        }
+        var hex = line.Substring(Marker.Length).Trim();
+        if (hex.Length % 2 != 0)
+        {
+            Log.LogError(path + ": malformed descriptor line");
+            return false;
+        }
+        var data = new byte[hex.Length / 2];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = Convert.ToByte(hex.Substring(2 * i, 2), 16);
+        }
+        // Only a change rewrites the file: build.rs hashes and copies it.
+        if (!File.Exists(OutputFile) || !File.ReadAllBytes(OutputFile).SequenceEqual(data))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(OutputFile)));
+            File.WriteAllBytes(OutputFile, data);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="TentaflowServerFnsBuild" AfterTargets="CopyFilesToOutputDirectory">
+    <ItemGroup>
+      <_TentaflowServerFnsSource Include="$(CompilerGeneratedFilesOutputPath)/**/TentaflowServerFns.g.cs" />
+    </ItemGroup>
+    <TentaflowWriteServerFns Generated="@(_TentaflowServerFnsSource)"
+                             OutputFile="$(OutDir)server_fns.cbor" />
+  </Target>
+
+  <Target Name="TentaflowServerFnsPublish" AfterTargets="Publish" DependsOnTargets="TentaflowServerFnsBuild">
+    <Copy SourceFiles="$(OutDir)server_fns.cbor" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

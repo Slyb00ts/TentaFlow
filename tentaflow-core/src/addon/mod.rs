@@ -7,17 +7,21 @@
 pub mod app_db;
 pub mod background;
 pub mod bundled;
-pub mod native_apps;
+pub(crate) mod collab_exports;
 pub mod errors;
 pub mod event_bus;
 pub mod event_publish;
+pub mod files;
 pub mod flow_blocks;
 pub mod fs_sandbox;
 pub mod host_functions;
+pub mod i18n;
+pub(crate) mod i18n_tables;
 pub mod install_steps;
 pub mod lifecycle;
 pub mod manifest;
 pub mod migrations;
+pub mod native_apps;
 pub mod oauth;
 pub mod oauth_cleanup;
 pub mod oauth_crypto;
@@ -28,6 +32,7 @@ pub mod rate_limiter;
 pub mod runtime;
 pub mod sdk_version;
 pub mod signature;
+pub(crate) mod sql_shape;
 pub mod state_flusher;
 pub mod state_store;
 pub mod storage_sql;
@@ -36,6 +41,7 @@ pub mod tool_dispatch;
 pub mod ui;
 pub mod ui_audit;
 pub mod ui_session;
+pub mod ui_stream;
 pub mod utils;
 
 use std::collections::HashMap;
@@ -56,12 +62,14 @@ use permissions::PermissionChecker;
 // Stale konfiguracyjne
 // =============================================================================
 
-/// Domyslna ilosc paliwa (fuel) dla kazdej operacji WASM. Bumped z 10M do
-/// 200M po obserwacji ze legit-rozmiarowe addony (TentaVision z 14 panelami
-/// + AccessMatrix + StepProgress + Charts) potrzebuja >50M na samo on_start.
-/// Pojedyncza intra-procesowa instrukcja WASM to nanosekundy, wiec 200M ~=
-/// 0.5–2 sek scisle limitu CPU per wywolanie - wciaz tanio dla DoS-guard.
-const DEFAULT_FUEL_LIMIT: u64 = 200_000_000;
+/// Fuel for every guest call (on_start, panel open, action, tool), desktop and
+/// mobile alike. 1G because a Notes panel open with 10 000 notes (the N3
+/// budget) needs about 600M: the rows are decoded from the host's CBOR SQL
+/// reply and encoded as CBOR deltas in one call. On desktop (wasmtime) the
+/// epoch deadlines still cut a call on wall-clock time, so fuel only bounds
+/// runaway guest work. On mobile (wasmi) the deadline is only measured, which
+/// makes this fuel the one limit a looping guest call hits there.
+const DEFAULT_FUEL_LIMIT: u64 = 1_000_000_000;
 
 /// Domyslny budzet paliwa na pojedynczy service-tick (gdy manifest nie ustawia
 /// `tick_fuel_budget`). 50M - fuel to NIE jest glowny anti-hang (tym jest
@@ -88,6 +96,14 @@ const MAX_ON_REQUEST_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 /// Maksymalna liczba wywolani on_request na jedno call_tool/invoke_block:
 /// pierwsze + retry po OUTPUT_BUFFER_TOO_SMALL. Kolejny overflow = blad.
 const MAX_ON_REQUEST_ATTEMPTS: u32 = 3;
+
+/// Times a worker is built again when a hot update started a new pool
+/// generation while it was being built.
+const GENERATION_RACE_RETRIES: u32 = 3;
+
+/// 100 ms waits a stop gives a service instance out in its tick before it
+/// retires the instance (5 s).
+const SERVICE_STOP_ATTEMPTS: u32 = 50;
 
 /// Poczatkowy bufor wyjsciowy on_request - retry podnosi go do rozmiaru
 /// wymaganego przez guesta, wiec to soft default, nie limit.
@@ -231,6 +247,24 @@ pub struct AddonManifest {
     /// instance exists (native packages only; see `install_steps`).
     #[serde(default)]
     pub install_steps: Vec<install_steps::InstallStepSpec>,
+    /// `[local_capabilities] declarations` - the `LocalAction` kinds the
+    /// addon's panels may use ([B] §10.3.1). `None` = no table: every kind
+    /// that needs no admin approval. See `permissions::approved_local_kinds`.
+    #[serde(default)]
+    pub local_capabilities: Option<Vec<permissions::LocalActionKind>>,
+    /// `[[local_table]]` - tables of the addon's SQL database that are never
+    /// replicated: writes to them are not captured, and a replicated write
+    /// naming one is refused.
+    #[serde(default)]
+    pub local_tables: Vec<String>,
+    /// `[[collab_store]]` - the addon's collaboratively edited documents,
+    /// whose updates only Core writes (see `crate::collab`).
+    #[serde(default)]
+    pub collab_store: Option<crate::collab::CollabStoreDecl>,
+    /// `[[file_store]]` - stores of files whose metadata and bytes only Core
+    /// writes (see `crate::addon::files`).
+    #[serde(default)]
+    pub file_stores: Vec<crate::addon::files::FileStoreDecl>,
 }
 
 /// `[robot]` manifest section - marks an addon as a robot controller and carries
@@ -291,6 +325,39 @@ pub struct AddonApplicationSection {
     /// i18n key for the tile description (native apps only).
     #[serde(default)]
     pub description_key: Option<String>,
+    /// How the dashboard lays the addon out (`[application] layout`). Read
+    /// before the panel shell exists, which is why it is a manifest hint and
+    /// not part of `PanelShell`.
+    #[serde(default)]
+    pub layout: AppLayout,
+}
+
+/// `[application] layout`: `default` keeps the dashboard's padded page,
+/// `workspace` gives the addon the whole main area and leaves scrolling to
+/// its own panels.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AppLayout {
+    #[default]
+    Default,
+    Workspace,
+}
+
+impl AppLayout {
+    /// Manifest and wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Workspace => "workspace",
+        }
+    }
+
+    /// Parses the manifest value; `None` for anything else.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Default, Self::Workspace]
+            .into_iter()
+            .find(|layout| layout.as_str() == value)
+    }
 }
 
 fn default_app_sort_order() -> i32 {
@@ -701,9 +768,28 @@ pub struct AddonCallProvenance {
     /// origin the call carries. A model call it makes belongs to that run: it is
     /// recorded as a child step of it, never as a run of its own.
     pub parent: Option<crate::flow_engine::dispatchers::ParentRun>,
+    /// The browser connection and panel a UI-driven call paints (an action or
+    /// a panel open). `None` for every other call - ticks, events, tools - whose
+    /// UI messages go to every tab of the call's user that has the panel open.
+    pub ui: Option<ui_session::UiCallStamp>,
+    /// When the call started in the order of UI intent completions. A UI
+    /// message of a call without `ui` is stamped, per tab, with the last intent
+    /// completed by then - an action finishing while the call still runs did
+    /// not shape the data the call read.
+    pub started_at: ui_session::CompletionMark,
+    /// The code generation of the module the worker runs. It stays with the
+    /// worker across callers and background work, so a shell sent from a job
+    /// or `render_to` is checked against the code that produced it.
+    pub code_generation: u64,
 }
 
 impl AddonCallProvenance {
+    /// The same call on a worker running code generation `code_generation`.
+    pub fn for_code(mut self, code_generation: u64) -> Self {
+        self.code_generation = code_generation;
+        self
+    }
+
     /// An addon block executing inside a flow run of `origin`: the call is that
     /// run's, so a bus flow stays a bus call and a chat flow stays a chat call.
     pub fn nested(parent: crate::flow_engine::dispatchers::ParentRun) -> Self {
@@ -712,6 +798,9 @@ impl AddonCallProvenance {
             actor: None,
             correlation_id: None,
             parent: Some(parent),
+            ui: None,
+            started_at: ui_session::CompletionMark::now(),
+            code_generation: 0,
         }
     }
 
@@ -723,6 +812,17 @@ impl AddonCallProvenance {
             actor: None,
             correlation_id: None,
             parent: None,
+            ui: None,
+            started_at: ui_session::CompletionMark::now(),
+            code_generation: 0,
+        }
+    }
+
+    /// A call the dashboard made for one panel of one connection.
+    pub fn ui(stamp: ui_session::UiCallStamp) -> Self {
+        Self {
+            ui: Some(stamp),
+            ..Self::addon()
         }
     }
 
@@ -743,6 +843,9 @@ impl AddonCallProvenance {
             )),
             correlation_id: None,
             parent: None,
+            ui: None,
+            started_at: ui_session::CompletionMark::now(),
+            code_generation: 0,
         }
     }
 
@@ -757,6 +860,9 @@ impl AddonCallProvenance {
             )),
             correlation_id: None,
             parent: None,
+            ui: None,
+            started_at: ui_session::CompletionMark::now(),
+            code_generation: 0,
         }
     }
 
@@ -769,34 +875,53 @@ impl AddonCallProvenance {
     }
 }
 
-/// Refuses a worker that belongs to another organization than the caller was
-/// authorized for. A worker without an organization (started at boot) serves the
-/// default one. `None` expected: the caller made no organization claim.
-fn ensure_worker_org(worker_org: Option<&str>, expected_org: Option<&str>) -> Result<()> {
-    let Some(expected) = expected_org else {
-        return Ok(());
-    };
-    crate::processes::tool_host::check_addon_organization(true, worker_org, expected)
-        .map_err(|error| anyhow::anyhow!("{error}"))
+/// The organization a worker serves: its own, or the default one for a
+/// worker started without one (at boot).
+fn worker_org(org_id: Option<&str>) -> &str {
+    org_id.unwrap_or(crate::services::org::DEFAULT_ORG_ID)
 }
 
-/// The request a tool receives. Only a process-driven call carries
-/// `idempotency_key`, so every other caller keeps sending the bytes it always sent.
-fn tool_request_json(
+/// The `on_request` input: a `ToolRequest` in CBOR. Only a process-driven
+/// call carries `idempotency_key`.
+fn tool_request_bytes(
     tool_name: &str,
-    params: &serde_json::Value,
+    params: tentaflow_sdk_spec::CborMap,
     user_id: &str,
     idempotency_key: Option<&str>,
-) -> serde_json::Value {
-    let mut request = serde_json::json!({
-        "tool": tool_name,
-        "params": params,
-        "user_id": user_id,
-    });
-    if let Some(key) = idempotency_key {
-        request["idempotency_key"] = serde_json::Value::from(key);
+) -> Result<Vec<u8>> {
+    minicbor::to_vec(tentaflow_sdk_spec::ToolRequest {
+        tool: tool_name.to_owned(),
+        params,
+        user_id: user_id.to_owned(),
+        idempotency_key: idempotency_key.map(str::to_owned),
+    })
+    .map_err(|e| anyhow::anyhow!("encode ToolRequest: {e}"))
+}
+
+/// Tool params a JSON caller (an LLM tool call, a scheduler payload, a job)
+/// passes: an object, or `null` for none. Anything else has no named params.
+fn tool_params_from_json(params: &serde_json::Value) -> Result<tentaflow_sdk_spec::CborMap> {
+    use tentaflow_sdk_spec::protocol::value_json::json_to_value;
+    match params {
+        serde_json::Value::Null => Ok(tentaflow_sdk_spec::CborMap::default()),
+        serde_json::Value::Object(object) => object
+            .iter()
+            .map(|(key, value)| {
+                json_to_value(value)
+                    .map(|value| (key.clone(), value))
+                    .map_err(|e| anyhow::anyhow!("tool param '{key}': {e}"))
+            })
+            .collect::<Result<_>>()
+            .map(tentaflow_sdk_spec::CborMap),
+        _ => bail!("tool params must be a JSON object or null"),
     }
-    request
+}
+
+/// The reply of `on_request` for a JSON consumer (the LLM, a flow block, the
+/// scheduler). A reply holding bytes has no JSON form and fails the call.
+fn tool_result_to_json(result: &tentaflow_sdk_spec::Value) -> Result<serde_json::Value> {
+    tentaflow_sdk_spec::protocol::value_json::value_to_json(result)
+        .map_err(|e| anyhow::anyhow!("addon reply has no JSON form: {e}"))
 }
 
 /// Stan addonu przechowywany w WASM Store - dostepny z host functions
@@ -835,9 +960,6 @@ pub struct AddonState {
     pub router: Option<Arc<crate::routing::router::Router>>,
     /// Per-account mutex map used to serialize OAuth refresh_token calls.
     pub oauth_refresh_guard: Arc<oauth_refresh_guard::OAuthRefreshGuard>,
-    /// Shared cache of raw validated CBOR bytes from `ui_render_cbor`.
-    /// `None` in isolated event_bus tests.
-    pub ui_panels: Option<Arc<PlRwLock<HashMap<(String, String, String), Vec<u8>>>>>,
     /// Limiter zasobow wasmi (iOS/Android) - pole uzywane przez Store::limiter()
     #[cfg(any(target_os = "ios", target_os = "android"))]
     pub store_limits: wasmi::StoreLimits,
@@ -883,6 +1005,52 @@ impl AddonState {
 // AddonInstance - uruchomiona instancja addonu WASM
 // =============================================================================
 
+/// The principal an instance's own background work runs as: its ticks and
+/// the events it subscribed to. That is the user the addon was started for
+/// (`start_addon`), or the system for a boot start - fixed when the instance
+/// is built, never the caller a pooled worker served last. The service tick
+/// relies on it: its UI messages reach the tabs of the user who started the
+/// service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundPrincipal {
+    pub user_id: Option<String>,
+    pub system: bool,
+}
+
+impl BackgroundPrincipal {
+    /// The identity a start for `user_id` runs under (`None` = system start).
+    fn started_for(user_id: &Option<String>) -> Self {
+        Self {
+            user_id: user_id.clone(),
+            system: user_id.is_none(),
+        }
+    }
+
+    /// The addon itself in the organization of the worker it is given to:
+    /// a worker no start of its organization stands behind runs its
+    /// background work (events it subscribed to, from whichever call built
+    /// it) as this, never as the caller that built it. The worker's
+    /// organization bounds what it reaches; UI messages of background work
+    /// without a user reach nobody.
+    fn org_system() -> Self {
+        Self::started_for(&None)
+    }
+}
+
+impl AddonState {
+    /// Gives the state the identity of background work about to start (or of
+    /// an idle worker): the instance's background principal and an addon
+    /// provenance stamped now. A pooled worker otherwise keeps the user,
+    /// system flag and UI stamp of the call it served last, and a tick or
+    /// event would act - and paint the tabs of - that caller.
+    pub fn enter_background(&mut self, principal: &BackgroundPrincipal) {
+        self.user_id = principal.user_id.clone();
+        self.is_system_call = principal.system;
+        self.call_provenance =
+            AddonCallProvenance::addon().for_code(self.call_provenance.code_generation);
+    }
+}
+
 /// Pojedyncza uruchomiona instancja addonu WASM
 pub struct AddonInstance {
     pub addon_id: String,
@@ -890,8 +1058,353 @@ pub struct AddonInstance {
     pub user_id: Option<String>,
     pub store: WasmStore<AddonState>,
     pub instance: WasmInstance,
+    /// Identity of the embedded server whose bytes actually compiled for this worker.
+    pub server_bundle: Option<&'static bundled::BundledAddon>,
     /// Language-specific export name mapping (Rust / .NET / Python).
     pub language_adapter: Box<dyn runtime::LanguageAdapter>,
+    /// See [`BackgroundPrincipal`].
+    pub background: BackgroundPrincipal,
+    /// Pool generation of the addon when this worker was built (see
+    /// `AddonManager::pool_generations`). A worker of an older generation
+    /// returns to no pool.
+    generation: u64,
+    /// Whether this worker is counted against the pool cap of its
+    /// generation (`AddonManager::instance_total`). Only a counted worker
+    /// leaves the count, and only the count of its own generation.
+    counted: bool,
+    /// Built for the call that holds it and not lent before: its `on_start`
+    /// ran for that call. Cleared when the worker is taken from the pool.
+    fresh: bool,
+}
+
+/// The current pool generation of `addon_id`.
+fn current_generation(generations: &Mutex<HashMap<String, PoolGeneration>>, addon_id: &str) -> u64 {
+    generations.lock().get(addon_id).map_or(0, |g| g.number)
+}
+
+/// One generation of an addon's pool (see `AddonManager::pool_generations`).
+#[derive(Default)]
+struct PoolGeneration {
+    number: u64,
+    /// The pool generation the addon's current code started in: raised by a
+    /// runtime swap (`advance_generation`), kept by a stop, which renumbers
+    /// the pool without changing its code. A UI call pins it at admission.
+    code_since: u64,
+    /// The pool is keyed by organization: a worker serves only the
+    /// organization it was built for, and each organization that started the
+    /// addon in this generation has its starter here, fixed by its first
+    /// start and dropped with the generation. Workers built later for that
+    /// organization take it from here: the idle list can be empty while every
+    /// worker is lent out (a long export beside a tick), and a worker built
+    /// then would otherwise run its system calls as nobody, refused for good.
+    starters: HashMap<String, Starter>,
+    /// Organizations whose runtime activation (durable state, aliases,
+    /// collab store) ran in this generation (`AddonManager::activate_for_org`).
+    activated: std::collections::HashSet<String>,
+    /// Service instances a stop gave up waiting for while their tick ran:
+    /// the stop already took them out of the registries and the count, so
+    /// the tick's return stops them instead of pooling them
+    /// (`AddonManager::pool_return`). Kept across generations: the return
+    /// removes the entry. While one is out, no tick of its organization
+    /// runs (`AddonManager::call_tick_static`).
+    retired: HashMap<String, RetiredService>,
+}
+
+/// A service instance [`PoolGeneration::retired`] holds out of the pool.
+struct RetiredService {
+    org: String,
+    since: std::time::Instant,
+    reported: bool,
+}
+
+/// How long a tick may wait behind a retired instance of its organization
+/// before the wait is logged. It keeps waiting: two ticks of one
+/// organization at once would both take the same queued work.
+const RETIRED_TICK_REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Counted workers of one addon in one pool generation
+/// (`AddonManager::instance_total`).
+#[derive(Clone, Copy)]
+struct WorkerCount {
+    generation: u64,
+    count: usize,
+    /// The cap of the last reservation. A service start may count its
+    /// instance over it while every place is lent out; workers returned while
+    /// `count > cap` are dropped instead of pooled until the cap holds again.
+    cap: usize,
+}
+
+/// Org and background principal of an organization's start of an addon.
+#[derive(Clone)]
+struct Starter {
+    org_id: Option<String>,
+    background: BackgroundPrincipal,
+}
+
+/// The service loop of an addon instance (`on_tick`). Kept apart from the
+/// `instances` map: during a tick its instance is out of the map, and a stop
+/// or a swap must still find and cancel it.
+struct ServiceTask {
+    instance_id: String,
+    started_at: std::time::Instant,
+    token: tokio_util::sync::CancellationToken,
+    /// The pool generation the loop's instance was built in.
+    generation: u64,
+}
+
+/// Drops the event subscriptions of a short-lived instance when it goes out
+/// of scope.
+struct SubscriptionsOf<'a> {
+    bus: &'a EventBus,
+    instance_id: &'a str,
+}
+
+impl Drop for SubscriptionsOf<'_> {
+    fn drop(&mut self) {
+        host_functions::events::cleanup_instance_subscriptions(self.bus, self.instance_id);
+    }
+}
+
+/// Tick parameters of an addon's service loop, read from the manifest the
+/// start already loaded.
+#[derive(Clone, Copy)]
+struct ServiceTick {
+    interval_ms: u64,
+    fuel: u64,
+    timeout_ms: Option<u64>,
+}
+
+impl ServiceTick {
+    /// `None` when the manifest runs no tick loop.
+    fn of(manifest: &AddonManifest) -> Option<Self> {
+        let service = manifest.service.as_ref().filter(|s| s.enabled)?;
+        let interval_ms = service.tick_interval_ms.filter(|ms| *ms > 0)?;
+        Some(Self {
+            interval_ms,
+            fuel: service.tick_fuel_budget.unwrap_or(DEFAULT_TICK_FUEL_BUDGET),
+            timeout_ms: service.tick_timeout_ms,
+        })
+    }
+}
+
+impl AddonInstance {
+    /// Resets the instance to its background identity (see
+    /// [`AddonState::enter_background`]).
+    fn enter_background(&mut self) {
+        self.store.data_mut().enter_background(&self.background);
+        self.user_id = self.background.user_id.clone();
+    }
+}
+
+/// The addon exports `on_panel_open`, but not in the one shape Core calls:
+/// `(panel_ptr: i32, panel_len: i32, epoch: i64, ctx_ptr: i32, ctx_len: i32)
+/// -> i32`. The page gets this as the panel's error; the addon is not
+/// restarted, since a restart would not change its export.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "panel_open_signature_unsupported: addon '{addon_id}' exports on_panel_open without the \
+     (panel_ptr, panel_len, epoch, ctx_ptr, ctx_len) signature"
+)]
+pub struct PanelOpenSignatureUnsupported {
+    pub addon_id: String,
+}
+
+/// `__node_status/` value of a node that refused an instance for its wire
+/// revision (`addons.badges.node_status_wire_rev_refused`).
+pub const WIRE_REV_REFUSED_STATUS: &str = "wire_rev_refused";
+
+/// The addon's package cannot run on this node: its module is missing,
+/// unreadable, refused by the bundle-hash gate or does not compile, or it
+/// does not boot. Registration refuses it like a wire-revision refusal and
+/// the addon stays `Failed` (§2.8), instead of registering a runtime that
+/// every call then finds dead.
+#[derive(Debug, thiserror::Error)]
+#[error("addon '{addon_id}' cannot run: {reason}")]
+pub struct AddonPackageUnusable {
+    pub addon_id: String,
+    pub reason: String,
+}
+
+/// The node's database could not be read while the addon's package was
+/// checked (its manifest, permissions, package reference or approved hash).
+/// Nothing is known about the package then: registration refuses it for
+/// this attempt, but it is not recorded `runtime_failed`, which would blame
+/// the package for an outage of the node.
+#[derive(Debug, thiserror::Error)]
+#[error("addon '{addon_id}' not checked: the database could not be read: {reason}")]
+pub struct AddonStoreUnavailable {
+    pub addon_id: String,
+    pub reason: String,
+}
+
+/// Whether `e` comes from a failed database read rather than from what the
+/// read returned. A missing row is an answer, not an outage; a connection the
+/// pool did not hand out is one.
+fn is_store_unavailable(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause.is::<crate::db::DbError>()
+            || cause
+                .downcast_ref::<rusqlite::Error>()
+                .is_some_and(|db| !matches!(db, rusqlite::Error::QueryReturnedNoRows))
+    })
+}
+
+/// Whether a registration or swap failed because the node's database did
+/// not answer, wherever in the chain that was recorded. Narrower than
+/// [`is_store_unavailable`]: a migration SQLite refused is the package's.
+fn is_store_outage(e: &anyhow::Error) -> bool {
+    e.chain()
+        .any(|cause| cause.is::<AddonStoreUnavailable>() || cause.is::<crate::db::DbError>())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddonWireRevRefused {
+    pub addon_id: String,
+    /// Absent for missing, malformed or duplicate sections.
+    pub found: Option<u32>,
+    /// Why the revision could not be read, for the log; not shown localized.
+    pub detail: Option<String>,
+}
+
+impl std::fmt::Display for AddonWireRevRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let expected = tentaflow_sdk_spec::ADDON_WIRE_REV;
+        match self.found {
+            None => write!(
+                f,
+                "addon_wire_rev_refused:missing:{expected}: addon '{}' has no valid tentaflow.wire_rev section",
+                self.addon_id
+            )?,
+            Some(found) => write!(
+                f,
+                "addon_wire_rev_refused:{found}:{expected}: addon '{}' speaks addon wire \
+                 revision {found}, this node requires {expected}",
+                self.addon_id
+            )?,
+        }
+        match &self.detail {
+            Some(detail) => write!(f, " ({detail})"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for AddonWireRevRefused {}
+
+/// This check precedes even linking: a wasm start section can call host imports.
+fn check_wire_rev(addon_id: &str, bytes: &[u8]) -> Result<()> {
+    let revision = tentaflow_addon_wasm_check::wire_rev(bytes);
+    if matches!(revision, Ok(tentaflow_addon_wasm_check::WIRE_REV)) {
+        return Ok(());
+    }
+    Err(AddonWireRevRefused {
+        addon_id: addon_id.to_owned(),
+        found: revision.as_ref().ok().copied(),
+        detail: revision.err().map(|e| e.to_string()),
+    }
+    .into())
+}
+
+#[derive(Clone)]
+struct CompiledAddon {
+    module: WasmModule,
+    server_bundle: Option<&'static bundled::BundledAddon>,
+    /// [`AddonManager::code_generation`] read when the module was compiled.
+    code_generation: u64,
+}
+
+/// A guest call ran past the deadline its caller set and was cut off
+/// (desktop only, see [`AddonManager::call_ui_action`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("addon call exceeded its {limit_ms} ms limit")]
+pub struct CallDeadlineExceeded {
+    pub limit_ms: u64,
+}
+
+/// A guest call was cut off by its [`CallInterrupt`] (desktop only, see
+/// [`CallLimit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("addon call was interrupted")]
+pub struct CallInterrupted;
+
+/// A UI call pinned to the addon's code at its admission found other code
+/// (the runtime was swapped meanwhile, or is being swapped or failed).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("addon '{addon_id}' was unloaded")]
+pub struct AddonUnloaded {
+    pub addon_id: String,
+}
+
+/// The addon's pool generation moved on (a stop or an update) while work
+/// for the older one was prepared; nothing of it may take effect.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("addon '{addon_id}' changed generation while a worker was prepared")]
+struct GenerationMoved {
+    addon_id: String,
+}
+
+/// Where an addon's runtime is, as far as UI calls care. Absent = ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeState {
+    /// Its runtime is being swapped: panels were closed, new ones wait.
+    Updating,
+    /// A swap left no runtime registered and none restored: terminal until
+    /// a registration succeeds.
+    Failed,
+    /// Registered, but the instance is disabled: no UI call starts or runs
+    /// until it is enabled again.
+    Disabled,
+    /// The instance is being (or was) removed: set before its panels close,
+    /// so an open admitted before the removal and registered after it hears
+    /// `AddonUnloaded` instead of starting a worker. A later install clears
+    /// it when its runtime registers.
+    Removed,
+}
+
+/// How long a `PanelOpen` waits for a swap of its addon to end.
+pub const PANEL_OPEN_SWAP_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// `PanelReset` reason of a panel its addon's update closed.
+const ADDON_UPDATED: &str = "addon_updated";
+
+/// `__node_status/` record of a runtime that did not come back after a swap.
+const RUNTIME_FAILED_STATUS: &str = "runtime_failed";
+
+/// Lets another thread cut off a running guest call. Raising it is sticky:
+/// a call armed with an already raised interrupt stops at its first epoch
+/// check.
+#[derive(Debug, Clone, Default)]
+pub struct CallInterrupt(Arc<std::sync::atomic::AtomicBool>);
+
+impl CallInterrupt {
+    pub fn raise(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_raised(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Limits of one guest call. On desktop the guest is cut off at its next
+/// epoch check once the deadline passes ([`CallDeadlineExceeded`]) or the
+/// interrupt is raised ([`CallInterrupted`]); a host function the guest is
+/// inside runs to its end first. wasmi (mobile) has no epoch check, so
+/// neither limit cuts a mobile call off.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CallLimit {
+    /// Wall-clock limit of the guest's execution; `None` = no limit.
+    pub deadline: Option<std::time::Duration>,
+    pub interrupt: Option<CallInterrupt>,
+}
+
+impl CallLimit {
+    pub(crate) fn deadline(deadline: std::time::Duration) -> Self {
+        Self {
+            deadline: Some(deadline),
+            interrupt: None,
+        }
+    }
 }
 
 // =============================================================================
@@ -918,8 +1431,10 @@ pub struct AddonManager {
     linker: WasmLinker<AddonState>,
     permission_checker: Arc<PermissionChecker>,
     settings_cipher: Arc<crate::crypto::SettingsCipher>,
-    /// Skompilowane moduly WASM - cache po addon_id
-    compiled_modules: Arc<PlRwLock<HashMap<String, WasmModule>>>,
+    /// Compiled WASM modules per addon, each with the pool generation it was
+    /// compiled in: a lookup for another generation compiles again, so a
+    /// module of the old package never comes out under a newer number.
+    compiled_modules: Arc<PlRwLock<HashMap<String, (u64, CompiledAddon)>>>,
     /// Per-account mutex map used to serialize OAuth refresh_token calls.
     oauth_refresh_guard: Arc<oauth_refresh_guard::OAuthRefreshGuard>,
     /// Zarejestrowane narzedzia ze wszystkich addonow
@@ -929,13 +1444,8 @@ pub struct AddonManager {
     /// Rejestr custom flow blocks z addonow. Resolver `AdapterRegistry` woła
     /// `find_block` po prefiksowanym node_type ("addon.{id}.{name}").
     flow_blocks_registry: Arc<flow_blocks::AddonFlowRegistry>,
-    /// Tokens anulujace petle service tasków per instance_id. Stop_addon
-    /// wola `cancel()` na tokenie - tick loop wychodzi po nastepnym
-    /// `select!`, zwalnia uchwyt do instancji.
-    service_tasks: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
-    /// Cache of raw validated CBOR bytes from `ui_render_cbor`, keyed by
-    /// (user_id, addon_id, slot). Frontend receives CBOR via event bus push.
-    ui_panels: Arc<PlRwLock<HashMap<(String, String, String), Vec<u8>>>>,
+    /// One loop per (addon, organization), including while its worker is out.
+    service_tasks: Arc<Mutex<HashMap<(String, String), ServiceTask>>>,
     /// Per-instance (addon_id) lock serializing lifecycle ops - uninstall_instance,
     /// update_instance - and `start_addon` against each other, so a hot update
     /// can't interleave with a concurrent start of the SAME instance. The hot
@@ -944,13 +1454,42 @@ pub struct AddonManager {
     /// "tool not found" until re-register completes - acceptable for a hot update
     /// (no corruption), and keeping it lock-free avoids penalizing invocations.
     addon_op_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// Per-instance lock serializing a write of the enabled flag with the
+    /// collab closed marker, so the marker always ends as the last write left
+    /// the flag. Held only around the flag write and the marker change, never
+    /// while taking `addon_op_locks`.
+    enabled_gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Per-instance lock of one whole toggle ([`AddonManager::toggle_gate`]):
+    /// its read of the old flag, write, apply and native hook. Taken before
+    /// `addon_op_locks` and the activation gate, never under them.
+    apply_gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Per-addon lock serializing [`AddonManager::activate_for_org`] with
+    /// itself and with what ends its generation (see
+    /// [`AddonManager::activation_gate`]). Never held while taking
+    /// `addon_op_locks`.
+    activation_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// instance_id'y zarezerwowane dla pętli serwisowej (on_tick). Ścieżki
     /// user-facing (call_tool/call_panel_open) pomijają je przy wyborze z puli,
     /// żeby tick nie kolidował z obsługą żądań (i odwrotnie).
     service_instance_ids: Arc<Mutex<std::collections::HashSet<String>>>,
-    /// Liczba ŻYWYCH instancji per addon (idle w puli + wypożyczone). Limit
-    /// wzrostu puli - patrz `pool_cap`. Reset w stop_addon/disable.
-    instance_total: Arc<Mutex<HashMap<String, usize>>>,
+    /// Counted workers per addon (idle in the pool plus lent out), with the
+    /// pool generation they were counted in: the cap of `pool_cap` holds per
+    /// generation. A new generation starts a new count, so a worker of an
+    /// older one can neither be counted nor take another one out of it
+    /// (`reserve_worker` / `unreserve_worker`).
+    instance_total: Arc<Mutex<HashMap<String, WorkerCount>>>,
+    /// Pool generation per addon, raised whenever its pool is torn down
+    /// (`stop_addon` draining the workers) and after every swap of its
+    /// runtime (`advance_generation`: module, manifest and permissions read
+    /// before it may be from either side). Every instance carries the
+    /// generation it was built in and is checked on every take from the
+    /// pool and every return to it (`pool_return`): an instance of another
+    /// generation is dropped, so a worker lent out across an update never
+    /// serves another call. Raised and compared under the `instances` lock.
+    pool_generations: Arc<Mutex<HashMap<String, PoolGeneration>>>,
+    /// Addons whose runtime is being swapped or failed to come back, with a
+    /// condvar a waiting `PanelOpen` sleeps on.
+    runtime_states: (Mutex<HashMap<String, RuntimeState>>, parking_lot::Condvar),
     /// Cancels the write-behind state flusher (A2). Spawned once in `new`,
     /// cancelled in `shutdown` so the flusher does its final drain and exits
     /// cleanly - mirrors how `service_tasks` tokens are cancelled on shutdown.
@@ -978,16 +1517,16 @@ fn remove_data_after_remote_teardown(
     addon_id: &str,
     hook_failed: bool,
     keep_on_refusal: bool,
-    dir: Option<&std::path::Path>,
+    dirs: &[std::path::PathBuf],
 ) -> bool {
     let mut dir_failed = false;
     if hook_failed && keep_on_refusal {
         warn!("sync reconcile: '{addon_id}' teardown refused - data directory kept");
-    } else if let Some(dir) = dir {
+    } else {
         native_apps::teardown_status::phase(addon_id, "data_dir");
-        if dir.exists() {
+        for dir in dirs.iter().filter(|dir| dir.exists()) {
             if let Err(e) = std::fs::remove_dir_all(dir) {
-                warn!("sync reconcile: usuwanie danych '{addon_id}' nieudane: {e}");
+                warn!("sync reconcile: usuwanie danych '{addon_id}' {dir:?} nieudane: {e}");
                 dir_failed = true;
             }
         }
@@ -1006,29 +1545,57 @@ mod remote_teardown_tests {
     /// 'failed' in the uninstall dialog; one whose teardown ran removes it.
     #[test]
     fn a_refused_remote_teardown_keeps_the_data_directory() {
-        let root = std::env::temp_dir().join(format!("tf-remote-teardown-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("tf-remote-teardown-{}", uuid::Uuid::new_v4()));
         let dir = root.join("tentanas-1a2b3c4d");
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("tentanas.db"), b"state").expect("file");
 
         let id = "wave9b-remote-teardown-1a2b3c4d";
         native_apps::teardown_status::begin(id);
-        assert!(!remove_data_after_remote_teardown(id, true, true, Some(&dir)));
-        assert!(dir.join("tentanas.db").exists(), "a refused teardown keeps the data");
-        assert_eq!(native_apps::teardown_status::get(id).expect("record").state, "failed");
+        assert!(!remove_data_after_remote_teardown(
+            id,
+            true,
+            true,
+            std::slice::from_ref(&dir)
+        ));
+        assert!(
+            dir.join("tentanas.db").exists(),
+            "a refused teardown keeps the data"
+        );
+        assert_eq!(
+            native_apps::teardown_status::get(id).expect("record").state,
+            "failed"
+        );
 
         // An app whose teardown cannot refuse: a failed hook is an error, and
         // the directory goes as it always did (no orphan without a row).
         let other = root.join("tentaquant-1a2b3c4d");
         std::fs::create_dir_all(&other).expect("dir");
         native_apps::teardown_status::begin(id);
-        assert!(!remove_data_after_remote_teardown(id, true, false, Some(&other)));
-        assert!(!other.exists(), "only an app that asks for it keeps its directory");
+        assert!(!remove_data_after_remote_teardown(
+            id,
+            true,
+            false,
+            std::slice::from_ref(&other)
+        ));
+        assert!(
+            !other.exists(),
+            "only an app that asks for it keeps its directory"
+        );
 
         native_apps::teardown_status::begin(id);
-        assert!(remove_data_after_remote_teardown(id, false, true, Some(&dir)));
+        assert!(remove_data_after_remote_teardown(
+            id,
+            false,
+            true,
+            std::slice::from_ref(&dir)
+        ));
         assert!(!dir.exists(), "a teardown that ran removes the directory");
-        assert_eq!(native_apps::teardown_status::get(id).expect("record").state, "done");
+        assert_eq!(
+            native_apps::teardown_status::get(id).expect("record").state,
+            "done"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
@@ -1140,10 +1707,14 @@ impl AddonManager {
             router: Arc::new(PlRwLock::new(None)),
             flow_blocks_registry: Arc::new(flow_blocks::AddonFlowRegistry::new()),
             service_tasks: Arc::new(Mutex::new(HashMap::new())),
-            ui_panels: Arc::new(PlRwLock::new(HashMap::new())),
             addon_op_locks: Arc::new(Mutex::new(HashMap::new())),
+            enabled_gates: Mutex::new(HashMap::new()),
+            apply_gates: Mutex::new(HashMap::new()),
+            activation_locks: Mutex::new(HashMap::new()),
             service_instance_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             instance_total: Arc::new(Mutex::new(HashMap::new())),
+            pool_generations: Arc::new(Mutex::new(HashMap::new())),
+            runtime_states: (Mutex::new(HashMap::new()), parking_lot::Condvar::new()),
             state_flusher_shutdown,
             state_flusher_handle: Mutex::new(Some(state_flusher_handle)),
         })
@@ -1160,9 +1731,409 @@ impl AddonManager {
             .clone()
     }
 
-    /// Handle to the raw validated CBOR bytes cache written by `ui_render_cbor`.
-    pub fn ui_panels(&self) -> Arc<PlRwLock<HashMap<(String, String, String), Vec<u8>>>> {
-        self.ui_panels.clone()
+    fn enabled_gate(&self, addon_id: &str) -> Arc<Mutex<()>> {
+        self.enabled_gates
+            .lock()
+            .entry(addon_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// Writes an instance's enabled flag and sets the collab closed marker to
+    /// match it, even when the flag already held that value: two toggles
+    /// racing cannot leave the instance enabled with its documents closed.
+    /// Returns whether the instance exists.
+    pub fn write_enabled(&self, addon_id: &str, enabled: bool) -> Result<bool> {
+        // Serialized with an update and a sync reconcile of the instance: a
+        // disable waits for a swap and ends the panels it reset.
+        let op = self.addon_op_lock(addon_id);
+        let _op_guard = op.lock();
+        let gate = self.enabled_gate(addon_id);
+        let _held = gate.lock();
+        let updated = crate::db::repository::set_addon_enabled(&self.db, addon_id, enabled)?;
+        // Before the panels close: a PanelOpen admitted meanwhile reads it
+        // after registering its epoch, a pinned start reads it under the op
+        // lock held here. A failed runtime stays failed either way, and a
+        // removed one removed: an uninstall that failed after taking the
+        // runtime down kept the row, and only a registration brings it back.
+        if updated
+            && !matches!(
+                self.runtime_state(addon_id),
+                Some(RuntimeState::Failed | RuntimeState::Removed)
+            )
+        {
+            self.set_runtime_state(addon_id, (!enabled).then_some(RuntimeState::Disabled));
+        }
+        if updated && enabled {
+            crate::collab::global().reopen_addon(addon_id);
+        } else {
+            // Panels first (§2.8 step 1): their documents close `Expired` and
+            // their pending opens `Cancelled`, not `Revoked`, which would
+            // start the revocation flow and shelve unsaved edits.
+            if updated {
+                self.unload_panels(addon_id);
+            }
+            crate::collab::global().close_addon(addon_id);
+        }
+        Ok(updated)
+    }
+
+    /// Opens collab documents of an instance whose runtime registered only
+    /// when its row is enabled; a disabled one (an update of a disabled
+    /// instance) stays closed.
+    fn reconcile_collab_marker(&self, addon_id: &str) {
+        let gate = self.enabled_gate(addon_id);
+        let _held = gate.lock();
+        match crate::db::repository::get_addon_enabled(&self.db, addon_id) {
+            Ok(Some(true)) => crate::collab::global().reopen_addon(addon_id),
+            _ => {
+                crate::collab::global().close_addon(addon_id);
+            }
+        }
+    }
+
+    /// Current pool generation of `addon_id` (see `pool_generations`).
+    fn pool_generation(&self, addon_id: &str) -> u64 {
+        current_generation(&self.pool_generations, addon_id)
+    }
+
+    /// The generation of the addon's current code, which a UI call pins at
+    /// its admission (see [`PoolGeneration::code_since`]).
+    pub fn code_generation(&self, addon_id: &str) -> u64 {
+        self.pool_generations
+            .lock()
+            .get(addon_id)
+            .map_or(0, |g| g.code_since)
+    }
+
+    /// Whether a worker of pool generation `worker` runs the code `pin`
+    /// names: the code did not change since and the worker was built after
+    /// it started.
+    fn runs_pinned_code(&self, addon_id: &str, pin: u64, worker: u64) -> bool {
+        self.code_generation(addon_id) == pin && worker >= pin
+    }
+
+    /// Whether a call pinned to `pin` may run on a worker of generation
+    /// `worker` now: the code is the pinned one and no swap is under way.
+    fn pin_admits(&self, addon_id: &str, pin: u64, worker: u64) -> bool {
+        self.runtime_state(addon_id).is_none() && self.runs_pinned_code(addon_id, pin, worker)
+    }
+
+    /// Where the addon's runtime is (`None` = ready).
+    pub fn runtime_state(&self, addon_id: &str) -> Option<RuntimeState> {
+        self.runtime_states.0.lock().get(addon_id).copied()
+    }
+
+    /// Waits up to `timeout` while the addon's runtime is being swapped and
+    /// returns where it is then.
+    pub fn wait_runtime(&self, addon_id: &str, timeout: std::time::Duration) -> Option<RuntimeState> {
+        let deadline = std::time::Instant::now() + timeout;
+        let (states, ready) = &self.runtime_states;
+        let mut states = states.lock();
+        while states.get(addon_id) == Some(&RuntimeState::Updating) {
+            if ready.wait_until(&mut states, deadline).timed_out() {
+                break;
+            }
+        }
+        states.get(addon_id).copied()
+    }
+
+    fn set_runtime_state(&self, addon_id: &str, state: Option<RuntimeState>) {
+        let (states, ready) = &self.runtime_states;
+        {
+            let mut states = states.lock();
+            match state {
+                Some(state) => states.insert(addon_id.to_owned(), state),
+                None => states.remove(addon_id),
+            };
+        }
+        ready.notify_all();
+    }
+
+    /// Step 1 of a runtime swap: the addon is `updating`, and its open
+    /// panels close on Core's side (their collab handles with them). Returns
+    /// the panels, which hear how the swap ended ([`Self::finish_swap`]).
+    /// Called under the addon's op lock.
+    fn begin_swap(&self, addon_id: &str) -> Vec<(u64, String)> {
+        self.set_runtime_state(addon_id, Some(RuntimeState::Updating));
+        ui_session::global_registry()
+            .map(|registry| registry.close_addon_panels(addon_id))
+            .unwrap_or_default()
+    }
+
+    /// The end of a runtime swap. A registered runtime (the new one, or the
+    /// old one restored) makes the addon ready, or `Disabled` when its row
+    /// is disabled; only a ready one tells its closed panels to open again
+    /// (`PanelReset{addon_updated}`), the others end them
+    /// (`PanelError{AddonUnloaded}`). None leaves it `Failed` until a
+    /// registration succeeds (§2.8); the node status records
+    /// `runtime_failed` against the package only when the reason is not a
+    /// database that could not be read ([`AddonStoreUnavailable`]).
+    fn finish_swap(
+        &self,
+        addon_id: &str,
+        panels: Vec<(u64, String)>,
+        registered: Result<(), &anyhow::Error>,
+    ) {
+        let ready = match registered {
+            Ok(()) => self.mark_registered(addon_id),
+            Err(e) => {
+                self.set_runtime_state(addon_id, Some(RuntimeState::Failed));
+                // A migration the database refused is the package's fault;
+                // a connection the pool did not hand out is not.
+                if !is_store_outage(e) {
+                    self.record_runtime_failed(addon_id);
+                }
+                warn!(addon = %addon_id, "addon runtime failed to come back after a swap: {e:#}");
+                false
+            }
+        };
+        if let Some(registry) = ui_session::global_registry() {
+            for (connection_id, panel_id) in panels {
+                if ready {
+                    registry.reset_closed_panel(connection_id, addon_id, &panel_id, ADDON_UPDATED);
+                } else {
+                    registry.unload_closed_panel(connection_id, addon_id, &panel_id);
+                }
+            }
+        }
+    }
+
+    /// A registration of the addon's runtime succeeded: it is ready when its
+    /// row is enabled and `Disabled` otherwise, and a `runtime_failed` left
+    /// by an earlier swap or process ends. Returns whether it is ready.
+    fn mark_registered(&self, addon_id: &str) -> bool {
+        let enabled = matches!(
+            crate::db::repository::get_addon_enabled(&self.db, addon_id),
+            Ok(Some(true))
+        );
+        self.set_runtime_state(addon_id, (!enabled).then_some(RuntimeState::Disabled));
+        native_apps::clear_node_status(&self.db, addon_id, RUNTIME_FAILED_STATUS);
+        enabled
+    }
+
+    /// Persists `runtime_failed` as this node's status of the addon, unless
+    /// it records `wire_rev_refused`: that one blocks every registration, so
+    /// it says more and stays. The two never clear each other
+    /// ([`native_apps::clear_node_status`] drops only its own status).
+    fn record_runtime_failed(&self, addon_id: &str) {
+        if native_apps::node_status(&self.db, addon_id).as_deref() != Some(WIRE_REV_REFUSED_STATUS) {
+            native_apps::record_node_status(&self.db, addon_id, RUNTIME_FAILED_STATUS, "");
+        }
+    }
+
+    /// At process start the runtime states are empty: an addon this node
+    /// recorded as unable to run in an earlier process (persisted
+    /// `runtime_failed` or `wire_rev_refused`) is `Failed` again, enabled or
+    /// not, until a registration succeeds (§2.8 step 3).
+    fn restore_runtime_failures(&self, addons: &[crate::db::models::Addon]) {
+        for a in addons {
+            if matches!(
+                native_apps::node_status(&self.db, &a.addon_id).as_deref(),
+                Some(RUNTIME_FAILED_STATUS | WIRE_REV_REFUSED_STATUS)
+            ) {
+                self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
+            }
+        }
+    }
+
+    /// [`Self::mark_registered`] outside a swap; a swap in progress ends
+    /// the state itself.
+    fn registered_outside_swap(&self, addon_id: &str) {
+        if self.runtime_state(addon_id) != Some(RuntimeState::Updating) {
+            self.mark_registered(addon_id);
+        }
+    }
+
+    /// Ends every open panel of an addon that goes away (disabled,
+    /// uninstalled): they close on Core's side and hear
+    /// `PanelError{AddonUnloaded}`.
+    fn unload_panels(&self, addon_id: &str) {
+        let Some(registry) = ui_session::global_registry() else {
+            return;
+        };
+        for (connection_id, panel_id) in registry.close_addon_panels(addon_id) {
+            registry.unload_closed_panel(connection_id, addon_id, &panel_id);
+        }
+    }
+
+    /// The current pool generation of `addon_id` with the starter of
+    /// `org_id` in it, read together: a worker built from them belongs to
+    /// that generation.
+    fn pool_starter(&self, addon_id: &str, org_id: &str) -> (u64, Option<Starter>) {
+        self.pool_generations
+            .lock()
+            .get(addon_id)
+            .map_or((0, None), |g| (g.number, g.starters.get(org_id).cloned()))
+    }
+
+    /// Records the starter of `instance`'s organization in the current pool
+    /// generation, unless that organization has one. The caller holds the
+    /// `instances` lock.
+    fn seed_starter(&self, addon_id: &str, instance: &AddonInstance) {
+        let org = worker_org(instance.store.data().org_id.as_deref()).to_owned();
+        let mut generations = self.pool_generations.lock();
+        let generation = generations.entry(addon_id.to_string()).or_default();
+        generation.starters.entry(org).or_insert_with(|| Starter {
+            org_id: instance.store.data().org_id.clone(),
+            background: instance.background.clone(),
+        });
+    }
+
+    /// Ends the current pool generation of `addon_id` and drops its
+    /// starters. The caller holds the `instances` lock, so no worker is
+    /// pooled under the old generation after this returns.
+    fn end_pool_generation(&self, addon_id: &str) {
+        let mut generations = self.pool_generations.lock();
+        let generation = generations.entry(addon_id.to_string()).or_default();
+        generation.number += 1;
+        generation.starters.clear();
+        generation.activated.clear();
+    }
+
+    /// The lock an activation holds for its whole run. Whatever ends a pool
+    /// generation or rewrites what an activation writes (a stop, an
+    /// unregistration, an update's materialization) holds it too, so an
+    /// activation either finishes before it or starts after it and finds the
+    /// generation moved, before it writes anything. Taken before `instances`,
+    /// never under it; an activation takes no `instances` lock.
+    fn activation_gate(&self, addon_id: &str) -> Arc<Mutex<()>> {
+        self.activation_locks
+            .lock()
+            .entry(addon_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// The runtime activation an organization's first worker of a pool
+    /// generation needs, whether a start or a call builds it: the
+    /// organization's SQL storage prepared (store declarations, migrations),
+    /// the addon's durable state loaded before any `on_start` reads it, its
+    /// aliases active, and the organization's collab store registered with
+    /// its backfill. Runs once per (generation, organization), serialized per
+    /// addon. A generation that moved on meanwhile publishes nothing and
+    /// fails with [`GenerationMoved`].
+    fn activate_for_org(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+        generation: u64,
+        manifest: &AddonManifest,
+    ) -> Result<()> {
+        let moved = || -> anyhow::Error { GenerationMoved { addon_id: addon_id.to_owned() }.into() };
+        let lock = self.activation_gate(addon_id);
+        let _activating = lock.lock();
+        // An uninstall marks the runtime removed before its teardown takes
+        // this gate, so an activation that gets the gate after it never
+        // reopens the state store the teardown is closing. A missing row
+        // stops it at `addon_package_ref`, also before the reopen.
+        if self.runtime_state(addon_id) == Some(RuntimeState::Removed) {
+            bail!("addon '{addon_id}' was removed");
+        }
+        {
+            // The entry exists from the first on-demand call on, not only
+            // after a start, so the initial generation records its
+            // activations too.
+            let mut generations = self.pool_generations.lock();
+            let current = generations.entry(addon_id.to_string()).or_default();
+            if current.number != generation {
+                return Err(moved());
+            }
+            if current.activated.contains(org_id) {
+                return Ok(());
+            }
+        }
+        let (package_id, package_version) = self.addon_package_ref(addon_id)?;
+        lifecycle::prepare_org_sql_storage(
+            manifest,
+            &bundled::package_dir(&package_id, &package_version),
+            &self.db,
+            org_id,
+        )?;
+        // An installed addon activates: a removal of an earlier install
+        // under this id no longer refuses its writes.
+        state_store::AddonStateStore::global().reopen_addon(addon_id);
+        // A genuine database error stops the worker: running on
+        // phantom-empty state would let on_start overwrite persisted durable
+        // data (an empty store is Ok with 0 rows).
+        let outcome =
+            state_flusher::load_addon(&self.db, state_store::AddonStateStore::global(), addon_id, org_id)
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "addon '{}' start aborted: cannot load persisted durable state: {}",
+                        addon_id,
+                        e
+                    )
+                })?;
+        if !outcome.already_loaded
+            && (outcome.loaded > 0
+                || outcome.skipped_quota > 0
+                || outcome.skipped_value_too_large > 0
+                || outcome.skipped_present > 0)
+        {
+            info!(
+                "addon state: loaded {} durable entr(ies) for '{}' (skipped: {} oversized, {} over-quota, {} already-present)",
+                outcome.loaded,
+                addon_id,
+                outcome.skipped_value_too_large,
+                outcome.skipped_quota,
+                outcome.skipped_present
+            );
+        }
+        // Non-gated aliases owned by this addon; gated ones stay parked until
+        // the policy engine or an admin flips them on.
+        self.activate_aliases_owned_by_addon(addon_id);
+        // A collab store learns its declaration (replicated writes of this
+        // addon feed its rooms) and gets the first updates of documents
+        // written before collaborative editing.
+        // Published under the generation lock a swap ends the generation
+        // with: a stale activation never replaces the declaration of the
+        // code that runs now.
+        let mut generations = self.pool_generations.lock();
+        let current = generations.entry(addon_id.to_string()).or_default();
+        if current.number != generation {
+            return Err(moved());
+        }
+        crate::collab::hooks::register_store(org_id, addon_id, manifest.collab_store.clone());
+        if let Some(decl) = manifest.collab_store.clone() {
+            crate::collab::store::spawn_backfill(org_id.to_owned(), addon_id.to_string(), decl);
+        }
+        current.activated.insert(org_id.to_owned());
+        Ok(())
+    }
+
+    /// Whether a service loop (`on_tick`) of the addon runs. Workers built on
+    /// demand are no service: they never make a start or an enable skip it.
+    pub fn service_running(&self, addon_id: &str) -> bool {
+        self.service_tasks
+            .lock()
+            .keys()
+            .any(|(addon, _)| addon == addon_id)
+    }
+
+    /// Whether the addon serves `org_id` now: its service runs for it, or the
+    /// current generation has a start or a pooled worker of it.
+    pub fn serves_org(&self, addon_id: &str, org_id: &str) -> bool {
+        if self
+            .service_tasks
+            .lock()
+            .contains_key(&(addon_id.to_owned(), org_id.to_owned()))
+        {
+            return true;
+        }
+        let instances = self.instances.lock();
+        if self
+            .pool_generations
+            .lock()
+            .get(addon_id)
+            .is_some_and(|g| g.starters.contains_key(org_id))
+        {
+            return true;
+        }
+        instances.get(addon_id).is_some_and(|list| {
+            list.iter()
+                .any(|i| worker_org(i.store.data().org_id.as_deref()) == org_id)
+        })
     }
 
     /// Graceful shutdown - wolane z main.rs przed wyjsciem. Bez tego:
@@ -1181,8 +2152,8 @@ impl AddonManager {
         let task_count = {
             let mut tasks = self.service_tasks.lock();
             let count = tasks.len();
-            for (_iid, token) in tasks.drain() {
-                token.cancel();
+            for (_iid, task) in tasks.drain() {
+                task.token.cancel();
             }
             count
         };
@@ -1257,17 +2228,15 @@ impl AddonManager {
         &self.flow_blocks_registry
     }
 
-    /// Owning org of a running addon instance, read from its `AddonState`. The
-    /// org context is fixed at start and lives only on the wasmtime Store (never
-    /// on the DB `addons` row, which is org-agnostic), so the mesh robot
-    /// advertiser must read it here to tenant-scope a robot's camera. Returns
-    /// `None` when the addon has no running instance, or the instance pre-dates a
-    /// real org context (system/boot start with `org_id == None`).
-    pub fn instance_org_id(&self, addon_id: &str) -> Option<String> {
-        let instances = self.instances.lock();
-        let list = instances.get(addon_id)?;
-        let first = list.first()?;
-        first.store.data().org_id.clone()
+    /// The robot advertiser has a single owner per device. A later start
+    /// in another organization must not change the first live loop's owner.
+    pub fn service_org_id(&self, addon_id: &str) -> Option<String> {
+        self.service_tasks
+            .lock()
+            .iter()
+            .filter(|((addon, _), _)| addon == addon_id)
+            .min_by_key(|(_, task)| task.started_at)
+            .map(|((_, org), _)| org.clone())
     }
 
     /// Ustawia router do routowania requestow LLM z addonow
@@ -1345,6 +2314,8 @@ impl AddonManager {
                 _ => rl.clear_addon_rate_limit(&manifest.addon_id),
             }
         }
+        self.reconcile_collab_marker(&manifest.addon_id);
+        self.registered_outside_swap(&manifest.addon_id);
         Ok(())
     }
 
@@ -1357,12 +2328,24 @@ impl AddonManager {
     /// whose blob has not arrived), this logs and skips - the row stays in the DB
     /// and the sync runtime re-reconciles once the package blob lands.
     fn reconcile_synced_addon(&self, addon_id: &str) {
+        // Serialized with an update, a start and an enable toggle of the
+        // instance, like every other swap of its runtime. A whole toggle in
+        // flight finishes first (its gate comes before the op lock): a
+        // disable waiting for a tick must not end the generation this swap
+        // starts once the synced flag is back on.
+        let toggle = self.toggle_gate(addon_id);
+        let _toggle_guard = toggle.lock();
+        let op = self.addon_op_lock(addon_id);
+        let _op_guard = op.lock();
+        #[cfg(test)]
+        test_hooks::in_reconcile();
         let addon = match crate::db::repository::get_addon(&self.db, addon_id) {
             Ok(Some(a)) => a,
             Ok(None) => {
                 // Uninstalled on origin (materializer already purged the scoped
                 // DB rows) → unload runtime + drop the per-instance SQLite pool
                 // and data dir here (fs cleanup the materializer can't do).
+                self.set_runtime_state(addon_id, Some(RuntimeState::Removed));
                 self.unregister_addon_runtime(addon_id);
                 let org_id = crate::services::org::DEFAULT_ORG_ID;
                 // This node's record for the uninstall dialog (MAJOR 22): the
@@ -1396,9 +2379,9 @@ impl AddonManager {
                                         );
                                     }
                                 }
-                                Err(e) => warn!(
-                                    "sync reconcile: native '{addon_id}' teardown plan: {e}"
-                                ),
+                                Err(e) => {
+                                    warn!("sync reconcile: native '{addon_id}' teardown plan: {e}")
+                                }
                             }
                             if let Err(e) = (hooks.teardown)(&ctx) {
                                 warn!("sync reconcile: native '{addon_id}' teardown hook: {e}");
@@ -1408,15 +2391,18 @@ impl AddonManager {
                         }
                     }
                 }
-                crate::addon::storage_sql::close_addon_db(org_id, addon_id);
+                crate::addon::storage_sql::close_addon_dbs(addon_id);
                 crate::addon::app_db::close(addon_id);
-                let dir = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id).ok();
-                remove_data_after_remote_teardown(
-                    addon_id,
-                    hook_failed,
-                    keep_on_refusal,
-                    dir.as_deref(),
-                );
+                crate::addon::host_functions::document::forget_instance_locks(addon_id);
+                let dirs = crate::addon::fs_sandbox::addon_data_dirs_in_all_orgs(addon_id)
+                    .unwrap_or_else(|e| {
+                        warn!("sync reconcile: katalogi danych '{addon_id}' nieczytelne: {e:?}");
+                        Vec::new()
+                    });
+                remove_data_after_remote_teardown(addon_id, hook_failed, keep_on_refusal, &dirs);
+                // Like a local uninstall: the persisted and in-RAM state of
+                // every organization goes with the instance.
+                self.purge_addon_state(addon_id);
                 // The materializer's cascade purged the matrix rows - drop the
                 // checker's cached (stale-allow) entries for the instance too.
                 self.permission_checker.refresh_addon(addon_id);
@@ -1477,15 +2463,17 @@ impl AddonManager {
         };
         // Odladuj przed ponownym zaladowaniem - idempotentny, czysty stan runtime
         // (np. po zmianie enable albo ponownym reconcile tej samej instancji).
+        // A WASM runtime is swapped like an update: its open panels close
+        // first and hear how the swap ended.
+        if !manifest.is_native() {
+            let panels = self.begin_swap(addon_id);
+            self.unregister_addon_runtime(addon_id);
+            let registered = self.register_reconciled(addon_id, &manifest, &pkg_dir);
+            self.finish_swap(addon_id, panels, registered.as_ref().map(|_| ()));
+            return;
+        }
         self.unregister_addon_runtime(addon_id);
-        // Materializacja musi sie udac PRZED rejestracja runtime - inaczej
-        // zaladowalibysmy enabled addon bez migracji SQL / metadanych / flow.
-        if let Err(e) =
-            crate::addon::lifecycle::materialize_addon_derived_state(&self.db, &manifest, &pkg_dir)
-        {
-            warn!(
-                "sync reconcile addon '{addon_id}': blad materializacji stanu - NIE laduje runtime: {e}"
-            );
+        if Self::materialize_reconciled(addon_id, &self.db, &manifest, &pkg_dir).is_err() {
             return;
         }
         // Native instance replicated from another node: instead of the WASM
@@ -1549,24 +2537,46 @@ impl AddonManager {
             // admin clicked the toggle. `is_enabled` is always true here - the
             // disable case returned above before reaching this branch.
             native_apps::notify_enabled(&self.db, addon_id, &addon.package_id, &manifest, true);
-            if let Err(e) =
-                crate::addon::lifecycle::seed_permission_defaults(&self.db, &manifest)
-            {
+            if let Err(e) = crate::addon::lifecycle::seed_permission_defaults(&self.db, &manifest) {
                 warn!("sync reconcile: native '{addon_id}' defaults seed: {e}");
             }
             self.permission_checker.refresh_addon(addon_id);
             native_apps::record_node_status(&self.db, addon_id, "ready", "");
             info!("sync reconcile: native app '{addon_id}' zsynchronizowany (init OK)");
-            return;
         }
-        if let Err(e) = self.register_addon_runtime(&manifest, &pkg_dir) {
+    }
+
+    /// Materialization must succeed BEFORE the runtime registers, or an
+    /// enabled addon would load without its SQL migrations, metadata and
+    /// flows.
+    fn materialize_reconciled(
+        addon_id: &str,
+        db: &DbPool,
+        manifest: &AddonManifest,
+        pkg_dir: &Path,
+    ) -> Result<()> {
+        crate::addon::lifecycle::materialize_addon_derived_state(db, manifest, pkg_dir)
+            .map(|_| ())
+            .inspect_err(|e| {
+                warn!(
+                    "sync reconcile addon '{addon_id}': blad materializacji stanu - NIE laduje runtime: {e:#}"
+                );
+            })
+    }
+
+    /// The registration half of a reconcile of an enabled WASM instance.
+    /// Fails with the reason its runtime is not registered.
+    fn register_reconciled(&self, addon_id: &str, manifest: &AddonManifest, pkg_dir: &Path) -> Result<()> {
+        Self::materialize_reconciled(addon_id, &self.db, manifest, pkg_dir)?;
+        self.admit_for_registration(addon_id)?;
+        self.register_addon_runtime(manifest, pkg_dir).inspect_err(|e| {
             warn!("sync reconcile addon '{addon_id}': blad rejestracji runtime: {e}");
-            return;
-        }
+        })?;
         // The reconcile may have rebuilt the permission catalog from a newer
         // manifest - drop the checker's cached matrix so it re-reads it.
         self.permission_checker.refresh_addon(addon_id);
         info!("sync reconcile: addon '{addon_id}' zsynchronizowany i zaladowany");
+        Ok(())
     }
 
     /// Rebuilds the local derived state of an installed but disabled instance from
@@ -1580,7 +2590,10 @@ impl AddonManager {
         let manifest = match self.load_addon_manifest(&addon.addon_id) {
             Ok(manifest) => manifest,
             Err(e) => {
-                warn!("sync reconcile addon '{}': blad manifestu: {e}", addon.addon_id);
+                warn!(
+                    "sync reconcile addon '{}': blad manifestu: {e}",
+                    addon.addon_id
+                );
                 return;
             }
         };
@@ -1748,28 +2761,15 @@ impl AddonManager {
         Ok(())
     }
 
-    /// Odinstalowuje addon - usuwa z DB, czysci storage, zatrzymuje instancje
-    pub fn uninstall_addon(&self, addon_id: &str) -> Result<()> {
-        info!("Odinstalowanie addonu: {}", addon_id);
-        self.unregister_addon_runtime(addon_id);
-        lifecycle::uninstall(addon_id, &self.db)?;
-        self.event_bus.unsubscribe_all(addon_id);
-        // A2: an uninstalled addon's persisted state must not survive - drop the
-        // RAM shard and purge the SQLite rows. Done after lifecycle teardown so a
-        // failed uninstall never strands an addon with no state.
-        self.purge_addon_state(addon_id);
-        info!("Addon '{}' odinstalowany pomyslnie", addon_id);
-        Ok(())
-    }
-
-    /// Odinstalowuje INSTANCJE - jak uninstall_addon, ale dodatkowo usuwa
-    /// katalog danych instancji (orgs/<org>/addons/<addon_id>/). Dane instancji
-    /// sa jej wlasnoscia i nie powinny zostawac po deinstalacji. Nie rusza
-    /// wspoldzielonego store'u pakietow.
+    /// Uninstalls an instance: removes it from the database, purges its
+    /// state and its data directory (orgs/<org>/addons/<addon_id>/), which
+    /// are its own. The shared package store is left alone. Serialized with
+    /// every other lifecycle operation of the instance by its op lock.
     pub fn uninstall_instance(&self, addon_id: &str) -> Result<()> {
         info!("Odinstalowanie instancji: {}", addon_id);
         let op = self.addon_op_lock(addon_id);
         let _guard = op.lock();
+        self.set_runtime_state(addon_id, Some(RuntimeState::Removed));
         self.unregister_addon_runtime(addon_id);
         lifecycle::uninstall_instance(addon_id, &self.db)?;
         self.event_bus.unsubscribe_all(addon_id);
@@ -1806,29 +2806,209 @@ impl AddonManager {
         }
     }
 
-    /// Zdejmuje z pamieci managera wszystkie runtime'owe artefakty addonu:
-    /// zatrzymuje uruchomione instancje wasm, czysci cache modulu, wyrejestrowuje
-    /// toole i flow bloki, invaliduje FlowCache i deaktywuje aliasy. NIE rusza
-    /// DB ani danych - to robi caller (uninstall/update). Wspolne dla
-    /// uninstall_addon, uninstall_instance i update_instance (hot reload).
-    fn unregister_addon_runtime(&self, addon_id: &str) {
-        // Zatrzymaj wszystkie instancje wasm tego addonu.
-        let instance_ids: Vec<String> = {
-            let instances = self.instances.lock();
-            instances
-                .get(addon_id)
-                .map(|v| v.iter().map(|i| i.instance_id.clone()).collect())
-                .unwrap_or_default()
+    /// Starts a new pool generation after the addon's runtime was swapped
+    /// (or taken down) and drops every pooled instance of the old one; an
+    /// instance lent out now is dropped when it comes back (`pool_return`).
+    fn advance_generation(&self, addon_id: &str) {
+        let dropped = {
+            let mut instances = self.instances.lock();
+            self.end_pool_generation(addon_id);
+            if let Some(generation) = self.pool_generations.lock().get_mut(addon_id) {
+                generation.code_since = generation.number;
+            }
+            self.instance_total.lock().remove(addon_id);
+            instances.remove(addon_id).unwrap_or_default()
         };
-        for instance_id in &instance_ids {
-            if let Err(e) = self.stop_addon(instance_id) {
-                warn!("Blad przy zatrzymywaniu instancji '{}': {}", instance_id, e);
+        self.compiled_modules.write().remove(addon_id);
+        // Every service loop of the addon ends, also one whose instance is
+        // out of the map in a tick right now: it would never be pooled again
+        // and would report a missing instance on every interval.
+        for instance_id in self.cancel_service_tasks(addon_id, None) {
+            self.service_instance_ids.lock().remove(&instance_id);
+        }
+        for instance in dropped {
+            self.service_instance_ids
+                .lock()
+                .remove(&instance.instance_id);
+            self.abandon_instance(&instance.instance_id);
+        }
+    }
+
+    /// Cancels and forgets the service loops of `addon_id` built in
+    /// generation `up_to` or before it, every loop with `None`; returns their
+    /// instance ids.
+    fn cancel_service_tasks(&self, addon_id: &str, up_to: Option<u64>) -> Vec<String> {
+        let mut ids = Vec::new();
+        self.service_tasks.lock().retain(|(addon, _), task| {
+            if addon != addon_id || up_to.is_some_and(|last| task.generation > last) {
+                return true;
+            }
+            task.token.cancel();
+            ids.push(task.instance_id.clone());
+            false
+        });
+        ids
+    }
+
+    /// Ids of the addon's service instances, also one that is in a tick.
+    fn service_instance_ids_of(&self, addon_id: &str) -> Vec<String> {
+        self.service_tasks
+            .lock()
+            .iter()
+            .filter(|((addon, _), _)| addon == addon_id)
+            .map(|(_, task)| task.instance_id.clone())
+            .collect()
+    }
+
+    /// The one return of a borrowed worker (a call, an event, a replacement):
+    /// [`Self::pool_return`], except that a counted worker which is no
+    /// service instance is dropped instead while its generation counts more
+    /// workers than its cap, which service loops (one per organization) may
+    /// hold over it. The decision and the count change happen under the pool
+    /// lock, so two returns never both keep, or both drop, the last worker
+    /// over the cap. Returns the worker when it is to be dropped.
+    fn return_worker(&self, addon_id: &str, mut instance: AddonInstance) -> Option<AddonInstance> {
+        let mut instances = self.instances.lock();
+        // A service instance lent to an event or a call when a stop gave up
+        // on it: the stop settled its loop and count, and only its `on_stop`
+        // is left. Pooled, it would serve again beside its successor.
+        let retired = self
+            .pool_generations
+            .lock()
+            .get_mut(addon_id)
+            .is_some_and(|current| current.retired.remove(&instance.instance_id).is_some());
+        if retired {
+            drop(instances);
+            Self::stop_retired(&mut instance);
+            return Some(instance);
+        }
+        if instance.generation != current_generation(&self.pool_generations, addon_id) {
+            return Some(instance);
+        }
+        if instance.counted && !self.service_instance_ids.lock().contains(&instance.instance_id) {
+            let mut totals = self.instance_total.lock();
+            if let Some(count) = totals
+                .get_mut(addon_id)
+                .filter(|c| c.generation == instance.generation && c.count > c.cap)
+            {
+                count.count -= 1;
+                return Some(instance);
             }
         }
+        instances
+            .entry(addon_id.to_string())
+            .or_default()
+            .push(instance);
+        None
+    }
 
-        // Usun skompilowany modul z cache (nastepny start skompiluje aktualny
-        // wasm - istotne dla update_instance).
-        self.compiled_modules.write().remove(addon_id);
+    /// Puts `instance` back into the pool when it belongs to the current
+    /// generation of `addon_id` and no stop retired it; otherwise hands it
+    /// back to be dropped, with whether a stop retired it (its `on_stop` is
+    /// still due). The check and the push happen under the `instances`
+    /// lock, which a generation change and a retiring stop also hold. Only a
+    /// service loop returns its own instance this way; every other return is
+    /// [`Self::return_worker`].
+    fn pool_return(
+        instances_map: &Mutex<HashMap<String, Vec<AddonInstance>>>,
+        generations: &Mutex<HashMap<String, PoolGeneration>>,
+        addon_id: &str,
+        instance: AddonInstance,
+    ) -> Option<(AddonInstance, bool)> {
+        let mut instances = instances_map.lock();
+        {
+            let mut generations = generations.lock();
+            let current = generations.entry(addon_id.to_string()).or_default();
+            // Retired first: a disable ends the generation right after the
+            // stop that retired it, and `on_stop` is still due then.
+            if current.retired.remove(&instance.instance_id).is_some() {
+                return Some((instance, true));
+            }
+            if instance.generation != current.number {
+                return Some((instance, false));
+            }
+        }
+        instances
+            .entry(addon_id.to_string())
+            .or_default()
+            .push(instance);
+        None
+    }
+
+    /// Whether a retired service instance of `org` is still out, so a tick
+    /// of that organization must not run beside it. A wait past
+    /// [`RETIRED_TICK_REPORT_AFTER`] is logged once per retired instance.
+    fn retired_service_out(
+        generations: &Mutex<HashMap<String, PoolGeneration>>,
+        addon_id: &str,
+        org: &str,
+    ) -> bool {
+        let mut generations = generations.lock();
+        let Some(current) = generations.get_mut(addon_id) else {
+            return false;
+        };
+        let mut out = false;
+        for (instance_id, retired) in current.retired.iter_mut().filter(|(_, r)| r.org == org) {
+            out = true;
+            if !retired.reported && retired.since.elapsed() >= RETIRED_TICK_REPORT_AFTER {
+                retired.reported = true;
+                warn!(
+                    addon = addon_id,
+                    org,
+                    instance = %instance_id,
+                    "service ticks wait for a retired instance still running after {:?}",
+                    RETIRED_TICK_REPORT_AFTER
+                );
+            }
+        }
+        out
+    }
+
+    /// Runs the `on_stop` a stop could not run on a service instance it
+    /// retired while the instance was out.
+    fn stop_retired(instance: &mut AddonInstance) {
+        instance.store.data().net_manager.clone().lock().close_all();
+        let export = instance.language_adapter.export_on_stop();
+        if let Ok(on_stop) = instance.instance.get_typed_func::<(), i32>(&mut instance.store, export) {
+            if let Err(e) = on_stop.call(&mut instance.store, ()) {
+                warn!("{export}() of retired service '{}': {e}", instance.instance_id);
+            }
+        }
+    }
+
+    /// Takes every runtime artifact of the addon out of the manager: stops
+    /// its wasm instances, drops the module cache, unregisters tools and flow
+    /// blocks, invalidates the FlowCache and deactivates aliases. Leaves the
+    /// database and data to the caller (uninstall/update). Shared by
+    /// uninstall_instance, rebind, a removal by sync and update_instance (hot
+    /// reload).
+    fn unregister_addon_runtime(&self, addon_id: &str) {
+        // Anything that takes the runtime down outside a swap (disable,
+        // uninstall, a removal by sync) ends the panels. A swap closed its
+        // panels when it began, and a panel opened since waits for its end.
+        // Panels first (§2.8 step 1): their documents close `Expired` and
+        // their pending opens `Cancelled`; only what no panel held is left
+        // to the addon's close.
+        if self.runtime_state(addon_id) != Some(RuntimeState::Updating) {
+            self.unload_panels(addon_id);
+        }
+        crate::collab::global().close_addon(addon_id);
+        if let Err(e) = self.stop_addon_instances(addon_id) {
+            warn!(
+                "stopping the instances of addon '{}' failed: {}",
+                addon_id, e
+            );
+        }
+
+        // An activation that began before the generation moves would
+        // otherwise go on to re-activate the aliases deactivated below.
+        let gate = self.activation_gate(addon_id);
+        let _activation = gate.lock();
+
+        // A worker still lent out runs the old module: it must not be pooled
+        // or replaced when its call returns, and the cached module of this
+        // generation is never used again.
+        self.advance_generation(addon_id);
 
         // Usun zarejestrowane narzedzia.
         self.registered_tools
@@ -1884,7 +3064,7 @@ impl AddonManager {
         // start ticking now, not at the next process start. A failed start does
         // not undo the install - boot auto-start and the toggle retry it.
         if manifest.runs_service() {
-            if let Err(e) = self.start_addon(&instance_id, None, None) {
+            if let Err(e) = self.start_active_services(&instance_id) {
                 warn!("install_instance: start '{}' failed: {}", instance_id, e);
             }
         }
@@ -1962,7 +3142,9 @@ impl AddonManager {
 
             // Manifest sprzed update - do rollbacku gdy lifecycle zawiedzie.
             let old_manifest = self.load_addon_manifest(addon_id).ok();
+            let old_ref = self.installed_ref(addon_id);
             let old_pkg_dir = bundled::package_dir(&package_id, &current);
+            let panels = self.begin_swap(addon_id);
 
             // 1. Zdejmij runtime: stop wasm instancji + czysc cache modulu +
             //    wyrejestruj toole/flow bloki + invalidate FlowCache.
@@ -1972,17 +3154,45 @@ impl AddonManager {
             //    metadane i flow templates. Zwraca docelowy manifest. Przy bledzie
             //    wiersz addons zostaje na starej wersji (migracje leca przed tx) -
             //    re-rejestrujemy stary runtime, zeby instancja nie zostala martwa.
-            let updated = match lifecycle::update_instance(&self.db, addon_id, target_version) {
+            // No activation runs while the new manifest's SQL declarations
+            // are written: one started before would write the old ones over
+            // them, and one started meanwhile finds the generation moved.
+            let result = {
+                let gate = self.activation_gate(addon_id);
+                let _activation = gate.lock();
+                let result = lifecycle::update_instance(&self.db, addon_id, target_version);
+                // The runtime was taken down before the swap, but a call that
+                // came in meanwhile may have compiled the old module or read a
+                // manifest from either side of it: none of that may survive.
+                self.advance_generation(addon_id);
+                result
+            };
+            let updated = match result {
                 Ok(m) => m,
                 Err(e) => {
-                    if let Some(om) = old_manifest {
-                        if let Err(re) = self.register_addon_runtime(&om, &old_pkg_dir) {
-                            warn!(
-                                "Rollback re-rejestracji instancji '{}' po nieudanym update: {}",
-                                addon_id, re
-                            );
-                        }
+                    // The upgrade may have failed after its COMMIT (metadata,
+                    // engine flows): the row then names the new version and
+                    // the old runtime is no rollback. Only a row still on the
+                    // old version and content, read without error, is one.
+                    let rolled_back =
+                        old_ref.is_some() && self.installed_ref(addon_id) == old_ref;
+                    let restored = old_manifest
+                        .filter(|_| rolled_back)
+                        .map(|om| self.register_admitted(&om, &old_pkg_dir));
+                    if let Some(Err(re)) = &restored {
+                        warn!(
+                            "Rollback re-rejestracji instancji '{}' po nieudanym update: {}",
+                            addon_id, re
+                        );
                     }
+                    // Without a rollback the runtime stays down for the
+                    // update's own failure, and that is its reason.
+                    let outcome = match &restored {
+                        Some(Ok(())) => Ok(()),
+                        Some(Err(re)) => Err(re),
+                        None => Err(&e),
+                    };
+                    self.finish_swap(addon_id, panels, outcome);
                     return Err(e);
                 }
             };
@@ -1991,7 +3201,9 @@ impl AddonManager {
             //    pakietu). Gdy to zawiedzie, DB jest juz na nowej wersji -
             //    propagujemy blad; kolejny start/boot zarejestruje z DB.
             let pkg_dir = bundled::package_dir(&package_id, target_version);
-            self.register_addon_runtime(&updated, &pkg_dir)?;
+            let registered = self.register_admitted(&updated, &pkg_dir);
+            self.finish_swap(addon_id, panels, registered.as_ref().map(|_| ()));
+            registered?;
             updated
         };
 
@@ -1999,7 +3211,7 @@ impl AddonManager {
         //    nastepnym wywolaniu, juz z nowym modulem).
         if let Some(service) = manifest.service.as_ref() {
             if service.enabled && service.tick_interval_ms.map(|i| i > 0).unwrap_or(false) {
-                if let Err(e) = self.start_addon(addon_id, None, None) {
+                if let Err(e) = self.start_active_services(addon_id) {
                     warn!(
                         "Restart service instancji '{}' po update nie powiodl sie: {}",
                         addon_id, e
@@ -2013,6 +3225,28 @@ impl AddonManager {
             addon_id, target_version
         );
         Ok(())
+    }
+
+    /// Registers the runtime a swap ends with only after the check a
+    /// registration at boot makes ([`Self::admit_for_registration`]): a swap
+    /// that registered a module which cannot run would clear `Failed` for an
+    /// addon every call then finds dead.
+    fn register_admitted(&self, manifest: &AddonManifest, pkg_dir: &Path) -> Result<()> {
+        if !manifest.is_native() {
+            self.admit_for_registration(&manifest.addon_id)?;
+        }
+        self.register_addon_runtime(manifest, pkg_dir)
+    }
+
+    /// The version and content the instance row names, `None` when it cannot
+    /// be read.
+    fn installed_ref(&self, addon_id: &str) -> Option<(String, String)> {
+        let version = crate::db::repository::get_addon_instance_package_ref(&self.db, addon_id)
+            .ok()??
+            .1;
+        let hash =
+            crate::db::repository::get_instance_installed_bundle_hash(&self.db, addon_id).ok()?;
+        Some((version, hash))
     }
 
     /// Applies a connection-param config change (e.g. a new robot IP) to the
@@ -2035,18 +3269,25 @@ impl AddonManager {
                     let enabled = crate::db::repository::get_addon(&self.db, addon_id)?
                         .map(|a| a.is_enabled)
                         .unwrap_or(false);
-                    let was_running = self.has_running_instance(addon_id);
+                    let was_running = self.service_running(addon_id);
                     let (package_id, version) =
                         crate::db::repository::get_addon_instance_package_ref(&self.db, addon_id)?
-                            .ok_or_else(|| anyhow::anyhow!("instancja '{addon_id}' nie istnieje"))?;
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("instancja '{addon_id}' nie istnieje")
+                            })?;
                     self.unregister_addon_runtime(addon_id);
                     // A disabled instance has no runtime registered (boot restores
                     // only enabled rows); the new manifest is picked up on enable.
                     if enabled {
-                        self.register_addon_runtime(
+                        // Same admission as a restart: a module that cannot
+                        // run leaves the addon Failed, it never clears it.
+                        if let Err(e) = self.register_admitted(
                             &manifest,
                             &bundled::package_dir(&package_id, &version),
-                        )?;
+                        ) {
+                            self.set_runtime_state(addon_id, Some(RuntimeState::Failed));
+                            return Err(e);
+                        }
                     }
                     Some(enabled && was_running)
                 }
@@ -2054,7 +3295,7 @@ impl AddonManager {
         };
         // start_addon takes the per-instance op lock itself (not reentrant).
         if restart == Some(true) {
-            self.start_addon(addon_id, None, None)?;
+            self.start_active_services(addon_id)?;
         }
         let mut pending: Vec<String> =
             crate::db::repository::get_addon_declared_network_rules(&self.db, addon_id)?
@@ -2078,21 +3319,92 @@ impl AddonManager {
         addon_id: &str,
         user_id: Option<String>,
         org_id: Option<String>,
-        module: &WasmModule,
+        module: &CompiledAddon,
         manifest: AddonManifest,
         permissions: Vec<String>,
         // §2.5 - the provenance of the call this worker is being built FOR.
         call_provenance: AddonCallProvenance,
+        background: BackgroundPrincipal,
+        // The pool generation read before on_start runs: a stop during it
+        // makes this worker stale.
+        generation: u64,
     ) -> Result<AddonInstance> {
+        let instance_id = uuid::Uuid::new_v4().to_string();
+        let (mut store, instance, adapter) = self.boot_instance(
+            addon_id,
+            &instance_id,
+            user_id.clone(),
+            org_id,
+            module,
+            manifest,
+            permissions,
+            call_provenance,
+        )?;
+
+        if let Ok(on_start) =
+            instance.get_typed_func::<(), i32>(&mut store, adapter.export_on_start())
+        {
+            let started = match on_start.call(&mut store, ()) {
+                Ok(0) => Ok(()),
+                Ok(code) => Err(anyhow::anyhow!(
+                    "{}() zwrócił błąd: {code}",
+                    adapter.export_on_start()
+                )),
+                Err(e) => Err(anyhow::anyhow!(
+                    "Błąd wywołania {}(): {e}",
+                    adapter.export_on_start()
+                )),
+            };
+            if let Err(e) = started {
+                // `on_start` may have subscribed before it failed.
+                self.abandon_instance(&instance_id);
+                return Err(e);
+            }
+        }
+
+        Ok(AddonInstance {
+            addon_id: addon_id.to_string(),
+            instance_id,
+            user_id,
+            store,
+            instance,
+            language_adapter: adapter,
+            server_bundle: module.server_bundle,
+            background,
+            generation,
+            counted: false,
+            fresh: true,
+        })
+    }
+
+    /// Only statically admitted modules reach the managed runtime bootstrap.
+    /// No addon lifecycle export has run when this returns.
+    #[allow(clippy::too_many_arguments)]
+    fn boot_instance(
+        &self,
+        addon_id: &str,
+        instance_id: &str,
+        user_id: Option<String>,
+        org_id: Option<String>,
+        module: &CompiledAddon,
+        manifest: AddonManifest,
+        permissions: Vec<String>,
+        call_provenance: AddonCallProvenance,
+    ) -> Result<(
+        WasmStore<AddonState>,
+        WasmInstance,
+        Box<dyn runtime::LanguageAdapter>,
+    )> {
         let rt_id = manifest
             .runtime
             .clone()
             .unwrap_or_else(|| "wasmtime".to_string());
-        let instance_id = uuid::Uuid::new_v4().to_string();
+        let declares_collab_store = manifest.collab_store.is_some();
+        let declares_file_store = !manifest.file_stores.is_empty();
         let is_system_call = user_id.is_none();
         let state = AddonState {
             addon_id: addon_id.to_string(),
-            instance_id: instance_id.clone(),
+            instance_id: instance_id.to_owned(),
             user_id: user_id.clone(),
             org_id,
             db: self.db.clone(),
@@ -2101,7 +3413,7 @@ impl AddonManager {
             permission_checker: self.permission_checker.clone(),
             fuel_consumed: 0,
             is_system_call,
-            call_provenance,
+            call_provenance: call_provenance.for_code(module.code_generation),
             rate_limiter: None,
             net_manager: Arc::new(Mutex::new(
                 host_functions::network::NetworkConnectionManager::new(),
@@ -2111,9 +3423,8 @@ impl AddonManager {
             memory_limit: DEFAULT_MEMORY_LIMIT_BYTES,
             router: self.router.read().clone(),
             oauth_refresh_guard: self.oauth_refresh_guard.clone(),
-            ui_panels: Some(self.ui_panels.clone()),
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
+            wasi: runtime::guest_wasi(addon_id),
             #[cfg(any(target_os = "ios", target_os = "android"))]
             store_limits: wasmi::StoreLimitsBuilder::new()
                 .memory_size(DEFAULT_MEMORY_LIMIT_BYTES)
@@ -2124,11 +3435,33 @@ impl AddonManager {
                 .build(),
         };
 
-        let mut store = runtime::create_store(&self.engine, state)?;
-        let instance = runtime::instantiate(&self.linker, &mut store, module)?;
+        // WASI `_start` is guest code and may subscribe before a later step
+        // fails; such an instance never serves.
+        let booted = self.boot_store(addon_id, &rt_id, module, state, declares_collab_store, declares_file_store);
+        if booted.is_err() {
+            self.abandon_instance(instance_id);
+        }
+        booted
+    }
 
+    /// The fallible part of [`Self::boot_instance`] once its state is built.
+    fn boot_store(
+        &self,
+        addon_id: &str,
+        rt_id: &str,
+        module: &CompiledAddon,
+        state: AddonState,
+        declares_collab_store: bool,
+        declares_file_store: bool,
+    ) -> Result<(
+        WasmStore<AddonState>,
+        WasmInstance,
+        Box<dyn runtime::LanguageAdapter>,
+    )> {
+        let mut store = runtime::create_store(&self.engine, state)?;
         let adapter =
-            runtime::adapter_for_runtime(&rt_id).unwrap_or_else(|| Box::new(runtime::RustAdapter));
+            runtime::adapter_for_runtime(rt_id).unwrap_or_else(|| Box::new(runtime::RustAdapter));
+        let instance = runtime::instantiate(&self.linker, &mut store, &module.module)?;
 
         // .NET NativeAOT / CPython need _start or _initialize to bootstrap their
         // managed runtime before any lifecycle call.
@@ -2151,26 +3484,95 @@ impl AddonManager {
             }
             runtime::refuel_store(&mut store, DEFAULT_FUEL_LIMIT)?;
         }
+        collab_exports::check_collab_exports(
+            addon_id,
+            declares_collab_store,
+            &instance,
+            &mut store,
+        )?;
+        collab_exports::check_file_exports(addon_id, declares_file_store, &instance, &mut store)?;
+        Ok((store, instance, adapter))
+    }
 
-        if let Ok(on_start) =
-            instance.get_typed_func::<(), i32>(&mut store, adapter.export_on_start())
-        {
-            let result = on_start.call(&mut store, ()).map_err(|e| {
-                anyhow::anyhow!("Błąd wywołania {}(): {e}", adapter.export_on_start())
-            })?;
-            if result != 0 {
-                bail!("{}() zwrócił błąd: {}", adapter.export_on_start(), result);
-            }
+    /// Registration gate of boot and sync reconcile: an enabled instance whose
+    /// module does not speak this node's addon wire gets no tools or flow
+    /// blocks, and this node records `wire_rev_refused` in the instance's
+    /// `__node_status/` registry, which the dashboard shows on the addon. An
+    /// admitted instance drops such a record. A package that cannot run at
+    /// all ([`AddonPackageUnusable`]: module missing, unreadable, not
+    /// compiling or not booting) is refused too and recorded
+    /// `runtime_failed`. A database that could not be read
+    /// ([`AddonStoreUnavailable`]) refuses this registration without
+    /// recording anything against the package. A refusal is returned as the
+    /// error that caused it, so a swap ending on it tells the two apart.
+    fn admit_for_registration(&self, addon_id: &str) -> Result<()> {
+        let Err(e) = self.verify_wire_rev(addon_id) else {
+            native_apps::clear_node_status(&self.db, addon_id, WIRE_REV_REFUSED_STATUS);
+            return Ok(());
+        };
+        if e.is::<AddonPackageUnusable>() {
+            warn!("addon '{addon_id}' not registered: {e}");
+            self.record_runtime_failed(addon_id);
+        } else if e.is::<AddonStoreUnavailable>() {
+            // Refused for now, recorded nowhere: the next registration
+            // reads the package again.
+            warn!("addon '{addon_id}' not registered, not a package fault: {e}");
+        } else if let Some(refused) = e.downcast_ref::<AddonWireRevRefused>() {
+            warn!("addon '{addon_id}' not registered: {refused}");
+            native_apps::record_node_status(
+                &self.db,
+                addon_id,
+                WIRE_REV_REFUSED_STATUS,
+                &refused.to_string(),
+            );
+        } else {
+            warn!("addon '{addon_id}' not registered: {e:#}");
         }
+        Err(e)
+    }
 
-        Ok(AddonInstance {
-            addon_id: addon_id.to_string(),
-            instance_id,
-            user_id,
-            store,
-            instance,
-            language_adapter: adapter,
-        })
+    /// Enable-time gate: boots the addon's module once, without `on_start`.
+    /// Fails with [`AddonWireRevRefused`] when it does not speak this node's
+    /// addon wire, and with the boot error when it cannot start for another
+    /// reason. Every later start repeats the same check. A native app has
+    /// no module and speaks no addon wire: it passes.
+    pub fn verify_wire_rev(&self, addon_id: &str) -> Result<()> {
+        // Every step reads the package the same way: a failed read of the
+        // database says nothing about the package, anything else does.
+        let unusable = |e: anyhow::Error| -> anyhow::Error {
+            if e.is::<AddonWireRevRefused>() {
+                return e;
+            }
+            let addon_id = addon_id.to_owned();
+            let reason = format!("{e:#}");
+            if is_store_unavailable(&e) {
+                return AddonStoreUnavailable { addon_id, reason }.into();
+            }
+            AddonPackageUnusable { addon_id, reason }.into()
+        };
+        let manifest = self.load_addon_manifest(addon_id).map_err(unusable)?;
+        if manifest.is_native() {
+            return Ok(());
+        }
+        let module = self
+            .get_or_compile_module(addon_id, self.pool_generation(addon_id))
+            .map_err(unusable)?;
+        let permissions = self.load_addon_permissions(addon_id).map_err(unusable)?;
+        let probe_id = uuid::Uuid::new_v4().to_string();
+        let booted = self.boot_instance(
+            addon_id,
+            &probe_id,
+            None,
+            None,
+            &module,
+            manifest,
+            permissions,
+            AddonCallProvenance::addon(),
+        )
+        .map(|_| ());
+        // The probe never serves, also when it booted.
+        self.abandon_instance(&probe_id);
+        booted.map_err(unusable)
     }
 
     /// Górny limit instancji workerów per addon. Z manifestu `[runtime].max_concurrency`
@@ -2187,133 +3589,582 @@ impl AddonManager {
             .unwrap_or_else(|| num_cpus::get().clamp(1, 8))
     }
 
-    /// Wypożycza gotowy worker dla wywołania user-facing (call_tool/panel_open).
-    /// Kolejność: (1) wolny worker z puli (pomijając instancje serwisowe),
-    /// (2) budowa nowego do `pool_cap`, (3) krótkie oczekiwanie na zwrot,
-    /// (4) fallback: efemeryczny worker ponad limit. Zwraca `(instancja,
-    /// ephemeral)`; `release_instance` dropuje efemeryczne, a resztę oddaje do
-    /// puli. Zastępuje dawny 3-sekundowy busy-loop, który padał „zajęty".
+    /// Counts a new worker of `generation` against `cap`, the one check every
+    /// creation path goes through. A generation other than the current one is
+    /// never counted (its workers return to no pool). Returns whether the
+    /// worker was counted.
+    fn reserve_worker(&self, addon_id: &str, generation: u64, cap: usize) -> bool {
+        self.count_worker(addon_id, generation, cap, false)
+    }
+
+    /// [`Self::reserve_worker`] that may go over `cap` when `over_cap`: the
+    /// service instance of a start whose every place is lent out. The
+    /// workers over the cap are dropped as they come back
+    /// ([`Self::return_worker`]).
+    fn count_worker(&self, addon_id: &str, generation: u64, cap: usize, over_cap: bool) -> bool {
+        if generation != self.pool_generation(addon_id) {
+            return false;
+        }
+        let mut totals = self.instance_total.lock();
+        let entry = totals.entry(addon_id.to_string()).or_insert(WorkerCount {
+            generation,
+            count: 0,
+            cap,
+        });
+        if entry.generation > generation {
+            return false;
+        }
+        if entry.generation < generation {
+            *entry = WorkerCount { generation, count: 0, cap };
+        }
+        entry.cap = cap;
+        if entry.count >= cap && !over_cap {
+            return false;
+        }
+        entry.count += 1;
+        true
+    }
+
+
+    /// Takes a counted worker of `generation` out of the count. A count of
+    /// another generation is left alone: it was reset since the worker was
+    /// counted. Returns the workers still counted in `generation`, `None`
+    /// when its count is gone.
+    fn unreserve_worker(&self, addon_id: &str, generation: u64) -> Option<usize> {
+        let mut totals = self.instance_total.lock();
+        let entry = totals.get_mut(addon_id)?;
+        if entry.generation != generation {
+            return None;
+        }
+        entry.count = entry.count.saturating_sub(1);
+        Some(entry.count)
+    }
+
+    /// Workers counted in the current pool generation of `addon_id`.
+    #[cfg(test)]
+    fn counted_workers(&self, addon_id: &str) -> usize {
+        let generation = self.pool_generation(addon_id);
+        self.instance_total
+            .lock()
+            .get(addon_id)
+            .filter(|c| c.generation == generation)
+            .map_or(0, |c| c.count)
+    }
+
+    /// Lends a ready worker for a call (a tool, a panel open, a store
+    /// export), and is the one lazy start of an addon: no caller starts the
+    /// pool before it. The pool is keyed by organization: the worker lent
+    /// serves exactly `org_id`, the organization the call acts for. In order:
+    /// (1) an idle worker of that organization (service instances skipped),
+    /// (2) a new one built for it up to `pool_cap`, taking the place of an
+    /// idle worker of another organization when the cap is full, (3) a short
+    /// wait for one of its own to come back, (4) a burst worker over the cap.
+    /// A worker of another organization is never handed out. Returns
+    /// `(instance, ephemeral)`; `release_instance` drops an ephemeral one and
+    /// pools the rest.
     fn acquire_instance(
         &self,
         addon_id: &str,
+        org_id: &str,
         user_id: Option<String>,
         system: bool,
         call_provenance: AddonCallProvenance,
     ) -> Result<(AddonInstance, bool)> {
-        // (1) wolny, nie-serwisowy worker z puli.
-        if let Some(inst) = self.take_idle_instance(addon_id, &user_id, system, &call_provenance) {
+        // A UI call pinned at admission runs on the code it was admitted
+        // under, or not at all: no code of another generation may run for
+        // it, `on_start` of a worker built for it included.
+        let pin = call_provenance.ui.as_ref().and_then(|ui| ui.ticket.pinned());
+        let unloaded = || -> anyhow::Error { AddonUnloaded { addon_id: addon_id.to_owned() }.into() };
+
+        // (1) An idle worker of the call's organization.
+        if let Some(inst) =
+            self.take_idle_instance(addon_id, org_id, &user_id, system, &call_provenance)
+        {
+            if pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, inst.generation)) {
+                self.release_instance(addon_id, inst, false);
+                return Err(unloaded());
+            }
             return Ok((inst, false));
         }
 
-        let module = self.get_or_compile_module(addon_id)?;
-        let manifest = self.load_addon_manifest(addon_id)?;
-        let permissions = self.load_addon_permissions(addon_id)?;
-        let cap = self.pool_cap(&manifest);
-        // On-demand workery dziedziczą org instancji głównej (start_addon), żeby
-        // scope-keyed storage trafiał do właściwego najemcy.
-        let org_id = self.instance_org_id(addon_id);
-
-        // (2) rośnij do limitu.
-        {
-            let mut totals = self.instance_total.lock();
-            let n = totals.entry(addon_id.to_string()).or_insert(0);
-            if *n < cap {
-                *n += 1;
-                drop(totals);
-                return match self.build_ready_instance(
-                    addon_id,
-                    user_id.clone(),
-                    org_id.clone(),
-                    &module,
-                    manifest,
-                    permissions,
-                    call_provenance,
-                ) {
-                    Ok(inst) => Ok((inst, false)),
-                    Err(e) => {
-                        let mut t = self.instance_total.lock();
-                        let c = t.entry(addon_id.to_string()).or_insert(0);
-                        *c = c.saturating_sub(1);
-                        Err(e)
+        // A hot update swaps the module, manifest and permissions and starts
+        // a new pool generation. The generation is read before them and
+        // checked again once the worker is built: a worker that may hold
+        // the old code under the new number, or the new code under the old
+        // one, is dropped and built again.
+        for _ in 0..GENERATION_RACE_RETRIES {
+            // An organization's on-demand workers take its starter's org
+            // value and background identity, so an event such a worker
+            // subscribed to runs as the starter, not as the caller the worker
+            // happens to be built for. Without a start of that organization
+            // in this generation the worker is built for the organization
+            // itself, its background work running as the addon's system
+            // identity there (`BackgroundPrincipal::org_system`).
+            let generation = self.pool_generation(addon_id);
+            if pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, generation)) {
+                return Err(unloaded());
+            }
+            let module = self.get_or_compile_module(addon_id, generation)?;
+            let manifest = self.load_addon_manifest(addon_id)?;
+            let permissions = self.load_addon_permissions(addon_id)?;
+            // A swap marks the addon `updating` before it touches its code,
+            // so code read above while it was not marked is the pinned one.
+            if pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, generation)) {
+                return Err(unloaded());
+            }
+            match self.activate_for_call(addon_id, org_id, generation, &manifest) {
+                Ok(()) => {}
+                Err(e) if e.is::<GenerationMoved>() => {
+                    if pin.is_some() {
+                        return Err(unloaded());
                     }
-                };
+                    continue;
+                }
+                Err(e) => return Err(e),
             }
-        }
+            let cap = self.pool_cap(&manifest);
+            let (current, starter) = self.pool_starter(addon_id, org_id);
+            if current != generation {
+                if pin.is_some() {
+                    return Err(unloaded());
+                }
+                continue;
+            }
+            let (worker_org_id, background) = match starter {
+                Some(s) => (s.org_id, s.background),
+                // No start of this organization: the worker's own background
+                // work (the events it subscribes to) runs as the addon's
+                // system identity in this organization, like a boot start.
+                None => (Some(org_id.to_owned()), BackgroundPrincipal::org_system()),
+            };
 
-        // (3) przy limicie - krótkie oczekiwanie aż ktoś zwróci worker.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while std::time::Instant::now() < deadline {
-            if let Some(inst) =
-                self.take_idle_instance(addon_id, &user_id, system, &call_provenance)
+            // (2) Grow up to the cap; a full cap gives up an idle worker of
+            // another organization, which would otherwise hold its place
+            // while this organization's calls queue.
+            let mut counted = self.reserve_or_evict(addon_id, org_id, generation, cap);
+            // Dedicated loops never return a borrowable worker.
+            if !counted
+                && self
+                    .service_tasks
+                    .lock()
+                    .keys()
+                    .filter(|(id, _)| id == addon_id)
+                    .count()
+                    < cap
             {
-                return Ok((inst, false));
+                // (3) At the cap: wait briefly for a worker of this
+                // organization to come back, or for a place another
+                // organization's worker gives up.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while std::time::Instant::now() < deadline {
+                    if let Some(inst) =
+                        self.take_idle_instance(addon_id, org_id, &user_id, system, &call_provenance)
+                    {
+                        if pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, inst.generation)) {
+                            self.release_instance(addon_id, inst, false);
+                            return Err(unloaded());
+                        }
+                        return Ok((inst, false));
+                    }
+                    if self.reserve_or_evict(addon_id, org_id, generation, cap) {
+                        counted = true;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
 
-        // (4) burst fallback - efemeryczny worker ponad limit (drop przy zwrocie).
-        let inst = self.build_ready_instance(
-            addon_id,
-            user_id,
-            org_id,
-            &module,
-            manifest,
-            permissions,
-            call_provenance,
-        )?;
-        Ok((inst, true))
+            // No guest code of a generation that ended while this call
+            // waited: an update or a stop meanwhile would run the old
+            // module's `on_start` for nothing, or for a pinned UI call run
+            // code it was not admitted under.
+            if self.pool_generation(addon_id) != generation
+                || pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, generation))
+            {
+                if counted {
+                    self.unreserve_worker(addon_id, generation);
+                }
+                if pin.is_some() {
+                    return Err(unloaded());
+                }
+                continue;
+            }
+
+            // (4) A burst worker over the cap, dropped when returned.
+            let built = self.build_ready_instance(
+                addon_id,
+                user_id.clone(),
+                worker_org_id,
+                &module,
+                manifest,
+                permissions,
+                call_provenance.clone(),
+                background,
+                generation,
+            );
+            let current = matches!(&built, Ok(_))
+                && self.pool_generation(addon_id) == generation
+                && !pin.is_some_and(|pin| !self.pin_admits(addon_id, pin, generation));
+            if counted && !current {
+                // Only the generation it was counted in: a newer one counts
+                // its own workers.
+                self.unreserve_worker(addon_id, generation);
+            }
+            let mut inst = built?;
+            if current {
+                inst.counted = counted;
+                return Ok((inst, !counted));
+            }
+            self.abandon_instance(&inst.instance_id);
+            if pin.is_some() {
+                return Err(unloaded());
+            }
+        }
+        bail!("addon {addon_id} kept being updated while a worker was built")
     }
 
-    /// Bierze wolny, nie-serwisowy worker z puli i ustawia tożsamość wywołania na
-    /// czas wywołania (org zostaje - worker zna swojego najemcę z budowy). `None`
-    /// gdy brak wolnego workera nie-serwisowego.
+    /// Reserves a place for a new worker, giving up an idle worker of another
+    /// organization than `keep_org` when the cap is full.
+    fn reserve_or_evict(&self, addon_id: &str, keep_org: &str, generation: u64, cap: usize) -> bool {
+        self.reserve_worker(addon_id, generation, cap)
+            || (self.evict_idle_worker(addon_id, keep_org, generation)
+                && self.reserve_worker(addon_id, generation, cap))
+    }
+
+    /// Counts a service instance of `generation`, which the cap never keeps
+    /// from running: a free place, else the place of an idle worker (any
+    /// organization's), else one over the cap. Decided under the `instances`
+    /// lock that a returning worker's over-cap check also holds
+    /// ([`Self::return_worker`]): a worker coming back meanwhile is either
+    /// idle here and gives up its place, or sees the count over the cap and
+    /// is dropped. Returns false only for a generation that moved on.
+    fn reserve_service(&self, addon_id: &str, generation: u64, cap: usize) -> bool {
+        let evicted = {
+            let mut map = self.instances.lock();
+            if self.reserve_worker(addon_id, generation, cap) {
+                return true;
+            }
+            if self.pool_generation(addon_id) != generation {
+                return false;
+            }
+            let svc = self.service_instance_ids.lock();
+            let idle = map.get_mut(addon_id).and_then(|list| {
+                list.iter()
+                    .position(|i| {
+                        i.counted && i.generation == generation && !svc.contains(&i.instance_id)
+                    })
+                    .map(|pos| list.remove(pos))
+            });
+            drop(svc);
+            // An evicted worker hands its counted place to the service.
+            if idle.is_none() {
+                self.count_worker(addon_id, generation, cap, true);
+            }
+            idle
+        };
+        if let Some(evicted) = evicted {
+            self.abandon_instance(&evicted.instance_id);
+        }
+        true
+    }
+
+    /// Drops what an instance that never serves again left behind outside
+    /// the pool: its event subscriptions. Every path that abandons an
+    /// instance (a stale or burst worker, a failed start, an eviction) ends
+    /// here.
+    fn abandon_instance(&self, instance_id: &str) {
+        host_functions::events::cleanup_instance_subscriptions(&self.event_bus, instance_id);
+    }
+
+    /// Takes one idle, counted worker of the current `generation` that does
+    /// not serve `keep_org` out of the pool and out of the count. Service
+    /// instances stay. Returns whether one was taken.
+    fn evict_idle_worker(&self, addon_id: &str, keep_org: &str, generation: u64) -> bool {
+        let evicted = {
+            let mut map = self.instances.lock();
+            if self.pool_generation(addon_id) != generation {
+                return false;
+            }
+            let Some(list) = map.get_mut(addon_id) else {
+                return false;
+            };
+            let svc = self.service_instance_ids.lock();
+            let Some(pos) = list.iter().position(|i| {
+                i.counted
+                    && i.generation == generation
+                    && !svc.contains(&i.instance_id)
+                    && worker_org(i.store.data().org_id.as_deref()) != keep_org
+            }) else {
+                return false;
+            };
+            let evicted = list.remove(pos);
+            self.unreserve_worker(addon_id, generation);
+            evicted
+        };
+        self.abandon_instance(&evicted.instance_id);
+        true
+    }
+
+    /// Drops the idle workers of `org_id` (service instances stay), so the
+    /// next call of that organization builds a fresh one and runs its
+    /// `on_start`.
+    pub fn retire_idle_workers(&self, addon_id: &str, org_id: &str) {
+        let retired: Vec<AddonInstance> = {
+            let mut map = self.instances.lock();
+            let generation = self.pool_generation(addon_id);
+            let Some(list) = map.get_mut(addon_id) else {
+                return;
+            };
+            let svc = self.service_instance_ids.lock();
+            let retired: Vec<AddonInstance> = list
+                .extract_if(.., |i| {
+                    !svc.contains(&i.instance_id)
+                        && worker_org(i.store.data().org_id.as_deref()) == org_id
+                })
+                .collect();
+            for worker in &retired {
+                if worker.counted && worker.generation == generation {
+                    self.unreserve_worker(addon_id, generation);
+                }
+            }
+            retired
+        };
+        for worker in retired {
+            self.abandon_instance(&worker.instance_id);
+        }
+    }
+
+    /// Takes an idle worker of `org_id` that is not the service instance and
+    /// gives it the identity of this call; its organization is the one it
+    /// was built for. `None` when there is no such worker.
     ///
-    /// Workery są reużywane między wywołaniami różnych principalów, więc tożsamość
-    /// decydująca o uprawnieniach (`user_id` + `is_system_call`) MUSI być
-    /// nadpisana PER WYWOŁANIE - inaczej worker zbudowany dla usera mógłby wykonać
-    /// system call ze starym user_id (lub odwrotnie), psując decyzję permission.
-    /// `system=true` ⇒ `user_id=None` + `is_system_call=true` (ścieżka CR-006);
-    /// wywołanie user-facing ⇒ konkretny `user_id` + `is_system_call=false`.
+    /// Workers serve calls of different principals, so the identity that
+    /// decides permissions (`user_id` + `is_system_call`) is set for every
+    /// call: a worker built for a user must not make a system call under that
+    /// user, nor the other way round. `system = true` gives `user_id = None`
+    /// and `is_system_call = true` (the CR-006 path); a user call gives its
+    /// `user_id` and `is_system_call = false`.
     fn take_idle_instance(
         &self,
         addon_id: &str,
+        org_id: &str,
         user_id: &Option<String>,
         system: bool,
         call_provenance: &AddonCallProvenance,
     ) -> Option<AddonInstance> {
-        // Kolejność locków: ZAWSZE instances przed service_instance_ids (ta sama
-        // co w stop_addon) - inaczej groziłoby zakleszczenie.
-        let mut map = self.instances.lock();
-        let list = map.get_mut(addon_id)?;
-        let pos = {
+        // Lock order: ALWAYS instances before service_instance_ids (as in
+        // stop_addon), or the two could deadlock.
+        #[cfg(test)]
+        test_hooks::before_idle_lock();
+        let (taken, stale) = {
+            let mut map = self.instances.lock();
+            // Read under the lock a generation change also holds: read before
+            // it, a swap in between would make every worker of the new
+            // generation look stale here.
+            let generation = self.pool_generation(addon_id);
+            let list = map.get_mut(addon_id)?;
             let svc = self.service_instance_ids.lock();
-            list.iter().position(|i| !svc.contains(&i.instance_id))?
+            // A service instance belongs to its loop, which a stop renumbers
+            // and a swap cancels: never this filter's to drop.
+            let stale: Vec<AddonInstance> = list
+                .extract_if(.., |i| {
+                    i.generation != generation && !svc.contains(&i.instance_id)
+                })
+                .collect();
+            let taken = list
+                .iter()
+                .position(|i| {
+                    !svc.contains(&i.instance_id)
+                        && worker_org(i.store.data().org_id.as_deref()) == org_id
+                })
+                .map(|pos| list.remove(pos));
+            (taken, stale)
         };
-        let mut inst = list.remove(pos);
+        for old in stale {
+            self.abandon_instance(&old.instance_id);
+        }
+        let mut inst = taken?;
+        inst.fresh = false;
         let state = inst.store.data_mut();
         state.user_id = user_id.clone();
         state.is_system_call = system;
         // §2.5 - same reason as the two lines above: the worker last served a
         // different caller, and a stale origin would credit this call to them.
-        state.call_provenance = call_provenance.clone();
+        // The worker's code stays its own whoever borrows it.
+        state.call_provenance = call_provenance
+            .clone()
+            .for_code(state.call_provenance.code_generation);
         inst.user_id = user_id.clone();
         Some(inst)
     }
 
-    /// Zwraca wypożyczony worker. Efemeryczny (burst ponad limit) jest dropowany
-    /// i zmniejsza licznik; zwykły wraca do puli do ponownego użycia.
-    fn release_instance(&self, addon_id: &str, instance: AddonInstance, ephemeral: bool) {
+    /// Returns a borrowed worker. A burst worker (over the cap) was never
+    /// counted and is dropped; a counted one goes back to the pool. A worker
+    /// of a pool torn down while it was lent out is dropped without touching
+    /// the count, which the teardown already reset.
+    fn release_instance(&self, addon_id: &str, mut instance: AddonInstance, ephemeral: bool) {
+        // A pooled worker also serves events, which take it without
+        // `take_idle_instance`; an identity or UI stamp left behind would run
+        // them as the caller that just finished and send their renders to
+        // that caller's connection.
+        instance.enter_background();
         if ephemeral {
-            let mut t = self.instance_total.lock();
-            let c = t.entry(addon_id.to_string()).or_insert(0);
-            *c = c.saturating_sub(1);
+            if instance.counted {
+                self.unreserve_worker(addon_id, instance.generation);
+            }
+            self.abandon_instance(&instance.instance_id);
             return;
         }
-        self.instances
-            .lock()
-            .entry(addon_id.to_string())
-            .or_default()
-            .push(instance);
+        if let Some(old) = self.return_worker(addon_id, instance) {
+            self.abandon_instance(&old.instance_id);
+            tracing::debug!(addon = %addon_id, instance = %old.instance_id, "worker dropped on return");
+        }
+    }
+
+    /// Drops a worker whose guest was cut off by its call deadline or
+    /// interrupt, instead of pooling it. When it was the addon's last worker,
+    /// a fresh one is built with the same organization and background
+    /// identity: later workers
+    /// copy both from a pooled one, and an empty pool would start them with
+    /// none. Only while the addon still runs the pool the worker came from:
+    /// a stop, an update or an uninstall since the call started (a newer pool
+    /// generation) or a disabled addon gets no replacement.
+    fn discard_instance(&self, addon_id: &str, instance: AddonInstance, ephemeral: bool) {
+        // Serializes the replacement with start, update and uninstall of the
+        // same addon, which swap its module and pool.
+        let op = self.addon_op_lock(addon_id);
+        let _op_guard = op.lock();
+        let instance_id = instance.instance_id.clone();
+        let org_id = instance.store.data().org_id.clone();
+        let background = instance.background.clone();
+        let generation = instance.generation;
+        let counted = instance.counted;
+        drop(instance);
+        self.abandon_instance(&instance_id);
+        warn!(addon = %addon_id, instance = %instance_id, "worker discarded: its call was cut off");
+        let remaining = {
+            let _instances = self.instances.lock();
+            if generation != self.pool_generation(addon_id) || !counted {
+                // The teardown already reset the count and the addon is no
+                // longer running this pool, or the worker was never counted.
+                return;
+            }
+            self.unreserve_worker(addon_id, generation).unwrap_or(0)
+        };
+        if ephemeral || remaining > 0 {
+            return;
+        }
+        match crate::db::repository::get_addon(&self.db, addon_id) {
+            Ok(Some(addon)) if addon.is_enabled => {}
+            _ => return,
+        }
+        if let Err(e) = self.replace_last_worker(addon_id, org_id, background, generation) {
+            warn!(addon = %addon_id, "replacement worker not built: {e}");
+        }
+    }
+
+    /// Builds the replacement of the addon's last worker and pools it, unless
+    /// the pool generation moved past `generation` while it was built.
+    fn replace_last_worker(
+        &self,
+        addon_id: &str,
+        org_id: Option<String>,
+        background: BackgroundPrincipal,
+        generation: u64,
+    ) -> Result<()> {
+        let module = self.get_or_compile_module(addon_id, generation)?;
+        let manifest = self.load_addon_manifest(addon_id)?;
+        let permissions = self.load_addon_permissions(addon_id)?;
+        if !self.reserve_worker(addon_id, generation, self.pool_cap(&manifest)) {
+            return Ok(());
+        }
+        let built = self.build_ready_instance(
+            addon_id,
+            background.user_id.clone(),
+            org_id,
+            &module,
+            manifest,
+            permissions,
+            AddonCallProvenance::addon(),
+            background,
+            generation,
+        );
+        match built {
+            Ok(mut instance) => {
+                instance.counted = true;
+                if let Some(old) = self.return_worker(addon_id, instance) {
+                    self.abandon_instance(&old.instance_id);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.unreserve_worker(addon_id, generation);
+                Err(e)
+            }
+        }
+    }
+
+    /// A first call in another organization also activates background work
+    /// there. Only a cold start takes the lifecycle lock, before activation.
+    fn activate_for_call(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+        generation: u64,
+        manifest: &AddonManifest,
+    ) -> Result<()> {
+        if !manifest.runs_service()
+            || self
+                .service_tasks
+                .lock()
+                .contains_key(&(addon_id.to_owned(), org_id.to_owned()))
+        {
+            return self.activate_for_org(addon_id, org_id, generation, manifest);
+        }
+        let op = self.addon_op_lock(addon_id);
+        let _guard = op.lock();
+        if self.pool_generation(addon_id) != generation {
+            return Err(GenerationMoved {
+                addon_id: addon_id.to_owned(),
+            }
+            .into());
+        }
+        self.start_locked(addon_id, None, Some(org_id.to_owned()), generation)?;
+        Ok(())
+    }
+
+    /// Installation activates the default organization. A later call can
+    /// activate another one even if it never writes durable state or SQL.
+    fn start_active_services(&self, addon_id: &str) -> Result<()> {
+        let op = self.addon_op_lock(addon_id);
+        let _guard = op.lock();
+        if !self.load_addon_manifest(addon_id)?.runs_service() {
+            return Ok(());
+        }
+        let generation = self.pool_generation(addon_id);
+        let orgs = {
+            let conn = self.db.read()?;
+            let mut query = conn.prepare(
+                "SELECT org_id FROM addon_service_orgs WHERE addon_id = ?1 AND org_id <> ?2 ORDER BY org_id",
+            )?;
+            let rows = query
+                .query_map([addon_id, crate::services::org::DEFAULT_ORG_ID], |row| {
+                    row.get::<_, String>(0)
+                })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut first_error = None;
+        for org in std::iter::once(None).chain(orgs.into_iter().map(Some)) {
+            if let Err(e) = self.start_locked(addon_id, None, org.clone(), generation) {
+                warn!(
+                    addon = addon_id,
+                    org = worker_org(org.as_deref()),
+                    "service start failed: {e:#}"
+                );
+                first_error.get_or_insert(e);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Uruchamia addon - tworzy instancje WASM, zwraca instance_id.
@@ -2327,18 +4178,21 @@ impl AddonManager {
         user_id: Option<String>,
         org_id: Option<String>,
     ) -> Result<String> {
-        let t_total = std::time::Instant::now();
-
-        // Serializuj start wzgledem hot-update/uninstall tej samej instancji
-        // (per-instancyjny lock). Zapobiega skompilowaniu/uruchomieniu starego
-        // modulu w trakcie wymiany wersji. Update bierze ten lock tylko w swojej
-        // sekcji krytycznej i zwalnia go przed wywolaniem start_addon, wiec brak
-        // reentrancy.
         let op = self.addon_op_lock(addon_id);
         let _op_guard = op.lock();
+        self.start_locked(addon_id, user_id, org_id, self.pool_generation(addon_id))
+    }
 
+    fn start_locked(
+        &self,
+        addon_id: &str,
+        user_id: Option<String>,
+        org_id: Option<String>,
+        generation: u64,
+    ) -> Result<String> {
+        let t_total = std::time::Instant::now();
         let t0 = std::time::Instant::now();
-        let module = self.get_or_compile_module(addon_id)?;
+        let module = self.get_or_compile_module(addon_id, generation)?;
         let dt_compile = t0.elapsed();
 
         let t0 = std::time::Instant::now();
@@ -2346,42 +4200,44 @@ impl AddonManager {
         let manifest = self.load_addon_manifest(addon_id)?;
         let dt_db = t0.elapsed();
 
-        // A2: seed the shared in-RAM Durable state from SQLite BEFORE on_start
-        // runs (inside build_ready_instance), so the addon observes its
-        // persisted state. The store is per-addon shared RAM keyed by addon_id;
-        // the load-once guard makes the seed idempotent so a second instance
-        // start of the same addon does not reload/clobber live state. A genuine
-        // DB ERROR FAILS start: running on phantom-empty state would let on_start
-        // overwrite/invalidate persisted durable data (an empty store is Ok with
-        // 0 rows, which is fine - only a real read failure aborts start).
-        let outcome =
-            state_flusher::load_addon(&self.db, state_store::AddonStateStore::global(), addon_id)
-                .map_err(|e| {
-                anyhow::anyhow!(
-                    "addon '{}' start aborted: cannot load persisted durable state: {}",
-                    addon_id,
-                    e
-                )
-            })?;
-        if !outcome.already_loaded
-            && (outcome.loaded > 0
-                || outcome.skipped_quota > 0
-                || outcome.skipped_value_too_large > 0
-                || outcome.skipped_present > 0)
-        {
-            info!(
-                "addon state: loaded {} durable entr(ies) for '{}' (skipped: {} oversized, {} over-quota, {} already-present)",
-                outcome.loaded,
-                addon_id,
-                outcome.skipped_value_too_large,
-                outcome.skipped_quota,
-                outcome.skipped_present
-            );
+        let tick = ServiceTick::of(&manifest);
+        let cap = self.pool_cap(&manifest);
+        let org_key = worker_org(org_id.as_deref()).to_owned();
+        let service_key = (addon_id.to_owned(), org_key.clone());
+        if tick.is_some() {
+            if self.runtime_state(addon_id).is_some()
+                || crate::db::repository::get_addon_enabled(&self.db, addon_id)? != Some(true)
+            {
+                bail!("addon '{addon_id}' is unavailable for service start");
+            }
+            if let Some(running) = self.service_tasks.lock().get(&service_key) {
+                return Ok(running.instance_id.clone());
+            }
+        }
+        let moved = || anyhow::anyhow!("addon '{addon_id}' was updated while it started");
+        match self.activate_for_org(addon_id, &org_key, generation, &manifest) {
+            Ok(()) => {}
+            Err(e) if e.is::<GenerationMoved>() => return Err(moved()),
+            Err(e) => return Err(e),
         }
 
-        // Buduj w pełni zainicjalizowaną instancję główną przez wspólny builder
-        // (ta sama ścieżka co workery puli - instancje są wymienne).
-        let addon_instance = self.build_ready_instance(
+        // Built by the same builder as the pool's workers (instances are
+        // interchangeable) and counted against the same cap. An idle worker
+        // gives up its place; a service, which the cap must never keep from
+        // running, takes one over the cap when every place is lent out, and
+        // the workers over it are dropped as they come back.
+        let counted = if tick.is_some() {
+            self.reserve_service(addon_id, generation, cap)
+        } else {
+            self.reserve_or_evict(addon_id, &org_key, generation, cap)
+        };
+        if !counted {
+            if self.pool_generation(addon_id) != generation {
+                return Err(moved());
+            }
+            bail!("addon '{addon_id}' already runs its limit of {cap} workers");
+        }
+        let built = self.build_ready_instance(
             addon_id,
             user_id.clone(),
             org_id.clone(),
@@ -2391,7 +4247,17 @@ impl AddonManager {
             // A freshly started instance has not been lent to a caller yet;
             // `take_idle_instance` rewrites this the moment it is.
             AddonCallProvenance::addon(),
-        )?;
+            BackgroundPrincipal::started_for(&user_id),
+            generation,
+        );
+        let mut addon_instance = match built {
+            Ok(instance) => instance,
+            Err(e) => {
+                self.unreserve_worker(addon_id, generation);
+                return Err(e);
+            }
+        };
+        addon_instance.counted = true;
         let instance_id = addon_instance.instance_id.clone();
 
         info!(
@@ -2403,31 +4269,70 @@ impl AddonManager {
         );
 
         // Zaktualizuj status instancji w DB
-        {
-            let conn = self.db.write().unwrap();
-            conn.execute(
+        let recorded = (|| -> Result<()> {
+            let mut conn = self.db.write()?;
+            let tx = conn.transaction()?;
+            if tick.is_some() {
+                tx.execute(
+                    "INSERT INTO addon_service_orgs (addon_id, org_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                    [addon_id, &org_key],
+                )?;
+            }
+            tx.execute(
                 "INSERT INTO addon_instances (addon_id, instance_id, instance_name, status, created_by, started_at) \
                  VALUES (?1, ?2, ?3, 'running', ?4, datetime('now'))",
                 rusqlite::params![addon_id, &instance_id, format!("{}-{}", addon_id, &instance_id[..8]), user_id],
-            ).map_err(|e| anyhow::anyhow!("Nie udało się zapisać instancji w DB: {e}"))?;
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(e) = recorded {
+            self.unreserve_worker(addon_id, generation);
+            drop(addon_instance);
+            self.abandon_instance(&instance_id);
+            bail!("Nie udało się zapisać instancji w DB: {e}");
         }
 
-        // Policz instancję główną w limicie puli (idle w mapie + wypożyczone).
-        *self
-            .instance_total
-            .lock()
-            .entry(addon_id.to_string())
-            .or_insert(0) += 1;
-
-        // Dodaj do mapy instancji
-        self.instances
-            .lock()
-            .entry(addon_id.to_string())
-            .or_default()
-            .push(addon_instance);
+        // Pooled and counted against the pool cap (idle in the map plus lent
+        // out) only while the generation it was built in is current: a
+        // runtime swap during the start made it the old addon's. A service
+        // instance enters the map together with its loop and its
+        // reservation: published alone, it would be idle and open to a borrow
+        // or an eviction before its loop owned it.
+        let service_token = {
+            let mut instances = self.instances.lock();
+            if addon_instance.generation != self.pool_generation(addon_id) {
+                drop(instances);
+                drop(addon_instance);
+                self.abandon_instance(&instance_id);
+                return Err(moved());
+            }
+            self.seed_starter(addon_id, &addon_instance);
+            let mut tasks = tick.map(|_| self.service_tasks.lock());
+            let token = tasks.as_mut().map(|tasks| {
+                let token = tokio_util::sync::CancellationToken::new();
+                tasks.insert(
+                    service_key,
+                    ServiceTask {
+                        instance_id: instance_id.clone(),
+                        started_at: std::time::Instant::now(),
+                        token: token.clone(),
+                        generation: addon_instance.generation,
+                    },
+                );
+                self.service_instance_ids.lock().insert(instance_id.clone());
+                token
+            });
+            instances
+                .entry(addon_id.to_string())
+                .or_default()
+                .push(addon_instance);
+            token
+        };
 
         // Opublikuj event
         self.event_bus.publish(Event {
+            org_id: org_key.clone(),
             event_type: "addon.started".to_string(),
             source_addon: Some(addon_id.to_string()),
             source_user: user_id,
@@ -2443,30 +4348,15 @@ impl AddonManager {
         // ktory periodycznie wola `on_tick(timestamp_ms)` na trzymanej
         // instancji. Persistent state w guest memory zostaje miedzy tickami.
         // Cancel token w `service_tasks` pozwala stop_addon zatrzymac petle.
-        let manifest_for_service = self.load_addon_manifest(addon_id).ok();
-        if let Some(manifest) = manifest_for_service.as_ref() {
-            if let Some(service) = manifest.service.as_ref() {
-                if service.enabled {
-                    if let Some(interval_ms) = service.tick_interval_ms {
-                        if interval_ms > 0 {
-                            let fuel = service.tick_fuel_budget.unwrap_or(DEFAULT_TICK_FUEL_BUDGET);
-                            let timeout_ms = service.tick_timeout_ms;
-                            self.spawn_service_tick_loop(
-                                addon_id.to_string(),
-                                instance_id.clone(),
-                                interval_ms,
-                                fuel,
-                                timeout_ms,
-                            );
-                        }
-                    }
-                }
-            }
+        if let (Some(token), Some(tick)) = (service_token, tick) {
+            self.spawn_service_tick_loop(
+                addon_id.to_string(),
+                instance_id.clone(),
+                org_key,
+                token,
+                tick,
+            );
         }
-
-        // Reactivate non-gated aliases owned by this addon. Gated aliases
-        // stay parked until policy engine / admin flips them on.
-        self.activate_aliases_owned_by_addon(addon_id);
 
         info!(
             "Addon '{}' uruchomiony, instance_id={}",
@@ -2508,12 +4398,8 @@ impl AddonManager {
             if !manifest.runs_service() {
                 continue;
             }
-            match self.start_addon(&a.addon_id, None, None) {
-                Ok(iid) => info!(
-                    "auto_start_services: '{}' uruchomiony, instance_id={}",
-                    a.addon_id, iid
-                ),
-                Err(e) => warn!("auto_start_services: '{}' fail: {}", a.addon_id, e),
+            if let Err(e) = self.start_active_services(&a.addon_id) {
+                warn!("auto_start_services: '{}' fail: {}", a.addon_id, e);
             }
         }
     }
@@ -2534,6 +4420,7 @@ impl AddonManager {
                 return;
             }
         };
+        self.restore_runtime_failures(&addons);
         let mut registered = 0usize;
         for a in &addons {
             if !a.is_enabled {
@@ -2559,13 +4446,21 @@ impl AddonManager {
                         "register_installed_runtimes: '{}' manifest niepoprawny: {}",
                         a.addon_id, e
                     );
+                    self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
                     continue;
                 }
             };
+            // Every refusal leaves the addon Failed: a PanelOpen then hears
+            // AddonUnloaded instead of reaching a runtime that is not there.
+            if !manifest.is_native() && self.admit_for_registration(&a.addon_id).is_err() {
+                self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
+                continue;
+            }
             let mut tools = self.registered_tools.write();
             if !tools.iter().any(|t| t.addon_id == a.addon_id) && !manifest.tools.is_empty() {
                 let Ok((package_id, _)) = self.addon_package_ref(&a.addon_id) else {
                     drop(tools);
+                    self.set_runtime_state(&a.addon_id, Some(RuntimeState::Failed));
                     continue;
                 };
                 for tool in &manifest.tools {
@@ -2596,6 +4491,7 @@ impl AddonManager {
                     a.addon_id, e
                 ),
             }
+            self.registered_outside_swap(&a.addon_id);
             registered += 1;
         }
         info!(
@@ -2709,6 +4605,17 @@ impl AddonManager {
         );
     }
 
+    /// The lock one enable/disable toggle of `addon_id` holds as a unit: the
+    /// read of the old flag, the write, [`Self::apply_enabled`] and the native
+    /// hook. Taken before every other lock of the addon.
+    pub fn toggle_gate(&self, addon_id: &str) -> Arc<Mutex<()>> {
+        self.apply_gates
+            .lock()
+            .entry(addon_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
     /// Toggle `is_enabled` flagi w DB + runtime side-effects:
     /// - `enabled = false`: zatrzymuje wszystkie running instances tego addonu
     ///   (anulujac service tick loops). Konfiguracja zostaje w DB, mozna
@@ -2720,26 +4627,74 @@ impl AddonManager {
     /// disable, starts one on enable. Without this a toggle only flipped the DB
     /// row - a disabled addon kept ticking and an enabled one stayed idle until
     /// the next process start.
+    ///
+    /// `enabled` is the flag the caller wrote, holding [`Self::toggle_gate`]
+    /// from its read of the old flag through this apply and its hooks, so
+    /// toggles of one addon never interleave. The re-read below is only a
+    /// safety net for a flag written outside a toggle: the apply acts while
+    /// the stored flag still says what the caller wrote.
     pub fn apply_enabled(&self, addon_id: &str, enabled: bool) -> Result<()> {
-        if !enabled {
-            let instance_ids: Vec<String> = {
-                let instances = self.instances.lock();
-                instances
-                    .get(addon_id)
-                    .map(|v| v.iter().map(|i| i.instance_id.clone()).collect())
-                    .unwrap_or_default()
-            };
-            for iid in instance_ids {
-                if let Err(e) = self.stop_addon(&iid) {
-                    warn!("apply_enabled stop '{}': {}", iid, e);
-                }
+        match crate::db::repository::get_addon_enabled(&self.db, addon_id) {
+            Ok(current) if current != Some(enabled) => return Ok(()),
+            Ok(_) => {}
+            // A disable whose flag was just written stops even when the
+            // re-read fails: a running service the database calls disabled
+            // is the one outcome no retry would repair. A start re-reads the
+            // flag itself, so an enable has nothing to fall back to.
+            Err(e) if !enabled => {
+                warn!("apply_enabled '{}': flag re-read failed, stopping: {e:#}", addon_id);
             }
+            Err(e) => return Err(e.into()),
+        }
+        if !enabled {
+            // Read before the stop, which may wait seconds for a tick.
+            let disabled = self.pool_generation(addon_id);
+            if let Err(e) = self.stop_addon_instances(addon_id) {
+                warn!("apply_enabled stop '{}': {}", addon_id, e);
+            }
+            self.end_disabled_generation(addon_id, disabled);
             return Ok(());
         }
-        if self.load_addon_manifest(addon_id)?.runs_service() {
-            self.start_addon(addon_id, None, None)?;
+        self.start_active_services(addon_id)
+    }
+
+    /// The end of a disable's stop, whatever it found: with no instance in
+    /// the map (every worker lent out, or none built yet) no stop ran, so
+    /// nothing waited for an activation in flight or moved the generation.
+    /// An activation finishes first and its aliases go after it; a worker
+    /// lent out comes back to a newer generation and is dropped, with its
+    /// subscriptions. A service loop the stop did not see (one an
+    /// organization's first call started while the disable ran) ends with
+    /// the generation, like at every other generation end: left registered,
+    /// a later enable would take it for a running service.
+    ///
+    /// `disabled` is the generation the disable found before its stop. Only
+    /// loops built in it or before end: a loop of a newer generation was
+    /// started after the flag went back on (a sync swap of the runtime
+    /// re-enabled it), and that generation is left running, its aliases
+    /// with it.
+    fn end_disabled_generation(&self, addon_id: &str, disabled: u64) {
+        let gate = self.activation_gate(addon_id);
+        let _activation = gate.lock();
+        let ended = {
+            let _instances = self.instances.lock();
+            let newer_serves = self
+                .service_tasks
+                .lock()
+                .iter()
+                .any(|((addon, _), task)| addon == addon_id && task.generation > disabled);
+            for instance_id in self.cancel_service_tasks(addon_id, Some(disabled)) {
+                self.service_instance_ids.lock().remove(&instance_id);
+            }
+            if !newer_serves {
+                self.end_pool_generation(addon_id);
+                self.instance_total.lock().remove(addon_id);
+            }
+            !newer_serves
+        };
+        if ended {
+            self.deactivate_aliases_owned_by_addon(addon_id);
         }
-        Ok(())
     }
 
     /// Spawnuje petle tickow dla addonu w trybie service. Loop dziala dopóki
@@ -2752,23 +4707,20 @@ impl AddonManager {
     /// odzyskac sprawnosc przy nastepnym ticku. Crash z fuel exhaustion =
     /// trap, instancja zostaje porzucona, w przyszlosci moglibyśmy ja
     /// odtworzyc; MVP zostawia kierownikowi (admin) decyzje przez logi.
+    ///
+    /// The loop's task and the instance's service reservation are
+    /// registered by `start_addon` together with the instance itself.
     fn spawn_service_tick_loop(
         &self,
         addon_id: String,
         instance_id: String,
-        interval_ms: u64,
-        fuel_per_tick: u64,
-        timeout_ms: Option<u64>,
+        org_key: String,
+        token: tokio_util::sync::CancellationToken,
+        tick: ServiceTick,
     ) {
-        let token = tokio_util::sync::CancellationToken::new();
-        self.service_tasks
-            .lock()
-            .insert(instance_id.clone(), token.clone());
-        // Rezerwuj tę instancję dla pętli serwisowej - user-calls (call_tool/
-        // call_panel_open) jej nie wezmą, więc tick i obsługa żądań się nie biją.
-        self.service_instance_ids.lock().insert(instance_id.clone());
-
+        let ServiceTick { interval_ms, fuel: fuel_per_tick, timeout_ms } = tick;
         let manager_instances = self.instances.clone();
+        let manager_generations = self.pool_generations.clone();
         let event_bus = self.event_bus.clone();
         let addon_id_for_log = addon_id.clone();
         let instance_id_for_log = instance_id.clone();
@@ -2799,6 +4751,8 @@ impl AddonManager {
                         let res = tokio::task::block_in_place(|| {
                             Self::call_tick_static(
                                 &manager_instances,
+                                &manager_generations,
+                                &event_bus,
                                 &addon_id_for_log,
                                 &instance_id_for_log,
                                 fuel_per_tick,
@@ -2811,11 +4765,17 @@ impl AddonManager {
                             tick_started.elapsed(),
                         );
                         if let Err(e) = res {
+                            // A stop or a swap during this tick cancelled the
+                            // loop and dropped its instance: no tick error.
+                            if token.is_cancelled() {
+                                break;
+                            }
                             warn!(
                                 "on_tick failed for '{}' (instance={}): {}",
                                 addon_id_for_log, instance_id_for_log, e
                             );
                             event_bus.publish(Event {
+                                org_id: org_key.clone(),
                                 event_type: "addon.tick_error".to_string(),
                                 source_addon: Some(addon_id_for_log.clone()),
                                 source_user: None,
@@ -2840,11 +4800,17 @@ impl AddonManager {
     /// tasku - przekazujemy Arc'i pól bezposrednio.
     fn call_tick_static(
         instances_map: &Arc<Mutex<HashMap<String, Vec<AddonInstance>>>>,
+        generations: &Mutex<HashMap<String, PoolGeneration>>,
+        event_bus: &EventBus,
         addon_id: &str,
         instance_id: &str,
         fuel_per_tick: u64,
         timeout_ms: Option<u64>,
     ) -> Result<()> {
+        let stale = || {
+            host_functions::events::cleanup_instance_subscriptions(event_bus, instance_id);
+            anyhow::anyhow!("instance '{instance_id}' belongs to an older pool generation, dropped")
+        };
         // Wyciagnij instancje (lock briefly)
         let mut addon_instance = {
             let mut instances = instances_map.lock();
@@ -2857,7 +4823,22 @@ impl AddonManager {
                 .ok_or_else(|| {
                     anyhow::anyhow!("instance '{}' nie znaleziona w mapie", instance_id)
                 })?;
-            addon_instances.remove(pos)
+            let instance = addon_instances.remove(pos);
+            if instance.generation != current_generation(generations, addon_id) {
+                drop(instances);
+                drop(instance);
+                return Err(stale());
+            }
+            // A stop that gave up on a tick does not end it: the retired
+            // instance may still be in its guest, holding work the next tick
+            // of the same organization would take again. This tick is
+            // skipped, under the lock its return takes, until it is back.
+            let org = worker_org(instance.store.data().org_id.as_deref());
+            if Self::retired_service_out(generations, addon_id, org) {
+                addon_instances.insert(pos, instance);
+                return Ok(());
+            }
+            instance
         };
 
         // Refuel - kazdy tick dostaje swiezy budzet. Silent failure tutaj
@@ -2869,11 +4850,11 @@ impl AddonManager {
                 addon_id, instance_id, e
             );
             // Wloz instancje z powrotem zeby stop_addon mogl ja znalezc.
-            instances_map
-                .lock()
-                .entry(addon_id.to_string())
-                .or_default()
-                .push(addon_instance);
+            if let Some((refused, retired)) =
+                Self::pool_return(instances_map, generations, addon_id, addon_instance)
+            {
+                return Err(Self::drop_returned_service(refused, retired, stale));
+            }
             return Err(anyhow::anyhow!("refuel_store: {e}"));
         }
 
@@ -2885,6 +4866,11 @@ impl AddonManager {
         // fuel (refuel_store powyzej), wiec na nim deadline jest pomijany.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         runtime::set_call_epoch_deadline(&mut addon_instance.store, timeout_ms);
+
+        // A tick is the addon's own background work: it runs as the service's
+        // starter and its UI messages go to every tab of that user with the
+        // panel open, never to whichever caller the instance last served.
+        addon_instance.enter_background();
 
         // Lifecycle on_tick (export name from language adapter)
         let tick_export = addon_instance.language_adapter.export_on_tick();
@@ -2911,127 +4897,272 @@ impl AddonManager {
 
         // Wloz z powrotem nawet przy bledzie - pojedyncza nieudana tura nie
         // zabija service (np. transient error w dispatch'u host_function).
-        instances_map
-            .lock()
-            .entry(addon_id.to_string())
-            .or_default()
-            .push(addon_instance);
+        // An instance of an older generation is dropped instead.
+        if let Some((refused, retired)) =
+            Self::pool_return(instances_map, generations, addon_id, addon_instance)
+        {
+            return Err(Self::drop_returned_service(refused, retired, stale));
+        }
 
         res
     }
 
-    /// Calls on_panel_open on a running addon instance. The addon emits
+    /// Drops a service instance its tick could not return to the pool. One a
+    /// stop retired while the tick ran still gets the `on_stop` that stop
+    /// could not run; its registries and count were settled by the stop.
+    fn drop_returned_service(
+        mut instance: AddonInstance,
+        retired: bool,
+        stale: impl FnOnce() -> anyhow::Error,
+    ) -> anyhow::Error {
+        if retired {
+            Self::stop_retired(&mut instance);
+        }
+        drop(instance);
+        stale()
+    }
+
+    /// Calls on_panel_open on a worker of `org_id`, built for this open when
+    /// the organization has none idle. The addon emits
     /// PanelShell/SlotContent/StateSnapshot for the requested panel without
-    /// restarting. Returns Ok(true) if the export existed and was called,
-    /// Ok(false) if the addon doesn't export on_panel_open (legacy addon).
+    /// restarting. Returns Ok(true) if the export was called, or the addon
+    /// exports no `on_panel_open` at all but the worker was built for this
+    /// open (its `on_start` rendered the panel); Ok(false) when it has no
+    /// export and the worker had served before, and
+    /// [`PanelOpenSignatureUnsupported`] for an export of
+    /// any other shape than
+    /// `on_panel_open(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len) -> i32`.
     pub fn call_panel_open(
         &self,
         addon_id: &str,
         panel_id: &str,
         epoch: u64,
         user_id: Option<String>,
+        org_id: &str,
+        stamp: Option<ui_session::UiCallStamp>,
+        ctx: Option<&tentaflow_sdk_spec::protocol::ui::panel::PanelOpenContext>,
     ) -> Result<bool> {
-        // Wypożycz worker z puli (rośnie do limitu, bez 3s busy-loopa). Instancja
-        // serwisowa jest pomijana, więc panel nie kłóci się z on_tick.
-        // A panel render is the dashboard driving the addon's UI, not the addon
-        // starting work of its own - but nothing here re-enters core through a
-        // model host-fn, so the ordinary addon stamp is the accurate one.
+        // The context the addon reads is the browser's, with the two fields
+        // only Core knows for certain put right: the authenticated user (the
+        // page's claim is not trusted) and the epoch Core just assigned. The
+        // kept `__ui` values are browser input too: only `__ui` paths within
+        // the spec's caps reach the addon.
+        let ctx_bytes = match ctx {
+            Some(ctx) => {
+                let ctx = core_panel_open_context(ctx, epoch, user_id.as_deref());
+                Some(
+                    minicbor::to_vec(&ctx)
+                        .map_err(|e| anyhow::anyhow!("PanelOpenContext encode: {e}"))?,
+                )
+            }
+            None => None,
+        };
+        // Borrow a worker from the pool (it grows up to the cap). The service
+        // instance is skipped, so a panel open never competes with on_tick.
+        // The stamp sends the shell to the connection that opened the panel;
+        // without one (tests, tools) the render goes to every tab of the user.
+        let provenance = match stamp {
+            Some(stamp) => AddonCallProvenance::ui(stamp),
+            None => AddonCallProvenance::addon(),
+        };
         let (mut addon_instance, ephemeral) =
-            self.acquire_instance(addon_id, user_id, false, AddonCallProvenance::addon())?;
+            self.acquire_instance(addon_id, org_id, user_id, false, provenance)?;
+        let fresh = addon_instance.fresh;
 
-        // Cała praca WASM w domknięciu, żeby worker został ZWRÓCONY na każdej
-        // ścieżce (błąd też) - inaczej pula by się kurczyła / licznik przeciekał.
+        // All WASM work runs in this closure so the worker is RETURNED on every
+        // path, errors included - otherwise the pool would shrink and its
+        // count leak.
         let result = (|| -> Result<bool> {
             runtime::refuel_store(&mut addon_instance.store, DEFAULT_FUEL_LIMIT)?;
 
             let export_name = addon_instance.language_adapter.export_on_panel_open();
-            let has_export = addon_instance
+            if addon_instance
                 .instance
-                .get_typed_func::<(i32, i32, i64), i32>(&mut addon_instance.store, export_name)
-                .is_ok();
-
-            if has_export {
-                let on_panel_open = addon_instance
-                    .instance
-                    .get_typed_func::<(i32, i32, i64), i32>(
-                        &mut addon_instance.store,
-                        export_name,
-                    )?;
-
-                // Allocate guest memory for panel_id string
-                let alloc_fn = addon_instance
-                    .instance
-                    .get_typed_func::<i32, i32>(&mut addon_instance.store, "alloc")
-                    .map_err(|e| anyhow::anyhow!("alloc export missing: {e}"))?;
-
-                let panel_id_bytes = panel_id.as_bytes();
-                let ptr = alloc_fn.call(&mut addon_instance.store, panel_id_bytes.len() as i32)?;
-                if ptr < 0 {
-                    bail!("alloc returned invalid pointer for panel_id");
-                }
-
-                // Copy panel_id into guest memory
-                if let Some(memory) = addon_instance
-                    .instance
-                    .get_memory(&mut addon_instance.store, "memory")
-                {
-                    let mem = memory.data_mut(&mut addon_instance.store);
-                    let end = match (ptr as usize).checked_add(panel_id_bytes.len()) {
-                        Some(e) if e <= mem.len() => e,
-                        _ => {
-                            bail!("panel_id buffer exceeds guest memory");
-                        }
-                    };
-                    mem[ptr as usize..end].copy_from_slice(panel_id_bytes);
-                }
-
-                let call_result = on_panel_open.call(
+                .get_func(&mut addon_instance.store, export_name)
+                .is_none()
+            {
+                return Ok(fresh);
+            }
+            // `ctx` is the canonical CBOR of `PanelOpenContext` (len 0 when
+            // the open came from no browser).
+            let on_panel_open = addon_instance
+                .instance
+                .get_typed_func::<(i32, i32, i64, i32, i32), i32>(
                     &mut addon_instance.store,
-                    (ptr, panel_id_bytes.len() as i32, epoch as i64),
-                )?;
+                    export_name,
+                )
+                .map_err(|_| PanelOpenSignatureUnsupported {
+                    addon_id: addon_id.to_owned(),
+                })?;
 
-                // Dealloc
-                if let Ok(dealloc_fn) = addon_instance
-                    .instance
-                    .get_typed_func::<(i32, i32), ()>(&mut addon_instance.store, "dealloc")
-                {
-                    let _ = dealloc_fn.call(
-                        &mut addon_instance.store,
-                        (ptr, panel_id_bytes.len() as i32),
-                    );
+            let alloc_fn = addon_instance
+                .instance
+                .get_typed_func::<i32, i32>(&mut addon_instance.store, "alloc")
+                .map_err(|e| anyhow::anyhow!("alloc export missing: {e}"))?;
+            let memory = addon_instance
+                .instance
+                .get_memory(&mut addon_instance.store, "memory")
+                .ok_or_else(|| anyhow::anyhow!("memory export missing"))?;
+            // Copies `bytes` into a fresh guest buffer; (0, 0) for none.
+            let put = |store: &mut WasmStore<AddonState>, bytes: &[u8]| -> Result<(i32, i32)> {
+                if bytes.is_empty() {
+                    return Ok((0, 0));
                 }
+                let ptr = alloc_fn.call(&mut *store, bytes.len() as i32)?;
+                let end = usize::try_from(ptr)
+                    .ok()
+                    .and_then(|start| start.checked_add(bytes.len()))
+                    .filter(|end| *end <= memory.data(&*store).len())
+                    .ok_or_else(|| anyhow::anyhow!("alloc returned an invalid buffer"))?;
+                memory.data_mut(&mut *store)[ptr as usize..end].copy_from_slice(bytes);
+                Ok((ptr, bytes.len() as i32))
+            };
+            let (panel_ptr, panel_len) = put(&mut addon_instance.store, panel_id.as_bytes())?;
+            let (ctx_ptr, ctx_len) = match ctx_bytes.as_deref() {
+                Some(bytes) => put(&mut addon_instance.store, bytes)?,
+                None => (0, 0),
+            };
 
-                if call_result != 0 {
-                    warn!(
-                        "on_panel_open('{}', '{}') returned error: {}",
-                        addon_id, panel_id, call_result
-                    );
+            let call_result = on_panel_open.call(
+                &mut addon_instance.store,
+                (panel_ptr, panel_len, epoch as i64, ctx_ptr, ctx_len),
+            )?;
+
+            if let Ok(dealloc_fn) = addon_instance
+                .instance
+                .get_typed_func::<(i32, i32), ()>(&mut addon_instance.store, "dealloc")
+            {
+                for (ptr, len) in [(panel_ptr, panel_len), (ctx_ptr, ctx_len)] {
+                    if len > 0 {
+                        let _ = dealloc_fn.call(&mut addon_instance.store, (ptr, len));
+                    }
                 }
             }
 
-            Ok(has_export)
+            if call_result != 0 {
+                warn!(
+                    "on_panel_open('{}', '{}') returned error: {}",
+                    addon_id, panel_id, call_result
+                );
+            }
+            Ok(true)
         })();
 
         self.release_instance(addon_id, addon_instance, ephemeral);
         result
     }
 
+    /// Settles a service instance [`Self::stop_addon`] retired while its
+    /// tick ran, after taking its loop out of `service_tasks` (`orgs` are
+    /// the loop's organizations): its reservation goes, its organization
+    /// loses the starter and the count of `generation` loses it now, since
+    /// the tick's return drops it without touching either. The instance is
+    /// recorded stopped like any other: no tick of it is pooled again.
+    fn retire_service(&self, addon_id: &str, instance_id: &str, generation: u64, orgs: &[String]) {
+        self.service_instance_ids.lock().remove(instance_id);
+        self.unreserve_worker(addon_id, generation);
+        if let Some(pool) = self.pool_generations.lock().get_mut(addon_id) {
+            for org in orgs {
+                pool.starters.remove(org);
+            }
+        }
+        let recorded = self.db.write().map_err(anyhow::Error::new).and_then(|conn| {
+            conn.execute(
+                "UPDATE addon_instances SET status = 'stopped', stopped_at = datetime('now') WHERE instance_id = ?1",
+                rusqlite::params![instance_id],
+            )
+            .map_err(anyhow::Error::new)
+        });
+        if let Err(e) = recorded {
+            warn!(addon = addon_id, instance = instance_id, "retired service status: {e:#}");
+        }
+        for org in orgs {
+            self.event_bus.publish(Event {
+                org_id: org.clone(),
+                event_type: "addon.stopped".to_string(),
+                source_addon: Some(addon_id.to_string()),
+                source_user: None,
+                payload: serde_json::json!({
+                    "addon_id": addon_id,
+                    "instance_id": instance_id,
+                }),
+                timestamp: chrono::Utc::now(),
+            });
+        }
+    }
+
+    /// Stops every running instance of `addon_id` (pooled workers and the
+    /// service instance) through [`Self::stop_addon`], which takes an
+    /// INSTANCE id. Every instance is attempted; the first failure is
+    /// returned after the others were stopped.
+    pub fn stop_addon_instances(&self, addon_id: &str) -> Result<()> {
+        let mut instance_ids: Vec<String> = {
+            let instances = self.instances.lock();
+            instances
+                .get(addon_id)
+                .map(|v| v.iter().map(|i| i.instance_id.clone()).collect())
+                .unwrap_or_default()
+        };
+        // A service instance in a tick is out of the map; its loop is not.
+        for id in self.service_instance_ids_of(addon_id) {
+            if !instance_ids.contains(&id) {
+                instance_ids.push(id);
+            }
+        }
+        let mut first_error = None;
+        for instance_id in &instance_ids {
+            if let Err(e) = self.stop_addon(instance_id) {
+                warn!("stopping instance '{}' failed: {}", instance_id, e);
+                first_error.get_or_insert(e);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
     /// Zatrzymuje instancje addonu
     pub fn stop_addon(&self, instance_id: &str) -> Result<()> {
         info!("Zatrzymywanie instancji: {}", instance_id);
 
-        // Anuluj service tick loop (jesli ten instance ma service mode).
-        // Token wyzwala `select` w petli, ktora wychodzi cleanly bez
-        // szarpania trzymanej instancji - po cancel mozemy bezpiecznie
-        // wyciagnac instancje z mapy ponizej.
-        let had_service_token = if let Some(token) = self.service_tasks.lock().remove(instance_id) {
-            token.cancel();
-            true
-        } else {
-            false
+        // The activation gate comes before `instances`, so the addon is named
+        // first from the service registry or the map, neither held after.
+        // Two statements: a guard temporary lives to the end of its
+        // statement, so one chain would lock `instances` under
+        // `service_tasks`.
+        let owner = self
+            .service_tasks
+            .lock()
+            .iter()
+            .find(|(_, task)| task.instance_id == instance_id)
+            .map(|((addon, _), _)| addon.clone());
+        let owner = owner.or_else(|| {
+            self.instances
+                .lock()
+                .iter()
+                .find(|(_, pooled)| pooled.iter().any(|i| i.instance_id == instance_id))
+                .map(|(addon, _)| addon.clone())
+        });
+        let Some(owner) = owner else {
+            return Ok(());
         };
-        // Zdejmij rezerwację instancji serwisowej (no-op dla workerów puli).
-        self.service_instance_ids.lock().remove(instance_id);
+        // An activation in flight finishes before the stop decides what is
+        // left of the generation and its aliases, and none starts until then.
+        // Not held while waiting for a tick: that tick may itself activate.
+        let gate = self.activation_gate(&owner);
+
+        // Keep the entry until the worker is back. A concurrent stop of a
+        // sibling must not end the generation of a tick still in flight.
+        let had_service_token = self
+            .service_tasks
+            .lock()
+            .values()
+            .find(|task| task.instance_id == instance_id)
+            .is_some_and(|task| {
+                task.token.cancel();
+                true
+            });
+        // The service reservation stays until the instance is taken out of
+        // the map under the same lock: dropped earlier, the idle instance
+        // would be open to a borrow or an eviction in between.
 
         // P2 race fix (codex review): tick loop moze byc IN-FLIGHT, ze
         // wyciagnal juz instancje z mapy w call_tick_static. Cancel tokenu
@@ -3039,10 +5170,11 @@ impl AddonManager {
         // konczy WASM call i odda instancje. Czekamy do 5s na powrot
         // instancji do mapy. Po timeout: surface error - user moze
         // wyowulac stop ponownie.
-        let (mut instances, addon_id, pos) = {
+        let (_activation, mut instances, addon_id, pos) = {
             let mut attempt = 0u32;
             loop {
                 {
+                    let activation = gate.lock();
                     let mut instances = self.instances.lock();
                     let mut found = None;
                     for (aid, addon_instances) in instances.iter_mut() {
@@ -3055,7 +5187,48 @@ impl AddonManager {
                         }
                     }
                     if let Some((aid, p)) = found {
-                        break (instances, aid, p);
+                        break (activation, instances, aid, p);
+                    }
+                    if had_service_token && attempt >= SERVICE_STOP_ATTEMPTS {
+                        // Retired under the lock the tick's return takes:
+                        // the tick then stops the instance instead of
+                        // pooling it. A service with a registered loop
+                        // belongs to the current generation (every
+                        // generation end cancels the loops first), so its
+                        // count is that generation's. The loop's entry goes
+                        // in the same step: of two stops giving up at once,
+                        // only the one that took it settles the instance.
+                        let mut orgs = Vec::new();
+                        self.service_tasks.lock().retain(|(_, org), task| {
+                            if task.instance_id == instance_id {
+                                orgs.push(org.clone());
+                                return false;
+                            }
+                            true
+                        });
+                        let generation = orgs.first().map(|org| {
+                            let mut generations = self.pool_generations.lock();
+                            let current = generations.entry(owner.clone()).or_default();
+                            current.retired.insert(
+                                instance_id.to_owned(),
+                                RetiredService {
+                                    org: org.clone(),
+                                    since: std::time::Instant::now(),
+                                    reported: false,
+                                },
+                            );
+                            current.number
+                        });
+                        drop(instances);
+                        drop(activation);
+                        if let Some(generation) = generation {
+                            self.retire_service(&owner, instance_id, generation, &orgs);
+                        }
+                        bail!(
+                            "Instancja '{}' nie znaleziona po cancel tokenu \
+                             (czekano 5s na powrót z tick loop)",
+                            instance_id
+                        );
                     }
                 }
                 // Nie w mapie. Tylko instancja serwisowa może być IN-FLIGHT w
@@ -3065,13 +5238,6 @@ impl AddonManager {
                     return Ok(());
                 }
                 attempt += 1;
-                if attempt > 50 {
-                    bail!(
-                        "Instancja '{}' nie znaleziona po cancel tokenu \
-                         (czekano 5s na powrót z tick loop)",
-                        instance_id
-                    );
-                }
                 // 100ms × 50 = 5s window - wystarcza dla typowego tick
                 // (fuel limit 5M instrukcji + tick_timeout_ms default 30s
                 // jest watchdog ceiling). W praktyce tick wraca w ms.
@@ -3081,6 +5247,24 @@ impl AddonManager {
 
         // Pobierz instancje
         let mut addon_instance = instances.get_mut(&addon_id).unwrap().remove(pos);
+        let org = worker_org(addon_instance.store.data().org_id.as_deref()).to_owned();
+        if had_service_token {
+            self.service_tasks
+                .lock()
+                .retain(|_, t| t.instance_id != instance_id);
+        }
+        self.service_instance_ids.lock().remove(instance_id);
+        let keep_generation = self.service_running(&addon_id);
+        if keep_generation {
+            if addon_instance.counted {
+                self.unreserve_worker(&addon_id, addon_instance.generation);
+            }
+            if had_service_token {
+                if let Some(pool) = self.pool_generations.lock().get_mut(&addon_id) {
+                    pool.starters.remove(&org);
+                }
+            }
+        }
 
         // VULN-046: Jawnie zamknij polaczenia sieciowe przed drop instancji
         {
@@ -3096,14 +5280,13 @@ impl AddonManager {
             }
         }
 
-        // Anuluj aktywne strumienie LLM addonu - pump-taski sa abortowane, a
-        // porzucone strumienie backendu przerywaja generacje.
-        host_functions::llm::cleanup_addon_streams(&addon_id);
-
-        // M3b - porzucone konsumenty bus zwalniamy tak samo jak strumienie LLM:
-        // ich `bus_groups` DB row + fetch cursor musi zniknac natychmiast, nie
-        // czekac na idle-reaper (do 300s, patrz CONSUMER_IDLE_TIMEOUT).
-        host_functions::bus::cleanup_addon_consumers(&addon_id);
+        if !keep_generation {
+            host_functions::llm::cleanup_addon_streams(&addon_id);
+            if let Some(registry) = ui_session::global_registry() {
+                registry.streams().end_addon(&addon_id);
+            }
+            host_functions::bus::cleanup_addon_consumers(&addon_id);
+        }
 
         // Lifecycle on_stop (export name from language adapter)
         let stop_export = addon_instance.language_adapter.export_on_stop();
@@ -3120,17 +5303,28 @@ impl AddonManager {
             }
         }
 
-        // Zaktualizuj status w DB
-        {
-            let conn = self.db.write().unwrap();
-            conn.execute(
-                "UPDATE addon_instances SET status = 'stopped', stopped_at = datetime('now') WHERE instance_id = ?1",
-                rusqlite::params![instance_id],
-            ).map_err(|e| anyhow::anyhow!("Nie udało się zaktualizować statusu instancji: {e}"))?;
-        }
+        // A failed status write is reported at the end: the instance is out
+        // of the map already, and its subscriptions, the count and the
+        // generation must be put right whatever the database says.
+        let status = self
+            .db
+            .write()
+            .map_err(anyhow::Error::new)
+            .and_then(|conn| {
+                conn.execute(
+                    "UPDATE addon_instances SET status = 'stopped', stopped_at = datetime('now') WHERE instance_id = ?1",
+                    rusqlite::params![instance_id],
+                )
+                .map_err(anyhow::Error::new)
+            })
+            .map(|_| ())
+            .map_err(|e| e.context("Nie udało się zaktualizować statusu instancji"));
+
+        self.abandon_instance(instance_id);
 
         // Opublikuj event
         self.event_bus.publish(Event {
+            org_id: org,
             event_type: "addon.stopped".to_string(),
             source_addon: Some(addon_id.clone()),
             source_user: addon_instance.user_id,
@@ -3141,11 +5335,14 @@ impl AddonManager {
             timestamp: chrono::Utc::now(),
         });
 
+        if keep_generation {
+            return status;
+        }
+
         // Opróżnij workery puli tego addonu (POMIJAJĄC instancje serwisowe -
         // tych nie wolno wyrwać spod działającego ticka). Workery są wymienne,
         // stan trwały siedzi w scope-keyed storage, nie w pamięci WASM. Zamknij
-        // ich połączenia i wywołaj on_stop (best-effort). Licznik puli ustaw na
-        // liczbę zachowanych instancji serwisowych.
+        // ich połączenia i wywołaj on_stop (best-effort).
         if let Some(list) = instances.get_mut(&addon_id) {
             let svc = self.service_instance_ids.lock();
             let mut keep = Vec::new();
@@ -3157,7 +5354,6 @@ impl AddonManager {
                     drained.push(inst);
                 }
             }
-            let keep_len = keep.len();
             *list = keep;
             drop(svc);
             for mut w in drained {
@@ -3166,12 +5362,41 @@ impl AddonManager {
                 if let Ok(f) = w.instance.get_typed_func::<(), i32>(&mut w.store, se) {
                     let _ = f.call(&mut w.store, ());
                 }
+                self.abandon_instance(&w.instance_id);
             }
+        }
+        // Workers lent out right now belong to the pool just drained, its
+        // starter with them; the service instances kept form the new pool
+        // and give it their starter.
+        let previous = self.pool_generation(&addon_id);
+        self.end_pool_generation(&addon_id);
+        let generation = self.pool_generation(&addon_id);
+        // A stop swaps no code: the module compiled for the drained pool
+        // serves the next one (a swap advances the generation once more).
+        if let Some(entry) = self.compiled_modules.write().get_mut(&addon_id) {
+            if entry.0 == previous {
+                entry.0 = generation;
+            }
+        }
+        // The kept service instances are the new generation's whole count.
+        let kept_len = instances.get(&addon_id).map_or(0, Vec::len);
+        if kept_len == 0 {
+            self.instance_total.lock().remove(&addon_id);
+        } else {
             let mut totals = self.instance_total.lock();
-            if keep_len == 0 {
-                totals.remove(&addon_id);
-            } else {
-                totals.insert(addon_id.clone(), keep_len);
+            let cap = totals.get(&addon_id).map_or(kept_len, |c| c.cap);
+            totals.insert(
+                addon_id.clone(),
+                WorkerCount { generation, count: kept_len, cap },
+            );
+        }
+        if let Some(kept) = instances.get_mut(&addon_id) {
+            for inst in kept.iter_mut() {
+                inst.generation = generation;
+                inst.counted = true;
+            }
+            if let Some(first) = kept.first() {
+                self.seed_starter(&addon_id, first);
             }
         }
 
@@ -3211,35 +5436,73 @@ impl AddonManager {
         }
 
         info!("Instancja '{}' zatrzymana", instance_id);
-        Ok(())
+        status
     }
 
-    /// Wywoluje narzedzie addonu (dla LLM tool calling).
-    /// K4: Minimalizacja czasu trzymania lock - instancja jest wyjmowana z mapy
-    /// pod lockiem (krotko), WASM jest wykonywany poza lockiem, potem wkladana z powrotem.
+    /// Calls an addon tool (LLM tool calling) for `user_id` in `org_id`, the
+    /// organization whose data the call acts on; only a worker of that
+    /// organization serves it. The worker is taken from the pool under a short
+    /// lock and the guest runs outside it.
     pub fn call_tool(
         &self,
         addon_id: &str,
         tool_name: &str,
         params: serde_json::Value,
         user_id: &str,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
+        self.call_tool_inner(
+            addon_id,
+            tool_name,
+            tool_params_from_json(&params)?,
+            CallIdentity::User(user_id),
+            false,
+            AddonCallProvenance::addon(),
+            None,
+            org_id,
+            CallLimit::default(),
+        )
+        .and_then(|result| tool_result_to_json(&result))
+    }
+
+    /// Runs a panel action (`ui.<panel>.<action>`) for the connection named by
+    /// `stamp`: the messages the action renders go to that connection only,
+    /// stamped with its intent. Permission checks are those of [`Self::call_tool`].
+    ///
+    /// The guest runs under the deadline of the stamp's lane
+    /// (`ui_lanes::action_deadline`). On desktop a guest still running at it
+    /// is cut off: the call fails with [`CallDeadlineExceeded`] and the worker
+    /// is discarded. A blocking host function is not interrupted; the cut
+    /// comes when it returns to the guest. Mobile (wasmi) only measures.
+    pub fn call_ui_action(
+        &self,
+        addon_id: &str,
+        tool_name: &str,
+        params: tentaflow_sdk_spec::CborMap,
+        user_id: &str,
+        stamp: ui_session::UiCallStamp,
+    ) -> Result<tentaflow_sdk_spec::Value> {
+        let deadline = crate::dispatch::ui_lanes::action_deadline(stamp.lane);
+        // The session's organization, fixed when the call was admitted.
+        let org_id = stamp.org_id.clone();
         self.call_tool_inner(
             addon_id,
             tool_name,
             params,
             CallIdentity::User(user_id),
             false,
-            AddonCallProvenance::addon(),
+            AddonCallProvenance::ui(stamp),
             None,
-            None,
+            &org_id,
+            CallLimit::deadline(deadline),
         )
     }
 
-    /// [`Self::call_tool`] / [`Self::call_tool_preauthorized`] for a tool an agent
-    /// run calls from inside a flow run: the call carries that run (origin, and
-    /// its progress sink for the model calls the tool makes) and the
-    /// organisation the run acts in, which the worker must belong to.
+    /// [`Self::call_tool`] for a tool an agent run calls from inside a flow
+    /// run: the call carries that run (origin, and its progress sink for the
+    /// model calls the tool makes) and the organisation the run acts in,
+    /// which the worker must belong to. `preauthorized` skips the addon
+    /// permission check: the caller already adjudicated the grant.
     #[allow(clippy::too_many_arguments)]
     pub fn call_tool_in_run(
         &self,
@@ -3249,43 +5512,20 @@ impl AddonManager {
         user_id: &str,
         preauthorized: bool,
         parent: crate::flow_engine::dispatchers::ParentRun,
-        expected_org: Option<&str>,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         self.call_tool_inner(
             addon_id,
             tool_name,
-            params,
+            tool_params_from_json(&params)?,
             CallIdentity::User(user_id),
             preauthorized,
             AddonCallProvenance::nested(parent),
             None,
-            expected_org,
+            org_id,
+            CallLimit::default(),
         )
-    }
-
-    /// Like `call_tool` but skips the per-addon `"llm"` permission check because
-    /// the caller already adjudicated it (§3.13 B: the harness raised a grant
-    /// card and the operator chose AllowOnce / AllowForRun - neither persists a
-    /// grant the checker would see, so the in-line check is bypassed for this
-    /// pre-authorized retry). NEVER call without first gating the permission
-    /// yourself; the only caller is the harness tool_exec permission path.
-    pub fn call_tool_preauthorized(
-        &self,
-        addon_id: &str,
-        tool_name: &str,
-        params: serde_json::Value,
-        user_id: &str,
-    ) -> Result<serde_json::Value> {
-        self.call_tool_inner(
-            addon_id,
-            tool_name,
-            params,
-            CallIdentity::User(user_id),
-            true,
-            AddonCallProvenance::addon(),
-            None,
-            None,
-        )
+        .and_then(|result| tool_result_to_json(&result))
     }
 
     /// Invokes a tool as a GENUINE system call: the worker's `AddonState` runs
@@ -3296,23 +5536,28 @@ impl AddonManager {
     /// principal to adjudicate. This is for CORE-INTERNAL trusted reads only
     /// (e.g. the robot status refresh loop), NOT for LLM/user tool calls - those
     /// MUST keep per-user `permission_checker` gating via `call_tool` /
-    /// `call_tool_preauthorized`.
+    /// `call_tool_in_run`.
+    ///
+    /// `org_id` is the organization whose data the call acts on.
     pub fn call_tool_system(
         &self,
         addon_id: &str,
         tool_name: &str,
         params: serde_json::Value,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         self.call_tool_inner(
             addon_id,
             tool_name,
-            params,
+            tool_params_from_json(&params)?,
             CallIdentity::System,
             true,
             AddonCallProvenance::addon(),
             None,
-            None,
+            org_id,
+            CallLimit::default(),
         )
+        .and_then(|result| tool_result_to_json(&result))
     }
 
     /// Invokes a tool on behalf of an Admin Scheduler job.
@@ -3323,6 +5568,7 @@ impl AddonManager {
     /// point changes is the §2.5 stamp - everything the tool starts inside core
     /// (llm / stt / ingest / document parse) is reported as `scheduler` with the
     /// JOB as the actor, instead of an addon acting on its own initiative.
+    /// `org_id` is the job's organization: only a worker of it runs the job.
     pub fn call_tool_scheduled(
         &self,
         addon_id: &str,
@@ -3330,6 +5576,7 @@ impl AddonManager {
         params: serde_json::Value,
         user_id: Option<&str>,
         job_id: &str,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         let (identity, skip_permission_check) = match user_id {
             Some(uid) => (CallIdentity::User(uid), false),
@@ -3338,13 +5585,15 @@ impl AddonManager {
         self.call_tool_inner(
             addon_id,
             tool_name,
-            params,
+            tool_params_from_json(&params)?,
             identity,
             skip_permission_check,
             AddonCallProvenance::scheduler(job_id),
             None,
-            None,
+            org_id,
+            CallLimit::default(),
         )
+        .and_then(|result| tool_result_to_json(&result))
     }
 
     /// Invokes a tool for a BPMN Service task, as the instance initiator and
@@ -3369,13 +5618,15 @@ impl AddonManager {
         self.call_tool_inner(
             addon_id,
             tool_name,
-            params,
+            tool_params_from_json(&params)?,
             CallIdentity::User(user_id),
             false,
             AddonCallProvenance::process(stable_request_id),
             Some(stable_request_id),
-            Some(org_id),
+            org_id,
+            CallLimit::default(),
         )
+        .and_then(|result| tool_result_to_json(&result))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3383,13 +5634,14 @@ impl AddonManager {
         &self,
         addon_id: &str,
         tool_name: &str,
-        params: serde_json::Value,
+        params: tentaflow_sdk_spec::CborMap,
         identity: CallIdentity<'_>,
         skip_permission_check: bool,
         call_provenance: AddonCallProvenance,
         idempotency_key: Option<&str>,
-        expected_org: Option<&str>,
-    ) -> Result<serde_json::Value> {
+        org_id: &str,
+        limit: CallLimit,
+    ) -> Result<tentaflow_sdk_spec::Value> {
         // System calls carry no principal; user calls carry their user_id.
         let acquire_user = match identity {
             CallIdentity::System => None,
@@ -3407,9 +5659,10 @@ impl AddonManager {
             addon_id, tool_name, audit_user, system
         );
 
-        // Sprawdz uprawnienia uzytkownika (pomijane gdy harness już wydał zgodę
-        // lub gdy to system call - system call nie ma principala do adjudykacji,
-        // a uprawnienia host-fn rozstrzyga check_permission ścieżką CR-006).
+        // Check the user's permissions (skipped when the harness already
+        // granted the call, or for a system call: it has no principal to
+        // adjudicate, and host-fn permissions go through check_permission's
+        // CR-006 path).
         if !skip_permission_check {
             let perm_result = self
                 .permission_checker
@@ -3424,60 +5677,88 @@ impl AddonManager {
             }
         }
 
-        // Wypożycz worker z puli - rośnie do limitu, pomija instancję serwisową,
-        // bez dawnego 3s busy-loopa, który padał „zajęty" gdy tick trzymał
-        // jedyną instancję. `ephemeral` = worker burstowy (drop przy zwrocie).
-        // `system` ⇒ worker dostaje user_id=None + is_system_call=true na czas
-        // tego wywołania (mirror dawnej semantyki boot/service instancji).
+        // Borrow a worker from the pool: it grows up to the cap and skips the
+        // service instance, so a tick holding the only instance no longer
+        // makes the call fail as busy. `ephemeral` = a burst worker, dropped
+        // when returned. `system` gives the worker user_id=None +
+        // is_system_call=true for this call (the boot/service semantics).
         let (mut addon_instance, ephemeral) =
-            self.acquire_instance(addon_id, acquire_user, system, call_provenance)?;
+            self.acquire_instance(addon_id, org_id, acquire_user, system, call_provenance)?;
 
-        // The caller checked the addon's organization some time ago; the worker
-        // just borrowed is what actually runs, and an addon restarted under
-        // another organization in between would touch that organization's data.
-        if let Err(error) =
-            ensure_worker_org(addon_instance.store.data().org_id.as_deref(), expected_org)
-        {
-            self.release_instance(addon_id, addon_instance, ephemeral);
-            return Err(error);
-        }
-
-        // Refuel przed wywolaniem - workery są reużywane, więc każde wywołanie
-        // dostaje świeży budżet (refuel_store ustawia, nie dodaje).
+        // Refuel before the call: workers are reused, so every call gets a
+        // fresh budget (refuel_store sets it, it does not add).
         if let Err(e) = runtime::refuel_store(&mut addon_instance.store, DEFAULT_FUEL_LIMIT) {
             self.release_instance(addon_id, addon_instance, ephemeral);
             return Err(anyhow::anyhow!("refuel_store: {e}"));
         }
 
-        // Przygotuj dane wejsciowe jako JSON
-        let request_json = tool_request_json(tool_name, &params, audit_user, idempotency_key);
-        let request_bytes = serde_json::to_vec(&request_json)?;
+        let request_bytes = match tool_request_bytes(tool_name, params, audit_user, idempotency_key)
+        {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.release_instance(addon_id, addon_instance, ephemeral);
+                return Err(e);
+            }
+        };
 
-        // Wykonaj WASM poza lockiem
-        let result = (|| -> Result<serde_json::Value> {
-            // Pobierz alloc z guest
+        // The deadline counts from here: borrowing and building the worker is
+        // the host's time, not the handler's.
+        let deadline_ms = limit.deadline.map(|d| d.as_millis() as u64);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        match &limit.interrupt {
+            Some(interrupt) => runtime::set_call_interrupt(
+                &mut addon_instance.store,
+                interrupt.clone(),
+                deadline_ms,
+            ),
+            None => runtime::set_call_epoch_deadline(&mut addon_instance.store, deadline_ms),
+        }
+        // A guest call cut off by the deadline becomes the typed error the UI
+        // channel answers with `AddonTimeout`, one cut off by its interrupt
+        // the error a cancelled job ends with; anything else keeps its text.
+        let interrupted = || {
+            limit
+                .interrupt
+                .as_ref()
+                .is_some_and(CallInterrupt::is_raised)
+        };
+        let guest_err = |what: &str, e: runtime::WasmError| -> anyhow::Error {
+            if !runtime::is_deadline_trap(&e) {
+                anyhow::anyhow!("{what}: {e}")
+            } else if interrupted() {
+                anyhow::Error::new(CallInterrupted)
+            } else {
+                anyhow::Error::new(CallDeadlineExceeded {
+                    limit_ms: deadline_ms.unwrap_or_default(),
+                })
+            }
+        };
+
+        // Run the WASM outside any lock.
+        let result = (|| -> Result<tentaflow_sdk_spec::Value> {
+            // The guest's alloc export.
             let alloc_fn = addon_instance
                 .instance
                 .get_typed_func::<i32, i32>(&mut addon_instance.store, "alloc")
                 .map_err(|e| anyhow::anyhow!("Addon nie eksportuje funkcji alloc(): {e}"))?;
 
-            // Alokuj bufor wejsciowy w guest memory
+            // Allocate the input buffer in guest memory.
             let input_ptr = alloc_fn
                 .call(&mut addon_instance.store, request_bytes.len() as i32)
-                .map_err(|e| anyhow::anyhow!("Błąd alokacji pamięci guest: {e}"))?;
+                .map_err(|e| guest_err("Błąd alokacji pamięci guest", e))?;
 
-            // CR-004: Sprawdz poprawnosc wskaznika
+            // CR-004: check the pointer.
             if input_ptr < 0 {
                 bail!("alloc() zwrócił niepoprawny wskaźnik: {}", input_ptr);
             }
 
-            // Zapisz dane do guest memory
+            // Write the request into guest memory.
             let memory = addon_instance
                 .instance
                 .get_memory(&mut addon_instance.store, "memory")
                 .ok_or_else(|| anyhow::anyhow!("Brak eksportu 'memory' w module WASM"))?;
 
-            // CR-005: Sprawdz granice pamieci z checked_add
+            // CR-005: bounds-check with checked_add.
             let input_end = (input_ptr as usize)
                 .checked_add(request_bytes.len())
                 .ok_or_else(|| {
@@ -3495,13 +5776,13 @@ impl AddonManager {
             memory.data_mut(&mut addon_instance.store)[input_ptr as usize..input_end]
                 .copy_from_slice(&request_bytes);
 
-            // Alokuj bufor wyjsciowy (poczatkowo 64KB - retry po kodzie
-            // ABI_OUTPUT_BUFFER_TOO_SMALL powieki go do rozmiaru wymaganego
-            // przez guesta)
+            // Allocate the output buffer (64 KB at first; a retry after
+            // ABI_OUTPUT_BUFFER_TOO_SMALL grows it to the size the guest
+            // asks for).
             let mut out_cap: i32 = INITIAL_OUTPUT_CAP;
             let mut out_ptr = alloc_fn
                 .call(&mut addon_instance.store, out_cap)
-                .map_err(|e| anyhow::anyhow!("Błąd alokacji bufora wyjściowego: {e}"))?;
+                .map_err(|e| guest_err("Błąd alokacji bufora wyjściowego", e))?;
 
             if out_ptr < 0 {
                 bail!(
@@ -3510,10 +5791,10 @@ impl AddonManager {
                 );
             }
 
-            // Alokuj miejsce na dlugosc wyniku (4 bajty)
+            // Room for the result length (4 bytes).
             let out_len_ptr = alloc_fn
                 .call(&mut addon_instance.store, 4)
-                .map_err(|e| anyhow::anyhow!("Błąd alokacji out_len: {e}"))?;
+                .map_err(|e| guest_err("Błąd alokacji out_len", e))?;
 
             if out_len_ptr < 0 {
                 bail!(
@@ -3534,10 +5815,10 @@ impl AddonManager {
                     anyhow::anyhow!("Addon nie eksportuje funkcji {}(): {e}", req_export)
                 })?;
 
-            // Wykonaj on_request z retry semantyka: kod 3 = guest zglosil za
-            // maly bufor i wpisal wymagany rozmiar (u32 LE) do out_len_ptr;
-            // host realokuje bufor i powtarza. Trap/fuel-out na jakiejkolwiek
-            // probie = czysty blad, petla ograniczona do 3 prob.
+            // Run on_request with retry semantics: code 3 = the guest found
+            // the buffer too small and wrote the size it needs (u32 LE) to
+            // out_len_ptr; the host reallocates and retries. A trap or fuel-out
+            // on any attempt is a plain error; the loop is bounded to 3 tries.
             let mut attempts: u32 = 0;
             loop {
                 attempts += 1;
@@ -3552,7 +5833,7 @@ impl AddonManager {
                             out_len_ptr,
                         ),
                     )
-                    .map_err(|e| anyhow::anyhow!("Błąd wywołania on_request(): {e}"))?;
+                    .map_err(|e| guest_err("Błąd wywołania on_request()", e))?;
 
                 if result_code == 0 {
                     break;
@@ -3561,7 +5842,7 @@ impl AddonManager {
                     bail!("on_request() zwrócił błąd: {result_code}");
                 }
 
-                // CR-005: sprawdz granice pamieci przy odczycie wymaganej dlugosci
+                // CR-005: bounds-check reading the required length.
                 let mem_data = memory.data(&addon_instance.store);
                 let out_len_end = (out_len_ptr as usize).checked_add(4).ok_or_else(|| {
                     anyhow::anyhow!("Przepełnienie przy obliczaniu końca out_len")
@@ -3597,7 +5878,7 @@ impl AddonManager {
                     );
                 }
 
-                // Realokacja: stary bufor schodzi przed nowa alokacja.
+                // Reallocation: the old buffer is freed before the new one.
                 if let Ok(dealloc_fn) = addon_instance
                     .instance
                     .get_typed_func::<(i32, i32), ()>(&mut addon_instance.store, "dealloc")
@@ -3607,9 +5888,7 @@ impl AddonManager {
                 out_cap = required as i32;
                 out_ptr = alloc_fn
                     .call(&mut addon_instance.store, out_cap)
-                    .map_err(|e| {
-                        anyhow::anyhow!("Błąd alokacji poszerzonego bufora wyjściowego: {e}")
-                    })?;
+                    .map_err(|e| guest_err("Błąd alokacji poszerzonego bufora wyjściowego", e))?;
                 if out_ptr < 0 {
                     bail!(
                         "alloc() zwrócił niepoprawny wskaźnik wyjściowy: {}",
@@ -3618,10 +5897,15 @@ impl AddonManager {
                 }
             }
 
-            // Odczytaj dlugosc wyniku
+            // The handler is done; freeing its buffers below must not be cut
+            // off half way, which would leave the guest allocator torn.
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            runtime::clear_call_epoch_deadline(&mut addon_instance.store);
+
+            // Read the result length.
             let mem_data = memory.data(&addon_instance.store);
 
-            // CR-005: Sprawdz granice pamieci przy odczycie dlugosci
+            // CR-005: bounds-check reading the length.
             let out_len_end = (out_len_ptr as usize)
                 .checked_add(4)
                 .ok_or_else(|| anyhow::anyhow!("Przepełnienie przy obliczaniu końca out_len"))?;
@@ -3640,8 +5924,13 @@ impl AddonManager {
             if out_len < 0 {
                 bail!("out_len jest ujemny: {}", out_len);
             }
+            // The reply must lie inside the buffer the host handed out; a length
+            // past it would read guest memory the handler never wrote.
+            if out_len > out_cap {
+                bail!("out_len > out_cap ({} > {})", out_len, out_cap);
+            }
 
-            // CR-005: Sprawdz granice pamieci przy odczycie wyniku
+            // CR-005: bounds-check reading the result.
             let result_end = (out_ptr as usize)
                 .checked_add(out_len as usize)
                 .ok_or_else(|| anyhow::anyhow!("Przepełnienie przy obliczaniu końca wyniku"))?;
@@ -3653,13 +5942,14 @@ impl AddonManager {
                 );
             }
 
-            // Odczytaj wynik
+            // Read the result.
             let result_bytes = &mem_data[out_ptr as usize..result_end];
-            let result: serde_json::Value = serde_json::from_slice(result_bytes).map_err(|e| {
-                anyhow::anyhow!("Nie udało się zdekodować odpowiedzi z addonu: {e}")
-            })?;
+            let result: tentaflow_sdk_spec::Value =
+                host_functions::cbor_io::decode_cbor_exact(result_bytes).map_err(|_| {
+                    anyhow::anyhow!("addon reply of on_request is not one CBOR value")
+                })?;
 
-            // Zwolnij pamiec guest
+            // Free the guest buffers.
             if let Ok(dealloc_fn) = addon_instance
                 .instance
                 .get_typed_func::<(i32, i32), ()>(&mut addon_instance.store, "dealloc")
@@ -3675,10 +5965,24 @@ impl AddonManager {
             Ok(result)
         })();
 
-        // Zwróć worker do puli (lub zdropuj, jeśli burstowy ponad limit).
-        self.release_instance(addon_id, addon_instance, ephemeral);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        runtime::clear_call_epoch_deadline(&mut addon_instance.store);
 
-        // Loguj do audit
+        // A guest cut off mid-call may hold half-written memory (a lock flag,
+        // an allocator, a statement of its own SQL), so it never serves
+        // another call. Otherwise the worker goes back to the pool (or is
+        // dropped when it was a burst worker over the limit).
+        let cut_off = result.as_ref().err().is_some_and(|e| {
+            e.downcast_ref::<CallDeadlineExceeded>().is_some()
+                || e.downcast_ref::<CallInterrupted>().is_some()
+        });
+        if cut_off {
+            self.discard_instance(addon_id, addon_instance, ephemeral);
+        } else {
+            self.release_instance(addon_id, addon_instance, ephemeral);
+        }
+
+        // Audit the call.
         self.log_audit(addon_id, audit_user, "tool.call", Some(tool_name), None);
 
         result
@@ -3692,21 +5996,22 @@ impl AddonManager {
     ///
     /// ABI guest: ten sam co `call_tool` (`on_request(in_ptr, in_len, out_ptr,
     /// out_cap, out_len_ptr) -> i32`), z konwencja tool name = "block.{block_type}".
-    /// `envelope_json` to serialized FlowEnvelope; response to envelope JSON
-    /// po wykonaniu logiki bloku.
+    /// `envelope` is the serialized `FlowEnvelope`; it travels to the guest as
+    /// the CBOR params of its `ToolRequest`, and the reply (the envelope after
+    /// the block ran) comes back as JSON for the flow engine.
     #[allow(clippy::too_many_arguments)]
     pub fn invoke_block(
         &self,
         addon_id: &str,
         block_type: &str,
-        envelope_json: &[u8],
+        envelope: &serde_json::Value,
         user_id: Option<String>,
         org_id: Option<String>,
         fuel_budget: u64,
         deadline: Option<std::time::Instant>,
         correlation_id: Option<String>,
         parent: Option<crate::flow_engine::dispatchers::ParentRun>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<serde_json::Value> {
         info!(
             "Wywolanie flow blocku '{}.{}' (user_id={:?}, fuel={}, deadline={:?})",
             addon_id, block_type, user_id, fuel_budget, deadline
@@ -3727,15 +6032,33 @@ impl AddonManager {
             }
         }
 
-        let module = self.get_or_compile_module(addon_id)?;
+        let generation = self.pool_generation(addon_id);
+        let module = self.get_or_compile_module(addon_id, generation)?;
         let permissions = self.load_addon_permissions(addon_id)?;
         let manifest = self.load_addon_manifest(addon_id)?;
+        // A block runs guest code of `org_id` like any worker: its durable
+        // state, storage and aliases must be ready before it does, also in
+        // an organization no worker served since the restart.
+        match self.activate_for_call(addon_id, worker_org(org_id.as_deref()), generation, &manifest) {
+            Ok(()) => {}
+            Err(e) if e.is::<GenerationMoved>() => {
+                bail!("addon '{addon_id}' was updated while the block started")
+            }
+            Err(e) => return Err(e),
+        }
         let block_rt_id = manifest
             .runtime
             .clone()
             .unwrap_or_else(|| "wasmtime".to_string());
 
         let instance_id = format!("block-{}", uuid::Uuid::new_v4());
+        // The block instance lives for this call only: whatever it
+        // subscribed (in `_start` or the block itself) goes with it on every
+        // way out, a failed boot included.
+        let _subscriptions = SubscriptionsOf {
+            bus: &self.event_bus,
+            instance_id: &instance_id,
+        };
 
         // Fresh AddonState - odizolowane od running instances w `self.instances`.
         let state = AddonState {
@@ -3758,7 +6081,8 @@ impl AddonManager {
                 Some(parent) => AddonCallProvenance::nested(parent),
                 None => AddonCallProvenance::addon(),
             }
-            .with_correlation_id(correlation_id),
+            .with_correlation_id(correlation_id)
+            .for_code(module.code_generation),
             rate_limiter: None,
             net_manager: Arc::new(Mutex::new(
                 host_functions::network::NetworkConnectionManager::new(),
@@ -3768,9 +6092,8 @@ impl AddonManager {
             memory_limit: DEFAULT_MEMORY_LIMIT_BYTES,
             router: self.router.read().clone(),
             oauth_refresh_guard: self.oauth_refresh_guard.clone(),
-            ui_panels: Some(self.ui_panels.clone()),
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
+            wasi: runtime::guest_wasi(addon_id),
             #[cfg(any(target_os = "ios", target_os = "android"))]
             store_limits: wasmi::StoreLimitsBuilder::new()
                 .memory_size(DEFAULT_MEMORY_LIMIT_BYTES)
@@ -3799,7 +6122,7 @@ impl AddonManager {
             runtime::set_call_epoch_deadline(&mut store, timeout_ms);
         }
 
-        let instance = runtime::instantiate(&self.linker, &mut store, &module)?;
+        let instance = runtime::instantiate(&self.linker, &mut store, &module.module)?;
 
         // Language adapter for correct export names
         let block_adapter = runtime::adapter_for_runtime(&block_rt_id)
@@ -3826,18 +6149,16 @@ impl AddonManager {
             runtime::refuel_store(&mut store, fuel_budget)?;
         }
 
-        // Request: konwencja tool = "block.{block_type}", params = envelope JSON.
-        // Addon parsuje `params` jako FlowEnvelope-shaped Value.
-        let envelope_value: serde_json::Value = serde_json::from_slice(envelope_json)
-            .map_err(|e| anyhow::anyhow!("invoke_block: envelope_json nie jest valid JSON: {e}"))?;
-        let request_json = serde_json::json!({
-            "tool": format!("block.{}", block_type),
-            "params": envelope_value,
-            "user_id": user_id,
-        });
-        let request_bytes = serde_json::to_vec(&request_json)?;
+        // A block runs for its flow's user; without one it is a system call,
+        // named like the system calls of `call_tool_inner`.
+        let request_bytes = tool_request_bytes(
+            &format!("block.{block_type}"),
+            tool_params_from_json(envelope)?,
+            user_id.as_deref().unwrap_or("system"),
+            None,
+        )?;
 
-        let result = (|| -> Result<Vec<u8>> {
+        let result = (|| -> Result<serde_json::Value> {
             let alloc_fn = instance
                 .get_typed_func::<i32, i32>(&mut store, "alloc")
                 .map_err(|e| anyhow::anyhow!("brak alloc(): {e}"))?;
@@ -3984,7 +6305,10 @@ impl AddonManager {
                 bail!("output buffer poza guest memory");
             }
 
-            Ok(mem_data[out_ptr as usize..result_end].to_vec())
+            let reply: tentaflow_sdk_spec::Value =
+                host_functions::cbor_io::decode_cbor_exact(&mem_data[out_ptr as usize..result_end])
+                    .map_err(|_| anyhow::anyhow!("block reply is not one CBOR value"))?;
+            tool_result_to_json(&reply)
         })();
 
         // Reset epoch deadline - store jest efemeryczny (dropowany po bloku),
@@ -4008,35 +6332,53 @@ impl AddonManager {
     /// K5: Minimalizacja lock contention - zbierz instancje pod lockiem,
     /// wykonaj WASM poza lockiem, wloz z powrotem.
     pub fn handle_event(&self, event: Event) -> Result<()> {
-        let subscribers = self.event_bus.get_subscribers(&event.event_type);
+        let subscribers = self
+            .event_bus
+            .get_subscribers(&event.org_id, &event.event_type);
+        if subscribers.is_empty() {
+            return Ok(());
+        }
 
-        let event_json = serde_json::to_vec(&serde_json::json!({
-            "event_type": &event.event_type,
-            "source_addon": &event.source_addon,
-            "source_user": &event.source_user,
-            "payload": &event.payload,
-            "timestamp": event.timestamp.to_rfc3339(),
-        }))?;
+        // Core keeps the payload as JSON; the guest reads one CBOR `EventDelivery`.
+        let event_bytes = minicbor::to_vec(tentaflow_sdk_spec::EventDelivery {
+            event_type: event.event_type.clone(),
+            payload: tentaflow_sdk_spec::protocol::value_json::json_to_value(&event.payload)?,
+            source_addon: event.source_addon.clone(),
+            source_user: event.source_user.clone(),
+            timestamp_ms: event.timestamp.timestamp_millis(),
+        })
+        .map_err(|e| anyhow::anyhow!("encode EventDelivery: {e}"))?;
 
-        // K5: Zbierz instancje pod lockiem (krotko)
+        // K5: Zbierz instancje pod lockiem (krotko). An instance of an older
+        // pool generation runs no event: it is dropped.
         let mut extracted: Vec<(String, usize, AddonInstance)> = Vec::new();
+        let mut stale: Vec<AddonInstance> = Vec::new();
         {
             let mut instances = self.instances.lock();
             for subscriber in &subscribers {
+                let generation = self.pool_generation(&subscriber.addon_id);
                 if let Some(addon_instances) = instances.get_mut(&subscriber.addon_id) {
-                    if let Some(pos) = addon_instances
-                        .iter()
-                        .position(|i| i.instance_id == subscriber.instance_id)
-                    {
+                    if let Some(pos) = addon_instances.iter().position(|i| {
+                        i.instance_id == subscriber.instance_id
+                            && worker_org(i.store.data().org_id.as_deref()) == event.org_id
+                    }) {
                         let inst = addon_instances.remove(pos);
-                        extracted.push((subscriber.addon_id.clone(), pos, inst));
+                        if inst.generation == generation {
+                            extracted.push((subscriber.addon_id.clone(), pos, inst));
+                        } else {
+                            stale.push(inst);
+                        }
                     }
                 }
             }
         }
+        for old in stale {
+            self.abandon_instance(&old.instance_id);
+        }
         // Write lock zwolniony - inne watki moga operowac na mapie
 
         // Wykonaj WASM poza lockiem
+        let mut delivered = 0;
         for (addon_id, _pos, ref mut addon_instance) in &mut extracted {
             // Refuel - store wspoldzielony z tickami, ktore zostawiaja maly
             // budzet (patrz call_tool_inner).
@@ -4047,6 +6389,9 @@ impl AddonManager {
                 );
                 continue;
             }
+            // An event is background work of the subscribing instance, not a
+            // continuation of the call that last borrowed it.
+            addon_instance.enter_background();
             let event_export = addon_instance.language_adapter.export_on_event();
             if let Ok(on_event) = addon_instance
                 .instance
@@ -4057,7 +6402,7 @@ impl AddonManager {
                     .get_typed_func::<i32, i32>(&mut addon_instance.store, "alloc")
                 {
                     if let Ok(ptr) =
-                        alloc_fn.call(&mut addon_instance.store, event_json.len() as i32)
+                        alloc_fn.call(&mut addon_instance.store, event_bytes.len() as i32)
                     {
                         // CR-004: Sprawdz poprawnosc wskaznika
                         if ptr < 0 {
@@ -4070,7 +6415,7 @@ impl AddonManager {
                         {
                             let mem = memory.data_mut(&mut addon_instance.store);
                             // CR-005: Sprawdz granice z checked_add
-                            let end = match (ptr as usize).checked_add(event_json.len()) {
+                            let end = match (ptr as usize).checked_add(event_bytes.len()) {
                                 Some(e) if e <= mem.len() => e,
                                 _ => {
                                     warn!(
@@ -4080,11 +6425,13 @@ impl AddonManager {
                                     continue;
                                 }
                             };
-                            mem[ptr as usize..end].copy_from_slice(&event_json);
+                            mem[ptr as usize..end].copy_from_slice(&event_bytes);
                             if let Err(e) = on_event
-                                .call(&mut addon_instance.store, (ptr, event_json.len() as i32))
+                                .call(&mut addon_instance.store, (ptr, event_bytes.len() as i32))
                             {
                                 warn!("Blad wywolania on_event() dla '{}': {}", addon_id, e);
+                            } else {
+                                delivered += 1;
                             }
                         }
                     }
@@ -4092,15 +6439,17 @@ impl AddonManager {
             }
         }
 
-        // K5: Wloz instancje z powrotem do mapy
-        {
-            let mut instances = self.instances.lock();
-            for (addon_id, _pos, inst) in extracted {
-                instances.entry(addon_id).or_default().push(inst);
+        // K5: Wloz instancje z powrotem do mapy - only those of the current
+        // generation; an update during the event made the others stale.
+        // A worker over the cap (service loops took its place meanwhile) is
+        // dropped here like on any other return.
+        for (addon_id, _pos, inst) in extracted {
+            if let Some(old) = self.return_worker(&addon_id, inst) {
+                self.abandon_instance(&old.instance_id);
             }
         }
 
-        self.event_bus.record_delivery(subscribers.len() as u64);
+        self.event_bus.record_delivery(delivered);
 
         Ok(())
     }
@@ -4145,11 +6494,6 @@ impl AddonManager {
             .map(|t| t.package_id.clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn register_tool_for_test(&self, tool: ToolDefinition) {
-        self.registered_tools.write().push(tool);
-    }
-
     /// Installed names (`display_name`, else `name`) of the given instances;
     /// an unknown instance is absent.
     pub fn instance_labels(
@@ -4180,10 +6524,14 @@ impl AddonManager {
     // =========================================================================
 
     /// Pobiera skompilowany modul z cache lub kompiluje z WASM z DB
-    fn get_or_compile_module(&self, addon_id: &str) -> Result<WasmModule> {
-        // Sprawdz cache
-        if let Some(module) = self.compiled_modules.read().get(addon_id) {
-            return Ok(module.clone());
+    /// The module of `addon_id` for pool generation `generation`: cached when
+    /// it was compiled in that generation, compiled from the package
+    /// otherwise. Cached only while `generation` is current.
+    fn get_or_compile_module(&self, addon_id: &str, generation: u64) -> Result<CompiledAddon> {
+        if let Some((cached, module)) = self.compiled_modules.read().get(addon_id) {
+            if *cached == generation {
+                return Ok(module.clone());
+            }
         }
 
         // Tabela `addon_wasm` jest martwa od pierwszego commita - lifecycle
@@ -4191,6 +6539,9 @@ impl AddonManager {
         // pakiecie: packages/{package_id}/{package_version}/{wasm_file}.
         // Instancja przypina (package_id, package_version) w tabeli `addons`;
         // czytamy je i sciezke wasm z manifestu.
+        // Read before the code: a swap after it can only make the stamp
+        // older than the bytes, never newer.
+        let code_generation = self.code_generation(addon_id);
         let manifest = self.load_addon_manifest(addon_id)?;
         let (package_id, package_version) = self.addon_package_ref(addon_id)?;
 
@@ -4229,20 +6580,29 @@ impl AddonManager {
             )
         })?;
 
-        // Kompiluj modul
-        let module = runtime::compile_module(&self.engine, &wasm_bytes)?;
+        check_wire_rev(addon_id, &wasm_bytes)?;
+        let bundle = bundled::local_bundle(&package_id, &package_version);
+        let server_bundle = bundled::validate_executor(bundle, &wasm_bytes)?;
+        let module = CompiledAddon {
+            module: runtime::compile_module(&self.engine, &wasm_bytes)?,
+            server_bundle,
+            code_generation,
+        };
 
-        // Zapisz w cache
-        self.compiled_modules
-            .write()
-            .insert(addon_id.to_string(), module.clone());
+        let mut cache = self.compiled_modules.write();
+        if self.pool_generation(addon_id) == generation {
+            cache.insert(addon_id.to_string(), (generation, module.clone()));
+        }
+        drop(cache);
 
         Ok(module)
     }
 
     /// Laduje manifest addonu z DB (z kolumny manifest_json)
     fn load_addon_manifest(&self, addon_id: &str) -> Result<AddonManifest> {
-        let conn = self.db.read().unwrap();
+        // The pool error keeps its type: `is_store_unavailable` tells an
+        // outage from a broken package by it.
+        let conn = self.db.read()?;
         let manifest_content: String = conn
             .query_row(
                 "SELECT manifest_json FROM addons WHERE addon_id = ?1",
@@ -4265,7 +6625,7 @@ impl AddonManager {
     /// (addon_id, version) gdy kolumny puste (defensywnie; backfill v60 wypelnia
     /// istniejace wiersze, a install ustawia je dla nowych).
     fn addon_package_ref(&self, addon_id: &str) -> Result<(String, String)> {
-        let conn = self.db.read().unwrap();
+        let conn = self.db.read()?;
         let (pkg, ver, version): (String, String, String) = conn
             .query_row(
                 "SELECT package_id, package_version, version FROM addons WHERE addon_id = ?1",
@@ -4481,9 +6841,788 @@ fn fnv1a_hash(s: &str) -> i64 {
     utils::fnv1a_hash(s)
 }
 
+/// A WASM addon whose UI handlers take as long as a test needs, for the call
+/// deadline tests here and in `dispatch::ui_channel`.
+#[cfg(test)]
+pub(crate) mod deadline_fixture {
+    use super::*;
+
+    /// `on_request` looks at the request bytes:
+    /// - a `Z` (in the tool name) spins for 3 s in guest code, sleeping 10 ms
+    ///   per round through WASI so it burns no fuel;
+    /// - a `Y` blocks in ONE 3 s WASI `poll_oneoff`, a host call;
+    /// - otherwise it answers an empty CBOR map at once.
+    pub(crate) fn slow_addon_wat() -> String {
+        SLOW_ADDON_WAT.replace(
+            "WIRE_REV",
+            &revision_section(tentaflow_addon_wasm_check::WIRE_REV),
+        )
+    }
+
+    pub(crate) fn revision_section(rev: u32) -> String {
+        let bytes: String = rev
+            .to_le_bytes()
+            .iter()
+            .map(|b| format!("\\{b:02x}"))
+            .collect();
+        format!(r#"(@custom "tentaflow.wire_rev" "{bytes}")"#)
+    }
+
+    const SLOW_ADDON_WAT: &str = r#"
+(module
+  (import "wasi_snapshot_preview1" "poll_oneoff" (func $poll (param i32 i32 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "clock_time_get" (func $clock (param i32 i64 i32) (result i32)))
+  (memory (export "memory") 2)
+  (global $heap (mut i32) (i32.const 4096))
+  (func (export "alloc") (param $n i32) (result i32)
+    (local $p i32) (local $end i32)
+    global.get $heap
+    local.set $p
+    local.get $p
+    local.get $n
+    i32.add
+    i32.const 7
+    i32.add
+    i32.const -8
+    i32.and
+    local.set $end
+    (block $ok
+      (loop $grow
+        local.get $end
+        memory.size
+        i32.const 16
+        i32.shl
+        i32.le_u
+        br_if $ok
+        i32.const 1
+        memory.grow
+        drop
+        br $grow))
+    local.get $end
+    global.set $heap
+    local.get $p)
+  (func (export "dealloc") (param i32 i32))
+  WIRE_REV
+  (func $sleep (param $ns i64)
+    (i64.store (i32.const 1024) (i64.const 0))
+    (i32.store8 (i32.const 1032) (i32.const 0))
+    (i32.store (i32.const 1040) (i32.const 1))
+    (i64.store (i32.const 1048) (local.get $ns))
+    (i64.store (i32.const 1056) (i64.const 0))
+    (i32.store16 (i32.const 1064) (i32.const 0))
+    (drop (call $poll (i32.const 1024) (i32.const 1152) (i32.const 1) (i32.const 1200))))
+  (func $now (result i64)
+    (drop (call $clock (i32.const 1) (i64.const 0) (i32.const 1208)))
+    (i64.load (i32.const 1208)))
+  (func $has (param $p i32) (param $n i32) (param $c i32) (result i32)
+    (block $no
+      (loop $scan
+        (br_if $no (i32.eqz (local.get $n)))
+        (if (i32.eq (i32.load8_u (local.get $p)) (local.get $c))
+          (then (return (i32.const 1))))
+        (local.set $p (i32.add (local.get $p) (i32.const 1)))
+        (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+        (br $scan)))
+    (i32.const 0))
+  (func (export "on_request")
+    (param $in i32) (param $len i32) (param $out i32) (param $cap i32) (param $outlen i32)
+    (result i32)
+    (local $until i64)
+    (if (call $has (local.get $in) (local.get $len) (i32.const 90))
+      (then
+        (local.set $until (i64.add (call $now) (i64.const 3000000000)))
+        (block $done
+          (loop $spin
+            (br_if $done (i64.ge_u (call $now) (local.get $until)))
+            (call $sleep (i64.const 10000000))
+            (br $spin)))))
+    (if (call $has (local.get $in) (local.get $len) (i32.const 89))
+      (then (call $sleep (i64.const 3000000000))))
+    (i32.store8 (local.get $out) (i32.const 0xa0))
+    (i32.store (local.get $outlen) (i32.const 1))
+    (i32.const 0)))
+"#;
+
+    /// Installs the slow addon as `addon_id` (enabled, package on disk under
+    /// the test HOME) with the `llm` default granted, so any user may call
+    /// its tools. Call before `AddonManager::new`, which loads permissions.
+    pub(crate) fn install(db: &DbPool, addon_id: &str) {
+        install_module(db, addon_id, &slow_addon_wat());
+    }
+
+    /// A manager over a fresh database holding the slow addon as `addon_id`.
+    pub(crate) fn manager(addon_id: &str) -> (DbPool, AddonManager) {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        install(&db, addon_id);
+        let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+        let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+        (db, manager)
+    }
+
+    /// [`install`] with another module text.
+    pub(crate) fn install_module(db: &DbPool, addon_id: &str, wat: &str) {
+        let dir = bundled::package_dir(addon_id, "1.0.0");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("addon.wasm"), wat::parse_str(wat).unwrap()).unwrap();
+        let manifest = format!(
+            "[addon]\nid = \"{addon_id}\"\nname = \"Slow\"\nversion = \"1.0.0\"\n\
+             wasm_file = \"addon.wasm\"\n"
+        );
+        let conn = db.write().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO addons (addon_id, name, version, package_id, package_version, \
+             manifest_json, is_enabled) VALUES (?1, 'Slow', '1.0.0', ?1, '1.0.0', ?2, 1)",
+            rusqlite::params![addon_id, manifest],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO addon_permission_defaults (addon_id, permission_id, grant_mode) \
+             VALUES (?1, 'llm', 'allow')",
+            rusqlite::params![addon_id],
+        )
+        .unwrap();
+    }
+
+    /// Installs an addon with `[storage] sql` and one migration creating
+    /// `notes (v TEXT)`. Its `on_request` inserts a row and reads the table
+    /// back, and its `on_collab_access` reads the table and answers no
+    /// access; both fail with the host's code when a SQL call is refused.
+    /// Every worker subscribes to `probe.ping` in `on_start`, and its
+    /// `on_event` inserts a row.
+    pub(crate) fn install_sql(db: &DbPool, addon_id: &str) {
+        const INSERT: &str = "INSERT INTO notes (v) VALUES ('x')";
+        const SELECT: &str = "SELECT v FROM notes";
+        let sql_call = |name: &str, at: usize, text: &str| {
+            format!(
+                "(local.set $rc (call ${name} (i32.const {at}) (i32.const {len}) (i32.const 0) \
+                 (i32.const 0) (i32.const 100000) (i32.const 4096) (i32.const 600)))
+    (if (local.get $rc) (then (return (local.get $rc))))",
+                len = text.len()
+            )
+        };
+        let answer = "(i32.store8 (local.get $out) (i32.const 0xa1))
+    (i32.store8 (i32.add (local.get $out) (i32.const 1)) (i32.const 0x00))
+    (i32.store8 (i32.add (local.get $out) (i32.const 2)) (i32.const 0x80))
+    (i32.store (local.get $outlen) (i32.const 3))
+    (i32.const 0)";
+        let wat = format!(
+            r#"(module
+  (import "tentaflow" "sql_exec_v1" (func $exec (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "tentaflow" "sql_query_v1" (func $query (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "tentaflow" "event_subscribe" (func $subscribe (param i32 i32) (result i32)))
+  (memory (export "memory") 2)
+  (data (i32.const 512) "{INSERT}")
+  (data (i32.const 768) "{SELECT}")
+  (data (i32.const 896) "\a1\00\6aprobe.ping")
+  (func (export "on_start") (result i32)
+    (drop (call $subscribe (i32.const 896) (i32.const 13)))
+    (i32.const 0))
+  (func (export "on_event") (param i32 i32) (result i32)
+    (local $rc i32)
+    {insert}
+    (i32.const 0))
+  (global $heap (mut i32) (i32.const 4096))
+  (func (export "alloc") (param $n i32) (result i32)
+    (local $p i32)
+    (local.set $p (global.get $heap))
+    (global.set $heap (i32.and (i32.add (i32.add (local.get $p) (local.get $n)) (i32.const 7)) (i32.const -8)))
+    (local.get $p))
+  (func (export "dealloc") (param i32 i32))
+  {rev}
+  (func (export "on_request")
+    (param i32 i32) (param $out i32) (param i32) (param $outlen i32) (result i32)
+    (local $rc i32)
+    {insert}
+    {select}
+    (i32.store8 (local.get $out) (i32.const 0xa0))
+    (i32.store (local.get $outlen) (i32.const 1))
+    (i32.const 0))
+  (func (export "on_collab_access")
+    (param i32 i32) (param $out i32) (param i32) (param $outlen i32) (result i32)
+    (local $rc i32)
+    {select}
+    {answer}))"#,
+            rev = revision_section(tentaflow_addon_wasm_check::WIRE_REV),
+            insert = sql_call("exec", 512, INSERT),
+            select = sql_call("query", 768, SELECT),
+        );
+        install_module(db, addon_id, &wat);
+        let migrations = bundled::package_dir(addon_id, "1.0.0").join("migrations");
+        std::fs::create_dir_all(&migrations).unwrap();
+        std::fs::write(migrations.join("001_init.sql"), "CREATE TABLE notes (v TEXT);").unwrap();
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE addons SET manifest_json = manifest_json || ?2 WHERE addon_id = ?1",
+                rusqlite::params![
+                    addon_id,
+                    "\n[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n\
+                     [[permission]]\nid = \"sql.read\"\ndisplay_name = \"Read\"\n\
+                     [[permission]]\nid = \"sql.write\"\ndisplay_name = \"Write\"\n\
+                     [[permission]]\nid = \"events.subscribe\"\ndisplay_name = \"Events\"\n"
+                ],
+            )
+            .unwrap();
+    }
+
+    /// Rows of `notes` in the addon's SQL store of `org_id`.
+    pub(crate) fn sql_rows(addon_id: &str, org_id: &str) -> i64 {
+        let pool = crate::addon::storage_sql::open_addon_db(org_id, addon_id).expect("store");
+        let conn = pool.get().expect("connection");
+        conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0)).expect("rows")
+    }
+
+    /// Replaces the code of the package [`install`] wrote; the next
+    /// compile reads it.
+    pub(crate) fn replace_code(addon_id: &str, wat: &str) {
+        std::fs::write(
+            bundled::package_dir(addon_id, "1.0.0").join("addon.wasm"),
+            wat::parse_str(wat).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// Puts `version` of the addon's package into the catalog and the store:
+    /// its manifest carries `extra`, and the code is there only `with_code`.
+    pub(crate) fn catalog_version(
+        db: &DbPool,
+        addon_id: &str,
+        version: &str,
+        extra: &str,
+        with_code: bool,
+    ) {
+        let dir = bundled::package_dir(addon_id, version);
+        std::fs::create_dir_all(&dir).unwrap();
+        if with_code {
+            std::fs::write(
+                dir.join("addon.wasm"),
+                wat::parse_str(slow_addon_wat()).unwrap(),
+            )
+            .unwrap();
+        }
+        let manifest = format!(
+            "[addon]\nid = \"{addon_id}\"\nname = \"Slow\"\nversion = \"{version}\"\n\
+             wasm_file = \"addon.wasm\"\n{extra}"
+        );
+        std::fs::write(dir.join("manifest.toml"), &manifest).unwrap();
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO addon_packages (package_id, version, name, manifest_json, \
+                 bundle_hash) VALUES (?1, ?2, 'Slow', ?3, ?2)",
+                rusqlite::params![addon_id, version, manifest],
+            )
+            .unwrap();
+    }
+
+    /// Swaps the addon's code the way an update does, without a package.
+    pub(crate) fn swap_code(manager: &AddonManager, addon_id: &str) {
+        manager.advance_generation(addon_id);
+    }
+
+    /// Sets `[runtime] max_concurrency` of an installed addon.
+    pub(crate) fn set_cap(db: &DbPool, addon_id: &str, cap: u32) {
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE addons SET manifest_json = manifest_json || ?2 WHERE addon_id = ?1",
+                rusqlite::params![addon_id, format!("\n[runtime]\nmax_concurrency = {cap}\n")],
+            )
+            .unwrap();
+    }
+
+    /// Lends a worker of `org_id` the way a call does; give it back with
+    /// [`give_back`].
+    pub(crate) fn lend(manager: &AddonManager, addon_id: &str, org_id: &str) -> (AddonInstance, bool) {
+        manager
+            .acquire_instance(addon_id, org_id, None, true, AddonCallProvenance::addon())
+            .expect("worker")
+    }
+
+    pub(crate) fn give_back(manager: &AddonManager, addon_id: &str, lent: (AddonInstance, bool)) {
+        manager.release_instance(addon_id, lent.0, lent.1);
+    }
+
+    /// `(instance id, organization)` of the pooled workers of `addon_id`.
+    pub(crate) fn pooled_orgs(manager: &AddonManager, addon_id: &str) -> Vec<(String, String)> {
+        manager
+            .instances
+            .lock()
+            .get(addon_id)
+            .map(|list| {
+                list.iter()
+                    .map(|i| {
+                        (
+                            i.instance_id.clone(),
+                            worker_org(i.store.data().org_id.as_deref()).to_owned(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Ids of the pooled workers of `addon_id`.
+    pub(crate) fn pooled(manager: &AddonManager, addon_id: &str) -> Vec<String> {
+        manager
+            .instances
+            .lock()
+            .get(addon_id)
+            .map(|list| list.iter().map(|i| i.instance_id.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Points where a test interleaves another thread's work with a pool
+/// operation of its own thread.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BEFORE_IDLE_LOCK: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right before `take_idle_instance` takes the pool lock.
+    pub(crate) fn set_before_idle_lock(hook: impl FnOnce() + 'static) {
+        BEFORE_IDLE_LOCK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn before_idle_lock() {
+        if let Some(hook) = BEFORE_IDLE_LOCK.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
+    }
+
+    thread_local! {
+        static IN_RECONCILE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right after a sync reconcile took its locks.
+    pub(crate) fn set_in_reconcile(hook: impl FnOnce() + 'static) {
+        IN_RECONCILE.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn in_reconcile() {
+        if let Some(hook) = IN_RECONCILE.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
+/// The `PanelOpenContext` an addon reads: the browser's, with what only
+/// Core knows for certain put right. `user_id` is the authenticated user or
+/// empty when Core has none - the page's claim is never passed on. The epoch
+/// is the one Core just assigned, and of the kept `__ui` values (browser
+/// input too) only `__ui` paths within the spec's caps remain.
+fn core_panel_open_context(
+    ctx: &tentaflow_sdk_spec::protocol::ui::panel::PanelOpenContext,
+    epoch: u64,
+    user_id: Option<&str>,
+) -> tentaflow_sdk_spec::protocol::ui::panel::PanelOpenContext {
+    let mut ctx = ctx.clone();
+    ctx.assigned_epoch = epoch;
+    ctx.user_id = user_id.unwrap_or_default().to_owned();
+    tentaflow_sdk_spec::protocol::ui::panel::retain_client_ui_state(&mut ctx.ui_state);
+    ctx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page's `user_id` never reaches the addon: Core's user replaces
+    /// it, and without one the field is empty rather than the page's claim.
+    #[test]
+    fn panel_open_context_carries_only_cores_user() {
+        use tentaflow_sdk_spec::protocol::ui::panel::{PanelOpenContext, Viewport};
+        let page = PanelOpenContext {
+            user_id: "admin".into(),
+            locale: "pl-PL".into(),
+            theme: "dark".into(),
+            viewport: Viewport {
+                width_px: 800,
+                height_px: 600,
+                density: 1.0,
+            },
+            deep_link: None,
+            prefers_reduced_motion: false,
+            prefers_high_contrast: false,
+            assigned_epoch: 999,
+            collection_cursors: vec![],
+            ui_state: vec![],
+        };
+        let ctx = core_panel_open_context(&page, 7, Some("u-1"));
+        assert_eq!(ctx.user_id, "u-1");
+        assert_eq!(ctx.assigned_epoch, 7);
+        assert_eq!(ctx.locale, "pl-PL");
+        let ctx = core_panel_open_context(&page, 8, None);
+        assert_eq!(ctx.user_id, "");
+        assert_eq!(ctx.assigned_epoch, 8);
+    }
+
+    /// `AddonManager::new` spawns its background refresh, so the caller
+    /// enters a runtime first.
+    fn deadline_manager(addon_id: &str) -> (DbPool, AddonManager) {
+        deadline_fixture::manager(addon_id)
+    }
+
+    fn timed_call(
+        manager: &AddonManager,
+        addon_id: &str,
+        tool: &str,
+    ) -> (Result<tentaflow_sdk_spec::Value>, std::time::Duration) {
+        let started = std::time::Instant::now();
+        let result = manager.call_tool_inner(
+            addon_id,
+            tool,
+            tentaflow_sdk_spec::CborMap::default(),
+            CallIdentity::User("user-1"),
+            false,
+            AddonCallProvenance::addon(),
+            None,
+            crate::services::org::DEFAULT_ORG_ID,
+            CallLimit::deadline(std::time::Duration::from_secs(2)),
+        );
+        (result, started.elapsed())
+    }
+
+    /// A guest still running at its deadline is cut off near the deadline,
+    /// and the worker it ran on is never handed out again: a replacement
+    /// serves the next call.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_guest_past_its_deadline_is_cut_off_and_its_worker_discarded() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            let (warm, _) = timed_call(&manager, "slow", "ui.main.quick");
+            warm.expect("a quick call passes");
+            let before = deadline_fixture::pooled(&manager, "slow");
+            assert_eq!(before.len(), 1);
+
+            let (cut, took) = timed_call(&manager, "slow", "ui.main.spinZ");
+            let err = cut.expect_err("a 3 s handler under a 2 s deadline");
+            assert_eq!(
+                err.downcast_ref::<CallDeadlineExceeded>(),
+                Some(&CallDeadlineExceeded { limit_ms: 2000 }),
+                "{err:#}"
+            );
+            assert!(
+                took >= std::time::Duration::from_millis(1950)
+                    && took < std::time::Duration::from_millis(2700),
+                "cut off after {took:?}"
+            );
+
+            let after = deadline_fixture::pooled(&manager, "slow");
+            assert_eq!(after.len(), 1, "the pool keeps one (replacement) worker");
+            assert_ne!(after, before, "the trapped worker is not pooled again");
+            assert_eq!(manager.counted_workers("slow"), 1);
+
+            let (next, took) = timed_call(&manager, "slow", "ui.main.quick");
+            next.expect("the replacement serves the next call");
+            assert!(took < std::time::Duration::from_millis(1000), "{took:?}");
+            assert_eq!(deadline_fixture::pooled(&manager, "slow"), after);
+        });
+    }
+
+    /// A call cut off after its addon was stopped returns its worker to no
+    /// pool and builds no replacement: the stop stands, even though the
+    /// addon row stays enabled.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_cut_off_call_does_not_revive_a_stopped_addon() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            manager
+                .start_addon("slow", None, None)
+                .expect("first worker");
+            manager
+                .start_addon("slow", None, None)
+                .expect("second worker");
+            assert_eq!(deadline_fixture::pooled(&manager, "slow").len(), 2);
+
+            std::thread::scope(|scope| {
+                let spin = scope.spawn(|| timed_call(&manager, "slow", "ui.main.spinZ").0);
+                // The spinning call has taken one worker; the stop drains the
+                // other and the pool, while that call is still running.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                while deadline_fixture::pooled(&manager, "slow").len() != 1 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the call took no worker"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let idle = deadline_fixture::pooled(&manager, "slow").remove(0);
+                manager.stop_addon(&idle).expect("stop");
+                assert!(!manager.has_running_instance("slow"));
+
+                let err = spin.join().unwrap().expect_err("cut off at its deadline");
+                assert!(
+                    err.downcast_ref::<CallDeadlineExceeded>().is_some(),
+                    "{err:#}"
+                );
+            });
+
+            assert!(
+                deadline_fixture::pooled(&manager, "slow").is_empty(),
+                "no replacement worker for a stopped addon"
+            );
+            assert!(!manager.has_running_instance("slow"));
+            assert_eq!(manager.counted_workers("slow"), 0);
+        });
+    }
+
+    /// An `on_panel_open` export of the retired three-argument shape is not
+    /// called: the open fails with the stable reason, and the addon keeps
+    /// running with its worker back in the pool.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_three_argument_panel_open_is_refused_without_a_restart() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let module = deadline_fixture::slow_addon_wat()
+                .trim_end()
+                .strip_suffix(')')
+                .expect("module text ends the module")
+                .to_owned()
+                + "\n  (func (export \"on_panel_open\") (param i32 i32 i64) (result i32) \
+                   (i32.const 0)))\n";
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            deadline_fixture::install_module(&db, "legacy", &module);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let worker = manager.start_addon("legacy", None, None).expect("start");
+
+            let err = manager
+                .call_panel_open("legacy", "main", 7, Some("user-1".into()), crate::services::org::DEFAULT_ORG_ID, None, None)
+                .expect_err("the old shape is not called");
+            let unsupported = err
+                .downcast_ref::<PanelOpenSignatureUnsupported>()
+                .expect("stable error type");
+            assert_eq!(unsupported.addon_id, "legacy");
+            assert!(
+                err.to_string()
+                    .starts_with("panel_open_signature_unsupported"),
+                "{err}"
+            );
+            assert!(manager.has_running_instance("legacy"));
+            assert_eq!(deadline_fixture::pooled(&manager, "legacy"), vec![worker]);
+        });
+    }
+
+    /// A trapping start must not hide a missing or incompatible static revision.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_addon_of_another_wire_revision_is_refused() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let rev = tentaflow_addon_wasm_check::WIRE_REV;
+            let good = deadline_fixture::slow_addon_wat();
+            let section = deadline_fixture::revision_section(rev);
+            let missing = good.replace(&section, "");
+            let other = good.replace(
+                &section,
+                &format!(
+                    "{} (func $trap unreachable) (start $trap)",
+                    deadline_fixture::revision_section(rev + 1)
+                ),
+            );
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            // An old addon usually also imports a host function this node
+            // no longer has: it is refused for its revision, not left with a
+            // bare link error.
+            let unknown_import = |wat: &str| {
+                wat.replacen(
+                    "(module\n",
+                    "(module\n  (import \"tentaflow\" \"no_such_host_fn_v1\" \
+                     (func (param i32) (result i32)))\n",
+                    1,
+                )
+            };
+            deadline_fixture::install_module(&db, "no-rev", &missing);
+            deadline_fixture::install_module(&db, "other-rev", &other);
+            deadline_fixture::install_module(&db, "old-import", &unknown_import(&missing));
+            deadline_fixture::install_module(&db, "this-rev", &good);
+            deadline_fixture::install_module(&db, "this-rev-import", &unknown_import(&good));
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+
+            for (addon, found) in [
+                ("no-rev", None),
+                ("other-rev", Some(rev + 1)),
+                ("old-import", None),
+            ] {
+                for err in [
+                    manager
+                        .verify_wire_rev(addon)
+                        .expect_err("refused on enable"),
+                    manager
+                        .start_addon(addon, None, None)
+                        .expect_err("refused on start"),
+                ] {
+                    let refused = err
+                        .downcast_ref::<AddonWireRevRefused>()
+                        .expect("stable error type");
+                    assert_eq!(refused.found, found);
+                    let found = found.map_or("missing".to_owned(), |n| n.to_string());
+                    assert!(
+                        err.to_string()
+                            .starts_with(&format!("addon_wire_rev_refused:{found}:{rev}:")),
+                        "{err}"
+                    );
+                }
+                assert!(!manager.has_running_instance(addon));
+            }
+            // The same revision with a broken import is not a revision
+            // refusal, but enabling it is refused all the same.
+            let err = manager
+                .verify_wire_rev("this-rev-import")
+                .expect_err("does not link");
+            assert!(err.downcast_ref::<AddonWireRevRefused>().is_none(), "{err}");
+            manager
+                .verify_wire_rev("this-rev")
+                .expect("same revision passes");
+            manager.start_addon("this-rev", None, None).expect("starts");
+        });
+    }
+
+    /// A worker lent out when its pool was drained does not come back into
+    /// the pool that the next start builds.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_worker_returned_after_a_stop_is_not_pooled() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            manager
+                .start_addon("slow", None, None)
+                .expect("first worker");
+            manager
+                .start_addon("slow", None, None)
+                .expect("second worker");
+            let (lent, ephemeral) = manager
+                .acquire_instance(
+                    "slow",
+                    crate::services::org::DEFAULT_ORG_ID,
+                    Some("user-1".into()),
+                    false,
+                    AddonCallProvenance::addon(),
+                )
+                .expect("lend a worker");
+            let idle = deadline_fixture::pooled(&manager, "slow").remove(0);
+            manager.stop_addon(&idle).expect("stop");
+            let fresh = manager.start_addon("slow", None, None).expect("restart");
+
+            manager.release_instance("slow", lent, ephemeral);
+            assert_eq!(deadline_fixture::pooled(&manager, "slow"), vec![fresh]);
+            assert_eq!(manager.counted_workers("slow"), 1);
+        });
+    }
+
+    /// A runtime swap (hot update) while a worker is lent out: neither that
+    /// worker nor an idle one of the old generation serves the next call.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_worker_returned_during_an_update_never_serves_the_next_call() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            manager
+                .start_addon("slow", None, None)
+                .expect("first worker");
+            manager
+                .start_addon("slow", None, None)
+                .expect("second worker");
+            let (lent, ephemeral) = manager
+                .acquire_instance(
+                    "slow",
+                    crate::services::org::DEFAULT_ORG_ID,
+                    Some("user-1".into()),
+                    false,
+                    AddonCallProvenance::addon(),
+                )
+                .expect("lend a worker");
+            let mut old = deadline_fixture::pooled(&manager, "slow");
+            old.push(lent.instance_id.clone());
+
+            manager.advance_generation("slow");
+            manager.release_instance("slow", lent, ephemeral);
+            assert!(deadline_fixture::pooled(&manager, "slow").is_empty());
+
+            let (next, _) = manager
+                .acquire_instance(
+                    "slow",
+                    crate::services::org::DEFAULT_ORG_ID,
+                    Some("user-1".into()),
+                    false,
+                    AddonCallProvenance::addon(),
+                )
+                .expect("a worker of the new generation");
+            assert!(
+                !old.contains(&next.instance_id),
+                "an old worker served the call"
+            );
+            assert_eq!(next.generation, manager.pool_generation("slow"));
+        });
+    }
+
+    /// Measures the documented gap: an epoch deadline does not interrupt a
+    /// host function. A guest blocked for 3 s in one WASI sleep keeps its
+    /// worker the whole 3 s, and as it returns right after the sleep, with
+    /// no loop or call left to check the epoch, it even finishes normally.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_blocking_host_call_is_not_interrupted_by_the_deadline() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            let (result, took) = timed_call(&manager, "slow", "ui.main.blockY");
+            assert!(
+                took >= std::time::Duration::from_millis(2950),
+                "the host call ran to its end: {took:?}"
+            );
+            result.expect("no epoch check after the host call: the guest returns");
+        });
+    }
+
+    /// Calls without a deadline (tools, blocks, agents) are not cut off.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_call_without_a_deadline_runs_to_its_end() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            let result = manager.call_tool_inner(
+                "slow",
+                "ui.main.spinZ",
+                tentaflow_sdk_spec::CborMap::default(),
+                CallIdentity::User("user-1"),
+                false,
+                AddonCallProvenance::addon(),
+                None,
+                crate::services::org::DEFAULT_ORG_ID,
+                CallLimit::default(),
+            );
+            result.expect("no deadline, no cut");
+        });
+    }
 
     /// A synced instance that arrives disabled (the tentavision case) is still an
     /// installed one: its `[[alias]]` rows must exist on this node.
@@ -4544,7 +7683,9 @@ mod tests {
             let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
             let package = "benchmark-studio";
             let addon_id = "benchmark-studio-0000beef";
-            let compiled = native_apps::hooks_for(package).expect("compiled app").manifest;
+            let compiled = native_apps::hooks_for(package)
+                .expect("compiled app")
+                .manifest;
             let compiled_platforms = lifecycle::parse_manifest_toml(compiled).unwrap().platforms;
             let line = format!("platforms = {compiled_platforms:?}");
             assert!(
@@ -4681,28 +7822,1003 @@ mod tests {
 
     #[test]
     fn process_tool_request_carries_the_key_only_when_given_and_process_provenance() {
-        let params = serde_json::json!({"query": "cats"});
-        let plain = tool_request_json("search", &params, "u1", None);
-        assert!(plain.get("idempotency_key").is_none());
-        assert_eq!(plain, serde_json::json!({"tool": "search", "params": params, "user_id": "u1"}));
-        let keyed = tool_request_json("search", &params, "u1", Some("req-7"));
-        assert_eq!(keyed["idempotency_key"], "req-7");
+        let params = tool_params_from_json(&serde_json::json!({"query": "cats"})).unwrap();
+        let decode = |bytes: Vec<u8>| -> tentaflow_sdk_spec::ToolRequest {
+            minicbor::decode(&bytes).unwrap()
+        };
+        let plain = decode(tool_request_bytes("search", params.clone(), "u1", None).unwrap());
+        assert_eq!(plain.idempotency_key, None);
+        assert_eq!(
+            (plain.tool.as_str(), plain.user_id.as_str()),
+            ("search", "u1")
+        );
+        assert_eq!(plain.params, params);
+        let keyed = decode(tool_request_bytes("search", params, "u1", Some("req-7")).unwrap());
+        assert_eq!(keyed.idempotency_key.as_deref(), Some("req-7"));
         let provenance = AddonCallProvenance::process("req-7");
-        assert_eq!(provenance.origin, crate::flow_engine::dispatcher::FlowOrigin::Process);
+        assert_eq!(
+            provenance.origin,
+            crate::flow_engine::dispatcher::FlowOrigin::Process
+        );
         assert_eq!(
             provenance.actor_for("any-addon"),
             crate::flow_engine::dispatcher::FlowActor::system_component("req-7")
         );
     }
 
+    /// The pool is keyed by organization (round 5): a call of an org is served
+    /// by a worker of that org, built for it beside another org's running
+    /// one, never by the other's; an org with no start in the generation is
+    /// served too, in its own org (no default-org assumption).
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
-    fn a_worker_of_another_organization_is_refused() {
-        assert!(ensure_worker_org(Some("org-a"), Some("org-a")).is_ok());
-        assert!(ensure_worker_org(None, Some(crate::services::org::DEFAULT_ORG_ID)).is_ok());
-        assert!(ensure_worker_org(Some("org-b"), Some("org-a")).is_err());
-        assert!(ensure_worker_org(None, Some("org-a")).is_err());
-        // Callers that make no organization claim keep their behaviour.
-        assert!(ensure_worker_org(Some("org-b"), None).is_ok());
+    fn each_org_is_served_by_workers_of_its_own() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            let started = manager
+                .start_addon("slow", None, Some("org-b".into()))
+                .expect("worker of org-b");
+            let (worker, ephemeral) = manager
+                .acquire_instance(
+                    "slow",
+                    "org-a",
+                    Some("user-1".into()),
+                    false,
+                    AddonCallProvenance::addon(),
+                )
+                .expect("a worker of org-a");
+            assert_eq!(worker.store.data().org_id.as_deref(), Some("org-a"));
+            assert_ne!(worker.instance_id, started);
+            manager.release_instance("slow", worker, ephemeral);
+            let mut orgs: Vec<String> = deadline_fixture::pooled_orgs(&manager, "slow")
+                .into_iter()
+                .map(|(_, org)| org)
+                .collect();
+            orgs.sort();
+            assert_eq!(orgs, ["org-a", "org-b"]);
+
+            // A flow of org-c on a generation nobody started for it.
+            let (_db, fresh) = deadline_manager("flowed");
+            fresh
+                .call_tool_in_run(
+                    "flowed",
+                    "ui.main.quick",
+                    serde_json::json!({}),
+                    "user-1",
+                    false,
+                    crate::flow_engine::dispatchers::ParentRun::unrecorded(
+                        crate::flow_engine::dispatcher::FlowOrigin::Chat,
+                    ),
+                    "org-c",
+                )
+                .expect("a flow of org-c runs");
+            let orgs: Vec<String> = deadline_fixture::pooled_orgs(&fresh, "flowed")
+                .into_iter()
+                .map(|(_, org)| org)
+                .collect();
+            assert_eq!(orgs, ["org-c"]);
+        });
+    }
+
+    /// Regression (round 5): `take_idle_instance` read the generation before
+    /// it took the pool lock. A stop in between renumbered the kept service
+    /// instance and started a new generation, whose workers the filter then
+    /// dropped as stale (the service instance with them), their slots still
+    /// counted. Read under the lock, and a service instance is never the
+    /// filter's to drop.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_stop_between_the_generation_read_and_the_pool_lock_keeps_the_service() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_manager("slow");
+            let manager = Arc::new(manager);
+            let service = manager.start_addon("slow", None, None).expect("service");
+            let worker = manager.start_addon("slow", None, None).expect("worker");
+            manager.service_instance_ids.lock().insert(service.clone());
+            let org = crate::services::org::DEFAULT_ORG_ID;
+            let stopping = Arc::clone(&manager);
+            let (built_tx, built_rx) = std::sync::mpsc::channel();
+            test_hooks::set_before_idle_lock(move || {
+                stopping.stop_addon(&worker).expect("stop");
+                // A worker of the generation the stop started, back in the pool.
+                let lent = deadline_fixture::lend(&stopping, "slow", org);
+                built_tx.send(lent.0.instance_id.clone()).unwrap();
+                deadline_fixture::give_back(&stopping, "slow", lent);
+            });
+            let taken = manager
+                .take_idle_instance("slow", org, &None, true, &AddonCallProvenance::addon())
+                .expect("the new generation's worker is handed out");
+            assert_eq!(taken.instance_id, built_rx.recv().unwrap());
+            assert_eq!(deadline_fixture::pooled(&manager, "slow"), vec![service]);
+            assert_eq!(manager.counted_workers("slow"), 2);
+        });
+    }
+
+    /// Regression (round 5): a swap while the service instance was out of the
+    /// map in `on_tick` left its loop running: nothing cancelled its token,
+    /// and every interval published `addon.tick_error`. The swap cancels
+    /// every service loop of the addon, wherever its instance is.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_swap_during_a_tick_ends_the_service_loop() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let module = deadline_fixture::slow_addon_wat()
+                .trim_end()
+                .strip_suffix(')')
+                .expect("module text ends the module")
+                .to_owned()
+                + "\n  (func (export \"on_tick\") (param i64) (result i32) \
+                   (call $sleep (i64.const 300000000)) (i32.const 0)))\n";
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            deadline_fixture::install_module(&db, "ticker", &module);
+            enable_ticks(&db, "ticker");
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let service = manager.start_addon("ticker", None, None).expect("service");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while deadline_fixture::pooled(&manager, "ticker").contains(&service) {
+                assert!(std::time::Instant::now() < deadline, "no tick began");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            deadline_fixture::swap_code(&manager, "ticker");
+            assert!(!manager.service_running("ticker"));
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            let errors = manager
+                .event_bus
+                .recent_events(1000)
+                .into_iter()
+                .filter(|e| {
+                    e.event_type == "addon.tick_error"
+                        && e.source_addon.as_deref() == Some("ticker")
+                })
+                .count();
+            assert_eq!(errors, 0, "the orphaned loop kept ticking");
+            assert!(deadline_fixture::pooled(&manager, "ticker").is_empty());
+        });
+    }
+
+    /// Regression (round 8): a stop that gave up waiting for a long tick
+    /// (5 s) took the service out of the registries, but the tick's return
+    /// checked only the generation and pooled the instance: a worker that
+    /// never ran `on_stop`, still subscribed and counted. The stop retires
+    /// it, and the return refuses it with `on_stop` due.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_stop_that_gave_up_on_a_tick_keeps_the_instance_out_of_the_pool() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let addon = "retired-service";
+            let (_db, manager) = deadline_manager(addon);
+            let service = manager.start_addon(addon, None, None).expect("service");
+            let org = crate::services::org::DEFAULT_ORG_ID;
+            manager.service_instance_ids.lock().insert(service.clone());
+            manager.service_tasks.lock().insert(
+                (addon.to_owned(), org.to_owned()),
+                ServiceTask {
+                    instance_id: service.clone(),
+                    started_at: std::time::Instant::now(),
+                    token: tokio_util::sync::CancellationToken::new(),
+                    generation: manager.pool_generation(addon),
+                },
+            );
+            // The tick holds the instance through the whole stop.
+            let ticking = {
+                let mut map = manager.instances.lock();
+                let list = map.get_mut(addon).expect("pool");
+                let pos = list.iter().position(|i| i.instance_id == service).expect("service");
+                list.remove(pos)
+            };
+            assert!(manager.stop_addon(&service).is_err());
+            assert!(!manager.service_running(addon));
+            assert_eq!(manager.counted_workers(addon), 0);
+            let returned =
+                AddonManager::pool_return(&manager.instances, &manager.pool_generations, addon, ticking);
+            assert!(matches!(returned, Some((_, true))), "the retired instance came back");
+            assert!(deadline_fixture::pooled(&manager, addon).is_empty());
+        });
+    }
+
+    /// Regression (round 8): a migration whose core-database read timed out
+    /// came back as a plain operation error, so a swap ending on it blamed
+    /// a healthy package with `runtime_failed`.
+    #[test]
+    fn a_migration_that_cannot_read_the_core_database_blames_no_package() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::with_unavailable_reads(conn));
+            let dir = bundled::package_dir("outage-migration", "1.0.0");
+            std::fs::create_dir_all(dir.join("migrations")).unwrap();
+            std::fs::write(
+                dir.join("migrations/001_init.sql"),
+                "CREATE TABLE t (id INTEGER PRIMARY KEY);",
+            )
+            .unwrap();
+            let manifest = lifecycle::parse_manifest_toml(
+                "[addon]\nid = \"outage-migration\"\nname = \"Outage\"\nversion = \"1.0.0\"\n\
+                 wasm_file = \"addon.wasm\"\n[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n",
+            )
+            .unwrap();
+            let err = lifecycle::prepare_org_sql_storage(
+                &manifest,
+                &dir,
+                &db,
+                crate::services::org::DEFAULT_ORG_ID,
+            )
+            .expect_err("the migration cannot read its record");
+            assert!(is_store_outage(&err), "blamed the package: {err:#}");
+        });
+    }
+
+    /// Regression (round 9): a connection the addon's own pool did not hand
+    /// out became a plain operation error, in the store declarations and in
+    /// a migration, which also recorded the migration failed: an overloaded
+    /// node blamed a healthy package.
+    #[test]
+    fn an_addon_store_that_hands_out_no_connection_blames_no_package() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "busy-store";
+            let org = crate::services::org::DEFAULT_ORG_ID;
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            let dir = bundled::package_dir(addon, "1.0.0");
+            std::fs::create_dir_all(dir.join("migrations")).unwrap();
+            std::fs::write(
+                dir.join("migrations/001_init.sql"),
+                "CREATE TABLE t (id INTEGER PRIMARY KEY);",
+            )
+            .unwrap();
+            let manifest = lifecycle::parse_manifest_toml(&format!(
+                "[addon]\nid = \"{addon}\"\nname = \"Busy\"\nversion = \"1.0.0\"\n\
+                 wasm_file = \"addon.wasm\"\n[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n"
+            ))
+            .unwrap();
+            let pool = storage_sql::open_addon_db(org, addon).unwrap();
+            let _held: Vec<_> = (0..storage_sql::POOL_MAX_SIZE)
+                .map(|_| pool.get().expect("a free connection"))
+                .collect();
+            assert!(matches!(
+                crate::addon::migrations::apply_migrations(
+                    addon,
+                    "1.0.0",
+                    "migrations",
+                    &dir,
+                    &db,
+                    org
+                ),
+                Err(crate::addon::errors::AbiError::Timeout)
+            ));
+            let recorded: i64 = db
+                .write()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM addon_migrations_applied WHERE addon_id = ?1",
+                    [addon],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(recorded, 0, "a migration that never ran was recorded");
+            let err = lifecycle::prepare_org_sql_storage(&manifest, &dir, &db, org)
+                .expect_err("the store hands out no connection");
+            assert!(is_store_outage(&err), "blamed the package: {err:#}");
+        });
+    }
+
+    /// Regression (round 10): a new addon database whose pool opened no
+    /// connection in time failed as a plain operation error, so preparing
+    /// an organization's store blamed the package for the node's outage.
+    #[test]
+    fn an_addon_store_whose_pool_cannot_start_blames_no_package() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "unopenable-store";
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            let manifest = lifecycle::parse_manifest_toml(&format!(
+                "[addon]\nid = \"{addon}\"\nname = \"Unopenable\"\nversion = \"1.0.0\"\n\
+                 wasm_file = \"addon.wasm\"\n[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n"
+            ))
+            .unwrap();
+            // After the file-level setup, the database path becomes a
+            // directory: every connection the pool opens fails.
+            storage_sql::open_hooks::set_before_pool_build(|path| {
+                for suffix in ["", "-wal", "-shm"] {
+                    let file = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+                    if file.exists() {
+                        std::fs::remove_file(&file).unwrap();
+                    }
+                }
+                std::fs::create_dir(path).unwrap();
+            });
+            let err = lifecycle::prepare_org_sql_storage(
+                &manifest,
+                &bundled::package_dir(addon, "1.0.0"),
+                &db,
+                crate::services::org::DEFAULT_ORG_ID,
+            )
+            .expect_err("the pool opens no connection");
+            assert!(is_store_outage(&err), "blamed the package: {err:#}");
+        });
+    }
+
+    /// Regression (round 8): a disable that found no instance in the map
+    /// (the only worker lent out) stopped nothing, so the generation stayed
+    /// and the worker went back to the pool of a disabled addon.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_disable_with_the_only_worker_lent_out_ends_the_generation() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let addon = "lent-disable";
+            let (_db, manager) = deadline_manager(addon);
+            let lent = deadline_fixture::lend(&manager, addon, crate::services::org::DEFAULT_ORG_ID);
+            assert!(deadline_fixture::pooled(&manager, addon).is_empty());
+            assert!(manager.write_enabled(addon, false).unwrap());
+            manager.apply_enabled(addon, false).unwrap();
+            deadline_fixture::give_back(&manager, addon, lent);
+            assert!(
+                deadline_fixture::pooled(&manager, addon).is_empty(),
+                "a worker of the disabled addon was pooled"
+            );
+        });
+    }
+
+    /// Regression (round 10): an organization's service loop registered
+    /// while a disable ran was not seen by its stop, and the generation end
+    /// left it registered on the old generation; a later enable took the dead
+    /// loop for a running service and started none.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_disable_ends_a_service_loop_its_stop_did_not_see() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let addon = "unseen-loop";
+            let (db, manager) = deadline_manager(addon);
+            enable_ticks(&db, addon);
+            manager.start_addon(addon, None, Some("org-b".to_owned())).unwrap();
+            assert!(manager.service_running(addon));
+            let disabled = manager.pool_generation(addon);
+            assert!(manager.write_enabled(addon, false).unwrap());
+            manager.end_disabled_generation(addon, disabled);
+            assert!(!manager.service_running(addon), "a loop of the ended generation stayed");
+        });
+    }
+
+    /// Regression (round 11): a local disable waited for a tick while a sync
+    /// turned the addon back on, swapped its runtime and a panel open
+    /// started the new generation's service; the disable's end then cancelled
+    /// every loop, the new one too, and the addon stayed on without ticks.
+    /// The sync reconcile waits for a toggle in flight, and a disable ends
+    /// only the generation it found.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_late_disable_leaves_the_service_a_sync_started() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let addon = "sync-reenabled";
+            let (db, manager) = deadline_manager(addon);
+            enable_ticks(&db, addon);
+            manager.start_addon(addon, None, None).unwrap();
+            let disabled = manager.pool_generation(addon);
+            assert!(manager.write_enabled(addon, false).unwrap());
+            // The sync's write and swap, then the panel open's start.
+            assert!(manager.write_enabled(addon, true).unwrap());
+            deadline_fixture::swap_code(&manager, addon);
+            manager.start_addon(addon, None, None).unwrap();
+            let serving = manager.pool_generation(addon);
+            manager.end_disabled_generation(addon, disabled);
+            assert!(manager.service_running(addon), "the late disable cancelled the new service");
+            assert_eq!(manager.pool_generation(addon), serving);
+            // And the reconcile holds the toggle gate, so it never runs
+            // inside a toggle.
+            let probe = manager.toggle_gate(addon);
+            test_hooks::set_in_reconcile(move || {
+                assert!(probe.try_lock().is_none(), "the sync reconcile ran beside a toggle");
+            });
+            manager.reconcile_synced_addon(addon);
+        });
+    }
+
+    /// Regression (round 8): a disable and an enable racing left the addon
+    /// enabled without its service: the enable kept the old service as
+    /// started, then the disable's late apply stopped it. An apply acts only
+    /// while the stored flag still says what it wrote.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_disable_that_lost_to_a_later_enable_keeps_the_service() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let addon = "toggle-race";
+            let (db, manager) = deadline_manager(addon);
+            enable_ticks(&db, addon);
+            assert!(manager.write_enabled(addon, false).unwrap());
+            assert!(manager.write_enabled(addon, true).unwrap());
+            manager.apply_enabled(addon, true).unwrap();
+            assert!(manager.service_running(addon));
+            manager.apply_enabled(addon, false).unwrap();
+            assert!(manager.service_running(addon), "the late disable stopped the service");
+            assert_eq!(crate::db::repository::get_addon_enabled(&db, addon).unwrap(), Some(true));
+        });
+    }
+
+    /// Regression (round 9): a stop that gave up on a long tick left it
+    /// running, and the next service of the same organization ticked beside
+    /// it, both taking the same queued work. An event worker that was the
+    /// retired instance went back into the pool. A tick waits until the
+    /// retired instance is back, and that instance is never pooled again.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn no_tick_of_an_organization_runs_beside_its_retired_service() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            let addon = "retired-beside";
+            // `on_tick` fails, so a tick that ran says so.
+            let module = deadline_fixture::slow_addon_wat()
+                .trim_end()
+                .strip_suffix(')')
+                .expect("module text ends the module")
+                .to_owned()
+                + "\n  (func (export \"on_tick\") (param i64) (result i32) (i32.const 1)))\n";
+            deadline_fixture::install_module(&db, addon, &module);
+            deadline_fixture::set_cap(&db, addon, 4);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).unwrap();
+            let ticking = deadline_fixture::lend(&manager, addon, "org-a");
+            let retired = deadline_fixture::lend(&manager, addon, "org-a");
+            assert!(!ticking.1 && !retired.1, "both workers are counted");
+            let (ticking_id, retired_id) =
+                (ticking.0.instance_id.clone(), retired.0.instance_id.clone());
+            deadline_fixture::give_back(&manager, addon, ticking);
+            manager.pool_generations.lock().entry(addon.to_owned()).or_default().retired.insert(
+                retired_id.clone(),
+                RetiredService {
+                    org: "org-a".to_owned(),
+                    since: std::time::Instant::now(),
+                    reported: false,
+                },
+            );
+            let tick = || {
+                AddonManager::call_tick_static(
+                    &manager.instances,
+                    &manager.pool_generations,
+                    &manager.event_bus,
+                    addon,
+                    &ticking_id,
+                    DEFAULT_FUEL_LIMIT,
+                    None,
+                )
+            };
+            assert!(tick().is_ok(), "a tick ran beside the retired instance");
+            assert!(deadline_fixture::pooled(&manager, addon).contains(&ticking_id));
+            deadline_fixture::give_back(&manager, addon, retired);
+            assert!(
+                !deadline_fixture::pooled(&manager, addon).contains(&retired_id),
+                "the retired instance was pooled again"
+            );
+            assert!(tick().is_err(), "the tick did not run once the instance was back");
+        });
+    }
+
+    /// Regression (round 9): an activation that got the activation gate
+    /// after an uninstall's teardown reopened the state store the teardown
+    /// had closed, so writes of the removed addon landed again.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_activation_after_an_uninstall_keeps_its_state_closed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let addon = "activate-removed";
+            let (_db, manager) = deadline_manager(addon);
+            let store = state_store::AddonStateStore::global();
+            manager.set_runtime_state(addon, Some(RuntimeState::Removed));
+            store.drop_addon(addon);
+            let manifest = manager.load_addon_manifest(addon).unwrap();
+            let generation = manager.pool_generation(addon);
+            assert!(manager.activate_for_org(addon, "org-a", generation, &manifest).is_err());
+            assert_eq!(
+                store.set(
+                    &state_store::StateScope::new(addon, "org-a"),
+                    "k",
+                    b"v".to_vec(),
+                    state_store::Tier::Durable,
+                ),
+                Err(state_store::StateStoreError::AddonRemoved)
+            );
+        });
+    }
+
+    /// Regression (round 5): a restart with the row and manifest in place but
+    /// the module file gone took the boot error as no refusal, registered the
+    /// runtime and cleared `Failed`; a PanelOpen then hit a dead runtime with
+    /// a start error. A package that cannot run is refused and stays Failed.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_restart_without_the_module_stays_failed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "module-gone";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            deadline_fixture::install(&db, addon);
+            native_apps::record_node_status(&db, addon, RUNTIME_FAILED_STATUS, "");
+            std::fs::remove_file(bundled::package_dir(addon, "1.0.0").join("addon.wasm")).unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.register_installed_runtimes();
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(RUNTIME_FAILED_STATUS)
+            );
+        });
+    }
+
+    /// Regression (round 6): an organization's activation did not prepare
+    /// its SQL store, and the applied-migrations registry was one per addon,
+    /// so a worker of a second organization found no table. Every
+    /// organization gets its schema before guest code runs, a flow block's
+    /// included.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn each_org_gets_its_sql_schema_before_guest_code_runs() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "sql-per-org";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            deadline_fixture::install_sql(&state.db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(state.db.clone(), cipher).expect("addon manager");
+            for org in ["org-a", "org-b"] {
+                manager
+                    .call_tool_system(addon, "write", serde_json::json!({}), org)
+                    .unwrap_or_else(|e| panic!("{org} writes and reads: {e:#}"));
+            }
+            manager
+                .invoke_block(
+                    addon,
+                    "write",
+                    &serde_json::json!({}),
+                    None,
+                    Some("org-c".into()),
+                    DEFAULT_FUEL_LIMIT,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("a block of a fresh org writes and reads");
+            for org in ["org-a", "org-b", "org-c"] {
+                assert_eq!(deadline_fixture::sql_rows(addon, org), 1, "{org}");
+            }
+        });
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn install_ticker(db: &DbPool, addon: &str) {
+        let module = deadline_fixture::slow_addon_wat()
+            .trim_end()
+            .strip_suffix(')')
+            .expect("module text ends the module")
+            .to_owned()
+            + "\n  (func (export \"on_tick\") (param i64) (result i32) \
+               (i32.store8 (i32.const 16) (i32.const 1)) (i32.const 1)))\n";
+        deadline_fixture::install_module(db, addon, &module);
+        deadline_fixture::set_cap(db, addon, 1);
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn enable_ticks(db: &DbPool, addon: &str) {
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE addons SET manifest_json = manifest_json || \
+                 '\n[service]\nenabled = true\ntick_interval_ms = 20\n' WHERE addon_id = ?1",
+                [addon],
+            )
+            .unwrap();
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn service_ticks_in_each_organization_after_restart() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db = Arc::new(crate::db::Db::from_connection(conn));
+            let addon = "org-ticker";
+            let default = crate::services::org::DEFAULT_ORG_ID;
+            install_ticker(&db, addon);
+            enable_ticks(&db, addon);
+            for boot in 0..2 {
+                let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+                let manager = AddonManager::new(db.clone(), cipher).unwrap();
+                manager.auto_start_services();
+                if boot == 0 {
+                    let worker = deadline_fixture::lend(&manager, addon, "org-b");
+                    deadline_fixture::give_back(&manager, addon, worker);
+                }
+                let wait_tick = |org: &str| {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    loop {
+                        if let Some(worker) =
+                            manager.instances.lock().get_mut(addon).and_then(|list| {
+                                list.iter_mut()
+                                    .find(|i| worker_org(i.store.data().org_id.as_deref()) == org)
+                            })
+                        {
+                            let memory = worker
+                                .instance
+                                .get_memory(&mut worker.store, "memory")
+                                .unwrap();
+                            if memory.data(&worker.store)[16] == 1 {
+                                return worker.instance_id.clone();
+                            }
+                        }
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "boot {boot}: no tick in {org}"
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                };
+                let a = wait_tick(default);
+                let b = wait_tick("org-b");
+                assert_ne!(a, b);
+                assert_eq!(
+                    manager
+                        .start_addon(addon, None, Some("org-b".into()))
+                        .unwrap(),
+                    b
+                );
+                assert_eq!(manager.counted_workers(addon), 2);
+                manager.stop_addon(&a).unwrap();
+                assert_eq!(manager.service_instance_ids_of(addon), [b]);
+                manager.stop_addon_instances(addon).unwrap();
+                assert!(!manager.service_running(addon));
+            }
+        });
+    }
+
+    /// Regression (round 7): a worker built on demand, with no start of its
+    /// organization behind it, had a background identity of nobody. It
+    /// subscribed in `on_start`, but its `on_event` was then refused every
+    /// SQL write. It runs as the addon's system identity in its own
+    /// organization.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_event_of_a_worker_built_on_demand_writes_its_sql_store() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "sql-on-event";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            deadline_fixture::install_sql(&state.db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(state.db.clone(), cipher).expect("addon manager");
+            manager
+                .call_tool_system(addon, "write", serde_json::json!({}), "org-a")
+                .expect("a call builds the worker");
+            manager
+                .handle_event(Event {
+                    org_id: "org-a".into(),
+                    event_type: "probe.ping".into(),
+                    source_addon: None,
+                    source_user: None,
+                    payload: serde_json::json!({}),
+                    timestamp: chrono::Utc::now(),
+                })
+                .expect("event delivered");
+            assert_eq!(deadline_fixture::sql_rows(addon, "org-a"), 2);
+
+            // Round 7: a service loop took a place over the cap of 1 while
+            // the worker was idle. The event's return drops it like any
+            // other return, so the count comes back to the cap.
+            let generation = manager.pool_generation(addon);
+            assert!(manager.count_worker(addon, generation, 1, true));
+            manager
+                .handle_event(Event {
+                    org_id: "org-a".into(),
+                    event_type: "probe.ping".into(),
+                    source_addon: None,
+                    source_user: None,
+                    payload: serde_json::json!({}),
+                    timestamp: chrono::Utc::now(),
+                })
+                .expect("event delivered");
+            assert_eq!(deadline_fixture::sql_rows(addon, "org-a"), 3);
+            assert!(deadline_fixture::pooled(&manager, addon).is_empty());
+            assert_eq!(manager.counted_workers(addon), 1);
+        });
+    }
+
+    /// Regression (round 6): with `max_concurrency = 1` a worker an
+    /// on-demand call built held the only place, and the service start
+    /// failed "already runs its limit". The service takes the place of an
+    /// idle worker, or one over the cap while the worker is lent out; that
+    /// worker is dropped when it comes back. Each tick fails on purpose, so
+    /// `addon.tick_error` proves the loop runs.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_service_starts_at_the_cap_after_an_on_demand_call() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            for addon in ["lent-out", "idle"] {
+                install_ticker(&db, addon);
+            }
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let org = crate::services::org::DEFAULT_ORG_ID;
+
+            // The service instance may be in a tick, out of the map: only the
+            // worker's absence is asserted.
+            let lent = deadline_fixture::lend(&manager, "lent-out", org);
+            enable_ticks(&db, "lent-out");
+            let worker = lent.0.instance_id.clone();
+            manager.start_addon("lent-out", None, None).expect("service at the cap");
+            assert!(manager.service_running("lent-out"));
+            deadline_fixture::give_back(&manager, "lent-out", lent);
+            assert!(!deadline_fixture::pooled(&manager, "lent-out").contains(&worker));
+            assert_eq!(manager.counted_workers("lent-out"), 1);
+
+            let idle = deadline_fixture::lend(&manager, "idle", org);
+            let worker = idle.0.instance_id.clone();
+            deadline_fixture::give_back(&manager, "idle", idle);
+            enable_ticks(&db, "idle");
+            manager.start_addon("idle", None, None).expect("service at the cap");
+            assert!(!deadline_fixture::pooled(&manager, "idle").contains(&worker));
+            assert_eq!(manager.counted_workers("idle"), 1);
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            for addon in ["lent-out", "idle"] {
+                while !manager.event_bus.recent_events(1000).iter().any(|e| {
+                    e.event_type == "addon.tick_error" && e.source_addon.as_deref() == Some(addon)
+                }) {
+                    assert!(std::time::Instant::now() < deadline, "{addon}: no tick ran");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        });
+    }
+
+    /// Regression (round 6): an update that failed before its COMMIT
+    /// registered the old runtime again without checking it could run, and
+    /// cleared `Failed` of an addon whose module was missing. The rollback
+    /// passes the check a restart makes, and the addon stays Failed.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_failed_update_of_an_addon_without_its_module_stays_failed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "update-module-gone";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            std::fs::remove_file(bundled::package_dir(addon, "1.0.0").join("addon.wasm")).unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.register_installed_runtimes();
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            deadline_fixture::catalog_version(&db, addon, "2.0.0", "", false);
+            assert!(manager.update_instance(addon, "2.0.0").is_err());
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(RUNTIME_FAILED_STATUS)
+            );
+        });
+    }
+
+    /// Regression (round 7): a rebind after a connection-param change
+    /// registered the runtime without the admission check, so an addon
+    /// whose module is gone was ready again.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_rebind_of_an_addon_without_its_module_stays_failed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "rebind-module-gone";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            // The rebind rebuilds the instance manifest from its catalog row.
+            deadline_fixture::catalog_version(&db, addon, "1.0.0", "", false);
+            std::fs::remove_file(bundled::package_dir(addon, "1.0.0").join("addon.wasm")).unwrap();
+            // A rule row the manifest no longer declares: the rebind sees a
+            // moved connection and swaps the runtime.
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO addon_network_rules \
+                     (addon_id, rule_id, protocol, host, port, description, required, approved) \
+                     VALUES (?1, 'robot', 'tcp', '10.0.0.9', 9000, '', 0, 0)",
+                    rusqlite::params![addon],
+                )
+                .unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.register_installed_runtimes();
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert!(manager.rebind_instance_connection(addon, None).is_err());
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+        });
+    }
+
+    /// Regression (round 5): `write_enabled` kept only `Failed`, so an
+    /// enable after an uninstall that took the runtime down and then failed
+    /// (the row stays) cleared `Removed`, and calls reached a runtime whose
+    /// registries were gone. Only a registration brings it back.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_enable_keeps_a_removed_runtime_removed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = deadline_fixture::manager("removed");
+            manager.set_runtime_state("removed", Some(RuntimeState::Removed));
+            assert!(manager.write_enabled("removed", true).unwrap());
+            assert_eq!(manager.runtime_state("removed"), Some(RuntimeState::Removed));
+        });
+    }
+
+    /// Regression (round 4): a burst worker was never counted but left the
+    /// count when it was dropped, so with a cap of 1 the pool grew a second
+    /// counted worker; and the rollback of a reservation of an older
+    /// generation took a worker out of the newer one's count.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn the_pool_cap_counts_only_counted_workers_of_their_generation() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (db, manager) = deadline_manager("slow");
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET manifest_json = manifest_json || '\n[runtime]\nmax_concurrency = 1\n' \
+                     WHERE addon_id = 'slow'",
+                    [],
+                )
+                .unwrap();
+            let acquire = || {
+                manager
+                    .acquire_instance("slow", "org-default", None, true, AddonCallProvenance::addon())
+                    .expect("worker")
+            };
+            let (first, first_burst) = acquire();
+            assert!(!first_burst);
+            let (burst, is_burst) = acquire();
+            assert!(is_burst, "past the cap of 1 the worker is a burst one");
+            manager.release_instance("slow", burst, is_burst);
+            manager.release_instance("slow", first, first_burst);
+            assert_eq!(manager.counted_workers("slow"), 1);
+
+            let (again, _) = acquire();
+            let (second, second_burst) = acquire();
+            assert!(second_burst, "the burst worker's return freed no place");
+            manager.release_instance("slow", second, second_burst);
+            manager.release_instance("slow", again, false);
+            assert_eq!(deadline_fixture::pooled(&manager, "slow").len(), 1);
+            assert_eq!(manager.counted_workers("slow"), 1);
+
+            let old = manager.pool_generation("slow");
+            deadline_fixture::swap_code(&manager, "slow");
+            let (fresh, fresh_burst) = acquire();
+            assert!(!fresh_burst);
+            assert_eq!(manager.unreserve_worker("slow", old), None);
+            assert_eq!(manager.counted_workers("slow"), 1);
+            manager.release_instance("slow", fresh, fresh_burst);
+        });
+    }
+
+    /// Regression (round 4): a registration refused for the wire revision
+    /// left the runtime state empty, and a restart restored only
+    /// `runtime_failed`, so a PanelOpen reached a runtime that was not there.
+    /// Both persisted refusals come back `Failed`, across two restarts, the
+    /// second with the instance disabled (skipped by the registration).
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_wire_rev_refusal_stays_failed_across_restarts() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "wire-rev-restart";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            let current = deadline_fixture::revision_section(tentaflow_addon_wasm_check::WIRE_REV);
+            let wat = deadline_fixture::slow_addon_wat();
+            assert!(wat.contains(&current));
+            deadline_fixture::install_module(
+                &db,
+                addon,
+                &wat.replace(&current, &deadline_fixture::revision_section(9999)),
+            );
+            let boot = || {
+                let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+                let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+                manager.register_installed_runtimes();
+                manager
+            };
+            let first = boot();
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(WIRE_REV_REFUSED_STATUS)
+            );
+            assert_eq!(first.runtime_state(addon), Some(RuntimeState::Failed));
+            drop(first);
+            assert_eq!(boot().runtime_state(addon), Some(RuntimeState::Failed));
+            crate::db::repository::set_addon_enabled(&db, addon, false).unwrap();
+            assert_eq!(boot().runtime_state(addon), Some(RuntimeState::Failed));
+        });
     }
 
     #[test]
@@ -4810,6 +8926,340 @@ mod tests {
         assert_eq!(actor.user_id(), None);
     }
 
+    fn worker_state(user_id: Option<String>, system: bool) -> AddonState {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        AddonState {
+            addon_id: "background-test".to_string(),
+            instance_id: "w".to_string(),
+            user_id,
+            org_id: None,
+            db: db.clone(),
+            permissions: vec!["ui".to_string()],
+            event_bus: Arc::new(EventBus::new()),
+            permission_checker: Arc::new(PermissionChecker::new(db)),
+            fuel_consumed: 0,
+            is_system_call: system,
+            call_provenance: AddonCallProvenance::addon(),
+            rate_limiter: None,
+            net_manager: Arc::new(Mutex::new(
+                host_functions::network::NetworkConnectionManager::new(),
+            )),
+            settings_cipher: Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32])),
+            manifest: Arc::new(AddonManifest::default()),
+            memory_limit: DEFAULT_MEMORY_LIMIT_BYTES,
+            router: None,
+            oauth_refresh_guard: Arc::new(oauth_refresh_guard::OAuthRefreshGuard::new()),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            store_limits: wasmi::StoreLimitsBuilder::new().build(),
+        }
+    }
+
+    /// A pooled worker that served user B's panel action must not run the
+    /// next tick or event as B: background work runs as the addon's starter,
+    /// with no UI stamp, so its renders reach the starter's tabs only.
+    #[test]
+    fn background_work_drops_the_identity_of_the_last_caller() {
+        let starter = BackgroundPrincipal::started_for(&Some("user-a".to_string()));
+        let mut state = worker_state(Some("user-b".to_string()), false);
+        state.call_provenance = AddonCallProvenance::ui(ui_session::UiCallStamp {
+            connection_id: 9,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+            panel_id: "main".into(),
+            panel_epoch: 3,
+            intent: 40,
+            kind: ui_session::UiCallKind::Action,
+            lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
+            action_id: Some("save".into()),
+            ticket: ui_session::LaneTicket::new(),
+        });
+
+        state.enter_background(&starter);
+        assert_eq!(state.user_id.as_deref(), Some("user-a"));
+        assert!(!state.is_system_call);
+        assert!(state.call_provenance.ui.is_none());
+
+        // A boot-started service runs its background work as the system.
+        let mut state = worker_state(Some("user-b".to_string()), false);
+        state.enter_background(&BackgroundPrincipal::started_for(&None));
+        assert_eq!(
+            (state.user_id.as_deref(), state.is_system_call),
+            (None, true)
+        );
+    }
+
+    /// §2.8: how an update ends is read from the database. Refused before
+    /// its COMMIT, the old runtime comes back and the panel is reset; failed
+    /// after it, the old runtime is no rollback: the addon is
+    /// `runtime_failed` and the panel ends with `AddonUnloaded`, until a
+    /// registration succeeds and clears it.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_update_ends_by_what_the_database_holds() {
+        use tentaflow_sdk_spec::{Envelope, UiPayload};
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "update-outcome";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let registry = ui_session::global_registry().expect("registry");
+            let conn = uuid::Uuid::new_v4().as_u64_pair().0;
+            let outbox = registry.register(conn, "u", false, ui_session::SessionRegistry::test_org());
+            let last = |outbox: &ui_session::UiOutbox| {
+                std::iter::from_fn(|| outbox.pop_encoded())
+                    .map(|b| minicbor::decode::<Envelope<UiPayload>>(&b).unwrap().payload)
+                    .last()
+            };
+            let failed = || {
+                crate::db::repository::list_addon_config_rows(&db, addon)
+                    .unwrap()
+                    .iter()
+                    .any(|row| row.value.contains(RUNTIME_FAILED_STATUS))
+            };
+
+            deadline_fixture::catalog_version(&db, addon, "2.0.0", "", false);
+            registry.open_panel(conn, addon, "main").unwrap();
+            assert!(manager.update_instance(addon, "2.0.0").is_err());
+            assert_eq!(manager.runtime_state(addon), None);
+            assert!(matches!(
+                last(&outbox),
+                Some(UiPayload::PanelReset(r)) if r.reason == ADDON_UPDATED
+            ));
+
+            deadline_fixture::catalog_version(
+                &db,
+                addon,
+                "3.0.0",
+                "[[permission]]\nid = \"refused.perm\"\ndisplay_name = \"Refused\"\n",
+                true,
+            );
+            db.write()
+                .unwrap()
+                .execute_batch(&format!(
+                    "CREATE TRIGGER refuse_catalog BEFORE INSERT ON addon_permission_catalog \
+                     WHEN NEW.addon_id = '{addon}' BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+                ))
+                .unwrap();
+            registry.open_panel(conn, addon, "main").unwrap();
+            assert!(manager.update_instance(addon, "3.0.0").is_err());
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert!(failed());
+            assert!(matches!(
+                last(&outbox),
+                Some(UiPayload::PanelError(e))
+                    if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded
+            ));
+
+            let manifest = manager.load_addon_manifest(addon).expect("manifest");
+            manager
+                .register_addon_runtime(&manifest, &bundled::package_dir(addon, "3.0.0"))
+                .expect("registration");
+            assert_eq!(manager.runtime_state(addon), None);
+            assert!(!failed());
+            registry.remove(conn);
+        });
+    }
+
+    /// Regression (round 7): a failed SQL preparation in the shared
+    /// materialization uninstalled the instance, also during an update, which
+    /// took its row, configuration, permissions and the migration registry of
+    /// every organization. An update keeps the existing install.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_failed_sql_migration_of_an_update_keeps_the_install() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "update-bad-migration";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            deadline_fixture::catalog_version(
+                &db,
+                addon,
+                "2.0.0",
+                "[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n",
+                true,
+            );
+            let migrations = bundled::package_dir(addon, "2.0.0").join("migrations");
+            std::fs::create_dir_all(&migrations).unwrap();
+            std::fs::write(migrations.join("001_init.sql"), "NOT SQL AT ALL;").unwrap();
+            assert!(manager.update_instance(addon, "2.0.0").is_err());
+            let row = crate::db::repository::get_addon(&db, addon)
+                .unwrap()
+                .expect("the instance row is kept");
+            assert_eq!(row.version, "1.0.0");
+        });
+    }
+
+    /// An update of a disabled instance registers its new runtime and
+    /// leaves it disabled, not `runtime_failed`; enabling it makes it ready.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_update_of_a_disabled_instance_is_not_a_failure() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "update-disabled";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            assert!(manager.write_enabled(addon, false).unwrap());
+            deadline_fixture::catalog_version(&db, addon, "2.0.0", "", true);
+
+            manager.update_instance(addon, "2.0.0").expect("update");
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Disabled));
+            assert!(!crate::db::repository::list_addon_config_rows(&db, addon)
+                .unwrap()
+                .iter()
+                .any(|row| row.value.contains(RUNTIME_FAILED_STATUS)));
+            assert!(manager.write_enabled(addon, true).unwrap());
+            assert_eq!(manager.runtime_state(addon), None);
+        });
+    }
+
+    /// A `runtime_failed` the previous process left in the node status ends
+    /// with the registration at the next start.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_restart_that_registers_the_runtime_clears_runtime_failed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "restart-failed";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            native_apps::record_node_status(&db, addon, RUNTIME_FAILED_STATUS, "");
+            let failed = || {
+                crate::db::repository::list_addon_config_rows(&db, addon)
+                    .unwrap()
+                    .iter()
+                    .any(|row| row.value.contains(RUNTIME_FAILED_STATUS))
+            };
+            assert!(failed());
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.register_installed_runtimes();
+            assert!(!failed());
+            assert_eq!(manager.runtime_state(addon), None);
+        });
+    }
+
+    /// Regression (round 3): a restart began with no runtime states, so an
+    /// addon left `runtime_failed` by an earlier process opened panels again,
+    /// and a disabled one (skipped by the registration) never got the state
+    /// back. `wire_rev_refused` and `runtime_failed` share one status key:
+    /// the refusal wins, and clearing one never clears the other.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_restart_restores_runtime_failed_and_a_wire_rev_refusal_wins() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "restart-failed-disabled";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            crate::db::repository::set_addon_enabled(&db, addon, false).unwrap();
+            native_apps::record_node_status(&db, addon, RUNTIME_FAILED_STATUS, "");
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.register_installed_runtimes();
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert!(manager.write_enabled(addon, true).unwrap());
+            assert_eq!(
+                manager.runtime_state(addon),
+                Some(RuntimeState::Failed),
+                "an enable is no registration"
+            );
+
+            native_apps::record_node_status(&db, addon, WIRE_REV_REFUSED_STATUS, "rev");
+            manager.record_runtime_failed(addon);
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(WIRE_REV_REFUSED_STATUS)
+            );
+            native_apps::clear_node_status(&db, addon, RUNTIME_FAILED_STATUS);
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(WIRE_REV_REFUSED_STATUS)
+            );
+        });
+    }
+
+    /// A swap that ends unregistered leaves the addon Failed whatever the
+    /// reason (§2.8), but only a package fault is recorded `runtime_failed`:
+    /// a database that could not be read says nothing about the package.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_swap_refused_by_an_unreadable_database_blames_no_package() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "swap-store-unavailable";
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+
+            let outage: anyhow::Error = AddonStoreUnavailable {
+                addon_id: addon.to_owned(),
+                reason: "pool timed out".to_owned(),
+            }
+            .into();
+            manager.finish_swap(addon, Vec::new(), Err(&outage));
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert_eq!(native_apps::node_status(&db, addon), None);
+
+            let broken: anyhow::Error = AddonPackageUnusable {
+                addon_id: addon.to_owned(),
+                reason: "module missing".to_owned(),
+            }
+            .into();
+            manager.finish_swap(addon, Vec::new(), Err(&broken));
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+            assert_eq!(
+                native_apps::node_status(&db, addon).as_deref(),
+                Some(RUNTIME_FAILED_STATUS)
+            );
+        });
+    }
+
     /// An `addon.*` block inside a flow run reports the run's origin and marks
     /// the call as nested, so a model call it makes is the run's own: a bus flow
     /// stays a bus call (no bodies anywhere), a chat flow opens no second run.
@@ -4818,8 +9268,9 @@ mod tests {
         use crate::flow_engine::dispatcher::FlowOrigin;
 
         for origin in [FlowOrigin::Bus, FlowOrigin::Chat] {
-            let provenance =
-                AddonCallProvenance::nested(crate::flow_engine::dispatchers::ParentRun::unrecorded(origin));
+            let provenance = AddonCallProvenance::nested(
+                crate::flow_engine::dispatchers::ParentRun::unrecorded(origin),
+            );
             assert_eq!(provenance.origin, origin);
             assert!(provenance.parent.is_some());
         }

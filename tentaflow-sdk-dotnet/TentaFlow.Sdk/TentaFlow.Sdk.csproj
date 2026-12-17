@@ -20,6 +20,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TentaFlow.Sdk.Tests" />
+    <!-- The [ServerFn] generator is its own project (compiler-hosted,
+         netstandard2.0); addons get it through build/TentaFlow.ServerFns.targets. -->
+    <Compile Remove="Generators/**" />
   </ItemGroup>
 
   <Target Name="RegenerateComponents"

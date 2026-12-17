@@ -89,6 +89,11 @@ impl NodeAdapter for CameraAlertNodeAdapter {
             "detections": out.meta.get("detections").cloned().unwrap_or(serde_json::Value::Null),
         });
         publish_global_event(Event {
+            org_id: ctx
+                .org_id
+                .as_deref()
+                .unwrap_or(crate::services::org::DEFAULT_ORG_ID)
+                .to_owned(),
             event_type: ALARM_EVENT.to_string(),
             source_addon: None,
             source_user: None,

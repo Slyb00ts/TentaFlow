@@ -13,7 +13,7 @@
 [addon]
 id = "phone"
 name = "Telefon (urządzenie mobilne)"
-version = "0.0.1"
+version = "0.0.4"
 description = "Zamienia urządzenie mobilne w robota-czujnik: kamera, głębia/LiDAR, IMU, GPS, barometr → fuzja pozycji (ESKF) i wspólna mapa. Uprawnienia per-czujnik."
 category = "robotics"
 keywords = ["robot", "phone", "mobile", "slam", "positioning", "sensors"]

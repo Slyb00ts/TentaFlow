@@ -11,6 +11,7 @@
 //          snippet extraction, answer prompt) are unit-tested natively.
 // =============================================================================
 
+use crate::errors::NotesError;
 use std::collections::HashMap;
 
 use crate::analysis;
@@ -139,7 +140,7 @@ pub fn rrf_fuse(rankings: &[Vec<String>], k: f64) -> Vec<(String, f64)> {
             }
         }
     }
-    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     scores
 }
 
@@ -177,7 +178,10 @@ pub fn extract_snippet(content: &str, terms: &[String], max_words: usize) -> Vec
 pub fn text_match_score(title: &str, content: &str, terms: &[String]) -> f64 {
     let count = |hay: &str| -> usize {
         let lower = hay.to_lowercase();
-        terms.iter().map(|t| lower.matches(t.as_str()).count()).sum()
+        terms
+            .iter()
+            .map(|t| lower.matches(t.as_str()).count())
+            .sum()
     };
     (3 * count(title) + count(content)) as f64
 }
@@ -209,94 +213,6 @@ pub fn build_answer_prompt(query: &str, sources: &[(String, String)]) -> String 
     }
     prompt.push_str(&format!("Pytanie: {query}\nOdpowiedź:"));
     prompt
-}
-
-/// Removes complete `[n]` citation markers whose number falls outside
-/// `1..=source_count` - the prompt numbers at most [`ANSWER_SOURCES`] sources,
-/// but nothing stops the model from emitting `[7]` or `[99]`, which would
-/// render as citations pointing at nothing. Brackets that are not a pure
-/// digit run (e.g. `[abc]`, a lone `[`) pass through verbatim.
-pub fn strip_out_of_range_citations(text: &str, source_count: usize) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let next = match text[i..].find('[') {
-            Some(p) => i + p,
-            None => {
-                out.push_str(&text[i..]);
-                break;
-            }
-        };
-        out.push_str(&text[i..next]);
-        let mut j = next + 1;
-        while j < bytes.len() && bytes[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j > next + 1 && j < bytes.len() && bytes[j] == b']' {
-            // Complete [digits] marker - keep only when it cites a real
-            // source (an unparsable digit run overflows to "invalid").
-            let keep = text[next + 1..j]
-                .parse::<usize>()
-                .map(|n| n >= 1 && n <= source_count)
-                .unwrap_or(false);
-            if keep {
-                out.push_str(&text[next..=j]);
-            }
-            i = j + 1;
-        } else {
-            out.push('[');
-            i = next + 1;
-        }
-    }
-    out
-}
-
-/// Streaming wrapper over [`strip_out_of_range_citations`]: a marker can be
-/// split across batch boundaries (`"… ["` + `"7] …"`), so a trailing partial
-/// marker is withheld from the output and re-joined with the next chunk. The
-/// tail is bounded at 4 bytes (`"[999"`) - a longer bracket run can never
-/// complete into a marker this filter would remove, so it flows through.
-pub struct CitationFilter {
-    source_count: usize,
-    tail: String,
-}
-
-impl CitationFilter {
-    pub fn new(source_count: usize) -> Self {
-        Self {
-            source_count,
-            tail: String::new(),
-        }
-    }
-
-    /// Filters one streamed chunk; returns the text safe to display now.
-    pub fn push(&mut self, chunk: &str) -> String {
-        let mut joined = std::mem::take(&mut self.tail);
-        joined.push_str(chunk);
-        let keep = partial_marker_suffix_len(&joined);
-        // '[' and digits are ASCII, so the cut always lands on a char boundary.
-        let cut = joined.len() - keep;
-        self.tail = joined[cut..].to_string();
-        strip_out_of_range_citations(&joined[..cut], self.source_count)
-    }
-
-    /// Flushes the withheld tail at end of stream. An unterminated `"[2"` is
-    /// plain prose at this point, not a marker - it is emitted verbatim.
-    pub fn finish(&mut self) -> String {
-        std::mem::take(&mut self.tail)
-    }
-}
-
-/// Byte length of the trailing partial citation marker (`'['` followed only
-/// by digits, max 4 bytes), 0 when the text ends outside a marker.
-fn partial_marker_suffix_len(s: &str) -> usize {
-    let b = s.as_bytes();
-    let start = b.len().saturating_sub(4);
-    (start..b.len())
-        .find(|&i| b[i] == b'[' && b[i + 1..].iter().all(|c| c.is_ascii_digit()))
-        .map(|i| b.len() - i)
-        .unwrap_or(0)
 }
 
 /// Which engines a query runs, decided by the two alias tiers.
@@ -344,7 +260,7 @@ pub fn run_hybrid(
     scope: &str,
     narrow: Option<&str>,
     recent: bool,
-) -> Result<SearchOutput, String> {
+) -> Result<SearchOutput, NotesError> {
     let terms = tokenize_query(query);
     if query.trim().is_empty() {
         return Ok(SearchOutput::default());
@@ -356,13 +272,16 @@ pub fn run_hybrid(
         SearchTier::TextOnly => return text_search(ctx, query, scope, &terms, cutoff),
         // Tier 2 missing → graph + text hybrid (still an answer card, just no
         // vector similarity / "wektorowo" badge).
-        SearchTier::GraphText => return graph_text_search(ctx, query, scope, &terms, narrow, cutoff),
+        SearchTier::GraphText => {
+            return graph_text_search(ctx, query, scope, &terms, narrow, cutoff)
+        }
         SearchTier::VectorGraph => {}
     }
 
     // --- Vector engine (over-fetch, then ACL) -----------------------------
     let vector_ranked_raw = match analysis::embed_query(query) {
-        Ok(vector) => analysis::query_note_vectors(&vector, VECTOR_OVERFETCH_K)?,
+        Ok(vector) => analysis::query_note_vectors(&vector, VECTOR_OVERFETCH_K)
+            .map_err(|e| NotesError::internal("vector search", e))?,
         // A bound but unreachable embeddings model degrades to graph + text
         // instead of an error page.
         Err(_) => return graph_text_search(ctx, query, scope, &terms, narrow, cutoff),
@@ -372,7 +291,8 @@ pub fn run_hybrid(
     let graph_candidates = graph_walk(ctx, &terms)?;
 
     // --- ACL BEFORE ranking -------------------------------------------------
-    let mut candidate_ids: Vec<String> = vector_ranked_raw.iter().map(|(id, _)| id.clone()).collect();
+    let mut candidate_ids: Vec<String> =
+        vector_ranked_raw.iter().map(|(id, _)| id.clone()).collect();
     for c in &graph_candidates {
         if !candidate_ids.iter().any(|id| id == &c.note_id) {
             candidate_ids.push(c.note_id.clone());
@@ -407,7 +327,9 @@ pub fn run_hybrid(
 
     let mut hits: Vec<SearchHit> = Vec::new();
     for (note_id, _) in fused.into_iter().take(MAX_RESULTS) {
-        let Some(m) = meta.get(&note_id) else { continue };
+        let Some(m) = meta.get(&note_id) else {
+            continue;
+        };
         let vec_rank = vector_ranked.iter().position(|id| id == &note_id);
         let graph_hit = graph_candidates.iter().find(|c| c.note_id == note_id);
         // The badge shows the engine that ranked the note better; a note found
@@ -461,7 +383,7 @@ fn text_search(
     scope: &str,
     terms: &[String],
     cutoff: Option<i64>,
-) -> Result<SearchOutput, String> {
+) -> Result<SearchOutput, NotesError> {
     let rows = db::text_search_notes(ctx, scope, query, cutoff)?;
     let mut scored: Vec<(db::SearchNoteMeta, f64)> = rows
         .into_iter()
@@ -470,7 +392,11 @@ fn text_search(
             (m, s)
         })
         .collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scored.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| b.0.updated_at.cmp(&a.0.updated_at))
+            .then_with(|| a.0.id.cmp(&b.0.id))
+    });
     let max = scored.first().map(|(_, s)| *s).unwrap_or(1.0);
     let hits: Vec<SearchHit> = scored
         .into_iter()
@@ -509,7 +435,7 @@ fn graph_text_search(
     terms: &[String],
     narrow: Option<&str>,
     cutoff: Option<i64>,
-) -> Result<SearchOutput, String> {
+) -> Result<SearchOutput, NotesError> {
     let graph_candidates = graph_walk(ctx, terms)?;
     let text_rows = db::text_search_notes(ctx, scope, query, cutoff)?;
 
@@ -528,9 +454,14 @@ fn graph_text_search(
     let mut text_scored: Vec<(String, f64)> = text_rows
         .iter()
         .filter(|m| meta.contains_key(&m.id))
-        .map(|m| (m.id.clone(), text_match_score(&m.title, &m.content, terms).max(1.0)))
+        .map(|m| {
+            (
+                m.id.clone(),
+                text_match_score(&m.title, &m.content, terms).max(1.0),
+            )
+        })
         .collect();
-    text_scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    text_scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let text_max = text_scored.first().map(|(_, s)| *s).unwrap_or(1.0);
 
     let graph_ranked: Vec<String> = graph_candidates
@@ -544,7 +475,9 @@ fn graph_text_search(
 
     let mut hits: Vec<SearchHit> = Vec::new();
     for (note_id, _) in fused.into_iter().take(MAX_RESULTS) {
-        let Some(m) = meta.get(&note_id) else { continue };
+        let Some(m) = meta.get(&note_id) else {
+            continue;
+        };
         let graph_hit = graph_candidates.iter().find(|c| c.note_id == note_id);
         let (method, score) = match graph_hit {
             Some(g) => (
@@ -593,7 +526,7 @@ fn graph_text_search(
 /// Graph walk: query tokens → visible entities (LIKE over names) → notes
 /// mentioning them (1 hop) → notes linked to those (2 hops). Every note read
 /// goes through acl_read; hop-2 paths remember the intermediate note.
-fn graph_walk(ctx: &UserCtx, terms: &[String]) -> Result<Vec<GraphCandidate>, String> {
+fn graph_walk(ctx: &UserCtx, terms: &[String]) -> Result<Vec<GraphCandidate>, NotesError> {
     if terms.is_empty() {
         return Ok(Vec::new());
     }
@@ -643,7 +576,11 @@ fn graph_walk(ctx: &UserCtx, terms: &[String]) -> Result<Vec<GraphCandidate>, St
             score: graph_hit_score(2, 1, weight),
         });
     }
-    out.sort_by(|a, b| b.score.total_cmp(&a.score));
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.note_id.cmp(&b.note_id))
+    });
     Ok(out)
 }
 
@@ -667,7 +604,7 @@ fn rail_entities(ctx: &UserCtx, hits: &[SearchHit]) -> Vec<RailEntity> {
             }),
         }
     }
-    agg.sort_by_key(|e| std::cmp::Reverse(e.count));
+    agg.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
     agg.truncate(MAX_RAIL_ENTITIES);
     agg
 }
@@ -736,7 +673,9 @@ mod tests {
                        od lipca i wszystko będzie dobrze w każdym calu projektu.";
         let terms = vec!["pipeline".to_string()];
         let snippet = extract_snippet(content, &terms, 8);
-        assert!(snippet.iter().any(|(w, b)| *b && w.to_lowercase().contains("pipeline")));
+        assert!(snippet
+            .iter()
+            .any(|(w, b)| *b && w.to_lowercase().contains("pipeline")));
         // Non-matching words are unmarked.
         assert!(snippet.iter().any(|(w, b)| !*b && w == "migracja"));
         // Window is capped (plus ellipsis markers).
@@ -781,60 +720,6 @@ mod tests {
         assert!(prompt.contains("Pytanie: co ustalono?"));
         // Citation instruction present (the UI maps [n] chips to sources).
         assert!(prompt.contains("[n]"));
-    }
-
-    #[test]
-    fn citation_strip_removes_out_of_range_markers_only() {
-        assert_eq!(
-            strip_out_of_range_citations("fakt [2], plotka [5] i [0].", 4),
-            "fakt [2], plotka  i ."
-        );
-        // Non-marker brackets and huge digit runs out of range.
-        assert_eq!(
-            strip_out_of_range_citations("[abc] [ [1] [99999999999999999999]", 4),
-            "[abc] [ [1] "
-        );
-        // UTF-8 around markers stays intact.
-        assert_eq!(strip_out_of_range_citations("żółć [7]!", 4), "żółć !");
-    }
-
-    #[test]
-    fn citation_filter_handles_marker_split_across_batches() {
-        let mut f = CitationFilter::new(4);
-        // Out-of-range marker split at the '[' boundary is still removed.
-        let mut out = f.push("odpowiedź [");
-        assert_eq!(out, "odpowiedź ");
-        out.push_str(&f.push("7] dalej [1]"));
-        out.push_str(&f.finish());
-        assert_eq!(out, "odpowiedź  dalej [1]");
-
-        // In-range marker split mid-digits survives the re-join.
-        let mut f = CitationFilter::new(4);
-        let mut out = f.push("[1");
-        out.push_str(&f.push("]"));
-        out.push_str(&f.finish());
-        assert_eq!(out, "[1]");
-    }
-
-    #[test]
-    fn citation_filter_flushes_dangling_tail_verbatim() {
-        let mut f = CitationFilter::new(4);
-        let mut out = f.push("koniec [2");
-        assert_eq!(out, "koniec ");
-        out.push_str(&f.finish());
-        assert_eq!(out, "koniec [2");
-        // finish() is idempotent - the tail is emitted once.
-        assert_eq!(f.finish(), "");
-    }
-
-    #[test]
-    fn citation_filter_passes_long_bracket_runs_through() {
-        let mut f = CitationFilter::new(4);
-        // 5+ bracket bytes cannot complete into a removable marker, so the
-        // filter must not buffer them forever.
-        let mut out = f.push("wzór [12345");
-        out.push_str(&f.finish());
-        assert_eq!(out, "wzór [12345");
     }
 
     #[test]

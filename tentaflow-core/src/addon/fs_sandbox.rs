@@ -116,6 +116,31 @@ pub fn addon_data_dir_no_create(org_id: &str, addon_id: &str) -> Result<PathBuf,
     Ok(addons_root(org_id)?.join(addon_id))
 }
 
+/// The data directories `addon_id` has in any organization. An addon keeps
+/// its SQL store and files per organization it served, so an uninstall
+/// removes every one of them, not only the default organization's.
+pub fn addon_data_dirs_in_all_orgs(addon_id: &str) -> Result<Vec<PathBuf>, AbiError> {
+    validate_addon_id(addon_id)?;
+    let orgs = match std::fs::read_dir(crate::paths::orgs_dir()) {
+        Ok(orgs) => orgs,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(AbiError::Operation),
+    };
+    let mut dirs = Vec::new();
+    for org in orgs {
+        let org = org.map_err(|_| AbiError::Operation)?;
+        let named_org = org
+            .file_name()
+            .to_str()
+            .is_some_and(|name| validate_addon_id(name).is_ok());
+        let dir = org.path().join("addons").join(addon_id);
+        if named_org && dir.is_dir() {
+            dirs.push(dir);
+        }
+    }
+    Ok(dirs)
+}
+
 /// Sciezka per-addon SQLite (data.db) - uzywana przez storage_sql i migrations.
 pub fn addon_db_path(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError> {
     Ok(addon_data_dir(org_id, addon_id)?.join("data.db"))

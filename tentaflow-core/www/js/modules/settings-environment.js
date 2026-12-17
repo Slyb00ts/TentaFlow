@@ -230,8 +230,7 @@ export function bindEnvironmentTab(host, onChanged) {
   host.querySelector('#env-bundle-export')?.addEventListener('click', async () => {
     try {
       const resp = await ApiBinary.one('environmentExportBundleRequest');
-      const bytes = resp.archiveBytes instanceof Uint8Array ? resp.archiveBytes : new Uint8Array(resp.archiveBytes ?? []);
-      const blob = new Blob([bytes], { type: 'application/json' });
+      const blob = new Blob([resp.archiveBytes], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

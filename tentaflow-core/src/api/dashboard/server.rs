@@ -199,7 +199,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia AddonManager - udostepnia ui_panels cache dla Apps menu.
+    /// Ustawia AddonManager - UI actions, panel lifecycle and the Apps menu.
     pub fn with_addon_manager(
         mut self,
         addon_manager: Option<Arc<crate::addon::AddonManager>>,
@@ -539,12 +539,18 @@ fn make_static_response_with_origin(
     // Add security headers for HTML content to prevent framing and clickjacking.
     // CSP with frame-ancestors 'none' + base-uri 'self' + object-src 'none' prevents
     // embedding and restricts object/embed tags. X-Frame-Options is a legacy fallback.
+    // img-src keeps the browser from fetching images off foreign hosts (a note or an
+    // addon embedding `https://tracker/x.png` would reveal who reads it and when);
+    // external images are fetched through Core instead. data: and blob: cover inline
+    // base64 previews, CSS icons and object URLs of attachments and screenshots.
+    // font-src: the dashboard fonts are served from `www/fonts`, so no page asks a
+    // font host who is using it; data: covers fonts inlined by bundled stylesheets.
     if content_type.contains("text/html") {
         builder = builder
             .header("X-Frame-Options", "DENY")
             .header(
                 "Content-Security-Policy",
-                "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+                "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:",
             );
     }
 
@@ -1061,6 +1067,10 @@ pub fn build_app_state(
         ),
         agent_run_manager: crate::agents::agent_run_manager_global(),
     });
+    crate::dispatch::ui_channel::install_stream_completion(
+        &state,
+        crate::dispatch::ui_lanes::global(),
+    );
     state
 }
 

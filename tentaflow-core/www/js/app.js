@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: app.js
 // Opis: Punkt wejscia aplikacji. Inicjalizuje codec WASM oraz tlumaczenia,
-//       weryfikuje JWT, montuje shell aplikacji (sidebar 260 px + main) z
-//       hierarchicznym menu zaleznym od roli (admin/user) oraz dolnym
-//       przelacznikiem jezyka.
+//       weryfikuje JWT, montuje shell aplikacji (sidebar 260 px zwijany do 56 px + main) z
+//       hierarchicznym menu zaleznym od roli (admin/user), dolnym
+//       przelacznikiem jezyka oraz paleta polecen (Mod+K) z nawigacja platformy.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -21,6 +21,10 @@ import '/js/lib/block-zoom.js';
 import * as ConnectionOverlay from '/js/modules/connection-overlay.js';
 import * as UpdateOverlay from '/js/modules/update-overlay.js';
 import * as SystemEvents from '/js/modules/system-events.js';
+import { sidebarShell } from '/js/lib/sidebar-shell.js';
+import { entryLayout, trackAppList } from '/js/lib/addon-workspace.js';
+import { registerPaletteProvider, clearPaletteScope, PLATFORM_SCOPE } from '/js/lib/palette-registry.js';
+import { installFoldTable, foldTableInstalled } from '/js/sdk-runtime/collection-query.js';
 import { initTransport } from '/js/protocol/api-binary-shim.js';
 
 import LoginScreen from '/js/modules/login.js';
@@ -103,6 +107,13 @@ const ProfilePermissionsScreen = {
 // Helper: SVG <use> reference do inline sprite.
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
+}
+
+// A collapsed sidebar shows icons only, so every entry carries its name as a
+// tooltip; CSS keeps the bubble hidden while the sidebar is expanded. `fixed`
+// because the nav list scrolls and would clip a bubble placed inside it.
+function navTip(label, inner) {
+  return `<tf-tooltip class="nav-tip" side="right" fixed block text="${escapeHtml(label)}">${inner}</tf-tooltip>`;
 }
 
 // Pelny menu admin per mockup #1 - labele zamiast tekstu trzymane jako klucze i18n.
@@ -321,11 +332,41 @@ async function renderApp() {
   }
   if (me) initializeServiceWorker();
   const role = (me?.role ?? 'user').toLowerCase();
+  // The palette folds item text and the typed query with the spec's table, so
+  // "lodz" finds "Łódź" the same way a panel's List search does.
+  const wasm = await codecReady;
+  if (!foldTableInstalled()) installFoldTable(wasm.foldTable());
   const isAdmin = role === 'admin';
   // Power User to rola posrednia miedzy `user` a `admin` (zob. users.js: role
   // moze byc 'admin' | 'power_user' | 'user'). Admin jest nadzbiorem Power Usera.
   const isPowerUser = isAdmin || role === 'power_user';
   const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
+
+  // Palette entries for what the sidebar shows: screens come from the role's
+  // filtered nav (painted), apps from the last `appsListRequest` (injected).
+  let paletteScreens = [];
+  let paletteApps = [];
+  let paletteNavItems = [];
+  function registerPlatformPalette() {
+    paletteNavItems = [...paletteScreens, ...paletteApps];
+    registerPaletteProvider(PLATFORM_SCOPE, {
+      id: 'navigation',
+      label: () => I18n.t('palette.section_navigation'),
+      order: 100,
+      items: () => paletteNavItems,
+      run: (entry) => entry.open(),
+    });
+  }
+
+  // A deliberate logout first asks about notes not saved yet; the session
+  // ends (and the document store is wiped) only after that decision.
+  async function logout() {
+    const { confirmLogout } = await import('/js/lib/collab/logout-guard.js');
+    if (!(await confirmLogout())) return;
+    clearPaletteScope(PLATFORM_SCOPE);
+    ApiBinary.clearSession();
+    renderLogin();
+  }
 
   function paint() {
     // Admin is a superset of user: apps first, then admin sections, account last.
@@ -359,18 +400,19 @@ async function renderApp() {
           <div class="logo">
             <img class="octo" src="/tentaflow.png" alt="">
             <span class="name">TentaFlow</span>
+            <tf-button class="sidebar-toggle" id="sidebar-toggle" variant="ghost" size="sm" icon="chevron-left" aria-controls="app-sidebar"></tf-button>
           </div>
           <div class="sidebar-nav">
             ${nav.map((section) => `
               <div class="nav-section">
                 <div class="heading">${sprite(section.icon)}${escapeHtml(I18n.t(section.headingKey))}</div>
-                ${section.items.map((it) => `
+                ${section.items.map((it) => navTip(I18n.t(it.labelKey), `
                   <div class="nav-item" data-view="${it.id}">
                     ${sprite(it.icon)}
                     <span>${escapeHtml(I18n.t(it.labelKey))}</span>
                     <span class="nav-count" data-count-for="${it.id}" hidden></span>
                   </div>
-                `).join('')}
+                `)).join('')}
               </div>
             `).join('')}
           </div>
@@ -383,20 +425,28 @@ async function renderApp() {
                 `).join('')}
               </select>
             </div>
-            <div class="user-chip ${userClass}">
-              <div class="avatar">${escapeHtml(initials)}</div>
-              <div class="info">
-                <div class="name-t">${escapeHtml(me?.username ?? 'unknown')}</div>
-                <div class="role">${escapeHtml(roleLabel)}</div>
+            ${navTip(`${me?.username ?? 'unknown'} - ${roleLabel}`, `
+              <div class="user-chip ${userClass}">
+                <div class="avatar">${escapeHtml(initials)}</div>
+                <div class="info">
+                  <div class="name-t">${escapeHtml(me?.username ?? 'unknown')}</div>
+                  <div class="role">${escapeHtml(roleLabel)}</div>
+                </div>
               </div>
-            </div>
-            <div class="nav-item logout" id="nav-logout">${sprite('logout')}<span>${escapeHtml(logoutLabel)}</span></div>
+            `)}
+            ${navTip(logoutLabel, `<div class="nav-item logout" id="nav-logout">${sprite('logout')}<span>${escapeHtml(logoutLabel)}</span></div>`)}
           </div>
         </aside>
         <main class="main" id="main"></main>
       </div>
+      <tf-command-palette></tf-command-palette>
     `;
 
+    // Applied in the same task as the markup, before the browser paints it, so
+    // a stored collapsed state never shows a wide sidebar first.
+    sidebarShell.attach(root.querySelector('.app'), byId('sidebar-toggle'), {
+      labelFor: (collapsed) => I18n.t(collapsed ? 'nav.sidebar_expand' : 'nav.sidebar_collapse'),
+    });
     setupDrawer();
 
     document.querySelectorAll('.sidebar .nav-item[data-view]').forEach((el) => {
@@ -415,12 +465,40 @@ async function renderApp() {
 
     byId('nav-logout')?.addEventListener('click', (e) => {
       e.preventDefault();
-      ApiBinary.clearSession();
-      renderLogin();
+      logout();
     });
 
     byId('lang-select')?.addEventListener('change', async (e) => {
       await I18n.setLanguage(e.target.value);
+    });
+
+    paletteScreens = nav.flatMap((section) => section.items.map((it) => ({
+      id: it.id,
+      title: I18n.t(it.labelKey),
+      subtitle: I18n.t(section.headingKey),
+      icon: it.icon,
+      open: async () => {
+        if (await Router.navigate(it.id)) closeDrawer();
+      },
+    })));
+    registerPlatformPalette();
+    registerPaletteProvider(PLATFORM_SCOPE, {
+      id: 'commands',
+      label: () => I18n.t('palette.section_commands'),
+      order: 110,
+      items: () => [
+        { id: 'toggle-sidebar', title: I18n.t('palette.cmd_toggle_sidebar'), icon: 'collapse', open: () => sidebarShell.toggle() },
+        ...SUPPORTED_LANGS
+          .filter((l) => l.code !== I18n.getLanguage())
+          .map((l) => ({
+            id: `language-${l.code}`,
+            title: I18n.t('palette.cmd_language', { lang: l.label }),
+            icon: 'globe',
+            open: () => I18n.setLanguage(l.code),
+          })),
+        { id: 'logout', title: logoutLabel, icon: 'logout', open: logout },
+      ],
+      run: (entry) => entry.open(),
     });
 
     // Async: dorzuc addon application tiles do sidebar pod sekcja Apps.
@@ -436,24 +514,17 @@ async function renderApp() {
   // with no highlighted entry.
   function highlightCurrentAppItem() {
     const id = Router.current();
-    const instance = Router.currentParams()?.instance;
-    document.querySelectorAll('.sidebar .addon-app-nav-item').forEach((el) => {
-      const match = instance
-        ? el.dataset.view === id && el.dataset.instance === instance
-        : el.dataset.view === id;
-      el.classList.toggle('active', !!match);
-      if (match) {
-        document
-          .querySelectorAll('.sidebar .nav-item.active:not(.addon-app-nav-item)')
-          .forEach((other) => other.classList.remove('active'));
-      }
-    });
+    if (id) Router.highlightNav(id, Router.currentParams());
   }
 
   async function injectAddonAppsIntoSidebar() {
     let apps;
     try {
-      apps = await ApiBinary.list('appsListRequest', { arrayKey: 'apps' });
+      // Shared with the addon shell: a panel opened on reload takes its layout
+      // from this list, not from the address bar.
+      const pending = ApiBinary.list('appsListRequest', { arrayKey: 'apps' });
+      trackAppList(pending);
+      apps = await pending;
     } catch (e) {
       console.warn('[app] appsListRequest fail:', e?.message ?? e);
       return;
@@ -465,7 +536,9 @@ async function renderApp() {
     // navigates to `?instance=<dead id>`. Removal happens BEFORE the
     // empty-list return, otherwise uninstalling the last app would leave its
     // entry in the sidebar forever.
-    document.querySelectorAll('.sidebar .addon-app-nav-item').forEach((el) => el.remove());
+    document.querySelectorAll('.sidebar .addon-app-nav-item').forEach((el) => (el.closest('tf-tooltip') ?? el).remove());
+    paletteApps = [];
+    registerPlatformPalette();
     if (!Array.isArray(apps) || apps.length === 0) return;
 
     // Stabilny porzadek na dole sekcji Apps: sort_order ASC, potem title ASC.
@@ -498,6 +571,7 @@ async function renderApp() {
         (app.titleKey && I18n.t(app.titleKey)) || app.title || addonId,
       );
       const enabled = app.enabled !== false;
+      const layout = entryLayout(app);
       const iconId = resolveAddonIcon(app.icon);
       if (!addonId || !target) continue;
 
@@ -523,25 +597,42 @@ async function renderApp() {
         item.classList.add('disabled');
         item.setAttribute('aria-disabled', 'true');
       }
-      item.addEventListener('click', async (ev) => {
-        ev.preventDefault();
-        if (!enabled) return;
-        // The highlight moves only AFTER the router says the navigation
-        // happened: a screen may refuse to be left (unsaved work), and the
-        // sidebar then has to keep naming the view the user is on. A WASM app
-        // needs this pass of its own - its `data-view` (`addon-app:<id>`) is no
-        // Router screen id, so the router's own sidebar sweep never matches it.
+      const openApp = async () => {
+        // The router moves the highlight once the navigation happened: a
+        // screen may refuse to be left (unsaved work), and the sidebar then
+        // has to keep naming the view the user is on.
         const moved = kind === 'native'
           ? await Router.navigate(target, { instance: addonId })
-          : await Router.navigate('addon-app', { addonId, panelId: target });
+          : await Router.navigate('addon-app', { addonId, panelId: target, layout });
         if (!moved) return;
-        document.querySelectorAll('.sidebar .nav-item.active').forEach((a) => a.classList.remove('active'));
-        item.classList.add('active');
         closeDrawer();
+      };
+      item.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (enabled) openApp();
       });
-      appsSection.appendChild(item);
+      if (enabled) {
+        paletteApps.push({
+          id: `app:${kind}:${addonId}`,
+          title,
+          subtitle: I18n.t('nav.section_apps'),
+          icon: iconId,
+          open: openApp,
+        });
+      }
+      // The item goes in before the tooltip is connected: tf-tooltip wraps the
+      // children it has at that moment.
+      const tip = document.createElement('tf-tooltip');
+      tip.className = 'nav-tip';
+      tip.setAttribute('side', 'right');
+      tip.setAttribute('fixed', '');
+      tip.setAttribute('block', '');
+      tip.setAttribute('text', title);
+      tip.appendChild(item);
+      appsSection.appendChild(tip);
     }
 
+    registerPlatformPalette();
     highlightCurrentAppItem();
   }
 
@@ -664,8 +755,6 @@ async function renderApp() {
   });
 
   Router.init('apps-home');
-  const initial = document.querySelector('[data-view="apps-home"]');
-  if (initial) initial.classList.add('active');
 
   // Liczniki w sidebar menu - pobieramy po zamontowaniu shellu i odswiezamy
   // co 30s. Gdy jakis endpoint nie odpowie, silently pomijamy (dedupe toastow

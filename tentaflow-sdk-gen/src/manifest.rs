@@ -25,27 +25,29 @@ pub struct ManifestEnvelope {
 }
 
 /// One tagged-union schema (catalog manual `Encode`/`Decode` enum like
-/// `IconRef`, `DimensionToken`, `ValueFormat`, `ValidationRule`, …).
+/// `IconRef`, `DimensionToken`, `ValueFormat`, `ValidationRule`, …). On the
+/// wire a union is the map `{0: discriminant, 1..n: fields}`.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct UnionEntry {
     #[n(0)]
     pub name: String,
     #[n(1)]
-    pub discriminator_key: String,
-    #[n(2)]
     pub variants: Vec<VariantEntry>,
 }
 
-/// One variant of a tagged-union (the actual payload schema per `kind` value).
+/// One variant of a tagged union. `discriminant` is the uint at map key 0;
+/// `name` is the snake_case variant name kept for logs and generated docs.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct VariantEntry {
     #[n(0)]
     pub rust_name: String,
     #[n(1)]
-    pub wire_kind: String,
+    pub name: String,
     #[n(2)]
+    pub discriminant: u16,
+    #[n(3)]
     pub fields: Vec<FieldEntry>,
 }
 
@@ -65,7 +67,7 @@ pub struct ComponentEntry {
     pub handlers: Vec<String>,
 }
 
-/// One catalog string-enum (`tokens.rs` `string_enum!` block).
+/// One catalog enum (`wire_enum!` block).
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct EnumEntry {
@@ -75,15 +77,17 @@ pub struct EnumEntry {
     pub variants: Vec<EnumVariant>,
 }
 
-/// One enum variant. `rust_name` is the Rust identifier, `wire` is the on-the-wire
-/// tstr value emitted by the protocol.
+/// One enum variant. `rust_name` is the Rust identifier, `number` the uint the
+/// protocol puts on the wire and `name` the snake_case name kept for logs.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct EnumVariant {
     #[n(0)]
     pub rust_name: String,
     #[n(1)]
-    pub wire: String,
+    pub name: String,
+    #[n(2)]
+    pub number: u16,
 }
 
 /// One catalog inline struct (a `#[cbor(map)]` reusable type defined in
@@ -208,9 +212,10 @@ pub fn build_manifest() -> ManifestEnvelope {
             variants: e
                 .variants
                 .iter()
-                .map(|(rust, wire)| EnumVariant {
-                    rust_name: rust.to_string(),
-                    wire: wire.to_string(),
+                .map(|v| EnumVariant {
+                    rust_name: v.rust_name.to_string(),
+                    name: v.name.to_string(),
+                    number: v.number,
                 })
                 .collect(),
         })
@@ -236,13 +241,13 @@ pub fn build_manifest() -> ManifestEnvelope {
         .iter()
         .map(|u| UnionEntry {
             name: u.name.to_string(),
-            discriminator_key: u.discriminator_key.to_string(),
             variants: u
                 .variants
                 .iter()
                 .map(|v| VariantEntry {
                     rust_name: v.rust_name.to_string(),
-                    wire_kind: v.wire_kind.to_string(),
+                    name: v.name.to_string(),
+                    discriminant: v.discriminant,
                     fields: v
                         .fields
                         .iter()

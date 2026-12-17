@@ -55,7 +55,13 @@ pub const KEY_CONNECT_INTENT: &str = "connect:intent";
 #[cfg(not(test))]
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
-    fn state_get_v1(key_ptr: i32, key_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
+    fn state_get_v1(
+        key_ptr: i32,
+        key_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
     fn state_set_v1(in_ptr: i32, in_len: i32) -> i32;
     fn state_delete_v1(key_ptr: i32, key_len: i32) -> i32;
 }

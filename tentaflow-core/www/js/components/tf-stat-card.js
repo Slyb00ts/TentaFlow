@@ -10,6 +10,8 @@
 //       tiles whose descriptions are sentences, not small deltas).
 // =============================================================================
 
+import { safeIconName } from './icon-name.js';
+
 const ACCENT_CLASSES = new Set(['success', 'danger', 'warning', 'info']);
 const DELTA_TYPES = new Set(['up', 'down', 'warn', 'neutral']);
 const SIZE_CLASSES = new Set(['sm', 'md', 'lg']);
@@ -102,7 +104,7 @@ class TfStatCard extends HTMLElement {
 
     // Label row
     const iconHtml = icon
-      ? `<svg class="tf-stat-card-icon" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/img/icons.svg#icon-${icon}"/></svg>`
+      ? `<svg class="tf-stat-card-icon" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${safeIconName(icon)}"/></svg>`
       : '';
     parts.push(`<div class="tf-stat-card-label">${iconHtml}${label}</div>`);
 

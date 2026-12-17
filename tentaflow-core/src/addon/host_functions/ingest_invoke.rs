@@ -12,6 +12,7 @@
 // Uprawnienia: "document.read" (czyta document store instancji). Audit RiskClass::B.
 // =============================================================================
 
+use tentaflow_sdk_spec::protocol::value_json::value_to_json;
 use tentaflow_sdk_spec::{IngestInvokeInput, IngestInvokeOutput};
 
 use super::abi_helpers::PayloadKind;
@@ -41,7 +42,7 @@ fn audit(state: &AddonState, result: &str, reason: Option<&str>) {
 
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Input CBOR: `IngestInvokeInput { doc_id_blob, mime, model, options_json? }`.
+/// Input CBOR: `IngestInvokeInput { doc_id_blob, mime, model, options? }`.
 /// Output CBOR: `IngestInvokeOutput { markdown, chunks, page_count }` (teksty
 /// chunków NIE wracają przez ABI - addon czyta je z przestrzeni `passages` po
 /// `doc_id`, by duży dokument nie przekroczył capu 8 MiB).
@@ -94,23 +95,19 @@ pub fn ingest_invoke_v1(
         return AbiError::Operation.as_i32();
     }
 
-    // Opcje to opaque JSON z addona (collection_id, graph toggle, params).
-    // Musi być obiektem JSON - wsiąka do flow.meta klucz po kluczu. Pusty/None
-    // = brak opcji. Niepoprawny JSON (lub nie-obiekt) odrzucamy, zamiast cicho
-    // gubić konfigurację ingestu.
-    let options = match input.options_json.as_deref() {
-        None | Some("") => serde_json::Map::new(),
-        Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
-            Ok(serde_json::Value::Object(map)) => map,
-            Ok(_) => {
-                audit(caller.data(), "denied", Some("options_not_object"));
-                return AbiError::Operation.as_i32();
-            }
-            Err(_) => {
-                audit(caller.data(), "denied", Some("options_invalid_json"));
-                return AbiError::Operation.as_i32();
-            }
-        },
+    // The options land in the flow meta key by key, so they must be a map
+    // with a JSON form; anything else is refused rather than dropped.
+    let options = match input.options.as_ref().map(value_to_json) {
+        None => serde_json::Map::new(),
+        Some(Ok(serde_json::Value::Object(map))) => map,
+        Some(Ok(_)) => {
+            audit(caller.data(), "denied", Some("options_not_object"));
+            return AbiError::Operation.as_i32();
+        }
+        Some(Err(_)) => {
+            audit(caller.data(), "denied", Some("options_no_json_form"));
+            return AbiError::Operation.as_i32();
+        }
     };
 
     let addon_id = caller.data().addon_id.clone();

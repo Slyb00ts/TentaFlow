@@ -254,10 +254,7 @@ pub fn write_epochs(dir: &Path, table: &EpochTable) -> Result<()> {
         f.sync_all().map_err(|e| BusError::io(&tmp, e))?;
     }
     std::fs::rename(&tmp, &final_path).map_err(|e| BusError::io(&final_path, e))?;
-    std::fs::File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| BusError::io(dir, e))?;
-    Ok(())
+    crate::segment::sync_dir_entries(dir)
 }
 
 /// Reads `dir`'s `partition.epochs`; a missing or corrupt file is an empty

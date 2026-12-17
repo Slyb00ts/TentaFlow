@@ -1,0 +1,3 @@
+node_modules/
+# Pinned dependency tree of the vendor bundle (ignored repo-wide otherwise).
+!package-lock.json

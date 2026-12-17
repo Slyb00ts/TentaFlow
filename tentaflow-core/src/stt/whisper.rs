@@ -68,7 +68,7 @@ impl WhisperEngine {
     }
 
     /// Buduje konfiguracje transkrypcji z TranscribeParams + deploy_params jako fallback
-    /// dla niewypelnionych pol w request (language/translate/beam_size).
+    /// dla niewypelnionych pol w request (language/beam_size).
     /// `n_threads` ZAWSZE z deploy_params (jezeli jest), inaczej CPU detect.
     /// Beam search: gdy `default_beam_size > 1` w deploy_params, uzywamy
     /// beam search zamiast greedy.
@@ -80,14 +80,9 @@ impl WhisperEngine {
             .language
             .clone()
             .or_else(|| deploy.default_language.clone());
-        let translate = if params.translate {
-            true
-        } else {
-            deploy.default_translate.unwrap_or(false)
-        };
         WhisperTranscribeConfig {
             language,
-            translate,
+            translate: false,
             temperature: params.temperature.unwrap_or(0.0),
             max_segment_len: None,
             word_timestamps: params.word_timestamps,
@@ -182,7 +177,7 @@ impl SttEngine for WhisperEngine {
         let gpu_device = deploy_params.gpu_device;
         // Zachowaj deploy_params zeby `transcribe()` moglo ich uzyc jako
         // baseline gdy `TranscribeParams` per-call nie ma wartosci
-        // (default_language/default_translate/default_beam_size/n_threads).
+        // (default_language/default_beam_size/n_threads).
         *self.deploy_params.lock().await = deploy_params.clone();
 
         info!(

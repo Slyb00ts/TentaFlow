@@ -169,6 +169,40 @@ test('Select reactive value sync after store push', () => {
   assertEq(el.querySelector('select').value, 'tstr:b');
 });
 
+// Regression (Notes "Move folder" answered "The folder does not exist."): a
+// pick fires the native `input` before `change`. The two_way bind took the
+// detail-less `input` as an edit and wrote the serialized option ("tstr:b")
+// to a client-owned path; syncing that back matched no option and cleared the
+// control, so the `change` that followed carried nothing and the store kept
+// the serialized string the addon then looked up as a folder id.
+test('Select with a two_way bind on __ui stores the picked value, not the serialized option', () => {
+  setup();
+  const store = makeStore();
+  const engine = new ComponentRenderer({
+    store,
+    eventDispatcher: { emit() {} },
+    locale: 'en-US',
+    runLocal: (handler) => store.applyLocal(handler.action.path, { kind: 'set', value: handler.action.value }),
+  });
+  const path = PATH('__ui', 'target');
+  const el = mount(engine.render(comp(SELECT_TAG, selectFields({
+    path,
+    options: [tstrOpt('a', 'Apple'), tstrOpt('b', 'Banana')],
+    3: { kind: 'literal', value: 'F' },
+  }), { bind: { kind: 'two_way', path } })));
+  const select = el.querySelector('select');
+  const inputs = [];
+  el.addEventListener('input', (e) => inputs.push(e.detail));
+  select.value = 'tstr:b';
+  select.dispatchEvent(new (globalThis.Event)('input', { bubbles: true }));
+  // A declared Input handler hears the pick as a SelectValue, never the raw event.
+  assertEq(inputs, [{ value: 'b', kind: 'tstr' }]);
+  assertEq(store.read(path), 'b');
+  select.dispatchEvent(new (globalThis.Event)('change', { bubbles: true }));
+  assertEq(store.read(path), 'b');
+  assertEq(select.value, 'tstr:b');
+});
+
 test('Select store value not in options resolves to empty value', () => {
   setup();
   const store = makeStore();

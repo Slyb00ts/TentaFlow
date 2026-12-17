@@ -364,10 +364,13 @@ async fn execute_job(
         .map_err(|e| anyhow::anyhow!("invalid payload_json: {e}"))?;
     let addon_id = job.target_addon_id.clone();
     let action_id = job.target_action_id.clone();
-    // org_id instancji niesiony przez job (R4). None => default org (joby sprzed R4
-    // zachowuja zachowanie). Przekazany do start_addon, by host-fns addonu (graf/SQL)
-    // dzialaly na danych wlasciwego najemcy, a nie domyslnej organizacji.
-    let job_org_id = job.org_id.clone();
+    // The job's organization owns the data it acts on (R4); a job written
+    // before R4 names none and acts in the default organization, where
+    // org-less data lives.
+    let job_org_id = job
+        .org_id
+        .clone()
+        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
     let timeout_seconds = job.max_runtime_seconds.max(1) as u64;
     let actor_user_id = if !user_id.is_empty() {
         user_id.to_string()
@@ -385,40 +388,13 @@ async fn execute_job(
             if actor_user_id.is_empty() {
                 bail!("scheduler run requires an actor user id");
             }
-            if !addon_manager.has_running_instance(&addon_id) {
-                addon_manager
-                    .start_addon(&addon_id, Some(actor_user_id.clone()), job_org_id.clone())
-                    .map_err(|e| {
-                        anyhow::anyhow!("nie udało się uruchomić addonu '{}': {e}", addon_id)
-                    })?;
-            } else if let Some(job_org) = job_org_id.as_deref() {
-                // Izolacja multi-tenant (blocker 3). `addon_id` jest GLOBALNIE UNIKALNY per
-                // zainstalowana instancja (lifecycle::install_instance -> unique_instance_id
-                // dokleja uuid i przepisuje [addon].id), wiec pula `instances` keyowana po
-                // addon_id NIGDY nie miesza organizacji - wszystkie workery danego addon_id
-                // dziedzicza org instancji glownej (acquire_instance: instance_org_id z first).
-                // Gdy instancja JUZ dziala (start_addon pominiety), jej org jest USTALONA przy
-                // starcie i moze sie roznic od job_org_id, jesli wystartowal ja boot/system
-                // (org=None) albo inny najemca. call_tool nie przyjmuje org_id, wiec wykonalby
-                // sie na danych org dzialajacej instancji. Zamiast cichej rozbieznosci ASERTUJEMY
-                // zgodnosc i przerywamy run bledem (audyt scheduled_runs.failed) - to wymusza
-                // start instancji we wlasciwej org, a nie wykonanie na cudzych danych.
-                match addon_manager.instance_org_id(&addon_id) {
-                    Some(inst_org) if inst_org == job_org => {}
-                    other => {
-                        bail!(
-                            "izolacja multi-tenant: addon '{}' działa w org {:?}, a job żąda org '{}' \
-                             - przerywam (zatrzymaj instancje albo uruchom ja w org joba)",
-                            addon_id,
-                            other,
-                            job_org
-                        );
-                    }
-                }
-            }
-            // Joby systemowe (auto-harmonogram core, np. ingest_drain) nie maja realnego
-            // principala - wolamy jako System (omija per-user ACL, jak inne core-internal
-            // wywolania toolow). Joby uzytkownika (created_by=admin) ida normalna sciezka ACL.
+            // No start before the call: the pool builds a worker of the job's
+            // organization when it has none idle, whatever other organizations
+            // or the service run.
+            // System jobs (core auto-schedules such as ingest_drain) have no
+            // real principal and run as System (no per-user ACL, like other
+            // core-internal tool calls); user jobs (created_by an admin) keep
+            // the normal ACL path.
             //
             // §2.5 - both branches go through `call_tool_scheduled`, so whatever
             // the tool starts inside core (llm / stt / ingest / document parse)
@@ -432,6 +408,7 @@ async fn execute_job(
                 params,
                 scheduled_user,
                 &job_id,
+                &job_org_id,
             )
         })
     };
@@ -758,6 +735,99 @@ mod tests {
             concurrency_policy: Some("skip".to_string()),
             org_id: None,
         }
+    }
+
+    /// A job of `org_id` (none: the default org) calling the slow fixture's
+    /// quick tool as the system.
+    fn insert_job(db: &DbPool, addon_id: &str, org_id: Option<&str>) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO scheduled_jobs (id, name, enabled, target_type, target_addon_id, \
+                 target_action_id, payload_json, schedule_kind, schedule_expr, timezone, \
+                 max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
+                 org_id) VALUES (?1, 'job', 0, 'addon_action', ?2, 'ui.main.quick', '{}', 'once', \
+                 '2026-01-01T00:00:00Z', 'UTC', 30, '{}', 'skip', 'system', ?3)",
+                params![id, addon_id, org_id],
+            )
+            .unwrap();
+        id
+    }
+
+    fn manager(addon_id: &str) -> (DbPool, Arc<AddonManager>) {
+        let (db, manager) = crate::addon::deadline_fixture::manager(addon_id);
+        (db, Arc::new(manager))
+    }
+
+    fn orgs(manager: &AddonManager, addon_id: &str) -> Vec<(String, String)> {
+        let mut orgs = crate::addon::deadline_fixture::pooled_orgs(manager, addon_id);
+        orgs.sort_by(|a, b| a.1.cmp(&b.1));
+        orgs
+    }
+
+    /// Regression (round 5): a job of org B beside org A's running addon
+    /// was refused, or pre-started into org A's pool. It runs on a worker of
+    /// org B (whose org keys every store it touches); org A's worker is the
+    /// same one, untouched.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_job_of_another_org_runs_in_its_own_org() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (db, manager) = manager("sched-org");
+            let started = manager
+                .start_addon("sched-org", None, Some("org-a".into()))
+                .expect("org A runs");
+            let job = insert_job(&db, "sched-org", Some("org-b"));
+            let run = rt
+                .block_on(run_now(&db, Arc::clone(&manager), &job, "system"))
+                .expect("run");
+            assert_eq!(run.status, "success", "{:?}", run.error);
+            let orgs = orgs(&manager, "sched-org");
+            assert_eq!(orgs.len(), 2, "{orgs:?}");
+            assert_eq!(orgs[0], (started, "org-a".to_owned()));
+            assert_eq!(orgs[1].1, "org-b");
+        });
+    }
+
+    /// Regression (round 5): a worker built on demand made the addon look
+    /// running, so a later job was not started and then refused. With a cap
+    /// of 1 and that worker idle, a job of another org runs, on a worker of
+    /// its own that took the idle one's place.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_job_runs_after_an_on_demand_worker_went_idle() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (db, manager) = manager("sched-idle");
+            crate::addon::deadline_fixture::set_cap(&db, "sched-idle", 1);
+            manager
+                .call_tool_system(
+                    "sched-idle",
+                    "ui.main.quick",
+                    json!({}),
+                    crate::services::org::DEFAULT_ORG_ID,
+                )
+                .expect("an on-demand worker");
+            let job = insert_job(&db, "sched-idle", Some("org-b"));
+            let run = rt
+                .block_on(run_now(&db, Arc::clone(&manager), &job, "system"))
+                .expect("run");
+            assert_eq!(run.status, "success", "{:?}", run.error);
+            let orgs: Vec<String> = orgs(&manager, "sched-idle").into_iter().map(|(_, o)| o).collect();
+            assert_eq!(orgs, ["org-b"], "the job's worker is pooled within the cap");
+        });
     }
 
     #[test]

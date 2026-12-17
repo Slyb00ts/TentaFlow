@@ -2,16 +2,11 @@
 // File: tests/service_list_host_fn.rs
 // F2 P2.a - integration tests for the service_list_v1 and node_resources_get_v1
 // host functions. The wasmtime ABI shell is a thin pass-through to
-// `test_api::filter_services` / `test_api::local_node_resources`; this file
-// exercises filtering, permission gating (against a real PermissionChecker),
-// and the local node resource projection.
+// `test_api::local_node_resources`; this file exercises permission gating
+// (against a real PermissionChecker) and the local node resource projection.
 // =============================================================================
 
 use std::path::Path;
-
-// -----------------------------------------------------------------------------
-// Filtering
-// -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
 // Permission gating - exercised against the real PermissionChecker

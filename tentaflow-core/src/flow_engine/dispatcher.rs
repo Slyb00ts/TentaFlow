@@ -441,6 +441,10 @@ pub struct CallProvenance {
     /// no SLA slot of its own. Everything that enters from outside (a request,
     /// a mesh peer, a bus record, a BPMN job, an addon call) leaves it false.
     pub nested_in_run: bool,
+    /// The call must be served by the model it names, through that model's
+    /// own targets: no generic local fallback when it resolves to nothing
+    /// live. Set by an entry point (dictation), never from request content.
+    pub exact_model: bool,
 }
 
 impl CallProvenance {
@@ -450,6 +454,7 @@ impl CallProvenance {
             actor,
             org_id: None,
             nested_in_run: false,
+            exact_model: false,
         }
     }
 
@@ -474,6 +479,7 @@ impl CallProvenance {
             actor: FlowActor::system(),
             org_id: None,
             nested_in_run: false,
+            exact_model: false,
         }
     }
 }
@@ -583,6 +589,8 @@ pub struct FlowRequestMeta {
     /// counted once and never refused here, but still applies the policy's
     /// timeout to the run as a backstop.
     pub slot_held_by_caller: bool,
+    /// See `CallProvenance::exact_model`.
+    pub exact_model: bool,
     /// Shared with the SLA admission of this run: the audit row the executor
     /// creates is published here.
     pub settle: Arc<crate::flow_engine::node_adapter::RunSettle>,
@@ -637,6 +645,7 @@ impl FlowRequestMeta {
             flow_depth: 0,
             nested_in_run: false,
             slot_held_by_caller: false,
+            exact_model: false,
             settle: Arc::default(),
             bus_source: None,
             progress_scope_override: None,
@@ -788,6 +797,7 @@ impl ContextFactory {
             subflow_depth: meta.flow_depth,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,
+            exact_model: meta.exact_model,
             initial_envelope: Arc::new(FlowEnvelope::empty()),
             clock: self.clock.clone(),
             blobs: self.blobs.clone(),

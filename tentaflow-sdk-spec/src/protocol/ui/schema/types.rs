@@ -60,12 +60,20 @@ pub struct ComponentMeta {
     pub handlers: &'static [&'static str],
 }
 
-/// String-enum schema (one per `tokens.rs` `string_enum!` entry).
+/// Unit-enum schema, emitted by `wire_enum!` as `X::META`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnumMeta {
     pub name: &'static str,
-    /// Rust variant → wire `tstr` form.
-    pub variants: &'static [(&'static str, &'static str)],
+    pub variants: &'static [EnumVariantMeta],
+}
+
+/// One variant of a [`EnumMeta`]: the wire carries `number` as a uint;
+/// `name` is the form for logs, the browser projection and SDK code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnumVariantMeta {
+    pub rust_name: &'static str,
+    pub name: &'static str,
+    pub number: u16,
 }
 
 /// Inline struct schema (catalog §1.5 reusable types or per-component leaves).
@@ -80,22 +88,22 @@ pub struct InlineMeta {
 pub struct VariantMeta {
     /// Rust variant identifier (e.g. `Named`, `Asset`, `Required`).
     pub rust_name: &'static str,
-    /// On-the-wire discriminator value (typically the `kind` tstr).
-    pub wire_kind: &'static str,
-    /// Per-variant payload fields. Empty for unit variants like
+    /// Stable snake_case name, used by generators and diagnostics only.
+    pub name: &'static str,
+    /// Value of key 0 on the wire; append-only, pinned by `wire-numbers.lock`.
+    pub discriminant: u16,
+    /// Per-variant payload fields, keys from 1. Empty for unit variants like
     /// `ValidationRule::Required`.
     pub fields: &'static [FieldMeta],
 }
 
-/// Tagged-union schema (tstr-discriminated CBOR map). Covers types with
-/// manual `Encode`/`Decode` impls such as `IconRef`, `DimensionToken`,
-/// `ValueFormat`, `ValidationRule`, `LocalAction` etc.
+/// Tagged-union schema: the map `{0: discriminant, 1..n: fields}` with uint
+/// keys (`protocol::wire_union`). Declared next to each type by
+/// `wire_union_meta!`, beside its hand-written `Encode`/`Decode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnionMeta {
     /// Rust type name in `tentaflow-sdk-spec`.
     pub name: &'static str,
-    /// Map-key carrying the discriminator (catalog convention: `"kind"`).
-    pub discriminator_key: &'static str,
     /// All declared variants.
     pub variants: &'static [VariantMeta],
 }
@@ -109,4 +117,5 @@ pub mod section {
     pub const ACTION: &str = "§6 Action";
     pub const FEEDBACK: &str = "§7 Feedback";
     pub const SPECIALIZED: &str = "§8 Specialized";
+    pub const DOMAIN: &str = "§9 Domain-specific";
 }

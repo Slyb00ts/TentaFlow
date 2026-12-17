@@ -1,0 +1,307 @@
+/* ===== File: n07.css - N07 Projekt: scene visibility, project popover, bridge mentions, "Projekt" context tab, graph-join illustration, outside-view comparison, mockup annotations ===== */
+/*
+   Builds on shared/styles.css and shared/notatki.css; only their tokens are used, no new colours.
+   Scene state lives on .app: data-n07-scene (attach | bridges | graph | outside | noaddon). "No Projekty addon" is the shell's
+   own flag .nt-shell[data-projects="off"]; project-only markup inside the shell carries the shell's [data-projects-only].
+   Floating surfaces (popover, bridge card) use the shared recipe .nt-float / .nt-hovercard and define no background of their own.
+   Motion: opacity, transform and colour only. Every @keyframes below is switched off in the reduced-motion block at the end.
+*/
+
+@keyframes n07InLeft { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+@keyframes n07InRight { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes n07PillIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes n07Fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes n07Flash { from { background-color: color-mix(in srgb, var(--k-project) 38%, transparent); } to { background-color: transparent; } }
+
+/* =============================================================================
+   1. Scenes
+   ============================================================================= */
+[data-n07-scene-only] { display: none; }
+.app[data-n07-scene="outside"] [data-n07-scene-only="outside"],
+.app[data-n07-scene="noaddon"] [data-n07-scene-only="noaddon"] { display: flex; }
+.app[data-n07-scene="outside"] .nt-doc { display: none; }
+/* the platform sidebar is outside .nt-shell, so the shell flag does not reach its "Projekty" entry */
+.app[data-n07-scene="noaddon"] .sidebar [data-n07-needs="projekty"] { display: none; }
+
+/* five context tabs share the default 312 px panel */
+.nt-page .nt-ctx-tabs .nt-ctx-tab { padding-inline: 6px; }
+.nt-page .nt-ctx-tabs .nt-ctx-tab::after { left: 6px; right: 6px; }
+
+/* =============================================================================
+   2. Mockup annotations (never part of the product UI)
+   ============================================================================= */
+.n07-anno {
+  align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px dashed var(--border-hover); border-radius: var(--radius);
+  background: var(--bg-2); font-size: 12px; line-height: 1.5; color: var(--text-2);
+}
+.n07-compare > .n07-anno { display: flex; flex: 0 0 auto; }
+.n07-anno-tag {
+  flex: 0 0 auto; margin-top: 1px; padding: 1px 7px; border-radius: 5px; background: var(--bg-3); color: var(--text-3);
+  font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+}
+.n07-anno-text { flex: 1; min-width: 0; }
+.n07-anno b { color: var(--text); font-weight: 700; }
+.n07-anno.is-rule { border-color: color-mix(in srgb, var(--k-project) 44%, transparent); }
+.n07-anno.is-rule .n07-anno-tag { background: color-mix(in srgb, var(--k-project) 14%, transparent); color: var(--k-project); }
+.n07-anno-doc { flex-direction: column; gap: 6px; width: min(100% - 72px, var(--nt-prose)); margin: 16px auto 0; }
+.n07-anno-doc .n07-anno-tag { margin-top: 0; }
+.n07-anno-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 6px 0 7px; list-style: none; }
+.n07-anno-list li { display: flex; align-items: baseline; gap: 7px; }
+.n07-anno-list li > .icon { flex: 0 0 12px; width: 12px; height: 12px; align-self: flex-start; margin-top: 3px; color: var(--text-3); }
+@container ntwork (max-width: 619px) { .n07-anno-list { grid-template-columns: minmax(0, 1fr); } }
+
+.n07-link {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border: 0; background: transparent; color: var(--k-note);
+  cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease);
+}
+.n07-link:hover { color: var(--text); }
+.n07-link .icon { width: 12px; height: 12px; }
+
+/* =============================================================================
+   3. Header control and bridge mentions in the prose
+   ============================================================================= */
+[data-n07-chip="control"][aria-expanded="true"] { border-color: var(--k-project); color: var(--text); }
+[data-n07-chip="static"] { cursor: default; }
+
+.n07-bridge {
+  border-radius: 3px; cursor: help;
+  text-decoration: underline dotted color-mix(in srgb, var(--k-project) 85%, transparent); text-decoration-thickness: 2px; text-underline-offset: 4px;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.n07-bridge:hover, .n07-bridge.is-on { background-color: color-mix(in srgb, var(--k-project) 16%, transparent); }
+.n07-bridge.is-flash { animation: n07Flash 900ms var(--ease) both; }
+
+.n07-bcard { width: 336px; pointer-events: none; }
+.n07-bcard-top { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.n07-bcard-top b { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-bcard-sub { margin: 8px 0 4px; font-size: 11px; color: var(--text-3); }
+.n07-bcard-file { display: flex; align-items: baseline; gap: 7px; padding: 3px 0; font-size: 12px; color: var(--text); }
+.n07-bcard-file .icon { width: 12px; height: 12px; align-self: center; color: var(--k-project); }
+.n07-bcard-file .n { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-bcard-file .l { flex: 0 0 auto; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n07-bcard-foot { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--nt-line); font-size: 11px; color: var(--text-3); }
+
+/* =============================================================================
+   4. Popover "Podepnij do projektu" (surface: .nt-float on the element)
+   ============================================================================= */
+.n07-pop {
+  width: 392px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto;
+  border-radius: 12px; font-size: 12px; color: var(--text-2); scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+  animation: ntMenuIn var(--dur) var(--ease-emph) both;
+}
+.n07-pop > * { flex-shrink: 0; }
+.n07-pop-head { display: flex; align-items: center; padding: 8px 8px 4px 14px; }
+.n07-pop-title { flex: 1; font-size: 13px; font-weight: 700; color: var(--text); }
+.n07-pop .n07-pop-search { margin: 2px 10px 4px; padding: 6px 10px; transition: border-color var(--dur-fast) var(--ease); }
+.n07-pop .n07-pop-search:focus-within { border-color: var(--accent-1); }
+.n07-pop .n07-pop-search input { min-width: 0; font-family: inherit; font-size: 13px; }
+.n07-pop-list { display: flex; flex-direction: column; gap: 1px; padding: 2px 6px 6px; }
+.n07-pop-row {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 9px; border-radius: 8px; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.n07-pop-row.is-active { background: var(--nt-tint); }
+.n07-pop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.n07-pop-name { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-pop-sub { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.n07-pop-code { font-family: var(--nt-mono); color: var(--text-2); }
+.n07-pop-row mark { border-radius: 2px; background: color-mix(in srgb, var(--k-note) 30%, transparent); color: var(--text); }
+.n07-pop-on { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: var(--k-project); }
+.n07-pop-on .icon { width: 13px; height: 13px; stroke-width: 2; }
+.n07-pop-none { padding: 14px 10px; text-align: center; color: var(--text-3); }
+
+.n07-levels { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 13px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg-2) 62%, transparent); }
+.n07-levels-title { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.n07-level { display: flex; gap: 10px; }
+.n07-level + .n07-level { padding-top: 10px; border-top: 1px solid var(--nt-line); }
+.n07-level-ico { flex: 0 0 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--bg-3); color: var(--text-2); }
+.n07-level[data-level="attach"] .n07-level-ico { background: color-mix(in srgb, var(--k-project) 14%, transparent); color: var(--k-project); }
+.n07-level-ico .icon { width: 14px; height: 14px; }
+.n07-level-main { flex: 1; min-width: 0; }
+.n07-level-head { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.n07-level-head b { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.n07-level-head .btn, .n07-level-head .toggle { margin-left: auto; }
+.n07-level-state { min-width: 0; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-level-state.is-on { color: var(--k-project); font-weight: 600; }
+.n07-level p { margin-top: 3px; line-height: 1.5; color: var(--text-2); }
+.n07-level p b { color: var(--text); font-weight: 700; }
+.n07-level .n07-level-hint { font-size: 11px; color: var(--text-3); }
+.n07-level-foot { display: flex; align-items: flex-end; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--text-3); }
+.n07-level-foot > span { flex: 1; min-width: 0; }
+.n07-level-foot b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.n07-level-foot a { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; color: var(--k-note); font-weight: 600; transition: color var(--dur-fast) var(--ease); }
+.n07-level-foot a:hover { color: var(--text); }
+.n07-level-foot a .icon { width: 12px; height: 12px; }
+.n07-pop .toggle:disabled { opacity: .45; cursor: not-allowed; }
+
+/* =============================================================================
+   5. Context tab "Projekt"
+   ============================================================================= */
+.n07-prj { padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--k-project) 30%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--k-project) 5%, var(--bg-card)); }
+.n07-prj-head { display: flex; align-items: center; gap: 10px; }
+.n07-prj-ico { flex: 0 0 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--k-project) 16%, transparent); color: var(--k-project); }
+.n07-prj-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.n07-prj-name b { font-size: 14px; font-weight: 700; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+.n07-prj-name span { font-size: 11px; color: var(--text-3); }
+.n07-prj-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.n07-prj-links { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--nt-line); }
+.n07-sec-sub { margin: -2px 0 8px; font-size: 12px; color: var(--text-3); }
+
+.n07-bridges { display: flex; flex-direction: column; gap: 6px; }
+.n07-brow { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); transition: border-color var(--dur-fast) var(--ease); }
+.n07-brow[data-open="true"] { border-color: var(--border-hover); }
+.n07-brow.is-flash { animation: n07Flash 900ms var(--ease) both; }
+.n07-brow-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px 7px 8px; border: 0; border-radius: var(--radius); background: transparent;
+  color: inherit; cursor: pointer; font: inherit; text-align: left; transition: background-color var(--dur-fast) var(--ease);
+}
+.n07-brow-head:hover { background: var(--nt-hover); }
+.n07-chev { width: 12px; height: 12px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+.n07-brow[data-open="true"] .n07-chev { transform: rotate(90deg); }
+.n07-brow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.n07-brow-name { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-brow-sub { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n07-brow-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px 28px; animation: n07Fade var(--dur-fast) var(--ease) both; }
+.n07-brow-body[hidden] { display: none; }
+.n07-brow-body .n07-link { align-self: flex-start; }
+.n07-file { display: flex; gap: 8px; }
+.n07-file > .icon { width: 13px; height: 13px; margin-top: 2px; color: var(--k-project); }
+.n07-file-main { flex: 1; min-width: 0; }
+.n07-file-top { display: flex; align-items: baseline; gap: 8px; }
+.n07-file-name { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-file-loc { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.n07-file-quote { margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border-hover); font-size: 12px; line-height: 1.5; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n07-file-quote mark { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--k-project) 20%, transparent); color: var(--text); }
+.n07-more { margin: 4px 0 0 8px; }
+
+.n07-ask { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+.n07-ask-scope { align-self: flex-start; }
+.n07-ask-field { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--border-hover); border-radius: 8px; background: var(--bg-input); transition: border-color var(--dur-fast) var(--ease); }
+.n07-ask-field:focus-within { border-color: var(--accent-1); }
+.n07-ask-field .icon { width: 14px; height: 14px; color: var(--text-3); }
+.n07-ask-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 13px; }
+.n07-ask-tips { display: flex; flex-wrap: wrap; gap: 5px; }
+.n07-tip {
+  max-width: 100%; padding: 3px 9px; border: 1px solid var(--border); border-radius: 12px; background: transparent; color: var(--text-2); cursor: pointer;
+  font: inherit; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.n07-tip:hover { color: var(--text); border-color: var(--border-hover); }
+.n07-ask-foot { display: flex; align-items: center; gap: 10px; font-size: 11px; line-height: 1.4; color: var(--text-3); }
+.n07-ask-foot span { flex: 1; min-width: 0; }
+.n07-ask-foot .btn { flex: 0 0 auto; text-decoration: none; }
+
+/* =============================================================================
+   6. Context tab "Graf": two graphs joined by shared entity names (SVG, sized in real pixels by n07.js)
+   ============================================================================= */
+.n07-join { min-height: 24px; }
+[data-n07="join-sec"][data-empty="true"] .n07-join { display: none; }
+.n07-join-svg { display: block; overflow: visible; }
+.n07-join-svg text { font: 600 11px 'Manrope', system-ui, sans-serif; fill: var(--text-2); }
+.n07-j-title { fill: var(--k-note); font-weight: 700; }
+.n07-j-title.is-prj { fill: var(--k-project); }
+.n07-j-hull { fill: color-mix(in srgb, var(--k-note) 8%, transparent); stroke: color-mix(in srgb, var(--k-note) 32%, transparent); }
+.n07-j-side.is-right .n07-j-hull { fill: color-mix(in srgb, var(--k-project) 8%, transparent); stroke: color-mix(in srgb, var(--k-project) 34%, transparent); }
+.n07-j-in { stroke: var(--border-hover); stroke-width: 1; transition: opacity var(--dur-fast) var(--ease); }
+.n07-j-in.is-prj { stroke: color-mix(in srgb, var(--k-project) 50%, transparent); }
+.n07-j-node { fill: var(--_k, var(--k-note)); transition: opacity var(--dur-fast) var(--ease); }
+.n07-j-node.is-me { stroke: var(--text); stroke-width: 2; }
+.n07-j-node.is-file, .n07-j-node.is-hub { fill: var(--k-project); }
+.n07-j-node.is-hub { stroke: var(--text); stroke-width: 2; }
+.n07-j-edge {
+  fill: none; stroke: color-mix(in srgb, var(--k-note) 60%, transparent); stroke-width: 1; stroke-dasharray: 3 3;
+  transition: opacity var(--dur-fast) var(--ease), stroke var(--dur-fast) var(--ease);
+}
+.n07-j-edge.is-prj { stroke: color-mix(in srgb, var(--k-project) 62%, transparent); }
+.n07-j-pill { cursor: pointer; transition: opacity var(--dur-fast) var(--ease); }
+.nt-shell .n07-j-pill:focus-visible { outline: none; }
+.n07-j-pill rect { fill: var(--bg-card); stroke: var(--border-hover); transition: fill var(--dur-fast) var(--ease), stroke var(--dur-fast) var(--ease); }
+.n07-j-pill circle { fill: var(--_k, var(--k-topic)); }
+.n07-join-svg .n07-j-pill text { fill: var(--text); }
+.n07-j-pill:hover rect, .n07-j-pill.is-on rect, .n07-j-pill:focus-visible rect { fill: var(--bg-card-hover); stroke: var(--k-project); }
+.n07-join-svg[data-hl] .n07-j-edge:not(.is-on) { opacity: .12; }
+.n07-join-svg[data-hl] .n07-j-edge.is-on { stroke: var(--k-note); }
+.n07-join-svg[data-hl] .n07-j-edge.is-prj.is-on { stroke: var(--k-project); }
+.n07-join-svg[data-hl] .n07-j-in { opacity: .3; }
+.n07-join-svg[data-hl] .n07-j-node:not(.is-on):not(.is-hub) { opacity: .28; }
+.n07-join-svg[data-hl] .n07-j-pill:not(.is-on) { opacity: .42; }
+/* entry: the two graphs slide towards each other, the bridges rise, the dashed edges appear last; plays once, then .is-rest */
+.n07-join-svg:not(.is-rest) .n07-j-side.is-left { animation: n07InLeft var(--dur-slow) var(--ease-emph) both; }
+.n07-join-svg:not(.is-rest) .n07-j-side.is-right { animation: n07InRight var(--dur-slow) var(--ease-emph) both; }
+.n07-join-svg:not(.is-rest) .n07-j-pill { animation: n07PillIn var(--dur-slow) var(--ease-emph) both; animation-delay: calc(120ms + var(--i, 0) * 50ms); }
+.n07-join-svg:not(.is-rest) .n07-j-edges { animation: n07Fade var(--dur-slow) var(--ease) 420ms both; }
+
+.n07-join-detail { min-height: 106px; display: flex; flex-direction: column; justify-content: center; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-size: 12px; line-height: 1.45; }
+.n07-join-hint { color: var(--text-3); }
+.n07-join-what { display: flex; align-items: center; gap: 7px; color: var(--text-3); }
+.n07-join-what b { color: var(--text); font-weight: 700; }
+.n07-join-ends { display: flex; gap: 7px; margin-top: 4px; color: var(--text-2); }
+.n07-join-ends .icon { width: 12px; height: 12px; margin-top: 2px; color: var(--_k); }
+.n07-join-ends span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.n07-join-cap { margin: 10px 0; font-size: 12px; line-height: 1.55; color: var(--text-2); }
+[data-n07="join-sec"] > .btn, [data-n07="mini-sec"] > .btn { text-decoration: none; }
+.nt-minigraph.n07-mini { height: 212px; }
+.n07-legend { margin: 8px 0; }
+
+/* =============================================================================
+   7. Scene "spoza": two views of the same note
+   ============================================================================= */
+.n07-compare { flex: 1; min-height: 0; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden; background: var(--bg); }
+/* the two views share the rows label | note head | body | context, so a meta row that wraps in one view never shifts the other */
+.n07-compare-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto minmax(0, 1fr) auto; column-gap: 12px; }
+.n07-view { grid-row: 1 / span 4; min-width: 0; min-height: 0; display: grid; grid-template-rows: subgrid; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.n07-view[data-viewer="anna"] { border-color: color-mix(in srgb, var(--k-project) 38%, var(--border)); }
+.n07-view-label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; padding: 8px 12px; border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; background: var(--bg-2); font-size: 12px; }
+.n07-view-who { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.n07-view-who b { font-size: 13px; font-weight: 700; color: var(--text); }
+.n07-view-who span { color: var(--text-3); }
+.n07-view-sum { flex: 0 0 100%; padding-left: 31px; font-size: 11px; font-weight: 600; color: var(--k-project); }
+.n07-view[data-viewer="tomasz"] .n07-view-sum { color: var(--text-3); }
+/* the note head of the shell in small: a title row with the pin, then the meta row (author, save state, sharing, project, folder, tags) */
+.n07-view-head { padding: 12px 16px 0; }
+.n07-view-head .nt-title-row { margin-bottom: 8px; }
+.n07-view-head .nt-icon-btn { margin-top: 0; cursor: default; }
+.n07-view-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; color: var(--text); }
+.n07-view-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 8px; padding-bottom: 10px; border-bottom: 1px solid var(--nt-line); font-size: 12px; color: var(--text-2); }
+.n07-view-meta .btn-sm { padding: 3px 9px; }
+.n07-view-meta .btn, .n07-view-meta .chip, .n07-view-meta .nt-tagchip { cursor: default; }
+.n07-view-meta .nt-save { color: var(--text-3); }
+.nt-prose.n07-view-body { width: auto; min-height: 0; margin: 0; padding: 12px 16px 16px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.n07-view-body > :first-child { margin-top: 0; }
+/* what only a project member receives is ringed in the project colour */
+.n07-mark { outline: 1px dashed color-mix(in srgb, var(--k-project) 80%, transparent); outline-offset: 2px; }
+.n07-view-ctx { border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); background: var(--bg-2); }
+.n07-view-tabs { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.n07-view-tabs span { padding: 1px 6px; border-radius: 5px; }
+.n07-view-tabs .n07-mark { color: var(--k-project); }
+.n07-view-graph { height: 96px; margin: 4px 8px; overflow: hidden; }
+.n07-v-label { fill: var(--text-2); }
+.n07-join-svg .n07-v-label.is-prj { fill: var(--k-project); font-weight: 700; }
+.n07-v-attach { stroke: color-mix(in srgb, var(--k-project) 70%, transparent); stroke-width: 1; }
+
+/* =============================================================================
+   8. Narrow work area and phone
+   ============================================================================= */
+/* two views need about 440 px each; below that they stack and the whole comparison scrolls */
+@container ntwork (max-width: 899px) {
+  .n07-compare { overflow-y: auto; }
+  .n07-compare-grid { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: 12px; }
+  .n07-view { grid-row: auto; display: flex; flex-direction: column; overflow: visible; }
+  .nt-prose.n07-view-body { overflow: visible; }
+}
+@container ntframe (max-width: 719px) {
+  /* bottom sheet above the mode bar; left and top set by n07.js are cleared on phones */
+  .n07-pop { left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; max-height: 84%; border-radius: 16px; }
+  .n07-anno-doc { width: calc(100% - 32px); }
+  .n07-compare { padding: 10px; }
+  .n07-anno { flex-direction: column; gap: 5px; }
+}
+
+/* =============================================================================
+   9. Reduced motion: every animation of this file rests in its final state
+   ============================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .n07-pop, .n07-bcard, .n07-bridge.is-flash, .n07-brow.is-flash, .n07-brow-body,
+  .n07-join-svg .n07-j-side, .n07-join-svg .n07-j-pill, .n07-join-svg .n07-j-edges { animation: none !important; }
+}

@@ -8,3100 +8,2044 @@ namespace TentaFlow.Sdk.Components;
 
 using TfValue = TentaFlow.Sdk.Components.Value;
 
+/// <summary>Addon wire revision this SDK encodes (`tentaflow.wire_rev`); Core refuses another.</summary>
+public static class AddonWire {
+    public const int Rev = 3;
+}
+
 /// <summary>Enum: Tone</summary>
-public enum Tone {
-    [Wire("neutral")] Neutral,
-    [Wire("primary")] Primary,
-    [Wire("success")] Success,
-    [Wire("warning")] Warning,
-    [Wire("critical")] Critical,
-    [Wire("info")] Info,
-    [Wire("muted")] Muted
+public enum Tone : ushort {
+    Neutral = 0,
+    Primary = 1,
+    Success = 2,
+    Warning = 3,
+    Critical = 4,
+    Info = 5,
+    Muted = 6,
+    Tag = 7
 }
 
 public static class ToneWireExtensions {
-    public static string WireName(this Tone v) => v switch {
-        Tone.Neutral => "neutral",
-        Tone.Primary => "primary",
-        Tone.Success => "success",
-        Tone.Warning => "warning",
-        Tone.Critical => "critical",
-        Tone.Info => "info",
-        Tone.Muted => "muted",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this Tone v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this Tone v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ButtonVariant</summary>
-public enum ButtonVariant {
-    [Wire("primary")] Primary,
-    [Wire("secondary")] Secondary,
-    [Wire("tertiary")] Tertiary,
-    [Wire("ghost")] Ghost,
-    [Wire("destructive")] Destructive,
-    [Wire("link")] Link
+public enum ButtonVariant : ushort {
+    Primary = 0,
+    Secondary = 1,
+    Tertiary = 2,
+    Ghost = 3,
+    Destructive = 4,
+    Link = 5
 }
 
 public static class ButtonVariantWireExtensions {
-    public static string WireName(this ButtonVariant v) => v switch {
-        ButtonVariant.Primary => "primary",
-        ButtonVariant.Secondary => "secondary",
-        ButtonVariant.Tertiary => "tertiary",
-        ButtonVariant.Ghost => "ghost",
-        ButtonVariant.Destructive => "destructive",
-        ButtonVariant.Link => "link",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ButtonVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ButtonVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BadgeVariant</summary>
-public enum BadgeVariant {
-    [Wire("solid")] Solid,
-    [Wire("soft")] Soft,
-    [Wire("outline")] Outline,
-    [Wire("pulse")] Pulse,
-    [Wire("dot")] Dot
+public enum BadgeVariant : ushort {
+    Solid = 0,
+    Soft = 1,
+    Outline = 2,
+    Pulse = 3,
+    Dot = 4
 }
 
 public static class BadgeVariantWireExtensions {
-    public static string WireName(this BadgeVariant v) => v switch {
-        BadgeVariant.Solid => "solid",
-        BadgeVariant.Soft => "soft",
-        BadgeVariant.Outline => "outline",
-        BadgeVariant.Pulse => "pulse",
-        BadgeVariant.Dot => "dot",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BadgeVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BadgeVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChipVariant</summary>
-public enum ChipVariant {
-    [Wire("solid")] Solid,
-    [Wire("soft")] Soft,
-    [Wire("outline")] Outline,
-    [Wire("removable")] Removable,
-    [Wire("selectable")] Selectable,
-    [Wire("toggle")] Toggle
+public enum ChipVariant : ushort {
+    Solid = 0,
+    Soft = 1,
+    Outline = 2,
+    Removable = 3,
+    Selectable = 4,
+    Toggle = 5,
+    Raised = 6
 }
 
 public static class ChipVariantWireExtensions {
-    public static string WireName(this ChipVariant v) => v switch {
-        ChipVariant.Solid => "solid",
-        ChipVariant.Soft => "soft",
-        ChipVariant.Outline => "outline",
-        ChipVariant.Removable => "removable",
-        ChipVariant.Selectable => "selectable",
-        ChipVariant.Toggle => "toggle",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChipVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChipVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: Density</summary>
-public enum Density {
-    [Wire("compact")] Compact,
-    [Wire("default")] Default,
-    [Wire("comfortable")] Comfortable
+public enum Density : ushort {
+    Compact = 0,
+    Default = 1,
+    Comfortable = 2
 }
 
 public static class DensityWireExtensions {
-    public static string WireName(this Density v) => v switch {
-        Density.Compact => "compact",
-        Density.Default => "default",
-        Density.Comfortable => "comfortable",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this Density v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this Density v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: Spacing</summary>
-public enum Spacing {
-    [Wire("zero")] Zero,
-    [Wire("xxs")] Xxs,
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl,
-    [Wire("xxl")] Xxl
+public enum Spacing : ushort {
+    Zero = 0,
+    Xxs = 1,
+    Xs = 2,
+    Sm = 3,
+    Md = 4,
+    Lg = 5,
+    Xl = 6,
+    Xxl = 7
 }
 
 public static class SpacingWireExtensions {
-    public static string WireName(this Spacing v) => v switch {
-        Spacing.Zero => "zero",
-        Spacing.Xxs => "xxs",
-        Spacing.Xs => "xs",
-        Spacing.Sm => "sm",
-        Spacing.Md => "md",
-        Spacing.Lg => "lg",
-        Spacing.Xl => "xl",
-        Spacing.Xxl => "xxl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this Spacing v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this Spacing v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TextStyle</summary>
-public enum TextStyle {
-    [Wire("display")] Display,
-    [Wire("title")] Title,
-    [Wire("h1")] H1,
-    [Wire("h2")] H2,
-    [Wire("h3")] H3,
-    [Wire("h4")] H4,
-    [Wire("body_lg")] BodyLg,
-    [Wire("body")] Body,
-    [Wire("body_strong")] BodyStrong,
-    [Wire("caption")] Caption,
-    [Wire("caption_strong")] CaptionStrong,
-    [Wire("overline")] Overline,
-    [Wire("code")] Code,
-    [Wire("mono")] Mono,
-    [Wire("quote")] Quote
+public enum TextStyle : ushort {
+    Display = 0,
+    Title = 1,
+    H1 = 2,
+    H2 = 3,
+    H3 = 4,
+    H4 = 5,
+    BodyLg = 6,
+    Body = 7,
+    BodyStrong = 8,
+    Caption = 9,
+    CaptionStrong = 10,
+    Overline = 11,
+    Code = 12,
+    Mono = 13,
+    Quote = 14,
+    BodySm = 15,
+    BodySmStrong = 16,
+    BodyXs = 17,
+    BodyXsStrong = 18,
+    CaptionSemibold = 19
 }
 
 public static class TextStyleWireExtensions {
-    public static string WireName(this TextStyle v) => v switch {
-        TextStyle.Display => "display",
-        TextStyle.Title => "title",
-        TextStyle.H1 => "h1",
-        TextStyle.H2 => "h2",
-        TextStyle.H3 => "h3",
-        TextStyle.H4 => "h4",
-        TextStyle.BodyLg => "body_lg",
-        TextStyle.Body => "body",
-        TextStyle.BodyStrong => "body_strong",
-        TextStyle.Caption => "caption",
-        TextStyle.CaptionStrong => "caption_strong",
-        TextStyle.Overline => "overline",
-        TextStyle.Code => "code",
-        TextStyle.Mono => "mono",
-        TextStyle.Quote => "quote",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TextStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TextStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TextAlign</summary>
-public enum TextAlign {
-    [Wire("start")] Start,
-    [Wire("center")] Center,
-    [Wire("end")] End,
-    [Wire("justify")] Justify
+public enum TextAlign : ushort {
+    Start = 0,
+    Center = 1,
+    End = 2,
+    Justify = 3
 }
 
 public static class TextAlignWireExtensions {
-    public static string WireName(this TextAlign v) => v switch {
-        TextAlign.Start => "start",
-        TextAlign.Center => "center",
-        TextAlign.End => "end",
-        TextAlign.Justify => "justify",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TextAlign v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TextAlign v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TextWrap</summary>
-public enum TextWrap {
-    [Wire("wrap")] Wrap,
-    [Wire("nowrap")] Nowrap,
-    [Wire("balance")] Balance,
-    [Wire("pretty")] Pretty
+public enum TextWrap : ushort {
+    Wrap = 0,
+    Nowrap = 1,
+    Balance = 2,
+    Pretty = 3
 }
 
 public static class TextWrapWireExtensions {
-    public static string WireName(this TextWrap v) => v switch {
-        TextWrap.Wrap => "wrap",
-        TextWrap.Nowrap => "nowrap",
-        TextWrap.Balance => "balance",
-        TextWrap.Pretty => "pretty",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TextWrap v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TextWrap v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: RadiusToken</summary>
-public enum RadiusToken {
-    [Wire("none")] None,
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl,
-    [Wire("pill")] Pill,
-    [Wire("circle")] Circle
+public enum RadiusToken : ushort {
+    None = 0,
+    Xs = 1,
+    Sm = 2,
+    Md = 3,
+    Lg = 4,
+    Xl = 5,
+    Pill = 6,
+    Circle = 7
 }
 
 public static class RadiusTokenWireExtensions {
-    public static string WireName(this RadiusToken v) => v switch {
-        RadiusToken.None => "none",
-        RadiusToken.Xs => "xs",
-        RadiusToken.Sm => "sm",
-        RadiusToken.Md => "md",
-        RadiusToken.Lg => "lg",
-        RadiusToken.Xl => "xl",
-        RadiusToken.Pill => "pill",
-        RadiusToken.Circle => "circle",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this RadiusToken v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this RadiusToken v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ShadowToken</summary>
-public enum ShadowToken {
-    [Wire("none")] None,
-    [Wire("subtle")] Subtle,
-    [Wire("medium")] Medium,
-    [Wire("elevated")] Elevated,
-    [Wire("floating")] Floating,
-    [Wire("accent_glow")] AccentGlow
+public enum ShadowToken : ushort {
+    None = 0,
+    Subtle = 1,
+    Medium = 2,
+    Elevated = 3,
+    Floating = 4,
+    AccentGlow = 5
 }
 
 public static class ShadowTokenWireExtensions {
-    public static string WireName(this ShadowToken v) => v switch {
-        ShadowToken.None => "none",
-        ShadowToken.Subtle => "subtle",
-        ShadowToken.Medium => "medium",
-        ShadowToken.Elevated => "elevated",
-        ShadowToken.Floating => "floating",
-        ShadowToken.AccentGlow => "accent_glow",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ShadowToken v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ShadowToken v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SplitDivider</summary>
-public enum SplitDivider {
-    [Wire("handle")] Handle,
-    [Wire("line")] Line,
-    [Wire("none")] None
+public enum SplitDivider : ushort {
+    Handle = 0,
+    Line = 1,
+    None = 2
 }
 
 public static class SplitDividerWireExtensions {
-    public static string WireName(this SplitDivider v) => v switch {
-        SplitDivider.Handle => "handle",
-        SplitDivider.Line => "line",
-        SplitDivider.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SplitDivider v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SplitDivider v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: InputVariant</summary>
-public enum InputVariant {
-    [Wire("outlined")] Outlined,
-    [Wire("ghost")] Ghost
+public enum InputVariant : ushort {
+    Outlined = 0,
+    Ghost = 1
 }
 
 public static class InputVariantWireExtensions {
-    public static string WireName(this InputVariant v) => v switch {
-        InputVariant.Outlined => "outlined",
-        InputVariant.Ghost => "ghost",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this InputVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this InputVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: Breakpoint</summary>
-public enum Breakpoint {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl,
-    [Wire("xxl")] Xxl
+public enum Breakpoint : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4,
+    Xxl = 5
 }
 
 public static class BreakpointWireExtensions {
-    public static string WireName(this Breakpoint v) => v switch {
-        Breakpoint.Xs => "xs",
-        Breakpoint.Sm => "sm",
-        Breakpoint.Md => "md",
-        Breakpoint.Lg => "lg",
-        Breakpoint.Xl => "xl",
-        Breakpoint.Xxl => "xxl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this Breakpoint v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this Breakpoint v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: IconSize</summary>
-public enum IconSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl
+public enum IconSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4
 }
 
 public static class IconSizeWireExtensions {
-    public static string WireName(this IconSize v) => v switch {
-        IconSize.Xs => "xs",
-        IconSize.Sm => "sm",
-        IconSize.Md => "md",
-        IconSize.Lg => "lg",
-        IconSize.Xl => "xl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this IconSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this IconSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ScrollBehavior</summary>
-public enum ScrollBehavior {
-    [Wire("auto")] Auto,
-    [Wire("smooth")] Smooth,
-    [Wire("instant")] Instant
+public enum ScrollBehavior : ushort {
+    Auto = 0,
+    Smooth = 1,
+    Instant = 2
 }
 
 public static class ScrollBehaviorWireExtensions {
-    public static string WireName(this ScrollBehavior v) => v switch {
-        ScrollBehavior.Auto => "auto",
-        ScrollBehavior.Smooth => "smooth",
-        ScrollBehavior.Instant => "instant",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ScrollBehavior v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ScrollBehavior v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DrawerSide</summary>
-public enum DrawerSide {
-    [Wire("left")] Left,
-    [Wire("right")] Right,
-    [Wire("top")] Top,
-    [Wire("bottom")] Bottom
+public enum DrawerSide : ushort {
+    Left = 0,
+    Right = 1,
+    Top = 2,
+    Bottom = 3
 }
 
 public static class DrawerSideWireExtensions {
-    public static string WireName(this DrawerSide v) => v switch {
-        DrawerSide.Left => "left",
-        DrawerSide.Right => "right",
-        DrawerSide.Top => "top",
-        DrawerSide.Bottom => "bottom",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DrawerSide v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DrawerSide v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: NavigateTarget</summary>
-public enum NavigateTarget {
-    [Wire("new_tab")] NewTab,
-    [Wire("same_tab")] SameTab,
-    [Wire("system_browser")] SystemBrowser
+public enum NavigateTarget : ushort {
+    NewTab = 0,
+    SameTab = 1,
+    SystemBrowser = 2
 }
 
 public static class NavigateTargetWireExtensions {
-    public static string WireName(this NavigateTarget v) => v switch {
-        NavigateTarget.NewTab => "new_tab",
-        NavigateTarget.SameTab => "same_tab",
-        NavigateTarget.SystemBrowser => "system_browser",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this NavigateTarget v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this NavigateTarget v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: LiveRegion</summary>
-public enum LiveRegion {
-    [Wire("off")] Off,
-    [Wire("polite")] Polite,
-    [Wire("assertive")] Assertive
+public enum LiveRegion : ushort {
+    Off = 0,
+    Polite = 1,
+    Assertive = 2
 }
 
 public static class LiveRegionWireExtensions {
-    public static string WireName(this LiveRegion v) => v switch {
-        LiveRegion.Off => "off",
-        LiveRegion.Polite => "polite",
-        LiveRegion.Assertive => "assertive",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this LiveRegion v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this LiveRegion v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CursorToken</summary>
-public enum CursorToken {
-    [Wire("default")] Default,
-    [Wire("pointer")] Pointer,
-    [Wire("text")] Text,
-    [Wire("move")] Move,
-    [Wire("grab")] Grab,
-    [Wire("grabbing")] Grabbing,
-    [Wire("not_allowed")] NotAllowed,
-    [Wire("crosshair")] Crosshair,
-    [Wire("col_resize")] ColResize,
-    [Wire("row_resize")] RowResize
+public enum CursorToken : ushort {
+    Default = 0,
+    Pointer = 1,
+    Text = 2,
+    Move = 3,
+    Grab = 4,
+    Grabbing = 5,
+    NotAllowed = 6,
+    Crosshair = 7,
+    ColResize = 8,
+    RowResize = 9
 }
 
 public static class CursorTokenWireExtensions {
-    public static string WireName(this CursorToken v) => v switch {
-        CursorToken.Default => "default",
-        CursorToken.Pointer => "pointer",
-        CursorToken.Text => "text",
-        CursorToken.Move => "move",
-        CursorToken.Grab => "grab",
-        CursorToken.Grabbing => "grabbing",
-        CursorToken.NotAllowed => "not_allowed",
-        CursorToken.Crosshair => "crosshair",
-        CursorToken.ColResize => "col_resize",
-        CursorToken.RowResize => "row_resize",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CursorToken v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CursorToken v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ColorToken</summary>
-public enum ColorToken {
-    [Wire("background_default")] BackgroundDefault,
-    [Wire("background_subtle")] BackgroundSubtle,
-    [Wire("background_muted")] BackgroundMuted,
-    [Wire("surface_default")] SurfaceDefault,
-    [Wire("surface_raised")] SurfaceRaised,
-    [Wire("surface_overlay")] SurfaceOverlay,
-    [Wire("border_default")] BorderDefault,
-    [Wire("border_strong")] BorderStrong,
-    [Wire("border_subtle")] BorderSubtle,
-    [Wire("text_default")] TextDefault,
-    [Wire("text_muted")] TextMuted,
-    [Wire("text_inverse")] TextInverse,
-    [Wire("accent_primary")] AccentPrimary,
-    [Wire("accent_secondary")] AccentSecondary,
-    [Wire("tone_neutral")] ToneNeutral,
-    [Wire("tone_success")] ToneSuccess,
-    [Wire("tone_warning")] ToneWarning,
-    [Wire("tone_critical")] ToneCritical,
-    [Wire("tone_info")] ToneInfo
+public enum ColorToken : ushort {
+    BackgroundDefault = 0,
+    BackgroundSubtle = 1,
+    BackgroundMuted = 2,
+    SurfaceDefault = 3,
+    SurfaceRaised = 4,
+    SurfaceOverlay = 5,
+    BorderDefault = 6,
+    BorderStrong = 7,
+    BorderSubtle = 8,
+    TextDefault = 9,
+    TextMuted = 10,
+    TextInverse = 11,
+    AccentPrimary = 12,
+    AccentSecondary = 13,
+    ToneNeutral = 14,
+    ToneSuccess = 15,
+    ToneWarning = 16,
+    ToneCritical = 17,
+    ToneInfo = 18
 }
 
 public static class ColorTokenWireExtensions {
-    public static string WireName(this ColorToken v) => v switch {
-        ColorToken.BackgroundDefault => "background_default",
-        ColorToken.BackgroundSubtle => "background_subtle",
-        ColorToken.BackgroundMuted => "background_muted",
-        ColorToken.SurfaceDefault => "surface_default",
-        ColorToken.SurfaceRaised => "surface_raised",
-        ColorToken.SurfaceOverlay => "surface_overlay",
-        ColorToken.BorderDefault => "border_default",
-        ColorToken.BorderStrong => "border_strong",
-        ColorToken.BorderSubtle => "border_subtle",
-        ColorToken.TextDefault => "text_default",
-        ColorToken.TextMuted => "text_muted",
-        ColorToken.TextInverse => "text_inverse",
-        ColorToken.AccentPrimary => "accent_primary",
-        ColorToken.AccentSecondary => "accent_secondary",
-        ColorToken.ToneNeutral => "tone_neutral",
-        ColorToken.ToneSuccess => "tone_success",
-        ColorToken.ToneWarning => "tone_warning",
-        ColorToken.ToneCritical => "tone_critical",
-        ColorToken.ToneInfo => "tone_info",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ColorToken v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ColorToken v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BackgroundToken</summary>
-public enum BackgroundToken {
-    [Wire("none")] None,
-    [Wire("subtle")] Subtle,
-    [Wire("muted")] Muted,
-    [Wire("accent")] Accent,
-    [Wire("inverse")] Inverse
+public enum BackgroundToken : ushort {
+    None = 0,
+    Subtle = 1,
+    Muted = 2,
+    Accent = 3,
+    Inverse = 4,
+    Surface = 5,
+    Raised = 6
 }
 
 public static class BackgroundTokenWireExtensions {
-    public static string WireName(this BackgroundToken v) => v switch {
-        BackgroundToken.None => "none",
-        BackgroundToken.Subtle => "subtle",
-        BackgroundToken.Muted => "muted",
-        BackgroundToken.Accent => "accent",
-        BackgroundToken.Inverse => "inverse",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BackgroundToken v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BackgroundToken v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FlexAlign</summary>
-public enum FlexAlign {
-    [Wire("start")] Start,
-    [Wire("end")] End,
-    [Wire("center")] Center,
-    [Wire("baseline")] Baseline,
-    [Wire("stretch")] Stretch
+public enum FlexAlign : ushort {
+    Start = 0,
+    End = 1,
+    Center = 2,
+    Baseline = 3,
+    Stretch = 4
 }
 
 public static class FlexAlignWireExtensions {
-    public static string WireName(this FlexAlign v) => v switch {
-        FlexAlign.Start => "start",
-        FlexAlign.End => "end",
-        FlexAlign.Center => "center",
-        FlexAlign.Baseline => "baseline",
-        FlexAlign.Stretch => "stretch",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FlexAlign v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FlexAlign v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FlexJustify</summary>
-public enum FlexJustify {
-    [Wire("start")] Start,
-    [Wire("end")] End,
-    [Wire("center")] Center,
-    [Wire("space_between")] SpaceBetween,
-    [Wire("space_around")] SpaceAround,
-    [Wire("space_evenly")] SpaceEvenly
+public enum FlexJustify : ushort {
+    Start = 0,
+    End = 1,
+    Center = 2,
+    SpaceBetween = 3,
+    SpaceAround = 4,
+    SpaceEvenly = 5
 }
 
 public static class FlexJustifyWireExtensions {
-    public static string WireName(this FlexJustify v) => v switch {
-        FlexJustify.Start => "start",
-        FlexJustify.End => "end",
-        FlexJustify.Center => "center",
-        FlexJustify.SpaceBetween => "space_between",
-        FlexJustify.SpaceAround => "space_around",
-        FlexJustify.SpaceEvenly => "space_evenly",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FlexJustify v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FlexJustify v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SortDirection</summary>
-public enum SortDirection {
-    [Wire("asc")] Asc,
-    [Wire("desc")] Desc
+public enum SortDirection : ushort {
+    Asc = 0,
+    Desc = 1
 }
 
 public static class SortDirectionWireExtensions {
-    public static string WireName(this SortDirection v) => v switch {
-        SortDirection.Asc => "asc",
-        SortDirection.Desc => "desc",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SortDirection v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SortDirection v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Enum: QueryOp</summary>
+public enum QueryOp : ushort {
+    Eq = 0,
+    Ne = 1,
+    Lt = 2,
+    Lte = 3,
+    Gt = 4,
+    Gte = 5,
+    In = 6,
+    Contains = 7,
+    Prefix = 8
+}
+
+public static class QueryOpWireExtensions {
+    public static TfValue ToWire(this QueryOp v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FileUploadStatus</summary>
-public enum FileUploadStatus {
-    [Wire("queued")] Queued,
-    [Wire("uploading")] Uploading,
-    [Wire("complete")] Complete,
-    [Wire("error")] Error
+public enum FileUploadStatus : ushort {
+    Queued = 0,
+    Uploading = 1,
+    Complete = 2,
+    Error = 3
 }
 
 public static class FileUploadStatusWireExtensions {
-    public static string WireName(this FileUploadStatus v) => v switch {
-        FileUploadStatus.Queued => "queued",
-        FileUploadStatus.Uploading => "uploading",
-        FileUploadStatus.Complete => "complete",
-        FileUploadStatus.Error => "error",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FileUploadStatus v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FileUploadStatus v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: StepStatus</summary>
-public enum StepStatus {
-    [Wire("pending")] Pending,
-    [Wire("current")] Current,
-    [Wire("complete")] Complete,
-    [Wire("error")] Error,
-    [Wire("skipped")] Skipped
+public enum StepStatus : ushort {
+    Pending = 0,
+    Current = 1,
+    Complete = 2,
+    Error = 3,
+    Skipped = 4
 }
 
 public static class StepStatusWireExtensions {
-    public static string WireName(this StepStatus v) => v switch {
-        StepStatus.Pending => "pending",
-        StepStatus.Current => "current",
-        StepStatus.Complete => "complete",
-        StepStatus.Error => "error",
-        StepStatus.Skipped => "skipped",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this StepStatus v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this StepStatus v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SheetDetent</summary>
-public enum SheetDetent {
-    [Wire("small")] Small,
-    [Wire("medium")] Medium,
-    [Wire("large")] Large,
-    [Wire("full")] Full
+public enum SheetDetent : ushort {
+    Small = 0,
+    Medium = 1,
+    Large = 2,
+    Full = 3
 }
 
 public static class SheetDetentWireExtensions {
-    public static string WireName(this SheetDetent v) => v switch {
-        SheetDetent.Small => "small",
-        SheetDetent.Medium => "medium",
-        SheetDetent.Large => "large",
-        SheetDetent.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SheetDetent v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SheetDetent v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartSeriesStyle</summary>
-public enum ChartSeriesStyle {
-    [Wire("solid")] Solid,
-    [Wire("dashed")] Dashed,
-    [Wire("dotted")] Dotted
+public enum ChartSeriesStyle : ushort {
+    Solid = 0,
+    Dashed = 1,
+    Dotted = 2
 }
 
 public static class ChartSeriesStyleWireExtensions {
-    public static string WireName(this ChartSeriesStyle v) => v switch {
-        ChartSeriesStyle.Solid => "solid",
-        ChartSeriesStyle.Dashed => "dashed",
-        ChartSeriesStyle.Dotted => "dotted",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartSeriesStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartSeriesStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartAxisScale</summary>
-public enum ChartAxisScale {
-    [Wire("linear")] Linear,
-    [Wire("log")] Log,
-    [Wire("time")] Time,
-    [Wire("category")] Category
+public enum ChartAxisScale : ushort {
+    Linear = 0,
+    Log = 1,
+    Time = 2,
+    Category = 3
 }
 
 public static class ChartAxisScaleWireExtensions {
-    public static string WireName(this ChartAxisScale v) => v switch {
-        ChartAxisScale.Linear => "linear",
-        ChartAxisScale.Log => "log",
-        ChartAxisScale.Time => "time",
-        ChartAxisScale.Category => "category",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartAxisScale v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartAxisScale v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartLegendPosition</summary>
-public enum ChartLegendPosition {
-    [Wire("top")] Top,
-    [Wire("bottom")] Bottom,
-    [Wire("left")] Left,
-    [Wire("right")] Right,
-    [Wire("none")] None
+public enum ChartLegendPosition : ushort {
+    Top = 0,
+    Bottom = 1,
+    Left = 2,
+    Right = 3,
+    None = 4
 }
 
 public static class ChartLegendPositionWireExtensions {
-    public static string WireName(this ChartLegendPosition v) => v switch {
-        ChartLegendPosition.Top => "top",
-        ChartLegendPosition.Bottom => "bottom",
-        ChartLegendPosition.Left => "left",
-        ChartLegendPosition.Right => "right",
-        ChartLegendPosition.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartLegendPosition v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartLegendPosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartLegendAlign</summary>
-public enum ChartLegendAlign {
-    [Wire("start")] Start,
-    [Wire("center")] Center,
-    [Wire("end")] End
+public enum ChartLegendAlign : ushort {
+    Start = 0,
+    Center = 1,
+    End = 2
 }
 
 public static class ChartLegendAlignWireExtensions {
-    public static string WireName(this ChartLegendAlign v) => v switch {
-        ChartLegendAlign.Start => "start",
-        ChartLegendAlign.Center => "center",
-        ChartLegendAlign.End => "end",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartLegendAlign v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartLegendAlign v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ColumnRender</summary>
-public enum ColumnRender {
-    [Wire("text")] Text,
-    [Wire("number")] Number,
-    [Wire("currency")] Currency,
-    [Wire("percent")] Percent,
-    [Wire("bytes")] Bytes,
-    [Wire("date")] Date,
-    [Wire("time")] Time,
-    [Wire("datetime")] Datetime,
-    [Wire("relative")] Relative,
-    [Wire("badge")] Badge,
-    [Wire("chip")] Chip,
-    [Wire("tag")] Tag,
-    [Wire("avatar")] Avatar,
-    [Wire("avatar_group")] AvatarGroup,
-    [Wire("icon")] Icon,
-    [Wire("stat")] Stat,
-    [Wire("trend")] Trend,
-    [Wire("progress")] Progress,
-    [Wire("rating")] Rating,
-    [Wire("actions")] Actions,
-    [Wire("checkbox")] Checkbox,
-    [Wire("boolean")] Boolean,
-    [Wire("custom_template")] CustomTemplate
+public enum ColumnRender : ushort {
+    Text = 0,
+    Number = 1,
+    Currency = 2,
+    Percent = 3,
+    Bytes = 4,
+    Date = 5,
+    Time = 6,
+    Datetime = 7,
+    Relative = 8,
+    Badge = 9,
+    Chip = 10,
+    Tag = 11,
+    Avatar = 12,
+    AvatarGroup = 13,
+    Image = 14,
+    Icon = 15,
+    Stat = 16,
+    Trend = 17,
+    Progress = 18,
+    Rating = 19,
+    Actions = 20,
+    Checkbox = 21,
+    Boolean = 22,
+    CustomTemplate = 23
 }
 
 public static class ColumnRenderWireExtensions {
-    public static string WireName(this ColumnRender v) => v switch {
-        ColumnRender.Text => "text",
-        ColumnRender.Number => "number",
-        ColumnRender.Currency => "currency",
-        ColumnRender.Percent => "percent",
-        ColumnRender.Bytes => "bytes",
-        ColumnRender.Date => "date",
-        ColumnRender.Time => "time",
-        ColumnRender.Datetime => "datetime",
-        ColumnRender.Relative => "relative",
-        ColumnRender.Badge => "badge",
-        ColumnRender.Chip => "chip",
-        ColumnRender.Tag => "tag",
-        ColumnRender.Avatar => "avatar",
-        ColumnRender.AvatarGroup => "avatar_group",
-        ColumnRender.Icon => "icon",
-        ColumnRender.Stat => "stat",
-        ColumnRender.Trend => "trend",
-        ColumnRender.Progress => "progress",
-        ColumnRender.Rating => "rating",
-        ColumnRender.Actions => "actions",
-        ColumnRender.Checkbox => "checkbox",
-        ColumnRender.Boolean => "boolean",
-        ColumnRender.CustomTemplate => "custom_template",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ColumnRender v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ColumnRender v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: EmptyStateVariant</summary>
-public enum EmptyStateVariant {
-    [Wire("default")] Default,
-    [Wire("compact")] Compact,
-    [Wire("illustrated")] Illustrated
+public enum EmptyStateVariant : ushort {
+    Default = 0,
+    Compact = 1,
+    Illustrated = 2
 }
 
 public static class EmptyStateVariantWireExtensions {
-    public static string WireName(this EmptyStateVariant v) => v switch {
-        EmptyStateVariant.Default => "default",
-        EmptyStateVariant.Compact => "compact",
-        EmptyStateVariant.Illustrated => "illustrated",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this EmptyStateVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this EmptyStateVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FlexDirection</summary>
-public enum FlexDirection {
-    [Wire("row")] Row,
-    [Wire("row_reverse")] RowReverse,
-    [Wire("column")] Column,
-    [Wire("column_reverse")] ColumnReverse
+public enum FlexDirection : ushort {
+    Row = 0,
+    RowReverse = 1,
+    Column = 2,
+    ColumnReverse = 3
 }
 
 public static class FlexDirectionWireExtensions {
-    public static string WireName(this FlexDirection v) => v switch {
-        FlexDirection.Row => "row",
-        FlexDirection.RowReverse => "row_reverse",
-        FlexDirection.Column => "column",
-        FlexDirection.ColumnReverse => "column_reverse",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FlexDirection v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FlexDirection v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FlexWrap</summary>
-public enum FlexWrap {
-    [Wire("no_wrap")] NoWrap,
-    [Wire("wrap")] Wrap,
-    [Wire("wrap_reverse")] WrapReverse
+public enum FlexWrap : ushort {
+    NoWrap = 0,
+    Wrap = 1,
+    WrapReverse = 2
 }
 
 public static class FlexWrapWireExtensions {
-    public static string WireName(this FlexWrap v) => v switch {
-        FlexWrap.NoWrap => "no_wrap",
-        FlexWrap.Wrap => "wrap",
-        FlexWrap.WrapReverse => "wrap_reverse",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FlexWrap v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FlexWrap v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Enum: ListOrientation</summary>
+public enum ListOrientation : ushort {
+    Vertical = 0,
+    Horizontal = 1,
+    Wrap = 2
+}
+
+public static class ListOrientationWireExtensions {
+    public static TfValue ToWire(this ListOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SplitOrientation</summary>
-public enum SplitOrientation {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical
+public enum SplitOrientation : ushort {
+    Horizontal = 0,
+    Vertical = 1
 }
 
 public static class SplitOrientationWireExtensions {
-    public static string WireName(this SplitOrientation v) => v switch {
-        SplitOrientation.Horizontal => "horizontal",
-        SplitOrientation.Vertical => "vertical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SplitOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SplitOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CardVariant</summary>
-public enum CardVariant {
-    [Wire("filled")] Filled,
-    [Wire("outlined")] Outlined,
-    [Wire("elevated")] Elevated,
-    [Wire("ghost")] Ghost
+public enum CardVariant : ushort {
+    Filled = 0,
+    Outlined = 1,
+    Elevated = 2,
+    Ghost = 3
 }
 
 public static class CardVariantWireExtensions {
-    public static string WireName(this CardVariant v) => v switch {
-        CardVariant.Filled => "filled",
-        CardVariant.Outlined => "outlined",
-        CardVariant.Elevated => "elevated",
-        CardVariant.Ghost => "ghost",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CardVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CardVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DividerOrientation</summary>
-public enum DividerOrientation {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical
+public enum DividerOrientation : ushort {
+    Horizontal = 0,
+    Vertical = 1
 }
 
 public static class DividerOrientationWireExtensions {
-    public static string WireName(this DividerOrientation v) => v switch {
-        DividerOrientation.Horizontal => "horizontal",
-        DividerOrientation.Vertical => "vertical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DividerOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DividerOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DividerVariant</summary>
-public enum DividerVariant {
-    [Wire("default")] Default,
-    [Wire("subtle")] Subtle,
-    [Wire("strong")] Strong,
-    [Wire("dashed")] Dashed
+public enum DividerVariant : ushort {
+    Default = 0,
+    Subtle = 1,
+    Strong = 2,
+    Dashed = 3
 }
 
 public static class DividerVariantWireExtensions {
-    public static string WireName(this DividerVariant v) => v switch {
-        DividerVariant.Default => "default",
-        DividerVariant.Subtle => "subtle",
-        DividerVariant.Strong => "strong",
-        DividerVariant.Dashed => "dashed",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DividerVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DividerVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SpacerAxis</summary>
-public enum SpacerAxis {
-    [Wire("x")] X,
-    [Wire("y")] Y,
-    [Wire("both")] Both
+public enum SpacerAxis : ushort {
+    X = 0,
+    Y = 1,
+    Both = 2
 }
 
 public static class SpacerAxisWireExtensions {
-    public static string WireName(this SpacerAxis v) => v switch {
-        SpacerAxis.X => "x",
-        SpacerAxis.Y => "y",
-        SpacerAxis.Both => "both",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SpacerAxis v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SpacerAxis v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TabsVariant</summary>
-public enum TabsVariant {
-    [Wire("default")] Default,
-    [Wire("pills")] Pills,
-    [Wire("underlined")] Underlined,
-    [Wire("boxed")] Boxed
+public enum TabsVariant : ushort {
+    Default = 0,
+    Pills = 1,
+    Underlined = 2,
+    Boxed = 3
 }
 
 public static class TabsVariantWireExtensions {
-    public static string WireName(this TabsVariant v) => v switch {
-        TabsVariant.Default => "default",
-        TabsVariant.Pills => "pills",
-        TabsVariant.Underlined => "underlined",
-        TabsVariant.Boxed => "boxed",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TabsVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TabsVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: NavTabsVariant</summary>
-public enum NavTabsVariant {
-    [Wire("default")] Default,
-    [Wire("underlined")] Underlined,
-    [Wire("pills")] Pills
+public enum NavTabsVariant : ushort {
+    Default = 0,
+    Underlined = 1,
+    Pills = 2
 }
 
 public static class NavTabsVariantWireExtensions {
-    public static string WireName(this NavTabsVariant v) => v switch {
-        NavTabsVariant.Default => "default",
-        NavTabsVariant.Underlined => "underlined",
-        NavTabsVariant.Pills => "pills",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this NavTabsVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this NavTabsVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AccordionMode</summary>
-public enum AccordionMode {
-    [Wire("single")] Single,
-    [Wire("multiple")] Multiple
+public enum AccordionMode : ushort {
+    Single = 0,
+    Multiple = 1
 }
 
 public static class AccordionModeWireExtensions {
-    public static string WireName(this AccordionMode v) => v switch {
-        AccordionMode.Single => "single",
-        AccordionMode.Multiple => "multiple",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AccordionMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AccordionMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BreadcrumbSeparator</summary>
-public enum BreadcrumbSeparator {
-    [Wire("chevron")] Chevron,
-    [Wire("slash")] Slash,
-    [Wire("dot")] Dot
+public enum BreadcrumbSeparator : ushort {
+    Chevron = 0,
+    Slash = 1,
+    Dot = 2
 }
 
 public static class BreadcrumbSeparatorWireExtensions {
-    public static string WireName(this BreadcrumbSeparator v) => v switch {
-        BreadcrumbSeparator.Chevron => "chevron",
-        BreadcrumbSeparator.Slash => "slash",
-        BreadcrumbSeparator.Dot => "dot",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BreadcrumbSeparator v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BreadcrumbSeparator v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: PaginationVariant</summary>
-public enum PaginationVariant {
-    [Wire("compact")] Compact,
-    [Wire("full")] Full,
-    [Wire("input")] Input
+public enum PaginationVariant : ushort {
+    Compact = 0,
+    Full = 1,
+    Input = 2
 }
 
 public static class PaginationVariantWireExtensions {
-    public static string WireName(this PaginationVariant v) => v switch {
-        PaginationVariant.Compact => "compact",
-        PaginationVariant.Full => "full",
-        PaginationVariant.Input => "input",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this PaginationVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this PaginationVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ScrollOrientation</summary>
-public enum ScrollOrientation {
-    [Wire("vertical")] Vertical,
-    [Wire("horizontal")] Horizontal,
-    [Wire("both")] Both
+public enum ScrollOrientation : ushort {
+    Vertical = 0,
+    Horizontal = 1,
+    Both = 2
 }
 
 public static class ScrollOrientationWireExtensions {
-    public static string WireName(this ScrollOrientation v) => v switch {
-        ScrollOrientation.Vertical => "vertical",
-        ScrollOrientation.Horizontal => "horizontal",
-        ScrollOrientation.Both => "both",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ScrollOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ScrollOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: MarkdownMark</summary>
-public enum MarkdownMark {
-    [Wire("bold")] Bold,
-    [Wire("italic")] Italic,
-    [Wire("code")] Code,
-    [Wire("link")] Link
+public enum MarkdownMark : ushort {
+    Bold = 0,
+    Italic = 1,
+    Code = 2,
+    Link = 3
 }
 
 public static class MarkdownMarkWireExtensions {
-    public static string WireName(this MarkdownMark v) => v switch {
-        MarkdownMark.Bold => "bold",
-        MarkdownMark.Italic => "italic",
-        MarkdownMark.Code => "code",
-        MarkdownMark.Link => "link",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this MarkdownMark v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this MarkdownMark v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: MarkdownBlock</summary>
-public enum MarkdownBlock {
-    [Wire("heading")] Heading,
-    [Wire("list")] List,
-    [Wire("code_block")] CodeBlock,
-    [Wire("blockquote")] Blockquote,
-    [Wire("table")] Table
+public enum MarkdownBlock : ushort {
+    Heading = 0,
+    List = 1,
+    CodeBlock = 2,
+    Blockquote = 3,
+    Table = 4
 }
 
 public static class MarkdownBlockWireExtensions {
-    public static string WireName(this MarkdownBlock v) => v switch {
-        MarkdownBlock.Heading => "heading",
-        MarkdownBlock.List => "list",
-        MarkdownBlock.CodeBlock => "code_block",
-        MarkdownBlock.Blockquote => "blockquote",
-        MarkdownBlock.Table => "table",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this MarkdownBlock v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this MarkdownBlock v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: KvLayout</summary>
-public enum KvLayout {
-    [Wire("stacked")] Stacked,
-    [Wire("horizontal")] Horizontal,
-    [Wire("grid")] Grid
+public enum KvLayout : ushort {
+    Stacked = 0,
+    Horizontal = 1,
+    Grid = 2
 }
 
 public static class KvLayoutWireExtensions {
-    public static string WireName(this KvLayout v) => v switch {
-        KvLayout.Stacked => "stacked",
-        KvLayout.Horizontal => "horizontal",
-        KvLayout.Grid => "grid",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this KvLayout v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this KvLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: StatSize</summary>
-public enum StatSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum StatSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class StatSizeWireExtensions {
-    public static string WireName(this StatSize v) => v switch {
-        StatSize.Sm => "sm",
-        StatSize.Md => "md",
-        StatSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this StatSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this StatSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TagSize</summary>
-public enum TagSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md
+public enum TagSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2
 }
 
 public static class TagSizeWireExtensions {
-    public static string WireName(this TagSize v) => v switch {
-        TagSize.Xs => "xs",
-        TagSize.Sm => "sm",
-        TagSize.Md => "md",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TagSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TagSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AvatarSize</summary>
-public enum AvatarSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl
+public enum AvatarSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4
 }
 
 public static class AvatarSizeWireExtensions {
-    public static string WireName(this AvatarSize v) => v switch {
-        AvatarSize.Xs => "xs",
-        AvatarSize.Sm => "sm",
-        AvatarSize.Md => "md",
-        AvatarSize.Lg => "lg",
-        AvatarSize.Xl => "xl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AvatarSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AvatarSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AvatarShape</summary>
-public enum AvatarShape {
-    [Wire("circle")] Circle,
-    [Wire("rounded")] Rounded,
-    [Wire("square")] Square
+public enum AvatarShape : ushort {
+    Circle = 0,
+    Rounded = 1,
+    Square = 2
 }
 
 public static class AvatarShapeWireExtensions {
-    public static string WireName(this AvatarShape v) => v switch {
-        AvatarShape.Circle => "circle",
-        AvatarShape.Rounded => "rounded",
-        AvatarShape.Square => "square",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AvatarShape v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AvatarShape v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AvatarStatus</summary>
-public enum AvatarStatus {
-    [Wire("online")] Online,
-    [Wire("offline")] Offline,
-    [Wire("busy")] Busy,
-    [Wire("away")] Away
+public enum AvatarStatus : ushort {
+    Online = 0,
+    Offline = 1,
+    Busy = 2,
+    Away = 3
 }
 
 public static class AvatarStatusWireExtensions {
-    public static string WireName(this AvatarStatus v) => v switch {
-        AvatarStatus.Online => "online",
-        AvatarStatus.Offline => "offline",
-        AvatarStatus.Busy => "busy",
-        AvatarStatus.Away => "away",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AvatarStatus v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AvatarStatus v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AvatarOverlap</summary>
-public enum AvatarOverlap {
-    [Wire("tight")] Tight,
-    [Wire("default")] Default,
-    [Wire("loose")] Loose
+public enum AvatarOverlap : ushort {
+    Tight = 0,
+    Default = 1,
+    Loose = 2
 }
 
 public static class AvatarOverlapWireExtensions {
-    public static string WireName(this AvatarOverlap v) => v switch {
-        AvatarOverlap.Tight => "tight",
-        AvatarOverlap.Default => "default",
-        AvatarOverlap.Loose => "loose",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AvatarOverlap v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AvatarOverlap v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BulletListVariant</summary>
-public enum BulletListVariant {
-    [Wire("bullet")] Bullet,
-    [Wire("numbered")] Numbered,
-    [Wire("check")] Check,
-    [Wire("icon")] Icon
+public enum BulletListVariant : ushort {
+    Bullet = 0,
+    Numbered = 1,
+    Check = 2,
+    Icon = 3
 }
 
 public static class BulletListVariantWireExtensions {
-    public static string WireName(this BulletListVariant v) => v switch {
-        BulletListVariant.Bullet => "bullet",
-        BulletListVariant.Numbered => "numbered",
-        BulletListVariant.Check => "check",
-        BulletListVariant.Icon => "icon",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BulletListVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BulletListVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TimelineOrientation</summary>
-public enum TimelineOrientation {
-    [Wire("vertical")] Vertical,
-    [Wire("horizontal")] Horizontal
+public enum TimelineOrientation : ushort {
+    Vertical = 0,
+    Horizontal = 1
 }
 
 public static class TimelineOrientationWireExtensions {
-    public static string WireName(this TimelineOrientation v) => v switch {
-        TimelineOrientation.Vertical => "vertical",
-        TimelineOrientation.Horizontal => "horizontal",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TimelineOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TimelineOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TableVariant</summary>
-public enum TableVariant {
-    [Wire("default")] Default,
-    [Wire("striped")] Striped,
-    [Wire("borderless")] Borderless,
-    [Wire("compact")] Compact
+public enum TableVariant : ushort {
+    Default = 0,
+    Striped = 1,
+    Borderless = 2,
+    Compact = 3
 }
 
 public static class TableVariantWireExtensions {
-    public static string WireName(this TableVariant v) => v switch {
-        TableVariant.Default => "default",
-        TableVariant.Striped => "striped",
-        TableVariant.Borderless => "borderless",
-        TableVariant.Compact => "compact",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TableVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TableVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TableSelectMode</summary>
-public enum TableSelectMode {
-    [Wire("none")] None,
-    [Wire("single")] Single,
-    [Wire("multi")] Multi
+public enum TableSelectMode : ushort {
+    None = 0,
+    Single = 1,
+    Multi = 2
 }
 
 public static class TableSelectModeWireExtensions {
-    public static string WireName(this TableSelectMode v) => v switch {
-        TableSelectMode.None => "none",
-        TableSelectMode.Single => "single",
-        TableSelectMode.Multi => "multi",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TableSelectMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TableSelectMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TreeVariant</summary>
-public enum TreeVariant {
-    [Wire("default")] Default,
-    [Wire("compact")] Compact,
-    [Wire("with_icons")] WithIcons
+public enum TreeVariant : ushort {
+    Default = 0,
+    Compact = 1,
+    WithIcons = 2
 }
 
 public static class TreeVariantWireExtensions {
-    public static string WireName(this TreeVariant v) => v switch {
-        TreeVariant.Default => "default",
-        TreeVariant.Compact => "compact",
-        TreeVariant.WithIcons => "with_icons",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TreeVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TreeVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: EmptyCellVariant</summary>
-public enum EmptyCellVariant {
-    [Wire("dash")] Dash,
-    [Wire("em_dash")] EmDash,
-    [Wire("n_a")] NA,
-    [Wire("none")] None,
-    [Wire("loading")] Loading
+public enum EmptyCellVariant : ushort {
+    Dash = 0,
+    EmDash = 1,
+    NA = 2,
+    None = 3,
+    Loading = 4
 }
 
 public static class EmptyCellVariantWireExtensions {
-    public static string WireName(this EmptyCellVariant v) => v switch {
-        EmptyCellVariant.Dash => "dash",
-        EmptyCellVariant.EmDash => "em_dash",
-        EmptyCellVariant.NA => "n_a",
-        EmptyCellVariant.None => "none",
-        EmptyCellVariant.Loading => "loading",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this EmptyCellVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this EmptyCellVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SparklineVariant</summary>
-public enum SparklineVariant {
-    [Wire("line")] Line,
-    [Wire("area")] Area,
-    [Wire("bar")] Bar
+public enum SparklineVariant : ushort {
+    Line = 0,
+    Area = 1,
+    Bar = 2
 }
 
 public static class SparklineVariantWireExtensions {
-    public static string WireName(this SparklineVariant v) => v switch {
-        SparklineVariant.Line => "line",
-        SparklineVariant.Area => "area",
-        SparklineVariant.Bar => "bar",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SparklineVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SparklineVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartZoomMode</summary>
-public enum ChartZoomMode {
-    [Wire("none")] None,
-    [Wire("x")] X,
-    [Wire("y")] Y,
-    [Wire("both")] Both
+public enum ChartZoomMode : ushort {
+    None = 0,
+    X = 1,
+    Y = 2,
+    Both = 3
 }
 
 public static class ChartZoomModeWireExtensions {
-    public static string WireName(this ChartZoomMode v) => v switch {
-        ChartZoomMode.None => "none",
-        ChartZoomMode.X => "x",
-        ChartZoomMode.Y => "y",
-        ChartZoomMode.Both => "both",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartZoomMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartZoomMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ChartOrientation</summary>
-public enum ChartOrientation {
-    [Wire("vertical")] Vertical,
-    [Wire("horizontal")] Horizontal
+public enum ChartOrientation : ushort {
+    Vertical = 0,
+    Horizontal = 1
 }
 
 public static class ChartOrientationWireExtensions {
-    public static string WireName(this ChartOrientation v) => v switch {
-        ChartOrientation.Vertical => "vertical",
-        ChartOrientation.Horizontal => "horizontal",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ChartOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ChartOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BarStacking</summary>
-public enum BarStacking {
-    [Wire("none")] None,
-    [Wire("stacked")] Stacked,
-    [Wire("percent")] Percent
+public enum BarStacking : ushort {
+    None = 0,
+    Stacked = 1,
+    Percent = 2
 }
 
 public static class BarStackingWireExtensions {
-    public static string WireName(this BarStacking v) => v switch {
-        BarStacking.None => "none",
-        BarStacking.Stacked => "stacked",
-        BarStacking.Percent => "percent",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BarStacking v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BarStacking v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AreaStacking</summary>
-public enum AreaStacking {
-    [Wire("none")] None,
-    [Wire("stacked")] Stacked,
-    [Wire("percent")] Percent
+public enum AreaStacking : ushort {
+    None = 0,
+    Stacked = 1,
+    Percent = 2
 }
 
 public static class AreaStackingWireExtensions {
-    public static string WireName(this AreaStacking v) => v switch {
-        AreaStacking.None => "none",
-        AreaStacking.Stacked => "stacked",
-        AreaStacking.Percent => "percent",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AreaStacking v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AreaStacking v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: PieVariant</summary>
-public enum PieVariant {
-    [Wire("pie")] Pie,
-    [Wire("donut")] Donut
+public enum PieVariant : ushort {
+    Pie = 0,
+    Donut = 1
 }
 
 public static class PieVariantWireExtensions {
-    public static string WireName(this PieVariant v) => v switch {
-        PieVariant.Pie => "pie",
-        PieVariant.Donut => "donut",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this PieVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this PieVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: HeatmapLegendPosition</summary>
-public enum HeatmapLegendPosition {
-    [Wire("top_right")] TopRight,
-    [Wire("bottom")] Bottom,
-    [Wire("none")] None
+public enum HeatmapLegendPosition : ushort {
+    TopRight = 0,
+    Bottom = 1,
+    None = 2
 }
 
 public static class HeatmapLegendPositionWireExtensions {
-    public static string WireName(this HeatmapLegendPosition v) => v switch {
-        HeatmapLegendPosition.TopRight => "top_right",
-        HeatmapLegendPosition.Bottom => "bottom",
-        HeatmapLegendPosition.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this HeatmapLegendPosition v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this HeatmapLegendPosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: GaugeVariant</summary>
-public enum GaugeVariant {
-    [Wire("circular")] Circular,
-    [Wire("arc")] Arc,
-    [Wire("semi")] Semi
+public enum GaugeVariant : ushort {
+    Circular = 0,
+    Arc = 1,
+    Semi = 2
 }
 
 public static class GaugeVariantWireExtensions {
-    public static string WireName(this GaugeVariant v) => v switch {
-        GaugeVariant.Circular => "circular",
-        GaugeVariant.Arc => "arc",
-        GaugeVariant.Semi => "semi",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this GaugeVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this GaugeVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ProgressVariant</summary>
-public enum ProgressVariant {
-    [Wire("default")] Default,
-    [Wire("striped")] Striped,
-    [Wire("indeterminate")] Indeterminate
+public enum ProgressVariant : ushort {
+    Default = 0,
+    Striped = 1,
+    Indeterminate = 2
 }
 
 public static class ProgressVariantWireExtensions {
-    public static string WireName(this ProgressVariant v) => v switch {
-        ProgressVariant.Default => "default",
-        ProgressVariant.Striped => "striped",
-        ProgressVariant.Indeterminate => "indeterminate",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ProgressVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ProgressVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ProgressSize</summary>
-public enum ProgressSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum ProgressSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3
 }
 
 public static class ProgressSizeWireExtensions {
-    public static string WireName(this ProgressSize v) => v switch {
-        ProgressSize.Xs => "xs",
-        ProgressSize.Sm => "sm",
-        ProgressSize.Md => "md",
-        ProgressSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ProgressSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ProgressSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ProgressOrientation</summary>
-public enum ProgressOrientation {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical
+public enum ProgressOrientation : ushort {
+    Horizontal = 0,
+    Vertical = 1
 }
 
 public static class ProgressOrientationWireExtensions {
-    public static string WireName(this ProgressOrientation v) => v switch {
-        ProgressOrientation.Horizontal => "horizontal",
-        ProgressOrientation.Vertical => "vertical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ProgressOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ProgressOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: RatingVariant</summary>
-public enum RatingVariant {
-    [Wire("stars")] Stars,
-    [Wire("hearts")] Hearts,
-    [Wire("circles")] Circles,
-    [Wire("numeric")] Numeric
+public enum RatingVariant : ushort {
+    Stars = 0,
+    Hearts = 1,
+    Circles = 2,
+    Numeric = 3
 }
 
 public static class RatingVariantWireExtensions {
-    public static string WireName(this RatingVariant v) => v switch {
-        RatingVariant.Stars => "stars",
-        RatingVariant.Hearts => "hearts",
-        RatingVariant.Circles => "circles",
-        RatingVariant.Numeric => "numeric",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this RatingVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this RatingVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: RatingPrecision</summary>
-public enum RatingPrecision {
-    [Wire("full")] Full,
-    [Wire("half")] Half,
-    [Wire("decimal")] Decimal
+public enum RatingPrecision : ushort {
+    Full = 0,
+    Half = 1,
+    Decimal = 2
 }
 
 public static class RatingPrecisionWireExtensions {
-    public static string WireName(this RatingPrecision v) => v switch {
-        RatingPrecision.Full => "full",
-        RatingPrecision.Half => "half",
-        RatingPrecision.Decimal => "decimal",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this RatingPrecision v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this RatingPrecision v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DiffVariant</summary>
-public enum DiffVariant {
-    [Wire("split")] Split,
-    [Wire("inline")] Inline,
-    [Wire("unified")] Unified
+public enum DiffVariant : ushort {
+    Split = 0,
+    Inline = 1,
+    Unified = 2
 }
 
 public static class DiffVariantWireExtensions {
-    public static string WireName(this DiffVariant v) => v switch {
-        DiffVariant.Split => "split",
-        DiffVariant.Inline => "inline",
-        DiffVariant.Unified => "unified",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DiffVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DiffVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: MarkdownFeature</summary>
-public enum MarkdownFeature {
-    [Wire("heading")] Heading,
-    [Wire("list")] List,
-    [Wire("code_block")] CodeBlock,
-    [Wire("blockquote")] Blockquote,
-    [Wire("table")] Table,
-    [Wire("link")] Link,
-    [Wire("image")] Image,
-    [Wire("emphasis")] Emphasis,
-    [Wire("strong")] Strong,
-    [Wire("code_inline")] CodeInline
+public enum MarkdownFeature : ushort {
+    Heading = 0,
+    List = 1,
+    CodeBlock = 2,
+    Blockquote = 3,
+    Table = 4,
+    Link = 5,
+    Image = 6,
+    Emphasis = 7,
+    Strong = 8,
+    CodeInline = 9
 }
 
 public static class MarkdownFeatureWireExtensions {
-    public static string WireName(this MarkdownFeature v) => v switch {
-        MarkdownFeature.Heading => "heading",
-        MarkdownFeature.List => "list",
-        MarkdownFeature.CodeBlock => "code_block",
-        MarkdownFeature.Blockquote => "blockquote",
-        MarkdownFeature.Table => "table",
-        MarkdownFeature.Link => "link",
-        MarkdownFeature.Image => "image",
-        MarkdownFeature.Emphasis => "emphasis",
-        MarkdownFeature.Strong => "strong",
-        MarkdownFeature.CodeInline => "code_inline",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this MarkdownFeature v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this MarkdownFeature v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: LinkTarget</summary>
-public enum LinkTarget {
-    [Wire("self")] SelfTarget,
-    [Wire("blank_via_command")] BlankViaCommand
+public enum LinkTarget : ushort {
+    SelfTarget = 0,
+    BlankViaCommand = 1
 }
 
 public static class LinkTargetWireExtensions {
-    public static string WireName(this LinkTarget v) => v switch {
-        LinkTarget.SelfTarget => "self",
-        LinkTarget.BlankViaCommand => "blank_via_command",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this LinkTarget v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this LinkTarget v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DlLayout</summary>
-public enum DlLayout {
-    [Wire("stacked")] Stacked,
-    [Wire("two_column")] TwoColumn
+public enum DlLayout : ushort {
+    Stacked = 0,
+    TwoColumn = 1
 }
 
 public static class DlLayoutWireExtensions {
-    public static string WireName(this DlLayout v) => v switch {
-        DlLayout.Stacked => "stacked",
-        DlLayout.TwoColumn => "two_column",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DlLayout v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DlLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DayOfWeek</summary>
-public enum DayOfWeek {
-    [Wire("sunday")] Sunday,
-    [Wire("monday")] Monday
+public enum DayOfWeek : ushort {
+    Sunday = 0,
+    Monday = 1
 }
 
 public static class DayOfWeekWireExtensions {
-    public static string WireName(this DayOfWeek v) => v switch {
-        DayOfWeek.Sunday => "sunday",
-        DayOfWeek.Monday => "monday",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DayOfWeek v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DayOfWeek v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ImageFit</summary>
-public enum ImageFit {
-    [Wire("cover")] Cover,
-    [Wire("contain")] Contain,
-    [Wire("fill")] Fill,
-    [Wire("none")] None
+public enum ImageFit : ushort {
+    Cover = 0,
+    Contain = 1,
+    Fill = 2,
+    None = 3
 }
 
 public static class ImageFitWireExtensions {
-    public static string WireName(this ImageFit v) => v switch {
-        ImageFit.Cover => "cover",
-        ImageFit.Contain => "contain",
-        ImageFit.Fill => "fill",
-        ImageFit.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ImageFit v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ImageFit v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: InputType</summary>
-public enum InputType {
-    [Wire("text")] Text,
-    [Wire("email")] Email,
-    [Wire("password")] Password,
-    [Wire("url")] Url,
-    [Wire("phone")] Phone,
-    [Wire("number")] Number,
-    [Wire("search")] Search
+public enum InputType : ushort {
+    Text = 0,
+    Email = 1,
+    Password = 2,
+    Url = 3,
+    Phone = 4,
+    Number = 5,
+    Search = 6
 }
 
 public static class InputTypeWireExtensions {
-    public static string WireName(this InputType v) => v switch {
-        InputType.Text => "text",
-        InputType.Email => "email",
-        InputType.Password => "password",
-        InputType.Url => "url",
-        InputType.Phone => "phone",
-        InputType.Number => "number",
-        InputType.Search => "search",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this InputType v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this InputType v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AutocompleteHint</summary>
-public enum AutocompleteHint {
-    [Wire("off")] Off,
-    [Wire("on")] On,
-    [Wire("name")] Name,
-    [Wire("email")] Email,
-    [Wire("username")] Username,
-    [Wire("current_password")] CurrentPassword,
-    [Wire("new_password")] NewPassword,
-    [Wire("one_time_code")] OneTimeCode,
-    [Wire("tel")] Tel,
-    [Wire("url")] Url,
-    [Wire("street_address")] StreetAddress,
-    [Wire("postal_code")] PostalCode
+public enum AutocompleteHint : ushort {
+    Off = 0,
+    On = 1,
+    Name = 2,
+    Email = 3,
+    Username = 4,
+    CurrentPassword = 5,
+    NewPassword = 6,
+    OneTimeCode = 7,
+    Tel = 8,
+    Url = 9,
+    StreetAddress = 10,
+    PostalCode = 11
 }
 
 public static class AutocompleteHintWireExtensions {
-    public static string WireName(this AutocompleteHint v) => v switch {
-        AutocompleteHint.Off => "off",
-        AutocompleteHint.On => "on",
-        AutocompleteHint.Name => "name",
-        AutocompleteHint.Email => "email",
-        AutocompleteHint.Username => "username",
-        AutocompleteHint.CurrentPassword => "current_password",
-        AutocompleteHint.NewPassword => "new_password",
-        AutocompleteHint.OneTimeCode => "one_time_code",
-        AutocompleteHint.Tel => "tel",
-        AutocompleteHint.Url => "url",
-        AutocompleteHint.StreetAddress => "street_address",
-        AutocompleteHint.PostalCode => "postal_code",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AutocompleteHint v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AutocompleteHint v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: InputMode</summary>
-public enum InputMode {
-    [Wire("none")] None,
-    [Wire("text")] Text,
-    [Wire("tel")] Tel,
-    [Wire("url")] Url,
-    [Wire("email")] Email,
-    [Wire("numeric")] Numeric,
-    [Wire("decimal")] Decimal,
-    [Wire("search")] Search
+public enum InputMode : ushort {
+    None = 0,
+    Text = 1,
+    Tel = 2,
+    Url = 3,
+    Email = 4,
+    Numeric = 5,
+    Decimal = 6,
+    Search = 7
 }
 
 public static class InputModeWireExtensions {
-    public static string WireName(this InputMode v) => v switch {
-        InputMode.None => "none",
-        InputMode.Text => "text",
-        InputMode.Tel => "tel",
-        InputMode.Url => "url",
-        InputMode.Email => "email",
-        InputMode.Numeric => "numeric",
-        InputMode.Decimal => "decimal",
-        InputMode.Search => "search",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this InputMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this InputMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: InputSize</summary>
-public enum InputSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum InputSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class InputSizeWireExtensions {
-    public static string WireName(this InputSize v) => v switch {
-        InputSize.Sm => "sm",
-        InputSize.Md => "md",
-        InputSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this InputSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this InputSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SearchVariant</summary>
-public enum SearchVariant {
-    [Wire("default")] Default,
-    [Wire("subtle")] Subtle,
-    [Wire("prominent")] Prominent
+public enum SearchVariant : ushort {
+    Default = 0,
+    Subtle = 1,
+    Prominent = 2
 }
 
 public static class SearchVariantWireExtensions {
-    public static string WireName(this SearchVariant v) => v switch {
-        SearchVariant.Default => "default",
-        SearchVariant.Subtle => "subtle",
-        SearchVariant.Prominent => "prominent",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SearchVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SearchVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ToggleSize</summary>
-public enum ToggleSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum ToggleSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class ToggleSizeWireExtensions {
-    public static string WireName(this ToggleSize v) => v switch {
-        ToggleSize.Sm => "sm",
-        ToggleSize.Md => "md",
-        ToggleSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ToggleSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ToggleSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TogglePosition</summary>
-public enum TogglePosition {
-    [Wire("leading")] Leading,
-    [Wire("trailing")] Trailing
+public enum TogglePosition : ushort {
+    Leading = 0,
+    Trailing = 1
 }
 
 public static class TogglePositionWireExtensions {
-    public static string WireName(this TogglePosition v) => v switch {
-        TogglePosition.Leading => "leading",
-        TogglePosition.Trailing => "trailing",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TogglePosition v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TogglePosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CheckboxSize</summary>
-public enum CheckboxSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum CheckboxSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class CheckboxSizeWireExtensions {
-    public static string WireName(this CheckboxSize v) => v switch {
-        CheckboxSize.Sm => "sm",
-        CheckboxSize.Md => "md",
-        CheckboxSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CheckboxSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CheckboxSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: RadioGroupOrientation</summary>
-public enum RadioGroupOrientation {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical
+public enum RadioGroupOrientation : ushort {
+    Horizontal = 0,
+    Vertical = 1
 }
 
 public static class RadioGroupOrientationWireExtensions {
-    public static string WireName(this RadioGroupOrientation v) => v switch {
-        RadioGroupOrientation.Horizontal => "horizontal",
-        RadioGroupOrientation.Vertical => "vertical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this RadioGroupOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this RadioGroupOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: RadioCardVariant</summary>
-public enum RadioCardVariant {
-    [Wire("default")] Default,
-    [Wire("compact")] Compact,
-    [Wire("feature")] Feature
+public enum RadioCardVariant : ushort {
+    Default = 0,
+    Compact = 1,
+    Feature = 2
 }
 
 public static class RadioCardVariantWireExtensions {
-    public static string WireName(this RadioCardVariant v) => v switch {
-        RadioCardVariant.Default => "default",
-        RadioCardVariant.Compact => "compact",
-        RadioCardVariant.Feature => "feature",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this RadioCardVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this RadioCardVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SliderRowLayout</summary>
-public enum SliderRowLayout {
-    [Wire("horizontal")] Horizontal,
-    [Wire("compact")] Compact
+public enum SliderRowLayout : ushort {
+    Horizontal = 0,
+    Compact = 1
 }
 
 public static class SliderRowLayoutWireExtensions {
-    public static string WireName(this SliderRowLayout v) => v switch {
-        SliderRowLayout.Horizontal => "horizontal",
-        SliderRowLayout.Compact => "compact",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SliderRowLayout v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SliderRowLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TimePrecision</summary>
-public enum TimePrecision {
-    [Wire("minute")] Minute,
-    [Wire("second")] Second
+public enum TimePrecision : ushort {
+    Minute = 0,
+    Second = 1
 }
 
 public static class TimePrecisionWireExtensions {
-    public static string WireName(this TimePrecision v) => v switch {
-        TimePrecision.Minute => "minute",
-        TimePrecision.Second => "second",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TimePrecision v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TimePrecision v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FileCapture</summary>
-public enum FileCapture {
-    [Wire("user")] User,
-    [Wire("environment")] Environment
+public enum FileCapture : ushort {
+    User = 0,
+    Environment = 1
 }
 
 public static class FileCaptureWireExtensions {
-    public static string WireName(this FileCapture v) => v switch {
-        FileCapture.User => "user",
-        FileCapture.Environment => "environment",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FileCapture v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FileCapture v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ColorPickerVariant</summary>
-public enum ColorPickerVariant {
-    [Wire("swatch")] Swatch,
-    [Wire("wheel")] Wheel,
-    [Wire("compact")] Compact,
-    [Wire("tokens_only")] TokensOnly
+public enum ColorPickerVariant : ushort {
+    Swatch = 0,
+    Wheel = 1,
+    Compact = 2,
+    TokensOnly = 3
 }
 
 public static class ColorPickerVariantWireExtensions {
-    public static string WireName(this ColorPickerVariant v) => v switch {
-        ColorPickerVariant.Swatch => "swatch",
-        ColorPickerVariant.Wheel => "wheel",
-        ColorPickerVariant.Compact => "compact",
-        ColorPickerVariant.TokensOnly => "tokens_only",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ColorPickerVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ColorPickerVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FormFieldLayout</summary>
-public enum FormFieldLayout {
-    [Wire("stacked")] Stacked,
-    [Wire("horizontal")] Horizontal
+public enum FormFieldLayout : ushort {
+    Stacked = 0,
+    Horizontal = 1
 }
 
 public static class FormFieldLayoutWireExtensions {
-    public static string WireName(this FormFieldLayout v) => v switch {
-        FormFieldLayout.Stacked => "stacked",
-        FormFieldLayout.Horizontal => "horizontal",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FormFieldLayout v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FormFieldLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FormLayout</summary>
-public enum FormLayout {
-    [Wire("stacked")] Stacked,
-    [Wire("horizontal")] Horizontal,
-    [Wire("compact")] Compact
+public enum FormLayout : ushort {
+    Stacked = 0,
+    Horizontal = 1,
+    Compact = 2
 }
 
 public static class FormLayoutWireExtensions {
-    public static string WireName(this FormLayout v) => v switch {
-        FormLayout.Stacked => "stacked",
-        FormLayout.Horizontal => "horizontal",
-        FormLayout.Compact => "compact",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FormLayout v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FormLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ButtonSize</summary>
-public enum ButtonSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum ButtonSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3
 }
 
 public static class ButtonSizeWireExtensions {
-    public static string WireName(this ButtonSize v) => v switch {
-        ButtonSize.Xs => "xs",
-        ButtonSize.Sm => "sm",
-        ButtonSize.Md => "md",
-        ButtonSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ButtonSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ButtonSize v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Enum: ButtonIconPosition</summary>
+public enum ButtonIconPosition : ushort {
+    Leading = 0,
+    Top = 1
+}
+
+public static class ButtonIconPositionWireExtensions {
+    public static TfValue ToWire(this ButtonIconPosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ButtonGroupOrientation</summary>
-public enum ButtonGroupOrientation {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical
+public enum ButtonGroupOrientation : ushort {
+    Horizontal = 0,
+    Vertical = 1
 }
 
 public static class ButtonGroupOrientationWireExtensions {
-    public static string WireName(this ButtonGroupOrientation v) => v switch {
-        ButtonGroupOrientation.Horizontal => "horizontal",
-        ButtonGroupOrientation.Vertical => "vertical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ButtonGroupOrientation v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ButtonGroupOrientation v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: LinkUnderline</summary>
-public enum LinkUnderline {
-    [Wire("always")] Always,
-    [Wire("hover")] Hover,
-    [Wire("never")] Never
+public enum LinkUnderline : ushort {
+    Always = 0,
+    Hover = 1,
+    Never = 2
 }
 
 public static class LinkUnderlineWireExtensions {
-    public static string WireName(this LinkUnderline v) => v switch {
-        LinkUnderline.Always => "always",
-        LinkUnderline.Hover => "hover",
-        LinkUnderline.Never => "never",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this LinkUnderline v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this LinkUnderline v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: MenuPlacement</summary>
-public enum MenuPlacement {
-    [Wire("bottom_start")] BottomStart,
-    [Wire("bottom_end")] BottomEnd,
-    [Wire("top_start")] TopStart,
-    [Wire("top_end")] TopEnd,
-    [Wire("left_start")] LeftStart,
-    [Wire("left_end")] LeftEnd,
-    [Wire("right_start")] RightStart,
-    [Wire("right_end")] RightEnd
+public enum MenuPlacement : ushort {
+    BottomStart = 0,
+    BottomEnd = 1,
+    TopStart = 2,
+    TopEnd = 3,
+    LeftStart = 4,
+    LeftEnd = 5,
+    RightStart = 6,
+    RightEnd = 7
 }
 
 public static class MenuPlacementWireExtensions {
-    public static string WireName(this MenuPlacement v) => v switch {
-        MenuPlacement.BottomStart => "bottom_start",
-        MenuPlacement.BottomEnd => "bottom_end",
-        MenuPlacement.TopStart => "top_start",
-        MenuPlacement.TopEnd => "top_end",
-        MenuPlacement.LeftStart => "left_start",
-        MenuPlacement.LeftEnd => "left_end",
-        MenuPlacement.RightStart => "right_start",
-        MenuPlacement.RightEnd => "right_end",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this MenuPlacement v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this MenuPlacement v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SegmentSize</summary>
-public enum SegmentSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum SegmentSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class SegmentSizeWireExtensions {
-    public static string WireName(this SegmentSize v) => v switch {
-        SegmentSize.Sm => "sm",
-        SegmentSize.Md => "md",
-        SegmentSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SegmentSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SegmentSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FilterChipsMode</summary>
-public enum FilterChipsMode {
-    [Wire("single")] Single,
-    [Wire("multi")] Multi
+public enum FilterChipsMode : ushort {
+    Single = 0,
+    Multi = 1
 }
 
 public static class FilterChipsModeWireExtensions {
-    public static string WireName(this FilterChipsMode v) => v switch {
-        FilterChipsMode.Single => "single",
-        FilterChipsMode.Multi => "multi",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FilterChipsMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FilterChipsMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FabSize</summary>
-public enum FabSize {
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg
+public enum FabSize : ushort {
+    Sm = 0,
+    Md = 1,
+    Lg = 2
 }
 
 public static class FabSizeWireExtensions {
-    public static string WireName(this FabSize v) => v switch {
-        FabSize.Sm => "sm",
-        FabSize.Md => "md",
-        FabSize.Lg => "lg",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FabSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FabSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FabPosition</summary>
-public enum FabPosition {
-    [Wire("bottom_right")] BottomRight,
-    [Wire("bottom_left")] BottomLeft,
-    [Wire("inline")] Inline
+public enum FabPosition : ushort {
+    BottomRight = 0,
+    BottomLeft = 1,
+    Inline = 2
 }
 
 public static class FabPositionWireExtensions {
-    public static string WireName(this FabPosition v) => v switch {
-        FabPosition.BottomRight => "bottom_right",
-        FabPosition.BottomLeft => "bottom_left",
-        FabPosition.Inline => "inline",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FabPosition v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FabPosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AlertVariant</summary>
-public enum AlertVariant {
-    [Wire("default")] Default,
-    [Wire("filled")] Filled,
-    [Wire("outlined")] Outlined,
-    [Wire("soft")] Soft
+public enum AlertVariant : ushort {
+    Default = 0,
+    Filled = 1,
+    Outlined = 2,
+    Soft = 3
 }
 
 public static class AlertVariantWireExtensions {
-    public static string WireName(this AlertVariant v) => v switch {
-        AlertVariant.Default => "default",
-        AlertVariant.Filled => "filled",
-        AlertVariant.Outlined => "outlined",
-        AlertVariant.Soft => "soft",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AlertVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AlertVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BannerPosition</summary>
-public enum BannerPosition {
-    [Wire("top")] Top,
-    [Wire("inline")] Inline
+public enum BannerPosition : ushort {
+    Top = 0,
+    Inline = 1
 }
 
 public static class BannerPositionWireExtensions {
-    public static string WireName(this BannerPosition v) => v switch {
-        BannerPosition.Top => "top",
-        BannerPosition.Inline => "inline",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BannerPosition v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BannerPosition v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SkeletonVariant</summary>
-public enum SkeletonVariant {
-    [Wire("text")] Text,
-    [Wire("circle")] Circle,
-    [Wire("rectangle")] Rectangle,
-    [Wire("card")] Card,
-    [Wire("table_row")] TableRow
+public enum SkeletonVariant : ushort {
+    Text = 0,
+    Circle = 1,
+    Rectangle = 2,
+    Card = 3,
+    TableRow = 4
 }
 
 public static class SkeletonVariantWireExtensions {
-    public static string WireName(this SkeletonVariant v) => v switch {
-        SkeletonVariant.Text => "text",
-        SkeletonVariant.Circle => "circle",
-        SkeletonVariant.Rectangle => "rectangle",
-        SkeletonVariant.Card => "card",
-        SkeletonVariant.TableRow => "table_row",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SkeletonVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SkeletonVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SpinnerSize</summary>
-public enum SpinnerSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl
+public enum SpinnerSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4
 }
 
 public static class SpinnerSizeWireExtensions {
-    public static string WireName(this SpinnerSize v) => v switch {
-        SpinnerSize.Xs => "xs",
-        SpinnerSize.Sm => "sm",
-        SpinnerSize.Md => "md",
-        SpinnerSize.Lg => "lg",
-        SpinnerSize.Xl => "xl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SpinnerSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SpinnerSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SpinnerVariant</summary>
-public enum SpinnerVariant {
-    [Wire("default")] Default,
-    [Wire("ring")] Ring,
-    [Wire("dots")] Dots,
-    [Wire("bars")] Bars
+public enum SpinnerVariant : ushort {
+    Default = 0,
+    Ring = 1,
+    Dots = 2,
+    Bars = 3
 }
 
 public static class SpinnerVariantWireExtensions {
-    public static string WireName(this SpinnerVariant v) => v switch {
-        SpinnerVariant.Default => "default",
-        SpinnerVariant.Ring => "ring",
-        SpinnerVariant.Dots => "dots",
-        SpinnerVariant.Bars => "bars",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SpinnerVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SpinnerVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ModalSize</summary>
-public enum ModalSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl,
-    [Wire("fullscreen")] Fullscreen
+public enum ModalSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4,
+    Fullscreen = 5
 }
 
 public static class ModalSizeWireExtensions {
-    public static string WireName(this ModalSize v) => v switch {
-        ModalSize.Xs => "xs",
-        ModalSize.Sm => "sm",
-        ModalSize.Md => "md",
-        ModalSize.Lg => "lg",
-        ModalSize.Xl => "xl",
-        ModalSize.Fullscreen => "fullscreen",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ModalSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ModalSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DrawerSize</summary>
-public enum DrawerSize {
-    [Wire("xs")] Xs,
-    [Wire("sm")] Sm,
-    [Wire("md")] Md,
-    [Wire("lg")] Lg,
-    [Wire("xl")] Xl
+public enum DrawerSize : ushort {
+    Xs = 0,
+    Sm = 1,
+    Md = 2,
+    Lg = 3,
+    Xl = 4
 }
 
 public static class DrawerSizeWireExtensions {
-    public static string WireName(this DrawerSize v) => v switch {
-        DrawerSize.Xs => "xs",
-        DrawerSize.Sm => "sm",
-        DrawerSize.Md => "md",
-        DrawerSize.Lg => "lg",
-        DrawerSize.Xl => "xl",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DrawerSize v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DrawerSize v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: PopoverPlacement</summary>
-public enum PopoverPlacement {
-    [Wire("top")] Top,
-    [Wire("top_start")] TopStart,
-    [Wire("top_end")] TopEnd,
-    [Wire("bottom")] Bottom,
-    [Wire("bottom_start")] BottomStart,
-    [Wire("bottom_end")] BottomEnd,
-    [Wire("left")] Left,
-    [Wire("left_start")] LeftStart,
-    [Wire("left_end")] LeftEnd,
-    [Wire("right")] Right,
-    [Wire("right_start")] RightStart,
-    [Wire("right_end")] RightEnd
+public enum PopoverPlacement : ushort {
+    Top = 0,
+    TopStart = 1,
+    TopEnd = 2,
+    Bottom = 3,
+    BottomStart = 4,
+    BottomEnd = 5,
+    Left = 6,
+    LeftStart = 7,
+    LeftEnd = 8,
+    Right = 9,
+    RightStart = 10,
+    RightEnd = 11
 }
 
 public static class PopoverPlacementWireExtensions {
-    public static string WireName(this PopoverPlacement v) => v switch {
-        PopoverPlacement.Top => "top",
-        PopoverPlacement.TopStart => "top_start",
-        PopoverPlacement.TopEnd => "top_end",
-        PopoverPlacement.Bottom => "bottom",
-        PopoverPlacement.BottomStart => "bottom_start",
-        PopoverPlacement.BottomEnd => "bottom_end",
-        PopoverPlacement.Left => "left",
-        PopoverPlacement.LeftStart => "left_start",
-        PopoverPlacement.LeftEnd => "left_end",
-        PopoverPlacement.Right => "right",
-        PopoverPlacement.RightStart => "right_start",
-        PopoverPlacement.RightEnd => "right_end",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this PopoverPlacement v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this PopoverPlacement v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: GateVariant</summary>
-public enum GateVariant {
-    [Wire("auth_required")] AuthRequired,
-    [Wire("permission_denied")] PermissionDenied,
-    [Wire("rate_limited")] RateLimited,
-    [Wire("maintenance")] Maintenance
+public enum GateVariant : ushort {
+    AuthRequired = 0,
+    PermissionDenied = 1,
+    RateLimited = 2,
+    Maintenance = 3
 }
 
 public static class GateVariantWireExtensions {
-    public static string WireName(this GateVariant v) => v switch {
-        GateVariant.AuthRequired => "auth_required",
-        GateVariant.PermissionDenied => "permission_denied",
-        GateVariant.RateLimited => "rate_limited",
-        GateVariant.Maintenance => "maintenance",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this GateVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this GateVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: VideoControls</summary>
-public enum VideoControls {
-    [Wire("none")] None,
-    [Wire("minimal")] Minimal,
-    [Wire("full")] Full
+public enum VideoControls : ushort {
+    None = 0,
+    Minimal = 1,
+    Full = 2
 }
 
 public static class VideoControlsWireExtensions {
-    public static string WireName(this VideoControls v) => v switch {
-        VideoControls.None => "none",
-        VideoControls.Minimal => "minimal",
-        VideoControls.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this VideoControls v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this VideoControls v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CameraStatus</summary>
-public enum CameraStatus {
-    [Wire("online")] Online,
-    [Wire("offline")] Offline,
-    [Wire("buffering")] Buffering,
-    [Wire("error")] Error
+public enum CameraStatus : ushort {
+    Online = 0,
+    Offline = 1,
+    Buffering = 2,
+    Error = 3
 }
 
 public static class CameraStatusWireExtensions {
-    public static string WireName(this CameraStatus v) => v switch {
-        CameraStatus.Online => "online",
-        CameraStatus.Offline => "offline",
-        CameraStatus.Buffering => "buffering",
-        CameraStatus.Error => "error",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CameraStatus v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CameraStatus v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TileProvider</summary>
-public enum TileProvider {
-    [Wire("osm")] Osm,
-    [Wire("mapbox")] Mapbox,
-    [Wire("tile_server")] TileServer
+public enum TileProvider : ushort {
+    Osm = 0,
+    Mapbox = 1,
+    TileServer = 2
 }
 
 public static class TileProviderWireExtensions {
-    public static string WireName(this TileProvider v) => v switch {
-        TileProvider.Osm => "osm",
-        TileProvider.Mapbox => "mapbox",
-        TileProvider.TileServer => "tile_server",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TileProvider v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TileProvider v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CodeEditorTheme</summary>
-public enum CodeEditorTheme {
-    [Wire("auto")] Auto,
-    [Wire("light")] Light,
-    [Wire("dark")] Dark
+public enum CodeEditorTheme : ushort {
+    Auto = 0,
+    Light = 1,
+    Dark = 2
 }
 
 public static class CodeEditorThemeWireExtensions {
-    public static string WireName(this CodeEditorTheme v) => v switch {
-        CodeEditorTheme.Auto => "auto",
-        CodeEditorTheme.Light => "light",
-        CodeEditorTheme.Dark => "dark",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CodeEditorTheme v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CodeEditorTheme v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TerminalTheme</summary>
-public enum TerminalTheme {
-    [Wire("default")] Default,
-    [Wire("high_contrast")] HighContrast,
-    [Wire("dim")] Dim
+public enum TerminalTheme : ushort {
+    Default = 0,
+    HighContrast = 1,
+    Dim = 2
 }
 
 public static class TerminalThemeWireExtensions {
-    public static string WireName(this TerminalTheme v) => v switch {
-        TerminalTheme.Default => "default",
-        TerminalTheme.HighContrast => "high_contrast",
-        TerminalTheme.Dim => "dim",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TerminalTheme v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TerminalTheme v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AudioControls</summary>
-public enum AudioControls {
-    [Wire("none")] None,
-    [Wire("minimal")] Minimal,
-    [Wire("full")] Full
+public enum AudioControls : ushort {
+    None = 0,
+    Minimal = 1,
+    Full = 2
 }
 
 public static class AudioControlsWireExtensions {
-    public static string WireName(this AudioControls v) => v switch {
-        AudioControls.None => "none",
-        AudioControls.Minimal => "minimal",
-        AudioControls.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AudioControls v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AudioControls v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AudioVariant</summary>
-public enum AudioVariant {
-    [Wire("default")] Default,
-    [Wire("compact")] Compact,
-    [Wire("waveform")] Waveform
+public enum AudioVariant : ushort {
+    Default = 0,
+    Compact = 1,
+    Waveform = 2
 }
 
 public static class AudioVariantWireExtensions {
-    public static string WireName(this AudioVariant v) => v switch {
-        AudioVariant.Default => "default",
-        AudioVariant.Compact => "compact",
-        AudioVariant.Waveform => "waveform",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AudioVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AudioVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AudioCaptureMode</summary>
-public enum AudioCaptureMode {
-    [Wire("push_to_talk")] PushToTalk,
-    [Wire("vad")] Vad
+public enum AudioCaptureMode : ushort {
+    PushToTalk = 0,
+    Vad = 1
 }
 
 public static class AudioCaptureModeWireExtensions {
-    public static string WireName(this AudioCaptureMode v) => v switch {
-        AudioCaptureMode.PushToTalk => "push_to_talk",
-        AudioCaptureMode.Vad => "vad",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AudioCaptureMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AudioCaptureMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: AudioCaptureVariant</summary>
-public enum AudioCaptureVariant {
-    [Wire("standalone")] Standalone,
-    [Wire("docked")] Docked
+public enum AudioCaptureVariant : ushort {
+    Standalone = 0,
+    Docked = 1
 }
 
 public static class AudioCaptureVariantWireExtensions {
-    public static string WireName(this AudioCaptureVariant v) => v switch {
-        AudioCaptureVariant.Standalone => "standalone",
-        AudioCaptureVariant.Docked => "docked",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this AudioCaptureVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this AudioCaptureVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: FpsVariant</summary>
-public enum FpsVariant {
-    [Wire("minimal")] Minimal,
-    [Wire("detailed")] Detailed
+public enum FpsVariant : ushort {
+    Minimal = 0,
+    Detailed = 1
 }
 
 public static class FpsVariantWireExtensions {
-    public static string WireName(this FpsVariant v) => v switch {
-        FpsVariant.Minimal => "minimal",
-        FpsVariant.Detailed => "detailed",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this FpsVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this FpsVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: StopwatchVariant</summary>
-public enum StopwatchVariant {
-    [Wire("seconds")] Seconds,
-    [Wire("minutes")] Minutes,
-    [Wire("hours")] Hours,
-    [Wire("full")] Full
+public enum StopwatchVariant : ushort {
+    Seconds = 0,
+    Minutes = 1,
+    Hours = 2,
+    Full = 3
 }
 
 public static class StopwatchVariantWireExtensions {
-    public static string WireName(this StopwatchVariant v) => v switch {
-        StopwatchVariant.Seconds => "seconds",
-        StopwatchVariant.Minutes => "minutes",
-        StopwatchVariant.Hours => "hours",
-        StopwatchVariant.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this StopwatchVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this StopwatchVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: CarouselGestures</summary>
-public enum CarouselGestures {
-    [Wire("swipe")] Swipe,
-    [Wire("arrows_only")] ArrowsOnly,
-    [Wire("none")] None
+public enum CarouselGestures : ushort {
+    Swipe = 0,
+    ArrowsOnly = 1,
+    None = 2
 }
 
 public static class CarouselGesturesWireExtensions {
-    public static string WireName(this CarouselGestures v) => v switch {
-        CarouselGestures.Swipe => "swipe",
-        CarouselGestures.ArrowsOnly => "arrows_only",
-        CarouselGestures.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this CarouselGestures v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this CarouselGestures v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: PdfZoomMode</summary>
-public enum PdfZoomMode {
-    [Wire("fit_width")] FitWidth,
-    [Wire("fit_height")] FitHeight,
-    [Wire("actual")] Actual,
-    [Wire("custom")] Custom
+public enum PdfZoomMode : ushort {
+    FitWidth = 0,
+    FitHeight = 1,
+    Actual = 2,
+    Custom = 3
 }
 
 public static class PdfZoomModeWireExtensions {
-    public static string WireName(this PdfZoomMode v) => v switch {
-        PdfZoomMode.FitWidth => "fit_width",
-        PdfZoomMode.FitHeight => "fit_height",
-        PdfZoomMode.Actual => "actual",
-        PdfZoomMode.Custom => "custom",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this PdfZoomMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this PdfZoomMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: StepProgressVariant</summary>
-public enum StepProgressVariant {
-    [Wire("horizontal")] Horizontal,
-    [Wire("vertical")] Vertical,
-    [Wire("compact")] Compact
+public enum StepProgressVariant : ushort {
+    Horizontal = 0,
+    Vertical = 1,
+    Compact = 2
 }
 
 public static class StepProgressVariantWireExtensions {
-    public static string WireName(this StepProgressVariant v) => v switch {
-        StepProgressVariant.Horizontal => "horizontal",
-        StepProgressVariant.Vertical => "vertical",
-        StepProgressVariant.Compact => "compact",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this StepProgressVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this StepProgressVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: IFrameSandbox</summary>
-public enum IFrameSandbox {
-    [Wire("allow-scripts")] AllowScripts,
-    [Wire("allow-forms")] AllowForms,
-    [Wire("allow-popups")] AllowPopups,
-    [Wire("allow-modals")] AllowModals
+public enum IFrameSandbox : ushort {
+    AllowScripts = 0,
+    AllowForms = 1,
+    AllowPopups = 2,
+    AllowModals = 3
 }
 
 public static class IFrameSandboxWireExtensions {
-    public static string WireName(this IFrameSandbox v) => v switch {
-        IFrameSandbox.AllowScripts => "allow-scripts",
-        IFrameSandbox.AllowForms => "allow-forms",
-        IFrameSandbox.AllowPopups => "allow-popups",
-        IFrameSandbox.AllowModals => "allow-modals",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this IFrameSandbox v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this IFrameSandbox v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: IFrameReferrerPolicy</summary>
-public enum IFrameReferrerPolicy {
-    [Wire("no-referrer")] NoReferrer,
-    [Wire("no-referrer-when-downgrade")] NoReferrerWhenDowngrade,
-    [Wire("origin")] Origin,
-    [Wire("origin-when-cross-origin")] OriginWhenCrossOrigin,
-    [Wire("same-origin")] SameOrigin,
-    [Wire("strict-origin")] StrictOrigin,
-    [Wire("strict-origin-when-cross-origin")] StrictOriginWhenCrossOrigin,
-    [Wire("unsafe-url")] UnsafeUrl
+public enum IFrameReferrerPolicy : ushort {
+    NoReferrer = 0,
+    NoReferrerWhenDowngrade = 1,
+    Origin = 2,
+    OriginWhenCrossOrigin = 3,
+    SameOrigin = 4,
+    StrictOrigin = 5,
+    StrictOriginWhenCrossOrigin = 6,
+    UnsafeUrl = 7
 }
 
 public static class IFrameReferrerPolicyWireExtensions {
-    public static string WireName(this IFrameReferrerPolicy v) => v switch {
-        IFrameReferrerPolicy.NoReferrer => "no-referrer",
-        IFrameReferrerPolicy.NoReferrerWhenDowngrade => "no-referrer-when-downgrade",
-        IFrameReferrerPolicy.Origin => "origin",
-        IFrameReferrerPolicy.OriginWhenCrossOrigin => "origin-when-cross-origin",
-        IFrameReferrerPolicy.SameOrigin => "same-origin",
-        IFrameReferrerPolicy.StrictOrigin => "strict-origin",
-        IFrameReferrerPolicy.StrictOriginWhenCrossOrigin => "strict-origin-when-cross-origin",
-        IFrameReferrerPolicy.UnsafeUrl => "unsafe-url",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this IFrameReferrerPolicy v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this IFrameReferrerPolicy v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BorderColor</summary>
-public enum BorderColor {
-    [Wire("default")] Default,
-    [Wire("hover")] Hover,
-    [Wire("accent")] Accent,
-    [Wire("success")] Success,
-    [Wire("warning")] Warning,
-    [Wire("danger")] Danger,
-    [Wire("transparent")] Transparent
+public enum BorderColor : ushort {
+    Default = 0,
+    Hover = 1,
+    Accent = 2,
+    Success = 3,
+    Warning = 4,
+    Danger = 5,
+    Transparent = 6
 }
 
 public static class BorderColorWireExtensions {
-    public static string WireName(this BorderColor v) => v switch {
-        BorderColor.Default => "default",
-        BorderColor.Hover => "hover",
-        BorderColor.Accent => "accent",
-        BorderColor.Success => "success",
-        BorderColor.Warning => "warning",
-        BorderColor.Danger => "danger",
-        BorderColor.Transparent => "transparent",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BorderColor v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BorderColor v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BorderLineStyle</summary>
-public enum BorderLineStyle {
-    [Wire("solid")] Solid,
-    [Wire("dashed")] Dashed,
-    [Wire("none")] None
+public enum BorderLineStyle : ushort {
+    Solid = 0,
+    Dashed = 1,
+    None = 2
 }
 
 public static class BorderLineStyleWireExtensions {
-    public static string WireName(this BorderLineStyle v) => v switch {
-        BorderLineStyle.Solid => "solid",
-        BorderLineStyle.Dashed => "dashed",
-        BorderLineStyle.None => "none",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BorderLineStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BorderLineStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: Overflow</summary>
-public enum Overflow {
-    [Wire("visible")] Visible,
-    [Wire("hidden")] Hidden,
-    [Wire("auto")] Auto,
-    [Wire("scroll")] Scroll
+public enum Overflow : ushort {
+    Visible = 0,
+    Hidden = 1,
+    Auto = 2,
+    Scroll = 3
 }
 
 public static class OverflowWireExtensions {
-    public static string WireName(this Overflow v) => v switch {
-        Overflow.Visible => "visible",
-        Overflow.Hidden => "hidden",
-        Overflow.Auto => "auto",
-        Overflow.Scroll => "scroll",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this Overflow v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this Overflow v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: LogVariant</summary>
-public enum LogVariant {
-    [Wire("compact")] Compact,
-    [Wire("default")] Default,
-    [Wire("expanded")] Expanded
+public enum LogVariant : ushort {
+    Compact = 0,
+    Default = 1,
+    Expanded = 2
 }
 
 public static class LogVariantWireExtensions {
-    public static string WireName(this LogVariant v) => v switch {
-        LogVariant.Compact => "compact",
-        LogVariant.Default => "default",
-        LogVariant.Expanded => "expanded",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this LogVariant v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this LogVariant v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: LogLevel</summary>
-public enum LogLevel {
-    [Wire("trace")] Trace,
-    [Wire("debug")] Debug,
-    [Wire("info")] Info,
-    [Wire("warn")] Warn,
-    [Wire("error")] Error,
-    [Wire("fatal")] Fatal
+public enum LogLevel : ushort {
+    Trace = 0,
+    Debug = 1,
+    Info = 2,
+    Warn = 3,
+    Error = 4,
+    Fatal = 5
 }
 
 public static class LogLevelWireExtensions {
-    public static string WireName(this LogLevel v) => v switch {
-        LogLevel.Trace => "trace",
-        LogLevel.Debug => "debug",
-        LogLevel.Info => "info",
-        LogLevel.Warn => "warn",
-        LogLevel.Error => "error",
-        LogLevel.Fatal => "fatal",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this LogLevel v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this LogLevel v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Enum: GraphLayout</summary>
+public enum GraphLayout : ushort {
+    ForceDirected = 0,
+    Hierarchical = 1,
+    Radial = 2,
+    Manual = 3
+}
+
+public static class GraphLayoutWireExtensions {
+    public static TfValue ToWire(this GraphLayout v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BytesBase</summary>
-public enum BytesBase {
-    [Wire("1000")] Si,
-    [Wire("1024")] Binary
+public enum BytesBase : ushort {
+    Si = 0,
+    Binary = 1
 }
 
 public static class BytesBaseWireExtensions {
-    public static string WireName(this BytesBase v) => v switch {
-        BytesBase.Si => "1000",
-        BytesBase.Binary => "1024",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BytesBase v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BytesBase v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DurationStyle</summary>
-public enum DurationStyle {
-    [Wire("short")] Short,
-    [Wire("long")] Long,
-    [Wire("stopwatch")] Stopwatch
+public enum DurationStyle : ushort {
+    Short = 0,
+    Long = 1,
+    Stopwatch = 2
 }
 
 public static class DurationStyleWireExtensions {
-    public static string WireName(this DurationStyle v) => v switch {
-        DurationStyle.Short => "short",
-        DurationStyle.Long => "long",
-        DurationStyle.Stopwatch => "stopwatch",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DurationStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DurationStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DateStyle</summary>
-public enum DateStyle {
-    [Wire("short")] Short,
-    [Wire("medium")] Medium,
-    [Wire("long")] Long,
-    [Wire("full")] Full
+public enum DateStyle : ushort {
+    Short = 0,
+    Medium = 1,
+    Long = 2,
+    Full = 3
 }
 
 public static class DateStyleWireExtensions {
-    public static string WireName(this DateStyle v) => v switch {
-        DateStyle.Short => "short",
-        DateStyle.Medium => "medium",
-        DateStyle.Long => "long",
-        DateStyle.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DateStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DateStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TimeStyle</summary>
-public enum TimeStyle {
-    [Wire("short")] Short,
-    [Wire("medium")] Medium,
-    [Wire("long")] Long
+public enum TimeStyle : ushort {
+    Short = 0,
+    Medium = 1,
+    Long = 2
 }
 
 public static class TimeStyleWireExtensions {
-    public static string WireName(this TimeStyle v) => v switch {
-        TimeStyle.Short => "short",
-        TimeStyle.Medium => "medium",
-        TimeStyle.Long => "long",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TimeStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TimeStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: DateTimeStyle</summary>
-public enum DateTimeStyle {
-    [Wire("short")] Short,
-    [Wire("medium")] Medium,
-    [Wire("long")] Long,
-    [Wire("full")] Full
+public enum DateTimeStyle : ushort {
+    Short = 0,
+    Medium = 1,
+    Long = 2,
+    Full = 3,
+    Compact = 4
 }
 
 public static class DateTimeStyleWireExtensions {
-    public static string WireName(this DateTimeStyle v) => v switch {
-        DateTimeStyle.Short => "short",
-        DateTimeStyle.Medium => "medium",
-        DateTimeStyle.Long => "long",
-        DateTimeStyle.Full => "full",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this DateTimeStyle v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this DateTimeStyle v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: TrendDirection</summary>
-public enum TrendDirection {
-    [Wire("up")] Up,
-    [Wire("down")] Down,
-    [Wire("flat")] Flat
+public enum TrendDirection : ushort {
+    Up = 0,
+    Down = 1,
+    Flat = 2
 }
 
 public static class TrendDirectionWireExtensions {
-    public static string WireName(this TrendDirection v) => v switch {
-        TrendDirection.Up => "up",
-        TrendDirection.Down => "down",
-        TrendDirection.Flat => "flat",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this TrendDirection v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this TrendDirection v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: IconName</summary>
-public enum IconName {
-    [Wire("add")] Add,
-    [Wire("alarms")] Alarms,
-    [Wire("alert")] Alert,
-    [Wire("apps")] Apps,
-    [Wire("arrow")] Arrow,
-    [Wire("arrow_down")] ArrowDown,
-    [Wire("arrow_left")] ArrowLeft,
-    [Wire("arrow_out")] ArrowOut,
-    [Wire("arrow_right")] ArrowRight,
-    [Wire("arrow_up")] ArrowUp,
-    [Wire("audit")] Audit,
-    [Wire("ban")] Ban,
-    [Wire("bar_chart")] BarChart,
-    [Wire("bell")] Bell,
-    [Wire("bolt")] Bolt,
-    [Wire("brain")] Brain,
-    [Wire("branch")] Branch,
-    [Wire("cameras")] Cameras,
-    [Wire("cancel")] Cancel,
-    [Wire("catalog")] Catalog,
-    [Wire("chart_line")] ChartLine,
-    [Wire("chat")] Chat,
-    [Wire("check")] Check,
-    [Wire("chevron_down")] ChevronDown,
-    [Wire("chevron_left")] ChevronLeft,
-    [Wire("chevron_right")] ChevronRight,
-    [Wire("chevron_up")] ChevronUp,
-    [Wire("chip")] Chip,
-    [Wire("clock")] Clock,
-    [Wire("clock_glance")] ClockGlance,
-    [Wire("close")] Close,
-    [Wire("cloud")] Cloud,
-    [Wire("cluster")] Cluster,
-    [Wire("code")] Code,
-    [Wire("collapse")] Collapse,
-    [Wire("copy")] Copy,
-    [Wire("core")] Core,
-    [Wire("cpu")] Cpu,
-    [Wire("cylinder")] Cylinder,
-    [Wire("danger")] Danger,
-    [Wire("dashboard")] Dashboard,
-    [Wire("database")] Database,
-    [Wire("delete")] Delete,
-    [Wire("desktop")] Desktop,
-    [Wire("docker")] Docker,
-    [Wire("document")] Document,
-    [Wire("download")] Download,
-    [Wire("edit")] Edit,
-    [Wire("evidence")] Evidence,
-    [Wire("external_link")] ExternalLink,
-    [Wire("eye")] Eye,
-    [Wire("eye_off")] EyeOff,
-    [Wire("face")] Face,
-    [Wire("file")] File,
-    [Wire("file_text")] FileText,
-    [Wire("filter")] Filter,
-    [Wire("flow")] Flow,
-    [Wire("folder")] Folder,
-    [Wire("globe")] Globe,
-    [Wire("globe_grid")] GlobeGrid,
-    [Wire("gpu")] Gpu,
-    [Wire("grid_rows")] GridRows,
-    [Wire("grip")] Grip,
-    [Wire("help")] Help,
-    [Wire("home")] Home,
-    [Wire("home_simple")] HomeSimple,
-    [Wire("host")] Host,
-    [Wire("iface_lan")] IfaceLan,
-    [Wire("iface_loop")] IfaceLoop,
-    [Wire("iface_tb")] IfaceTb,
-    [Wire("iface_virt")] IfaceVirt,
-    [Wire("iface_vpn")] IfaceVpn,
-    [Wire("iface_wifi")] IfaceWifi,
-    [Wire("image")] Image,
-    [Wire("info")] Info,
-    [Wire("key")] Key,
-    [Wire("line_chart")] LineChart,
-    [Wire("list")] List,
-    [Wire("lock")] Lock,
-    [Wire("locked")] Locked,
-    [Wire("logout")] Logout,
-    [Wire("management")] Management,
-    [Wire("max")] Max,
-    [Wire("meeting")] Meeting,
-    [Wire("message")] Message,
-    [Wire("mic")] Mic,
-    [Wire("min")] Min,
-    [Wire("model")] Model,
-    [Wire("models")] Models,
-    [Wire("more")] More,
-    [Wire("network")] Network,
-    [Wire("network_svg")] NetworkSvg,
-    [Wire("os")] Os,
-    [Wire("paperclip")] Paperclip,
-    [Wire("pause")] Pause,
-    [Wire("person")] Person,
-    [Wire("pi")] Pi,
-    [Wire("pin")] Pin,
-    [Wire("play")] Play,
-    [Wire("plus")] Plus,
-    [Wire("power")] Power,
-    [Wire("profiles")] Profiles,
-    [Wire("prompt")] Prompt,
-    [Wire("puzzle")] Puzzle,
-    [Wire("question")] Question,
-    [Wire("rag_db")] RagDb,
-    [Wire("ram")] Ram,
-    [Wire("record")] Record,
-    [Wire("record_dot")] RecordDot,
-    [Wire("refresh")] Refresh,
-    [Wire("registry")] Registry,
-    [Wire("rotate")] Rotate,
-    [Wire("rules")] Rules,
-    [Wire("save")] Save,
-    [Wire("search")] Search,
-    [Wire("send")] Send,
-    [Wire("services")] Services,
-    [Wire("settings")] Settings,
-    [Wire("settings2")] Settings2,
-    [Wire("share")] Share,
-    [Wire("shield")] Shield,
-    [Wire("sparkle")] Sparkle,
-    [Wire("speaker")] Speaker,
-    [Wire("speaker_alt")] SpeakerAlt,
-    [Wire("star")] Star,
-    [Wire("stop")] Stop,
-    [Wire("success")] Success,
-    [Wire("transform")] Transform,
-    [Wire("trash")] Trash,
-    [Wire("trend")] Trend,
-    [Wire("unlock")] Unlock,
-    [Wire("unlocked")] Unlocked,
-    [Wire("user")] User,
-    [Wire("users")] Users,
-    [Wire("vehicle")] Vehicle,
-    [Wire("video")] Video,
-    [Wire("volume")] Volume,
-    [Wire("warning")] Warning,
-    [Wire("workflow_app")] WorkflowApp,
-    [Wire("x")] X,
-    [Wire("zap")] Zap,
-    [Wire("zones")] Zones
+public enum IconName : ushort {
+    Add = 0,
+    Alarms = 1,
+    Alert = 2,
+    Apps = 3,
+    Arrow = 4,
+    ArrowDown = 5,
+    ArrowLeft = 6,
+    ArrowOut = 7,
+    ArrowRight = 8,
+    ArrowUp = 9,
+    Audit = 10,
+    Ban = 11,
+    BarChart = 12,
+    Bell = 13,
+    Bolt = 14,
+    Brain = 15,
+    Branch = 16,
+    Cameras = 17,
+    Cancel = 18,
+    Catalog = 19,
+    ChartLine = 20,
+    Chat = 21,
+    Check = 22,
+    ChevronDown = 23,
+    ChevronLeft = 24,
+    ChevronRight = 25,
+    ChevronUp = 26,
+    Chip = 27,
+    Clock = 28,
+    ClockGlance = 29,
+    Close = 30,
+    Cloud = 31,
+    Cluster = 32,
+    Code = 33,
+    Collapse = 34,
+    Copy = 35,
+    Core = 36,
+    Cpu = 37,
+    Cylinder = 38,
+    Danger = 39,
+    Dashboard = 40,
+    Database = 41,
+    Delete = 42,
+    Desktop = 43,
+    Docker = 44,
+    Document = 45,
+    Download = 46,
+    Edit = 47,
+    Evidence = 48,
+    ExternalLink = 49,
+    Eye = 50,
+    EyeOff = 51,
+    Face = 52,
+    File = 53,
+    FileText = 54,
+    Filter = 55,
+    Flow = 56,
+    Folder = 57,
+    Globe = 58,
+    GlobeGrid = 59,
+    Gpu = 60,
+    GridRows = 61,
+    Grip = 62,
+    Help = 63,
+    Home = 64,
+    HomeSimple = 65,
+    Host = 66,
+    IfaceLan = 67,
+    IfaceLoop = 68,
+    IfaceTb = 69,
+    IfaceVirt = 70,
+    IfaceVpn = 71,
+    IfaceWifi = 72,
+    Image = 73,
+    Info = 74,
+    Key = 75,
+    LineChart = 76,
+    List = 77,
+    Lock = 78,
+    Locked = 79,
+    Logout = 80,
+    Management = 81,
+    Max = 82,
+    Meeting = 83,
+    Message = 84,
+    Mic = 85,
+    Min = 86,
+    Model = 87,
+    Models = 88,
+    More = 89,
+    Network = 90,
+    NetworkSvg = 91,
+    Os = 92,
+    Paperclip = 93,
+    Pause = 94,
+    Person = 95,
+    Pi = 96,
+    Pin = 97,
+    Play = 98,
+    Plus = 99,
+    Power = 100,
+    Profiles = 101,
+    Prompt = 102,
+    Puzzle = 103,
+    Question = 104,
+    RagDb = 105,
+    Ram = 106,
+    Record = 107,
+    RecordDot = 108,
+    Refresh = 109,
+    Registry = 110,
+    Rotate = 111,
+    Rules = 112,
+    Save = 113,
+    Search = 114,
+    Send = 115,
+    Services = 116,
+    Settings = 117,
+    Settings2 = 118,
+    Share = 119,
+    Shield = 120,
+    Sparkle = 121,
+    Speaker = 122,
+    SpeakerAlt = 123,
+    Star = 124,
+    Stop = 125,
+    Success = 126,
+    Transform = 127,
+    Trash = 128,
+    Trend = 129,
+    Unlock = 130,
+    Unlocked = 131,
+    User = 132,
+    Users = 133,
+    Vehicle = 134,
+    Video = 135,
+    Volume = 136,
+    Warning = 137,
+    WorkflowApp = 138,
+    X = 139,
+    Zap = 140,
+    Zones = 141,
+    PanelLeft = 142,
+    PanelRight = 143,
+    Sort = 144,
+    Hash = 145,
+    Focus = 146
 }
 
 public static class IconNameWireExtensions {
-    public static string WireName(this IconName v) => v switch {
-        IconName.Add => "add",
-        IconName.Alarms => "alarms",
-        IconName.Alert => "alert",
-        IconName.Apps => "apps",
-        IconName.Arrow => "arrow",
-        IconName.ArrowDown => "arrow_down",
-        IconName.ArrowLeft => "arrow_left",
-        IconName.ArrowOut => "arrow_out",
-        IconName.ArrowRight => "arrow_right",
-        IconName.ArrowUp => "arrow_up",
-        IconName.Audit => "audit",
-        IconName.Ban => "ban",
-        IconName.BarChart => "bar_chart",
-        IconName.Bell => "bell",
-        IconName.Bolt => "bolt",
-        IconName.Brain => "brain",
-        IconName.Branch => "branch",
-        IconName.Cameras => "cameras",
-        IconName.Cancel => "cancel",
-        IconName.Catalog => "catalog",
-        IconName.ChartLine => "chart_line",
-        IconName.Chat => "chat",
-        IconName.Check => "check",
-        IconName.ChevronDown => "chevron_down",
-        IconName.ChevronLeft => "chevron_left",
-        IconName.ChevronRight => "chevron_right",
-        IconName.ChevronUp => "chevron_up",
-        IconName.Chip => "chip",
-        IconName.Clock => "clock",
-        IconName.ClockGlance => "clock_glance",
-        IconName.Close => "close",
-        IconName.Cloud => "cloud",
-        IconName.Cluster => "cluster",
-        IconName.Code => "code",
-        IconName.Collapse => "collapse",
-        IconName.Copy => "copy",
-        IconName.Core => "core",
-        IconName.Cpu => "cpu",
-        IconName.Cylinder => "cylinder",
-        IconName.Danger => "danger",
-        IconName.Dashboard => "dashboard",
-        IconName.Database => "database",
-        IconName.Delete => "delete",
-        IconName.Desktop => "desktop",
-        IconName.Docker => "docker",
-        IconName.Document => "document",
-        IconName.Download => "download",
-        IconName.Edit => "edit",
-        IconName.Evidence => "evidence",
-        IconName.ExternalLink => "external_link",
-        IconName.Eye => "eye",
-        IconName.EyeOff => "eye_off",
-        IconName.Face => "face",
-        IconName.File => "file",
-        IconName.FileText => "file_text",
-        IconName.Filter => "filter",
-        IconName.Flow => "flow",
-        IconName.Folder => "folder",
-        IconName.Globe => "globe",
-        IconName.GlobeGrid => "globe_grid",
-        IconName.Gpu => "gpu",
-        IconName.GridRows => "grid_rows",
-        IconName.Grip => "grip",
-        IconName.Help => "help",
-        IconName.Home => "home",
-        IconName.HomeSimple => "home_simple",
-        IconName.Host => "host",
-        IconName.IfaceLan => "iface_lan",
-        IconName.IfaceLoop => "iface_loop",
-        IconName.IfaceTb => "iface_tb",
-        IconName.IfaceVirt => "iface_virt",
-        IconName.IfaceVpn => "iface_vpn",
-        IconName.IfaceWifi => "iface_wifi",
-        IconName.Image => "image",
-        IconName.Info => "info",
-        IconName.Key => "key",
-        IconName.LineChart => "line_chart",
-        IconName.List => "list",
-        IconName.Lock => "lock",
-        IconName.Locked => "locked",
-        IconName.Logout => "logout",
-        IconName.Management => "management",
-        IconName.Max => "max",
-        IconName.Meeting => "meeting",
-        IconName.Message => "message",
-        IconName.Mic => "mic",
-        IconName.Min => "min",
-        IconName.Model => "model",
-        IconName.Models => "models",
-        IconName.More => "more",
-        IconName.Network => "network",
-        IconName.NetworkSvg => "network_svg",
-        IconName.Os => "os",
-        IconName.Paperclip => "paperclip",
-        IconName.Pause => "pause",
-        IconName.Person => "person",
-        IconName.Pi => "pi",
-        IconName.Pin => "pin",
-        IconName.Play => "play",
-        IconName.Plus => "plus",
-        IconName.Power => "power",
-        IconName.Profiles => "profiles",
-        IconName.Prompt => "prompt",
-        IconName.Puzzle => "puzzle",
-        IconName.Question => "question",
-        IconName.RagDb => "rag_db",
-        IconName.Ram => "ram",
-        IconName.Record => "record",
-        IconName.RecordDot => "record_dot",
-        IconName.Refresh => "refresh",
-        IconName.Registry => "registry",
-        IconName.Rotate => "rotate",
-        IconName.Rules => "rules",
-        IconName.Save => "save",
-        IconName.Search => "search",
-        IconName.Send => "send",
-        IconName.Services => "services",
-        IconName.Settings => "settings",
-        IconName.Settings2 => "settings2",
-        IconName.Share => "share",
-        IconName.Shield => "shield",
-        IconName.Sparkle => "sparkle",
-        IconName.Speaker => "speaker",
-        IconName.SpeakerAlt => "speaker_alt",
-        IconName.Star => "star",
-        IconName.Stop => "stop",
-        IconName.Success => "success",
-        IconName.Transform => "transform",
-        IconName.Trash => "trash",
-        IconName.Trend => "trend",
-        IconName.Unlock => "unlock",
-        IconName.Unlocked => "unlocked",
-        IconName.User => "user",
-        IconName.Users => "users",
-        IconName.Vehicle => "vehicle",
-        IconName.Video => "video",
-        IconName.Volume => "volume",
-        IconName.Warning => "warning",
-        IconName.WorkflowApp => "workflow_app",
-        IconName.X => "x",
-        IconName.Zap => "zap",
-        IconName.Zones => "zones",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this IconName v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this IconName v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: ResumeMode</summary>
-public enum ResumeMode {
-    [Wire("replay")] Replay,
-    [Wire("snapshot")] Snapshot
+public enum ResumeMode : ushort {
+    Replay = 0,
+    Snapshot = 1
 }
 
 public static class ResumeModeWireExtensions {
-    public static string WireName(this ResumeMode v) => v switch {
-        ResumeMode.Replay => "replay",
-        ResumeMode.Snapshot => "snapshot",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this ResumeMode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this ResumeMode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: SessionEndCode</summary>
-public enum SessionEndCode {
-    [Wire("user_initiated")] UserInitiated,
-    [Wire("server_shutdown")] ServerShutdown,
-    [Wire("idle_timeout")] IdleTimeout,
-    [Wire("protocol_error")] ProtocolError,
-    [Wire("auth_expired")] AuthExpired,
-    [Wire("replaced")] Replaced
+public enum SessionEndCode : ushort {
+    UserInitiated = 0,
+    ServerShutdown = 1,
+    IdleTimeout = 2,
+    ProtocolError = 3,
+    AuthExpired = 4,
+    Replaced = 5
 }
 
 public static class SessionEndCodeWireExtensions {
-    public static string WireName(this SessionEndCode v) => v switch {
-        SessionEndCode.UserInitiated => "user_initiated",
-        SessionEndCode.ServerShutdown => "server_shutdown",
-        SessionEndCode.IdleTimeout => "idle_timeout",
-        SessionEndCode.ProtocolError => "protocol_error",
-        SessionEndCode.AuthExpired => "auth_expired",
-        SessionEndCode.Replaced => "replaced",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this SessionEndCode v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this SessionEndCode v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: GrantRationale</summary>
-public enum GrantRationale {
-    [Wire("initial_advertise")] InitialAdvertise,
-    [Wire("refill")] Refill,
-    [Wire("recovery")] Recovery
+public enum GrantRationale : ushort {
+    InitialAdvertise = 0,
+    Refill = 1,
+    Recovery = 2
 }
 
 public static class GrantRationaleWireExtensions {
-    public static string WireName(this GrantRationale v) => v switch {
-        GrantRationale.InitialAdvertise => "initial_advertise",
-        GrantRationale.Refill => "refill",
-        GrantRationale.Recovery => "recovery",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this GrantRationale v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this GrantRationale v) => TfValue.UInt((ushort)v);
 }
 
 /// <summary>Enum: BackpressureSeverity</summary>
-public enum BackpressureSeverity {
-    [Wire("warn")] Warn,
-    [Wire("critical")] Critical
+public enum BackpressureSeverity : ushort {
+    Warn = 0,
+    Critical = 1
 }
 
 public static class BackpressureSeverityWireExtensions {
-    public static string WireName(this BackpressureSeverity v) => v switch {
-        BackpressureSeverity.Warn => "warn",
-        BackpressureSeverity.Critical => "critical",
-        _ => throw new ArgumentOutOfRangeException(nameof(v)),
-    };
-    public static TfValue ToWire(this BackpressureSeverity v) => TfValue.Text(v.WireName());
+    public static TfValue ToWire(this BackpressureSeverity v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Enum: ActionLane</summary>
+public enum ActionLane : ushort {
+    Serial = 0,
+    Latest = 1,
+    Stream = 2
+}
+
+public static class ActionLaneWireExtensions {
+    public static TfValue ToWire(this ActionLane v) => TfValue.UInt((ushort)v);
+}
+
+/// <summary>Inline struct: I18nArg</summary>
+public sealed class I18nArg {
+    /// <summary>Field 0: name (tstr)</summary>
+    public string Name { get; set; } = "";
+    /// <summary>Field 1: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Name)));
+        entries.Add(new(TfValue.UInt(1), Value.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: MatchCase</summary>
+public sealed class MatchCase {
+    /// <summary>Field 0: when (Value)</summary>
+    public Value When { get; set; } = TfValue.Null();
+    /// <summary>Field 1: then (BindRef)</summary>
+    public BindRef Then { get; set; } = null!;
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), When));
+        entries.Add(new(TfValue.UInt(1), Then.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: RecordField</summary>
+public sealed class RecordField {
+    /// <summary>Field 0: name (tstr)</summary>
+    public string Name { get; set; } = "";
+    /// <summary>Field 1: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Name)));
+        entries.Add(new(TfValue.UInt(1), Value.ToValue()));
+        return TfValue.Map(entries);
+    }
 }
 
 /// <summary>Inline struct: InlineBadge</summary>
@@ -4124,7 +3068,7 @@ public sealed class TableColumn {
     public string Id { get; set; } = "";
     /// <summary>Field 1: header (BindRef)</summary>
     public BindRef Header { get; set; } = null!;
-    /// <summary>Field 2: field_path (Array<Inline<PathSegment>>)</summary>
+    /// <summary>Field 2: field_path (Array<PathSegment>)</summary>
     public List<PathSegment> FieldPath { get; set; } = new List<PathSegment>();
     /// <summary>Field 3: width (Inline<TableColumnWidth>)</summary>
     public TableColumnWidth Width { get; set; } = null!;
@@ -4140,6 +3084,8 @@ public sealed class TableColumn {
     public bool HiddenByDefault { get; set; } = false;
     /// <summary>Field 9: sticky_left (bool)</summary>
     public bool StickyLeft { get; set; } = false;
+    /// <summary>Field 10: template_id (Option<tstr>)</summary>
+    public string? TemplateId { get; set; }
 
     public TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
@@ -4153,6 +3099,82 @@ public sealed class TableColumn {
         entries.Add(new(TfValue.UInt(7), TfValue.Bool(Sortable)));
         entries.Add(new(TfValue.UInt(8), TfValue.Bool(HiddenByDefault)));
         entries.Add(new(TfValue.UInt(9), TfValue.Bool(StickyLeft)));
+        if (TemplateId != null) entries.Add(new(TfValue.UInt(10), TfValue.Text(TemplateId)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: QueryCondition</summary>
+public sealed class QueryCondition {
+    /// <summary>Field 0: field (tstr)</summary>
+    public string Field { get; set; } = "";
+    /// <summary>Field 1: op (Enum<QueryOp>)</summary>
+    public QueryOp Op { get; set; }
+    /// <summary>Field 2: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Field)));
+        entries.Add(new(TfValue.UInt(1), Op.ToWire()));
+        entries.Add(new(TfValue.UInt(2), Value.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: QuerySortKey</summary>
+public sealed class QuerySortKey {
+    /// <summary>Field 0: field (tstr)</summary>
+    public string Field { get; set; } = "";
+    /// <summary>Field 1: direction (Enum<SortDirection>)</summary>
+    public SortDirection Direction { get; set; }
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Field)));
+        entries.Add(new(TfValue.UInt(1), Direction.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: QuerySortPreset</summary>
+public sealed class QuerySortPreset {
+    /// <summary>Field 0: id (tstr)</summary>
+    public string Id { get; set; } = "";
+    /// <summary>Field 1: sort (Array<Inline<QuerySortKey>>)</summary>
+    public List<QuerySortKey> Sort { get; set; } = new List<QuerySortKey>();
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Id)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Sort.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Inline struct: CollectionQuery</summary>
+public sealed class CollectionQuery {
+    /// <summary>Field 0: conditions (Array<Inline<QueryCondition>>)</summary>
+    public List<QueryCondition> Conditions { get; set; } = new List<QueryCondition>();
+    /// <summary>Field 1: sort (Array<Inline<QuerySortKey>>)</summary>
+    public List<QuerySortKey> Sort { get; set; } = new List<QuerySortKey>();
+    /// <summary>Field 2: text_fields (Array<tstr>)</summary>
+    public List<string> TextFields { get; set; } = new List<string>();
+    /// <summary>Field 3: text (Option<BindRef>)</summary>
+    public BindRef? Text { get; set; }
+    /// <summary>Field 4: sort_presets (Option<Array<Inline<QuerySortPreset>>>)</summary>
+    public List<QuerySortPreset>? SortPresets { get; set; }
+    /// <summary>Field 5: sort_preset_path (Option<StatePath>)</summary>
+    public StatePath? SortPresetPath { get; set; }
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Array(Conditions.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Sort.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(2), TfValue.Array(TextFields.ConvertAll(x => TfValue.Text(x)))));
+        if (Text != null) entries.Add(new(TfValue.UInt(3), Text.ToValue()));
+        if (SortPresets != null && SortPresets.Count > 0) entries.Add(new(TfValue.UInt(4), TfValue.Array(SortPresets.ConvertAll(x => x.ToValue()))));
+        if (SortPresetPath != null) entries.Add(new(TfValue.UInt(5), SortPresetPath.ToValue()));
         return TfValue.Map(entries);
     }
 }
@@ -4337,6 +3359,21 @@ public sealed class BoxStyle {
     }
 }
 
+/// <summary>Inline struct: ChipPrefix</summary>
+public sealed class ChipPrefix {
+    /// <summary>Field 0: text (tstr)</summary>
+    public string Text { get; set; } = "";
+    /// <summary>Field 1: tone (Option<Enum<Tone>>)</summary>
+    public Tone? Tone { get; set; }
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Text)));
+        if (Tone != null) entries.Add(new(TfValue.UInt(1), Tone.Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
 /// <summary>Inline struct: ResponsiveRule</summary>
 public sealed class ResponsiveRule {
     /// <summary>Field 0: max_width (Inline<ContainerWidth>)</summary>
@@ -4359,6 +3396,12 @@ public sealed class ResponsiveRule {
     public bool? Hidden { get; set; }
     /// <summary>Field 9: width (Option<Inline<DimensionToken>>)</summary>
     public DimensionToken? Width { get; set; }
+    /// <summary>Field 10: hidden_unless (Option<StatePath>)</summary>
+    public StatePath? HiddenUnless { get; set; }
+    /// <summary>Field 11: sheet (Option<Enum<SheetDetent>>)</summary>
+    public SheetDetent? Sheet { get; set; }
+    /// <summary>Field 12: wrap (Option<bool>)</summary>
+    public bool? Wrap { get; set; }
 
     public TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
@@ -4372,6 +3415,9 @@ public sealed class ResponsiveRule {
         if (Order != null) entries.Add(new(TfValue.UInt(7), TfValue.Int(Order.Value)));
         if (Hidden != null) entries.Add(new(TfValue.UInt(8), TfValue.Bool(Hidden.Value)));
         if (Width != null) entries.Add(new(TfValue.UInt(9), Width.ToValue()));
+        if (HiddenUnless != null) entries.Add(new(TfValue.UInt(10), HiddenUnless.ToValue()));
+        if (Sheet != null) entries.Add(new(TfValue.UInt(11), Sheet.Value.ToWire()));
+        if (Wrap != null) entries.Add(new(TfValue.UInt(12), TfValue.Bool(Wrap.Value)));
         return TfValue.Map(entries);
     }
 }
@@ -4469,456 +3515,532 @@ public sealed class PatchOp {
     }
 }
 
-/// <summary>Tagged union: ResumeStatus (discriminator: "kind")</summary>
+/// <summary>Tagged union: ResumeStatus</summary>
 public abstract class ResumeStatus {
-    public abstract string ResumeStatusKind { get; }
+    public abstract ushort ResumeStatusDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>ResumeStatus variant: Fresh (wire kind "fresh")</summary>
+/// <summary>ResumeStatus variant: Fresh ("fresh", discriminant 0)</summary>
 public sealed class ResumeStatusFresh : ResumeStatus {
-    public override string ResumeStatusKind => "fresh";
+    public override ushort ResumeStatusDiscriminant => 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fresh")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ResumeStatus variant: Resumed (wire kind "resumed")</summary>
+/// <summary>ResumeStatus variant: Resumed ("resumed", discriminant 1)</summary>
 public sealed class ResumeStatusResumed : ResumeStatus {
-    public override string ResumeStatusKind => "resumed";
+    public override ushort ResumeStatusDiscriminant => 1;
 
-    /// <summary>Field 0: mode (Enum<ResumeMode>)</summary>
+    /// <summary>Field 1: mode (Enum<ResumeMode>)</summary>
     public ResumeMode Mode { get; set; }
-    /// <summary>Field 1: next_msg_id (u64)</summary>
+    /// <summary>Field 2: next_msg_id (u64)</summary>
     public ulong NextMsgId { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("resumed")));
-        entries.Add(new(TfValue.Text("mode"), Mode.ToWire()));
-        entries.Add(new(TfValue.Text("next_msg_id"), TfValue.UInt(NextMsgId)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), Mode.ToWire()));
+        entries.Add(new(TfValue.UInt(2), TfValue.UInt(NextMsgId)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ResumeStatus variant: Rejected (wire kind "rejected")</summary>
+/// <summary>ResumeStatus variant: Rejected ("rejected", discriminant 2)</summary>
 public sealed class ResumeStatusRejected : ResumeStatus {
-    public override string ResumeStatusKind => "rejected";
+    public override ushort ResumeStatusDiscriminant => 2;
 
-    /// <summary>Field 0: reason (tstr)</summary>
+    /// <summary>Field 1: reason (tstr)</summary>
     public string Reason { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("rejected")));
-        entries.Add(new(TfValue.Text("reason"), TfValue.Text(Reason)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Reason)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: RejectReason (discriminator: "kind")</summary>
+/// <summary>Tagged union: RejectReason</summary>
 public abstract class RejectReason {
-    public abstract string RejectReasonKind { get; }
+    public abstract ushort RejectReasonDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>RejectReason variant: VersionMismatch (wire kind "version_mismatch")</summary>
+/// <summary>RejectReason variant: VersionMismatch ("version_mismatch", discriminant 0)</summary>
 public sealed class RejectReasonVersionMismatch : RejectReason {
-    public override string RejectReasonKind => "version_mismatch";
+    public override ushort RejectReasonDiscriminant => 0;
 
-    /// <summary>Field 0: supported (Array<u16>)</summary>
+    /// <summary>Field 1: supported (Array<u16>)</summary>
     public List<ushort> Supported { get; set; } = new List<ushort>();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("version_mismatch")));
-        entries.Add(new(TfValue.Text("supported"), TfValue.Array(Supported.ConvertAll(x => TfValue.UInt(x)))));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Supported.ConvertAll(x => TfValue.UInt(x)))));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: AuthRequired (wire kind "auth_required")</summary>
+/// <summary>RejectReason variant: AuthRequired ("auth_required", discriminant 1)</summary>
 public sealed class RejectReasonAuthRequired : RejectReason {
-    public override string RejectReasonKind => "auth_required";
+    public override ushort RejectReasonDiscriminant => 1;
 
-    /// <summary>Field 0: method (tstr)</summary>
+    /// <summary>Field 1: method (tstr)</summary>
     public string Method { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auth_required")));
-        entries.Add(new(TfValue.Text("method"), TfValue.Text(Method)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Method)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: AuthInvalid (wire kind "auth_invalid")</summary>
+/// <summary>RejectReason variant: AuthInvalid ("auth_invalid", discriminant 2)</summary>
 public sealed class RejectReasonAuthInvalid : RejectReason {
-    public override string RejectReasonKind => "auth_invalid";
+    public override ushort RejectReasonDiscriminant => 2;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auth_invalid")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: AuthExpired (wire kind "auth_expired")</summary>
+/// <summary>RejectReason variant: AuthExpired ("auth_expired", discriminant 3)</summary>
 public sealed class RejectReasonAuthExpired : RejectReason {
-    public override string RejectReasonKind => "auth_expired";
+    public override ushort RejectReasonDiscriminant => 3;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auth_expired")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: OriginBlocked (wire kind "origin_blocked")</summary>
+/// <summary>RejectReason variant: OriginBlocked ("origin_blocked", discriminant 4)</summary>
 public sealed class RejectReasonOriginBlocked : RejectReason {
-    public override string RejectReasonKind => "origin_blocked";
+    public override ushort RejectReasonDiscriminant => 4;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("origin_blocked")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: CapabilityRequired (wire kind "capability_required")</summary>
+/// <summary>RejectReason variant: CapabilityRequired ("capability_required", discriminant 5)</summary>
 public sealed class RejectReasonCapabilityRequired : RejectReason {
-    public override string RejectReasonKind => "capability_required";
+    public override ushort RejectReasonDiscriminant => 5;
 
-    /// <summary>Field 0: capability (tstr)</summary>
+    /// <summary>Field 1: capability (tstr)</summary>
     public string Capability { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("capability_required")));
-        entries.Add(new(TfValue.Text("capability"), TfValue.Text(Capability)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Capability)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: RateLimited (wire kind "rate_limited")</summary>
+/// <summary>RejectReason variant: RateLimited ("rate_limited", discriminant 6)</summary>
 public sealed class RejectReasonRateLimited : RejectReason {
-    public override string RejectReasonKind => "rate_limited";
+    public override ushort RejectReasonDiscriminant => 6;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("rate_limited")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: Maintenance (wire kind "maintenance")</summary>
+/// <summary>RejectReason variant: Maintenance ("maintenance", discriminant 7)</summary>
 public sealed class RejectReasonMaintenance : RejectReason {
-    public override string RejectReasonKind => "maintenance";
+    public override ushort RejectReasonDiscriminant => 7;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("maintenance")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RejectReason variant: ServerOverloaded (wire kind "server_overloaded")</summary>
+/// <summary>RejectReason variant: ServerOverloaded ("server_overloaded", discriminant 8)</summary>
 public sealed class RejectReasonServerOverloaded : RejectReason {
-    public override string RejectReasonKind => "server_overloaded";
+    public override ushort RejectReasonDiscriminant => 8;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("server_overloaded")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: RateLimitScope (discriminator: "kind")</summary>
+/// <summary>Tagged union: RateLimitScope</summary>
 public abstract class RateLimitScope {
-    public abstract string RateLimitScopeKind { get; }
+    public abstract ushort RateLimitScopeDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>RateLimitScope variant: Global (wire kind "global")</summary>
+/// <summary>RateLimitScope variant: Global ("global", discriminant 0)</summary>
 public sealed class RateLimitScopeGlobal : RateLimitScope {
-    public override string RateLimitScopeKind => "global";
+    public override ushort RateLimitScopeDiscriminant => 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("global")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RateLimitScope variant: Channel (wire kind "channel")</summary>
+/// <summary>RateLimitScope variant: Channel ("channel", discriminant 1)</summary>
 public sealed class RateLimitScopeChannel : RateLimitScope {
-    public override string RateLimitScopeKind => "channel";
+    public override ushort RateLimitScopeDiscriminant => 1;
 
-    /// <summary>Field 0: channel (u8)</summary>
+    /// <summary>Field 1: channel (u8)</summary>
     public byte Channel { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("channel")));
-        entries.Add(new(TfValue.Text("channel"), TfValue.UInt(Channel)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Channel)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>RateLimitScope variant: Action (wire kind "action")</summary>
+/// <summary>RateLimitScope variant: Action ("action", discriminant 2)</summary>
 public sealed class RateLimitScopeAction : RateLimitScope {
-    public override string RateLimitScopeKind => "action";
+    public override ushort RateLimitScopeDiscriminant => 2;
 
-    /// <summary>Field 0: action_id (tstr)</summary>
+    /// <summary>Field 1: action_id (tstr)</summary>
     public string ActionId { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("action")));
-        entries.Add(new(TfValue.Text("action_id"), TfValue.Text(ActionId)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ActionId)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: ActionStatus (discriminator: "kind")</summary>
+/// <summary>Tagged union: ActionStatus</summary>
 public abstract class ActionStatus {
-    public abstract string ActionStatusKind { get; }
+    public abstract ushort ActionStatusDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>ActionStatus variant: Ok (wire kind "ok")</summary>
+/// <summary>ActionStatus variant: Ok ("ok", discriminant 0)</summary>
 public sealed class ActionStatusOk : ActionStatus {
-    public override string ActionStatusKind => "ok";
+    public override ushort ActionStatusDiscriminant => 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("ok")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: Rejected (wire kind "rejected")</summary>
+/// <summary>ActionStatus variant: Rejected ("rejected", discriminant 1)</summary>
 public sealed class ActionStatusRejected : ActionStatus {
-    public override string ActionStatusKind => "rejected";
+    public override ushort ActionStatusDiscriminant => 1;
 
-    /// <summary>Field 0: reason (tstr)</summary>
+    /// <summary>Field 1: reason (tstr)</summary>
     public string Reason { get; set; } = "";
-    /// <summary>Field 1: error_code (u16)</summary>
+    /// <summary>Field 2: error_code (u16)</summary>
     public ushort ErrorCode { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("rejected")));
-        entries.Add(new(TfValue.Text("reason"), TfValue.Text(Reason)));
-        entries.Add(new(TfValue.Text("error_code"), TfValue.UInt(ErrorCode)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Reason)));
+        entries.Add(new(TfValue.UInt(2), TfValue.UInt(ErrorCode)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: PermissionDenied (wire kind "permission_denied")</summary>
+/// <summary>ActionStatus variant: PermissionDenied ("permission_denied", discriminant 2)</summary>
 public sealed class ActionStatusPermissionDenied : ActionStatus {
-    public override string ActionStatusKind => "permission_denied";
+    public override ushort ActionStatusDiscriminant => 2;
 
-    /// <summary>Field 0: required_permission (tstr)</summary>
+    /// <summary>Field 1: required_permission (tstr)</summary>
     public string RequiredPermission { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("permission_denied")));
-        entries.Add(new(TfValue.Text("required_permission"), TfValue.Text(RequiredPermission)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(RequiredPermission)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: RateLimited (wire kind "rate_limited")</summary>
+/// <summary>ActionStatus variant: RateLimited ("rate_limited", discriminant 3)</summary>
 public sealed class ActionStatusRateLimited : ActionStatus {
-    public override string ActionStatusKind => "rate_limited";
+    public override ushort ActionStatusDiscriminant => 3;
 
-    /// <summary>Field 0: retry_after_ms (u32)</summary>
+    /// <summary>Field 1: retry_after_ms (u32)</summary>
     public uint RetryAfterMs { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("rate_limited")));
-        entries.Add(new(TfValue.Text("retry_after_ms"), TfValue.UInt(RetryAfterMs)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(RetryAfterMs)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: ValidationFailed (wire kind "validation_failed")</summary>
+/// <summary>ActionStatus variant: ValidationFailed ("validation_failed", discriminant 4)</summary>
 public sealed class ActionStatusValidationFailed : ActionStatus {
-    public override string ActionStatusKind => "validation_failed";
+    public override ushort ActionStatusDiscriminant => 4;
 
-    /// <summary>Field 0: field_errors (Array<Inline<FieldError>>)</summary>
+    /// <summary>Field 1: field_errors (Array<Inline<FieldError>>)</summary>
     public List<FieldError> FieldErrors { get; set; } = new List<FieldError>();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("validation_failed")));
-        entries.Add(new(TfValue.Text("field_errors"), TfValue.Array(FieldErrors.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(FieldErrors.ConvertAll(x => x.ToValue()))));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: Error (wire kind "error")</summary>
+/// <summary>ActionStatus variant: Error ("error", discriminant 5)</summary>
 public sealed class ActionStatusError : ActionStatus {
-    public override string ActionStatusKind => "error";
+    public override ushort ActionStatusDiscriminant => 5;
 
-    /// <summary>Field 0: error_code (u16)</summary>
+    /// <summary>Field 1: error_code (u16)</summary>
     public ushort ErrorCode { get; set; } = 0;
-    /// <summary>Field 1: message (tstr)</summary>
+    /// <summary>Field 2: message (tstr)</summary>
     public string Message { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("error")));
-        entries.Add(new(TfValue.Text("error_code"), TfValue.UInt(ErrorCode)));
-        entries.Add(new(TfValue.Text("message"), TfValue.Text(Message)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(ErrorCode)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Text(Message)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ActionStatus variant: Redirected (wire kind "redirected")</summary>
+/// <summary>ActionStatus variant: Redirected ("redirected", discriminant 6)</summary>
 public sealed class ActionStatusRedirected : ActionStatus {
-    public override string ActionStatusKind => "redirected";
+    public override ushort ActionStatusDiscriminant => 6;
 
-    /// <summary>Field 0: to_action_id (tstr)</summary>
+    /// <summary>Field 1: to_action_id (tstr)</summary>
     public string ToActionId { get; set; } = "";
-    /// <summary>Field 1: params (Array<Inline<ParamEntry>>)</summary>
+    /// <summary>Field 2: params (Array<Inline<ParamEntry>>)</summary>
     public List<ParamEntry> Params { get; set; } = new List<ParamEntry>();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("redirected")));
-        entries.Add(new(TfValue.Text("to_action_id"), TfValue.Text(ToActionId)));
-        entries.Add(new(TfValue.Text("params"), TfValue.Array(Params.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ToActionId)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Array(Params.ConvertAll(x => x.ToValue()))));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: PathSegment (discriminator: "kind")</summary>
-public abstract class PathSegment {
-    public abstract string PathSegmentKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>PathSegment variant: Key (wire kind "key")</summary>
-public sealed class PathSegmentKey : PathSegment {
-    public override string PathSegmentKind => "key";
-
-    /// <summary>Field 0: value (tstr)</summary>
-    public string Value { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("key")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Text(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PathSegment variant: Index (wire kind "index")</summary>
-public sealed class PathSegmentIndex : PathSegment {
-    public override string PathSegmentKind => "index";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("index")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: BindRef (discriminator: "kind")</summary>
+/// <summary>Tagged union: BindRef</summary>
 public abstract class BindRef {
-    public abstract string BindRefKind { get; }
+    public abstract ushort BindRefDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>BindRef variant: Literal (wire kind "literal")</summary>
+/// <summary>BindRef variant: Literal ("literal", discriminant 0)</summary>
 public sealed class BindRefLiteral : BindRef {
-    public override string BindRefKind => "literal";
+    public override ushort BindRefDiscriminant => 0;
 
-    /// <summary>Field 0: value (Value)</summary>
+    /// <summary>Field 1: value (Value)</summary>
     public Value Value { get; set; } = TfValue.Null();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("literal")));
-        entries.Add(new(TfValue.Text("value"), Value));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Value));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>BindRef variant: Bound (wire kind "bound")</summary>
+/// <summary>BindRef variant: Bound ("bound", discriminant 1)</summary>
 public sealed class BindRefBound : BindRef {
-    public override string BindRefKind => "bound";
+    public override ushort BindRefDiscriminant => 1;
 
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("bound")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: BindSpec (discriminator: "kind")</summary>
-public abstract class BindSpec {
-    public abstract string BindSpecKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>BindSpec variant: Text (wire kind "text")</summary>
-public sealed class BindSpecText : BindSpec {
-    public override string BindSpecKind => "text";
-
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
-    /// <summary>Field 1: format (Option<Inline<ValueFormat>>)</summary>
-    public ValueFormat? Format { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("text")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        if (Format != null) entries.Add(new(TfValue.Text("format"), Format.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BindSpec variant: Attr (wire kind "attr")</summary>
-public sealed class BindSpecAttr : BindSpec {
-    public override string BindSpecKind => "attr";
-
-    /// <summary>Field 0: name (tstr)</summary>
-    public string Name { get; set; } = "";
     /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("attr")));
-        entries.Add(new(TfValue.Text("name"), TfValue.Text(Name)));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>BindSpec variant: ClassToggle (wire kind "class_toggle")</summary>
-public sealed class BindSpecClassToggle : BindSpec {
-    public override string BindSpecKind => "class_toggle";
+/// <summary>BindRef variant: I18n ("i18n", discriminant 2)</summary>
+public sealed class BindRefI18n : BindRef {
+    public override ushort BindRefDiscriminant => 2;
 
-    /// <summary>Field 0: class_name (tstr)</summary>
+    /// <summary>Field 1: key (tstr)</summary>
+    public string Key { get; set; } = "";
+    /// <summary>Field 2: args (Option<Array<Inline<I18nArg>>>)</summary>
+    public List<I18nArg>? Args { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Key)));
+        if (Args != null && Args.Count > 0) entries.Add(new(TfValue.UInt(2), TfValue.Array(Args.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindRef variant: CollectionCount ("collection_count", discriminant 3)</summary>
+public sealed class BindRefCollectionCount : BindRef {
+    public override ushort BindRefDiscriminant => 3;
+
+    /// <summary>Field 1: collection_id (tstr)</summary>
+    public string CollectionId { get; set; } = "";
+    /// <summary>Field 2: conditions (Option<Array<Inline<QueryCondition>>>)</summary>
+    public List<QueryCondition>? Conditions { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(CollectionId)));
+        if (Conditions != null && Conditions.Count > 0) entries.Add(new(TfValue.UInt(2), TfValue.Array(Conditions.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindRef variant: CollectionField ("collection_field", discriminant 4)</summary>
+public sealed class BindRefCollectionField : BindRef {
+    public override ushort BindRefDiscriminant => 4;
+
+    /// <summary>Field 1: collection_id (tstr)</summary>
+    public string CollectionId { get; set; } = "";
+    /// <summary>Field 2: id_path (StatePath)</summary>
+    public StatePath IdPath { get; set; } = null!;
+    /// <summary>Field 3: field (tstr)</summary>
+    public string Field { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(CollectionId)));
+        entries.Add(new(TfValue.UInt(2), IdPath.ToValue()));
+        entries.Add(new(TfValue.UInt(3), TfValue.Text(Field)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindRef variant: Match ("match", discriminant 5)</summary>
+public sealed class BindRefMatch : BindRef {
+    public override ushort BindRefDiscriminant => 5;
+
+    /// <summary>Field 1: on (BindRef)</summary>
+    public BindRef On { get; set; } = null!;
+    /// <summary>Field 2: cases (Array<Inline<MatchCase>>)</summary>
+    public List<MatchCase> Cases { get; set; } = new List<MatchCase>();
+    /// <summary>Field 3: otherwise (BindRef)</summary>
+    public BindRef Otherwise { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), On.ToValue()));
+        entries.Add(new(TfValue.UInt(2), TfValue.Array(Cases.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(3), Otherwise.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindRef variant: Record ("record", discriminant 6)</summary>
+public sealed class BindRefRecord : BindRef {
+    public override ushort BindRefDiscriminant => 6;
+
+    /// <summary>Field 1: fields (Array<Inline<RecordField>>)</summary>
+    public List<RecordField> Fields { get; set; } = new List<RecordField>();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Fields.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: BindSpec</summary>
+public abstract class BindSpec {
+    public abstract ushort BindSpecDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>BindSpec variant: Text ("text", discriminant 0)</summary>
+public sealed class BindSpecText : BindSpec {
+    public override ushort BindSpecDiscriminant => 0;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: format (Option<Inline<ValueFormat>>)</summary>
+    public ValueFormat? Format { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        if (Format != null) entries.Add(new(TfValue.UInt(2), Format.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindSpec variant: Attr ("attr", discriminant 1)</summary>
+public sealed class BindSpecAttr : BindSpec {
+    public override ushort BindSpecDiscriminant => 1;
+
+    /// <summary>Field 1: name (tstr)</summary>
+    public string Name { get; set; } = "";
+    /// <summary>Field 2: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Name)));
+        entries.Add(new(TfValue.UInt(2), Path.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindSpec variant: ClassToggle ("class_toggle", discriminant 2)</summary>
+public sealed class BindSpecClassToggle : BindSpec {
+    public override ushort BindSpecDiscriminant => 2;
+
+    /// <summary>Field 1: class_name (tstr)</summary>
     public string ClassName { get; set; } = "";
+    /// <summary>Field 2: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 3: negate (bool)</summary>
+    public bool Negate { get; set; } = false;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ClassName)));
+        entries.Add(new(TfValue.UInt(2), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(3), TfValue.Bool(Negate)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BindSpec variant: Show ("show", discriminant 3)</summary>
+public sealed class BindSpecShow : BindSpec {
+    public override ushort BindSpecDiscriminant => 3;
+
     /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
     /// <summary>Field 2: negate (bool)</summary>
@@ -4926,2041 +4048,2195 @@ public sealed class BindSpecClassToggle : BindSpec {
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("class_toggle")));
-        entries.Add(new(TfValue.Text("class_name"), TfValue.Text(ClassName)));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("negate"), TfValue.Bool(Negate)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), TfValue.Bool(Negate)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>BindSpec variant: Show (wire kind "show")</summary>
-public sealed class BindSpecShow : BindSpec {
-    public override string BindSpecKind => "show";
-
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
-    /// <summary>Field 1: negate (bool)</summary>
-    public bool Negate { get; set; } = false;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("show")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("negate"), TfValue.Bool(Negate)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BindSpec variant: List (wire kind "list")</summary>
+/// <summary>BindSpec variant: List ("list", discriminant 4)</summary>
 public sealed class BindSpecList : BindSpec {
-    public override string BindSpecKind => "list";
+    public override ushort BindSpecDiscriminant => 4;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
-    /// <summary>Field 1: item_template_id (tstr)</summary>
+    /// <summary>Field 2: item_template_id (tstr)</summary>
     public string ItemTemplateId { get; set; } = "";
-    /// <summary>Field 2: key_field (Option<tstr>)</summary>
+    /// <summary>Field 3: key_field (Option<tstr>)</summary>
     public string? KeyField { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("list")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("item_template_id"), TfValue.Text(ItemTemplateId)));
-        if (KeyField != null) entries.Add(new(TfValue.Text("key_field"), TfValue.Text(KeyField)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), TfValue.Text(ItemTemplateId)));
+        if (KeyField != null) entries.Add(new(TfValue.UInt(3), TfValue.Text(KeyField)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>BindSpec variant: TwoWay (wire kind "two_way")</summary>
+/// <summary>BindSpec variant: TwoWay ("two_way", discriminant 5)</summary>
 public sealed class BindSpecTwoWay : BindSpec {
-    public override string BindSpecKind => "two_way";
+    public override ushort BindSpecDiscriminant => 5;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("two_way")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: FormValidator (discriminator: "kind")</summary>
+/// <summary>Tagged union: FormValidator</summary>
 public abstract class FormValidator {
-    public abstract string FormValidatorKind { get; }
+    public abstract ushort FormValidatorDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>FormValidator variant: AllRequired (wire kind "all_required")</summary>
+/// <summary>FormValidator variant: AllRequired ("all_required", discriminant 0)</summary>
 public sealed class FormValidatorAllRequired : FormValidator {
-    public override string FormValidatorKind => "all_required";
+    public override ushort FormValidatorDiscriminant => 0;
 
-    /// <summary>Field 0: field_ids (Array<tstr>)</summary>
+    /// <summary>Field 1: field_ids (Array<tstr>)</summary>
     public List<string> FieldIds { get; set; } = new List<string>();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("all_required")));
-        entries.Add(new(TfValue.Text("field_ids"), TfValue.Array(FieldIds.ConvertAll(x => TfValue.Text(x)))));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(FieldIds.ConvertAll(x => TfValue.Text(x)))));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>FormValidator variant: AnyRequired (wire kind "any_required")</summary>
+/// <summary>FormValidator variant: AnyRequired ("any_required", discriminant 1)</summary>
 public sealed class FormValidatorAnyRequired : FormValidator {
-    public override string FormValidatorKind => "any_required";
+    public override ushort FormValidatorDiscriminant => 1;
 
-    /// <summary>Field 0: field_ids (Array<tstr>)</summary>
+    /// <summary>Field 1: field_ids (Array<tstr>)</summary>
     public List<string> FieldIds { get; set; } = new List<string>();
-    /// <summary>Field 1: error_message (BindRef)</summary>
+    /// <summary>Field 2: error_message (BindRef)</summary>
     public BindRef ErrorMessage { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("any_required")));
-        entries.Add(new(TfValue.Text("field_ids"), TfValue.Array(FieldIds.ConvertAll(x => TfValue.Text(x)))));
-        entries.Add(new(TfValue.Text("error_message"), ErrorMessage.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(FieldIds.ConvertAll(x => TfValue.Text(x)))));
+        entries.Add(new(TfValue.UInt(2), ErrorMessage.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>FormValidator variant: Match (wire kind "match")</summary>
+/// <summary>FormValidator variant: Match ("match", discriminant 2)</summary>
 public sealed class FormValidatorMatch : FormValidator {
-    public override string FormValidatorKind => "match";
+    public override ushort FormValidatorDiscriminant => 2;
 
-    /// <summary>Field 0: field_a (tstr)</summary>
+    /// <summary>Field 1: field_a (tstr)</summary>
     public string FieldA { get; set; } = "";
-    /// <summary>Field 1: field_b (tstr)</summary>
+    /// <summary>Field 2: field_b (tstr)</summary>
     public string FieldB { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("match")));
-        entries.Add(new(TfValue.Text("field_a"), TfValue.Text(FieldA)));
-        entries.Add(new(TfValue.Text("field_b"), TfValue.Text(FieldB)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(FieldA)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Text(FieldB)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>FormValidator variant: Custom (wire kind "custom")</summary>
+/// <summary>FormValidator variant: Custom ("custom", discriminant 3)</summary>
 public sealed class FormValidatorCustom : FormValidator {
-    public override string FormValidatorKind => "custom";
+    public override ushort FormValidatorDiscriminant => 3;
 
-    /// <summary>Field 0: id (tstr)</summary>
+    /// <summary>Field 1: id (tstr)</summary>
     public string Id { get; set; } = "";
-    /// <summary>Field 1: params (Option<CborMap>)</summary>
+    /// <summary>Field 2: params (Option<CborMap>)</summary>
     public Value? Params { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("custom")));
-        entries.Add(new(TfValue.Text("id"), TfValue.Text(Id)));
-        if (Params != null) entries.Add(new(TfValue.Text("params"), Params));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Id)));
+        if (Params != null) entries.Add(new(TfValue.UInt(2), Params));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: FailurePolicy (discriminator: "kind")</summary>
+/// <summary>Tagged union: FailurePolicy</summary>
 public abstract class FailurePolicy {
-    public abstract string FailurePolicyKind { get; }
+    public abstract ushort FailurePolicyDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>FailurePolicy variant: Toast (wire kind "toast")</summary>
+/// <summary>FailurePolicy variant: Toast ("toast", discriminant 0)</summary>
 public sealed class FailurePolicyToast : FailurePolicy {
-    public override string FailurePolicyKind => "toast";
+    public override ushort FailurePolicyDiscriminant => 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("toast")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>FailurePolicy variant: RevertOptimistic (wire kind "revert_optimistic")</summary>
+/// <summary>FailurePolicy variant: RevertOptimistic ("revert_optimistic", discriminant 1)</summary>
 public sealed class FailurePolicyRevertOptimistic : FailurePolicy {
-    public override string FailurePolicyKind => "revert_optimistic";
+    public override ushort FailurePolicyDiscriminant => 1;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("revert_optimistic")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>FailurePolicy variant: Custom (wire kind "custom")</summary>
+/// <summary>FailurePolicy variant: Custom ("custom", discriminant 2)</summary>
 public sealed class FailurePolicyCustom : FailurePolicy {
-    public override string FailurePolicyKind => "custom";
+    public override ushort FailurePolicyDiscriminant => 2;
 
-    /// <summary>Field 0: action (Inline<LocalAction>)</summary>
+    /// <summary>Field 1: action (Inline<LocalAction>)</summary>
     public LocalAction Action { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("custom")));
-        entries.Add(new(TfValue.Text("action"), Action.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), Action.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: LocalAction (discriminator: "kind")</summary>
+/// <summary>Tagged union: LocalAction</summary>
 public abstract class LocalAction {
-    public abstract string LocalActionKind { get; }
+    public abstract ushort LocalActionDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>LocalAction variant: ShowModal (wire kind "show_modal")</summary>
+/// <summary>LocalAction variant: ShowModal ("show_modal", discriminant 0)</summary>
 public sealed class LocalActionShowModal : LocalAction {
-    public override string LocalActionKind => "show_modal";
+    public override ushort LocalActionDiscriminant => 0;
 
-    /// <summary>Field 0: slot_id (tstr)</summary>
+    /// <summary>Field 1: slot_id (tstr)</summary>
     public string SlotId { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("show_modal")));
-        entries.Add(new(TfValue.Text("slot_id"), TfValue.Text(SlotId)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(SlotId)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: HideModal (wire kind "hide_modal")</summary>
+/// <summary>LocalAction variant: HideModal ("hide_modal", discriminant 1)</summary>
 public sealed class LocalActionHideModal : LocalAction {
-    public override string LocalActionKind => "hide_modal";
+    public override ushort LocalActionDiscriminant => 1;
 
-    /// <summary>Field 0: slot_id (tstr)</summary>
+    /// <summary>Field 1: slot_id (tstr)</summary>
     public string SlotId { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("hide_modal")));
-        entries.Add(new(TfValue.Text("slot_id"), TfValue.Text(SlotId)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(SlotId)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: ToggleSlot (wire kind "toggle_slot")</summary>
+/// <summary>LocalAction variant: ToggleSlot ("toggle_slot", discriminant 2)</summary>
 public sealed class LocalActionToggleSlot : LocalAction {
-    public override string LocalActionKind => "toggle_slot";
+    public override ushort LocalActionDiscriminant => 2;
 
-    /// <summary>Field 0: slot_id (tstr)</summary>
+    /// <summary>Field 1: slot_id (tstr)</summary>
     public string SlotId { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("toggle_slot")));
-        entries.Add(new(TfValue.Text("slot_id"), TfValue.Text(SlotId)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(SlotId)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: SetState (wire kind "set_state")</summary>
+/// <summary>LocalAction variant: SetState ("set_state", discriminant 3)</summary>
 public sealed class LocalActionSetState : LocalAction {
-    public override string LocalActionKind => "set_state";
+    public override ushort LocalActionDiscriminant => 3;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: value (Value)</summary>
+    public Value Value { get; set; } = TfValue.Null();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: DeleteState ("delete_state", discriminant 4)</summary>
+public sealed class LocalActionDeleteState : LocalAction {
+    public override ushort LocalActionDiscriminant => 4;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Toggle ("toggle", discriminant 5)</summary>
+public sealed class LocalActionToggle : LocalAction {
+    public override ushort LocalActionDiscriminant => 5;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Increment ("increment", discriminant 6)</summary>
+public sealed class LocalActionIncrement : LocalAction {
+    public override ushort LocalActionDiscriminant => 6;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: delta (i64)</summary>
+    public long Delta { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), TfValue.Int(Delta)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Navigate ("navigate", discriminant 7)</summary>
+public sealed class LocalActionNavigate : LocalAction {
+    public override ushort LocalActionDiscriminant => 7;
+
+    /// <summary>Field 1: panel_id (tstr)</summary>
+    public string PanelId { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(PanelId)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Focus ("focus", discriminant 8)</summary>
+public sealed class LocalActionFocus : LocalAction {
+    public override ushort LocalActionDiscriminant => 8;
+
+    /// <summary>Field 1: component_id (tstr)</summary>
+    public string ComponentId { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ComponentId)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Scroll ("scroll", discriminant 9)</summary>
+public sealed class LocalActionScroll : LocalAction {
+    public override ushort LocalActionDiscriminant => 9;
+
+    /// <summary>Field 1: component_id (tstr)</summary>
+    public string ComponentId { get; set; } = "";
+    /// <summary>Field 2: behavior (Enum<ScrollBehavior>)</summary>
+    public ScrollBehavior Behavior { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(9)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ComponentId)));
+        entries.Add(new(TfValue.UInt(2), Behavior.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Copy ("copy", discriminant 10)</summary>
+public sealed class LocalActionCopy : LocalAction {
+    public override ushort LocalActionDiscriminant => 10;
+
+    /// <summary>Field 1: value (tstr)</summary>
+    public string Value { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(10)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Confirm ("confirm", discriminant 11)</summary>
+public sealed class LocalActionConfirm : LocalAction {
+    public override ushort LocalActionDiscriminant => 11;
+
+    /// <summary>Field 1: title (tstr)</summary>
+    public string Title { get; set; } = "";
+    /// <summary>Field 2: message (tstr)</summary>
+    public string Message { get; set; } = "";
+    /// <summary>Field 3: destructive (bool)</summary>
+    public bool Destructive { get; set; } = false;
+    /// <summary>Field 4: then (Inline<Handler>)</summary>
+    public Handler Then { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(11)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Title)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Text(Message)));
+        entries.Add(new(TfValue.UInt(3), TfValue.Bool(Destructive)));
+        entries.Add(new(TfValue.UInt(4), Then.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Validate ("validate", discriminant 12)</summary>
+public sealed class LocalActionValidate : LocalAction {
+    public override ushort LocalActionDiscriminant => 12;
+
+    /// <summary>Field 1: field_component_id (tstr)</summary>
+    public string FieldComponentId { get; set; } = "";
+    /// <summary>Field 2: rules (Array<Inline<ValidationRule>>)</summary>
+    public List<ValidationRule> Rules { get; set; } = new List<ValidationRule>();
+    /// <summary>Field 3: on_invalid (Inline<LocalAction>)</summary>
+    public LocalAction OnInvalid { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(12)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(FieldComponentId)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Array(Rules.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(3), OnInvalid.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Debounce ("debounce", discriminant 13)</summary>
+public sealed class LocalActionDebounce : LocalAction {
+    public override ushort LocalActionDiscriminant => 13;
+
+    /// <summary>Field 1: ms (u32)</summary>
+    public uint Ms { get; set; } = 0;
+    /// <summary>Field 2: then (Inline<Handler>)</summary>
+    public Handler Then { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(13)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Ms)));
+        entries.Add(new(TfValue.UInt(2), Then.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Sequence ("sequence", discriminant 14)</summary>
+public sealed class LocalActionSequence : LocalAction {
+    public override ushort LocalActionDiscriminant => 14;
+
+    /// <summary>Field 1: steps (Array<Inline<Handler>>)</summary>
+    public List<Handler> Steps { get; set; } = new List<Handler>();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(14)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Steps.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Conditional ("conditional", discriminant 15)</summary>
+public sealed class LocalActionConditional : LocalAction {
+    public override ushort LocalActionDiscriminant => 15;
+
+    /// <summary>Field 1: when (Inline<StateCondition>)</summary>
+    public StateCondition When { get; set; } = null!;
+    /// <summary>Field 2: then (Inline<Handler>)</summary>
+    public Handler Then { get; set; } = null!;
+    /// <summary>Field 3: else_branch (Option<Inline<Handler>>)</summary>
+    public Handler? ElseBranch { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(15)));
+        entries.Add(new(TfValue.UInt(1), When.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Then.ToValue()));
+        if (ElseBranch != null) entries.Add(new(TfValue.UInt(3), ElseBranch.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: Noop ("noop", discriminant 16)</summary>
+public sealed class LocalActionNoop : LocalAction {
+    public override ushort LocalActionDiscriminant => 16;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(16)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: ListAdd ("list_add", discriminant 17)</summary>
+public sealed class LocalActionListAdd : LocalAction {
+    public override ushort LocalActionDiscriminant => 17;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+    /// <summary>Field 3: max_len (u32)</summary>
+    public uint MaxLen { get; set; } = 0;
+    /// <summary>Field 4: select_path (Option<StatePath>)</summary>
+    public StatePath? SelectPath { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(17)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value.ToValue()));
+        entries.Add(new(TfValue.UInt(3), TfValue.UInt(MaxLen)));
+        if (SelectPath != null) entries.Add(new(TfValue.UInt(4), SelectPath.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: ListRemove ("list_remove", discriminant 18)</summary>
+public sealed class LocalActionListRemove : LocalAction {
+    public override ushort LocalActionDiscriminant => 18;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+    /// <summary>Field 3: select_path (Option<StatePath>)</summary>
+    public StatePath? SelectPath { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(18)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value.ToValue()));
+        if (SelectPath != null) entries.Add(new(TfValue.UInt(3), SelectPath.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: ListMove ("list_move", discriminant 19)</summary>
+public sealed class LocalActionListMove : LocalAction {
+    public override ushort LocalActionDiscriminant => 19;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+    /// <summary>Field 3: delta (i64)</summary>
+    public long Delta { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(19)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value.ToValue()));
+        entries.Add(new(TfValue.UInt(3), TfValue.Int(Delta)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: FlushDebounce ("flush_debounce", discriminant 20)</summary>
+public sealed class LocalActionFlushDebounce : LocalAction {
+    public override ushort LocalActionDiscriminant => 20;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(20)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>LocalAction variant: ListReplace ("list_replace", discriminant 21)</summary>
+public sealed class LocalActionListReplace : LocalAction {
+    public override ushort LocalActionDiscriminant => 21;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: old (BindRef)</summary>
+    public BindRef Old { get; set; } = null!;
+    /// <summary>Field 3: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+    /// <summary>Field 4: max_len (u32)</summary>
+    public uint MaxLen { get; set; } = 0;
+    /// <summary>Field 5: select_path (Option<StatePath>)</summary>
+    public StatePath? SelectPath { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(21)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Old.ToValue()));
+        entries.Add(new(TfValue.UInt(3), Value.ToValue()));
+        entries.Add(new(TfValue.UInt(4), TfValue.UInt(MaxLen)));
+        if (SelectPath != null) entries.Add(new(TfValue.UInt(5), SelectPath.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: Handler</summary>
+public abstract class Handler {
+    public abstract ushort HandlerDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>Handler variant: Local ("local", discriminant 0)</summary>
+public sealed class HandlerLocal : Handler {
+    public override ushort HandlerDiscriminant => 0;
+
+    /// <summary>Field 1: action (Inline<LocalAction>)</summary>
+    public LocalAction Action { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Action.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Handler variant: Backend ("backend", discriminant 1)</summary>
+public sealed class HandlerBackend : Handler {
+    public override ushort HandlerDiscriminant => 1;
+
+    /// <summary>Field 1: action_id (tstr)</summary>
+    public string ActionId { get; set; } = "";
+    /// <summary>Field 2: params (CborMap)</summary>
+    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
+    /// <summary>Field 3: optimistic (Option<Array<Inline<PatchOp>>>)</summary>
+    public List<PatchOp>? Optimistic { get; set; }
+    /// <summary>Field 4: on_failure (Inline<FailurePolicy>)</summary>
+    public FailurePolicy OnFailure { get; set; } = null!;
+    /// <summary>Field 5: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
+    /// <summary>Field 6: include_state (Option<Array<StatePath>>)</summary>
+    public List<StatePath>? IncludeState { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ActionId)));
+        entries.Add(new(TfValue.UInt(2), Params));
+        if (Optimistic != null) entries.Add(new(TfValue.UInt(3), TfValue.Array(Optimistic.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(4), OnFailure.ToValue()));
+        if (Lane != null && Lane != ActionLane.Serial) entries.Add(new(TfValue.UInt(5), Lane.Value.ToWire()));
+        if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(6), TfValue.Array(IncludeState.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Handler variant: Both ("both", discriminant 2)</summary>
+public sealed class HandlerBoth : Handler {
+    public override ushort HandlerDiscriminant => 2;
+
+    /// <summary>Field 1: action_id (tstr)</summary>
+    public string ActionId { get; set; } = "";
+    /// <summary>Field 2: params (CborMap)</summary>
+    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
+    /// <summary>Field 3: optimistic (Array<Inline<PatchOp>>)</summary>
+    public List<PatchOp> Optimistic { get; set; } = new List<PatchOp>();
+    /// <summary>Field 4: on_failure (Inline<FailurePolicy>)</summary>
+    public FailurePolicy OnFailure { get; set; } = null!;
+    /// <summary>Field 5: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
+    /// <summary>Field 6: include_state (Option<Array<StatePath>>)</summary>
+    public List<StatePath>? IncludeState { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(ActionId)));
+        entries.Add(new(TfValue.UInt(2), Params));
+        entries.Add(new(TfValue.UInt(3), TfValue.Array(Optimistic.ConvertAll(x => x.ToValue()))));
+        entries.Add(new(TfValue.UInt(4), OnFailure.ToValue()));
+        if (Lane != null && Lane != ActionLane.Serial) entries.Add(new(TfValue.UInt(5), Lane.Value.ToWire()));
+        if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(6), TfValue.Array(IncludeState.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Handler variant: Client ("client", discriminant 3)</summary>
+public sealed class HandlerClient : Handler {
+    public override ushort HandlerDiscriminant => 3;
+
+    /// <summary>Field 1: handler (tstr)</summary>
+    public string Handler { get; set; } = "";
+    /// <summary>Field 2: params (CborMap)</summary>
+    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
+    /// <summary>Field 3: include_state (Option<Array<StatePath>>)</summary>
+    public List<StatePath>? IncludeState { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Handler)));
+        entries.Add(new(TfValue.UInt(2), Params));
+        if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(3), TfValue.Array(IncludeState.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: IconRef</summary>
+public abstract class IconRef {
+    public abstract ushort IconRefDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>IconRef variant: Named ("named", discriminant 0)</summary>
+public sealed class IconRefNamed : IconRef {
+    public override ushort IconRefDiscriminant => 0;
+
+    /// <summary>Field 1: name (Enum<IconName>)</summary>
+    public IconName Name { get; set; }
+    /// <summary>Field 2: size (Option<Enum<IconSize>>)</summary>
+    public IconSize? Size { get; set; }
+    /// <summary>Field 3: tone (Option<Enum<Tone>>)</summary>
+    public Tone? Tone { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Name.ToWire()));
+        if (Size != null) entries.Add(new(TfValue.UInt(2), Size.Value.ToWire()));
+        if (Tone != null) entries.Add(new(TfValue.UInt(3), Tone.Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>IconRef variant: Asset ("asset", discriminant 1)</summary>
+public sealed class IconRefAsset : IconRef {
+    public override ushort IconRefDiscriminant => 1;
+
+    /// <summary>Field 1: ref_ (tstr)</summary>
+    public string Ref { get; set; } = "";
+    /// <summary>Field 2: size_px (Option<u16>)</summary>
+    public ushort? SizePx { get; set; }
+    /// <summary>Field 3: alt (Option<tstr>)</summary>
+    public string? Alt { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Ref)));
+        if (SizePx != null) entries.Add(new(TfValue.UInt(2), TfValue.UInt(SizePx.Value)));
+        if (Alt != null) entries.Add(new(TfValue.UInt(3), TfValue.Text(Alt)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: AvatarRef</summary>
+public abstract class AvatarRef {
+    public abstract ushort AvatarRefDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>AvatarRef variant: Image ("image", discriminant 0)</summary>
+public sealed class AvatarRefImage : AvatarRef {
+    public override ushort AvatarRefDiscriminant => 0;
+
+    /// <summary>Field 1: ref_ (tstr)</summary>
+    public string Ref { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Ref)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AvatarRef variant: Initials ("initials", discriminant 1)</summary>
+public sealed class AvatarRefInitials : AvatarRef {
+    public override ushort AvatarRefDiscriminant => 1;
+
+    /// <summary>Field 1: initials (tstr)</summary>
+    public string Initials { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Initials)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AvatarRef variant: Icon ("icon", discriminant 2)</summary>
+public sealed class AvatarRefIcon : AvatarRef {
+    public override ushort AvatarRefDiscriminant => 2;
+
+    /// <summary>Field 1: icon (Inline<IconRef>)</summary>
+    public IconRef Icon { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), Icon.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: SelectValue</summary>
+public abstract class SelectValue {
+    public abstract ushort SelectValueDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>SelectValue variant: Text ("tstr", discriminant 0)</summary>
+public sealed class SelectValueText : SelectValue {
+    public override ushort SelectValueDiscriminant => 0;
+
+    /// <summary>Field 1: value (tstr)</summary>
+    public string Value { get; set; } = "";
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SelectValue variant: UInt ("u32", discriminant 1)</summary>
+public sealed class SelectValueUInt : SelectValue {
+    public override ushort SelectValueDiscriminant => 1;
+
+    /// <summary>Field 1: value (u32)</summary>
+    public uint Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SelectValue variant: Int ("i32", discriminant 2)</summary>
+public sealed class SelectValueInt : SelectValue {
+    public override ushort SelectValueDiscriminant => 2;
+
+    /// <summary>Field 1: value (i32)</summary>
+    public int Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Int(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SelectValue variant: Bool ("bool", discriminant 3)</summary>
+public sealed class SelectValueBool : SelectValue {
+    public override ushort SelectValueDiscriminant => 3;
+
+    /// <summary>Field 1: value (bool)</summary>
+    public bool Value { get; set; } = false;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Bool(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: DimensionToken</summary>
+public abstract class DimensionToken {
+    public abstract ushort DimensionTokenDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>DimensionToken variant: Auto ("auto", discriminant 0)</summary>
+public sealed class DimensionTokenAuto : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Full ("full", discriminant 1)</summary>
+public sealed class DimensionTokenFull : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: FitContent ("fit_content", discriminant 2)</summary>
+public sealed class DimensionTokenFitContent : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Px ("px", discriminant 3)</summary>
+public sealed class DimensionTokenPx : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 3;
+
+    /// <summary>Field 1: value (u32)</summary>
+    public uint Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Vh ("vh", discriminant 4)</summary>
+public sealed class DimensionTokenVh : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 4;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Vw ("vw", discriminant 5)</summary>
+public sealed class DimensionTokenVw : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 5;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Fr ("fr", discriminant 6)</summary>
+public sealed class DimensionTokenFr : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 6;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Percent ("percent", discriminant 7)</summary>
+public sealed class DimensionTokenPercent : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 7;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DimensionToken variant: Spacing ("spacing", discriminant 8)</summary>
+public sealed class DimensionTokenSpacing : DimensionToken {
+    public override ushort DimensionTokenDiscriminant => 8;
+
+    /// <summary>Field 1: value (Enum<Spacing>)</summary>
+    public Spacing Value { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
+        entries.Add(new(TfValue.UInt(1), Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: AspectRatio</summary>
+public abstract class AspectRatio {
+    public abstract ushort AspectRatioDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>AspectRatio variant: R1To1 ("1:1", discriminant 0)</summary>
+public sealed class AspectRatioR1To1 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R16To9 ("16:9", discriminant 1)</summary>
+public sealed class AspectRatioR16To9 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R4To3 ("4:3", discriminant 2)</summary>
+public sealed class AspectRatioR4To3 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R21To9 ("21:9", discriminant 3)</summary>
+public sealed class AspectRatioR21To9 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 3;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R3To2 ("3:2", discriminant 4)</summary>
+public sealed class AspectRatioR3To2 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 4;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R2To1 ("2:1", discriminant 5)</summary>
+public sealed class AspectRatioR2To1 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 5;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R9To16 ("9:16", discriminant 6)</summary>
+public sealed class AspectRatioR9To16 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 6;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: R3To4 ("3:4", discriminant 7)</summary>
+public sealed class AspectRatioR3To4 : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 7;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>AspectRatio variant: Custom ("custom", discriminant 8)</summary>
+public sealed class AspectRatioCustom : AspectRatio {
+    public override ushort AspectRatioDiscriminant => 8;
+
+    /// <summary>Field 1: ratio (f64)</summary>
+    public double Ratio { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Ratio)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: TableColumnWidth</summary>
+public abstract class TableColumnWidth {
+    public abstract ushort TableColumnWidthDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>TableColumnWidth variant: Auto ("auto", discriminant 0)</summary>
+public sealed class TableColumnWidthAuto : TableColumnWidth {
+    public override ushort TableColumnWidthDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>TableColumnWidth variant: MinContent ("min_content", discriminant 1)</summary>
+public sealed class TableColumnWidthMinContent : TableColumnWidth {
+    public override ushort TableColumnWidthDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>TableColumnWidth variant: MaxContent ("max_content", discriminant 2)</summary>
+public sealed class TableColumnWidthMaxContent : TableColumnWidth {
+    public override ushort TableColumnWidthDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>TableColumnWidth variant: Px ("px", discriminant 3)</summary>
+public sealed class TableColumnWidthPx : TableColumnWidth {
+    public override ushort TableColumnWidthDiscriminant => 3;
+
+    /// <summary>Field 1: value (u32)</summary>
+    public uint Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>TableColumnWidth variant: Fr ("fr", discriminant 4)</summary>
+public sealed class TableColumnWidthFr : TableColumnWidth {
+    public override ushort TableColumnWidthDiscriminant => 4;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: HeatmapScale</summary>
+public abstract class HeatmapScale {
+    public abstract ushort HeatmapScaleDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>HeatmapScale variant: Linear ("linear", discriminant 0)</summary>
+public sealed class HeatmapScaleLinear : HeatmapScale {
+    public override ushort HeatmapScaleDiscriminant => 0;
+
+    /// <summary>Field 1: min (f64)</summary>
+    public double Min { get; set; } = 0;
+    /// <summary>Field 2: max (f64)</summary>
+    public double Max { get; set; } = 0;
+    /// <summary>Field 3: color_from (Enum<Tone>)</summary>
+    public Tone ColorFrom { get; set; }
+    /// <summary>Field 4: color_to (Enum<Tone>)</summary>
+    public Tone ColorTo { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Min)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Float(Max)));
+        entries.Add(new(TfValue.UInt(3), ColorFrom.ToWire()));
+        entries.Add(new(TfValue.UInt(4), ColorTo.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>HeatmapScale variant: Logarithmic ("logarithmic", discriminant 1)</summary>
+public sealed class HeatmapScaleLogarithmic : HeatmapScale {
+    public override ushort HeatmapScaleDiscriminant => 1;
+
+    /// <summary>Field 1: min (f64)</summary>
+    public double Min { get; set; } = 0;
+    /// <summary>Field 2: max (f64)</summary>
+    public double Max { get; set; } = 0;
+    /// <summary>Field 3: base (f64)</summary>
+    public double Base { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Min)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Float(Max)));
+        entries.Add(new(TfValue.UInt(3), TfValue.Float(Base)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>HeatmapScale variant: Categorical ("categorical", discriminant 2)</summary>
+public sealed class HeatmapScaleCategorical : HeatmapScale {
+    public override ushort HeatmapScaleDiscriminant => 2;
+
+    /// <summary>Field 1: buckets (Array<Inline<HeatmapBucket>>)</summary>
+    public List<HeatmapBucket> Buckets { get; set; } = new List<HeatmapBucket>();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Buckets.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: DatePresetResolve</summary>
+public abstract class DatePresetResolve {
+    public abstract ushort DatePresetResolveDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>DatePresetResolve variant: Today ("today", discriminant 0)</summary>
+public sealed class DatePresetResolveToday : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: Yesterday ("yesterday", discriminant 1)</summary>
+public sealed class DatePresetResolveYesterday : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: Last7Days ("last_7_days", discriminant 2)</summary>
+public sealed class DatePresetResolveLast7Days : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: Last30Days ("last_30_days", discriminant 3)</summary>
+public sealed class DatePresetResolveLast30Days : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 3;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: ThisMonth ("this_month", discriminant 4)</summary>
+public sealed class DatePresetResolveThisMonth : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 4;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: LastMonth ("last_month", discriminant 5)</summary>
+public sealed class DatePresetResolveLastMonth : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 5;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>DatePresetResolve variant: Custom ("custom", discriminant 6)</summary>
+public sealed class DatePresetResolveCustom : DatePresetResolve {
+    public override ushort DatePresetResolveDiscriminant => 6;
+
+    /// <summary>Field 1: offset_days (i32)</summary>
+    public int OffsetDays { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Int(OffsetDays)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: BorderToken</summary>
+public abstract class BorderToken {
+    public abstract ushort BorderTokenDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>BorderToken variant: None ("none", discriminant 0)</summary>
+public sealed class BorderTokenNone : BorderToken {
+    public override ushort BorderTokenDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BorderToken variant: Hairline ("hairline", discriminant 1)</summary>
+public sealed class BorderTokenHairline : BorderToken {
+    public override ushort BorderTokenDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BorderToken variant: Thin ("thin", discriminant 2)</summary>
+public sealed class BorderTokenThin : BorderToken {
+    public override ushort BorderTokenDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BorderToken variant: Strong ("strong", discriminant 3)</summary>
+public sealed class BorderTokenStrong : BorderToken {
+    public override ushort BorderTokenDiscriminant => 3;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>BorderToken variant: Accent ("accent", discriminant 4)</summary>
+public sealed class BorderTokenAccent : BorderToken {
+    public override ushort BorderTokenDiscriminant => 4;
+
+    /// <summary>Field 1: tone (Enum<Tone>)</summary>
+    public Tone Tone { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Tone.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: SpaceValue</summary>
+public abstract class SpaceValue {
+    public abstract ushort SpaceValueDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>SpaceValue variant: Token ("token", discriminant 0)</summary>
+public sealed class SpaceValueToken : SpaceValue {
+    public override ushort SpaceValueDiscriminant => 0;
+
+    /// <summary>Field 1: value (Enum<Spacing>)</summary>
+    public Spacing Value { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SpaceValue variant: Px ("px", discriminant 1)</summary>
+public sealed class SpaceValuePx : SpaceValue {
+    public override ushort SpaceValueDiscriminant => 1;
+
+    /// <summary>Field 1: value (u16)</summary>
+    public ushort Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: RadiusValue</summary>
+public abstract class RadiusValue {
+    public abstract ushort RadiusValueDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>RadiusValue variant: Token ("token", discriminant 0)</summary>
+public sealed class RadiusValueToken : RadiusValue {
+    public override ushort RadiusValueDiscriminant => 0;
+
+    /// <summary>Field 1: value (Enum<RadiusToken>)</summary>
+    public RadiusToken Value { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>RadiusValue variant: Px ("px", discriminant 1)</summary>
+public sealed class RadiusValuePx : RadiusValue {
+    public override ushort RadiusValueDiscriminant => 1;
+
+    /// <summary>Field 1: value (u16)</summary>
+    public ushort Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: ContainerWidth</summary>
+public abstract class ContainerWidth {
+    public abstract ushort ContainerWidthDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>ContainerWidth variant: Token ("token", discriminant 0)</summary>
+public sealed class ContainerWidthToken : ContainerWidth {
+    public override ushort ContainerWidthDiscriminant => 0;
+
+    /// <summary>Field 1: value (Enum<Breakpoint>)</summary>
+    public Breakpoint Value { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>ContainerWidth variant: Px ("px", discriminant 1)</summary>
+public sealed class ContainerWidthPx : ContainerWidth {
+    public override ushort ContainerWidthDiscriminant => 1;
+
+    /// <summary>Field 1: value (u16)</summary>
+    public ushort Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: SplitSize</summary>
+public abstract class SplitSize {
+    public abstract ushort SplitSizeDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>SplitSize variant: Auto ("auto", discriminant 0)</summary>
+public sealed class SplitSizeAuto : SplitSize {
+    public override ushort SplitSizeDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SplitSize variant: Px ("px", discriminant 1)</summary>
+public sealed class SplitSizePx : SplitSize {
+    public override ushort SplitSizeDiscriminant => 1;
+
+    /// <summary>Field 1: value (u32)</summary>
+    public uint Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>SplitSize variant: Percent ("percent", discriminant 2)</summary>
+public sealed class SplitSizePercent : SplitSize {
+    public override ushort SplitSizeDiscriminant => 2;
+
+    /// <summary>Field 1: value (f64)</summary>
+    public double Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: GridCol</summary>
+public abstract class GridCol {
+    public abstract ushort GridColDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>GridCol variant: Auto ("auto", discriminant 0)</summary>
+public sealed class GridColAuto : GridCol {
+    public override ushort GridColDiscriminant => 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridCol variant: Fill ("fill", discriminant 1)</summary>
+public sealed class GridColFill : GridCol {
+    public override ushort GridColDiscriminant => 1;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridCol variant: MinContent ("min_content", discriminant 2)</summary>
+public sealed class GridColMinContent : GridCol {
+    public override ushort GridColDiscriminant => 2;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridCol variant: MaxContent ("max_content", discriminant 3)</summary>
+public sealed class GridColMaxContent : GridCol {
+    public override ushort GridColDiscriminant => 3;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridCol variant: Fr ("fr", discriminant 4)</summary>
+public sealed class GridColFr : GridCol {
+    public override ushort GridColDiscriminant => 4;
+
+    /// <summary>Field 1: value (u8)</summary>
+    public byte Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridCol variant: Px ("px", discriminant 5)</summary>
+public sealed class GridColPx : GridCol {
+    public override ushort GridColDiscriminant => 5;
+
+    /// <summary>Field 1: value (u32)</summary>
+    public uint Value { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: GridTrack</summary>
+public abstract class GridTrack {
+    public abstract ushort GridTrackDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>GridTrack variant: Equal ("equal", discriminant 0)</summary>
+public sealed class GridTrackEqual : GridTrack {
+    public override ushort GridTrackDiscriminant => 0;
+
+    /// <summary>Field 1: count (u8)</summary>
+    public byte Count { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Count)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>GridTrack variant: Explicit ("explicit", discriminant 1)</summary>
+public sealed class GridTrackExplicit : GridTrack {
+    public override ushort GridTrackDiscriminant => 1;
+
+    /// <summary>Field 1: cols (Array<Inline<GridCol>>)</summary>
+    public List<GridCol> Cols { get; set; } = new List<GridCol>();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Cols.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: PatchOpKind</summary>
+public abstract class PatchOpKind {
+    public abstract ushort PatchOpKindDiscriminant { get; }
+    public abstract TfValue ToValue();
+}
+
+/// <summary>PatchOpKind variant: Set ("set", discriminant 0)</summary>
+public sealed class PatchOpKindSet : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 0;
+
     /// <summary>Field 1: value (Value)</summary>
     public Value Value { get; set; } = TfValue.Null();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("set_state")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("value"), Value));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Value));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: DeleteState (wire kind "delete_state")</summary>
-public sealed class LocalActionDeleteState : LocalAction {
-    public override string LocalActionKind => "delete_state";
-
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
+/// <summary>PatchOpKind variant: Delete ("delete", discriminant 1)</summary>
+public sealed class PatchOpKindDelete : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 1;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("delete_state")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: Toggle (wire kind "toggle")</summary>
-public sealed class LocalActionToggle : LocalAction {
-    public override string LocalActionKind => "toggle";
+/// <summary>PatchOpKind variant: AppendArray ("append_array", discriminant 2)</summary>
+public sealed class PatchOpKindAppendArray : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 2;
 
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 1: value (Value)</summary>
+    public Value Value { get; set; } = TfValue.Null();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("toggle")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), Value));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: Increment (wire kind "increment")</summary>
-public sealed class LocalActionIncrement : LocalAction {
-    public override string LocalActionKind => "increment";
+/// <summary>PatchOpKind variant: PrependArray ("prepend_array", discriminant 3)</summary>
+public sealed class PatchOpKindPrependArray : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 3;
 
-    /// <summary>Field 0: path (StatePath)</summary>
-    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 1: value (Value)</summary>
+    public Value Value { get; set; } = TfValue.Null();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), Value));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>PatchOpKind variant: InsertArray ("insert_array", discriminant 4)</summary>
+public sealed class PatchOpKindInsertArray : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 4;
+
+    /// <summary>Field 1: index (u32)</summary>
+    public uint Index { get; set; } = 0;
+    /// <summary>Field 2: value (Value)</summary>
+    public Value Value { get; set; } = TfValue.Null();
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Index)));
+        entries.Add(new(TfValue.UInt(2), Value));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>PatchOpKind variant: RemoveArray ("remove_array", discriminant 5)</summary>
+public sealed class PatchOpKindRemoveArray : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 5;
+
+    /// <summary>Field 1: index (u32)</summary>
+    public uint Index { get; set; } = 0;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Index)));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>PatchOpKind variant: MergeMap ("merge_map", discriminant 6)</summary>
+public sealed class PatchOpKindMergeMap : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 6;
+
+    /// <summary>Field 1: value (CborMap)</summary>
+    public Value Value { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), Value));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>PatchOpKind variant: Increment ("increment", discriminant 7)</summary>
+public sealed class PatchOpKindIncrement : PatchOpKind {
+    public override ushort PatchOpKindDiscriminant => 7;
+
     /// <summary>Field 1: delta (i64)</summary>
     public long Delta { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("increment")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("delta"), TfValue.Int(Delta)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Int(Delta)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>LocalAction variant: Navigate (wire kind "navigate")</summary>
-public sealed class LocalActionNavigate : LocalAction {
-    public override string LocalActionKind => "navigate";
-
-    /// <summary>Field 0: panel_id (tstr)</summary>
-    public string PanelId { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("navigate")));
-        entries.Add(new(TfValue.Text("panel_id"), TfValue.Text(PanelId)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Focus (wire kind "focus")</summary>
-public sealed class LocalActionFocus : LocalAction {
-    public override string LocalActionKind => "focus";
-
-    /// <summary>Field 0: component_id (tstr)</summary>
-    public string ComponentId { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("focus")));
-        entries.Add(new(TfValue.Text("component_id"), TfValue.Text(ComponentId)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Scroll (wire kind "scroll")</summary>
-public sealed class LocalActionScroll : LocalAction {
-    public override string LocalActionKind => "scroll";
-
-    /// <summary>Field 0: component_id (tstr)</summary>
-    public string ComponentId { get; set; } = "";
-    /// <summary>Field 1: behavior (Enum<ScrollBehavior>)</summary>
-    public ScrollBehavior Behavior { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("scroll")));
-        entries.Add(new(TfValue.Text("component_id"), TfValue.Text(ComponentId)));
-        entries.Add(new(TfValue.Text("behavior"), Behavior.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Copy (wire kind "copy")</summary>
-public sealed class LocalActionCopy : LocalAction {
-    public override string LocalActionKind => "copy";
-
-    /// <summary>Field 0: value (tstr)</summary>
-    public string Value { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("copy")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Text(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Confirm (wire kind "confirm")</summary>
-public sealed class LocalActionConfirm : LocalAction {
-    public override string LocalActionKind => "confirm";
-
-    /// <summary>Field 0: title (tstr)</summary>
-    public string Title { get; set; } = "";
-    /// <summary>Field 1: message (tstr)</summary>
-    public string Message { get; set; } = "";
-    /// <summary>Field 2: destructive (bool)</summary>
-    public bool Destructive { get; set; } = false;
-    /// <summary>Field 3: then (Inline<Handler>)</summary>
-    public Handler Then { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("confirm")));
-        entries.Add(new(TfValue.Text("title"), TfValue.Text(Title)));
-        entries.Add(new(TfValue.Text("message"), TfValue.Text(Message)));
-        entries.Add(new(TfValue.Text("destructive"), TfValue.Bool(Destructive)));
-        entries.Add(new(TfValue.Text("then"), Then.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Validate (wire kind "validate")</summary>
-public sealed class LocalActionValidate : LocalAction {
-    public override string LocalActionKind => "validate";
-
-    /// <summary>Field 0: field_component_id (tstr)</summary>
-    public string FieldComponentId { get; set; } = "";
-    /// <summary>Field 1: rules (Array<Inline<ValidationRule>>)</summary>
-    public List<ValidationRule> Rules { get; set; } = new List<ValidationRule>();
-    /// <summary>Field 2: on_invalid (Inline<LocalAction>)</summary>
-    public LocalAction OnInvalid { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("validate")));
-        entries.Add(new(TfValue.Text("field_component_id"), TfValue.Text(FieldComponentId)));
-        entries.Add(new(TfValue.Text("rules"), TfValue.Array(Rules.ConvertAll(x => x.ToValue()))));
-        entries.Add(new(TfValue.Text("on_invalid"), OnInvalid.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Debounce (wire kind "debounce")</summary>
-public sealed class LocalActionDebounce : LocalAction {
-    public override string LocalActionKind => "debounce";
-
-    /// <summary>Field 0: ms (u32)</summary>
-    public uint Ms { get; set; } = 0;
-    /// <summary>Field 1: then (Inline<Handler>)</summary>
-    public Handler Then { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("debounce")));
-        entries.Add(new(TfValue.Text("ms"), TfValue.UInt(Ms)));
-        entries.Add(new(TfValue.Text("then"), Then.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Sequence (wire kind "sequence")</summary>
-public sealed class LocalActionSequence : LocalAction {
-    public override string LocalActionKind => "sequence";
-
-    /// <summary>Field 0: steps (Array<Inline<Handler>>)</summary>
-    public List<Handler> Steps { get; set; } = new List<Handler>();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("sequence")));
-        entries.Add(new(TfValue.Text("steps"), TfValue.Array(Steps.ConvertAll(x => x.ToValue()))));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Conditional (wire kind "conditional")</summary>
-public sealed class LocalActionConditional : LocalAction {
-    public override string LocalActionKind => "conditional";
-
-    /// <summary>Field 0: when (Inline<StateCondition>)</summary>
-    public StateCondition When { get; set; } = null!;
-    /// <summary>Field 1: then (Inline<Handler>)</summary>
-    public Handler Then { get; set; } = null!;
-    /// <summary>Field 2: else_branch (Option<Inline<Handler>>)</summary>
-    public Handler? ElseBranch { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("conditional")));
-        entries.Add(new(TfValue.Text("when"), When.ToValue()));
-        entries.Add(new(TfValue.Text("then"), Then.ToValue()));
-        if (ElseBranch != null) entries.Add(new(TfValue.Text("else"), ElseBranch.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>LocalAction variant: Noop (wire kind "noop")</summary>
-public sealed class LocalActionNoop : LocalAction {
-    public override string LocalActionKind => "noop";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("noop")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: Handler (discriminator: "kind")</summary>
-public abstract class Handler {
-    public abstract string HandlerKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>Handler variant: Local (wire kind "local")</summary>
-public sealed class HandlerLocal : Handler {
-    public override string HandlerKind => "local";
-
-    /// <summary>Field 0: action (Inline<LocalAction>)</summary>
-    public LocalAction Action { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("local")));
-        entries.Add(new(TfValue.Text("action"), Action.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Handler variant: Backend (wire kind "backend")</summary>
-public sealed class HandlerBackend : Handler {
-    public override string HandlerKind => "backend";
-
-    /// <summary>Field 0: action_id (tstr)</summary>
-    public string ActionId { get; set; } = "";
-    /// <summary>Field 1: params (CborMap)</summary>
-    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
-    /// <summary>Field 2: optimistic (Option<Array<Inline<PatchOp>>>)</summary>
-    public List<PatchOp>? Optimistic { get; set; }
-    /// <summary>Field 3: on_failure (Inline<FailurePolicy>)</summary>
-    public FailurePolicy OnFailure { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("backend")));
-        entries.Add(new(TfValue.Text("action_id"), TfValue.Text(ActionId)));
-        entries.Add(new(TfValue.Text("params"), Params));
-        if (Optimistic != null) entries.Add(new(TfValue.Text("optimistic"), TfValue.Array(Optimistic.ConvertAll(x => x.ToValue()))));
-        entries.Add(new(TfValue.Text("on_failure"), OnFailure.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Handler variant: Both (wire kind "both")</summary>
-public sealed class HandlerBoth : Handler {
-    public override string HandlerKind => "both";
-
-    /// <summary>Field 0: action_id (tstr)</summary>
-    public string ActionId { get; set; } = "";
-    /// <summary>Field 1: params (CborMap)</summary>
-    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
-    /// <summary>Field 2: optimistic (Array<Inline<PatchOp>>)</summary>
-    public List<PatchOp> Optimistic { get; set; } = new List<PatchOp>();
-    /// <summary>Field 3: on_failure (Inline<FailurePolicy>)</summary>
-    public FailurePolicy OnFailure { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("both")));
-        entries.Add(new(TfValue.Text("action_id"), TfValue.Text(ActionId)));
-        entries.Add(new(TfValue.Text("params"), Params));
-        entries.Add(new(TfValue.Text("optimistic"), TfValue.Array(Optimistic.ConvertAll(x => x.ToValue()))));
-        entries.Add(new(TfValue.Text("on_failure"), OnFailure.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: IconRef (discriminator: "kind")</summary>
-public abstract class IconRef {
-    public abstract string IconRefKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>IconRef variant: Named (wire kind "named")</summary>
-public sealed class IconRefNamed : IconRef {
-    public override string IconRefKind => "named";
-
-    /// <summary>Field 0: name (Enum<IconName>)</summary>
-    public IconName Name { get; set; }
-    /// <summary>Field 1: size (Option<Enum<IconSize>>)</summary>
-    public IconSize? Size { get; set; }
-    /// <summary>Field 2: tone (Option<Enum<Tone>>)</summary>
-    public Tone? Tone { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("named")));
-        entries.Add(new(TfValue.Text("name"), Name.ToWire()));
-        if (Size != null) entries.Add(new(TfValue.Text("size"), Size.Value.ToWire()));
-        if (Tone != null) entries.Add(new(TfValue.Text("tone"), Tone.Value.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>IconRef variant: Asset (wire kind "asset")</summary>
-public sealed class IconRefAsset : IconRef {
-    public override string IconRefKind => "asset";
-
-    /// <summary>Field 0: ref_ (tstr)</summary>
-    public string Ref { get; set; } = "";
-    /// <summary>Field 1: size_px (Option<u16>)</summary>
-    public ushort? SizePx { get; set; }
-    /// <summary>Field 2: alt (Option<tstr>)</summary>
-    public string? Alt { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("asset")));
-        entries.Add(new(TfValue.Text("ref"), TfValue.Text(Ref)));
-        if (SizePx != null) entries.Add(new(TfValue.Text("size_px"), TfValue.UInt(SizePx.Value)));
-        if (Alt != null) entries.Add(new(TfValue.Text("alt"), TfValue.Text(Alt)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: AvatarRef (discriminator: "kind")</summary>
-public abstract class AvatarRef {
-    public abstract string AvatarRefKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>AvatarRef variant: Image (wire kind "image")</summary>
-public sealed class AvatarRefImage : AvatarRef {
-    public override string AvatarRefKind => "image";
-
-    /// <summary>Field 0: ref_ (tstr)</summary>
-    public string Ref { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("image")));
-        entries.Add(new(TfValue.Text("ref"), TfValue.Text(Ref)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AvatarRef variant: Initials (wire kind "initials")</summary>
-public sealed class AvatarRefInitials : AvatarRef {
-    public override string AvatarRefKind => "initials";
-
-    /// <summary>Field 0: initials (tstr)</summary>
-    public string Initials { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("initials")));
-        entries.Add(new(TfValue.Text("initials"), TfValue.Text(Initials)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AvatarRef variant: Icon (wire kind "icon")</summary>
-public sealed class AvatarRefIcon : AvatarRef {
-    public override string AvatarRefKind => "icon";
-
-    /// <summary>Field 0: icon (Inline<IconRef>)</summary>
-    public IconRef Icon { get; set; } = null!;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("icon")));
-        entries.Add(new(TfValue.Text("icon"), Icon.ToValue()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: SelectValue (discriminator: "kind")</summary>
-public abstract class SelectValue {
-    public abstract string SelectValueKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>SelectValue variant: Text (wire kind "tstr")</summary>
-public sealed class SelectValueText : SelectValue {
-    public override string SelectValueKind => "tstr";
-
-    /// <summary>Field 0: value (tstr)</summary>
-    public string Value { get; set; } = "";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("tstr")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Text(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SelectValue variant: UInt (wire kind "u32")</summary>
-public sealed class SelectValueUInt : SelectValue {
-    public override string SelectValueKind => "u32";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("u32")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SelectValue variant: Int (wire kind "i32")</summary>
-public sealed class SelectValueInt : SelectValue {
-    public override string SelectValueKind => "i32";
-
-    /// <summary>Field 0: value (i32)</summary>
-    public int Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("i32")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Int(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SelectValue variant: Bool (wire kind "bool")</summary>
-public sealed class SelectValueBool : SelectValue {
-    public override string SelectValueKind => "bool";
-
-    /// <summary>Field 0: value (bool)</summary>
-    public bool Value { get; set; } = false;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("bool")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Bool(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: DimensionToken (discriminator: "kind")</summary>
-public abstract class DimensionToken {
-    public abstract string DimensionTokenKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>DimensionToken variant: Auto (wire kind "auto")</summary>
-public sealed class DimensionTokenAuto : DimensionToken {
-    public override string DimensionTokenKind => "auto";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auto")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Full (wire kind "full")</summary>
-public sealed class DimensionTokenFull : DimensionToken {
-    public override string DimensionTokenKind => "full";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("full")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: FitContent (wire kind "fit_content")</summary>
-public sealed class DimensionTokenFitContent : DimensionToken {
-    public override string DimensionTokenKind => "fit_content";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fit_content")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Px (wire kind "px")</summary>
-public sealed class DimensionTokenPx : DimensionToken {
-    public override string DimensionTokenKind => "px";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Vh (wire kind "vh")</summary>
-public sealed class DimensionTokenVh : DimensionToken {
-    public override string DimensionTokenKind => "vh";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("vh")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Vw (wire kind "vw")</summary>
-public sealed class DimensionTokenVw : DimensionToken {
-    public override string DimensionTokenKind => "vw";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("vw")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Fr (wire kind "fr")</summary>
-public sealed class DimensionTokenFr : DimensionToken {
-    public override string DimensionTokenKind => "fr";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fr")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Percent (wire kind "percent")</summary>
-public sealed class DimensionTokenPercent : DimensionToken {
-    public override string DimensionTokenKind => "percent";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("percent")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DimensionToken variant: Spacing (wire kind "spacing")</summary>
-public sealed class DimensionTokenSpacing : DimensionToken {
-    public override string DimensionTokenKind => "spacing";
-
-    /// <summary>Field 0: value (Enum<Spacing>)</summary>
-    public Spacing Value { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("spacing")));
-        entries.Add(new(TfValue.Text("value"), Value.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: AspectRatio (discriminator: "kind")</summary>
-public abstract class AspectRatio {
-    public abstract string AspectRatioKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>AspectRatio variant: R1To1 (wire kind "1:1")</summary>
-public sealed class AspectRatioR1To1 : AspectRatio {
-    public override string AspectRatioKind => "1:1";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("1:1")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R16To9 (wire kind "16:9")</summary>
-public sealed class AspectRatioR16To9 : AspectRatio {
-    public override string AspectRatioKind => "16:9";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("16:9")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R4To3 (wire kind "4:3")</summary>
-public sealed class AspectRatioR4To3 : AspectRatio {
-    public override string AspectRatioKind => "4:3";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("4:3")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R21To9 (wire kind "21:9")</summary>
-public sealed class AspectRatioR21To9 : AspectRatio {
-    public override string AspectRatioKind => "21:9";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("21:9")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R3To2 (wire kind "3:2")</summary>
-public sealed class AspectRatioR3To2 : AspectRatio {
-    public override string AspectRatioKind => "3:2";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("3:2")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R2To1 (wire kind "2:1")</summary>
-public sealed class AspectRatioR2To1 : AspectRatio {
-    public override string AspectRatioKind => "2:1";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("2:1")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R9To16 (wire kind "9:16")</summary>
-public sealed class AspectRatioR9To16 : AspectRatio {
-    public override string AspectRatioKind => "9:16";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("9:16")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: R3To4 (wire kind "3:4")</summary>
-public sealed class AspectRatioR3To4 : AspectRatio {
-    public override string AspectRatioKind => "3:4";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("3:4")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>AspectRatio variant: Custom (wire kind "custom")</summary>
-public sealed class AspectRatioCustom : AspectRatio {
-    public override string AspectRatioKind => "custom";
-
-    /// <summary>Field 0: ratio (f64)</summary>
-    public double Ratio { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("custom")));
-        entries.Add(new(TfValue.Text("ratio"), TfValue.Float(Ratio)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: TableColumnWidth (discriminator: "kind")</summary>
-public abstract class TableColumnWidth {
-    public abstract string TableColumnWidthKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>TableColumnWidth variant: Auto (wire kind "auto")</summary>
-public sealed class TableColumnWidthAuto : TableColumnWidth {
-    public override string TableColumnWidthKind => "auto";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auto")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>TableColumnWidth variant: MinContent (wire kind "min_content")</summary>
-public sealed class TableColumnWidthMinContent : TableColumnWidth {
-    public override string TableColumnWidthKind => "min_content";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("min_content")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>TableColumnWidth variant: MaxContent (wire kind "max_content")</summary>
-public sealed class TableColumnWidthMaxContent : TableColumnWidth {
-    public override string TableColumnWidthKind => "max_content";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("max_content")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>TableColumnWidth variant: Px (wire kind "px")</summary>
-public sealed class TableColumnWidthPx : TableColumnWidth {
-    public override string TableColumnWidthKind => "px";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>TableColumnWidth variant: Fr (wire kind "fr")</summary>
-public sealed class TableColumnWidthFr : TableColumnWidth {
-    public override string TableColumnWidthKind => "fr";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fr")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: HeatmapScale (discriminator: "kind")</summary>
-public abstract class HeatmapScale {
-    public abstract string HeatmapScaleKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>HeatmapScale variant: Linear (wire kind "linear")</summary>
-public sealed class HeatmapScaleLinear : HeatmapScale {
-    public override string HeatmapScaleKind => "linear";
-
-    /// <summary>Field 0: min (f64)</summary>
-    public double Min { get; set; } = 0;
-    /// <summary>Field 1: max (f64)</summary>
-    public double Max { get; set; } = 0;
-    /// <summary>Field 2: color_from (Enum<Tone>)</summary>
-    public Tone ColorFrom { get; set; }
-    /// <summary>Field 3: color_to (Enum<Tone>)</summary>
-    public Tone ColorTo { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("linear")));
-        entries.Add(new(TfValue.Text("min"), TfValue.Float(Min)));
-        entries.Add(new(TfValue.Text("max"), TfValue.Float(Max)));
-        entries.Add(new(TfValue.Text("color_from"), ColorFrom.ToWire()));
-        entries.Add(new(TfValue.Text("color_to"), ColorTo.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>HeatmapScale variant: Logarithmic (wire kind "logarithmic")</summary>
-public sealed class HeatmapScaleLogarithmic : HeatmapScale {
-    public override string HeatmapScaleKind => "logarithmic";
-
-    /// <summary>Field 0: min (f64)</summary>
-    public double Min { get; set; } = 0;
-    /// <summary>Field 1: max (f64)</summary>
-    public double Max { get; set; } = 0;
-    /// <summary>Field 2: base (f64)</summary>
-    public double Base { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("logarithmic")));
-        entries.Add(new(TfValue.Text("min"), TfValue.Float(Min)));
-        entries.Add(new(TfValue.Text("max"), TfValue.Float(Max)));
-        entries.Add(new(TfValue.Text("base"), TfValue.Float(Base)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>HeatmapScale variant: Categorical (wire kind "categorical")</summary>
-public sealed class HeatmapScaleCategorical : HeatmapScale {
-    public override string HeatmapScaleKind => "categorical";
-
-    /// <summary>Field 0: buckets (Array<Inline<HeatmapBucket>>)</summary>
-    public List<HeatmapBucket> Buckets { get; set; } = new List<HeatmapBucket>();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("categorical")));
-        entries.Add(new(TfValue.Text("buckets"), TfValue.Array(Buckets.ConvertAll(x => x.ToValue()))));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: DatePresetResolve (discriminator: "kind")</summary>
-public abstract class DatePresetResolve {
-    public abstract string DatePresetResolveKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>DatePresetResolve variant: Today (wire kind "today")</summary>
-public sealed class DatePresetResolveToday : DatePresetResolve {
-    public override string DatePresetResolveKind => "today";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("today")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: Yesterday (wire kind "yesterday")</summary>
-public sealed class DatePresetResolveYesterday : DatePresetResolve {
-    public override string DatePresetResolveKind => "yesterday";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("yesterday")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: Last7Days (wire kind "last_7_days")</summary>
-public sealed class DatePresetResolveLast7Days : DatePresetResolve {
-    public override string DatePresetResolveKind => "last_7_days";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("last_7_days")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: Last30Days (wire kind "last_30_days")</summary>
-public sealed class DatePresetResolveLast30Days : DatePresetResolve {
-    public override string DatePresetResolveKind => "last_30_days";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("last_30_days")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: ThisMonth (wire kind "this_month")</summary>
-public sealed class DatePresetResolveThisMonth : DatePresetResolve {
-    public override string DatePresetResolveKind => "this_month";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("this_month")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: LastMonth (wire kind "last_month")</summary>
-public sealed class DatePresetResolveLastMonth : DatePresetResolve {
-    public override string DatePresetResolveKind => "last_month";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("last_month")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>DatePresetResolve variant: Custom (wire kind "custom")</summary>
-public sealed class DatePresetResolveCustom : DatePresetResolve {
-    public override string DatePresetResolveKind => "custom";
-
-    /// <summary>Field 0: offset_days (i32)</summary>
-    public int OffsetDays { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("custom")));
-        entries.Add(new(TfValue.Text("offset_days"), TfValue.Int(OffsetDays)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: BorderToken (discriminator: "kind")</summary>
-public abstract class BorderToken {
-    public abstract string BorderTokenKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>BorderToken variant: None (wire kind "none")</summary>
-public sealed class BorderTokenNone : BorderToken {
-    public override string BorderTokenKind => "none";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("none")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BorderToken variant: Hairline (wire kind "hairline")</summary>
-public sealed class BorderTokenHairline : BorderToken {
-    public override string BorderTokenKind => "hairline";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("hairline")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BorderToken variant: Thin (wire kind "thin")</summary>
-public sealed class BorderTokenThin : BorderToken {
-    public override string BorderTokenKind => "thin";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("thin")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BorderToken variant: Strong (wire kind "strong")</summary>
-public sealed class BorderTokenStrong : BorderToken {
-    public override string BorderTokenKind => "strong";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("strong")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>BorderToken variant: Accent (wire kind "accent")</summary>
-public sealed class BorderTokenAccent : BorderToken {
-    public override string BorderTokenKind => "accent";
-
-    /// <summary>Field 0: tone (Enum<Tone>)</summary>
-    public Tone Tone { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("accent")));
-        entries.Add(new(TfValue.Text("tone"), Tone.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: SpaceValue (discriminator: "kind")</summary>
-public abstract class SpaceValue {
-    public abstract string SpaceValueKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>SpaceValue variant: Token (wire kind "token")</summary>
-public sealed class SpaceValueToken : SpaceValue {
-    public override string SpaceValueKind => "token";
-
-    /// <summary>Field 0: value (Enum<Spacing>)</summary>
-    public Spacing Value { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("token")));
-        entries.Add(new(TfValue.Text("value"), Value.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SpaceValue variant: Px (wire kind "px")</summary>
-public sealed class SpaceValuePx : SpaceValue {
-    public override string SpaceValueKind => "px";
-
-    /// <summary>Field 0: value (u16)</summary>
-    public ushort Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: RadiusValue (discriminator: "kind")</summary>
-public abstract class RadiusValue {
-    public abstract string RadiusValueKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>RadiusValue variant: Token (wire kind "token")</summary>
-public sealed class RadiusValueToken : RadiusValue {
-    public override string RadiusValueKind => "token";
-
-    /// <summary>Field 0: value (Enum<RadiusToken>)</summary>
-    public RadiusToken Value { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("token")));
-        entries.Add(new(TfValue.Text("value"), Value.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>RadiusValue variant: Px (wire kind "px")</summary>
-public sealed class RadiusValuePx : RadiusValue {
-    public override string RadiusValueKind => "px";
-
-    /// <summary>Field 0: value (u16)</summary>
-    public ushort Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: ContainerWidth (discriminator: "kind")</summary>
-public abstract class ContainerWidth {
-    public abstract string ContainerWidthKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>ContainerWidth variant: Token (wire kind "token")</summary>
-public sealed class ContainerWidthToken : ContainerWidth {
-    public override string ContainerWidthKind => "token";
-
-    /// <summary>Field 0: value (Enum<Breakpoint>)</summary>
-    public Breakpoint Value { get; set; }
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("token")));
-        entries.Add(new(TfValue.Text("value"), Value.ToWire()));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>ContainerWidth variant: Px (wire kind "px")</summary>
-public sealed class ContainerWidthPx : ContainerWidth {
-    public override string ContainerWidthKind => "px";
-
-    /// <summary>Field 0: value (u16)</summary>
-    public ushort Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: SplitSize (discriminator: "kind")</summary>
-public abstract class SplitSize {
-    public abstract string SplitSizeKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>SplitSize variant: Auto (wire kind "auto")</summary>
-public sealed class SplitSizeAuto : SplitSize {
-    public override string SplitSizeKind => "auto";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auto")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SplitSize variant: Px (wire kind "px")</summary>
-public sealed class SplitSizePx : SplitSize {
-    public override string SplitSizeKind => "px";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>SplitSize variant: Percent (wire kind "percent")</summary>
-public sealed class SplitSizePercent : SplitSize {
-    public override string SplitSizeKind => "percent";
-
-    /// <summary>Field 0: value (f64)</summary>
-    public double Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("percent")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Float(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: GridCol (discriminator: "kind")</summary>
-public abstract class GridCol {
-    public abstract string GridColKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>GridCol variant: Auto (wire kind "auto")</summary>
-public sealed class GridColAuto : GridCol {
-    public override string GridColKind => "auto";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("auto")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridCol variant: Fill (wire kind "fill")</summary>
-public sealed class GridColFill : GridCol {
-    public override string GridColKind => "fill";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fill")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridCol variant: MinContent (wire kind "min_content")</summary>
-public sealed class GridColMinContent : GridCol {
-    public override string GridColKind => "min_content";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("min_content")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridCol variant: MaxContent (wire kind "max_content")</summary>
-public sealed class GridColMaxContent : GridCol {
-    public override string GridColKind => "max_content";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("max_content")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridCol variant: Fr (wire kind "fr")</summary>
-public sealed class GridColFr : GridCol {
-    public override string GridColKind => "fr";
-
-    /// <summary>Field 0: value (u8)</summary>
-    public byte Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("fr")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridCol variant: Px (wire kind "px")</summary>
-public sealed class GridColPx : GridCol {
-    public override string GridColKind => "px";
-
-    /// <summary>Field 0: value (u32)</summary>
-    public uint Value { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("px")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: GridTrack (discriminator: "kind")</summary>
-public abstract class GridTrack {
-    public abstract string GridTrackKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>GridTrack variant: Equal (wire kind "equal")</summary>
-public sealed class GridTrackEqual : GridTrack {
-    public override string GridTrackKind => "equal";
-
-    /// <summary>Field 0: count (u8)</summary>
-    public byte Count { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("equal")));
-        entries.Add(new(TfValue.Text("count"), TfValue.UInt(Count)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>GridTrack variant: Explicit (wire kind "explicit")</summary>
-public sealed class GridTrackExplicit : GridTrack {
-    public override string GridTrackKind => "explicit";
-
-    /// <summary>Field 0: cols (Array<Inline<GridCol>>)</summary>
-    public List<GridCol> Cols { get; set; } = new List<GridCol>();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("explicit")));
-        entries.Add(new(TfValue.Text("cols"), TfValue.Array(Cols.ConvertAll(x => x.ToValue()))));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: PatchOpKind (discriminator: "kind")</summary>
-public abstract class PatchOpKind {
-    public abstract string PatchOpKindKind { get; }
-    public abstract TfValue ToValue();
-}
-
-/// <summary>PatchOpKind variant: Set (wire kind "set")</summary>
-public sealed class PatchOpKindSet : PatchOpKind {
-    public override string PatchOpKindKind => "set";
-
-    /// <summary>Field 0: value (Value)</summary>
-    public Value Value { get; set; } = TfValue.Null();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("set")));
-        entries.Add(new(TfValue.Text("value"), Value));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: Delete (wire kind "delete")</summary>
-public sealed class PatchOpKindDelete : PatchOpKind {
-    public override string PatchOpKindKind => "delete";
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("delete")));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: AppendArray (wire kind "append_array")</summary>
-public sealed class PatchOpKindAppendArray : PatchOpKind {
-    public override string PatchOpKindKind => "append_array";
-
-    /// <summary>Field 0: value (Value)</summary>
-    public Value Value { get; set; } = TfValue.Null();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("append_array")));
-        entries.Add(new(TfValue.Text("value"), Value));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: PrependArray (wire kind "prepend_array")</summary>
-public sealed class PatchOpKindPrependArray : PatchOpKind {
-    public override string PatchOpKindKind => "prepend_array";
-
-    /// <summary>Field 0: value (Value)</summary>
-    public Value Value { get; set; } = TfValue.Null();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("prepend_array")));
-        entries.Add(new(TfValue.Text("value"), Value));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: InsertArray (wire kind "insert_array")</summary>
-public sealed class PatchOpKindInsertArray : PatchOpKind {
-    public override string PatchOpKindKind => "insert_array";
-
-    /// <summary>Field 0: index (u32)</summary>
-    public uint Index { get; set; } = 0;
-    /// <summary>Field 1: value (Value)</summary>
-    public Value Value { get; set; } = TfValue.Null();
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("insert_array")));
-        entries.Add(new(TfValue.Text("index"), TfValue.UInt(Index)));
-        entries.Add(new(TfValue.Text("value"), Value));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: RemoveArray (wire kind "remove_array")</summary>
-public sealed class PatchOpKindRemoveArray : PatchOpKind {
-    public override string PatchOpKindKind => "remove_array";
-
-    /// <summary>Field 0: index (u32)</summary>
-    public uint Index { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("remove_array")));
-        entries.Add(new(TfValue.Text("index"), TfValue.UInt(Index)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: MergeMap (wire kind "merge_map")</summary>
-public sealed class PatchOpKindMergeMap : PatchOpKind {
-    public override string PatchOpKindKind => "merge_map";
-
-    /// <summary>Field 0: value (CborMap)</summary>
-    public Value Value { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("merge_map")));
-        entries.Add(new(TfValue.Text("value"), Value));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>PatchOpKind variant: Increment (wire kind "increment")</summary>
-public sealed class PatchOpKindIncrement : PatchOpKind {
-    public override string PatchOpKindKind => "increment";
-
-    /// <summary>Field 0: delta (i64)</summary>
-    public long Delta { get; set; } = 0;
-
-    public override TfValue ToValue() {
-        var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("increment")));
-        entries.Add(new(TfValue.Text("delta"), TfValue.Int(Delta)));
-        return TfValue.Map(entries);
-    }
-}
-
-/// <summary>Tagged union: ValidationRule (discriminator: "kind")</summary>
+/// <summary>Tagged union: ValidationRule</summary>
 public abstract class ValidationRule {
-    public abstract string ValidationRuleKind { get; }
+    public abstract ushort ValidationRuleDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>ValidationRule variant: Required (wire kind "required")</summary>
+/// <summary>ValidationRule variant: Required ("required", discriminant 0)</summary>
 public sealed class ValidationRuleRequired : ValidationRule {
-    public override string ValidationRuleKind => "required";
+    public override ushort ValidationRuleDiscriminant => 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("required")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: MinLength (wire kind "min_length")</summary>
+/// <summary>ValidationRule variant: MinLength ("min_length", discriminant 1)</summary>
 public sealed class ValidationRuleMinLength : ValidationRule {
-    public override string ValidationRuleKind => "min_length";
+    public override ushort ValidationRuleDiscriminant => 1;
 
-    /// <summary>Field 0: value (u16)</summary>
+    /// <summary>Field 1: value (u16)</summary>
     public ushort Value { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("min_length")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: MaxLength (wire kind "max_length")</summary>
+/// <summary>ValidationRule variant: MaxLength ("max_length", discriminant 2)</summary>
 public sealed class ValidationRuleMaxLength : ValidationRule {
-    public override string ValidationRuleKind => "max_length";
+    public override ushort ValidationRuleDiscriminant => 2;
 
-    /// <summary>Field 0: value (u16)</summary>
+    /// <summary>Field 1: value (u16)</summary>
     public ushort Value { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("max_length")));
-        entries.Add(new(TfValue.Text("value"), TfValue.UInt(Value)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Value)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Min (wire kind "min")</summary>
+/// <summary>ValidationRule variant: Min ("min", discriminant 3)</summary>
 public sealed class ValidationRuleMin : ValidationRule {
-    public override string ValidationRuleKind => "min";
+    public override ushort ValidationRuleDiscriminant => 3;
 
-    /// <summary>Field 0: value (f64)</summary>
+    /// <summary>Field 1: value (f64)</summary>
     public double Value { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("min")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Float(Value)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Value)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Max (wire kind "max")</summary>
+/// <summary>ValidationRule variant: Max ("max", discriminant 4)</summary>
 public sealed class ValidationRuleMax : ValidationRule {
-    public override string ValidationRuleKind => "max";
+    public override ushort ValidationRuleDiscriminant => 4;
 
-    /// <summary>Field 0: value (f64)</summary>
+    /// <summary>Field 1: value (f64)</summary>
     public double Value { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("max")));
-        entries.Add(new(TfValue.Text("value"), TfValue.Float(Value)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Float(Value)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Pattern (wire kind "pattern")</summary>
+/// <summary>ValidationRule variant: Pattern ("pattern", discriminant 5)</summary>
 public sealed class ValidationRulePattern : ValidationRule {
-    public override string ValidationRuleKind => "pattern";
+    public override ushort ValidationRuleDiscriminant => 5;
 
-    /// <summary>Field 0: regex (tstr)</summary>
+    /// <summary>Field 1: regex (tstr)</summary>
     public string Regex { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("pattern")));
-        entries.Add(new(TfValue.Text("regex"), TfValue.Text(Regex)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Regex)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Email (wire kind "email")</summary>
+/// <summary>ValidationRule variant: Email ("email", discriminant 6)</summary>
 public sealed class ValidationRuleEmail : ValidationRule {
-    public override string ValidationRuleKind => "email";
+    public override ushort ValidationRuleDiscriminant => 6;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("email")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Url (wire kind "url")</summary>
+/// <summary>ValidationRule variant: Url ("url", discriminant 7)</summary>
 public sealed class ValidationRuleUrl : ValidationRule {
-    public override string ValidationRuleKind => "url";
+    public override ushort ValidationRuleDiscriminant => 7;
 
-    /// <summary>Field 0: schemes (Array<tstr>)</summary>
+    /// <summary>Field 1: schemes (Array<tstr>)</summary>
     public List<string> Schemes { get; set; } = new List<string>();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("url")));
-        entries.Add(new(TfValue.Text("schemes"), TfValue.Array(Schemes.ConvertAll(x => TfValue.Text(x)))));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Array(Schemes.ConvertAll(x => TfValue.Text(x)))));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Iban (wire kind "iban")</summary>
+/// <summary>ValidationRule variant: Iban ("iban", discriminant 8)</summary>
 public sealed class ValidationRuleIban : ValidationRule {
-    public override string ValidationRuleKind => "iban";
+    public override ushort ValidationRuleDiscriminant => 8;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("iban")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Phone (wire kind "phone")</summary>
+/// <summary>ValidationRule variant: Phone ("phone", discriminant 9)</summary>
 public sealed class ValidationRulePhone : ValidationRule {
-    public override string ValidationRuleKind => "phone";
+    public override ushort ValidationRuleDiscriminant => 9;
 
-    /// <summary>Field 0: region (Option<tstr>)</summary>
+    /// <summary>Field 1: region (Option<tstr>)</summary>
     public string? Region { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("phone")));
-        if (Region != null) entries.Add(new(TfValue.Text("region"), TfValue.Text(Region)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(9)));
+        if (Region != null) entries.Add(new(TfValue.UInt(1), TfValue.Text(Region)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Uuid (wire kind "uuid")</summary>
+/// <summary>ValidationRule variant: Uuid ("uuid", discriminant 10)</summary>
 public sealed class ValidationRuleUuid : ValidationRule {
-    public override string ValidationRuleKind => "uuid";
+    public override ushort ValidationRuleDiscriminant => 10;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("uuid")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(10)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: DateRange (wire kind "date_range")</summary>
+/// <summary>ValidationRule variant: DateRange ("date_range", discriminant 11)</summary>
 public sealed class ValidationRuleDateRange : ValidationRule {
-    public override string ValidationRuleKind => "date_range";
+    public override ushort ValidationRuleDiscriminant => 11;
 
-    /// <summary>Field 0: min (Option<tstr>)</summary>
+    /// <summary>Field 1: min (Option<tstr>)</summary>
     public string? Min { get; set; }
-    /// <summary>Field 1: max (Option<tstr>)</summary>
+    /// <summary>Field 2: max (Option<tstr>)</summary>
     public string? Max { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("date_range")));
-        if (Min != null) entries.Add(new(TfValue.Text("min"), TfValue.Text(Min)));
-        if (Max != null) entries.Add(new(TfValue.Text("max"), TfValue.Text(Max)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(11)));
+        if (Min != null) entries.Add(new(TfValue.UInt(1), TfValue.Text(Min)));
+        if (Max != null) entries.Add(new(TfValue.UInt(2), TfValue.Text(Max)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValidationRule variant: Custom (wire kind "custom")</summary>
+/// <summary>ValidationRule variant: Custom ("custom", discriminant 12)</summary>
 public sealed class ValidationRuleCustom : ValidationRule {
-    public override string ValidationRuleKind => "custom";
+    public override ushort ValidationRuleDiscriminant => 12;
 
-    /// <summary>Field 0: id (tstr)</summary>
+    /// <summary>Field 1: id (tstr)</summary>
     public string Id { get; set; } = "";
-    /// <summary>Field 1: params (Option<CborMap>)</summary>
+    /// <summary>Field 2: params (Option<CborMap>)</summary>
     public Value? Params { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("custom")));
-        entries.Add(new(TfValue.Text("id"), TfValue.Text(Id)));
-        if (Params != null) entries.Add(new(TfValue.Text("params"), Params));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(12)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Id)));
+        if (Params != null) entries.Add(new(TfValue.UInt(2), Params));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: StateCondition (discriminator: "kind")</summary>
+/// <summary>Tagged union: StateCondition</summary>
 public abstract class StateCondition {
-    public abstract string StateConditionKind { get; }
+    public abstract ushort StateConditionDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>StateCondition variant: IsTruthy (wire kind "is_truthy")</summary>
+/// <summary>StateCondition variant: IsTruthy ("is_truthy", discriminant 0)</summary>
 public sealed class StateConditionIsTruthy : StateCondition {
-    public override string StateConditionKind => "is_truthy";
+    public override ushort StateConditionDiscriminant => 0;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("is_truthy")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>StateCondition variant: IsFalsy (wire kind "is_falsy")</summary>
+/// <summary>StateCondition variant: IsFalsy ("is_falsy", discriminant 1)</summary>
 public sealed class StateConditionIsFalsy : StateCondition {
-    public override string StateConditionKind => "is_falsy";
+    public override ushort StateConditionDiscriminant => 1;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("is_falsy")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>StateCondition variant: Equals (wire kind "equals")</summary>
+/// <summary>StateCondition variant: Equals ("equals", discriminant 2)</summary>
 public sealed class StateConditionEquals : StateCondition {
-    public override string StateConditionKind => "equals";
+    public override ushort StateConditionDiscriminant => 2;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
-    /// <summary>Field 1: value (Value)</summary>
+    /// <summary>Field 2: value (Value)</summary>
     public Value Value { get; set; } = TfValue.Null();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("equals")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("value"), Value));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>StateCondition variant: NotEquals (wire kind "not_equals")</summary>
+/// <summary>StateCondition variant: NotEquals ("not_equals", discriminant 3)</summary>
 public sealed class StateConditionNotEquals : StateCondition {
-    public override string StateConditionKind => "not_equals";
+    public override ushort StateConditionDiscriminant => 3;
 
-    /// <summary>Field 0: path (StatePath)</summary>
+    /// <summary>Field 1: path (StatePath)</summary>
     public StatePath Path { get; set; } = null!;
-    /// <summary>Field 1: value (Value)</summary>
+    /// <summary>Field 2: value (Value)</summary>
     public Value Value { get; set; } = TfValue.Null();
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("not_equals")));
-        entries.Add(new(TfValue.Text("path"), Path.ToValue()));
-        entries.Add(new(TfValue.Text("value"), Value));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Value));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>Tagged union: ValueFormat (discriminator: "kind")</summary>
+/// <summary>StateCondition variant: EqualsPath ("equals_path", discriminant 4)</summary>
+public sealed class StateConditionEqualsPath : StateCondition {
+    public override ushort StateConditionDiscriminant => 4;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: other (StatePath)</summary>
+    public StatePath Other { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Other.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>StateCondition variant: NotEqualsPath ("not_equals_path", discriminant 5)</summary>
+public sealed class StateConditionNotEqualsPath : StateCondition {
+    public override ushort StateConditionDiscriminant => 5;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: other (StatePath)</summary>
+    public StatePath Other { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Other.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Tagged union: ValueFormat</summary>
 public abstract class ValueFormat {
-    public abstract string ValueFormatKind { get; }
+    public abstract ushort ValueFormatDiscriminant { get; }
     public abstract TfValue ToValue();
 }
 
-/// <summary>ValueFormat variant: Number (wire kind "number")</summary>
+/// <summary>ValueFormat variant: Number ("number", discriminant 0)</summary>
 public sealed class ValueFormatNumber : ValueFormat {
-    public override string ValueFormatKind => "number";
+    public override ushort ValueFormatDiscriminant => 0;
 
-    /// <summary>Field 0: decimals (u8)</summary>
+    /// <summary>Field 1: decimals (u8)</summary>
     public byte Decimals { get; set; } = 0;
-    /// <summary>Field 1: thousands_sep (bool)</summary>
+    /// <summary>Field 2: thousands_sep (bool)</summary>
     public bool ThousandsSep { get; set; } = false;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("number")));
-        entries.Add(new(TfValue.Text("decimals"), TfValue.UInt(Decimals)));
-        entries.Add(new(TfValue.Text("thousands_sep"), TfValue.Bool(ThousandsSep)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(0)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Decimals)));
+        entries.Add(new(TfValue.UInt(2), TfValue.Bool(ThousandsSep)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Currency (wire kind "currency")</summary>
+/// <summary>ValueFormat variant: Currency ("currency", discriminant 1)</summary>
 public sealed class ValueFormatCurrency : ValueFormat {
-    public override string ValueFormatKind => "currency";
+    public override ushort ValueFormatDiscriminant => 1;
 
-    /// <summary>Field 0: code (tstr)</summary>
+    /// <summary>Field 1: code (tstr)</summary>
     public string Code { get; set; } = "";
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("currency")));
-        entries.Add(new(TfValue.Text("code"), TfValue.Text(Code)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(1)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Code)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Percent (wire kind "percent")</summary>
+/// <summary>ValueFormat variant: Percent ("percent", discriminant 2)</summary>
 public sealed class ValueFormatPercent : ValueFormat {
-    public override string ValueFormatKind => "percent";
+    public override ushort ValueFormatDiscriminant => 2;
 
-    /// <summary>Field 0: decimals (u8)</summary>
+    /// <summary>Field 1: decimals (u8)</summary>
     public byte Decimals { get; set; } = 0;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("percent")));
-        entries.Add(new(TfValue.Text("decimals"), TfValue.UInt(Decimals)));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));
+        entries.Add(new(TfValue.UInt(1), TfValue.UInt(Decimals)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Bytes (wire kind "bytes")</summary>
+/// <summary>ValueFormat variant: Bytes ("bytes", discriminant 3)</summary>
 public sealed class ValueFormatBytes : ValueFormat {
-    public override string ValueFormatKind => "bytes";
+    public override ushort ValueFormatDiscriminant => 3;
 
-    /// <summary>Field 0: base (Enum<BytesBase>)</summary>
+    /// <summary>Field 1: base (Enum<BytesBase>)</summary>
     public BytesBase Base { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("bytes")));
-        entries.Add(new(TfValue.Text("base"), Base.ToWire()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), Base.ToWire()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Duration (wire kind "duration")</summary>
+/// <summary>ValueFormat variant: Duration ("duration", discriminant 4)</summary>
 public sealed class ValueFormatDuration : ValueFormat {
-    public override string ValueFormatKind => "duration";
+    public override ushort ValueFormatDiscriminant => 4;
 
-    /// <summary>Field 0: style (Enum<DurationStyle>)</summary>
+    /// <summary>Field 1: style (Enum<DurationStyle>)</summary>
     public DurationStyle Style { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("duration")));
-        entries.Add(new(TfValue.Text("style"), Style.ToWire()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Style.ToWire()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Date (wire kind "date")</summary>
+/// <summary>ValueFormat variant: Date ("date", discriminant 5)</summary>
 public sealed class ValueFormatDate : ValueFormat {
-    public override string ValueFormatKind => "date";
+    public override ushort ValueFormatDiscriminant => 5;
 
-    /// <summary>Field 0: style (Enum<DateStyle>)</summary>
+    /// <summary>Field 1: style (Enum<DateStyle>)</summary>
     public DateStyle Style { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("date")));
-        entries.Add(new(TfValue.Text("style"), Style.ToWire()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), Style.ToWire()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Time (wire kind "time")</summary>
+/// <summary>ValueFormat variant: Time ("time", discriminant 6)</summary>
 public sealed class ValueFormatTime : ValueFormat {
-    public override string ValueFormatKind => "time";
+    public override ushort ValueFormatDiscriminant => 6;
 
-    /// <summary>Field 0: style (Enum<TimeStyle>)</summary>
+    /// <summary>Field 1: style (Enum<TimeStyle>)</summary>
     public TimeStyle Style { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("time")));
-        entries.Add(new(TfValue.Text("style"), Style.ToWire()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(6)));
+        entries.Add(new(TfValue.UInt(1), Style.ToWire()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: DateTime (wire kind "datetime")</summary>
+/// <summary>ValueFormat variant: DateTime ("datetime", discriminant 7)</summary>
 public sealed class ValueFormatDateTime : ValueFormat {
-    public override string ValueFormatKind => "datetime";
+    public override ushort ValueFormatDiscriminant => 7;
 
-    /// <summary>Field 0: style (Enum<DateTimeStyle>)</summary>
+    /// <summary>Field 1: style (Enum<DateTimeStyle>)</summary>
     public DateTimeStyle Style { get; set; }
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("datetime")));
-        entries.Add(new(TfValue.Text("style"), Style.ToWire()));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(7)));
+        entries.Add(new(TfValue.UInt(1), Style.ToWire()));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Relative (wire kind "relative")</summary>
+/// <summary>ValueFormat variant: Relative ("relative", discriminant 8)</summary>
 public sealed class ValueFormatRelative : ValueFormat {
-    public override string ValueFormatKind => "relative";
+    public override ushort ValueFormatDiscriminant => 8;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("relative")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(8)));
         return TfValue.Map(entries);
     }
 }
 
-/// <summary>ValueFormat variant: Plain (wire kind "plain")</summary>
+/// <summary>ValueFormat variant: Plain ("plain", discriminant 9)</summary>
 public sealed class ValueFormatPlain : ValueFormat {
-    public override string ValueFormatKind => "plain";
+    public override ushort ValueFormatDiscriminant => 9;
 
     public override TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
-        entries.Add(new(TfValue.Text("kind"), TfValue.Text("plain")));
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(9)));
         return TfValue.Map(entries);
     }
 }
@@ -7645,6 +6921,8 @@ public sealed class Cluster : Component {
     public List<Component> Children { get; set; } = new List<Component>();
     /// <summary>Field 4: wrap (Option<bool>)</summary>
     public bool? Wrap { get; set; }
+    /// <summary>Field 5: overflow_indicator (Option<bool>)</summary>
+    public bool? OverflowIndicator { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -7653,6 +6931,7 @@ public sealed class Cluster : Component {
         map.Set(2, Justify.ToWire());
         map.Set(3, TfValue.Array(Children.ConvertAll(x => x.ToValue())));
         if (Wrap != null) map.Set(4, TfValue.Bool(Wrap.Value));
+        if (OverflowIndicator != null) map.Set(5, TfValue.Bool(OverflowIndicator.Value));
         return map;
     }
 }
@@ -7682,6 +6961,8 @@ public sealed class Split : Component {
     public SplitDivider? Divider { get; set; }
     /// <summary>Field 9: grow (Option<bool>)</summary>
     public bool? Grow { get; set; }
+    /// <summary>Field 10: size_path (Option<StatePath>)</summary>
+    public StatePath? SizePath { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -7695,6 +6976,7 @@ public sealed class Split : Component {
         if (CollapseBelow != null) map.Set(7, CollapseBelow.Value.ToWire());
         if (Divider != null) map.Set(8, Divider.Value.ToWire());
         if (Grow != null) map.Set(9, TfValue.Bool(Grow.Value));
+        if (SizePath != null) map.Set(10, SizePath.ToValue());
         return map;
     }
 }
@@ -7761,6 +7043,8 @@ public sealed class Box : Component {
     public FlexJustify? Justify { get; set; }
     /// <summary>Field 11: responsive (Option<Array<Inline<ResponsiveRule>>>)</summary>
     public List<ResponsiveRule>? Responsive { get; set; }
+    /// <summary>Field 12: collapse_priority (Option<u8>)</summary>
+    public byte? CollapsePriority { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -7776,6 +7060,7 @@ public sealed class Box : Component {
         if (Align != null) map.Set(9, Align.Value.ToWire());
         if (Justify != null) map.Set(10, Justify.Value.ToWire());
         if (Responsive != null) map.Set(11, TfValue.Array(Responsive.ConvertAll(x => x.ToValue())));
+        if (CollapsePriority != null) map.Set(12, TfValue.UInt(CollapsePriority.Value));
         return map;
     }
 }
@@ -8293,6 +7578,8 @@ public sealed class Chip : Component {
     public bool Removable { get; set; } = false;
     /// <summary>Field 7: dot (Option<Enum<Tone>>)</summary>
     public Tone? Dot { get; set; }
+    /// <summary>Field 8: prefix (Option<Inline<ChipPrefix>>)</summary>
+    public ChipPrefix? Prefix { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8304,6 +7591,7 @@ public sealed class Chip : Component {
         if (Selected != null) map.Set(5, Selected.ToValue());
         map.Set(6, TfValue.Bool(Removable));
         if (Dot != null) map.Set(7, Dot.Value.ToWire());
+        if (Prefix != null) map.Set(8, Prefix.ToValue());
         return map;
     }
 }
@@ -8652,6 +7940,24 @@ public sealed class LiveRegionComponent : Component {
     }
 }
 
+/// <summary>Icon component (tag 0x0227, §§4 Data Display)</summary>
+public sealed class Icon : Component {
+    public const ushort Tag = 0x0227;
+    public override ushort ComponentTag => Tag;
+
+    /// <summary>Field 0: glyph (Inline<IconRef>)</summary>
+    public IconRef Glyph { get; set; } = null!;
+    /// <summary>Field 1: label (Option<BindRef>)</summary>
+    public BindRef? Label { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, Glyph.ToValue());
+        if (Label != null) map.Set(1, Label.ToValue());
+        return map;
+    }
+}
+
 /// <summary>KeyValue component (tag 0x0207, §§4 Data Display)</summary>
 public sealed class KeyValue : Component {
     public const ushort Tag = 0x0207;
@@ -8818,6 +8124,7 @@ public sealed class List : Component {
     public override ushort ComponentTag => Tag;
 
     public const string HandlerItemClick = "item_click";
+    public const string HandlerItemAuxClick = "item_aux_click";
 
     /// <summary>Field 0: items_path (StatePath)</summary>
     public StatePath ItemsPath { get; set; } = null!;
@@ -8833,6 +8140,16 @@ public sealed class List : Component {
     public Component? EmptyState { get; set; }
     /// <summary>Field 6: max_visible (Option<u32>)</summary>
     public uint? MaxVisible { get; set; }
+    /// <summary>Field 7: collection_id (Option<tstr>)</summary>
+    public string? CollectionId { get; set; }
+    /// <summary>Field 8: query (Option<Inline<CollectionQuery>>)</summary>
+    public CollectionQuery? Query { get; set; }
+    /// <summary>Field 9: row_height_px (Option<u32>)</summary>
+    public uint? RowHeightPx { get; set; }
+    /// <summary>Field 10: selected_path (Option<StatePath>)</summary>
+    public StatePath? SelectedPath { get; set; }
+    /// <summary>Field 11: orientation (Option<Enum<ListOrientation>>)</summary>
+    public ListOrientation? Orientation { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8843,6 +8160,11 @@ public sealed class List : Component {
         map.Set(4, TfValue.Bool(Virtualize));
         if (EmptyState != null) map.Set(5, EmptyState.ToValue());
         if (MaxVisible != null) map.Set(6, TfValue.UInt(MaxVisible.Value));
+        if (CollectionId != null) map.Set(7, TfValue.Text(CollectionId));
+        if (Query != null) map.Set(8, Query.ToValue());
+        if (RowHeightPx != null) map.Set(9, TfValue.UInt(RowHeightPx.Value));
+        if (SelectedPath != null) map.Set(10, SelectedPath.ToValue());
+        if (Orientation != null) map.Set(11, Orientation.Value.ToWire());
         return map;
     }
 }
@@ -8855,6 +8177,7 @@ public sealed class Tree : Component {
     public const string HandlerExpand = "expand";
     public const string HandlerCollapse = "collapse";
     public const string HandlerSelect = "select";
+    public const string HandlerContextMenu = "context_menu";
 
     /// <summary>Field 0: nodes_path (StatePath)</summary>
     public StatePath NodesPath { get; set; } = null!;
@@ -8866,6 +8189,8 @@ public sealed class Tree : Component {
     public TreeVariant Variant { get; set; }
     /// <summary>Field 4: lazy_load (bool)</summary>
     public bool LazyLoad { get; set; } = false;
+    /// <summary>Field 5: row_menu (Option<Array<Inline<MenuItem>>>)</summary>
+    public List<MenuItem>? RowMenu { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8874,6 +8199,7 @@ public sealed class Tree : Component {
         if (SelectedId != null) map.Set(2, SelectedId.ToValue());
         map.Set(3, Variant.ToWire());
         map.Set(4, TfValue.Bool(LazyLoad));
+        if (RowMenu != null) map.Set(5, TfValue.Array(RowMenu.ConvertAll(x => x.ToValue())));
         return map;
     }
 }
@@ -8914,6 +8240,8 @@ public sealed class Text : Component {
     public ValueFormat? Format { get; set; }
     /// <summary>Field 7: streaming (Option<BindRef>)</summary>
     public BindRef? Streaming { get; set; }
+    /// <summary>Field 8: highlights (Option<BindRef>)</summary>
+    public BindRef? Highlights { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8925,6 +8253,7 @@ public sealed class Text : Component {
         if (MaxLines != null) map.Set(5, TfValue.UInt(MaxLines.Value));
         if (Format != null) map.Set(6, Format.ToValue());
         if (Streaming != null) map.Set(7, Streaming.ToValue());
+        if (Highlights != null) map.Set(8, Highlights.ToValue());
         return map;
     }
 }
@@ -9360,6 +8689,8 @@ public sealed class FileInput : Component {
     public BindRef? Label { get; set; }
     /// <summary>Field 9: hint (Option<BindRef>)</summary>
     public BindRef? Hint { get; set; }
+    /// <summary>Field 10: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -9373,6 +8704,7 @@ public sealed class FileInput : Component {
         map.Set(7, TfValue.Text(UploadActionId));
         if (Label != null) map.Set(8, Label.ToValue());
         if (Hint != null) map.Set(9, Hint.ToValue());
+        if (Lane != null) map.Set(10, Lane.Value.ToWire());
         return map;
     }
 }
@@ -9619,6 +8951,12 @@ public sealed class SearchBox : Component {
     public string? ShortcutHint { get; set; }
     /// <summary>Field 5: on_search_action_id (Option<tstr>)</summary>
     public string? OnSearchActionId { get; set; }
+    /// <summary>Field 6: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
+    /// <summary>Field 7: size (Option<Enum<InputSize>>)</summary>
+    public InputSize? Size { get; set; }
+    /// <summary>Field 8: icon (Option<Enum<IconName>>)</summary>
+    public IconName? Icon { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -9628,6 +8966,9 @@ public sealed class SearchBox : Component {
         map.Set(3, Variant.ToWire());
         if (ShortcutHint != null) map.Set(4, TfValue.Text(ShortcutHint));
         if (OnSearchActionId != null) map.Set(5, TfValue.Text(OnSearchActionId));
+        if (Lane != null) map.Set(6, Lane.Value.ToWire());
+        if (Size != null) map.Set(7, Size.Value.ToWire());
+        if (Icon != null) map.Set(8, Icon.Value.ToWire());
         return map;
     }
 }
@@ -9677,6 +9018,8 @@ public sealed class MentionInput : Component {
     public string MentionActionId { get; set; } = "";
     /// <summary>Field 4: placeholder (Option<BindRef>)</summary>
     public BindRef? Placeholder { get; set; }
+    /// <summary>Field 5: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -9685,6 +9028,7 @@ public sealed class MentionInput : Component {
         map.Set(2, TfValue.Array(TriggerChars.ConvertAll(x => TfValue.Text(x))));
         map.Set(3, TfValue.Text(MentionActionId));
         if (Placeholder != null) map.Set(4, Placeholder.ToValue());
+        if (Lane != null) map.Set(5, Lane.Value.ToWire());
         return map;
     }
 }
@@ -10018,24 +9362,28 @@ public sealed class Combobox : Component {
     public BindRef? Placeholder { get; set; }
     /// <summary>Field 3: label (Option<BindRef>)</summary>
     public BindRef? Label { get; set; }
-    /// <summary>Field 4: clearable (bool)</summary>
+    /// <summary>Field 4: searchable (bool)</summary>
+    public bool Searchable { get; set; } = true;
+    /// <summary>Field 5: clearable (bool)</summary>
     public bool Clearable { get; set; } = false;
-    /// <summary>Field 5: virtualize (bool)</summary>
+    /// <summary>Field 6: virtualize (bool)</summary>
     public bool Virtualize { get; set; } = false;
-    /// <summary>Field 6: disabled (Option<BindRef>)</summary>
+    /// <summary>Field 7: disabled (Option<BindRef>)</summary>
     public BindRef? Disabled { get; set; }
-    /// <summary>Field 7: size (Enum<InputSize>)</summary>
+    /// <summary>Field 8: size (Enum<InputSize>)</summary>
     public InputSize Size { get; set; }
-    /// <summary>Field 8: groups (Option<Array<Inline<SelectGroup>>>)</summary>
+    /// <summary>Field 9: groups (Option<Array<Inline<SelectGroup>>>)</summary>
     public List<SelectGroup>? Groups { get; set; }
-    /// <summary>Field 9: free_input (bool)</summary>
+    /// <summary>Field 10: free_input (bool)</summary>
     public bool FreeInput { get; set; } = false;
-    /// <summary>Field 10: min_search_chars (u8)</summary>
+    /// <summary>Field 11: min_search_chars (u8)</summary>
     public byte MinSearchChars { get; set; } = 0;
-    /// <summary>Field 11: remote_search (bool)</summary>
+    /// <summary>Field 12: remote_search (bool)</summary>
     public bool RemoteSearch { get; set; } = false;
-    /// <summary>Field 12: remote_action_id (Option<tstr>)</summary>
+    /// <summary>Field 13: remote_action_id (Option<tstr>)</summary>
     public string? RemoteActionId { get; set; }
+    /// <summary>Field 14: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10043,15 +9391,17 @@ public sealed class Combobox : Component {
         map.Set(1, TfValue.Array(Options.ConvertAll(x => x.ToValue())));
         if (Placeholder != null) map.Set(2, Placeholder.ToValue());
         if (Label != null) map.Set(3, Label.ToValue());
-        map.Set(4, TfValue.Bool(Clearable));
-        map.Set(5, TfValue.Bool(Virtualize));
-        if (Disabled != null) map.Set(6, Disabled.ToValue());
-        map.Set(7, Size.ToWire());
-        if (Groups != null) map.Set(8, TfValue.Array(Groups.ConvertAll(x => x.ToValue())));
-        map.Set(9, TfValue.Bool(FreeInput));
-        map.Set(10, TfValue.UInt(MinSearchChars));
-        map.Set(11, TfValue.Bool(RemoteSearch));
-        if (RemoteActionId != null) map.Set(12, TfValue.Text(RemoteActionId));
+        map.Set(4, TfValue.Bool(Searchable));
+        map.Set(5, TfValue.Bool(Clearable));
+        map.Set(6, TfValue.Bool(Virtualize));
+        if (Disabled != null) map.Set(7, Disabled.ToValue());
+        map.Set(8, Size.ToWire());
+        if (Groups != null) map.Set(9, TfValue.Array(Groups.ConvertAll(x => x.ToValue())));
+        map.Set(10, TfValue.Bool(FreeInput));
+        map.Set(11, TfValue.UInt(MinSearchChars));
+        map.Set(12, TfValue.Bool(RemoteSearch));
+        if (RemoteActionId != null) map.Set(13, TfValue.Text(RemoteActionId));
+        if (Lane != null) map.Set(14, Lane.Value.ToWire());
         return map;
     }
 }
@@ -10077,6 +9427,8 @@ public sealed class Autocomplete : Component {
     public BindRef? Placeholder { get; set; }
     /// <summary>Field 6: label (Option<BindRef>)</summary>
     public BindRef? Label { get; set; }
+    /// <summary>Field 7: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10087,6 +9439,7 @@ public sealed class Autocomplete : Component {
         map.Set(4, TfValue.UInt(DebounceMs));
         if (Placeholder != null) map.Set(5, Placeholder.ToValue());
         if (Label != null) map.Set(6, Label.ToValue());
+        if (Lane != null) map.Set(7, Lane.Value.ToWire());
         return map;
     }
 }
@@ -10342,6 +9695,8 @@ public sealed class Button : Component {
     public BindRef? Loading { get; set; }
     /// <summary>Field 9: density (Enum<Density>)</summary>
     public Density Density { get; set; }
+    /// <summary>Field 10: icon_position (Option<Enum<ButtonIconPosition>>)</summary>
+    public ButtonIconPosition? IconPosition { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10355,6 +9710,7 @@ public sealed class Button : Component {
         if (Disabled != null) map.Set(7, Disabled.ToValue());
         if (Loading != null) map.Set(8, Loading.ToValue());
         map.Set(9, Density.ToWire());
+        if (IconPosition != null) map.Set(10, IconPosition.Value.ToWire());
         return map;
     }
 }
@@ -10519,6 +9875,8 @@ public sealed class MenuButton : Component {
     public List<MenuItem> Items { get; set; } = new List<MenuItem>();
     /// <summary>Field 4: placement (Enum<MenuPlacement>)</summary>
     public MenuPlacement Placement { get; set; }
+    /// <summary>Field 5: selected_path (Option<StatePath>)</summary>
+    public StatePath? SelectedPath { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10527,6 +9885,7 @@ public sealed class MenuButton : Component {
         map.Set(2, TriggerVariant.ToWire());
         map.Set(3, TfValue.Array(Items.ConvertAll(x => x.ToValue())));
         map.Set(4, Placement.ToWire());
+        if (SelectedPath != null) map.Set(5, SelectedPath.ToValue());
         return map;
     }
 }
@@ -10723,6 +10082,8 @@ public sealed class Toast : Component {
     public string? ActionLabel { get; set; }
     /// <summary>Field 5: action_id (Option<tstr>)</summary>
     public string? ActionId { get; set; }
+    /// <summary>Field 6: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10732,6 +10093,7 @@ public sealed class Toast : Component {
         if (Icon != null) map.Set(3, Icon.ToValue());
         if (ActionLabel != null) map.Set(4, TfValue.Text(ActionLabel));
         if (ActionId != null) map.Set(5, TfValue.Text(ActionId));
+        if (Lane != null) map.Set(6, Lane.Value.ToWire());
         return map;
     }
 }
@@ -11337,6 +10699,8 @@ public sealed class AudioCapture : Component {
     public StatePath? ActivePath { get; set; }
     /// <summary>Field 8: variant (Option<Enum<AudioCaptureVariant>>)</summary>
     public AudioCaptureVariant? Variant { get; set; }
+    /// <summary>Field 9: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -11349,6 +10713,7 @@ public sealed class AudioCapture : Component {
         if (Disabled != null) map.Set(6, Disabled.ToValue());
         if (ActivePath != null) map.Set(7, ActivePath.ToValue());
         if (Variant != null) map.Set(8, Variant.Value.ToWire());
+        if (Lane != null) map.Set(9, Lane.Value.ToWire());
         return map;
     }
 }
@@ -11430,6 +10795,8 @@ public sealed class CodeEditor : Component {
     public bool Autocomplete { get; set; } = false;
     /// <summary>Field 12: linting_action_id (Option<tstr>)</summary>
     public string? LintingActionId { get; set; }
+    /// <summary>Field 13: lane (Option<Enum<ActionLane>>)</summary>
+    public ActionLane? Lane { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -11446,6 +10813,7 @@ public sealed class CodeEditor : Component {
         map.Set(10, TfValue.Bool(BracketMatching));
         map.Set(11, TfValue.Bool(Autocomplete));
         if (LintingActionId != null) map.Set(12, TfValue.Text(LintingActionId));
+        if (Lane != null) map.Set(13, Lane.Value.ToWire());
         return map;
     }
 }
@@ -11483,6 +10851,122 @@ public sealed class Terminal : Component {
     }
 }
 
+/// <summary>RichEditor component (tag 0x0613, §§8 Specialized)</summary>
+public sealed class RichEditor : Component {
+    public const ushort Tag = 0x0613;
+    public override ushort ComponentTag => Tag;
+
+    public const string HandlerItemClick = "item_click";
+
+    /// <summary>Field 0: doc_path (StatePath)</summary>
+    public StatePath DocPath { get; set; } = null!;
+    /// <summary>Field 1: read_only (Option<BindRef>)</summary>
+    public BindRef? ReadOnly { get; set; }
+    /// <summary>Field 2: placeholder (Option<BindRef>)</summary>
+    public BindRef? Placeholder { get; set; }
+    /// <summary>Field 3: toolbar (bool)</summary>
+    public bool Toolbar { get; set; } = true;
+    /// <summary>Field 4: mode_path (Option<StatePath>)</summary>
+    public StatePath? ModePath { get; set; }
+    /// <summary>Field 5: status_path (Option<StatePath>)</summary>
+    public StatePath? StatusPath { get; set; }
+    /// <summary>Field 6: dictation (bool)</summary>
+    public bool Dictation { get; set; } = false;
+    /// <summary>Field 7: link_action_id (Option<tstr>)</summary>
+    public string? LinkActionId { get; set; }
+    /// <summary>Field 8: link_collection_id (Option<tstr>)</summary>
+    public string? LinkCollectionId { get; set; }
+    /// <summary>Field 9: link_title_field (Option<tstr>)</summary>
+    public string? LinkTitleField { get; set; }
+    /// <summary>Field 10: link_target_path (Option<StatePath>)</summary>
+    public StatePath? LinkTargetPath { get; set; }
+    /// <summary>Field 11: aside_slot (Option<tstr>)</summary>
+    public string? AsideSlot { get; set; }
+    /// <summary>Field 12: meta_slot (Option<tstr>)</summary>
+    public string? MetaSlot { get; set; }
+    /// <summary>Field 13: version_path (Option<StatePath>)</summary>
+    public StatePath? VersionPath { get; set; }
+    /// <summary>Field 14: dictation_disabled_reason (Option<BindRef>)</summary>
+    public BindRef? DictationDisabledReason { get; set; }
+    /// <summary>Field 15: focus_path (Option<StatePath>)</summary>
+    public StatePath? FocusPath { get; set; }
+    /// <summary>Field 16: doc_id (Option<BindRef>)</summary>
+    public BindRef? DocId { get; set; }
+    /// <summary>Field 17: writable (Option<BindRef>)</summary>
+    public BindRef? Writable { get; set; }
+    /// <summary>Field 18: handles_path (Option<StatePath>)</summary>
+    public StatePath? HandlesPath { get; set; }
+    /// <summary>Field 19: version_map_path (Option<StatePath>)</summary>
+    public StatePath? VersionMapPath { get; set; }
+    /// <summary>Field 20: pending_title (Option<BindRef>)</summary>
+    public BindRef? PendingTitle { get; set; }
+    /// <summary>Field 21: access_path (Option<StatePath>)</summary>
+    public StatePath? AccessPath { get; set; }
+    /// <summary>Field 22: reissue_action_id (Option<tstr>)</summary>
+    public string? ReissueActionId { get; set; }
+    /// <summary>Field 23: creating_path (Option<StatePath>)</summary>
+    public StatePath? CreatingPath { get; set; }
+    /// <summary>Field 24: create_action_id (Option<tstr>)</summary>
+    public string? CreateActionId { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, DocPath.ToValue());
+        if (ReadOnly != null) map.Set(1, ReadOnly.ToValue());
+        if (Placeholder != null) map.Set(2, Placeholder.ToValue());
+        map.Set(3, TfValue.Bool(Toolbar));
+        if (ModePath != null) map.Set(4, ModePath.ToValue());
+        if (StatusPath != null) map.Set(5, StatusPath.ToValue());
+        map.Set(6, TfValue.Bool(Dictation));
+        if (LinkActionId != null) map.Set(7, TfValue.Text(LinkActionId));
+        if (LinkCollectionId != null) map.Set(8, TfValue.Text(LinkCollectionId));
+        if (LinkTitleField != null) map.Set(9, TfValue.Text(LinkTitleField));
+        if (LinkTargetPath != null) map.Set(10, LinkTargetPath.ToValue());
+        if (AsideSlot != null) map.Set(11, TfValue.Text(AsideSlot));
+        if (MetaSlot != null) map.Set(12, TfValue.Text(MetaSlot));
+        if (VersionPath != null) map.Set(13, VersionPath.ToValue());
+        if (DictationDisabledReason != null) map.Set(14, DictationDisabledReason.ToValue());
+        if (FocusPath != null) map.Set(15, FocusPath.ToValue());
+        if (DocId != null) map.Set(16, DocId.ToValue());
+        if (Writable != null) map.Set(17, Writable.ToValue());
+        if (HandlesPath != null) map.Set(18, HandlesPath.ToValue());
+        if (VersionMapPath != null) map.Set(19, VersionMapPath.ToValue());
+        if (PendingTitle != null) map.Set(20, PendingTitle.ToValue());
+        if (AccessPath != null) map.Set(21, AccessPath.ToValue());
+        if (ReissueActionId != null) map.Set(22, TfValue.Text(ReissueActionId));
+        if (CreatingPath != null) map.Set(23, CreatingPath.ToValue());
+        if (CreateActionId != null) map.Set(24, TfValue.Text(CreateActionId));
+        return map;
+    }
+}
+
+/// <summary>DocHistory component (tag 0x0614, §§8 Specialized)</summary>
+public sealed class DocHistory : Component {
+    public const ushort Tag = 0x0614;
+    public override ushort ComponentTag => Tag;
+
+    /// <summary>Field 0: doc_path (StatePath)</summary>
+    public StatePath DocPath { get; set; } = null!;
+    /// <summary>Field 1: version_path (StatePath)</summary>
+    public StatePath VersionPath { get; set; } = null!;
+    /// <summary>Field 2: doc_id (Option<BindRef>)</summary>
+    public BindRef? DocId { get; set; }
+    /// <summary>Field 3: handles_path (Option<StatePath>)</summary>
+    public StatePath? HandlesPath { get; set; }
+    /// <summary>Field 4: version_map_path (Option<StatePath>)</summary>
+    public StatePath? VersionMapPath { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, DocPath.ToValue());
+        map.Set(1, VersionPath.ToValue());
+        if (DocId != null) map.Set(2, DocId.ToValue());
+        if (HandlesPath != null) map.Set(3, HandlesPath.ToValue());
+        if (VersionMapPath != null) map.Set(4, VersionMapPath.ToValue());
+        return map;
+    }
+}
+
 /// <summary>StepProgress component (tag 0x060F, §§8 Specialized)</summary>
 public sealed class StepProgress : Component {
     public const ushort Tag = 0x060F;
@@ -11505,6 +10989,40 @@ public sealed class StepProgress : Component {
         map.Set(1, CurrentIdPath.ToValue());
         map.Set(2, Variant.ToWire());
         map.Set(3, TfValue.Bool(ClickableCompleted));
+        return map;
+    }
+}
+
+/// <summary>RelationGraph component (tag 0x0703, §§9 Domain-specific)</summary>
+public sealed class RelationGraph : Component {
+    public const ushort Tag = 0x0703;
+    public override ushort ComponentTag => Tag;
+
+    public const string HandlerNodeClick = "node_click";
+    public const string HandlerEdgeClick = "edge_click";
+    public const string HandlerDeselect = "deselect";
+
+    /// <summary>Field 0: nodes_path (StatePath)</summary>
+    public StatePath NodesPath { get; set; } = null!;
+    /// <summary>Field 1: edges_path (StatePath)</summary>
+    public StatePath EdgesPath { get; set; } = null!;
+    /// <summary>Field 2: layout (Enum<GraphLayout>)</summary>
+    public GraphLayout Layout { get; set; }
+    /// <summary>Field 3: interactive (bool)</summary>
+    public bool Interactive { get; set; } = false;
+    /// <summary>Field 4: max_nodes (u32)</summary>
+    public uint MaxNodes { get; set; } = 0;
+    /// <summary>Field 5: selected_path (Option<StatePath>)</summary>
+    public StatePath? SelectedPath { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, NodesPath.ToValue());
+        map.Set(1, EdgesPath.ToValue());
+        map.Set(2, Layout.ToWire());
+        map.Set(3, TfValue.Bool(Interactive));
+        map.Set(4, TfValue.UInt(MaxNodes));
+        if (SelectedPath != null) map.Set(5, SelectedPath.ToValue());
         return map;
     }
 }

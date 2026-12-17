@@ -22,7 +22,7 @@ const PERM_STT: &str = "stt";
 
 /// Rozszerzenie nazwy pliku z MIME - backend STT rozpoznaje format po nazwie
 /// pliku (gateway multipart robi to samo).
-fn filename_for_mime(mime: &str) -> &'static str {
+pub(crate) fn filename_for_mime(mime: &str) -> &'static str {
     match mime {
         "audio/wav" | "audio/x-wav" | "audio/wave" => "audio.wav",
         "audio/ogg" | "audio/opus" => "audio.ogg",
@@ -182,6 +182,7 @@ pub fn stt_transcribe_v1(
             None,
             call_provenance.origin,
             call_provenance.actor_for(&addon_id),
+            false,
         ))
     });
 

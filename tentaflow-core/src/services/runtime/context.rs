@@ -101,6 +101,9 @@ pub struct ExecutionContext {
     /// `CallProvenance::nested_in_run`). Copied onto `FlowRequestMeta` when a
     /// model resolves onto a flow, so the nested run takes no SLA slot.
     pub nested_in_run: bool,
+    /// See `CallProvenance::exact_model`: STT refuses instead of falling back
+    /// to any local service.
+    pub exact_model: bool,
 }
 
 /// Reasons an `enter_*` call refused to descend further. Always actionable
@@ -138,6 +141,7 @@ impl ExecutionContext {
             alias_stack: Vec::new(),
             route_metadata: RouteMetadata::default(),
             nested_in_run: false,
+            exact_model: false,
         }
     }
 

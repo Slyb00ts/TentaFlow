@@ -1,36 +1,36 @@
 // =============================================================================
 // File: addons/notes/src/ui_graph.rs
-// Purpose: Graph view of the Notes addon (mockup n02). Three columns:
-//          filters (260px) | RelationGraph canvas (grows) | node detail
-//          (300px, Inspector slot). Nodes and edges are built from the
-//          addon's OWN SQLite through the read ACL (db::graph_*), so the
-//          view never bypasses note access control.
-//          Everything except the detail slot is state-driven: filter and
-//          selection changes go out as StatePatch, so the force layout in
-//          <tf-relation-graph> keeps its physics/selection across updates.
+// Purpose: Graph tab of the Notes workspace (mockup n02). Three columns:
+//          filters | RelationGraph canvas (grows) | node detail (Inspector
+//          slot). Nodes and edges are built from the addon's OWN SQLite
+//          through the read ACL (db::graph_*), so the view never bypasses
+//          note access control. The filters live in the browser's
+//          `__ui.g_*` paths and ride along with every graph action; data and
+//          selection changes go out as StatePatch, so the force layout keeps
+//          its physics across updates.
 // =============================================================================
 
+use crate::errors::NotesError;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{json, Value as JsonValue};
 
-use tentaflow_addon_sdk::ui_v1::{self as ui, backend, bound, lit, state_path};
+use tentaflow_addon_sdk::ui_v1::{self as ui, bound, lit, lit_value, state_path};
 use tentaflow_addon_sdk::ui_v1::{
-    Accessibility, Avatar, AvatarRef, AvatarShape, AvatarSize, Button, ButtonSize,
-    ButtonVariant, Callout, Card, CardVariant, Chip, ChipVariant, Cluster, Component, Density,
-    DimensionToken, EmptyState, EmptyStateVariant, EventKind, FieldMap, Flex, FlexAlign,
-    FlexDirection, FlexJustify, FlexWrap, Heading, IconName, Inspector,
-    PatchOp, PatchOpKind, SegmentOption, SegmentSize, SegmentedControl, SelectValue,
-    ShadowToken, Slider, SliderMark, Spacing, StateEntry, Text, TextStyle,
-    Toggle, TogglePosition, ToggleSize, Tone, Value as CborValue, ValueFormat,
+    Accessibility, Avatar, AvatarRef, AvatarShape, AvatarSize, ButtonVariant, Callout, Card,
+    CardVariant, Chip, ChipVariant, Cluster, Component, DimensionToken, EmptyState,
+    EmptyStateVariant, EventKind, Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
+    GraphLayout, Handler, Heading, IconName, Inspector, PatchOp, PatchOpKind, RelationGraph,
+    ShadowToken, Slider, SliderMark, Spacing, StateEntry, Text, TextStyle, Toggle, TogglePosition,
+    ToggleSize, Tone, Value as CborValue, ValueFormat,
 };
-use tentaflow_sdk_spec::encode_to_value;
 
 use crate::analysis;
 use crate::db::{self, GraphLinkRow, GraphMentionRow, GraphNoteRow, UserCtx};
 use crate::ui::{
-    backend_params, entity_tone, error_fragment, icon, merge_suggestion_card, panel_style,
-    scope_badge, send_slot, send_state_patch, text_c, Session,
+    backend_handler, button, column, entity_tone, error_fragment, icon, on, open_note_handler,
+    open_note_literal, panel_style, scope_badge, send_slot, send_state_patch, set_op, t, t_with,
+    tested, text_c, title_or_untitled, tr, with_visible_bound,
 };
 
 pub const SLOT_DETAIL: &str = "graph-detail";
@@ -38,28 +38,43 @@ pub const SLOT_DETAIL: &str = "graph-detail";
 /// Component cap of tf-relation-graph (max_nodes) - the build prunes to it.
 pub const MAX_GRAPH_NODES: usize = 500;
 
-/// RelationGraph wire tag (catalog §0x0703 - FieldMap-validated, no typed
-/// struct in the spec).
-const RELATION_GRAPH_TAG: u16 = 0x0703;
-
 // Graph state paths. gr.nodes / gr.edges feed the RelationGraph component;
-// the rest drive the state-bound filter controls and the counter pill.
+// the rest drive the counter and the filter counts.
 const SP_G_NODES: &str = "gr.nodes";
 const SP_G_EDGES: &str = "gr.edges";
-const SP_G_COUNTER: &str = "gr.counter";
 const SP_G_SELECTED: &str = "gr.selected";
-const SP_G_MIN_WEIGHT: &str = "gr.min_weight";
-const SP_G_DEPTH: &str = "gr.depth";
+const SP_G_SHOWN: &str = "gr.shown";
+const SP_G_TOTAL: &str = "gr.total";
+const SP_G_EDGE_COUNT: &str = "gr.edge_count";
+const SP_G_TRUNCATED: &str = "gr.truncated";
+const SP_G_WHOLE: &str = "gr.whole";
+const SP_G_LLM_MISSING: &str = "gr.llm_missing";
+const SP_G_EMB_MISSING: &str = "gr.emb_missing";
+
+// Filter paths, written by the browser only.
+const UI_G_DEPTH: &str = "__ui.g_depth";
+const UI_G_MIN_WEIGHT: &str = "__ui.g_min_weight";
 
 const SCOPES: [&str; 4] = ["mine", "shared", "group", "org"];
 const TYPES: [&str; 5] = ["person", "project", "company", "topic", "note"];
 
-fn scope_path(scope: &str) -> String {
-    format!("gr.scope.{scope}")
-}
+/// Every filter path; each graph action carries them all.
+pub(crate) const G_PATHS: [&str; 11] = [
+    "__ui.g_mine",
+    "__ui.g_shared",
+    "__ui.g_group",
+    "__ui.g_org",
+    "__ui.g_person",
+    "__ui.g_project",
+    "__ui.g_company",
+    "__ui.g_topic",
+    "__ui.g_note",
+    UI_G_DEPTH,
+    UI_G_MIN_WEIGHT,
+];
 
-fn type_path(t: &str) -> String {
-    format!("gr.type.{t}")
+fn filter_path(key: &str) -> String {
+    format!("__ui.g_{key}")
 }
 
 fn count_path(key: &str) -> String {
@@ -78,7 +93,7 @@ pub struct GraphInput {
     pub links: Vec<GraphLinkRow>,
 }
 
-/// Filter state of the graph view (mirrors the session).
+/// Filter state of the graph view (the browser's `__ui.g_*` paths).
 #[derive(Debug, Clone)]
 pub struct GraphFilters {
     pub mine: bool,
@@ -147,7 +162,7 @@ pub struct GEdge {
 pub struct GraphView {
     pub nodes: Vec<GNode>,
     pub edges: Vec<GEdge>,
-    /// Node count BEFORE the 500 cap ("pokazano X z Y").
+    /// Node count BEFORE the 500 cap.
     pub total_nodes: usize,
     /// Accessible note counts per bucket [mine, shared, group, org] -
     /// independent of the scope toggles.
@@ -232,11 +247,17 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
         if !seen_pairs.insert((m.note_id.as_str(), m.entity_id.as_str())) {
             continue;
         }
-        let e = entities
-            .entry(m.entity_id.as_str())
-            .or_insert((m.name.as_str(), m.entity_type.as_str(), 0));
+        let e = entities.entry(m.entity_id.as_str()).or_insert((
+            m.name.as_str(),
+            m.entity_type.as_str(),
+            0,
+        ));
         e.2 += 1;
-        mention_pairs.push((m.note_id.as_str(), m.entity_id.as_str(), m.entity_type.as_str()));
+        mention_pairs.push((
+            m.note_id.as_str(),
+            m.entity_id.as_str(),
+            m.entity_type.as_str(),
+        ));
     }
 
     for (_, etype, _) in entities.values() {
@@ -250,11 +271,9 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
         for n in &kept_notes {
             nodes.push(GNode {
                 id: note_node_id(&n.id),
-                label: if n.title.is_empty() {
-                    "(bez tytułu)".to_string()
-                } else {
-                    n.title.clone()
-                },
+                // An empty title is shown in the reader's language when
+                // serialized.
+                label: n.title.clone(),
                 node_type: "note".to_string(),
                 tone: Tone::Primary,
                 updated_at: n.updated_at,
@@ -330,7 +349,11 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
                 target: note_node_id(&b),
                 kind: l.kind.clone(),
                 weight: l.weight,
-                label: if dashed { Some(format!("{percent}%")) } else { None },
+                label: if dashed {
+                    Some(format!("{percent}%"))
+                } else {
+                    None
+                },
                 tone: Tone::Primary,
                 dashed,
                 reason: l.reason.clone(),
@@ -342,8 +365,14 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
     if !f.selected.is_empty() && node_ids.contains(f.selected.as_str()) {
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
         for e in &edges {
-            adjacency.entry(e.source.as_str()).or_default().push(e.target.as_str());
-            adjacency.entry(e.target.as_str()).or_default().push(e.source.as_str());
+            adjacency
+                .entry(e.source.as_str())
+                .or_default()
+                .push(e.target.as_str());
+            adjacency
+                .entry(e.target.as_str())
+                .or_default()
+                .push(e.source.as_str());
         }
         let mut depth: HashMap<&str, usize> = HashMap::new();
         depth.insert(f.selected.as_str(), 0);
@@ -391,48 +420,83 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
     view
 }
 
-/// Counter pill text: "Graf: X nodów · Y krawędzi", with the truncation form
-/// "pokazano X z Y" once the 500-node cap kicked in.
-pub fn counter_text(view: &GraphView) -> String {
-    let shown = view.nodes.len();
-    let edges = view.edges.len();
-    let edge_word = db::plural_pl(edges, "krawędź", "krawędzie", "krawędzi");
-    if view.total_nodes > shown {
-        format!(
-            "Graf: pokazano {shown} z {} {} · {edges} {edge_word}",
-            view.total_nodes,
-            db::plural_pl(view.total_nodes, "noda", "nodów", "nodów"),
-        )
-    } else {
-        format!(
-            "Graf: {shown} {} · {edges} {edge_word}",
-            db::plural_pl(shown, "nod", "nody", "nodów"),
-        )
-    }
-}
-
 // =============================================================================
-// Session → filters, data loading
+// Browser filters, data loading
 // =============================================================================
 
-pub fn filters_from_session(sess: &Session) -> GraphFilters {
+/// Filters from the `__ui.g_*` paths of an action (defaults where absent).
+pub fn filters_from_params(params: &JsonValue, selected: &str) -> GraphFilters {
+    let d = GraphFilters::default();
+    let flag = |key: &str, default: bool| {
+        params
+            .get(filter_path(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(default)
+    };
+    let number = |path: &str| params.get(path).and_then(|v| v.as_f64());
     GraphFilters {
-        mine: sess.g_mine,
-        shared: sess.g_shared,
-        group: sess.g_group,
-        org: sess.g_org,
-        person: sess.g_person,
-        project: sess.g_project,
-        company: sess.g_company,
-        topic: sess.g_topic,
-        note: sess.g_note,
-        min_weight: sess.g_min_weight,
-        depth: sess.g_depth.clamp(1, 3) as usize,
-        selected: sess.g_selected.clone(),
+        mine: flag("mine", d.mine),
+        shared: flag("shared", d.shared),
+        group: flag("group", d.group),
+        org: flag("org", d.org),
+        person: flag("person", d.person),
+        project: flag("project", d.project),
+        company: flag("company", d.company),
+        topic: flag("topic", d.topic),
+        note: flag("note", d.note),
+        min_weight: number(UI_G_MIN_WEIGHT)
+            .unwrap_or(d.min_weight)
+            .clamp(0.0, 1.0),
+        depth: number(UI_G_DEPTH)
+            .map(|v| v.round().clamp(1.0, 3.0) as usize)
+            .unwrap_or(d.depth),
+        selected: selected.to_string(),
     }
 }
 
-fn load_input(ctx: &UserCtx) -> Result<GraphInput, String> {
+/// The browser defaults of the filters.
+pub(crate) fn ui_defaults() -> Vec<StateEntry> {
+    let d = GraphFilters::default();
+    let flags = [
+        ("mine", d.mine),
+        ("shared", d.shared),
+        ("group", d.group),
+        ("org", d.org),
+        ("person", d.person),
+        ("project", d.project),
+        ("company", d.company),
+        ("topic", d.topic),
+        ("note", d.note),
+    ];
+    let mut out: Vec<StateEntry> = flags
+        .iter()
+        .map(|(k, v)| StateEntry {
+            path: state_path(&filter_path(k)),
+            value: CborValue::Bool(*v),
+        })
+        .collect();
+    out.push(StateEntry {
+        path: state_path(UI_G_DEPTH),
+        value: CborValue::F64(d.depth as f64),
+    });
+    out.push(StateEntry {
+        path: state_path(UI_G_MIN_WEIGHT),
+        value: CborValue::F64(d.min_weight),
+    });
+    out
+}
+
+/// Backend handler of a graph action with every filter path.
+fn graph_handler(action_id: &str) -> Handler {
+    backend_handler(action_id, Vec::new(), &G_PATHS)
+}
+
+/// Reload of the graph with the current filters (tab entry, filter change).
+pub(crate) fn refresh_handler() -> Handler {
+    graph_handler("graph_refresh")
+}
+
+fn load_input(ctx: &UserCtx) -> Result<GraphInput, NotesError> {
     let notes = db::graph_notes(ctx)?;
     let ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
     let mentions = db::graph_mentions(ctx, &ids);
@@ -442,6 +506,209 @@ fn load_input(ctx: &UserCtx) -> Result<GraphInput, String> {
         mentions,
         links,
     })
+}
+
+// =============================================================================
+// Neighbourhood of the open note (context panel, tab Graf)
+// =============================================================================
+
+const SP_NB_NODES: &str = "ctxg.nodes";
+const SP_NB_EDGES: &str = "ctxg.edges";
+/// The note picked on the canvas: `{id, title}`, shown while the flag is
+/// set (the renderer hides only on an explicit false).
+const SP_NB_PICK: &str = "ctxg.pick";
+const SP_NB_PICKED: &str = "ctxg.picked";
+/// Neighbours drawn around the note; the panel reads no more for the graph.
+const MAX_NEIGHBOURS: usize = 48;
+
+/// A note next to the open one: linked (either way) or similar.
+pub(crate) struct NoteNeighbour<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    /// Similarity weight; None = a written link.
+    pub similarity: Option<f64>,
+}
+
+/// The open note, the notes next to it and the entities it mentions, built
+/// from what the context panel has already read (no query of its own).
+pub(crate) fn neighbourhood_state(
+    center_id: &str,
+    center_title: &str,
+    notes: &[NoteNeighbour<'_>],
+    entities: &[db::NoteEntity],
+) -> Vec<StateEntry> {
+    let center = note_node_id(center_id);
+    let mut nodes = vec![GNode {
+        id: center.clone(),
+        label: center_title.to_string(),
+        node_type: "note".into(),
+        tone: Tone::Primary,
+        updated_at: 0,
+        mention_count: 0,
+    }];
+    let mut edges = Vec::new();
+    let mut seen: HashSet<String> = HashSet::from([center.clone()]);
+    let edge = |target: &str, tone: Tone, weight: f64, dashed: bool| GEdge {
+        id: format!("{center}>{target}"),
+        source: center.clone(),
+        target: target.to_string(),
+        kind: String::new(),
+        weight,
+        label: None,
+        tone,
+        dashed,
+        reason: String::new(),
+    };
+    for n in notes {
+        if nodes.len() > MAX_NEIGHBOURS {
+            break;
+        }
+        let id = note_node_id(n.id);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        edges.push(match n.similarity {
+            None => edge(&id, Tone::Primary, 1.0, false),
+            Some(w) => edge(&id, Tone::Neutral, w, true),
+        });
+        nodes.push(GNode {
+            id,
+            label: n.title.to_string(),
+            node_type: "note".into(),
+            tone: Tone::Neutral,
+            updated_at: 0,
+            mention_count: 0,
+        });
+    }
+    for e in entities {
+        if nodes.len() > MAX_NEIGHBOURS {
+            break;
+        }
+        let id = entity_node_id(&e.id);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let tone = entity_tone(&e.entity_type);
+        edges.push(edge(&id, tone, 0.5, false));
+        nodes.push(GNode {
+            id,
+            label: e.name.clone(),
+            node_type: e.entity_type.clone(),
+            tone,
+            updated_at: 0,
+            mention_count: 0,
+        });
+    }
+    vec![
+        StateEntry {
+            path: state_path(SP_NB_NODES),
+            value: nodes_value(&nodes),
+        },
+        StateEntry {
+            path: state_path(SP_NB_EDGES),
+            value: edges_value(&edges),
+        },
+        StateEntry {
+            path: state_path(SP_NB_PICKED),
+            value: CborValue::Bool(false),
+        },
+    ]
+}
+
+/// The neighbourhood canvas; a picked note shows under it with the way to
+/// open it (a click on the canvas carries the node id to the backend only).
+pub(crate) fn neighbourhood_component() -> Component {
+    let mut graph = RelationGraph {
+        nodes_path: state_path(SP_NB_NODES),
+        edges_path: state_path(SP_NB_EDGES),
+        layout: GraphLayout::ForceDirected,
+        interactive: true,
+        max_nodes: (MAX_NEIGHBOURS + 1) as u32,
+        selected_path: None,
+    }
+    .into_component("ws-ctx-graph")
+    .expect("RelationGraph encode");
+    graph.handlers = Some(on(
+        EventKind::NodeClick,
+        backend_handler("ctx_graph_pick", Vec::new(), &[]),
+    ));
+    graph.a11y = Some(Accessibility {
+        label: Some(t("notes.graph.canvas")),
+        ..Default::default()
+    });
+    let mut canvas = col_box(vec![tested(graph, "ws-ctx-graph")]);
+    canvas.style = Some(ui::BoxStyle {
+        height: Some(DimensionToken::Px { value: 320 }),
+        ..Default::default()
+    });
+    let canvas = canvas
+        .into_component("ws-ctx-graph-box")
+        .expect("Box encode");
+    let pick = with_visible_bound(
+        tested(
+            column(
+                "ws-ctx-graph-pick",
+                vec![
+                    text_c(
+                        "ws-ctx-graph-pick-title",
+                        bound(&format!("{SP_NB_PICK}.title")),
+                        TextStyle::BodyStrong,
+                        None,
+                    ),
+                    button(
+                        "ws-ctx-graph-open",
+                        t("notes.graph.open_note"),
+                        ButtonVariant::Primary,
+                        Tone::Primary,
+                        Some(IconName::FileText),
+                        open_note_handler(bound(&format!("{SP_NB_PICK}.id"))),
+                    ),
+                ],
+                Spacing::Xs,
+            ),
+            "ws-ctx-graph-pick",
+        ),
+        SP_NB_PICKED,
+    );
+    column("ws-ctx-graph-col", vec![canvas, pick], Spacing::Sm)
+}
+
+/// A node picked in the neighbourhood: a note the reader may open shows
+/// under the canvas, anything else clears the pick.
+pub fn action_ctx_graph_pick(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    let note = params
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .and_then(|id| id.strip_prefix("n:"));
+    let picked = match note {
+        Some(id) => match db::get_note(ctx, id) {
+            Ok(n) => n,
+            Err(e) => return crate::ui::fail(&e),
+        },
+        None => None,
+    };
+    let ops = match picked {
+        Some(n) => vec![
+            set_op(
+                SP_NB_PICK,
+                text_map(vec![
+                    ("id", CborValue::Text(n.id.clone())),
+                    (
+                        "title",
+                        CborValue::Text(if n.title.is_empty() {
+                            tr("notes.workspace.untitled")
+                        } else {
+                            n.title.clone()
+                        }),
+                    ),
+                ]),
+            ),
+            set_op(SP_NB_PICKED, CborValue::Bool(true)),
+        ],
+        None => vec![set_op(SP_NB_PICKED, CborValue::Bool(false))],
+    };
+    send_state_patch(ops);
+    json!({"ok": true})
 }
 
 // =============================================================================
@@ -476,7 +743,14 @@ fn nodes_value(nodes: &[GNode]) -> CborValue {
             .map(|n| {
                 text_map(vec![
                     ("id", CborValue::Text(n.id.clone())),
-                    ("label", CborValue::Text(n.label.clone())),
+                    (
+                        "label",
+                        CborValue::Text(if n.label.is_empty() {
+                            tr("notes.workspace.untitled")
+                        } else {
+                            n.label.clone()
+                        }),
+                    ),
                     ("node_type", CborValue::Text(n.node_type.clone())),
                     ("tone", CborValue::Text(tone_text(n.tone).to_string())),
                 ])
@@ -516,19 +790,17 @@ fn count_entries(view: &GraphView) -> Vec<(String, CborValue)> {
     for (i, scope) in SCOPES.iter().enumerate() {
         out.push((
             count_path(scope),
-            CborValue::Text(view.scope_counts[i].to_string()),
+            CborValue::U64(view.scope_counts[i] as u64),
         ));
     }
     for (i, t) in TYPES.iter().enumerate() {
-        out.push((
-            count_path(t),
-            CborValue::Text(view.type_counts[i].to_string()),
-        ));
+        out.push((count_path(t), CborValue::U64(view.type_counts[i] as u64)));
     }
     out
 }
 
-fn data_state_entries(view: &GraphView, sess: &Session) -> Vec<StateEntry> {
+fn data_state_entries(view: &GraphView, selected: &str) -> Vec<StateEntry> {
+    let truncated = view.total_nodes > view.nodes.len();
     let mut entries = vec![
         StateEntry {
             path: state_path(SP_G_NODES),
@@ -539,12 +811,28 @@ fn data_state_entries(view: &GraphView, sess: &Session) -> Vec<StateEntry> {
             value: edges_value(&view.edges),
         },
         StateEntry {
-            path: state_path(SP_G_COUNTER),
-            value: CborValue::Text(counter_text(view)),
+            path: state_path(SP_G_SHOWN),
+            value: CborValue::U64(view.nodes.len() as u64),
+        },
+        StateEntry {
+            path: state_path(SP_G_TOTAL),
+            value: CborValue::U64(view.total_nodes as u64),
+        },
+        StateEntry {
+            path: state_path(SP_G_EDGE_COUNT),
+            value: CborValue::U64(view.edges.len() as u64),
+        },
+        StateEntry {
+            path: state_path(SP_G_TRUNCATED),
+            value: CborValue::Bool(truncated),
+        },
+        StateEntry {
+            path: state_path(SP_G_WHOLE),
+            value: CborValue::Bool(!truncated),
         },
         StateEntry {
             path: state_path(SP_G_SELECTED),
-            value: CborValue::Text(sess.g_selected.clone()),
+            value: CborValue::Text(selected.to_string()),
         },
     ];
     for (path, value) in count_entries(view) {
@@ -556,37 +844,37 @@ fn data_state_entries(view: &GraphView, sess: &Session) -> Vec<StateEntry> {
     entries
 }
 
-/// StatePatch with fresh nodes/edges/counter/counts + selection - everything
-/// the state-bound graph UI needs after a filter or selection change.
-pub fn push_graph_data(view: &GraphView, sess: &Session) {
-    let mut ops: Vec<PatchOp> = data_state_entries(view, sess)
-        .into_iter()
-        .map(|e| PatchOp {
-            path: e.path,
-            op: PatchOpKind::Set { value: e.value },
-        })
-        .collect();
-    ops.push(PatchOp {
-        path: state_path(SP_G_MIN_WEIGHT),
-        op: PatchOpKind::Set {
-            value: CborValue::F64(sess.g_min_weight),
-        },
-    });
-    ops.push(PatchOp {
-        path: state_path(SP_G_DEPTH),
-        op: PatchOpKind::Set {
-            value: CborValue::F64(sess.g_depth as f64),
-        },
-    });
-    send_state_patch(ops);
+/// StatePatch with fresh nodes/edges/counter/counts + selection.
+fn push_graph_data(view: &GraphView, selected: &str) {
+    send_state_patch(
+        data_state_entries(view, selected)
+            .into_iter()
+            .map(|e| PatchOp {
+                path: e.path,
+                op: PatchOpKind::Set { value: e.value },
+            })
+            .collect(),
+    );
+}
+
+/// Initial panel state of the graph: empty data, loaded on the first entry.
+pub fn initial_graph_state() -> Vec<StateEntry> {
+    let mut out = data_state_entries(&GraphView::default(), "");
+    for path in [SP_G_LLM_MISSING, SP_G_EMB_MISSING] {
+        out.push(StateEntry {
+            path: state_path(path),
+            value: CborValue::Bool(false),
+        });
+    }
+    out
 }
 
 // =============================================================================
-// Shell (graph mode)
+// Graph tab subtree
 // =============================================================================
 
-fn overline(id: &str, label: &str) -> Component {
-    text_c(id, lit(label), TextStyle::Overline, Some(Tone::Primary))
+fn overline(id: &str, key: &str) -> Component {
+    text_c(id, t(key), TextStyle::Overline, Some(Tone::Primary))
 }
 
 fn col_box(children: Vec<Component>) -> ui::Box {
@@ -603,14 +891,34 @@ fn col_box(children: Vec<Component>) -> ui::Box {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
 }
 
+fn spread_row(id: String, children: Vec<Component>) -> Component {
+    Flex {
+        direction: FlexDirection::Row,
+        gap: Spacing::Sm,
+        justify: FlexJustify::SpaceBetween,
+        align: FlexAlign::Center,
+        wrap: FlexWrap::NoWrap,
+        children,
+        padding: None,
+        background: None,
+        radius: None,
+        style: None,
+        responsive: None,
+    }
+    .into_component(id)
+    .expect("Flex encode")
+}
+
 /// Toggle row of the scope section: label + toggle left, bound count right.
-fn scope_row(index: usize, scope: &str, label: &str) -> Component {
+fn scope_row(index: usize, scope: &str) -> Component {
+    let path = filter_path(scope);
     let mut toggle = Toggle {
-        bind_path: state_path(&scope_path(scope)),
-        label: Some(lit(label)),
+        bind_path: state_path(&path),
+        label: Some(t(&format!("notes.graph.scope_{scope}"))),
         hint: None,
         size: ToggleSize::Sm,
         tone: Tone::Primary,
@@ -619,20 +927,14 @@ fn scope_row(index: usize, scope: &str, label: &str) -> Component {
     }
     .into_component(format!("g-scope-{index}"))
     .expect("Toggle encode");
-    toggle.handlers = Some(backend_params(
-        EventKind::Change,
-        "graph_scope",
-        vec![("scope", CborValue::Text(scope.to_string()))],
-    ));
-
-    Flex {
-        direction: FlexDirection::Row,
-        gap: Spacing::Sm,
-        justify: FlexJustify::SpaceBetween,
-        align: FlexAlign::Center,
-        wrap: FlexWrap::NoWrap,
-        children: vec![
-            toggle,
+    toggle.bind = Some(ui::BindSpec::TwoWay {
+        path: state_path(&path),
+    });
+    toggle.handlers = Some(on(EventKind::Change, refresh_handler()));
+    spread_row(
+        format!("g-scope-{index}-row"),
+        vec![
+            tested(toggle, &format!("g-scope-{scope}")),
             text_c(
                 &format!("g-scope-{index}-cnt"),
                 bound(&count_path(scope)),
@@ -640,22 +942,15 @@ fn scope_row(index: usize, scope: &str, label: &str) -> Component {
                 Some(Tone::Muted),
             ),
         ],
-        padding: None,
-        background: None,
-        radius: None,
-        style: None,
-        responsive: None,
-    }
-    .into_component(format!("g-scope-{index}-row"))
-    .expect("Flex encode")
+    )
 }
 
-/// Checkbox row of the entity-type section, with the type-colored dot chip
-/// aesthetic delegated to the count/dot on the right.
-fn type_row(index: usize, t: &str, label: &str, tone: Tone) -> Component {
+/// Checkbox row of the entity-type section with its colored count chip.
+fn type_row(index: usize, ty: &str, tone: Tone) -> Component {
+    let path = filter_path(ty);
     let mut checkbox = ui::Checkbox {
-        bind_path: state_path(&type_path(t)),
-        label: Some(lit(label)),
+        bind_path: state_path(&path),
+        label: Some(t(&format!("notes.graph.types_{ty}"))),
         hint: None,
         indeterminate: None,
         disabled: None,
@@ -663,54 +958,69 @@ fn type_row(index: usize, t: &str, label: &str, tone: Tone) -> Component {
     }
     .into_component(format!("g-type-{index}"))
     .expect("Checkbox encode");
-    checkbox.handlers = Some(backend_params(
-        EventKind::Change,
-        "graph_type",
-        vec![("t", CborValue::Text(t.to_string()))],
-    ));
-
+    checkbox.bind = Some(ui::BindSpec::TwoWay {
+        path: state_path(&path),
+    });
+    checkbox.handlers = Some(on(EventKind::Change, refresh_handler()));
     let dot = Chip {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
-        label: bound(&count_path(t)),
+        label: bound(&count_path(ty)),
         icon: None,
         avatar: None,
         selected: None,
         removable: false,
         dot: Some(tone),
+        prefix: None,
     }
     .into_component(format!("g-type-{index}-cnt"))
     .expect("Chip encode");
+    spread_row(
+        format!("g-type-{index}-row"),
+        vec![tested(checkbox, &format!("g-type-{ty}")), dot],
+    )
+}
 
-    Flex {
-        direction: FlexDirection::Row,
-        gap: Spacing::Sm,
-        justify: FlexJustify::SpaceBetween,
-        align: FlexAlign::Center,
-        wrap: FlexWrap::NoWrap,
-        children: vec![checkbox, dot],
-        padding: None,
-        background: None,
-        radius: None,
-        style: None,
-        responsive: None,
+fn slider(
+    id: &str,
+    path: &str,
+    min: f64,
+    max: f64,
+    step: f64,
+    label: &str,
+    percent: bool,
+) -> Component {
+    let mut s = Slider {
+        bind_path: state_path(path),
+        min,
+        max,
+        step,
+        label: Some(t(label)),
+        show_value: true,
+        format: percent.then_some(ValueFormat::Percent { decimals: 0 }),
+        marks: (!percent).then(|| {
+            (1..=3)
+                .map(|v| SliderMark {
+                    value: v as f64,
+                    label: Some(lit(v.to_string())),
+                })
+                .collect()
+        }),
+        tone: Tone::Primary,
     }
-    .into_component(format!("g-type-{index}-row"))
-    .expect("Flex encode")
+    .into_component(id)
+    .expect("Slider encode");
+    s.bind = Some(ui::BindSpec::TwoWay {
+        path: state_path(path),
+    });
+    s.handlers = Some(on(EventKind::Change, refresh_handler()));
+    tested(s, id)
 }
 
 fn filters_panel() -> Component {
-    let mut children: Vec<Component> = vec![overline("g-f-scope-h", "Zakres")];
-    for (i, (scope, label)) in [
-        ("mine", "Moje notatki"),
-        ("shared", "Udostępnione mi"),
-        ("group", "Grupa"),
-        ("org", "Organizacja"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        children.push(scope_row(i, scope, label));
+    let mut children: Vec<Component> = vec![overline("g-f-scope-h", "notes.graph.scope_title")];
+    for (i, scope) in SCOPES.iter().enumerate() {
+        children.push(scope_row(i, scope));
     }
     children.push(
         Callout {
@@ -719,10 +1029,7 @@ fn filters_panel() -> Component {
             title: None,
             content: vec![text_c(
                 "g-acl-text",
-                lit(
-                    "Graf zawiera wyłącznie notatki, do których masz dostęp - powiązania \
-                     z cudzymi prywatnymi notatkami nie istnieją w Twoim widoku.",
-                ),
+                t("notes.graph.acl"),
                 TextStyle::Caption,
                 None,
             )],
@@ -730,62 +1037,52 @@ fn filters_panel() -> Component {
         .into_component("g-acl-callout")
         .expect("Callout encode"),
     );
-
-    children.push(overline("g-f-types-h", "Typy encji"));
-    for (i, (t, label, tone)) in [
-        ("person", "Osoby", Tone::Info),
-        ("project", "Projekty", Tone::Primary),
-        ("company", "Firmy", Tone::Success),
-        ("topic", "Tematy", Tone::Warning),
-        ("note", "Notatki", Tone::Primary),
+    children.push(overline("g-f-types-h", "notes.graph.types_title"));
+    for (i, (ty, tone)) in [
+        ("person", Tone::Info),
+        ("project", Tone::Primary),
+        ("company", Tone::Success),
+        ("topic", Tone::Warning),
+        ("note", Tone::Primary),
     ]
     .iter()
     .enumerate()
     {
-        children.push(type_row(i, t, label, *tone));
+        children.push(type_row(i, ty, *tone));
     }
-
-    children.push(overline("g-f-depth-h", "Głębokość"));
-    let mut depth = Slider {
-        bind_path: state_path(SP_G_DEPTH),
-        min: 1.0,
-        max: 3.0,
-        step: 1.0,
-        label: Some(lit("od wybranego noda")),
-        show_value: true,
-        format: None,
-        marks: Some(vec![
-            SliderMark { value: 1.0, label: Some(lit("1")) },
-            SliderMark { value: 2.0, label: Some(lit("2")) },
-            SliderMark { value: 3.0, label: Some(lit("3")) },
-        ]),
-        tone: Tone::Primary,
-    }
-    .into_component("g-depth")
-    .expect("Slider encode");
-    depth.handlers = Some(backend(EventKind::Change, "graph_depth"));
-    children.push(depth);
-
-    children.push(overline("g-f-weight-h", "Minimalna siła powiązania"));
-    let mut weight = Slider {
-        bind_path: state_path(SP_G_MIN_WEIGHT),
-        min: 0.0,
-        max: 1.0,
-        step: 0.05,
-        label: Some(lit("ukryj słabsze krawędzie")),
-        show_value: true,
-        format: Some(ValueFormat::Percent { decimals: 0 }),
-        marks: None,
-        tone: Tone::Primary,
-    }
-    .into_component("g-weight")
-    .expect("Slider encode");
-    weight.handlers = Some(backend(EventKind::Change, "graph_min_weight"));
-    children.push(weight);
-
-    children.push(overline("g-f-legend-h", "Legenda krawędzi"));
-    children.push(legend_row("g-legend-solid", "──── wspólna encja"));
-    children.push(legend_row("g-legend-dash", "╌╌╌╌ podobieństwo semantyczne"));
+    children.push(overline("g-f-depth-h", "notes.graph.depth_title"));
+    children.push(slider(
+        "g-depth",
+        UI_G_DEPTH,
+        1.0,
+        3.0,
+        1.0,
+        "notes.graph.depth_hint",
+        false,
+    ));
+    children.push(overline("g-f-weight-h", "notes.graph.weight_title"));
+    children.push(slider(
+        "g-weight",
+        UI_G_MIN_WEIGHT,
+        0.0,
+        1.0,
+        0.05,
+        "notes.graph.weight_hint",
+        true,
+    ));
+    children.push(overline("g-f-legend-h", "notes.graph.legend_title"));
+    children.push(text_c(
+        "g-legend-solid",
+        t("notes.graph.legend_entity"),
+        TextStyle::Caption,
+        Some(Tone::Muted),
+    ));
+    children.push(text_c(
+        "g-legend-dash",
+        t("notes.graph.legend_similar"),
+        TextStyle::Caption,
+        Some(Tone::Muted),
+    ));
 
     let mut panel = col_box(children);
     panel.padding = Some(Spacing::Md);
@@ -797,175 +1094,148 @@ fn filters_panel() -> Component {
     panel.into_component("g-filters").expect("Box encode")
 }
 
-/// Edge-legend row (mockup uses inline SVG strokes; box-drawing glyphs keep
-/// it token-only without a raw-canvas escape hatch).
-fn legend_row(id: &str, label: &str) -> Component {
-    text_c(id, lit(label), TextStyle::Caption, Some(Tone::Muted))
-}
-
-/// The RelationGraph component (hand-built FieldMap - the catalog defines
-/// §0x0703 without a typed spec struct).
+/// The RelationGraph canvas; nodes, edges and selection are state-bound.
 fn relation_graph_component() -> Component {
-    let nodes_path = encode_to_value(&state_path(SP_G_NODES)).expect("StatePath encode");
-    let edges_path = encode_to_value(&state_path(SP_G_EDGES)).expect("StatePath encode");
-    let selected_path = encode_to_value(&state_path(SP_G_SELECTED)).expect("StatePath encode");
-    let mut handlers = backend(EventKind::NodeClick, "graph_select");
-    handlers
-        .0
-        .extend(backend(EventKind::Deselect, "graph_deselect").0);
-    Component {
-        tag: RELATION_GRAPH_TAG,
-        id: "g-canvas".to_string(),
-        fields: FieldMap(vec![
-            (0, nodes_path),
-            (1, edges_path),
-            (2, CborValue::Text("force_directed".to_string())),
-            (3, CborValue::Bool(true)),
-            (4, CborValue::U64(MAX_GRAPH_NODES as u64)),
-            (5, selected_path),
-        ]),
-        handlers: Some(handlers),
-        bind: None,
-        a11y: Some(Accessibility {
-            label: Some(lit("Graf powiązań notatek")),
-            ..Default::default()
-        }),
-        visibility: None,
-        test_id: None,
+    let mut graph = RelationGraph {
+        nodes_path: state_path(SP_G_NODES),
+        edges_path: state_path(SP_G_EDGES),
+        layout: GraphLayout::ForceDirected,
+        interactive: true,
+        max_nodes: MAX_GRAPH_NODES as u32,
+        selected_path: Some(state_path(SP_G_SELECTED)),
     }
+    .into_component("g-canvas")
+    .expect("RelationGraph encode");
+    graph.handlers = Some(ui::HandlerMap(vec![
+        (EventKind::NodeClick, graph_handler("graph_select")),
+        (EventKind::Deselect, graph_handler("graph_deselect")),
+    ]));
+    graph.a11y = Some(Accessibility {
+        label: Some(t("notes.graph.canvas")),
+        ..Default::default()
+    });
+    tested(graph, "g-canvas")
 }
 
-/// Counter pill of the topbar (graph mode only - visibility bound by ui.rs).
-pub fn topbar_counter_pill() -> Component {
-    Chip {
-        variant: ChipVariant::Soft,
-        tone: Tone::Neutral,
-        label: bound(SP_G_COUNTER),
-        icon: None,
-        avatar: None,
-        selected: None,
-        removable: false,
-        dot: Some(Tone::Success),
-    }
-    .into_component("g-topbar-pill")
-    .expect("Chip encode")
-}
-
-/// Gradient app tile from the mockup topbar - Avatar Icon with primary tone.
-pub fn app_icon_tile() -> Component {
-    Avatar {
-        source: AvatarRef::Icon {
-            icon: icon(IconName::FileText),
-        },
-        size: AvatarSize::Md,
-        shape: AvatarShape::Rounded,
-        status: None,
-        tone: Some(Tone::Primary),
-    }
-    .into_component("topbar-appicon")
-    .expect("Avatar encode")
-}
-
-pub fn app_title() -> Component {
-    Heading {
-        content: lit("Notatki"),
-        level: 3,
-        tone: None,
-        align: None,
-    }
-    .into_component("topbar-title")
-    .expect("Heading encode")
-}
-
-/// Mode switch (Notatki / Graf / Szukaj).
-pub fn mode_switch() -> Component {
-    let mut seg = SegmentedControl {
-        bind_path: state_path("mode"),
-        options: vec![
-            SegmentOption {
-                value: SelectValue::Text("notes".to_string()),
-                label: Some(lit("Notatki")),
-                icon: Some(icon(IconName::FileText)),
-                badge: None,
-            },
-            SegmentOption {
-                value: SelectValue::Text("graph".to_string()),
-                label: Some(lit("Graf")),
-                icon: Some(icon(IconName::Branch)),
-                badge: None,
-            },
-            SegmentOption {
-                value: SelectValue::Text("search".to_string()),
-                label: Some(lit("Szukaj")),
-                icon: Some(icon(IconName::Search)),
-                badge: None,
-            },
+/// Node and edge counter; the truncated form once the node cap kicked in.
+fn counter() -> Component {
+    let whole = crate::ui::shown_when(
+        text_c(
+            "g-counter",
+            t_with(
+                "notes.graph.counter",
+                vec![
+                    ("nodes", bound(SP_G_SHOWN)),
+                    ("edges", bound(SP_G_EDGE_COUNT)),
+                ],
+            ),
+            TextStyle::Caption,
+            Some(Tone::Muted),
+        ),
+        bound(SP_G_WHOLE),
+    );
+    let truncated = crate::ui::shown_when(
+        text_c(
+            "g-counter-cut",
+            t_with(
+                "notes.graph.counter_truncated",
+                vec![
+                    ("shown", bound(SP_G_SHOWN)),
+                    ("total", bound(SP_G_TOTAL)),
+                    ("edges", bound(SP_G_EDGE_COUNT)),
+                ],
+            ),
+            TextStyle::Caption,
+            Some(Tone::Warning),
+        ),
+        bound(SP_G_TRUNCATED),
+    );
+    crate::ui::row(
+        "g-counter-row",
+        vec![
+            tested(whole, "g-counter"),
+            tested(truncated, "g-counter-cut"),
+            button(
+                "g-reload",
+                t("notes.graph.reload"),
+                ButtonVariant::Ghost,
+                Tone::Neutral,
+                Some(IconName::Refresh),
+                refresh_handler(),
+            ),
         ],
-        size: SegmentSize::Md,
-        full_width: false,
-    }
-    .into_component("topbar-mode")
-    .expect("SegmentedControl encode");
-    seg.handlers = Some(backend(EventKind::Change, "set_mode"));
-    seg
+    )
 }
 
-/// Graph view subtree of the SINGLE panel shell (the host allows exactly one
-/// PanelShell per open panel, so the Notatki/Graf switch toggles state-bound
-/// visibility instead of re-sending a shell). Filters and canvas are fully
-/// state-driven; only the detail rail is a slot.
+/// One alias callout, shown while its state flag is up (the shell is built
+/// without host calls; the flags come with the panel open).
+fn readiness_callout(id: &str, tone: Tone, glyph: IconName, key: &str, flag: &str) -> Component {
+    crate::ui::with_visible_bound(
+        Callout {
+            tone,
+            icon: Some(icon(glyph)),
+            title: None,
+            content: vec![text_c(
+                &format!("{id}-text"),
+                t(key),
+                TextStyle::Caption,
+                None,
+            )],
+        }
+        .into_component(id)
+        .expect("Callout encode"),
+        flag,
+    )
+}
+
+/// Sends the alias readiness of the graph: without notes-llm there is no
+/// auto-graph; without notes-embeddings only similarity edges wait (a soft
+/// downgrade, mentions still build the graph).
+pub fn send_readiness() {
+    let llm = analysis::llm_ready();
+    send_state_patch(vec![
+        crate::ui::set_op(SP_G_LLM_MISSING, CborValue::Bool(!llm)),
+        crate::ui::set_op(
+            SP_G_EMB_MISSING,
+            CborValue::Bool(llm && !analysis::embeddings_ready()),
+        ),
+    ]);
+}
+
+/// Graph tab subtree of the workspace shell: filters, canvas and the detail
+/// rail (the only slot of the tab).
 pub fn graph_view_component() -> Component {
-    // Filters column.
     let mut filters = col_box(vec![filters_panel()]);
     filters.width = Some(DimensionToken::Px { value: 260 });
     filters.style = Some(ui::BoxStyle {
         min_width: Some(DimensionToken::Px { value: 260 }),
         ..Default::default()
     });
-    filters.responsive = Some(vec![ui::ResponsiveRule {
-        max_width: ui::ContainerWidth::Px(1100),
-        direction: None,
-        gap: None,
-        align: None,
-        justify: None,
-        padding: None,
-        min_height: None,
-        order: Some(3),
-        hidden: None,
-        width: Some(DimensionToken::Full),
-    }]);
     let filters = filters.into_component("g-col-filters").expect("Box encode");
 
-    // Canvas column (mockup graph-canvas: glow + min 640px). The
-    // tf-relation-graph element draws its own border/background.
     let mut canvas = col_box(vec![relation_graph_component()]);
     canvas.grow = Some(true);
+    let mut phone_canvas = ui::ResponsiveRule::at(ui::ContainerWidth::Px(crate::ui::PHONE_MAX_PX));
+    phone_canvas.order = Some(-1);
+    phone_canvas.min_height = Some(DimensionToken::Px { value: 380 });
+    canvas.responsive = Some(vec![phone_canvas]);
     canvas.style = Some(ui::BoxStyle {
         radius: Some(ui::CornerValues::all(ui::RadiusValue::Token {
             value: ui::RadiusToken::Lg,
         })),
-        shadow: Some(ShadowToken::AccentGlow),
-        min_height: Some(DimensionToken::Px { value: 640 }),
+        border: Some(ui::BorderEdges::all(ui::BorderSide::new(
+            1,
+            ui::BorderColor::Default,
+        ))),
+        shadow: None,
+        min_height: Some(DimensionToken::Px { value: 560 }),
         min_width: Some(DimensionToken::Px { value: 320 }),
         ..Default::default()
     });
-    canvas.responsive = Some(vec![ui::ResponsiveRule {
-        max_width: ui::ContainerWidth::Px(1100),
-        direction: None,
-        gap: None,
-        align: None,
-        justify: None,
-        padding: None,
-        min_height: Some(DimensionToken::Px { value: 420 }),
-        order: Some(1),
-        hidden: None,
-        width: Some(DimensionToken::Full),
-    }]);
     let canvas = canvas.into_component("g-col-canvas").expect("Box encode");
 
-    // Detail rail - Inspector holds the only slot of this mode.
     let inspector = Inspector {
-        title: lit("Szczegóły"),
+        title: t("notes.graph.detail_title"),
         content_slot: SLOT_DETAIL.to_string(),
         actions: vec![],
         tabs: None,
@@ -979,18 +1249,6 @@ pub fn graph_view_component() -> Component {
         min_width: Some(DimensionToken::Px { value: 300 }),
         ..panel_style()
     });
-    detail.responsive = Some(vec![ui::ResponsiveRule {
-        max_width: ui::ContainerWidth::Px(1100),
-        direction: None,
-        gap: None,
-        align: None,
-        justify: None,
-        padding: None,
-        min_height: None,
-        order: Some(2),
-        hidden: None,
-        width: Some(DimensionToken::Full),
-    }]);
     let detail = detail.into_component("g-col-detail").expect("Box encode");
 
     let columns = Flex {
@@ -1015,98 +1273,40 @@ pub fn graph_view_component() -> Component {
             order: None,
             hidden: None,
             width: None,
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }]),
     }
     .into_component("g-columns")
     .expect("Flex encode");
 
-    let mut children: Vec<Component> = Vec::new();
-    if !analysis::llm_ready() {
-        children.push(
-            Callout {
-                tone: Tone::Warning,
-                icon: Some(icon(IconName::Warning)),
-                title: None,
-                content: vec![text_c(
-                    "g-ready-text",
-                    lit(
-                        "Skonfiguruj alias notes-llm w ustawieniach addonu, aby uruchomić \
-                         auto-graf (encje i powiązania).",
-                    ),
-                    TextStyle::Caption,
-                    None,
-                )],
-            }
-            .into_component("g-ready-callout")
-            .expect("Callout encode"),
-        );
-    } else if !analysis::embeddings_ready() {
-        // Soft downgrade: the graph is built from mentions / co-occurrence;
-        // only vector similarity edges wait for the embeddings alias.
-        children.push(
-            Callout {
-                tone: Tone::Info,
-                icon: Some(icon(IconName::Sparkle)),
-                title: None,
-                content: vec![text_c(
-                    "g-embeddings-text",
-                    lit(
-                        "Podłącz alias notes-embeddings, aby dodać do grafu krawędzie \
-                         podobieństwa wektorowego między notatkami.",
-                    ),
-                    TextStyle::Caption,
-                    None,
-                )],
-            }
-            .into_component("g-embeddings-callout")
-            .expect("Callout encode"),
-        );
-    }
-    children.push(columns);
-
+    let children: Vec<Component> = vec![
+        counter(),
+        readiness_callout(
+            "g-ready-callout",
+            Tone::Warning,
+            IconName::Warning,
+            "notes.graph.llm_missing",
+            SP_G_LLM_MISSING,
+        ),
+        readiness_callout(
+            "g-embeddings-callout",
+            Tone::Info,
+            IconName::Sparkle,
+            "notes.graph.embeddings_missing",
+            SP_G_EMB_MISSING,
+        ),
+        columns,
+    ];
     let mut view_box = col_box(children);
     view_box.grow = Some(true);
     view_box.gap = Some(Spacing::Md);
-    view_box.into_component("g-view").expect("Box encode")
-}
-
-/// Initial panel state of the graph view: empty data (loaded on first switch)
-/// plus filter defaults from the session.
-pub fn initial_graph_state(sess: &Session) -> Vec<StateEntry> {
-    let view = GraphView::default();
-    let mut initial_state = data_state_entries(&view, sess);
-    initial_state.push(StateEntry {
-        path: state_path(SP_G_MIN_WEIGHT),
-        value: CborValue::F64(sess.g_min_weight),
-    });
-    initial_state.push(StateEntry {
-        path: state_path(SP_G_DEPTH),
-        value: CborValue::F64(sess.g_depth as f64),
-    });
-    for (scope, on) in [
-        ("mine", sess.g_mine),
-        ("shared", sess.g_shared),
-        ("group", sess.g_group),
-        ("org", sess.g_org),
-    ] {
-        initial_state.push(StateEntry {
-            path: state_path(&scope_path(scope)),
-            value: CborValue::Bool(on),
-        });
-    }
-    for (t, on) in [
-        ("person", sess.g_person),
-        ("project", sess.g_project),
-        ("company", sess.g_company),
-        ("topic", sess.g_topic),
-        ("note", sess.g_note),
-    ] {
-        initial_state.push(StateEntry {
-            path: state_path(&type_path(t)),
-            value: CborValue::Bool(on),
-        });
-    }
-    initial_state
+    view_box.padding = Some(Spacing::Md);
+    tested(
+        view_box.into_component("g-view").expect("Box encode"),
+        "g-view",
+    )
 }
 
 // =============================================================================
@@ -1124,53 +1324,64 @@ fn node_icon(node_type: &str) -> IconName {
     }
 }
 
-fn type_label(node_type: &str) -> &'static str {
+fn type_key(node_type: &str) -> &'static str {
     match node_type {
-        "note" => "Notatka",
-        "person" => "Osoba",
-        "company" => "Firma",
-        "project" => "Projekt",
-        "topic" => "Temat",
-        _ => "Encja",
+        "note" => "notes.graph.type_note",
+        "person" => "notes.graph.type_person",
+        "company" => "notes.graph.type_company",
+        "project" => "notes.graph.type_project",
+        "topic" => "notes.graph.type_topic",
+        _ => "notes.graph.type_entity",
     }
 }
 
-/// Human reason of one connection row, resolved per reader (entity names go
+/// Reason of one connection row, resolved per reader (entity names go
 /// through the same visibility rule as everywhere else).
-fn connection_reason(ctx: &UserCtx, selected_is_note: bool, edge: &GEdge, other: &GNode) -> String {
+fn connection_reason(
+    ctx: &UserCtx,
+    selected_is_note: bool,
+    edge: &GEdge,
+    other: &GNode,
+) -> ui::BindRef {
     match edge.kind.as_str() {
-        "mention" => {
-            if selected_is_note {
-                match other.node_type.as_str() {
-                    "person" => "wspomniana osoba".to_string(),
-                    "company" => "wspomniana firma".to_string(),
-                    "project" => "wspomniany projekt".to_string(),
-                    _ => "wspomniany temat".to_string(),
-                }
-            } else {
-                "wzmianka w notatce".to_string()
-            }
-        }
+        "mention" if selected_is_note => t(match other.node_type.as_str() {
+            "person" => "notes.graph.why_person",
+            "company" => "notes.graph.why_company",
+            "project" => "notes.graph.why_project",
+            _ => "notes.graph.why_topic",
+        }),
+        "mention" => t("notes.graph.why_mention"),
         "similar" => {
-            let percent = (edge.weight.clamp(0.0, 1.0) * 100.0).round() as i64;
-            format!("podobieństwo {percent}%")
+            let percent = (edge.weight.clamp(0.0, 1.0) * 100.0).round() as u64;
+            t_with(
+                "notes.links.similarity",
+                vec![("percent", lit_value(CborValue::U64(percent)))],
+            )
         }
-        "manual" => "powiązanie ręczne".to_string(),
+        "manual" => t("notes.links.reason_manual"),
         _ => match db::parse_link_reason(&edge.reason) {
-            Some(db::LinkReason::Entity { entity_id, shared }) => {
-                let name = db::visible_entity_name(ctx, &entity_id);
-                db::link_reason_label(
-                    &db::LinkReason::Entity { entity_id, shared },
-                    name.as_deref(),
-                )
+            Some(kind) => {
+                let name = match &kind {
+                    db::LinkReason::Entity { entity_id, .. } => {
+                        db::visible_entity_name(ctx, entity_id)
+                    }
+                    _ => None,
+                };
+                crate::ui_links::reason_text(&kind, name.as_deref())
             }
-            Some(kind) => db::link_reason_label(&kind, None),
-            None => String::new(),
+            None => lit(""),
         },
     }
 }
 
-fn connection_row(ctx: &UserCtx, index: usize, edge: &GEdge, other: &GNode, selected_is_note: bool) -> Component {
+/// One connection: icon, name and reason, and a button selecting it.
+fn connection_row(
+    ctx: &UserCtx,
+    index: usize,
+    edge: &GEdge,
+    other: &GNode,
+    selected_is_note: bool,
+) -> Component {
     let tile = Avatar {
         source: AvatarRef::Icon {
             icon: icon(node_icon(&other.node_type)),
@@ -1186,36 +1397,36 @@ fn connection_row(ctx: &UserCtx, index: usize, edge: &GEdge, other: &GNode, sele
     }
     .into_component(format!("g-conn-{index}-ico"))
     .expect("Avatar encode");
-
-    let name = Text {
-        content: lit(&other.label),
-        style: TextStyle::BodyStrong,
-        tone: None,
-        align: None,
-        wrap: None,
-        max_lines: Some(1),
-        format: None,
-        streaming: None,
-    }
-    .into_component(format!("g-conn-{index}-name"))
-    .expect("Text encode");
+    let label = if other.node_type == "note" {
+        title_or_untitled(&other.label)
+    } else {
+        lit(&other.label)
+    };
+    let select = button(
+        &format!("g-conn-{index}-select"),
+        label,
+        ButtonVariant::Ghost,
+        Tone::Neutral,
+        None,
+        backend_handler(
+            "graph_select",
+            vec![("node_id", CborValue::Text(other.id.clone()))],
+            &G_PATHS,
+        ),
+    );
+    let select = crate::ui::tested(select, "g-conn-select");
     let why = text_c(
         &format!("g-conn-{index}-why"),
-        lit(connection_reason(ctx, selected_is_note, edge, other)),
+        connection_reason(ctx, selected_is_note, edge, other),
         TextStyle::Caption,
         Some(Tone::Muted),
     );
-    let mut body = col_box(vec![name, why]);
+    let mut body = col_box(vec![select, why]);
     body.grow = Some(true);
-    body.style = Some(ui::BoxStyle {
-        min_width: Some(DimensionToken::Px { value: 0 }),
-        ..Default::default()
-    });
     let body = body
         .into_component(format!("g-conn-{index}-body"))
         .expect("Box encode");
-
-    let mut card = Card {
+    Card {
         variant: CardVariant::Outlined,
         padding: Spacing::Sm,
         gap: Spacing::Sm,
@@ -1230,37 +1441,40 @@ fn connection_row(ctx: &UserCtx, index: usize, edge: &GEdge, other: &GNode, sele
             justify: FlexJustify::Start,
             children: vec![tile, body],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("g-conn-{index}-row"))
         .expect("Cluster encode")],
-        interactive: true,
-        clickable: true,
+        interactive: false,
+        clickable: false,
         style: None,
     }
     .into_component(format!("g-conn-{index}"))
-    .expect("Card encode");
-    card.handlers = Some(backend_params(
-        EventKind::Click,
-        "graph_select",
-        vec![("node_id", CborValue::Text(other.id.clone()))],
-    ));
-    card
+    .expect("Card encode")
+}
+
+fn detail_panel(children: Vec<Component>) -> Component {
+    let mut panel = col_box(children);
+    panel.padding = Some(Spacing::Md);
+    panel.gap = Some(Spacing::Sm);
+    tested(
+        panel.into_component("g-detail").expect("Box encode"),
+        "g-detail",
+    )
 }
 
 fn detail_empty() -> Component {
     let empty = EmptyState {
         icon: icon(IconName::Sparkle),
-        heading: lit("Wybierz węzeł"),
-        message: Some(lit("Kliknij węzeł na grafie, aby zobaczyć szczegóły.")),
+        heading: t("notes.graph.pick_title"),
+        message: Some(t("notes.graph.pick_hint")),
         primary_action: None,
         secondary_action: None,
         variant: EmptyStateVariant::Compact,
     }
     .into_component("g-detail-empty")
     .expect("EmptyState encode");
-    let mut panel = col_box(vec![empty]);
-    panel.padding = Some(Spacing::Md);
-    panel.into_component("g-detail").expect("Box encode")
+    detail_panel(vec![empty])
 }
 
 fn connections_of<'a>(view: &'a GraphView, selected: &str) -> Vec<(&'a GEdge, &'a GNode)> {
@@ -1279,15 +1493,65 @@ fn connections_of<'a>(view: &'a GraphView, selected: &str) -> Vec<(&'a GEdge, &'
             by_id.get(other_id).map(|n| (e, *n))
         })
         .collect();
-    // Entities first (mockup), then notes by link strength.
+    // Entities first, then notes by link strength.
     out.sort_by(|a, b| {
         let is_note = |n: &GNode| n.node_type == "note";
         is_note(a.1)
             .cmp(&is_note(b.1))
             .then(b.0.weight.total_cmp(&a.0.weight))
             .then(a.1.label.cmp(&b.1.label))
+            .then(a.1.id.cmp(&b.1.id))
     });
     out
+}
+
+fn kind_chip(tone: Tone, node_type: &str) -> Component {
+    Chip {
+        variant: ChipVariant::Soft,
+        tone,
+        label: t(type_key(node_type)),
+        icon: Some(icon(node_icon(node_type))),
+        avatar: None,
+        selected: None,
+        removable: false,
+        dot: None,
+        prefix: None,
+    }
+    .into_component("g-d-kind")
+    .expect("Chip encode")
+}
+
+fn heading(content: ui::BindRef) -> Component {
+    Heading {
+        content,
+        level: 4,
+        tone: None,
+        align: None,
+    }
+    .into_component("g-d-title")
+    .expect("Heading encode")
+}
+
+fn connection_section(
+    ctx: &UserCtx,
+    view: &GraphView,
+    node_id: &str,
+    is_note: bool,
+    children: &mut Vec<Component>,
+) {
+    let connections = connections_of(view, node_id);
+    children.push(text_c(
+        "g-conn-h",
+        t_with(
+            "notes.graph.connections",
+            vec![("count", lit_value(CborValue::U64(connections.len() as u64)))],
+        ),
+        TextStyle::Overline,
+        Some(Tone::Primary),
+    ));
+    for (i, (edge, other)) in connections.iter().take(12).enumerate() {
+        children.push(connection_row(ctx, i, edge, other, is_note));
+    }
 }
 
 fn merge_section(ctx: &UserCtx, entity_ids: &[String], children: &mut Vec<Component>) {
@@ -1295,9 +1559,9 @@ fn merge_section(ctx: &UserCtx, entity_ids: &[String], children: &mut Vec<Compon
     if suggestions.is_empty() {
         return;
     }
-    children.push(overline("g-merge-h", "Sugestia scalenia"));
+    children.push(overline("g-merge-h", "notes.links.merge_title"));
     for (i, s) in suggestions.iter().enumerate() {
-        children.push(merge_suggestion_card(i, s));
+        children.push(crate::ui_links::merge_suggestion_card(i, s, None));
     }
 }
 
@@ -1307,46 +1571,13 @@ fn detail_note(ctx: &UserCtx, view: &GraphView, note_id: &str) -> Component {
         Ok(None) => return detail_empty(),
         Err(e) => return error_fragment("g-detail-err", &e),
     };
-
-    let kind_chip = Chip {
-        variant: ChipVariant::Soft,
-        tone: Tone::Primary,
-        label: lit("Notatka"),
-        icon: Some(icon(IconName::FileText)),
-        avatar: None,
-        selected: None,
-        removable: false,
-        dot: None,
-    }
-    .into_component("g-d-kind")
-    .expect("Chip encode");
-
-    let title = Heading {
-        content: lit(if note.title.is_empty() {
-            "(bez tytułu)"
-        } else {
-            &note.title
-        }),
-        level: 4,
-        tone: None,
-        align: None,
-    }
-    .into_component("g-d-title")
-    .expect("Heading encode");
-
     let author_name = if note.is_owner {
         ctx.display_name.clone()
     } else {
         db::user_display_name(&note.owner_user_id)
     };
-    let author = text_c(
-        "g-d-author",
-        lit(author_name),
-        TextStyle::Caption,
-        Some(Tone::Muted),
-    );
     let created = Text {
-        content: ui::lit_value(CborValue::U64((note.created_at.max(0) as u64) * 1000)),
+        content: lit_value(CborValue::U64((note.created_at.max(0) as u64) * 1000)),
         style: TextStyle::Caption,
         tone: Some(Tone::Muted),
         align: None,
@@ -1356,182 +1587,102 @@ fn detail_note(ctx: &UserCtx, view: &GraphView, note_id: &str) -> Component {
             style: ui::DateTimeStyle::Medium,
         }),
         streaming: None,
+        highlights: None,
     }
     .into_component("g-d-created")
     .expect("Text encode");
-    let meta = Cluster {
-        gap: Spacing::Sm,
-        align: FlexAlign::Center,
-        justify: FlexJustify::Start,
-        children: vec![
-            author,
+    let meta = crate::ui::row(
+        "g-d-meta",
+        vec![
+            text_c(
+                "g-d-author",
+                lit(author_name),
+                TextStyle::Caption,
+                Some(Tone::Muted),
+            ),
             created,
-            scope_badge("g-d-scope", note.is_owner, &note.scope, note.group_name.as_deref()),
+            scope_badge(
+                "g-d-scope",
+                note.is_owner,
+                &note.scope,
+                note.group_name.as_deref(),
+            ),
         ],
-        wrap: Some(true),
-    }
-    .into_component("g-d-meta")
-    .expect("Cluster encode");
-
-    let preview = Card {
-        variant: CardVariant::Outlined,
-        padding: Spacing::Sm,
-        gap: Spacing::Xs,
-        radius: ui::RadiusToken::Md,
-        shadow: ShadowToken::None,
-        border: ui::BorderToken::Hairline,
-        background: ui::BackgroundToken::Subtle,
-        accent: None,
-        children: vec![Text {
-            content: lit(db::note_preview(&note.content, 220)),
-            style: TextStyle::Caption,
-            tone: Some(Tone::Muted),
-            align: None,
-            wrap: None,
-            max_lines: Some(3),
-            format: None,
-            streaming: None,
-        }
-        .into_component("g-d-preview-text")
-        .expect("Text encode")],
-        interactive: false,
-        clickable: false,
-        style: None,
+    );
+    let preview = Text {
+        content: lit(db::note_preview(&note.content, 220)),
+        style: TextStyle::Caption,
+        tone: Some(Tone::Muted),
+        align: None,
+        wrap: None,
+        max_lines: Some(3),
+        format: None,
+        streaming: None,
+        highlights: None,
     }
     .into_component("g-d-preview")
-    .expect("Card encode");
-
-    let mut open_btn = Button {
-        variant: ButtonVariant::Primary,
-        tone: Tone::Primary,
-        label: lit("Otwórz notatkę"),
-        icon_leading: Some(icon(IconName::ExternalLink)),
-        icon_trailing: None,
-        size: ButtonSize::Md,
-        full_width: true,
-        disabled: None,
-        loading: None,
-        density: Density::Default,
-    }
-    .into_component("g-d-open")
-    .expect("Button encode");
-    open_btn.handlers = Some(backend_params(
-        EventKind::Click,
-        "graph_open_note",
-        vec![("note_id", CborValue::Text(note.id.clone()))],
-    ));
-
-    let mut children = vec![kind_chip, title, meta, preview, open_btn];
-
-    let selected_id = note_node_id(note_id);
-    let connections = connections_of(view, &selected_id);
-    children.push(overline(
-        "g-conn-h",
-        &format!("Połączenia ({})", connections.len()),
-    ));
-    for (i, (edge, other)) in connections.iter().take(12).enumerate() {
-        children.push(connection_row(ctx, i, edge, other, true));
-    }
-
+    .expect("Text encode");
+    let open = button(
+        "g-d-open",
+        t("notes.graph.open_note"),
+        ButtonVariant::Primary,
+        Tone::Primary,
+        Some(IconName::ExternalLink),
+        open_note_literal(&note.id),
+    );
+    let mut children = vec![
+        kind_chip(Tone::Primary, "note"),
+        heading(title_or_untitled(&note.title)),
+        meta,
+        preview,
+        open,
+    ];
+    connection_section(ctx, view, &note_node_id(note_id), true, &mut children);
     let entity_ids: Vec<String> = db::note_entities(ctx, note_id)
         .unwrap_or_default()
         .into_iter()
         .map(|e| e.id)
         .collect();
     merge_section(ctx, &entity_ids, &mut children);
-
-    let mut panel = col_box(children);
-    panel.padding = Some(Spacing::Md);
-    panel.gap = Some(Spacing::Sm);
-    panel.into_component("g-detail").expect("Box encode")
+    detail_panel(children)
 }
 
 fn detail_entity(ctx: &UserCtx, view: &GraphView, entity_id: &str) -> Component {
     let node_id = entity_node_id(entity_id);
-    let node = match view.nodes.iter().find(|n| n.id == node_id) {
-        Some(n) => n.clone(),
-        None => return detail_empty(),
+    let Some(node) = view.nodes.iter().find(|n| n.id == node_id) else {
+        return detail_empty();
     };
-
-    let kind_chip = Chip {
-        variant: ChipVariant::Soft,
-        tone: entity_tone(&node.node_type),
-        label: lit(type_label(&node.node_type)),
-        icon: Some(icon(node_icon(&node.node_type))),
-        avatar: None,
-        selected: None,
-        removable: false,
-        dot: None,
-    }
-    .into_component("g-d-kind")
-    .expect("Chip encode");
-
-    let title = Heading {
-        content: lit(&node.label),
-        level: 4,
-        tone: None,
-        align: None,
-    }
-    .into_component("g-d-title")
-    .expect("Heading encode");
-
-    let count_text = text_c(
-        "g-d-count",
-        lit(format!(
-            "Wspomniana w {} {}",
-            node.mention_count,
-            db::plural_pl(node.mention_count, "notatce", "notatkach", "notatkach"),
-        )),
-        TextStyle::Caption,
-        Some(Tone::Muted),
-    );
-
-    let mut children = vec![kind_chip, title, count_text];
-
-    let connections = connections_of(view, &node_id);
-    children.push(overline(
-        "g-conn-h",
-        &format!("Połączenia ({})", connections.len()),
-    ));
-    for (i, (edge, other)) in connections.iter().take(12).enumerate() {
-        children.push(connection_row(ctx, i, edge, other, false));
-    }
-
+    let mut children = vec![
+        kind_chip(entity_tone(&node.node_type), &node.node_type),
+        heading(lit(&node.label)),
+        text_c(
+            "g-d-count",
+            t_with(
+                "notes.graph.mentioned_in",
+                vec![(
+                    "count",
+                    lit_value(CborValue::U64(node.mention_count as u64)),
+                )],
+            ),
+            TextStyle::Caption,
+            Some(Tone::Muted),
+        ),
+    ];
+    connection_section(ctx, view, &node_id, false, &mut children);
     merge_section(ctx, &[entity_id.to_string()], &mut children);
-
-    let mut panel = col_box(children);
-    panel.padding = Some(Spacing::Md);
-    panel.gap = Some(Spacing::Sm);
-    panel.into_component("g-detail").expect("Box encode")
+    detail_panel(children)
 }
 
-/// Renders the detail rail for the current selection.
-pub fn send_graph_detail(ctx: &UserCtx, view: &GraphView, sess: &Session) {
-    let fragment = match sess.g_selected.as_str() {
-        "" => detail_empty(),
-        sel => {
-            if let Some(note_id) = sel.strip_prefix("n:") {
-                detail_note(ctx, view, note_id)
-            } else if let Some(entity_id) = sel.strip_prefix("e:") {
-                detail_entity(ctx, view, entity_id)
-            } else {
-                detail_empty()
-            }
-        }
+/// Renders the detail rail for `selected`.
+fn send_graph_detail(ctx: &UserCtx, view: &GraphView, selected: &str) {
+    let fragment = if let Some(note_id) = selected.strip_prefix("n:") {
+        detail_note(ctx, view, note_id)
+    } else if let Some(entity_id) = selected.strip_prefix("e:") {
+        detail_entity(ctx, view, entity_id)
+    } else {
+        detail_empty()
     };
     send_slot(SLOT_DETAIL, fragment, None);
-}
-
-// =============================================================================
-// Actions (dispatched from ui.rs)
-// =============================================================================
-
-fn param_bool(params: &JsonValue, key: &str) -> Option<bool> {
-    params.get(key).and_then(|v| v.as_bool())
-}
-
-fn load_view(ctx: &UserCtx, sess: &Session) -> Result<GraphView, String> {
-    Ok(build_graph(&load_input(ctx)?, &filters_from_session(sess)))
 }
 
 /// Renders the initial (empty-selection) detail rail.
@@ -1539,87 +1690,58 @@ pub fn send_empty_detail() {
     send_slot(SLOT_DETAIL, detail_empty(), None);
 }
 
-/// Recomputes after a session change: data patch + detail refresh. Clears a
-/// selection that the new filters pruned out of the graph.
-pub fn refresh_after_change(ctx: &UserCtx, sess: &mut Session) -> JsonValue {
-    let view = match load_view(ctx, sess) {
-        Ok(v) => v,
-        Err(e) => return json!({"ok": false, "error": e}),
+// =============================================================================
+// Actions (dispatched from ui.rs)
+// =============================================================================
+
+/// Rebuilds the graph for `selected` under the action's filters: data patch
+/// and detail. A selection the filters pruned out is dropped.
+fn refresh(ctx: &UserCtx, params: &JsonValue, selected: &str) -> JsonValue {
+    let input = match load_input(ctx) {
+        Ok(i) => i,
+        Err(e) => return crate::ui::fail(&e),
     };
-    if !sess.g_selected.is_empty() && !view.nodes.iter().any(|n| n.id == sess.g_selected) {
-        sess.g_selected.clear();
-        crate::ui::store_session(sess);
-        // The selection anchor is gone - rebuild without the BFS restriction.
-        return refresh_after_change(ctx, sess);
+    let mut filters = filters_from_params(params, selected);
+    let mut view = build_graph(&input, &filters);
+    if !filters.selected.is_empty() && !view.nodes.iter().any(|n| n.id == filters.selected) {
+        // The selection anchor is gone - rebuild without the depth restriction.
+        filters.selected.clear();
+        view = build_graph(&input, &filters);
     }
-    push_graph_data(&view, sess);
-    send_graph_detail(ctx, &view, sess);
+    let mut sess = crate::ui::load_session();
+    if sess.g_selected != filters.selected {
+        sess.g_selected = filters.selected.clone();
+        if !crate::ui::store_session(&sess) {
+            return crate::ui::superseded();
+        }
+    }
+    push_graph_data(&view, &filters.selected);
+    send_graph_detail(ctx, &view, &filters.selected);
     json!({"ok": true})
 }
 
-pub fn action_graph_scope(ctx: &UserCtx, sess: &mut Session, params: &JsonValue) -> JsonValue {
-    let scope = params.get("scope").and_then(|v| v.as_str()).unwrap_or("");
-    let on = param_bool(params, "value").unwrap_or(true);
-    match scope {
-        "mine" => sess.g_mine = on,
-        "shared" => sess.g_shared = on,
-        "group" => sess.g_group = on,
-        "org" => sess.g_org = on,
-        other => return json!({"ok": false, "error": format!("Nieznany zakres: {other}")}),
+pub fn action_graph_refresh(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    // The graph tab replaces the semantic results on screen.
+    crate::ui_search::leave_answer();
+    let selected = crate::ui::load_session().g_selected;
+    refresh(ctx, params, &selected)
+}
+
+pub fn action_graph_select(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    match params.get("node_id").and_then(|v| v.as_str()) {
+        Some(id) if id.starts_with("n:") || id.starts_with("e:") => refresh(ctx, params, id),
+        _ => json!({"ok": false, "error": "missing node_id"}),
     }
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
 }
 
-pub fn action_graph_type(ctx: &UserCtx, sess: &mut Session, params: &JsonValue) -> JsonValue {
-    let t = params.get("t").and_then(|v| v.as_str()).unwrap_or("");
-    let on = param_bool(params, "value").unwrap_or(true);
-    match t {
-        "person" => sess.g_person = on,
-        "project" => sess.g_project = on,
-        "company" => sess.g_company = on,
-        "topic" => sess.g_topic = on,
-        "note" => sess.g_note = on,
-        other => return json!({"ok": false, "error": format!("Nieznany typ: {other}")}),
-    }
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
+pub fn action_graph_deselect(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    refresh(ctx, params, "")
 }
 
-pub fn action_graph_min_weight(ctx: &UserCtx, sess: &mut Session, params: &JsonValue) -> JsonValue {
-    let value = params
-        .get("value")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(sess.g_min_weight);
-    sess.g_min_weight = value.clamp(0.0, 1.0);
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
-}
-
-pub fn action_graph_depth(ctx: &UserCtx, sess: &mut Session, params: &JsonValue) -> JsonValue {
-    let value = params
-        .get("value")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(sess.g_depth as f64);
-    sess.g_depth = (value.round() as i64).clamp(1, 3);
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
-}
-
-pub fn action_graph_select(ctx: &UserCtx, sess: &mut Session, params: &JsonValue) -> JsonValue {
-    let node_id = params.get("node_id").and_then(|v| v.as_str()).unwrap_or("");
-    if node_id.is_empty() {
-        return json!({"ok": false, "error": "Brak node_id"});
-    }
-    sess.g_selected = node_id.to_string();
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
-}
-
-pub fn action_graph_deselect(ctx: &UserCtx, sess: &mut Session) -> JsonValue {
-    sess.g_selected.clear();
-    crate::ui::store_session(sess);
-    refresh_after_change(ctx, sess)
+/// Repaint after a merge decided in the detail rail (its card carries no
+/// filter paths: the defaults stand until the next filter change).
+pub fn refresh_after_merge(ctx: &UserCtx, params: &JsonValue) {
+    let _ = action_graph_refresh(ctx, params);
 }
 
 // =============================================================================
@@ -1674,7 +1796,10 @@ mod tests {
         let input = GraphInput {
             notes: vec![note("a", "mine", 10)],
             mentions: vec![mention("a", "e1", "person"), mention("x", "e2", "company")],
-            links: vec![link("a", "x", "similar", 0.9), link("x", "a", "entity", 0.5)],
+            links: vec![
+                link("a", "x", "similar", 0.9),
+                link("x", "a", "entity", 0.5),
+            ],
         };
         let view = build_graph(&input, &filters());
         let ids: Vec<&str> = view.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -1771,7 +1896,10 @@ mod tests {
         let input = GraphInput {
             notes: vec![note("a", "mine", 2), note("b", "mine", 1)],
             mentions: vec![],
-            links: vec![link("a", "b", "similar", 0.8), link("b", "a", "similar", 0.8)],
+            links: vec![
+                link("a", "b", "similar", 0.8),
+                link("b", "a", "similar", 0.8),
+            ],
         };
         let view = build_graph(&input, &filters());
         assert_eq!(view.edges.len(), 1);
@@ -1806,7 +1934,10 @@ mod tests {
         assert_eq!(ids, HashSet::from(["n:a", "n:b"]));
         assert_eq!(v1.edges.len(), 1);
 
-        let f2 = GraphFilters { depth: 2, ..f1.clone() };
+        let f2 = GraphFilters {
+            depth: 2,
+            ..f1.clone()
+        };
         let v2 = build_graph(&input, &f2);
         assert_eq!(v2.nodes.len(), 3);
         assert_eq!(v2.edges.len(), 2);
@@ -1832,8 +1963,6 @@ mod tests {
         // Highest updated_at survives, oldest is pruned.
         assert!(view.nodes.iter().any(|n| n.id == "n:z0599"));
         assert!(!view.nodes.iter().any(|n| n.id == "n:z0000"));
-        let counter = counter_text(&view);
-        assert!(counter.contains("pokazano 500 z 600"), "{counter}");
     }
 
     #[test]
@@ -1863,18 +1992,21 @@ mod tests {
     }
 
     #[test]
-    fn counter_text_polish_plurals() {
-        let mut view = GraphView::default();
-        view.nodes = vec![GNode {
-            id: "n:a".into(),
-            label: "A".into(),
-            node_type: "note".into(),
-            tone: Tone::Primary,
-            updated_at: 0,
-            mention_count: 0,
-        }];
-        view.total_nodes = 1;
-        assert_eq!(counter_text(&view), "Graf: 1 nod · 0 krawędzi");
+    fn filters_come_from_the_browser_paths_with_defaults() {
+        let f = filters_from_params(&json!({}), "n:x");
+        assert!(f.mine && f.shared && f.group && !f.org);
+        assert_eq!(f.depth, 2);
+        assert_eq!(f.selected, "n:x");
+        let f = filters_from_params(
+            &json!({"__ui.g_org": true, "__ui.g_note": false, "__ui.g_depth": 7.0, "__ui.g_min_weight": -1.0}),
+            "",
+        );
+        assert!(f.org && !f.note);
+        assert_eq!(f.depth, 3);
+        assert_eq!(f.min_weight, 0.0);
+        // Every filter path rides along with every graph action.
+        assert_eq!(G_PATHS.len(), 11);
+        assert!(G_PATHS.iter().all(|p| p.starts_with("__ui.g_")));
     }
 
     #[test]

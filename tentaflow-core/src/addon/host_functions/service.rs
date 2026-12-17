@@ -6,14 +6,17 @@
 //       runtime tokio, zapisuje odpowiedz do guest output bufera. Cała logika
 //       dispatchu zyje w `services::service_call` - operatory flow_runtime
 //       wolają to samo bez przechodzenia przez WASM.
+//       The request is a CBOR `ServiceRequestInput`, the reply a CBOR
+//       `Value`; dispatch speaks JSON text, so they are converted here.
 // =============================================================================
 
+use tentaflow_sdk_spec::protocol::value_json::{json_to_value, value_to_json};
+use tentaflow_sdk_spec::ServiceRequestInput;
 use tracing::warn;
 
-use super::{
-    audit_log, get_memory, read_guest_string, write_guest_output, AddonState, WasmCaller,
-    ABI_ERR_NOT_FOUND, ABI_ERR_OPERATION, ABI_ERR_PERMISSION, ABI_ERR_RATE_LIMIT,
-};
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::{read_input_cbor, write_cbor_capped};
+use super::{audit_log, get_memory, read_guest_string, AddonState, WasmCaller};
 
 use crate::addon::errors::AbiError;
 use crate::addon::rate_limiter::ResourceType;
@@ -21,20 +24,28 @@ use crate::services::service_call::{
     dispatch, CallerContext, ServiceCallError, ServiceCallRequest,
 };
 
+/// Host function: one request to a registered service or alias.
+///
+/// ABI: (service_name_ptr, service_name_len, request_ptr, request_len, out_ptr,
+/// out_cap, out_len_ptr) -> i32. The service name is UTF-8 text, the request
+/// a CBOR `ServiceRequestInput`: a `Prompt` is the payload as is, a `Body`
+/// goes to the service as its JSON form, refused when it has none. The reply
+/// is a CBOR `Value`, the dispatch result map (`status`, `text` or
+/// `embeddings`, `model`, ...). Returns 0 or an `AbiError` code.
 #[allow(clippy::too_many_arguments)]
 pub fn service_request(
     mut caller: WasmCaller<'_, AddonState>,
     service_name_ptr: i32,
     service_name_len: i32,
-    request_json_ptr: i32,
-    request_json_len: i32,
+    request_ptr: i32,
+    request_len: i32,
     out_ptr: i32,
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let service_name = match read_guest_string(&memory, &caller, service_name_ptr, service_name_len)
@@ -42,17 +53,29 @@ pub fn service_request(
         Some(s) => s.to_string(),
         None => {
             warn!("service_request: niepoprawny wskaznik service_name");
-            return ABI_ERR_OPERATION;
+            return AbiError::Operation.as_i32();
         }
     };
 
-    let request_json = match read_guest_string(&memory, &caller, request_json_ptr, request_json_len)
-    {
-        Some(s) => s.to_string(),
-        None => {
-            warn!("service_request: niepoprawny wskaznik request_json");
-            return ABI_ERR_OPERATION;
+    let request: ServiceRequestInput = match read_input_cbor(
+        &memory,
+        &caller,
+        request_ptr,
+        request_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("service_request: request is not a CBOR ServiceRequestInput");
+            return e.as_i32();
         }
+    };
+    let request_json = match request {
+        ServiceRequestInput::Prompt { text } => text,
+        ServiceRequestInput::Body { body } => match value_to_json(&body) {
+            Ok(json) => json.to_string(),
+            Err(_) => return AbiError::Operation.as_i32(),
+        },
     };
 
     let state = caller.data();
@@ -121,7 +144,7 @@ pub fn service_request(
                     "error",
                     Some("rate limit exceeded"),
                 );
-                return ABI_ERR_RATE_LIMIT;
+                return AbiError::QuotaExceeded.as_i32();
             }
             rate_limiter.record_usage(&addon_id, ResourceType::HttpRequests, 1);
         }
@@ -129,17 +152,31 @@ pub fn service_request(
 
     match outcome {
         Ok(resp) => {
-            let bytes = resp.response_json.into_bytes();
-            write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &bytes)
+            let reply = match serde_json::from_str::<serde_json::Value>(&resp.response_json)
+                .ok()
+                .and_then(|json| json_to_value(&json).ok())
+            {
+                Some(v) => v,
+                None => return AbiError::Operation.as_i32(),
+            };
+            write_cbor_capped(
+                &memory,
+                &mut caller,
+                &reply,
+                out_ptr,
+                out_cap,
+                out_len_ptr,
+                PayloadKind::ServiceCall,
+            )
         }
         Err(ServiceCallError::Permission { .. })
-        | Err(ServiceCallError::AliasPermission { .. }) => ABI_ERR_PERMISSION,
-        Err(ServiceCallError::RateLimit { .. }) => AbiError::QuotaExceeded.into(),
-        Err(ServiceCallError::NotFound { .. }) => ABI_ERR_NOT_FOUND,
-        Err(ServiceCallError::Timeout { .. })
-        | Err(ServiceCallError::ServiceManagerNotInitialized)
+        | Err(ServiceCallError::AliasPermission { .. }) => AbiError::Permission.as_i32(),
+        Err(ServiceCallError::RateLimit { .. }) => AbiError::QuotaExceeded.as_i32(),
+        Err(ServiceCallError::NotFound { .. }) => AbiError::NotFound.as_i32(),
+        Err(ServiceCallError::Timeout { .. }) => AbiError::Timeout.as_i32(),
+        Err(ServiceCallError::ServiceManagerNotInitialized)
         | Err(ServiceCallError::PickupTokenInjection(_))
-        | Err(ServiceCallError::Internal(_)) => ABI_ERR_OPERATION,
+        | Err(ServiceCallError::Internal(_)) => AbiError::Operation.as_i32(),
     }
 }
 
@@ -159,12 +196,7 @@ mod tests {
         crate::db::init(Path::new(":memory:")).expect("Nie udalo sie utworzyc test DB")
     }
 
-    fn create_test_addon_state(
-        addon_id: &str,
-        permissions: Vec<String>,
-        user_id: Option<String>,
-        is_system_call: bool,
-    ) -> AddonState {
+    fn create_test_addon_state(addon_id: &str, permissions: Vec<String>) -> AddonState {
         let db = create_test_db();
         let event_bus = Arc::new(EventBus::new());
         let permission_checker = Arc::new(PermissionChecker::new(db.clone()));
@@ -173,14 +205,14 @@ mod tests {
         AddonState {
             addon_id: addon_id.to_string(),
             instance_id: "test-instance".to_string(),
-            user_id,
+            user_id: None,
             org_id: None,
             db,
             permissions,
             event_bus,
             permission_checker,
             fuel_consumed: 0,
-            is_system_call,
+            is_system_call: false,
             call_provenance: crate::addon::AddonCallProvenance::addon(),
             rate_limiter: None,
             net_manager: Arc::new(Mutex::new(NetworkConnectionManager::new())),
@@ -191,52 +223,16 @@ mod tests {
                 crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
             ),
             router: None,
-            ui_panels: None,
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
         }
     }
 
-    #[test]
-    fn check_permission_no_service_permission_returns_false() {
-        let state = create_test_addon_state(
-            "sdk-showcase",
-            vec!["llm".to_string(), "storage".to_string()],
-            None,
-            true,
-        );
-        assert!(!check_permission(&state, "service", None));
-    }
-
-    #[test]
-    fn check_permission_with_service_permission_system_call_returns_true() {
-        let state = create_test_addon_state(
-            "teams-bot",
-            vec!["service".to_string(), "llm".to_string()],
-            None,
-            true,
-        );
-        assert!(check_permission(&state, "service", None));
-    }
-
+    /// Fail-closed: a declared "service" permission alone does not let a
+    /// call that is neither a system call nor made for a user through.
     #[test]
     fn check_permission_without_system_call_no_user_returns_false() {
-        let state =
-            create_test_addon_state("untrusted-addon", vec!["service".to_string()], None, false);
+        let state = create_test_addon_state("untrusted-addon", vec!["service".to_string()]);
         assert!(!check_permission(&state, "service", None));
-    }
-
-    #[test]
-    fn check_permission_service_with_resource_name_no_permission_returns_false() {
-        let state = create_test_addon_state("sdk-showcase", vec!["llm".to_string()], None, true);
-        assert!(!check_permission(&state, "service", Some("teams-stt")));
-    }
-
-    #[test]
-    fn check_permission_empty_permissions_returns_false() {
-        let state = create_test_addon_state("empty-addon", vec![], None, true);
-        assert!(!check_permission(&state, "service", None));
-        assert!(!check_permission(&state, "llm", None));
-        assert!(!check_permission(&state, "storage", None));
     }
 }

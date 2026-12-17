@@ -136,6 +136,53 @@ pub enum BusError {
         found_offset: u64,
     },
 
+    /// A batch header whose offsets cannot be (`BatchHeader::check_offsets`):
+    /// a V1 batch must hold a record at every offset it spans, a compacted
+    /// one no more records than offsets, and no batch may end past
+    /// `u64::MAX`. A V1 header is outside its checksum, so this is a
+    /// corrupted or forged header, never a torn write - the log is refused
+    /// rather than cut back or appended to, like `SegmentOffsetMismatch`.
+    #[error(
+        "batch at offset {base_offset} (version {magic_version:#06x}) claims {record_count} \
+         records over a last offset delta of {last_offset_delta}, which its offsets cannot hold"
+    )]
+    BatchOffsetsInvalid {
+        base_offset: u64,
+        record_count: u32,
+        last_offset_delta: u32,
+        magic_version: u16,
+    },
+
+    /// A batch whose body does not match its header
+    /// (`BatchView::validate_records`): another number of records than
+    /// `record_count`, offsets out of order or past the batch's span, or
+    /// bytes after the last record - or replicated bytes that are not
+    /// exactly one batch. Checked for every compacted batch before its
+    /// offsets are trusted, and for every batch a rewrite copies.
+    #[error(
+        "batch at offset {base_offset} (version {magic_version:#06x}) does not match its \
+         header: {reason}"
+    )]
+    BatchRecordsInvalid {
+        base_offset: u64,
+        magic_version: u16,
+        reason: &'static str,
+    },
+
+    /// Bytes of a segment that are not a whole batch with a matching
+    /// checksum where nothing may be cut: inside the part of a segment a
+    /// truncate has to read, or, on open, below the offsets the partition
+    /// had already reported durable (`Partition::open`). A torn write cannot
+    /// be there, so this is damage; the file is left as it is, since cutting
+    /// it back would drop acknowledged records.
+    #[error("segment {path} is damaged at byte {file_pos}, refusing to cut it back: {source}")]
+    SegmentCorrupt {
+        path: PathBuf,
+        file_pos: u64,
+        #[source]
+        source: Box<BusError>,
+    },
+
     #[error("partition directory {path} is already locked by another process/handle")]
     PartitionLocked { path: PathBuf },
 
@@ -144,6 +191,17 @@ pub enum BusError {
     /// sealed segment must never be deleted.
     #[error("segment at base_offset {base_offset} cannot be deleted: {reason}")]
     SegmentNotDeletable {
+        base_offset: u64,
+        reason: &'static str,
+    },
+
+    /// Guards `Partition::rewrite_sealed_segment`: only a segment that is
+    /// sealed both when the rewrite starts and when it is installed may be
+    /// rewritten. A truncate or retention that removed or reopened it in
+    /// between leaves nothing to install the rewrite over; the partition is
+    /// unchanged and the caller may look again.
+    #[error("segment at base_offset {base_offset} cannot be rewritten: {reason}")]
+    SegmentNotRewritable {
         base_offset: u64,
         reason: &'static str,
     },
@@ -175,17 +233,21 @@ pub enum BusError {
     #[error("partition has been detached (its topic or organization was deleted); no further reads or writes are possible")]
     PartitionDetached,
 
-    /// A group-commit fsync failed after the group had already rolled to a
+    /// What this handle holds in memory may no longer be what a restart
+    /// finds on disk, so the partition stops rather than guess. Either a
+    /// group-commit fsync failed after the group had already rolled to a
     /// new segment: the batches that landed on the segment rolled earlier
     /// in the same group are durable (`roll()` fsyncs the outgoing segment
     /// before any of this happens), but publishing their offsets was
     /// skipped to avoid the alternative - reusing those offsets for a
     /// different batch on the next append, which would leave two batches
-    /// sharing one `base_offset` after a restart. Set once and permanent
-    /// for this `Partition` handle's lifetime; the only way out is to
-    /// reopen the directory, whose crash recovery starts from the last
-    /// completed group and truncates the incomplete tail.
-    #[error("partition is poisoned by a group-commit fsync failure that could not safely publish every appended offset; reopen the partition to resume writing")]
+    /// sharing one `base_offset` after a restart. Or a truncate failed
+    /// after it began deleting or cutting files, or a segment rewrite
+    /// reached its commit point without the directory fsync that makes it
+    /// durable. Set once and permanent for this `Partition` handle's
+    /// lifetime; the only way out is to reopen the directory, whose open
+    /// settles every rewrite and recovers from what is on disk.
+    #[error("partition is poisoned: a write or file change failed where its durable outcome is unknown; reopen the partition to resume")]
     PartitionPoisoned,
 
     /// `Partition::append_replicated`/`append_replicated_async` (M2,

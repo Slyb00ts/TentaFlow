@@ -24,6 +24,8 @@ pub type HandlerFuture<'a> =
 pub type HandlerDispatchFn = for<'a> fn(&'a MessageBody, &'a HandlerContext) -> HandlerFuture<'a>;
 
 pub mod addon_document_upload;
+pub mod addon_files;
+mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
 pub mod app_route;
@@ -35,6 +37,7 @@ pub mod camera_admin;
 #[cfg(feature = "camera")]
 pub mod camera_detections;
 pub mod code_studio;
+pub mod collab;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
@@ -71,7 +74,7 @@ pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
 pub mod token_usage;
-pub mod ui_cbor_broadcast;
+pub mod ui_lanes;
 pub mod ui_channel;
 pub mod vision_import;
 
@@ -703,6 +706,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
             tentaflow_protocol::AddonDocumentPayload::UploadChunkResponse(_) => {
                 "AddonDocumentUploadChunkResponse"
+            }
+            tentaflow_protocol::AddonDocumentPayload::FileReadRequest(_) => {
+                "AddonDocumentFileReadRequest"
+            }
+            tentaflow_protocol::AddonDocumentPayload::FileReadResponse(_) => {
+                "AddonDocumentFileReadResponse"
+            }
+            tentaflow_protocol::AddonDocumentPayload::UploadAbortRequest(_) => {
+                "AddonDocumentUploadAbortRequest"
+            }
+            tentaflow_protocol::AddonDocumentPayload::UploadAbortResponse(_) => {
+                "AddonDocumentUploadAbortResponse"
             }
         },
         MessageBody::MlStudioBody(p) => match p {
@@ -1698,6 +1713,11 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::AddonReloadRequestBody(_) => "AddonReloadRequest",
         MessageBody::AddonReloadResponseBody(_) => "AddonReloadResponse",
         MessageBody::UiChannelCbor(_) => "UiChannelCbor",
+        MessageBody::UiChannelEnvelope(_) => "UiChannelEnvelope",
+        MessageBody::CollabCbor(_) => "CollabCbor",
+        MessageBody::CollabEnvelope(_) => "CollabEnvelope",
+        MessageBody::AddonClientModuleRequest { .. } => "AddonClientModuleRequest",
+        MessageBody::AddonClientModuleChunk { .. } => "AddonClientModuleChunk",
         MessageBody::RoleCatalogBody(p) => match p {
             tentaflow_protocol::RoleCatalogPayload::ListRequest(_) => "RoleCatalogListRequest",
             tentaflow_protocol::RoleCatalogPayload::ListResponse { .. } => {
@@ -3375,8 +3395,10 @@ mod wire_name_guard {
     /// Names declared on the wire that no handler anywhere implements. Each one
     /// is a wire shape somebody added and nobody built - checked by grep, not
     /// assumed - and NOT a registration anybody forgot.
-    const UNIMPLEMENTED_ON_THE_WIRE: &[&str] =
-        &["MeetingWakeWordRequest", "ContainerLogStreamRequest"];
+    const UNIMPLEMENTED_ON_THE_WIRE: &[&str] = &[
+        "MeetingWakeWordRequest",
+        "ContainerLogStreamRequest",
+    ];
 
     /// Every request name this node can utter must reach a handler.
     ///

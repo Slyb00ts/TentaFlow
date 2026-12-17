@@ -1,54 +1,52 @@
 // =============================================================================
-// Plik: addon/host_functions/events.rs
-// Opis: Host functions Event API - subskrypcja i publikacja eventow.
-//       Addon subskrybuje eventy; Core wywola guest export on_event() przy dostarczeniu.
-// Uprawnienia: "events" z resource=<event_type> (per-typ event). Fail-closed -
-//              brak uprawnienia blokuje zarowno subscribe jak i publish.
+// File: addon/host_functions/events.rs - scoped event subscriptions and publication
 // =============================================================================
 
+use tentaflow_sdk_spec::protocol::value_json::value_to_json;
+use tentaflow_sdk_spec::{EventPublishInput, EventSubscribeInput};
 use tracing::info;
 
-use super::{
-    audit_log, check_permission, get_memory, read_guest_string, AddonState, WasmCaller,
-    ABI_ERR_OPERATION, ABI_ERR_PERMISSION, ABI_OK,
-};
-use crate::addon::event_bus::EventSubscriber;
-use crate::addon::runtime;
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::read_input_cbor;
+use super::{audit_log, check_permission, get_memory, AddonState, WasmCaller};
+use crate::addon::errors::AbiError;
+use crate::addon::event_bus::{EventBus, EventSubscriber};
+
+/// A worker may subscribe during startup, even if it never reaches the pool.
+pub(crate) fn cleanup_instance_subscriptions(bus: &EventBus, instance_id: &str) {
+    bus.remove_subscribers(|s| s.instance_id == instance_id);
+}
 
 // =============================================================================
 // event_subscribe - subskrypcja eventu
 // =============================================================================
 
 /// Host function: subskrybuje typ eventu.
-/// Core wywola guest export `on_event(event_json_ptr, event_json_len)` przy dostarczeniu.
+/// Core wywola guest export `on_event(event_ptr, event_len)` przy dostarczeniu.
 ///
-/// ABI:
-/// - event_type_ptr/event_type_len: typ eventu (np. "message_received")
-/// - filter_json_ptr/filter_json_len: opcjonalny filtr JSON (0,0 = brak)
-/// - Zwraca: subscription_id (>0) lub blad (<0)
+/// ABI: input CBOR `EventSubscribeInput`. Returns the subscription id (> 0)
+/// or a negated `AbiError` code - never a positive one, which the caller
+/// would read as an id. A filter without a JSON form (bytes, non-text keys)
+/// is refused at the ABI boundary.
 pub fn event_subscribe(
     mut caller: WasmCaller<'_, AddonState>,
-    event_type_ptr: i32,
-    event_type_len: i32,
-    filter_json_ptr: i32,
-    filter_json_len: i32,
+    input_ptr: i32,
+    input_len: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return -AbiError::Operation.as_i32(),
     };
 
-    let event_type = match read_guest_string(&memory, &caller, event_type_ptr, event_type_len) {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
-    };
-
-    // Odczytaj opcjonalny filtr
-    let _filter = if filter_json_ptr != 0 && filter_json_len > 0 {
-        read_guest_string(&memory, &caller, filter_json_ptr, filter_json_len)
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-    } else {
-        None
+    let EventSubscribeInput { event_type, filter } = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => return -e.as_i32(),
     };
 
     // Sprawdz uprawnienie events z wzorcem event_type
@@ -61,51 +59,34 @@ pub fn event_subscribe(
             "denied",
             None,
         );
-        return ABI_ERR_PERMISSION;
+        return -AbiError::Permission.as_i32();
     }
 
-    let addon_id = caller.data().addon_id.clone();
-    let instance_id = caller.data().instance_id.clone();
+    if let Err(e) = filter.as_ref().map(value_to_json).transpose() {
+        audit_log(
+            caller.data(),
+            "event.subscribe",
+            Some("events"),
+            Some(&event_type),
+            "error",
+            Some(&format!("filter: {e}")),
+        );
+        return -AbiError::Operation.as_i32();
+    }
+
+    let state = caller.data();
 
     info!(
         "event_subscribe: addon='{}', event_type='{}'",
-        addon_id, event_type
+        state.addon_id, event_type
     );
 
-    // Resolve event export name from the addon's manifest runtime
-    let rt_id = caller
-        .data()
-        .manifest
-        .runtime
-        .as_deref()
-        .unwrap_or("wasmtime");
-    let event_export = runtime::adapter_for_runtime(rt_id)
-        .map(|a| a.export_on_event().to_string())
-        .unwrap_or_else(|| "on_event".to_string());
-
     let subscriber = EventSubscriber {
-        addon_id: addon_id.clone(),
-        instance_id: instance_id.clone(),
-        callback_name: event_export,
+        org_id: crate::addon::worker_org(state.org_id.as_deref()).to_owned(),
+        addon_id: state.addon_id.clone(),
+        instance_id: state.instance_id.clone(),
     };
-
-    let subscription_id = caller.data().event_bus.subscribe(&event_type, subscriber);
-
-    // Zapisz subskrypcje w DB
-    {
-        match caller.data().db.write() {
-            Ok(conn) => {
-                let filter_str = _filter.as_ref().map(|f| f.to_string());
-                let _ = conn.execute(
-                    "INSERT OR REPLACE INTO addon_event_subscriptions \
-                     (addon_id, instance_id, event_type, event_filter_json, is_active) \
-                     VALUES (?1, ?2, ?3, ?4, 1)",
-                    rusqlite::params![&addon_id, &instance_id, &event_type, &filter_str],
-                );
-            }
-            Err(_) => return ABI_ERR_OPERATION,
-        }
-    }
+    let subscription_id = state.event_bus.subscribe(&event_type, subscriber);
 
     audit_log(
         caller.data(),
@@ -124,39 +105,38 @@ pub fn event_subscribe(
 // =============================================================================
 
 /// Host function: publikuje event na bus.
-/// Wymaga uprawnienia 'events' z access_level 'rw'.
+/// Wymaga uprawnienia 'events' z resource = event_type.
 ///
-/// ABI:
-/// - event_type_ptr/event_type_len: typ eventu
-/// - payload_json_ptr/payload_json_len: payload JSON
-/// - Zwraca: ABI_OK lub kod bledu
+/// ABI: input CBOR `EventPublishInput`. Returns 0 or an `AbiError` code. A
+/// payload without a JSON form (bytes, non-text keys, NaN) is refused:
+/// subscribers and the event history read JSON.
 pub fn event_publish(
     mut caller: WasmCaller<'_, AddonState>,
-    event_type_ptr: i32,
-    event_type_len: i32,
-    payload_json_ptr: i32,
-    payload_json_len: i32,
+    input_ptr: i32,
+    input_len: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
-    let event_type = match read_guest_string(&memory, &caller, event_type_ptr, event_type_len) {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
+    let EventPublishInput {
+        event_type,
+        payload,
+    } = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => return e.as_i32(),
     };
 
-    let payload = if payload_json_ptr != 0 && payload_json_len > 0 {
-        match read_guest_string(&memory, &caller, payload_json_ptr, payload_json_len) {
-            Some(s) => match serde_json::from_str::<serde_json::Value>(s) {
-                Ok(v) => v,
-                Err(_) => return ABI_ERR_OPERATION,
-            },
-            None => return ABI_ERR_OPERATION,
-        }
-    } else {
-        serde_json::Value::Null
+    let payload = match value_to_json(&payload) {
+        Ok(p) => p,
+        Err(_) => return AbiError::Operation.as_i32(),
     };
 
     let state = caller.data();
@@ -187,62 +167,107 @@ pub fn event_publish(
         &event_type,
         payload,
     ) {
-        Ok(()) => ABI_OK,
+        Ok(()) => AbiError::Ok.as_i32(),
         Err(crate::addon::event_publish::EventPublishError::Permission { .. }) => {
-            ABI_ERR_PERMISSION
+            AbiError::Permission.as_i32()
         }
-        Err(_) => ABI_ERR_OPERATION,
+        Err(_) => AbiError::Operation.as_i32(),
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
     use super::*;
-    use crate::addon::event_bus::EventBus;
-    use crate::addon::host_functions::check_permission;
-    use crate::addon::host_functions::network::NetworkConnectionManager;
-    use crate::addon::permissions::PermissionChecker;
-    use crate::addon::AddonManifest;
-    use parking_lot::Mutex;
-    use std::path::Path;
-    use std::sync::Arc;
-
-    fn make_state(permissions: Vec<String>) -> AddonState {
-        let db = crate::db::init(Path::new(":memory:")).unwrap();
-        AddonState {
-            addon_id: "events-test-addon".to_string(),
-            instance_id: "t".to_string(),
-            user_id: None,
-            org_id: None,
-            db: db.clone(),
-            permissions,
-            event_bus: Arc::new(EventBus::new()),
-            permission_checker: Arc::new(PermissionChecker::new(db)),
-            fuel_consumed: 0,
-            is_system_call: true,
-            call_provenance: crate::addon::AddonCallProvenance::addon(),
-            rate_limiter: None,
-            net_manager: Arc::new(Mutex::new(NetworkConnectionManager::new())),
-            settings_cipher: Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32])),
-            manifest: Arc::new(AddonManifest::default()),
-            memory_limit: 64 * 1024 * 1024,
-            oauth_refresh_guard: std::sync::Arc::new(
-                crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
-            ),
-            router: None,
-            ui_panels: None,
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
-        }
-    }
+    use crate::addon::{deadline_fixture as fixture, fs_sandbox::with_tmp_home};
 
     #[test]
-    fn events_publish_denied_without_permission() {
-        // Addon bez "events" nie moze publish ani subscribe.
-        let state = make_state(vec!["llm".to_string()]);
-        assert!(
-            !check_permission(&state, "events", Some("chat.message")),
-            "Brak 'events' w permissions → Denied"
-        );
+    fn published_event_reaches_only_its_organizations_worker() {
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let addon = "event-isolation";
+            let (db, manager) = fixture::manager(addon);
+            fixture::set_cap(&db, addon, 2);
+            let wat = format!(
+                r#"(module
+                    {}
+                    (import "tentaflow" "event_subscribe" (func $sub (param i32 i32) (result i32)))
+                    (import "tentaflow" "event_publish" (func $pub (param i32 i32) (result i32)))
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 4096))
+                    (func (export "subscribe") (param i32 i32) (result i32)
+                        (call $sub (local.get 0) (local.get 1)))
+                    (func (export "publish") (param i32 i32) (result i32)
+                        (call $pub (local.get 0) (local.get 1)))
+                    (func (export "on_event") (param i32 i32) (result i32)
+                        (i32.store8 (i32.const 16) (i32.const 1))
+                        (i32.const 0)))"#,
+                fixture::revision_section(tentaflow_addon_wasm_check::WIRE_REV),
+            );
+            fixture::replace_code(addon, &wat);
+            let bus = manager.event_bus();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            bus.set_dispatch_sender(tx);
+            for (org, pattern) in [("org-b", "*"), ("org-a", "private.*")] {
+                let mut lent = fixture::lend(&manager, addon, org);
+                let worker = &mut lent.0;
+                worker.store.data_mut().permissions.push("events".into());
+                let memory = worker
+                    .instance
+                    .get_memory(&mut worker.store, "memory")
+                    .unwrap();
+                let mut invoke = |name: &str, bytes: Vec<u8>| {
+                    memory.write(&mut worker.store, 64, &bytes).unwrap();
+                    worker
+                        .instance
+                        .get_typed_func::<(i32, i32), i32>(&mut worker.store, name)
+                        .unwrap()
+                        .call(&mut worker.store, (64, bytes.len() as i32))
+                        .unwrap()
+                };
+                assert!(
+                    invoke(
+                        "subscribe",
+                        minicbor::to_vec(EventSubscribeInput {
+                            event_type: pattern.into(),
+                            filter: None,
+                        })
+                        .unwrap()
+                    ) > 0
+                );
+                if org == "org-a" {
+                    let bytes = minicbor::to_vec(EventPublishInput {
+                        event_type: "private.note".into(),
+                        payload: tentaflow_sdk_spec::protocol::value_json::json_to_value(
+                            &serde_json::json!({"org_id": "org-b"}),
+                        )
+                        .unwrap(),
+                    })
+                    .unwrap();
+                    assert_eq!(invoke("publish", bytes), 0);
+                }
+                fixture::give_back(&manager, addon, lent);
+            }
+            let event = rx.try_recv().unwrap();
+            assert_eq!(
+                bus.get_subscribers(&event.org_id, &event.event_type).len(),
+                1
+            );
+            manager.handle_event(event).unwrap();
+            for (org, expected) in [("org-b", 0), ("org-a", 1)] {
+                let mut lent = fixture::lend(&manager, addon, org);
+                let worker = &mut lent.0;
+                let memory = worker
+                    .instance
+                    .get_memory(&mut worker.store, "memory")
+                    .unwrap();
+                assert_eq!(memory.data(&worker.store)[16], expected, "{org}");
+                fixture::give_back(&manager, addon, lent);
+            }
+            manager.retire_idle_workers(addon, "org-b");
+            assert!(bus.get_subscribers("org-b", "private.note").is_empty());
+            assert_eq!(bus.get_subscribers("org-a", "private.note").len(), 1);
+            manager.shutdown();
+        });
     }
 }

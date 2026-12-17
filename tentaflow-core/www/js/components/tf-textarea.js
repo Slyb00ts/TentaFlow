@@ -7,6 +7,36 @@
 
 let errorSequence = 0;
 
+// Where supported, `field-sizing: content` (controls.css) grows an autogrow
+// field with its text without any layout read from script. Elsewhere the
+// height is measured in script, batched into one animation frame so a field
+// created or filled during a render never forces a synchronous layout.
+const CSS_FIELD_SIZING = typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+  && CSS.supports('field-sizing', 'content');
+
+const pendingGrow = new Set();
+let growFrame = 0;
+
+function scheduleGrow(host) {
+  pendingGrow.add(host);
+  if (!growFrame) growFrame = requestAnimationFrame(flushGrow);
+}
+
+// Writes, then reads, then writes: one layout for every queued field.
+function flushGrow() {
+  growFrame = 0;
+  const fields = [...pendingGrow]
+    .filter((host) => host.isConnected && host._textarea && host.hasAttribute('autogrow'))
+    .map((host) => host._textarea);
+  pendingGrow.clear();
+  for (const ta of fields) ta.style.height = 'auto';
+  const heights = fields.map((ta) => {
+    const border = getComputedStyle(ta).boxSizing === 'border-box' ? ta.offsetHeight - ta.clientHeight : 0;
+    return ta.scrollHeight + border;
+  });
+  fields.forEach((ta, i) => { ta.style.height = `${heights[i]}px`; });
+}
+
 class TfTextarea extends HTMLElement {
   static get observedAttributes() {
     return ['label', 'aria-label', 'placeholder', 'value', 'hint', 'error', 'rows', 'disabled', 'readonly', 'autogrow', 'maxlength'];
@@ -29,9 +59,9 @@ class TfTextarea extends HTMLElement {
   connectedCallback() {
     if (!this._group) this._build();
     this._update();
-    // Auto-grow depends on line wrapping, so a width change (viewport resize,
-    // split collapse) must re-measure - height alone would go stale.
-    if (!this._resizeObserver && typeof ResizeObserver !== 'undefined') {
+    // Measured auto-grow depends on line wrapping, so a width change (viewport
+    // resize, split collapse) must re-measure - height alone would go stale.
+    if (!CSS_FIELD_SIZING && !this._resizeObserver && typeof ResizeObserver !== 'undefined') {
       this._lastWidth = 0;
       this._resizeObserver = new ResizeObserver((entries) => {
         const w = entries[0]?.contentRect?.width ?? 0;
@@ -128,6 +158,8 @@ class TfTextarea extends HTMLElement {
     this._textarea.placeholder = placeholder;
     if (document.activeElement !== this._textarea) this._textarea.value = value;
     this._textarea.rows = parseInt(rows, 10) || 2;
+    // `field-sizing: content` ignores `rows`; the CSS minimum height reads it.
+    if (CSS_FIELD_SIZING) this._textarea.style.setProperty('--tf-textarea-rows', String(this._textarea.rows));
     this._textarea.disabled = disabled;
     this._textarea.readOnly = this.hasAttribute('readonly');
     const accessibleName = this.getAttribute('aria-label') || labelText;
@@ -154,12 +186,9 @@ class TfTextarea extends HTMLElement {
   }
 
   _autogrow() {
-    if (!this.hasAttribute('autogrow') || !this._textarea) return;
+    if (CSS_FIELD_SIZING || !this.hasAttribute('autogrow') || !this._textarea) return;
     // Auto-size to content up to CSS max-height; min via rows attr.
-    this._textarea.style.height = 'auto';
-    const border = window.getComputedStyle(this._textarea).boxSizing === 'border-box'
-      ? this._textarea.offsetHeight - this._textarea.clientHeight : 0;
-    this._textarea.style.height = `${this._textarea.scrollHeight + border}px`;
+    scheduleGrow(this);
   }
 
   _onInput(e) {

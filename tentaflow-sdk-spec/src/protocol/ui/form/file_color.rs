@@ -10,6 +10,7 @@ use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_tag, missing_field,
     unknown_field, IntoComponentError,
 };
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -42,13 +43,16 @@ pub struct FileInput {
     pub upload_action_id: String,
     pub label: Option<BindRef>,
     pub hint: Option<BindRef>,
+    /// Lane the host runs `upload_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl FileInput {
     pub const TAG: u16 = 0x0318;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(10);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(11);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.accept)?));
         e.push((2, encode_to_value(&self.max_size_bytes)?));
@@ -64,6 +68,9 @@ impl FileInput {
         }
         if let Some(v) = &self.hint {
             e.push((9, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.lane {
+            e.push((10, encode_to_value(v)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -81,6 +88,7 @@ impl FileInput {
         let mut upload_action_id = None;
         let mut label = None;
         let mut hint = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -93,6 +101,7 @@ impl FileInput {
                 7 => upload_action_id = Some(decode_from_value(v)?),
                 8 => label = Some(decode_from_value(v)?),
                 9 => hint = Some(decode_from_value(v)?),
+                10 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("FileInput", *other)),
             }
         }
@@ -110,6 +119,7 @@ impl FileInput {
                 .ok_or_else(|| missing_field("FileInput", "upload_action_id"))?,
             label,
             hint,
+            lane,
         })
     }
 }

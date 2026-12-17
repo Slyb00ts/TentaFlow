@@ -190,6 +190,8 @@ pub struct ExecutionContext {
     /// the reason `subflow_depth` is; clones of the context (every body below
     /// the block) inherit it, and nothing resets it.
     pub nested_agent: bool,
+    /// See `CallProvenance::exact_model`; copied from the run's meta.
+    pub exact_model: bool,
 
     /// Seed envelope dostarczony przez routing (request_id, model, payload,
     /// initial messages). Plan v4.2 D2: używa go TYLKO trigger.execute().
@@ -384,7 +386,8 @@ impl ExecutionContext {
     pub fn provenance(&self) -> CallProvenance {
         // A node adapter only ever runs inside a run, so what it dispatches is
         // nested in that run.
-        let provenance = CallProvenance::new(self.origin, self.actor()).nested_in_run();
+        let mut provenance = CallProvenance::new(self.origin, self.actor()).nested_in_run();
+        provenance.exact_model = self.exact_model;
         if self.origin == FlowOrigin::Process {
             provenance.with_org(self.org_id.clone())
         } else {
@@ -1026,6 +1029,7 @@ pub mod test_support {
             subflow_depth: 0,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,
+            exact_model: false,
             initial_envelope: Arc::new(FlowEnvelope::empty()),
             clock: Arc::new(SystemClock),
             blobs: Arc::new(InMemoryBlobStore::new()) as Arc<dyn BlobStore>,

@@ -18,15 +18,17 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  renderEffect,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory
 // =============================================================================
 
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 const AVATAR_SIZES = new Set(['xs', 'sm', 'md', 'lg', 'xl']);
 const AVATAR_SHAPES = new Set(['circle', 'rounded', 'square']);
 const AVATAR_STATUSES = new Set(['online', 'offline', 'busy', 'away']);
@@ -37,7 +39,6 @@ const TIMELINE_ORIENTATIONS = new Set(['vertical', 'horizontal']);
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
 const SAFE_AVATAR_SRC = /^(https:\/\/|data:image\/(png|jpeg|gif|webp|svg\+xml);)/;
 // Timeline item id grammar + action_id: [a-z0-9_-]+ length 1..=64.
-const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const TIMELINE_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
 
 function requireEnum(v, set, ctx) {
@@ -58,19 +59,11 @@ function requireU8(v, ctx) {
   if (!Number.isInteger(v) || v < 0 || v > 0xFF) throw new TypeError(`${ctx}: expected u8, got ${v}`);
   return v;
 }
+// Unix ms as an i64; the range a Date holds is in the limits table.
 function requireI64Ms(v, ctx) {
-  // Accept number or bigint. Wymagamy timestamp ±8.64e15 ms (Date TimeClip).
-  if (typeof v === 'bigint') {
-    if (v < -8_640_000_000_000_000n || v > 8_640_000_000_000_000n) {
-      throw new TypeError(`${ctx}: ts_ms out of TimeClip range`);
-    }
-    return Number(v);
-  }
+  if (typeof v === 'bigint') return Number(v);
   if (typeof v !== 'number' || !Number.isInteger(v)) {
     throw new TypeError(`${ctx}: expected i64 integer (Unix ms), got ${v}`);
-  }
-  if (v < -8_640_000_000_000_000 || v > 8_640_000_000_000_000) {
-    throw new TypeError(`${ctx}: ts_ms out of TimeClip range`);
   }
   return v;
 }
@@ -136,23 +129,21 @@ function renderAvatarSource(ref, ctx, sizeClass, autoColorInitials = false) {
   if (sizeClass) wrap.classList.add(sizeClass);
   if (ref.kind === 'image') {
     assertOnlyKnownObjectKeys(ref, new Set(['kind', 'ref']), `${ctx}.image`);
-    if (typeof ref.ref !== 'string' || ref.ref.length === 0) {
-      throw new TypeError(`${ctx}.ref required`);
-    }
+    if (typeof ref.ref !== 'string') throw new TypeError(`${ctx}.ref must be a string`);
+    checkLimits('AvatarRef.Image', { ref_: ref.ref }, ctx);
     if (!SAFE_AVATAR_SRC.test(ref.ref)) {
-      throw new TypeError(`${ctx}.ref: only https:// or data:image/* allowed`);
+      throw new DisplayError(`${ctx}.ref: only https:// or data:image/* allowed`);
     }
     const img = document.createElement('img');
-    img.setAttribute('src', ref.ref);
+    renderEffect(() => img.setAttribute('src', ref.ref));
     img.setAttribute('alt', '');
     img.setAttribute('loading', 'lazy');
     img.classList.add('tf-avatar-source__img');
     wrap.appendChild(img);
   } else if (ref.kind === 'initials') {
     assertOnlyKnownObjectKeys(ref, new Set(['kind', 'initials']), `${ctx}.initials`);
-    if (typeof ref.initials !== 'string' || ref.initials.length === 0) {
-      throw new TypeError(`${ctx}.initials required`);
-    }
+    if (typeof ref.initials !== 'string') throw new TypeError(`${ctx}.initials must be a string`);
+    checkLimits('AvatarRef.Initials', { initials: ref.initials }, ctx);
     const txt = document.createElement('span');
     txt.classList.add('tf-avatar-source__initials');
     txt.textContent = ref.initials.slice(0, 3);
@@ -223,8 +214,8 @@ function assertAvatarComponentShape(c, ctx) {
   if (c.tag !== AVATAR_TAG) {
     throw new TypeError(`${ctx}: expected Avatar (0x020D), got tag 0x${(c.tag || 0).toString(16)}`);
   }
-  if (typeof c.id !== 'string' || c.id.length === 0) {
-    throw new TypeError(`${ctx}.id must be non-empty string`);
+  if (typeof c.id !== 'string') {
+    throw new TypeError(`${ctx}.id must be a string`);
   }
   if (!Array.isArray(c.fields)) {
     throw new TypeError(`${ctx}.fields must be Array<[u8, Value]>`);
@@ -256,6 +247,7 @@ function assertAvatarComponentShape(c, ctx) {
 
 export const AVATAR_GROUP_TAG = 0x020E;
 const AVATAR_GROUP_FIELD_KEYS = new Set([0, 1, 2, 3]);
+const AVATAR_GROUP_MAX_SHOWN = 8;
 
 function renderAvatarGroup(component, ctx) {
   assertOnlyKnownFields(component.fields, AVATAR_GROUP_FIELD_KEYS, 'AvatarGroup');
@@ -269,7 +261,7 @@ function renderAvatarGroup(component, ctx) {
     return avatarsRaw;
   })();
   const maxVisible = requireU8(ctx.readField(component.fields, 1), 'AvatarGroup.max_visible');
-  if (maxVisible === 0) throw new TypeError('AvatarGroup.max_visible must be > 0');
+  checkLimits('AvatarGroup', { max_visible: maxVisible });
   const overlap = requireEnum(ctx.readField(component.fields, 2), AVATAR_OVERLAPS, 'AvatarGroup.overlap');
   const size = requireEnum(ctx.readField(component.fields, 3), AVATAR_SIZES, 'AvatarGroup.size');
 
@@ -278,7 +270,9 @@ function renderAvatarGroup(component, ctx) {
   wrapper.classList.add(`tf-avatar-group--overlap-${overlap}`);
   wrapper.classList.add(`tf-avatar-group--size-${size}`);
 
-  const visible = avatars.slice(0, maxVisible);
+  // Catalog line 1718: at most 8 avatars are shown, whatever `max_visible`
+  // asks for; the rest is the "+N" overflow.
+  const visible = avatars.slice(0, Math.min(maxVisible, AVATAR_GROUP_MAX_SHOWN));
   for (const av of visible) {
     const childEl = ctx.renderChild(av);
     childEl.classList.add('tf-avatar-group__item');
@@ -371,9 +365,7 @@ function parseTimelineItem(raw, ctx) {
     seen.add(k);
     switch (k) {
       case 0: {
-        const id = requireString(v, `${ctx}.id`);
-        if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
-        it.id = id;
+        it.id = requireString(v, `${ctx}.id`);
         break;
       }
       case 1: it.ts_ms = requireI64Ms(v, `${ctx}.ts_ms`); break;
@@ -382,15 +374,14 @@ function parseTimelineItem(raw, ctx) {
       case 4: if (v != null) it.icon = v; break;
       case 5: if (v != null) it.tone = requireEnum(v, TONES, `${ctx}.tone`); break;
       case 6: if (v != null) {
-        const a = requireString(v, `${ctx}.action_id`);
-        if (!ID_RE.test(a)) throw new TypeError(`${ctx}.action_id: invalid grammar`);
-        it.action_id = a;
+        it.action_id = requireString(v, `${ctx}.action_id`);
       } break;
     }
   }
   if (it.id == null) throw new TypeError(`${ctx}: id required`);
   if (it.ts_ms == null) throw new TypeError(`${ctx}: ts_ms required`);
   if (it.title == null) throw new TypeError(`${ctx}: title required`);
+  checkLimits('TimelineItem', { ts_ms: it.ts_ms }, ctx);
   return it;
 }
 
@@ -402,12 +393,7 @@ function renderTimeline(component, ctx) {
     if (!Array.isArray(itemsRaw)) throw new TypeError('Timeline.items: expected Array<TimelineItem>');
     return itemsRaw.map((it, i) => parseTimelineItem(it, `Timeline.items[${i}]`));
   })();
-  // Duplicate id detection.
-  const idSet = new Set();
-  for (const it of items) {
-    if (idSet.has(it.id)) throw new TypeError(`Timeline.items: duplicate id '${it.id}'`);
-    idSet.add(it.id);
-  }
+  checkLimits('Timeline', { items: itemsRaw });
   const orientation = requireEnum(ctx.readField(component.fields, 1), TIMELINE_ORIENTATIONS, 'Timeline.orientation');
   const density = requireEnum(ctx.readField(component.fields, 2), DENSITIES, 'Timeline.density');
   const showDates = requireBool(ctx.readField(component.fields, 3), 'Timeline.show_dates');

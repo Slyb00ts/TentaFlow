@@ -20,9 +20,8 @@ use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
-/// Domyslny budzet paliwa per invocation bloku - 50M instrukcji (5x wiecej
-/// niz DEFAULT_FUEL_LIMIT dla tool calls, bo blok flow moze robic wiecej
-/// pracy: parsing envelope, transform, serializacja).
+/// Default fuel per block invocation (50M); `node.config["fuel_budget"]`
+/// overrides it.
 const DEFAULT_BLOCK_FUEL: u64 = 50_000_000;
 
 /// Domyslny timeout per invocation bloku - 30 sekund. Operator moze nadpisac
@@ -104,7 +103,7 @@ impl NodeAdapter for AddonNodeAdapter {
             (*ctx.initial_envelope).clone()
         };
 
-        let envelope_json = serde_json::to_vec(&input_envelope).map_err(|e| {
+        let envelope_json = serde_json::to_value(&input_envelope).map_err(|e| {
             anyhow!(
                 "AddonNodeAdapter '{}': serialize envelope: {e}",
                 self.node_type
@@ -159,7 +158,7 @@ impl NodeAdapter for AddonNodeAdapter {
         );
         let node_type = self.node_type.clone();
 
-        let response_bytes = tokio::task::spawn_blocking(move || {
+        let response = tokio::task::spawn_blocking(move || {
             manager.invoke_block(
                 &addon_id,
                 &block_type,
@@ -176,22 +175,17 @@ impl NodeAdapter for AddonNodeAdapter {
         .map_err(|e| anyhow!("AddonNodeAdapter '{}': spawn_blocking join: {e}", node_type))?
         .map_err(|e| anyhow!("AddonNodeAdapter '{}': invoke_block: {e}", self.node_type))?;
 
-        // Odpowiedz musi byc FlowEnvelope-shaped JSON. Addon ktory nie zwraca
-        // poprawnego envelope (np. zwroci `{"error": "..."}`) dostaje czytelny
-        // blad z bracketem na addon_id, zeby debug w GUI byl prosty.
-        let envelope: FlowEnvelope = serde_json::from_slice(&response_bytes).map_err(|e| {
-            let preview = String::from_utf8_lossy(&response_bytes);
-            let preview = if preview.len() > 200 {
-                format!("{}...", &preview[..200])
-            } else {
-                preview.into_owned()
-            };
+        // The reply must be a FlowEnvelope. An addon that answers something
+        // else (e.g. `{"error": "..."}`) gets an error naming the block, so
+        // the GUI shows where it came from. The reply may quote user content,
+        // so the log carries only the decode error.
+        let envelope: FlowEnvelope = serde_json::from_value(response).map_err(|e| {
             warn!(
-                "AddonNodeAdapter '{}': response nie jest FlowEnvelope JSON: {} (preview: {})",
-                self.node_type, e, preview
+                "AddonNodeAdapter '{}': response nie jest FlowEnvelope: {}",
+                self.node_type, e
             );
             anyhow!(
-                "AddonNodeAdapter '{}': response nie jest FlowEnvelope JSON: {e}",
+                "AddonNodeAdapter '{}': response nie jest FlowEnvelope: {e}",
                 self.node_type
             )
         })?;

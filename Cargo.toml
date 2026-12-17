@@ -15,6 +15,8 @@ members = [
     "tentaflow-containers/agents/native/teams-bot",
     "tentaflow-containers/sidecar",
     "tentaflow-core",
+    "tentaflow-core/addon-wasm-check",
+    "tentaflow-core/addon-sdk/macros",
     "tentaflow-core/addon-sdk/sdk",
     "tentaflow-core/addon-sdk/template",
     "tentaflow-core/addons/company-lookup",
@@ -63,13 +65,13 @@ members = [
     "tentaflow-protocol-wasm",
     "tentaflow-protocol/fuzz",
     "tentaflow-quantum",
+    "tentaflow-richdoc",
     "tentaflow-s3",
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
     "tentaflow-slam",
     "tentaflow-transport",
     "tentaflow-ui",
-    "tentaflow-ui-schema",
     "tentaflow-voice",
     "tentaflow-voxel-wasm",
     "tentaflow-wrappers",
@@ -95,8 +97,7 @@ anyhow = "1.0.102"
 # Avro schema registry (F4 B1): schema parsing + compatibility only. No codec
 # features: container files are not read, only raw datums are walked by hand.
 apache-avro = {version = "0.22.0", default-features = false}
-approx = "0.5"
-arc-swap = "1.7.1"
+arc-swap = "1.9.1"
 argon2 = "0.5.3"
 assert_cmd = "2"
 async-stream = "0.3.6"
@@ -234,6 +235,8 @@ protobuf = "3.7.2"
 protobuf-parse = "3.7.2"
 protobuf-support = "3.7.2"
 protobuf-src = "2"
+# Markdown parser of the note converter (tentaflow-richdoc, N4 D6).
+pulldown-cmark = {version = "0.13.6", default-features = false}
 quick-xml = {version = "0.41", default-features = false}
 quote = "1.0.46"
 r2d2 = "0.8"
@@ -271,7 +274,7 @@ sha2 = "0.11.0"
 socket2 = "0.6.3"
 sherpa-rs-sys = "0.6.8"
 shlex = "2.0.1"
-smallvec = "1.15.2"
+smallvec = "1.16.6"
 smartcore = {version = "0.5.0", default-features = false}
 subtle = "2"
 symphonia = {version = "0.6.0", default-features = false}
@@ -280,6 +283,7 @@ sysinfo = "0.39.5"
 tar = "0.4.46"
 tempfile = "3.27.0"
 tentaflow-addon-mcp-core = {path = "tentaflow-core/addons/mcp-core"}
+tentaflow-addon-macros = {path = "tentaflow-core/addon-sdk/macros"}
 tentaflow-addon-sdk = {path = "tentaflow-core/addon-sdk/sdk"}
 tentaflow-bus = {path = "tentaflow-bus"}
 tentaflow-core = {path = "tentaflow-core", default-features = false}
@@ -289,12 +293,12 @@ tentaflow-macros = {path = "tentaflow-macros"}
 tentaflow-codec-core = {path = "tentaflow-codec-core"}
 tentaflow-protocol = {path = "tentaflow-protocol"}
 tentaflow-quantum = {path = "tentaflow-quantum"}
+tentaflow-richdoc = {path = "tentaflow-richdoc"}
 tentaflow-s3 = {path = "tentaflow-s3"}
 tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
 tentaflow-transport = {path = "tentaflow-transport"}
 tentaflow-ui = {path = "tentaflow-ui"}
-tentaflow-ui-schema = {path = "tentaflow-ui-schema"}
 tentaflow-voice = {path = "tentaflow-voice"}
 tentaflow-wrappers = {path = "tentaflow-wrappers"}
 tentaflow-zvec = {path = "tentaflow-zvec"}
@@ -327,6 +331,10 @@ wasm-bindgen = "=0.2.125"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen-test = "=0.3.75"
 wasmi = "1.1.0"
+wasmparser = "=0.251.0"
+wasm-encoder = { version = "=0.251.0", features = ["wasmparser"] }
+wat = "1.252.0"
+tentaflow-addon-wasm-check = { path = "tentaflow-core/addon-wasm-check" }
 wasmtime = "46.0.0"
 wasmtime-wasi = "46.0.0"
 web-sys = "0.3"
@@ -343,6 +351,8 @@ winresource = "0.1"
 wiremock = "0.6"
 x25519-dalek = "2.0.1"
 x509-parser = "0.18"
+# Exact pin: the first update of every migrated note is a durable byte contract (N4 A.3.2).
+yrs = "=0.28.2"
 zeroize = "1.9.0"
 zip = {version = "8.6.0", default-features = false}
 zstd = "0.13.3"

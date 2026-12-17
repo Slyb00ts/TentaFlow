@@ -182,7 +182,6 @@ impl SttRuntime {
         let params = TranscribeParams {
             audio_data: Arc::clone(&request.file),
             language: request.language.clone(),
-            translate: false,
             word_timestamps: request
                 .timestamp_granularities
                 .as_ref()
