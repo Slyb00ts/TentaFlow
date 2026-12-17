@@ -53,6 +53,10 @@ pub struct ReadSearchResultsRequest {
     pub mode: ReadMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
+    /// What the pages are read for. The pages that were read are ranked
+    /// against it by the reranker; `None` ranks them against `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,5 +177,8 @@ pub fn default_max_chars() -> usize {
 /// answers an unidentified client with 403, so every research query that landed
 /// on it came back with nothing read. Sites are entitled to know who is
 /// fetching them, and a descriptive token is what their policies ask for.
-pub const WEB_RESEARCH_USER_AGENT: &str =
-    concat!("TentaFlow-WebResearch/", env!("CARGO_PKG_VERSION"), " (+research agent)");
+pub const WEB_RESEARCH_USER_AGENT: &str = concat!(
+    "TentaFlow-WebResearch/",
+    env!("CARGO_PKG_VERSION"),
+    " (+research agent)"
+);

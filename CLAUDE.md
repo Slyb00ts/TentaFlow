@@ -636,8 +636,14 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
 `tentaflow-core/src/web_research/` is the central public-web service for addons (scope
 `web.research`, SDK `web_*` wrappers): search providers (`searxng`, `duckduckgo`, `brave`,
 `tavily`), public URL reading with DNS pinning / redirect revalidation / body limits, and batch
-`read_search_results` (`search_limit` = candidate pool, keep reading until `read_limit` pages
-succeed).
+`read_search_results` (`search_limit` = candidates read, `read_limit` = pages returned). Every candidate is read in parallel, up to 20 at once within a 15 s deadline
+(`web_research::read_ranked`); read one by one, every unreadable page (video, store, social shells)
+cost a full render and a research call took 31-47 s. The addon path then ranks the pages it read
+against the request's `question` (default: `query`) with the `rag-reranker` alias and returns the
+best `read_limit`, best first (no score on the wire: a new reply key would need an
+`ADDON_WIRE_REV` bump); without a reachable reranker they keep search rank order. Never pick by arrival order: that selects by server speed. The Browser Renderer renders up
+to `BROWSER_RENDERER_PAGES_PER_CONTEXT` (20) pages per user context at once; a single lock per
+context made the parallel reads queue again.
 
 Provider resolution when the request omits `provider`: local running `searxng` service →
 otherwise a visible remote `searxng` in the mesh registry via `MeshCommandType::WebResearch`

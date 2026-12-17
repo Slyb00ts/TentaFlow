@@ -31,6 +31,11 @@ MAX_CONTEXTS = int(os.environ.get("BROWSER_RENDERER_MAX_CONTEXTS", "8"))
 CONTEXT_TTL_SECONDS = int(os.environ.get("BROWSER_RENDERER_CONTEXT_TTL_SECONDS", "900"))
 MAX_HTML_CHARS = int(os.environ.get("BROWSER_RENDERER_MAX_HTML_CHARS", str(2 * 1024 * 1024)))
 MAX_TEXT_CHARS = int(os.environ.get("BROWSER_RENDERER_MAX_TEXT_CHARS", "200000"))
+# Pages one context renders at once. Core reads every search result of one
+# research call in parallel under the same user (up to 20, `READ_CONCURRENCY`
+# in web_research); one page per context made those reads queue here and gave
+# back the sequential wait.
+PAGES_PER_CONTEXT = int(os.environ.get("BROWSER_RENDERER_PAGES_PER_CONTEXT", "20"))
 PROFILE_ROOT = Path(os.environ.get(
     "BROWSER_RENDERER_PROFILE_DIR",
     Path.home() / ".cache" / "tentaflow" / "browser-renderer" / "profiles",
@@ -63,7 +68,8 @@ class ContextSlot:
     user_id: str
     profile_dir: Path
     context: BrowserContext
-    lock: asyncio.Lock
+    pages: asyncio.Semaphore
+    active: int
     last_used_at: float
 
 
@@ -182,8 +188,10 @@ async def delete_context(user_id: str) -> Dict[str, Any]:
         slot = _contexts.pop(key, None)
     if slot is None:
         return {"ok": True, "deleted": False}
-    async with slot.lock:
-        await slot.context.close()
+    # Every permit: the context closes only after the pages it is rendering.
+    for _ in range(PAGES_PER_CONTEXT):
+        await slot.pages.acquire()
+    await slot.context.close()
     shutil.rmtree(slot.profile_dir, ignore_errors=True)
     return {"ok": True, "deleted": True}
 
@@ -195,52 +203,58 @@ async def render(request: RenderRequest) -> Dict[str, Any]:
     if request.reset_context:
         await delete_context(key)
     slot = await get_or_create_context(key, request)
-    async with slot.lock:
-        slot.last_used_at = time.time()
-        page = await slot.context.new_page()
-        started = time.time()
-        try:
-            await page.set_viewport_size({
-                "width": request.viewport_width,
-                "height": request.viewport_height,
-            })
-            response = await page.goto(
-                target_url,
-                wait_until=request.wait_until,
-                timeout=request.timeout_ms,
-            )
-            await auto_scroll(page, request.max_scrolls, request.settle_ms)
-            if request.settle_ms > 0:
-                await page.wait_for_timeout(request.settle_ms)
-            final_url = page.url
-            validate_public_url(final_url)
-            title = await page.title()
-            text = await visible_text(page)
-            html = await page.content() if request.include_html else ""
-            screenshot_b64 = ""
-            if request.include_screenshot:
-                screenshot = await page.screenshot(full_page=False, type="png")
-                screenshot_b64 = base64.b64encode(screenshot).decode("ascii")
-            return {
-                "ok": True,
-                "user_id": key,
-                "url": target_url,
-                "final_url": final_url,
-                "status": response.status if response else 0,
-                "title": title,
-                "text": truncate(text, MAX_TEXT_CHARS),
-                "html": truncate(html, MAX_HTML_CHARS) if request.include_html else None,
-                "screenshot_base64": screenshot_b64 if request.include_screenshot else None,
-                "elapsed_ms": int((time.time() - started) * 1000),
-                "context": slot_info(slot).model_dump(),
-            }
-        except HTTPException:
-            raise
-        except PlaywrightError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        finally:
-            await page.close()
+    # Counted before the wait for a permit, so eviction never closes a
+    # context a request is about to render in.
+    slot.active += 1
+    try:
+        async with slot.pages:
             slot.last_used_at = time.time()
+            page = await slot.context.new_page()
+            started = time.time()
+            try:
+                await page.set_viewport_size({
+                    "width": request.viewport_width,
+                    "height": request.viewport_height,
+                })
+                response = await page.goto(
+                    target_url,
+                    wait_until=request.wait_until,
+                    timeout=request.timeout_ms,
+                )
+                await auto_scroll(page, request.max_scrolls, request.settle_ms)
+                if request.settle_ms > 0:
+                    await page.wait_for_timeout(request.settle_ms)
+                final_url = page.url
+                validate_public_url(final_url)
+                title = await page.title()
+                text = await visible_text(page)
+                html = await page.content() if request.include_html else ""
+                screenshot_b64 = ""
+                if request.include_screenshot:
+                    screenshot = await page.screenshot(full_page=False, type="png")
+                    screenshot_b64 = base64.b64encode(screenshot).decode("ascii")
+                return {
+                    "ok": True,
+                    "user_id": key,
+                    "url": target_url,
+                    "final_url": final_url,
+                    "status": response.status if response else 0,
+                    "title": title,
+                    "text": truncate(text, MAX_TEXT_CHARS),
+                    "html": truncate(html, MAX_HTML_CHARS) if request.include_html else None,
+                    "screenshot_base64": screenshot_b64 if request.include_screenshot else None,
+                    "elapsed_ms": int((time.time() - started) * 1000),
+                    "context": slot_info(slot).model_dump(),
+                }
+            except HTTPException:
+                raise
+            except PlaywrightError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            finally:
+                await page.close()
+    finally:
+        slot.active -= 1
+        slot.last_used_at = time.time()
 
 
 async def get_or_create_context(user_id: str, request: RenderRequest) -> ContextSlot:
@@ -278,7 +292,8 @@ async def get_or_create_context(user_id: str, request: RenderRequest) -> Context
             user_id=user_id,
             profile_dir=profile_dir,
             context=context,
-            lock=asyncio.Lock(),
+            pages=asyncio.Semaphore(PAGES_PER_CONTEXT),
+            active=0,
             last_used_at=time.time(),
         )
         _contexts[user_id] = slot
@@ -289,7 +304,7 @@ async def evict_idle_contexts() -> None:
     now = time.time()
     victims = [
         slot for slot in _contexts.values()
-        if not slot.lock.locked() and now - slot.last_used_at > CONTEXT_TTL_SECONDS
+        if slot.active == 0 and now - slot.last_used_at > CONTEXT_TTL_SECONDS
     ]
     for slot in victims:
         _contexts.pop(slot.user_id, None)
@@ -297,7 +312,7 @@ async def evict_idle_contexts() -> None:
 
 
 async def evict_one_context() -> None:
-    candidates = [slot for slot in _contexts.values() if not slot.lock.locked()]
+    candidates = [slot for slot in _contexts.values() if slot.active == 0]
     if not candidates:
         return
     victim = min(candidates, key=lambda slot: slot.last_used_at)
@@ -363,7 +378,7 @@ def slot_info(slot: ContextSlot) -> ContextInfo:
         user_id=slot.user_id,
         profile_dir=str(slot.profile_dir),
         last_used_at=slot.last_used_at,
-        locked=slot.lock.locked(),
+        locked=slot.active > 0,
     )
 
 
