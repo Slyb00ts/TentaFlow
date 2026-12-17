@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tentaflow_s3::store::list::{list_current, ListParams};
-use tentaflow_s3::store::meta::{MetaDb, ObjectMeta, ObjectRecord, WriteCond};
+use tentaflow_s3::store::meta::{AuditKey, MetaDb, ObjectMeta, ObjectRecord, WriteCond};
 
 fn tasks() -> usize {
     std::env::var("TASKS")
@@ -160,7 +160,7 @@ async fn main() {
     // A: one bucket.
     let p = dir.join("a.db");
     let _ = std::fs::remove_file(&p);
-    let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
+    let db = MetaDb::open(&p, strict(), Default::default(), AuditKey::derive(&[0; 32])).unwrap();
     let (rate, mut lat) = fill(db.clone(), inserts, 0).await;
     println!(
         "tasks per bucket {}, synchronous {}",
@@ -181,7 +181,8 @@ async fn main() {
     for b in 0..buckets {
         let p = dir.join(format!("b{b}.db"));
         let _ = std::fs::remove_file(&p);
-        let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
+        let db =
+            MetaDb::open(&p, strict(), Default::default(), AuditKey::derive(&[0; 32])).unwrap();
         hs.push(tokio::spawn(async move {
             let r = fill(db.clone(), per, 0).await;
             db.close();
@@ -208,13 +209,13 @@ async fn main() {
     // C: listing at list_rows.
     let p = dir.join("c.db");
     let _ = std::fs::remove_file(&p);
-    MetaDb::open(&p, strict(), Default::default())
+    MetaDb::open(&p, strict(), Default::default(), AuditKey::derive(&[0; 32]))
         .unwrap()
         .close();
     let t = Instant::now();
     bulk_load(&p, list_rows);
     println!("C  bulk load {list_rows} rows in {:?}", t.elapsed());
-    let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
+    let db = MetaDb::open(&p, strict(), Default::default(), AuditKey::derive(&[0; 32])).unwrap();
     let studies = list_rows / 1000;
     for (name, prefix_of, delim) in [
         ("study/ + '/'", 0u8, Some("/")),

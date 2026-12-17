@@ -114,6 +114,121 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     Ok(())
 }
 
+/// `p` made absolute and free of symbolic links as far as it exists: the
+/// real path of its longest existing ancestor, with the rest appended
+/// (`.` and `..` resolved by name first).
+fn real_path(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut lexical = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other.as_os_str()),
+        }
+    }
+    let mut existing = lexical.clone();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&existing) {
+            let mut out = real;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (
+            existing.file_name().map(|n| n.to_os_string()),
+            existing.parent(),
+        ) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                existing = parent.to_path_buf();
+            }
+            _ => return lexical,
+        }
+    }
+}
+
+/// The directories the platform removes or moves on its own: TENTAFLOW_HOME,
+/// every storage category (models, caches, app data of every organization,
+/// ...) and the instance's data directory, which an uninstall removes.
+fn removed_by_the_platform(instance_data_dir: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut out = vec![
+        (
+            crate::paths::tentaflow_home().to_path_buf(),
+            "TENTAFLOW_HOME",
+        ),
+        (crate::paths::cache_dir(), "the cache directory"),
+        (
+            instance_data_dir.to_path_buf(),
+            "the instance data directory",
+        ),
+    ];
+    for c in crate::paths::ALL_STORAGE_CATEGORIES {
+        out.push((crate::paths::category_dir(c), c.setting_key()));
+    }
+    out
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// Refuses a volume path equal to, inside or containing a directory the
+/// platform removes or moves on its own (an uninstall removes the instance
+/// data directory recursively; storage moves migrate category directories),
+/// or another S3 instance's volume on this node (review S3-6-3 B5, audit
+/// N22). Paths are compared as written and with the real paths of their
+/// existing parts, so a symbolic link does not hide an overlap.
+pub fn check_volume_location(
+    db: &DbPool,
+    instance_id: &str,
+    node_id: &str,
+    instance_data_dir: &Path,
+    volume_path: &str,
+) -> Result<()> {
+    let vol = Path::new(volume_path);
+    let vol_real = real_path(vol);
+    let clash = |other: &Path| overlap(vol, other) || overlap(&vol_real, &real_path(other));
+    for (dir, what) in removed_by_the_platform(instance_data_dir) {
+        if clash(&dir) {
+            bail!(
+                "volume_path {volume_path} overlaps {what} ({}), which the platform removes \
+                 or moves on its own; put the volume on its own path",
+                dir.display()
+            );
+        }
+    }
+    for other in repo::s3_installed_instances(db)? {
+        if other == instance_id {
+            continue;
+        }
+        if let Some(s) = node_settings(db, &other, node_id)? {
+            if clash(Path::new(&s.volume_path)) {
+                bail!(
+                    "volume_path {volume_path} overlaps the volume of instance {other} \
+                     ({}) on this node",
+                    s.volume_path
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The data directory of an instance on this node (where its access log
+/// and token key live), without creating it.
+pub fn instance_data_dir(instance_id: &str) -> Result<PathBuf> {
+    crate::addon::fs_sandbox::addon_data_dir_no_create(
+        crate::services::org::DEFAULT_ORG_ID,
+        instance_id,
+    )
+    .map_err(|e| anyhow!("instance data dir: {e:?}"))
+}
+
 /// This instance's settings for `node_id`; `None` = the node does not host it.
 pub fn node_settings(
     db: &DbPool,
@@ -142,6 +257,13 @@ pub fn set_node_settings(
     actor_user_id: &str,
 ) -> Result<()> {
     validate_settings(settings)?;
+    check_volume_location(
+        db,
+        instance_id,
+        node_id,
+        &instance_data_dir(instance_id)?,
+        &settings.volume_path,
+    )?;
     for (other, run) in all_running() {
         if other != instance_id
             && (run.settings.bind == settings.bind
@@ -489,6 +611,9 @@ fn start_locked(
     settings: S3NodeSettings,
 ) -> Result<Running> {
     validate_settings(&settings)?;
+    // Settings stored before this check, or a path that changed meaning
+    // since (a symbolic link, a moved category): refused at every start.
+    check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
     let token_key = token_key(data_dir)?;

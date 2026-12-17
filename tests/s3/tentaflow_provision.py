@@ -8,7 +8,8 @@ uses:
   3. node settings (volume, TLS and plain listeners, certificate, durability):
      the instance starts its listeners;
   4. one service key per gate role (MAIN, ALT, ... may create buckets), one
-     disabled key (G5 disabled-key);
+     disabled key (G5 disabled-key), and a person's key of the admin
+     (S3_PERSON_*: owner decision P18 lets only people remove a legal hold);
   5. buckets `warehouse` and `landing` owned by MAIN with read+write ACL
      grants for the lakehouse keys (G3), as an operator would set them up;
   6. bucket `g5-quota` owned by MAIN with a 1 MiB quota (G5 quota);
@@ -359,7 +360,20 @@ def main():
                                       "active": False})
     if r["key"]["status"] != "inactive":
         raise RuntimeError(f"disable key: {r}")
-    print(f"{len(ROLES)} service keys and one disabled key created")
+    # A person's key: the admin's own (`s3.admin` of the organization). Owner
+    # decision P18: only people remove a legal hold, never a service key
+    # such as MAIN (G2 awscli and mc, G5 object-lock and legal-hold-off).
+    # It creates buckets too: the G2 mc lock bucket is a person's.
+    r = ws.s3("KeyCreateRequest", {"instance_id": inst, "spec": {
+        "kind": "user", "name": "gates-person", "project_id": None,
+        "scope": {"buckets": [], "prefixes": [], "actions": [], "create_buckets": True},
+        "expires_at_ms": None}})
+    if r["key"]["kind"] != "user" or not r["key"]["subject"].startswith("user:"):
+        raise RuntimeError(f"person key: {r['key']}")
+    env["S3_PERSON_AK"] = r["key"]["access_key_id"]
+    env["S3_PERSON_SK"] = r["secret"]
+    env["S3_PERSON_ARN"] = f"arn:aws:iam::{ORG}:key/{env['S3_PERSON_AK']}"
+    print(f"{len(ROLES)} service keys, one disabled key and the admin's own key created")
 
     for bucket in ("warehouse", "landing"):
         ws.s3("BucketCreateRequest", {"instance_id": inst, "name": bucket,

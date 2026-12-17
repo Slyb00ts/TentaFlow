@@ -6527,7 +6527,8 @@
     "warnings": {
       "tentanas_pools_not_exported": "pule nie zostały wyeksportowane - zostają zaimportowane",
       "tentanas_backup_failed": "kopia konfiguracji nie została zapisana",
-      "tentanas_services_left": "udostępnienia i targety nie zostały usunięte"
+      "tentanas_services_left": "udostępnienia i targety nie zostały usunięte",
+      "data_dir_kept": "katalog danych został zachowany: zawiera pliki, które nie należą do aplikacji (np. wolumen magazynu)"
     },
     "blocked_reason_local": "Odinstalowanie zablokowane: {what}",
     "col_backup": "Backup konfiguracji",

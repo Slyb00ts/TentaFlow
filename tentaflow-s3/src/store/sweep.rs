@@ -8,11 +8,14 @@
 //! order; the consistency scan reports it as an error instead of fixing it.
 //!
 //! Whole bucket trees (database, data, uploads) are removed only when this
-//! engine's own bucket delete marked them with a tombstone (owner decision
-//! P12). A tree that no registered bucket owns and no tombstone marks (a
-//! volume restored from a copy, a registration lost) is counted and left in
-//! place: [`Engine::orphans`] reports it, an administrator registers it
-//! again or removes it.
+//! engine's own bucket delete committed (owner decision P12, review S3-6-3
+//! B4): the delete marks a bucket with an intent before its registration
+//! goes and commits the mark after. An intent alone never lets the sweeper
+//! remove anything; a tree that no registered bucket owns and whose delete
+//! did not commit (a volume restored from a copy, a registration lost, a
+//! delete interrupted midway) is counted and left in place:
+//! [`Engine::orphans`] reports it, an administrator registers it again or
+//! removes it. Names that are not bucket ids are never touched.
 //!
 //! Each pass also records the registration of every bucket in its own
 //! database (for a later re-registration) and delivers audit entries left
@@ -26,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::OptionalExtension;
 
 use super::engine::Engine;
-use super::volume::segment_name;
+use super::volume::{is_bucket_id, segment_name, DeleteMark};
 use crate::error::Result;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -35,7 +38,7 @@ pub struct SweepReport {
     pub part_files: usize,
     pub upload_dirs: usize,
     pub data_files: usize,
-    /// Trees of buckets this engine deleted (tombstone), removed.
+    /// Trees of buckets whose delete committed, removed.
     pub bucket_trees: usize,
     /// Trees no registered bucket owns and no tombstone marks: kept.
     pub unknown_trees: usize,
@@ -47,6 +50,13 @@ fn older_than(path: &Path, min_age: Duration) -> bool {
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age >= min_age)
+}
+
+/// A directory entry that is a real directory (a symbolic link is never
+/// followed: a tree copied in from elsewhere cannot lead the sweeper to
+/// files outside the volume, audit S3-6-3 N21).
+fn real_dir(e: &fs::DirEntry) -> bool {
+    e.file_type().is_ok_and(|t| t.is_dir())
 }
 
 fn remove_any(path: &Path) -> bool {
@@ -92,6 +102,10 @@ impl Engine {
                         if removed != SweepReport::default() {
                             tracing::info!(?rep, "s3 sweeper removed orphans");
                         }
+                        // One line per finished pass: an operator, and the
+                        // restore gate, see that a pass ran to its end
+                        // (review S3-6-3 D8).
+                        tracing::info!(unknown = rep.unknown_trees, "s3 sweeper pass finished");
                     }
                     Err(e) => tracing::warn!("s3 sweeper failed: {e}"),
                 }
@@ -107,29 +121,42 @@ impl Engine {
         }
         let mut handles = Vec::new();
         for (b, (name, id)) in buckets.iter().zip(&live) {
-            let h = self.bucket(name).await?;
+            let h = match self.bucket(name).await {
+                Ok(h) => h,
+                // Deleted since the list was taken.
+                Err(crate::error::Error::NoSuchBucket) => continue,
+                Err(e) => return Err(e),
+            };
+            // The name was deleted and created again (another id) since
+            // the list was taken: nothing of the listed id is written into
+            // the new bucket's database or tied to its handle (review
+            // S3-6-3 D6). Its trees are kept: the id still counts as live.
+            if h.record.bucket_id != *id {
+                continue;
+            }
             self.keep_bucket_records(&h, b).await;
             handles.push((id.clone(), h.db.clone()));
         }
+        let listed: HashSet<String> = live.iter().map(|(_, id)| id.clone()).collect();
         let vol = self.volume().clone();
         let mut rep = tokio::task::spawn_blocking(move || -> Result<SweepReport> {
             let mut rep = SweepReport::default();
-            let live_ids: HashSet<&str> = handles.iter().map(|(id, _)| id.as_str()).collect();
-            // Only a tree this engine deleted may go; anything else unknown
-            // is counted and kept (P12).
+            let live_ids: HashSet<&str> = listed.iter().map(|id| id.as_str()).collect();
+            // Only a tree whose delete committed may go; anything else
+            // unknown is counted and kept (P12, B4).
             let mut unknown: HashSet<String> = HashSet::new();
-            let mut unregistered = |bid: &str, path: &Path, rep: &mut SweepReport| {
-                if live_ids.contains(bid) {
-                    return;
+            let mut unregistered = |bid: &str, path: &Path, rep: &mut SweepReport| -> Result<()> {
+                if live_ids.contains(bid) || !is_bucket_id(bid) {
+                    return Ok(());
                 }
-                if vol.has_tombstone(bid) {
-                    // A delete still running removes its own trees.
-                    if older_than(&vol.tombstone_dir().join(bid), min_age) && remove_any(path) {
+                if vol.delete_mark(bid)? == Some(DeleteMark::Committed) {
+                    if remove_any(path) {
                         rep.bucket_trees += 1;
                     }
                 } else {
                     unknown.insert(bid.to_string());
                 }
+                Ok(())
             };
 
             // 1. tmp/<rand>
@@ -144,10 +171,13 @@ impl Engine {
             for be in fs::read_dir(vol.mpu_root())?.flatten() {
                 let bid = be.file_name().to_string_lossy().into_owned();
                 let Some((_, db)) = handles.iter().find(|(id, _)| *id == bid) else {
-                    unregistered(&bid, &be.path(), &mut rep);
+                    unregistered(&bid, &be.path(), &mut rep)?;
                     continue;
                 };
-                for ue in fs::read_dir(be.path())?.flatten() {
+                if !real_dir(&be) {
+                    continue;
+                }
+                for ue in fs::read_dir(be.path())?.flatten().filter(real_dir) {
                     let uid = ue.file_name().to_string_lossy().into_owned();
                     let referenced: Option<HashSet<String>> = db.read_blocking(|c| {
                         let exists = c
@@ -201,11 +231,14 @@ impl Engine {
             for be in fs::read_dir(vol.data_root())?.flatten() {
                 let bid = be.file_name().to_string_lossy().into_owned();
                 let Some((_, db)) = handles.iter().find(|(id, _)| *id == bid) else {
-                    unregistered(&bid, &be.path(), &mut rep);
+                    unregistered(&bid, &be.path(), &mut rep)?;
                     continue;
                 };
-                for aa in fs::read_dir(be.path())?.flatten() {
-                    for bb in fs::read_dir(aa.path())?.flatten() {
+                if !real_dir(&be) {
+                    continue;
+                }
+                for aa in fs::read_dir(be.path())?.flatten().filter(real_dir) {
+                    for bb in fs::read_dir(aa.path())?.flatten().filter(real_dir) {
                         for f in fs::read_dir(bb.path())?.flatten() {
                             let name = f.file_name().to_string_lossy().into_owned();
                             let data_id = name.trim_end_matches(".d").to_string();
@@ -229,25 +262,28 @@ impl Engine {
             // 4. Databases of buckets that are not registered here.
             for e in fs::read_dir(vol.meta_dir())?.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                let id = match name.split_once('.') {
-                    Some((id, _)) if !id.is_empty() => id.to_string(),
-                    _ => name.clone(),
-                };
-                unregistered(&id, &e.path(), &mut rep);
+                let id = ["", "-wal", "-shm"]
+                    .iter()
+                    .find_map(|sfx| name.strip_suffix(&format!(".db{sfx}")));
+                if let Some(id) = id {
+                    unregistered(id, &e.path(), &mut rep)?;
+                }
             }
-            // 5. Tombstones whose trees are all gone; a tombstone of a bucket
-            // that is registered is stale (its delete failed after the mark)
-            // and must not doom a tree registered again later. Only once it
-            // is older than `min_age`: a delete running now marked its bucket
-            // before taking the registration, and its mark must outlive a
-            // crash before the trees are gone.
+            // 5. Committed marks whose trees are all gone. An intent mark
+            // stays: the next open of a registered bucket removes it, an
+            // administrator decides about an unregistered one.
             for e in fs::read_dir(vol.tombstone_dir())?.flatten() {
-                let id = e.file_name().to_string_lossy().into_owned();
-                let trees_left = vol.meta_dir().join(format!("{id}.db")).exists()
-                    || vol.bucket_data_dir(&id).exists()
-                    || vol.mpu_root().join(&id).exists();
-                let stale = live_ids.contains(id.as_str()) && older_than(&e.path(), min_age);
-                if stale || !trees_left {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let Some(id) = name.strip_suffix(".deleted").filter(|id| is_bucket_id(id)) else {
+                    continue;
+                };
+                let left = |p: std::path::PathBuf| fs::symlink_metadata(p).is_ok();
+                let trees_left = ["", "-wal", "-shm"]
+                    .iter()
+                    .any(|sfx| left(vol.meta_dir().join(format!("{id}.db{sfx}"))))
+                    || left(vol.bucket_data_dir(id))
+                    || left(vol.mpu_root().join(id));
+                if !trees_left && !live_ids.contains(id) {
                     let _ = fs::remove_file(e.path());
                 }
             }
@@ -258,9 +294,10 @@ impl Engine {
         .map_err(|e| crate::error::Error::Internal(e.to_string()))??;
         // The pass above saw the volume without the `trees` lock, so a bucket
         // being created counted as unknown; the count reported is that of
-        // the orphans search, which takes the lock.
+        // the orphans search, which takes the lock (ids only: no database
+        // is opened for a count, review S3-6-3 D6).
         if rep.unknown_trees > 0 {
-            rep.unknown_trees = self.orphans().await?.len();
+            rep.unknown_trees = self.orphan_ids().await?.len();
         }
         Ok(rep)
     }
@@ -273,6 +310,9 @@ impl Engine {
         h: &super::engine::BucketHandle,
         record: &crate::platform::BucketRecord,
     ) {
+        if h.record.bucket_id != record.bucket_id {
+            return;
+        }
         let stored =
             h.db.read(|c| {
                 Ok(
@@ -329,14 +369,16 @@ impl Engine {
                                 plain
                             }
                         };
-                        let ok = match segs.and_then(|b| super::meta::cbor_de::<Vec<u64>>(&b)) {
-                            None => fs::metadata(vol.data_path(&bid, &data_id, false))
-                                .is_ok_and(|m| m.len() == on_disk(size)),
-                            Some(sizes) => {
-                                let dir = vol.data_path(&bid, &data_id, true);
+                        let multipart = segs.as_ref().map(|b| super::meta::cbor_de::<Vec<u64>>(b));
+                        let ok = match (vol.data_path(&bid, &data_id, multipart.is_some()), multipart) {
+                            (Err(_), _) => false,
+                            (Ok(p), None) => fs::symlink_metadata(p)
+                                .is_ok_and(|m| m.is_file() && m.len() == on_disk(size)),
+                            (Ok(_), Some(None)) => false,
+                            (Ok(dir), Some(Some(sizes))) => {
                                 sizes.iter().enumerate().all(|(i, len)| {
-                                    fs::metadata(dir.join(segment_name(i)))
-                                        .is_ok_and(|m| m.len() == on_disk(*len))
+                                    fs::symlink_metadata(dir.join(segment_name(i)))
+                                        .is_ok_and(|m| m.is_file() && m.len() == on_disk(*len))
                                 })
                             }
                         };

@@ -978,6 +978,7 @@ fn remove_data_after_remote_teardown(
     addon_id: &str,
     hook_failed: bool,
     keep_on_refusal: bool,
+    keeps_unknown_data: bool,
     dir: Option<&std::path::Path>,
 ) -> bool {
     let mut dir_failed = false;
@@ -985,11 +986,11 @@ fn remove_data_after_remote_teardown(
         warn!("sync reconcile: '{addon_id}' teardown refused - data directory kept");
     } else if let Some(dir) = dir {
         native_apps::teardown_status::phase(addon_id, "data_dir");
-        if dir.exists() {
-            if let Err(e) = std::fs::remove_dir_all(dir) {
-                warn!("sync reconcile: usuwanie danych '{addon_id}' nieudane: {e}");
-                dir_failed = true;
-            }
+        // An app that keeps unknown data has its directory removed only when
+        // empty, also after a failed hook (review S3-6-3 B5).
+        if let Err(e) = native_apps::remove_instance_data_dir(addon_id, dir, keeps_unknown_data) {
+            warn!("sync reconcile: usuwanie danych '{addon_id}' nieudane: {e}");
+            dir_failed = true;
         }
     }
     let finished = !hook_failed && !dir_failed;
@@ -1013,7 +1014,7 @@ mod remote_teardown_tests {
 
         let id = "wave9b-remote-teardown-1a2b3c4d";
         native_apps::teardown_status::begin(id);
-        assert!(!remove_data_after_remote_teardown(id, true, true, Some(&dir)));
+        assert!(!remove_data_after_remote_teardown(id, true, true, false, Some(&dir)));
         assert!(dir.join("tentanas.db").exists(), "a refused teardown keeps the data");
         assert_eq!(native_apps::teardown_status::get(id).expect("record").state, "failed");
 
@@ -1022,11 +1023,11 @@ mod remote_teardown_tests {
         let other = root.join("tentaquant-1a2b3c4d");
         std::fs::create_dir_all(&other).expect("dir");
         native_apps::teardown_status::begin(id);
-        assert!(!remove_data_after_remote_teardown(id, true, false, Some(&other)));
+        assert!(!remove_data_after_remote_teardown(id, true, false, false, Some(&other)));
         assert!(!other.exists(), "only an app that asks for it keeps its directory");
 
         native_apps::teardown_status::begin(id);
-        assert!(remove_data_after_remote_teardown(id, false, true, Some(&dir)));
+        assert!(remove_data_after_remote_teardown(id, false, true, false, Some(&dir)));
         assert!(!dir.exists(), "a teardown that ran removes the directory");
         assert_eq!(native_apps::teardown_status::get(id).expect("record").state, "done");
         let _ = std::fs::remove_dir_all(&root);
@@ -1371,11 +1372,13 @@ impl AddonManager {
                 native_apps::teardown_status::begin(addon_id);
                 let mut hook_failed = false;
                 let mut keep_on_refusal = false;
+                let mut keeps_unknown_data = false;
                 // Native apps: run the teardown hook first - the row is gone,
                 // so the package is recovered from the instance-id shape. The
                 // plan is logged for the audit trail (removed vs kept paths).
                 if let Some(pkg) = native_apps::package_of_instance(addon_id) {
                     if let Some(hooks) = native_apps::hooks_for(pkg) {
+                        keeps_unknown_data = hooks.keeps_unknown_data;
                         if let Ok(dir) = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id)
                         {
                             let ctx = native_apps::NativeAppContext {
@@ -1415,6 +1418,7 @@ impl AddonManager {
                     addon_id,
                     hook_failed,
                     keep_on_refusal,
+                    keeps_unknown_data,
                     dir.as_deref(),
                 );
                 // The materializer's cascade purged the matrix rows - drop the

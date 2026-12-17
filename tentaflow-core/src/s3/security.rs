@@ -86,6 +86,21 @@ pub fn is_monotone_key(key: &str) -> bool {
     key == STS_NOT_BEFORE_KEY || key.starts_with(STS_REVOKED_PREFIX)
 }
 
+/// How far ahead of this node's clock a session threshold may be stored:
+/// as far as a session stamp may be (`tentaflow_s3::access::
+/// MAX_ISSUED_AHEAD_MS`). A threshold further ahead would refuse every new
+/// session until the clock reaches it (audit S3-6-3 N26).
+pub const MAX_THRESHOLD_LEAD_MS: i64 = tentaflow_s3::access::MAX_ISSUED_AHEAD_MS;
+
+/// A session threshold as this node stores it: `None` when `value` is no
+/// number (refused), else at most [`MAX_THRESHOLD_LEAD_MS`] ahead of
+/// `now_ms` (audit S3-6-3 N26). Clamped rather than refused: a revocation a
+/// node with a fast clock sent still ends every session issued until now.
+pub fn clamp_threshold(value: &str, now_ms: i64) -> Option<i64> {
+    let v: i64 = value.trim().parse().ok()?;
+    Some(v.clamp(0, now_ms + MAX_THRESHOLD_LEAD_MS))
+}
+
 /// A rotation refused because the current key of the kind is too young.
 #[derive(Debug)]
 pub struct RotationTooSoon(pub String);
@@ -120,18 +135,24 @@ fn threshold(c: &rusqlite::Connection, instance_id: &str, key: &str) -> Result<i
 }
 
 /// Moves a threshold forward to `at` (never back) in the caller's
-/// transaction. Returns the threshold now stored.
+/// transaction, at most [`MAX_THRESHOLD_LEAD_MS`] ahead of `now_ms`.
+/// Returns the threshold now stored.
 fn raise_threshold(
     tx: &rusqlite::Transaction<'_>,
     instance_id: &str,
     key: &str,
     at: i64,
     actor_user_id: &str,
+    now_ms: i64,
 ) -> Result<i64> {
+    // Never further ahead of the clock than a session can be stamped
+    // (audit S3-6-3 N26). A stored value is never lowered, also one that
+    // is further ahead: a session stamped before it would come back once
+    // the clock reached its stamp.
+    let at = at.min(now_ms + MAX_THRESHOLD_LEAD_MS);
     // An unreadable stored value is replaced: the new instant is the only
     // one known, and refusing would keep the old sessions alive.
-    let held = threshold(tx, instance_id, key).unwrap_or(0);
-    if held >= at {
+    if let Some(held) = threshold(tx, instance_id, key).ok().filter(|h| *h >= at) {
         return Ok(held);
     }
     repository::upsert_addon_config_value_tx(
@@ -145,17 +166,57 @@ fn raise_threshold(
     Ok(at)
 }
 
+/// Where a revocation of `key` (the instance-wide threshold or one parent
+/// key's) has to be placed: past the clock plus [`REVOKE_MARGIN_MS`], and
+/// past every session stamp known here (review S3-6-3 W11). A session
+/// issued after an earlier revocation is stamped one past the highest
+/// threshold that applies to it, instance-wide or its parent's, so a second
+/// revocation in the same millisecond, or after the clock moved back, still
+/// has to cover it; and past the latest stamp this node issued.
+fn revocation_at(
+    c: &rusqlite::Connection,
+    instance_id: &str,
+    key: &str,
+    now_ms: i64,
+) -> Result<i64> {
+    let mut at = (now_ms + REVOKE_MARGIN_MS).max(tentaflow_s3::sts::last_issued_ms() + 1);
+    let mut consider = |v: Option<i64>| {
+        if let Some(v) = v {
+            at = at.max(v.saturating_add(1));
+        }
+    };
+    consider(threshold(c, instance_id, STS_NOT_BEFORE_KEY).ok());
+    if key == STS_NOT_BEFORE_KEY {
+        for (_, value, _) in
+            repository::list_addon_config_prefixed_conn(c, instance_id, STS_REVOKED_PREFIX)?
+        {
+            consider(value.trim().parse().ok());
+        }
+    } else {
+        consider(threshold(c, instance_id, key).ok());
+    }
+    Ok(at)
+}
+
 fn settings_on(c: &rusqlite::Connection, instance_id: &str) -> Result<SecuritySettings> {
+    // Settings stored before the threshold had a key of its own (S3-6
+    // before audit S3-6-2 N10) carry it in the JSON: it still counts
+    // (review S3-6-3 W11), so an upgrade never revives those sessions.
+    let mut legacy = 0;
     let mut s = match config_value(c, instance_id, SETTINGS_KEY)? {
         None => SecuritySettings::default(),
         Some(value) => {
             let s: SecuritySettings =
                 serde_json::from_str(&value).context("stored S3 security settings")?;
             s.validate().map_err(|e| anyhow!("{e}"))?;
+            legacy = serde_json::from_str::<serde_json::Value>(&value)
+                .ok()
+                .and_then(|v| v.get("sts_not_before_ms").and_then(|t| t.as_i64()))
+                .unwrap_or(0);
             s
         }
     };
-    s.sts_not_before_ms = threshold(c, instance_id, STS_NOT_BEFORE_KEY)?;
+    s.sts_not_before_ms = threshold(c, instance_id, STS_NOT_BEFORE_KEY)?.max(legacy);
     Ok(s)
 }
 
@@ -194,16 +255,28 @@ pub fn set_settings(
         // cannot be lost. An unreadable stored value counts as STS off:
         // switching it on then revokes everything older.
         let before = settings_on(tx, instance_id).unwrap_or_else(|_| fail_closed());
+        let now = chrono::Utc::now().timestamp_millis();
+        // A threshold the settings JSON still carried moves to its own key
+        // now: the JSON written below no longer has it.
+        let held = raise_threshold(
+            tx,
+            instance_id,
+            STS_NOT_BEFORE_KEY,
+            before.sts_not_before_ms,
+            actor_user_id,
+            now,
+        )?;
         s.sts_not_before_ms = if s.sts_enabled != before.sts_enabled {
             raise_threshold(
                 tx,
                 instance_id,
                 STS_NOT_BEFORE_KEY,
-                chrono::Utc::now().timestamp_millis() + REVOKE_MARGIN_MS,
+                revocation_at(tx, instance_id, STS_NOT_BEFORE_KEY, now)?,
                 actor_user_id,
+                now,
             )?
         } else {
-            threshold(tx, instance_id, STS_NOT_BEFORE_KEY).unwrap_or(0)
+            held
         };
         let value = serde_json::to_string(&s)?;
         repository::upsert_addon_config_value_tx(
@@ -237,16 +310,21 @@ pub fn session_revocations(
     db: &DbPool,
     instance_id: &str,
 ) -> Result<std::collections::HashMap<String, i64>> {
-    repository::list_addon_config_prefixed(db, instance_id, STS_REVOKED_PREFIX)?
-        .into_iter()
-        .map(|(akid, value, _)| {
-            let ms: i64 = value
-                .trim()
-                .parse()
-                .with_context(|| format!("STS revocation of {akid}"))?;
-            Ok((akid, ms))
-        })
-        .collect()
+    // An unreadable value revokes every session of that key so far, and
+    // only of that key: the others keep working (audit S3-6-3 N26).
+    let now = chrono::Utc::now().timestamp_millis();
+    Ok(
+        repository::list_addon_config_prefixed(db, instance_id, STS_REVOKED_PREFIX)?
+            .into_iter()
+            .map(|(akid, value, _)| {
+                let ms = value.trim().parse().unwrap_or_else(|_| {
+                    tracing::warn!(instance = %instance_id, key = %akid, "s3: unreadable session revocation, treated as revoking until now");
+                    now
+                });
+                (akid, ms)
+            })
+            .collect(),
+    )
 }
 
 /// Revokes the STS sessions issued until now (plus [`REVOKE_MARGIN_MS`]):
@@ -260,7 +338,25 @@ pub fn revoke_sessions(
     actor_user_id: &str,
     node_id: &str,
 ) -> Result<i64> {
-    let at = chrono::Utc::now().timestamp_millis() + REVOKE_MARGIN_MS;
+    revoke_sessions_at(
+        db,
+        instance_id,
+        parent,
+        actor_user_id,
+        node_id,
+        chrono::Utc::now().timestamp_millis(),
+    )
+}
+
+/// [`revoke_sessions`] with the clock given (tests).
+pub(crate) fn revoke_sessions_at(
+    db: &DbPool,
+    instance_id: &str,
+    parent: Option<&str>,
+    actor_user_id: &str,
+    node_id: &str,
+    now_ms: i64,
+) -> Result<i64> {
     let (key, resource) = match parent {
         Some(akid) => (
             format!("{STS_REVOKED_PREFIX}{akid}"),
@@ -272,7 +368,8 @@ pub fn revoke_sessions(
         ),
     };
     let until = repository::with_writer_tx(db, |tx| {
-        let until = raise_threshold(tx, instance_id, &key, at, actor_user_id)?;
+        let at = revocation_at(tx, instance_id, &key, now_ms)?;
+        let until = raise_threshold(tx, instance_id, &key, at, actor_user_id, now_ms)?;
         repository::log_audit_tx(
             tx,
             Some(actor_user_id),
@@ -679,6 +776,172 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
             ),
         );
+    }
+
+    /// Review S3-6-3 W11, fixed clock: a session issued after a revocation
+    /// is stamped one past the highest threshold that applies to it. A
+    /// second revocation in the same millisecond, of the key or of the
+    /// whole instance, still covers it; so does one after the clock moved
+    /// back; and every threshold stays within the lead a session stamp may
+    /// have (N26).
+    #[test]
+    fn a_revocation_covers_every_session_stamped_before_it_at_a_fixed_clock() {
+        let db = db();
+        // One instant for every call; the real clock, so the latest stamp
+        // this process issued (other tests) is not ahead of it by more than
+        // a session stamp may be.
+        let t = now();
+        // The stamp `tentaflow_s3::auth` gives a session of `parent` now.
+        let stamp = |parent: &str, now: i64| {
+            let nb = settings(&db, INSTANCE).unwrap().sts_not_before_ms;
+            let r = session_revocations(&db, INSTANCE)
+                .unwrap()
+                .get(parent)
+                .copied()
+                .unwrap_or(0);
+            now.max(nb + 1).max(r + 1)
+        };
+        let covered = |parent: &str, issued: i64| {
+            let nb = settings(&db, INSTANCE).unwrap().sts_not_before_ms;
+            let r = session_revocations(&db, INSTANCE)
+                .unwrap()
+                .get(parent)
+                .copied()
+                .unwrap_or(0);
+            issued <= nb || issued <= r
+        };
+        let r1 = revoke_sessions_at(&db, INSTANCE, Some("AK1"), "root", "n1", t).unwrap();
+        let s1 = stamp("AK1", t);
+        assert_eq!(s1, r1 + 1);
+        assert!(!covered("AK1", s1));
+        revoke_sessions_at(&db, INSTANCE, Some("AK1"), "root", "n1", t).unwrap();
+        assert!(covered("AK1", s1), "a second revocation in the same ms");
+
+        // The instance-wide threshold, then a key's in the same ms.
+        let nb = revoke_sessions_at(&db, INSTANCE, None, "root", "n1", t).unwrap();
+        let s2 = stamp("AK2", t);
+        assert_eq!(s2, nb + 1);
+        revoke_sessions_at(&db, INSTANCE, Some("AK2"), "root", "n1", t).unwrap();
+        assert!(
+            covered("AK2", s2),
+            "a key's revocation after the instance's"
+        );
+
+        // A key's threshold, then the instance's in the same ms.
+        let s3 = stamp("AK2", t);
+        revoke_sessions_at(&db, INSTANCE, None, "root", "n1", t).unwrap();
+        assert!(
+            covered("AK2", s3),
+            "the instance's revocation after a key's"
+        );
+
+        // The clock moved back a minute: still covered, never lowered.
+        let s4 = stamp("AK1", t);
+        let back = t - 60_000;
+        let r4 = revoke_sessions_at(&db, INSTANCE, Some("AK1"), "root", "n1", back).unwrap();
+        assert!(covered("AK1", s4), "after the clock moved back");
+        assert!(r4 <= back + MAX_THRESHOLD_LEAD_MS);
+        assert!(r4 >= r1);
+    }
+
+    /// Review S3-6-3 W11: a session this process stamped before the clock
+    /// moved back is still covered by a revocation made afterwards, with
+    /// no threshold stored before.
+    #[test]
+    fn a_revocation_covers_a_session_issued_before_the_clock_moved_back() {
+        let db = db();
+        let t = now();
+        let key = tentaflow_s3::platform::InstanceKey {
+            id: "AB23".into(),
+            key: tentaflow_s3::store::sse::KeyBytes::new([7; 32]),
+        };
+        tentaflow_s3::sts::issue(&key, "AK3", 3600, None, None, None, t).unwrap();
+        let r = revoke_sessions_at(&db, INSTANCE, Some("AK3"), "root", "n1", t - 60_000).unwrap();
+        assert!(r > t, "a session stamped {t} survives a revocation at {r}");
+    }
+
+    /// Audit S3-6-3 N26: a revocation value that is no number (written
+    /// before peers' values were checked) revokes every session of its own
+    /// key so far; the other keys' revocations still read.
+    #[test]
+    fn an_unreadable_revocation_stops_only_its_own_key() {
+        let db = db();
+        for (akid, value) in [("AKX", "soon"), ("AKY", "5")] {
+            repository::upsert_addon_config_value(
+                &db,
+                INSTANCE,
+                &format!("{STS_REVOKED_PREFIX}{akid}"),
+                value,
+                false,
+                None,
+            )
+            .unwrap();
+        }
+        let before = now();
+        let r = session_revocations(&db, INSTANCE).unwrap();
+        assert_eq!(r["AKY"], 5);
+        assert!(r["AKX"] >= before, "{r:?}");
+    }
+
+    /// Audit S3-6-3 N26: a threshold stored far ahead of the clock (a node
+    /// whose clock had jumped) is kept, never lowered, but a new one written
+    /// from it is no further ahead than a session can be stamped, so the
+    /// jump does not spread to every key revoked later.
+    #[test]
+    fn a_new_threshold_is_never_further_ahead_than_a_session_stamp() {
+        let db = db();
+        let t = now();
+        let far = t + 86_400_000;
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            STS_NOT_BEFORE_KEY,
+            &far.to_string(),
+            false,
+            None,
+        )
+        .unwrap();
+        let r = revoke_sessions_at(&db, INSTANCE, Some("AK1"), "root", "n1", t).unwrap();
+        assert!(r <= t + MAX_THRESHOLD_LEAD_MS, "{r} {t}");
+        assert!(r > t, "{r} {t}");
+        let nb = revoke_sessions_at(&db, INSTANCE, None, "root", "n1", t).unwrap();
+        assert_eq!(nb, far, "a stored threshold is never lowered");
+        assert_eq!(settings(&db, INSTANCE).unwrap().sts_not_before_ms, far);
+    }
+
+    /// Review S3-6-3 W11: settings stored before the threshold had a key of
+    /// its own carried it in the JSON; it still counts after an upgrade,
+    /// and moves to its key on the next settings change.
+    #[test]
+    fn a_threshold_in_settings_stored_before_its_own_key_still_counts() {
+        let db = db();
+        let legacy = 1_700_000_000_000i64;
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            SETTINGS_KEY,
+            &format!(
+                "{{\"block_public_access\":true,\"sts_enabled\":true,\
+                  \"sts_max_session_secs\":3600,\"sts_not_before_ms\":{legacy}}}"
+            ),
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(settings(&db, INSTANCE).unwrap().sts_not_before_ms, legacy);
+        let s = settings(&db, INSTANCE).unwrap();
+        set_settings(&db, INSTANCE, &s, "root", "n1").unwrap();
+        let stored = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM addon_config WHERE addon_id = ?1 AND key = ?2",
+                [INSTANCE, STS_NOT_BEFORE_KEY],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap();
+        assert_eq!(stored, legacy.to_string());
+        assert_eq!(settings(&db, INSTANCE).unwrap().sts_not_before_ms, legacy);
     }
 
     /// The session thresholds are written a few seconds ahead of this

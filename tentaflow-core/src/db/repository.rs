@@ -19298,6 +19298,15 @@ pub fn list_addon_config_prefixed(
     prefix: &str,
 ) -> Result<Vec<(String, String, String)>> {
     let conn = acquire_read(pool)?;
+    list_addon_config_prefixed_conn(&conn, addon_id, prefix)
+}
+
+/// [`list_addon_config_prefixed`] on a caller's connection or transaction.
+pub fn list_addon_config_prefixed_conn(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+    prefix: &str,
+) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT key, value, updated_at FROM addon_config \
          WHERE addon_id = ?1 AND is_secret = 0 AND key LIKE ?2 || '%' ORDER BY key",

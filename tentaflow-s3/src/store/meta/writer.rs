@@ -231,7 +231,58 @@ fn checkpoint(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(mut conn: Connection, rx: mpsc::Receiver<Job>, usage: Arc<Usage>) {
+thread_local! {
+    /// The audit key of the database this writer thread serves.
+    static AUDIT_KEY: std::cell::Cell<[u8; 32]> = const { std::cell::Cell::new([0; 32]) };
+}
+
+pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, Mac};
+    let mut m = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
+        .expect("HMAC takes any key size");
+    m.update(data);
+    m.finalize().into_bytes().into()
+}
+
+fn seal_input(time_ms: i64, json: &str) -> Vec<u8> {
+    let mut v = time_ms.to_be_bytes().to_vec();
+    v.extend_from_slice(json.as_bytes());
+    v
+}
+
+/// The stored form of a queued audit entry: the entry's JSON with a seal
+/// over it and its time (audit S3-6-3 N25).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Sealed {
+    sealed: String,
+    mac: String,
+}
+
+/// (entry JSON, seal checks). A row of an older build (plain JSON) or with
+/// a seal that does not check is returned unsealed.
+pub(super) fn unseal(key: &[u8; 32], time_ms: i64, stored: &str) -> (String, bool) {
+    match serde_json::from_str::<Sealed>(stored) {
+        Ok(s) => {
+            let ok = hex::decode(&s.mac).is_ok_and(|m| {
+                use hmac::{Hmac, Mac};
+                let mut v = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
+                    .expect("HMAC takes any key size");
+                v.update(&seal_input(time_ms, &s.sealed));
+                v.verify_slice(&m).is_ok()
+            });
+            (s.sealed, ok)
+        }
+        Err(_) => (stored.to_string(), false),
+    }
+}
+
+pub(super) fn run(
+    mut conn: Connection,
+    rx: mpsc::Receiver<Job>,
+    usage: Arc<Usage>,
+    audit_key: [u8; 32],
+) {
+    AUDIT_KEY.with(|k| k.set(audit_key));
     let mut last_seq: i64 = conn
         .query_row("SELECT last_seq FROM stats WHERE id = 1", [], |r| r.get(0))
         .unwrap_or(0);
@@ -322,8 +373,20 @@ fn apply_batch(
                     tx.query_row("SELECT count(*) FROM uploads WHERE state <> 0", [], |r| {
                         r.get(0)
                     })?;
+                // The database goes with the bucket: an audit entry not yet
+                // delivered would go with it (review S3-6-3 W13).
+                let undelivered: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM audit_outbox)", [], |r| {
+                        r.get(0)
+                    })?;
                 if versions || completing > 0 {
                     Err(Error::BucketNotEmpty)
+                } else if undelivered {
+                    Err(Error::ConditionalRequestConflict(
+                        "audit entries of this bucket wait for delivery to the audit log; \
+                         the bucket is deleted once they are delivered"
+                            .into(),
+                    ))
                 } else {
                     *closed = true;
                     Ok(OpResult::Done)
@@ -729,9 +792,15 @@ fn ensure_removable(
 /// change it records. The engine delivers it to the host afterwards.
 fn write_audit(tx: &Transaction<'_>, ev: &AuditEvent, now: i64) -> Result<()> {
     let json = serde_json::to_string(ev).map_err(|e| Error::Internal(e.to_string()))?;
+    let key = AUDIT_KEY.with(|k| k.get());
+    let stored = serde_json::to_string(&Sealed {
+        mac: hex::encode(mac(&key, &seal_input(now, &json))),
+        sealed: json,
+    })
+    .map_err(|e| Error::Internal(e.to_string()))?;
     tx.execute(
         "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
-        params![now, json],
+        params![now, stored],
     )?;
     Ok(())
 }

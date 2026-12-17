@@ -16,7 +16,7 @@ pub mod sweep;
 pub mod token;
 pub mod volume;
 
-pub use engine::{Engine, EngineConfig, OrphanBucket};
+pub use engine::{Engine, EngineConfig, OrphanBucket, VolumeScan};
 
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,13 @@ cp /certs/ca.pem "$HOME/.mc/certs/CAs/tfs3.crt"
 mc() { command mc --no-color --quiet "$@"; }
 mc alias set tf "$S3_ENDPOINT" "$S3_MAIN_AK" "$S3_MAIN_SK" --api S3v4 --path on >/dev/null || {
     for s in cp mirror ls share-download; do echo "RESULT g2.mc.$s FAIL alias set"; done; exit 0; }
+# The lock bucket belongs to a person: a service key such as MAIN never
+# removes a legal hold on the TentaFlow binary (owner decision P18), and
+# `mc legalhold clear` first reads the bucket's lock configuration, which
+# needs rights on the bucket, not only the right to remove a hold. On the
+# devserver S3_PERSON_* is MAIN.
+mc alias set tfp "$S3_ENDPOINT" "$S3_PERSON_AK" "$S3_PERSON_SK" --api S3v4 --path on >/dev/null \
+    || echo "NOTE mc: alias of the person's key not set"
 W=/work/g2-mc
 rm -rf "$W"; mkdir -p "$W/tree/d"
 B="g2-mc-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
@@ -61,21 +68,21 @@ mc rm --recursive --force --versions "tf/$VB" >/dev/null 2>&1
 mc rb --force "tf/$VB" >/dev/null 2>&1 || echo "NOTE mc rb $VB failed"
 
 LB="$B-lock"
-mc mb --with-lock "tf/$LB" >/dev/null
-echo locked >"$W/l.txt"; mc cp "$W/l.txt" "tf/$LB/l.txt" >/dev/null
-if mc retention set GOVERNANCE 1d "tf/$LB/l.txt" >/dev/null \
-    && mc retention info "tf/$LB/l.txt" | grep -q GOVERNANCE \
-    && ! mc rm --versions --force "tf/$LB/l.txt" >/dev/null 2>&1; then
+mc mb --with-lock "tfp/$LB" >/dev/null
+echo locked >"$W/l.txt"; mc cp "$W/l.txt" "tfp/$LB/l.txt" >/dev/null
+if mc retention set GOVERNANCE 1d "tfp/$LB/l.txt" >/dev/null \
+    && mc retention info "tfp/$LB/l.txt" | grep -q GOVERNANCE \
+    && ! mc rm --versions --force "tfp/$LB/l.txt" >/dev/null 2>&1; then
     echo "RESULT g2.mc.retention PASS GOVERNANCE set and enforced"
 else
-    echo "RESULT g2.mc.retention FAIL $(mc retention info "tf/$LB/l.txt" 2>&1 | head -c 200)"
+    echo "RESULT g2.mc.retention FAIL $(mc retention info "tfp/$LB/l.txt" 2>&1 | head -c 200)"
 fi
-if mc legalhold set "tf/$LB/l.txt" >/dev/null && mc legalhold info "tf/$LB/l.txt" | grep -q ON \
-    && mc legalhold clear "tf/$LB/l.txt" >/dev/null && mc legalhold info "tf/$LB/l.txt" | grep -q OFF; then
+if mc legalhold set "tfp/$LB/l.txt" >/dev/null && mc legalhold info "tfp/$LB/l.txt" | grep -q ON \
+    && mc legalhold clear "tfp/$LB/l.txt" >/dev/null && mc legalhold info "tfp/$LB/l.txt" | grep -q OFF; then
     echo "RESULT g2.mc.legalhold PASS set and cleared"
 else
-    echo "RESULT g2.mc.legalhold FAIL $(mc legalhold info "tf/$LB/l.txt" 2>&1 | head -c 200)"
+    echo "RESULT g2.mc.legalhold FAIL $(mc legalhold info "tfp/$LB/l.txt" 2>&1 | head -c 200)"
 fi
-mc rm --recursive --force --versions --bypass "tf/$LB" >/dev/null 2>&1
-mc rb --force "tf/$LB" >/dev/null 2>&1 || echo "NOTE mc rb $LB failed"
+mc rm --recursive --force --versions --bypass "tfp/$LB" >/dev/null 2>&1
+mc rb --force "tfp/$LB" >/dev/null 2>&1 || echo "NOTE mc rb $LB failed"
 rm -rf "$W"

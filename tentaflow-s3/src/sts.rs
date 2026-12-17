@@ -201,6 +201,17 @@ impl std::fmt::Debug for Issued {
     }
 }
 
+/// The latest instant this process stamped a session with, of any
+/// instance: a revocation is placed after it, so a session issued just
+/// after an earlier revocation (stamped one past it) is never left out
+/// (review S3-6-3 W11).
+static LAST_ISSUED_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// See [`LAST_ISSUED_MS`].
+pub fn last_issued_ms() -> i64 {
+    LAST_ISSUED_MS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Makes the credentials of a new session of `parent`.
 pub fn issue(
     key: &InstanceKey,
@@ -226,9 +237,11 @@ pub fn issue(
         role_arn,
         session_name,
     };
+    let token = seal_token(key, &claims)?;
+    LAST_ISSUED_MS.fetch_max(now_ms, std::sync::atomic::Ordering::AcqRel);
     Ok(Issued {
         secret: session_secret(key, &access_key),
-        token: seal_token(key, &claims)?,
+        token,
         access_key,
         expires_ms,
     })

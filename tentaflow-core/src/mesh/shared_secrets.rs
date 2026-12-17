@@ -248,6 +248,27 @@ fn adopt_s3_key_secret(
     )
 }
 
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BEFORE_REPLACE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs `f` once, between reading a held S3 instance key that does not
+    /// open and replacing it with a peer's copy.
+    pub(crate) fn on_before_replace(f: impl FnOnce() + 'static) {
+        BEFORE_REPLACE.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub(super) fn before_replace() {
+        if let Some(f) = BEFORE_REPLACE.with(|h| h.borrow_mut().take()) {
+            f();
+        }
+    }
+}
+
 /// Binds a sealed S3 instance key to its instance, kind and id.
 fn s3_instance_key_seal_context(instance_id: &str, kind: &str, key_id: &str) -> Vec<u8> {
     format!("s3-instance-key-seal|{instance_id}|{kind}|{key_id}").into_bytes()
@@ -263,11 +284,14 @@ fn s3_instance_key_entries(
     let mut hosts: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for row in s3::s3_instance_key_list(&security.db, None)? {
+        // The keys of a removed instance go to nobody, also to a node that
+        // announces itself as its host (audit S3-6-3 N28).
         let hosted = match hosts.get(&row.instance_id) {
             Some(hosted) => *hosted,
             None => {
-                let hosted =
-                    s3::s3_instance_nodes(&security.db, &row.instance_id)?.contains(peer_node_id);
+                let hosted = s3::s3_instance_installed(&security.db, &row.instance_id)?
+                    && s3::s3_instance_nodes(&security.db, &row.instance_id)?
+                        .contains(peer_node_id);
                 hosts.insert(row.instance_id.clone(), hosted);
                 hosted
             }
@@ -347,7 +371,7 @@ fn adopt_s3_instance_key(
     let held = s3::s3_instance_key_list(&security.db, Some(&entry.instance_id))?
         .into_iter()
         .find(|k| k.kind == entry.kind && k.key_id == entry.key_id);
-    let peer_key = || -> Result<String> {
+    let peer_value = || -> Result<Zeroizing<String>> {
         let opened = Zeroizing::new(security.open_from_peer(
             sender_node_id,
             &s3_instance_key_seal_context(&entry.instance_id, &entry.kind, &entry.key_id),
@@ -358,7 +382,12 @@ fn adopt_s3_instance_key(
         if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
             anyhow::bail!("s3 instance key is not 32 bytes of hex");
         }
-        security.settings_cipher().encrypt_bound(value, &context)
+        Ok(Zeroizing::new(value.to_string()))
+    };
+    let peer_key = || -> Result<String> {
+        security
+            .settings_cipher()
+            .encrypt_bound(&peer_value()?, &context)
     };
     let (changed, what) = match held {
         Some(k) => {
@@ -390,7 +419,48 @@ fn adopt_s3_instance_key(
                     encrypted_key: peer_key()?,
                     ..k.clone()
                 };
-                let replaced = s3::s3_instance_key_replace_sealed(&security.db, &row)?;
+                #[cfg(test)]
+                test_hooks::before_replace();
+                // Only the copy read above is replaced: one an import or
+                // another peer repaired meanwhile stays (review S3-6-3 W10).
+                let replaced =
+                    s3::s3_instance_key_replace_sealed_if(&security.db, &row, &k.encrypted_key)?;
+                if !replaced {
+                    let now_held = s3::s3_instance_key_list(&security.db, Some(&entry.instance_id))?
+                        .into_iter()
+                        .find(|h| h.kind == entry.kind && h.key_id == entry.key_id);
+                    let differs = now_held.and_then(|h| {
+                        security
+                            .settings_cipher()
+                            .decrypt_bound(&h.encrypted_key, &context)
+                            .ok()
+                            .filter(|o| o.bound)
+                            .map(|o| Zeroizing::new(o.value))
+                    });
+                    if let Some(held) = differs {
+                        if *held != *peer_value()? {
+                            warn!(peer = %sender_node_id, instance = %entry.instance_id, key = %entry.key_id, "shared secrets: s3 instance key differs from the peer's copy of the same id, kept");
+                            repository::log_audit(
+                                &security.db,
+                                None,
+                                Some(&entry.instance_id),
+                                "s3.instance_key.conflict",
+                                Some(&format!("s3_instance:{}", entry.instance_id)),
+                                Some(
+                                    &serde_json::json!({
+                                        "kind": entry.kind,
+                                        "key_id": entry.key_id,
+                                        "from_node": sender_node_id,
+                                    })
+                                    .to_string(),
+                                ),
+                                None,
+                                Some(&local),
+                            )?;
+                        }
+                    }
+                    return Ok(false);
+                }
                 if retire {
                     s3::s3_instance_key_adopt(
                         &security.db,
@@ -511,18 +581,38 @@ pub fn build_for_peer(
             Vec::new()
         }
     };
+    let s3_purged_instances = match s3_purged_instances(security) {
+        Ok(ids) => ids,
+        Err(e) => {
+            warn!(peer = %peer_node_id, "shared secrets: s3 purges not sent: {e}");
+            Vec::new()
+        }
+    };
     Ok((!entries.is_empty()
         || !bus_hash_keys.is_empty()
         || !bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
-        || !s3_instance_keys.is_empty())
+        || !s3_instance_keys.is_empty()
+        || !s3_purged_instances.is_empty())
     .then_some(SharedSecretsSyncPayload {
         entries,
         bus_hash_keys,
         bus_bridge_secrets,
         s3_key_secrets,
         s3_instance_keys,
+        s3_purged_instances,
     }))
+}
+
+/// Most purges one frame carries or one ingest applies.
+const MAX_S3_PURGES: usize = 4096;
+
+/// The removed S3 instances whose keys were purged here or reached this
+/// node as purged (audit S3-6-3 N29).
+fn s3_purged_instances(security: &MeshSecurity) -> Result<Vec<String>> {
+    let mut ids = repository::s3::s3_removed_instance_purges(&security.db)?;
+    ids.truncate(MAX_S3_PURGES);
+    Ok(ids)
 }
 
 /// Only the bridge secrets, S3 key secrets and S3 instance keys
@@ -536,15 +626,18 @@ pub fn build_bridge_secrets_for_peer(
     let bus_bridge_secrets = bridge_secret_entries(security, peer_node_id)?;
     let s3_key_secrets = s3_key_secret_entries(security, peer_node_id)?;
     let s3_instance_keys = s3_instance_key_entries(security, peer_node_id)?;
+    let s3_purged_instances = s3_purged_instances(security)?;
     Ok((!bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
-        || !s3_instance_keys.is_empty())
+        || !s3_instance_keys.is_empty()
+        || !s3_purged_instances.is_empty())
     .then_some(SharedSecretsSyncPayload {
         entries: Vec::new(),
         bus_hash_keys: Vec::new(),
         bus_bridge_secrets,
         s3_key_secrets,
         s3_instance_keys,
+        s3_purged_instances,
     }))
 }
 
@@ -666,6 +759,26 @@ pub fn ingest(
             Ok(true) => adopted += 1,
             Ok(false) => {}
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 instance key: {e}"),
+        }
+    }
+    // A purge an administrator made on another node deletes this node's
+    // copies of those keys too, with an audit entry naming the sender; an
+    // installed instance and keys this node does not hold are left alone
+    // (audit S3-6-3 N29).
+    let local = crate::s3::local_node_id();
+    for instance_id in payload.s3_purged_instances.into_iter().take(MAX_S3_PURGES) {
+        if instance_id.is_empty() || instance_id.len() > MAX_ORG_ID_BYTES {
+            continue;
+        }
+        match repository::s3::s3_removed_instance_purge_from_peer(
+            &security.db,
+            &instance_id,
+            sender_node_id,
+            Some(&local),
+        ) {
+            Ok(0) => {}
+            Ok(_) => adopted += 1,
+            Err(e) => warn!(peer = %sender_node_id, instance = %instance_id, "shared secrets: s3 purge: {e}"),
         }
     }
     Ok(adopted)
@@ -1073,4 +1186,193 @@ mod tests {
             .iter()
             .any(|a| a.contains("replaced")));
     }
+
+    /// A removed instance (its keys stay here, owner decision P13).
+    fn s3_removed(n: &MeshSecurity, org: &str) {
+        crate::s3::security::create_first(&n.db, n.settings_cipher(), S3_INSTANCE, "kek").unwrap();
+        n.db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at, org_trusted) \
+                 VALUES (?1, ?2, 1, 1)",
+                rusqlite::params![S3_INSTANCE, org],
+            )
+            .unwrap();
+    }
+
+    /// Audit S3-6-3 N28: the keys of a removed instance go to nobody, also
+    /// not to a node with a host row for it; while the instance was
+    /// installed they went to its hosts.
+    #[test]
+    fn keys_of_a_removed_instance_are_sent_to_no_host() {
+        let (origin, receiver) = (node(), node());
+        let receiver_id = receiver.ed25519_public_key_hex();
+        trust(&origin, &receiver, true);
+        trust(&receiver, &origin, true);
+        s3_hosts(&origin, &[&receiver_id]);
+        crate::s3::security::create_first(&origin.db, origin.settings_cipher(), S3_INSTANCE, "kek")
+            .unwrap();
+        let sent = |n: &MeshSecurity| {
+            build_for_peer(n, &receiver_id)
+                .unwrap()
+                .map_or(0, |p| p.s3_instance_keys.len())
+        };
+        assert_eq!(sent(&origin), 1);
+        // Removed: the addons row goes, the host row an announcement left
+        // (or a node wrote afterwards) stays.
+        origin
+            .db
+            .write()
+            .unwrap()
+            .execute("DELETE FROM addons WHERE addon_id = ?1", [S3_INSTANCE])
+            .unwrap();
+        assert_eq!(sent(&origin), 0);
+        assert_eq!(
+            build_bridge_secrets_for_peer(&origin, &receiver_id)
+                .unwrap()
+                .map_or(0, |p| p.s3_instance_keys.len()),
+            0
+        );
+    }
+
+    /// Audit S3-6-3 N29: a purge reaches the other nodes: the receiver
+    /// deletes its copies of the keys with an audit entry naming the
+    /// sender, and passes the purge on; an installed instance of that id
+    /// keeps its keys.
+    #[test]
+    fn a_purge_of_removed_instance_keys_reaches_every_node() {
+        let _home = crate::addon::fs_sandbox::test_home_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (origin, receiver, third) = (node(), node(), node());
+        let (origin_id, receiver_id) = (
+            origin.ed25519_public_key_hex(),
+            receiver.ed25519_public_key_hex(),
+        );
+        trust(&origin, &receiver, true);
+        trust(&receiver, &origin, true);
+        s3_removed(&origin, "org-1");
+        s3_removed(&receiver, "org-1");
+        let scope = repository::s3::RemovedScope {
+            org_admin_of: Some("org-1"),
+            platform_admin: false,
+        };
+        assert_eq!(
+            repository::s3::s3_removed_instance_purge(&origin.db, S3_INSTANCE, scope, Some("u"), None)
+                .unwrap(),
+            Some(1)
+        );
+        let payload = build_for_peer(&origin, &receiver_id).unwrap().expect("payload");
+        assert_eq!(payload.s3_purged_instances, vec![S3_INSTANCE.to_string()]);
+        assert_eq!(s3_keys(&receiver).len(), 1);
+        assert_eq!(ingest(&receiver, &origin_id, payload.clone(), now_ms()).unwrap(), 1);
+        assert!(s3_keys(&receiver).is_empty());
+        assert!(repository::s3::s3_removed_instance_list(&receiver.db)
+            .unwrap()
+            .is_empty());
+        let audit: String = receiver
+            .db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = 's3.removed_instance.keys_purge'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audit.contains(&origin_id), "{audit}");
+        // The receiver passes it on.
+        assert_eq!(
+            repository::s3::s3_removed_instance_purges(&receiver.db).unwrap(),
+            vec![S3_INSTANCE.to_string()]
+        );
+        // A node where an instance of that id is installed keeps its keys.
+        trust(&third, &origin, true);
+        s3_hosts(&third, &[]);
+        crate::s3::security::create_first(&third.db, third.settings_cipher(), S3_INSTANCE, "kek")
+            .unwrap();
+        assert_eq!(ingest(&third, &origin_id, payload, now_ms()).unwrap(), 0);
+        assert_eq!(s3_keys(&third).len(), 1);
+    }
+
+    /// Review S3-6-3 W10: a held copy repaired between the read and the
+    /// write (an import, another peer) is not overwritten by the peer's
+    /// copy; a repaired copy that holds other key bytes under the same id
+    /// is kept and reported as a conflict.
+    #[test]
+    fn a_copy_repaired_meanwhile_is_not_overwritten_by_mesh() {
+        let _home = crate::addon::fs_sandbox::test_home_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let here = crate::s3::local_node_id();
+        let (origin, receiver) = (node(), node());
+        let (origin_id, receiver_id) = (
+            origin.ed25519_public_key_hex(),
+            receiver.ed25519_public_key_hex(),
+        );
+        trust(&origin, &receiver, true);
+        trust(&receiver, &origin, true);
+        s3_hosts(&origin, &[&here, &receiver_id]);
+        s3_hosts(&receiver, &[&here, &origin_id]);
+        crate::s3::security::create_first(&origin.db, origin.settings_cipher(), S3_INSTANCE, "kek")
+            .unwrap();
+        let payload = || build_for_peer(&origin, &receiver_id).unwrap().expect("payload");
+        assert_eq!(ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(), 1);
+        let key_id = s3_keys(&receiver)[0].key_id.clone();
+        let context = repository::s3::instance_key_context(S3_INSTANCE, "kek", &key_id);
+        let value = crate::s3::security::load_keys(&origin.db, origin.settings_cipher(), S3_INSTANCE)
+            .unwrap()[0]
+            .key
+            .as_ref()
+            .map(|k| hex::encode(*k.0))
+            .unwrap();
+        let break_copy = || {
+            let mut broken = s3_keys(&receiver)[0].clone();
+            broken.encrypted_key = crate::crypto::SettingsCipher::new(&[9u8; 32])
+                .encrypt_bound(&"00".repeat(32), &context)
+                .unwrap();
+            repository::s3::s3_instance_key_replace_sealed(&receiver.db, &broken).unwrap();
+        };
+        let repair_with = |hex_value: String| {
+            let db = receiver.db.clone();
+            let cipher = receiver.settings_cipher().clone();
+            let context = context.clone();
+            move || {
+                let mut row =
+                    repository::s3::s3_instance_key_list(&db, Some(S3_INSTANCE)).unwrap()[0].clone();
+                row.encrypted_key = cipher.encrypt_bound(&hex_value, &context).unwrap();
+                repository::s3::s3_instance_key_replace_sealed(&db, &row).unwrap();
+            }
+        };
+        // Repaired with the same key meanwhile: the repair stays.
+        break_copy();
+        test_hooks::on_before_replace(repair_with(value.clone()));
+        let before = s3_keys(&receiver)[0].encrypted_key.clone();
+        assert_eq!(ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(), 0);
+        let repaired = s3_keys(&receiver)[0].encrypted_key.clone();
+        assert_ne!(repaired, before);
+        let conflicts = || {
+            receiver
+                .db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = 's3.instance_key.conflict'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(conflicts(), 0);
+        // Repaired meanwhile with other bytes under the same id: kept, and
+        // reported.
+        break_copy();
+        test_hooks::on_before_replace(repair_with("11".repeat(32)));
+        assert_eq!(ingest(&receiver, &origin_id, payload(), now_ms()).unwrap(), 0);
+        let kept = crate::s3::security::load_keys(&receiver.db, receiver.settings_cipher(), S3_INSTANCE)
+            .unwrap();
+        assert_eq!(*kept[0].key.as_ref().unwrap().0, [0x11u8; 32]);
+        assert_eq!(conflicts(), 1);
+    }
+
 }

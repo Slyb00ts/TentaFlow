@@ -4557,7 +4557,8 @@
     "warnings": {
       "tentanas_pools_not_exported": "los pools no se exportaron: siguen importados",
       "tentanas_backup_failed": "no se escribió la copia de la configuración",
-      "tentanas_services_left": "no se eliminaron los recursos compartidos ni los destinos"
+      "tentanas_services_left": "no se eliminaron los recursos compartidos ni los destinos",
+      "data_dir_kept": "se conservó el directorio de datos: contiene archivos que no pertenecen a la aplicación (por ejemplo, un volumen de almacenamiento)"
     },
     "blocked_reason_local": "Desinstalación bloqueada: {what}",
     "col_backup": "Copia de la configuración",

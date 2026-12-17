@@ -173,6 +173,13 @@ pub struct NativeAppHooks {
     /// (a manifest that declares some while the hook is `None` is refused when
     /// a step is requested, and the registry test catches it at build time).
     pub install_step: Option<fn(&NativeAppContext, &InstallStepRun) -> Result<InstallStepOutcome>>,
+    /// The app's `teardown` removes its own files from the data directory,
+    /// and the platform then removes the directory only when it is empty:
+    /// anything else in it (an S3 volume an administrator put there, its
+    /// buckets under legal hold) is left in place and reported, never
+    /// removed recursively (review S3-6-3 B5). `false` = the platform removes
+    /// the whole directory, as for every app whose state lives only there.
+    pub keeps_unknown_data: bool,
 }
 
 /// n18a's per-node facts that are not paths: see
@@ -421,6 +428,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "ml-studio",
@@ -437,6 +445,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "projekty",
@@ -453,6 +462,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "code-studio",
@@ -469,6 +479,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "meeting-bot",
@@ -485,6 +496,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::tentanas::PACKAGE_ID,
@@ -501,6 +513,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: Some(crate::tentanas::native_arm_teardown),
         disarm_teardown: Some(crate::tentanas::native_disarm_teardown),
         install_step: None,
+        keeps_unknown_data: false,
     },
     // TentaVM's hooks are registered even though the package is not in the
     // catalog yet (`catalog_name: None`, the tile needs the UI shell): a hook
@@ -526,6 +539,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::tentaquant::PACKAGE_ID,
@@ -545,6 +559,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: Some(crate::tentaquant::native_install_step),
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::bus::native::PACKAGE_ID,
@@ -561,6 +576,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     // "Magazyn danych" (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): server-side
     // only, the module is not compiled for iOS and Android.
@@ -582,8 +598,48 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        // The teardown removes the access log and the token key; a volume
+        // placed inside the data directory stays (review S3-6-3 B5).
+        keeps_unknown_data: true,
     },
 ];
+
+/// Removes an instance's data directory after its teardown ran. For an app
+/// whose hooks say `keeps_unknown_data`, only an empty directory goes: one
+/// that still holds files the app does not own (an S3 volume placed there)
+/// is kept, logged and reported in the uninstall dialog (review S3-6-3 B5).
+/// `Ok(false)` = kept.
+pub fn remove_instance_data_dir(
+    addon_id: &str,
+    dir: &std::path::Path,
+    keeps_unknown_data: bool,
+) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    if !keeps_unknown_data {
+        std::fs::remove_dir_all(dir)?;
+        return Ok(true);
+    }
+    match std::fs::remove_dir(dir) {
+        Ok(()) => Ok(true),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                || e.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            tracing::warn!(
+                "native app '{addon_id}' teardown: data directory {} kept, it holds files \
+                 the app does not own",
+                dir.display()
+            );
+            teardown_status::warn(addon_id, "data_dir_kept");
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
 
 /// Plan for apps whose whole instance state lives in the data dir (their own
 /// database included - `app_db::close` runs before the wipe).
@@ -846,6 +902,7 @@ title_key = "test.step.boom"
         arm_teardown: None,
         disarm_teardown: None,
         install_step: Some(fixture_install_step),
+        keeps_unknown_data: false,
     };
 
     /// A second fixture whose teardown can REFUSE, the way TentaNas's does
@@ -888,6 +945,7 @@ title_key = "test.step.boom"
         arm_teardown: None,
         disarm_teardown: Some(refusing_disarm),
         install_step: None,
+        keeps_unknown_data: false,
     };
 }
 

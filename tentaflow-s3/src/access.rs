@@ -458,7 +458,7 @@ impl S3Access for PlatformAccess {
             list_prefix: prefix.as_deref(),
             facts,
         };
-        match authz::authorize(&self.engine, &caller, q).await {
+        match authz::authorize_access(&self.engine, &caller, q).await {
             Ok(()) => {}
             Err(Error::AccessDenied(msg)) => {
                 return Err(s3s::S3Error::with_message(

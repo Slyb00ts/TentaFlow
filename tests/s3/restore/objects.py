@@ -108,6 +108,10 @@ def seed():
 
     passphrase = "restore gate " + uuid.uuid4().hex
     b = api.s3("KeyBundleExportRequest", {"instance_id": inst, "passphrase": passphrase})
+    # The bucket ids, so the gate names exact paths on the copy (review
+    # S3-6-3 D8) and marks an interrupted delete of one bucket (B4).
+    bucket_ids = {x["name"]: x["bucket_id"]
+                  for x in api.s3("BucketListRequest", {"instance_id": inst})["buckets"]}
     api.close()
     os.makedirs(OUT, exist_ok=True)
     with open(f"{OUT}/bundle.txt", "w") as f:
@@ -116,12 +120,15 @@ def seed():
         f.write(passphrase)
     with open(f"{OUT}/manifest.json", "w") as f:
         json.dump({"source_instance": inst, "buckets": [lock, archive], "kek_ids": b["key_ids"],
+                   "bucket_ids": {lock: bucket_ids.get(lock), archive: bucket_ids.get(archive)},
                    "versions": versions, "completed_uploads": [up],
                    "pending_upload": {"bucket": lock, "key": "pending", "upload_id": pup, "parts": pparts,
                                       "sha256": hashlib.sha256(pending).hexdigest()}}, f, indent=1)
     bad = [k for k in b["key_ids"] if not k.startswith("kek:")]
     if bad:
         print(f"RESULT restore.seed FAIL the bundle names keys other than KEKs: {bad}")
+    elif not bucket_ids.get(lock) or not bucket_ids.get(archive):
+        print(f"RESULT restore.seed FAIL the bucket list names no id for {lock} or {archive}: {bucket_ids}")
     else:
         print(f"RESULT restore.seed PASS {len(versions)} versions in 2 buckets, an upload in progress, "
               f"bundle of {len(b['key_ids'])} KEK(s)")

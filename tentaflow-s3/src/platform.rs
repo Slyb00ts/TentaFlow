@@ -248,15 +248,20 @@ pub trait Platform: Send + Sync + 'static {
     async fn create_bucket(&self, record: BucketRecord) -> Result<()>;
     async fn delete_bucket(&self, name: &str) -> Result<()>;
     /// Registers a bucket found on this node's volume again under its own id
-    /// (restore, owner decision P12). The default registers it like a new
-    /// bucket; a host that keeps registrations of other nodes moves an
-    /// existing registration with the same id to this node instead.
+    /// (restore, owner decision P12) and returns the registration as stored.
+    /// The default registers it like a new bucket. A host that keeps
+    /// registrations of other nodes refuses an id or a name registered
+    /// anywhere (audit S3-6-3 N24, review W15): the bucket may be live on
+    /// another node. `moved_from` names the node the caller confirmed the
+    /// bucket moves from; a host without nodes ignores it.
     async fn adopt_bucket(
         &self,
         record: BucketRecord,
         _principal: Option<&Principal>,
-    ) -> Result<()> {
-        self.create_bucket(record).await
+        _moved_from: Option<&str>,
+    ) -> Result<BucketRecord> {
+        self.create_bucket(record.clone()).await?;
+        Ok(record)
     }
 
     /// 32-byte key sealing listing continuation tokens of this instance.
@@ -391,6 +396,7 @@ pub struct StaticPlatform {
     revoked_sessions: RwLock<HashMap<String, i64>>,
     audit_fails: std::sync::atomic::AtomicBool,
     keks_unreadable: std::sync::atomic::AtomicBool,
+    registry_fails: std::sync::atomic::AtomicBool,
     /// The latest audit entries, newest last (at most [`AUDIT_KEPT`]).
     audited: parking_lot::Mutex<std::collections::VecDeque<AuditEvent>>,
 }
@@ -453,8 +459,32 @@ impl StaticPlatform {
             }
             _ => HashMap::new(),
         };
-        let mut token_key = [0u8; 32];
-        getrandom::fill(&mut token_key).map_err(|e| Error::Internal(e.to_string()))?;
+        // Kept next to the registry, so a restart keeps continuation tokens
+        // and the seals of queued audit entries valid.
+        let token_path = registry_path
+            .as_ref()
+            .map(|p| p.with_file_name("token.key"));
+        let stored = token_path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|h| hex::decode(h.trim()).ok())
+            .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
+        let token_key = match stored {
+            Some(k) => k,
+            None => {
+                let mut k = [0u8; 32];
+                getrandom::fill(&mut k).map_err(|e| Error::Internal(e.to_string()))?;
+                if let Some(p) = &token_path {
+                    // The devserver keeps its registry inside a volume the
+                    // engine has not made yet.
+                    if let Some(dir) = p.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    write_atomic(p, hex::encode(k).as_bytes())?;
+                }
+                k
+            }
+        };
         let instance_keys = match registry_path
             .as_ref()
             .map(|p| p.with_file_name("keys.json"))
@@ -475,6 +505,7 @@ impl StaticPlatform {
             revoked_sessions: RwLock::new(HashMap::new()),
             audit_fails: std::sync::atomic::AtomicBool::new(false),
             keks_unreadable: std::sync::atomic::AtomicBool::new(false),
+            registry_fails: std::sync::atomic::AtomicBool::new(false),
             audited: Default::default(),
         })
     }
@@ -488,6 +519,23 @@ impl StaticPlatform {
     pub fn fail_audit(&self, on: bool) {
         self.audit_fails
             .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Makes every registration change fail (tests of a registry that is
+    /// down or refuses).
+    pub fn fail_registry(&self, on: bool) {
+        self.registry_fails
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn registry_up(&self) -> Result<()> {
+        if self
+            .registry_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Internal("the bucket registry is unavailable".into()));
+        }
+        Ok(())
     }
 
     /// Makes every KEK unreadable, as on a node whose key rows do not open
@@ -642,6 +690,7 @@ impl Platform for StaticPlatform {
     }
 
     async fn create_bucket(&self, mut record: BucketRecord) -> Result<()> {
+        self.registry_up()?;
         record.compliance_archive = self.compliance_archives;
         let mut g = self.buckets.write();
         if let Some(existing) = g.get(&record.name) {
@@ -655,7 +704,25 @@ impl Platform for StaticPlatform {
         self.persist(&g)
     }
 
+    async fn adopt_bucket(
+        &self,
+        mut record: BucketRecord,
+        _principal: Option<&Principal>,
+        _moved_from: Option<&str>,
+    ) -> Result<BucketRecord> {
+        self.registry_up()?;
+        record.compliance_archive = self.compliance_archives;
+        let mut g = self.buckets.write();
+        if g.contains_key(&record.name) || g.values().any(|b| b.bucket_id == record.bucket_id) {
+            return Err(Error::BucketAlreadyExists);
+        }
+        g.insert(record.name.clone(), record.clone());
+        self.persist(&g)?;
+        Ok(record)
+    }
+
     async fn delete_bucket(&self, name: &str) -> Result<()> {
+        self.registry_up()?;
         let mut g = self.buckets.write();
         if g.remove(name).is_none() {
             return Err(Error::NoSuchBucket);

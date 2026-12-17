@@ -8,12 +8,17 @@ node's volume, through the node's binary API like an operator:
      instance starts;
   3. the bucket trees of the volume are listed as orphans, never removed
      (P12), and each is registered again under its own bucket id with a new
-     service key as owner (`VolumeOrphanAdoptRequest`);
+     service key as owner (`VolumeOrphanAdoptRequest`, the bucket name typed
+     again). One of them carries the mark of a delete interrupted on the
+     first node before its registration went (review S3-6-3 B4): a finished
+     sweeper pass over the empty registry keeps it, and its adoption clears
+     the mark;
   4. the node makes a KEK of its own first (as any node that served SSE-S3
      before), then the key bundle is imported: KEKs only, retired next to the
      node's current KEK, and a new STS key (P15);
   5. the instance is restarted, so the sweeper runs again over the
-     registered buckets; no orphan is left;
+     registered buckets; no orphan is left, and every start's sweeper pass
+     is seen to finish (the "s3 sweeper pass finished" log line, review D8);
   6. the re-wrap moves every data key of the copy from the imported KEKs to
      the node's own KEK.
 
@@ -23,6 +28,7 @@ and writes the new key and the admin password to an env file (mode 0600).
 Usage: node_b.py --api 127.0.0.1:19310 --env-out FILE --volume DIR
        --bind HOST:PORT --plain-bind HOST:PORT --cert PEM --key PEM
        --work DIR (the gate's /work, with restore/manifest.json)
+       --log FILE (the node's log) --intent-id BUCKET_ID
 """
 import argparse
 import json
@@ -40,9 +46,29 @@ def result(sid, ok, note):
     return ok
 
 
+def sweeper_passes(log):
+    """Finished and failed sweeper passes in the node's log so far."""
+    try:
+        lines = open(log, errors="replace").read().splitlines()
+    except FileNotFoundError:
+        return 0, 0
+    return (sum(1 for line in lines if "s3 sweeper pass finished" in line),
+            sum(1 for line in lines if "s3 sweeper failed" in line))
+
+
+def wait_passes(log, n, seconds=90):
+    deadline = time.time() + seconds
+    while True:
+        done, failed = sweeper_passes(log)
+        if done >= n or failed or time.time() > deadline:
+            return done, failed
+        time.sleep(1)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    for a in ("--api", "--env-out", "--volume", "--bind", "--plain-bind", "--cert", "--key", "--work"):
+    for a in ("--api", "--env-out", "--volume", "--bind", "--plain-bind", "--cert", "--key", "--work",
+              "--log", "--intent-id"):
         ap.add_argument(a, required=True)
     a = ap.parse_args()
     host, port = a.api.rsplit(":", 1)
@@ -92,8 +118,21 @@ def main():
                   if ok else f"{wrong or ''} {r}"):
         return 1
 
+    # The first sweeper pass on the claimed volume runs over an empty
+    # registry: every bucket is an orphan, one with the mark of an
+    # interrupted delete (B4). It has to finish and keep them all.
+    done, failed = wait_passes(a.log, 1)
     orphans = ws.s3("VolumeOrphansRequest", {"instance_id": inst})["orphans"]
     status = ws.s3("NodeStatusRequest", {"instance_id": inst})
+    marked = [o for o in orphans if o["bucket_id"] == a.intent_id]
+    mark = os.path.join(a.volume, ".tfs3", "tombstones", a.intent_id + ".deleting")
+    ok = (done >= 1 and not failed and len(marked) == 1 and marked[0].get("delete_intent")
+          and marked[0]["database"] and marked[0]["data"] and os.path.exists(mark))
+    if not result("restore.b4-intent", ok,
+                  f"a finished sweeper pass over the empty registry kept bucket {a.intent_id}, "
+                  f"marked as an interrupted delete" if ok else
+                  f"passes={done} failed={failed} orphan={marked} mark={os.path.exists(mark)}"):
+        return 1
     k = ws.s3("KeyCreateRequest", {"instance_id": inst, "spec": {
         "kind": "service", "name": "restore-owner", "project_id": None,
         "scope": {"buckets": [], "prefixes": [], "actions": [], "create_buckets": True},
@@ -103,7 +142,8 @@ def main():
     for o in orphans:
         try:
             b = ws.s3("VolumeOrphanAdoptRequest", {"instance_id": inst, "bucket_id": o["bucket_id"],
-                                                   "name": None, "owner_access_key_id": ak})["bucket"]
+                                                   "name": None, "owner_access_key_id": ak,
+                                                   "confirm": o.get("name") or ""})["bucket"]
             adopted.append(b["name"])
         except RuntimeError as e:
             failures.append(f"{o['bucket_id']} ({o.get('name')}): {e}")
@@ -112,7 +152,8 @@ def main():
     # tree, the seeded ones do.
     ok = (not failures and want <= set(adopted) and status.get("volume_orphans") == len(orphans)
           and all(o["database"] for o in orphans)
-          and all(o["data"] for o in orphans if o["name"] in want))
+          and all(o["data"] for o in orphans if o["name"] in want)
+          and not os.path.exists(mark))
     if not result("restore.adopt", ok,
                   f"{len(orphans)} orphan(s) on the volume, all registered again under their own ids: "
                   f"{sorted(adopted)}" if ok else f"orphans={orphans} adopted={adopted} "
@@ -143,8 +184,12 @@ def main():
         if status["running"]:
             break
         time.sleep(1)
-    ok = status["running"] and status.get("volume_orphans") == 0
-    result("restore.restart", ok, "running again, no orphan left" if ok else f"{status}")
+    # The pass of the restart has to finish too.
+    done, failed = wait_passes(a.log, 2)
+    ok = status["running"] and status.get("volume_orphans") == 0 and done >= 2 and not failed
+    result("restore.restart", ok,
+           f"running again, no orphan left, {done} sweeper passes finished" if ok
+           else f"{status} passes={done} failed={failed}")
 
     # The re-wrap runs at every start: the data keys of the copy leave the
     # imported KEKs for the node's own one.

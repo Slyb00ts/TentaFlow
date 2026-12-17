@@ -381,6 +381,38 @@ pub struct S3VolumeOrphan {
     pub uploads_open: Option<u64>,
     /// Why the database does not read, when it does not.
     pub error: Option<String>,
+    /// A delete of this bucket was started and not finished: kept for an
+    /// administrator, never removed automatically (review S3-6-3 B4).
+    #[serde(default)]
+    pub delete_intent: bool,
+    /// Symbolic links in the tree (relative to the volume): such a tree is
+    /// neither registered nor removed (audit S3-6-3 N21).
+    #[serde(default)]
+    pub symlinks: Vec<String>,
+    /// Versions whose lock metadata does not read, and rows that name a
+    /// path outside the volume: either refuses adoption and removal.
+    #[serde(default)]
+    pub unreadable_locks: Option<u64>,
+    #[serde(default)]
+    pub invalid_paths: Option<u64>,
+    /// Audit entries the database brought along; delivered marked as
+    /// untrusted on adoption or removal (N25).
+    #[serde(default)]
+    pub audit_pending: Option<u64>,
+    /// The bucket policy the database holds (SHA-256 of its text, length)
+    /// and its Public Access Block: adoption blocks public access in full
+    /// whatever the database says (N30).
+    #[serde(default)]
+    pub policy_sha256: Option<String>,
+    #[serde(default)]
+    pub policy_len: Option<u64>,
+    #[serde(default)]
+    pub public_access_block: Option<String>,
+    /// The node another registration of this bucket id names, when there
+    /// is one: adoption then has to be confirmed as `<name>@<node>` and is
+    /// refused while that node hosts the instance (N24).
+    #[serde(default)]
+    pub registered_on: Option<String>,
 }
 
 /// Keys of a removed instance kept on the answering node (owner decision
@@ -390,6 +422,14 @@ pub struct S3RemovedInstanceKeys {
     pub instance_id: String,
     pub removed_at_ms: Option<i64>,
     pub keys: Vec<S3InstanceKeyInfo>,
+    /// The organization the instance was installed in, as recorded when it
+    /// was removed (owner decision P17).
+    #[serde(default)]
+    pub org_id: Option<String>,
+    /// `false` = removed before the organization was recorded reliably:
+    /// shown to platform administrators only.
+    #[serde(default)]
+    pub org_trusted: bool,
 }
 
 /// S3 message family (request + response). ciborium encodes variants
@@ -422,6 +462,10 @@ pub enum S3Payload {
         /// last 30 days, as seen by the answering node.
         #[serde(default)]
         new_hosts: Vec<S3HostAnnouncement>,
+        /// Entries on the volume that are no bucket tree (a stray file),
+        /// relative to the volume: reported, never removed (review D5).
+        #[serde(default)]
+        volume_foreign: Vec<String>,
     },
     NodeSettingsSetRequest {
         instance_id: String,
@@ -818,11 +862,15 @@ pub enum S3Payload {
     VolumeOrphansResponse {
         instance_id: String,
         orphans: Vec<S3VolumeOrphan>,
+        /// Entries that are no bucket tree, relative to the volume.
+        #[serde(default)]
+        foreign: Vec<String>,
     },
     /// Registers an orphan again under its own bucket id, so its objects
     /// still decrypt and its legal holds, retention and versions stay.
     /// `name`: `None` = the name its database recorded. `s3.admin` and
-    /// organization admin.
+    /// organization admin. Public access to the bucket is blocked in full;
+    /// an administrator lifts the block after reviewing its policy.
     VolumeOrphanAdoptRequest {
         instance_id: String,
         bucket_id: String,
@@ -830,10 +878,19 @@ pub enum S3Payload {
         /// Owner: a service key's identity; `None` = the recorded owner,
         /// else the caller.
         owner_access_key_id: Option<String>,
+        /// The bucket name typed again; `<name>@<node>` when another node
+        /// registered the bucket (`S3VolumeOrphan::registered_on`), which
+        /// moves the registration here. Refused while that node hosts the
+        /// instance.
+        #[serde(default)]
+        confirm: String,
     },
     VolumeOrphanAdoptResponse {
         instance_id: String,
         bucket: S3BucketInfo,
+        /// The node the registration moved from, when it moved.
+        #[serde(default)]
+        previous_home_node: Option<String>,
     },
     /// Deletes an orphan by hand. `confirm` must repeat the bucket id;
     /// refused while any version in it is under a legal hold or a retention
@@ -889,6 +946,10 @@ pub enum S3Payload {
     RemovedInstanceKeysPurgeResponse {
         instance_id: String,
         purged: u64,
+        /// The purge is recorded and sent to every node, which then deletes
+        /// its copies of these keys too (audit S3-6-3 N29).
+        #[serde(default)]
+        node_id: String,
     },
 }
 
