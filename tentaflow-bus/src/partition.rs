@@ -5728,6 +5728,64 @@ mod tests {
         }
     }
 
+    /// A crash right after a cut, before anything acted on the report,
+    /// leaves the next open nothing to report. The saved bytes are still
+    /// listed, at every open, with those saved earlier and those of another
+    /// segment, until an operator removes them. Nothing else in the
+    /// directory is listed.
+    #[test]
+    fn every_open_lists_the_cut_bytes_saved_beside_the_segments() {
+        let dir = temp_dir("partition-saved-cut-files");
+        let durable = durable_through_nine(&dir);
+        let log = log_path(&dir, 0);
+        std::fs::write(&log, [&durable[..], &[0x5A; 100][..]].concat()).unwrap();
+        let saved = |base: u64, pos: u64| {
+            let path = dir.join(format!("{base:020}.log.cut-{pos}-1"));
+            std::fs::write(&path, b"saved earlier").unwrap();
+            SavedCutFile {
+                segment_base_offset: base,
+                cut_file_pos: pos,
+                path,
+            }
+        };
+        let earlier = saved(0, 7);
+        let other_segment = saved(9, 1);
+        for name in [
+            "00000000000000000000.log.cut-1",
+            "00000000000000000000.log.cutx-1-1",
+            "segment.log.cut-1-1",
+            "00000000000000000000.oidx.cut-1-1",
+        ] {
+            std::fs::write(dir.join(name), b"not saved bytes").unwrap();
+        }
+
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the cut bytes are saved");
+        let this_cut = SavedCutFile {
+            segment_base_offset: 0,
+            cut_file_pos: durable.len() as u64,
+            path: side_file,
+        };
+        let listed = [earlier, this_cut, other_segment];
+        assert_eq!(part.saved_cut_files(), listed);
+        drop(part);
+
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        assert!(part.recovery_report().is_none());
+        assert_eq!(part.saved_cut_files(), listed);
+        drop(part);
+
+        for file in &listed {
+            std::fs::remove_file(&file.path).unwrap();
+        }
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        assert!(part.saved_cut_files().is_empty());
+        assert_eq!(part.log_end_offset(), 9);
+    }
+
     /// A power cut after a roll can take the last entries of the sealed
     /// segment's index, or the whole file, while the log, synced at the
     /// roll, keeps every batch. The open then goes by the log: it reaches
