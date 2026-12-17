@@ -979,32 +979,70 @@ fn build_node_on(
     db_dir: TempDir,
     db: DbPool,
 ) -> TestNode {
+    let deny_consume = Arc::new(AtomicBool::new(false));
+    let svc = Arc::new(
+        BusService::new(engine_config(&bus_dir, &db, &deny_consume)).expect("BusService::new"),
+    );
+    let engine = Engine {
+        svc,
+        db,
+        deny_consume,
+        bus_dir,
+        db_dir,
+    };
+    install_replication(id, env, ledger, registry, engine)
+}
+
+/// A node's bus engine before replication is wired to it: what a process
+/// holds between starting its engines and bringing its mesh up.
+struct Engine {
+    svc: Arc<BusService>,
+    db: DbPool,
+    deny_consume: Arc<AtomicBool>,
+    bus_dir: TempDir,
+    db_dir: TempDir,
+}
+
+fn engine_config(bus_dir: &TempDir, db: &DbPool, deny_consume: &Arc<AtomicBool>) -> BusInitConfig {
     let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
     tentaflow_core::bus::db::migrate(&local_conn).expect("migrate local db");
     let local_db: DbPool = Arc::new(tentaflow_core::db::Db::from_connection(local_conn));
-    let deny_consume = Arc::new(AtomicBool::new(false));
-    enroll_user(&db, ctx().actor.as_deref().expect("the test actor"));
-    let svc = Arc::new(
-        BusService::new(BusInitConfig {
-            instance_id: tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
-                .expect("valid instance id"),
-            local_db,
-            bus_dir: bus_dir.path().to_path_buf(),
-            db: db.clone(),
-            authorizer: Arc::new(AllowAllAuthorizer {
-                deny_consume: Arc::clone(&deny_consume),
-            }),
-            retention_interval: None,
-            dedup_expected_rate_per_sec: 10_000,
-            partition_handle_lru: None,
-            publish_ack_timeout: Duration::from_secs(5),
-            settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
-                &[7u8; 32],
-            ))),
-        })
-        .expect("BusService::new"),
-    );
+    enroll_user(db, ctx().actor.as_deref().expect("the test actor"));
+    BusInitConfig {
+        instance_id: tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
+            .expect("valid instance id"),
+        local_db,
+        bus_dir: bus_dir.path().to_path_buf(),
+        db: db.clone(),
+        authorizer: Arc::new(AllowAllAuthorizer {
+            deny_consume: Arc::clone(deny_consume),
+        }),
+        retention_interval: None,
+        dedup_expected_rate_per_sec: 10_000,
+        partition_handle_lru: None,
+        publish_ack_timeout: Duration::from_secs(5),
+        settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
+            &[7u8; 32],
+        ))),
+    }
+}
 
+/// Wires a replication manager to a running engine, as the mesh coming up
+/// does on a real node.
+fn install_replication(
+    id: &str,
+    env: NodeEnvironment,
+    ledger: Arc<SharedLedger>,
+    registry: Arc<TransportRegistry>,
+    engine: Engine,
+) -> TestNode {
+    let Engine {
+        svc,
+        db,
+        deny_consume,
+        bus_dir,
+        db_dir,
+    } = engine;
     let provider: Arc<dyn PartitionProvider> = Arc::clone(&svc) as Arc<dyn PartitionProvider>;
     let transport: Arc<dyn Transport> = Arc::new(DuplexTransport {
         local_node_id: id.to_string(),
@@ -1405,24 +1443,31 @@ async fn publish_text(
     partition: Option<u32>,
     payload: &str,
 ) -> Result<tentaflow_core::bus::PublishResult, BusServiceError> {
-    node.svc
-        .publish_async(
-            &ctx(),
-            TOPIC,
-            PublishBatch {
-                partition,
-                producer: None,
-                records: vec![PublishRecord {
-                    key: None,
-                    headers: vec![],
-                    payload: Bytes::from(payload.to_string()),
-                    timestamp_ms: 0,
-                    schema_id: 0,
-                    seq: None,
-                }],
-            },
-        )
-        .await
+    publish_text_to(&node.svc, partition, payload).await
+}
+
+async fn publish_text_to(
+    svc: &BusService,
+    partition: Option<u32>,
+    payload: &str,
+) -> Result<tentaflow_core::bus::PublishResult, BusServiceError> {
+    svc.publish_async(
+        &ctx(),
+        TOPIC,
+        PublishBatch {
+            partition,
+            producer: None,
+            records: vec![PublishRecord {
+                key: None,
+                headers: vec![],
+                payload: Bytes::from(payload.to_string()),
+                timestamp_ms: 0,
+                schema_id: 0,
+                seq: None,
+            }],
+        },
+    )
+    .await
 }
 
 /// Reads every record's raw payload directly off a node's own engine
@@ -3262,4 +3307,164 @@ async fn a_node_that_restarted_behind_a_live_leader_does_not_take_its_partition_
         read_all_payloads(find_node(&nodes, "B"), 0)
     );
     shutdown_all(&nodes);
+}
+
+// ===== O-4: a restarted replica before its replication is wired ===========
+
+/// What a restarted replica wrote before its replication was wired.
+///
+/// A node starts its bus engines before its mesh, and a flow on it publishes
+/// as soon as its engine runs. Until the coordinator was installed the engine
+/// took itself for a single node: the record landed in its own copy of a
+/// replicated partition, under the epoch that copy last saw, and counted as
+/// committed there although the leader never had it. With the leader's log
+/// the shorter one, the copy then refused the leader's `Truncate` below its
+/// committed offset for good and never caught up again; with the leader's
+/// log the longer one, the two copies held different records at one offset.
+///
+/// RF=2, acks=quorum, A leads. B restarts on its old log with the mesh
+/// configured, so its engine waits for replication: a publish into it before
+/// the coordinator is wired is refused and leaves its log alone. Once wired,
+/// B follows A again and A's later quorum writes land on both, byte for byte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_replica_writes_nothing_before_its_replication_is_wired_and_converges() {
+    let (mut nodes, ledger, registry) =
+        build_cluster_placed(1, Acks::Quorum, &["A", "B"], "A").await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    let isr_of = |node: &TestNode| -> Vec<String> {
+        node.manager
+            .snapshot(ORG, Some(TOPIC))
+            .partitions
+            .iter()
+            .find(|info| info.partition == 0)
+            .map(|info| info.isr.clone())
+            .unwrap_or_default()
+    };
+    assert!(
+        wait_until(Duration::from_secs(10), || isr_of(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "the follower never joined the in-sync set"
+    );
+    let mut acked: Vec<String> = Vec::new();
+    for i in 0..20 {
+        let payload = format!("pre-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} before B goes down: {e:?}"));
+        acked.push(payload);
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            log_end_offset(find_node(&nodes, "B"), 0) == 20
+        })
+        .await,
+        "B never caught up before going down"
+    );
+
+    // B goes down, its disk stays.
+    registry.peers.lock().remove("B");
+    let b_pos = nodes.iter().position(|n| n.id == "B").expect("node B");
+    let down = nodes.remove(b_pos);
+    down.manager.shutdown();
+    let TestNode {
+        db: b_db,
+        _bus_dir: b_bus_dir,
+        _db_dir: b_db_dir,
+        svc: b_svc,
+        manager: b_manager,
+        ..
+    } = down;
+    drop(b_manager);
+    drop(b_svc);
+
+    // B's process starts again: its engine first, as `bus::native` starts it,
+    // on a node whose mesh is configured but not up yet.
+    tentaflow_core::bus::replication::router::set_mesh_expected(true);
+    let deny_consume = Arc::new(AtomicBool::new(false));
+    let b_svc = tentaflow_core::bus::init_instance(engine_config(&b_bus_dir, &b_db, &deny_consume))
+        .expect("bus::init_instance");
+    // A flow on B publishes as soon as the engine runs.
+    let early = publish_text_to(&b_svc, Some(0), "written-before-replication").await;
+    assert!(
+        matches!(
+            early,
+            Err(BusServiceError::NotLeader {
+                leader_node_id: None,
+                ..
+            })
+        ),
+        "an engine with no coordinator yet took a write into a replicated copy: {early:?}"
+    );
+    let b_part = b_svc
+        .local_partition(&ctx(), TOPIC, 0)
+        .expect("partition handle");
+    assert_eq!(
+        b_part.log_end_offset(),
+        20,
+        "the refused write reached the log"
+    );
+    assert!(b_part.committed_offset() <= 20);
+
+    // The mesh comes up and wires replication to the engine.
+    let back = install_replication(
+        "B",
+        NodeEnvironment::Prod,
+        Arc::clone(&ledger),
+        Arc::clone(&registry),
+        Engine {
+            svc: b_svc,
+            db: b_db,
+            deny_consume,
+            bus_dir: b_bus_dir,
+            db_dir: b_db_dir,
+        },
+    );
+    spawn_background_loops(&back);
+    nodes.push(back);
+    assert!(
+        wait_until(Duration::from_secs(20), || isr_of(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "B never rejoined the in-sync set"
+    );
+    for i in 0..10 {
+        let payload = format!("after-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} after B came back: {e:?}"));
+        acked.push(payload);
+    }
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            let part = find_node(&nodes, "B")
+                .svc
+                .local_partition(&ctx(), TOPIC, 0)
+                .expect("partition handle");
+            part.log_end_offset() == 30 && part.committed_offset() == 30
+        })
+        .await,
+        "B never converged on A's log"
+    );
+    let on_a = read_all_payloads(find_node(&nodes, "A"), 0);
+    assert_eq!(on_a, read_all_payloads(find_node(&nodes, "B"), 0));
+    let on_a: Vec<String> = on_a
+        .into_iter()
+        .map(|p| String::from_utf8(p).expect("utf8 payload"))
+        .collect();
+    assert_eq!(
+        on_a, acked,
+        "every acknowledged write, in order, and nothing else"
+    );
+
+    shutdown_all(&nodes);
+    tentaflow_core::bus::stop_instance(
+        &tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
+            .expect("valid instance id"),
+    );
+    tentaflow_core::bus::replication::router::set_mesh_expected(false);
 }

@@ -941,6 +941,215 @@ fn process_two_node_bus_eight_partitions_of_a_killed_leader_move_within_fifteen_
     );
 }
 
+// ===== O-4: leaders restarted under boot-time writers ======================
+
+/// A child whose writer publishes to the harness topic from the moment its
+/// engine starts; `bind` is the address of the process it replaces, `None`
+/// for a first start.
+fn spawn_with_boot_writer(name: &str, home: PathBuf, bind: Option<SocketAddr>) -> ChildNode {
+    let bind = bind.map_or_else(|| "127.0.0.1:0".to_string(), |addr| addr.to_string());
+    ChildNode::spawn_with_env(
+        name,
+        home,
+        &[
+            ("TENTAFLOW_BUS_CHAOS_BOOT_WRITER", TOPIC),
+            ("TENTAFLOW_BUS_CHAOS_BIND", bind.as_str()),
+        ],
+    )
+}
+
+/// A restarted process finds its peer's key in its database, but not the
+/// peers it syncs with (held in memory) nor where the peer is.
+fn reconnect(restarted: &mut ChildNode, peer: &mut ChildNode) {
+    restarted.command(&format!("TRUST {} {}", peer.node_id, peer.public_key));
+    restarted.command(&format!("SET_PEER_ENV {} prod", peer.node_id));
+    restarted.command(&format!(
+        "CONNECT {} {} {}",
+        peer.node_id, peer.public_key, peer.addr
+    ));
+    peer.command(&format!(
+        "CONNECT {} {} {}",
+        restarted.node_id, restarted.public_key, restarted.addr
+    ));
+}
+
+fn wait_leader(node: &mut ChildNode, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while !role_of(node).contains("Leader {") {
+        assert!(
+            Instant::now() < deadline,
+            "{} never took the partition over",
+            node.name
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_in_isr(leader: &mut ChildNode, follower_id: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while !live_isr(leader).iter().any(|n| n == follower_id) {
+        assert!(
+            Instant::now() < deadline,
+            "{follower_id} never joined the in-sync set of {}",
+            leader.name
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The payloads of every write a boot writer of a process under `home` had
+/// acknowledged.
+fn acked_payloads(home: &std::path::Path) -> Vec<String> {
+    let mut acked = Vec::new();
+    for entry in std::fs::read_dir(home).expect("read the node home") {
+        let path = entry.expect("home entry").path();
+        let is_acked_log = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("acked-"));
+        if is_acked_log {
+            let text = std::fs::read_to_string(&path).expect("read an acked log");
+            acked.extend(text.lines().map(str::to_string));
+        }
+    }
+    acked
+}
+
+/// O-4 on real processes. RF=2, acks=quorum, one partition, and on both
+/// nodes a writer that publishes from the moment the engine starts, as the
+/// TB-05 ack relay did. The leader is killed (SIGKILL) under the writers and
+/// comes back with its writer publishing before its mesh is up; then the
+/// new leader is stopped normally and comes back the same way. A write taken
+/// into a copy before its replication was wired used to count as committed
+/// there: that copy then refused the leader's `Truncate` for good and never
+/// caught up, or kept a record the leader never had. Here both copies end
+/// identical and hold every acknowledged write.
+#[test]
+fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_no_acked_write() {
+    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
+        return;
+    }
+    const TRUNCATE_REFUSED: &str =
+        "refused a leader Truncate below this replica's committed offset";
+    let root = tempfile::tempdir().expect("root");
+    let home_a = root.path().join("a");
+    let home_b = root.path().join("b");
+    let mut a = spawn_with_boot_writer("a", home_a.clone(), None);
+    let mut b = spawn_with_boot_writer("b", home_b.clone(), None);
+    let mut stopped_stderr: Vec<Arc<Mutex<Vec<String>>>> = Vec::new();
+    connect_nodes(&mut a, &mut b);
+    a.command(&format!(
+        "CREATE_TOPIC {ORG_ID} {TOPIC} 1 2 quorum standard"
+    ));
+    let generation = topic_row_generation(&mut a).expect("a holds its own topic row");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while topic_row_generation(&mut b) != Some(generation) {
+        assert!(Instant::now() < deadline, "the topic row never reached b");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let leader = a.node_id.clone();
+    let replicas = vec![a.node_id.clone(), b.node_id.clone()];
+    assign_and_wait(
+        &mut a,
+        &mut [&mut b],
+        &leader,
+        &replicas,
+        Duration::from_secs(30),
+    );
+    std::thread::sleep(Duration::from_secs(4));
+
+    // The leader is killed under the writers and restarted.
+    let a_addr = a.addr;
+    a.kill();
+    stopped_stderr.push(Arc::clone(&a.stderr_lines));
+    drop(a);
+    wait_leader(&mut b, Duration::from_secs(20));
+    std::thread::sleep(Duration::from_secs(2));
+    let mut a = spawn_with_boot_writer("a", home_a.clone(), Some(a_addr));
+    reconnect(&mut a, &mut b);
+    wait_in_isr(&mut b, &a.node_id, Duration::from_secs(60));
+    std::thread::sleep(Duration::from_secs(4));
+
+    // The new leader is stopped normally and restarted.
+    let b_addr = b.addr;
+    b.command_timeout("SHUTDOWN", Duration::from_secs(30));
+    let _ = b.child.wait();
+    stopped_stderr.push(Arc::clone(&b.stderr_lines));
+    drop(b);
+    wait_leader(&mut a, Duration::from_secs(20));
+    std::thread::sleep(Duration::from_secs(2));
+    let mut b = spawn_with_boot_writer("b", home_b.clone(), Some(b_addr));
+    reconnect(&mut b, &mut a);
+    wait_in_isr(&mut a, &b.node_id, Duration::from_secs(60));
+    std::thread::sleep(Duration::from_secs(4));
+
+    // The writers stop; both copies must reach the same end, all committed.
+    for node in [&mut a, &mut b] {
+        node.command("WRITER_STOP");
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let end = loop {
+        let (_, hw_a, leo_a) = partition_stats(&mut a);
+        let (_, hw_b, leo_b) = partition_stats(&mut b);
+        if leo_a == leo_b && hw_a == leo_a && hw_b == leo_b {
+            break leo_a;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the copies never converged: a hw {hw_a} leo {leo_a}, b hw {hw_b} leo {leo_b}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(
+        hash_log(&mut a, end),
+        hash_log(&mut b, end),
+        "the two copies hold different records"
+    );
+
+    let dump = root.path().join("final.log");
+    a.command(&format!(
+        "DUMP_LOG {ORG_ID} {TOPIC} {PARTITION} {}",
+        dump.display()
+    ));
+    let held: std::collections::HashSet<String> = std::fs::read_to_string(&dump)
+        .expect("read the dump")
+        .lines()
+        .filter_map(|line| line.split_once(' ').map(|(_, payload)| payload.to_string()))
+        .collect();
+    let mut acked = acked_payloads(&home_a);
+    acked.extend(acked_payloads(&home_b));
+    assert!(
+        acked.len() >= 200,
+        "too few acknowledged writes for the run to say anything: {}",
+        acked.len()
+    );
+    let lost: Vec<&String> = acked.iter().filter(|p| !held.contains(*p)).collect();
+    assert!(
+        lost.is_empty(),
+        "{} of {} acknowledged writes are gone, among them {:?}",
+        lost.len(),
+        acked.len(),
+        &lost[..lost.len().min(5)]
+    );
+    for stderr in stopped_stderr
+        .iter()
+        .chain([&a.stderr_lines, &b.stderr_lines])
+    {
+        assert!(
+            !stderr
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains(TRUNCATE_REFUSED)),
+            "a copy refused its leader's Truncate"
+        );
+    }
+    eprintln!(
+        "restarts under boot-time writers: {} acknowledged writes, all held; both copies end at {end}",
+        acked.len()
+    );
+}
+
 // =============================================================================
 // Child side
 // =============================================================================
@@ -1017,6 +1226,93 @@ async fn child_main() {
     let _runtime =
         tentaflow_core::sync::runtime::init(db.clone(), security.clone()).expect("runtime");
     let local_node_id = security.ed25519_public_key_hex();
+
+    // A child started with a boot writer boots the way a TentaFlow node with
+    // a mesh does (`bootstrap.rs`): the mesh is said to be coming before the
+    // engine starts, and a writer - a flow such as the TB-05 ack relay -
+    // publishes from the moment the engine runs, before the mesh and the
+    // replication coordinator are up.
+    let boot_writer_topic = std::env::var("TENTAFLOW_BUS_CHAOS_BOOT_WRITER").ok();
+    if boot_writer_topic.is_some() {
+        tentaflow_core::bus::replication::router::set_mesh_expected(true);
+    }
+    // TentaBus M1/M2 service + replication - mirrors `tentaflow/src/
+    // main.rs`'s wiring order: the engine first (with an allow-all authorizer
+    // instead of `RbacBusAuthorizer`), before the mesh exists, then
+    // replication once the mesh manager does.
+    let bus_dir = home.join("bus");
+    let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
+    tentaflow_core::bus::db::migrate(&local_conn).expect("migrate local db");
+    let local_db: tentaflow_core::db::DbPool =
+        Arc::new(tentaflow_core::db::Db::from_connection(local_conn));
+    // Parsed once and reused for both `BusInitConfig::instance_id` and
+    // `ReplicationInitConfig::instance_id` below (review finding D1): the
+    // two must name the SAME engine, exactly what `replication::init` now
+    // checks (`cfg.provider.instance_id()` vs `cfg.instance_id`) and
+    // resolves through `bus::instance(&id)` rather than `bus::global()`.
+    let instance_id = tentaflow_core::bus::instance::BusInstanceId::parse("tentabus-00000001")
+        .expect("valid instance id");
+    // The instance is an installed app on every node, as in production. The
+    // bus materializers refuse ops for an instance a node does not host
+    // (`core_materializer::bus_instance_is_local`, `R4-9e-ledger-leak`), and
+    // without this row every bus op from a PEER was dropped there: topic
+    // rows, placements and deletes converged only through replication
+    // Hellos, never through the ledger this harness is meant to exercise
+    // (found reproducing topic re-creation - the delete never landed on the
+    // other nodes). `OR IGNORE`: a restarted child reopens the same home.
+    db.write()
+        .expect("db lock")
+        .execute(
+            "INSERT OR IGNORE INTO addons (addon_id, name, version, package_id, is_enabled) \
+             VALUES (?1, ?1, '1.0.0', ?2, 1)",
+            rusqlite::params![
+                instance_id.as_str(),
+                tentaflow_core::bus::instance::BusInstanceId::PACKAGE_ID
+            ],
+        )
+        .expect("register the tentabus instance as installed");
+    let svc = bus::init(BusInitConfig {
+        instance_id: instance_id.clone(),
+        local_db,
+        bus_dir,
+        db: db.clone(),
+        authorizer: Arc::new(AllowAllAuthorizer),
+        retention_interval: None,
+        dedup_expected_rate_per_sec: 10_000,
+        // NOT the 30 s production default: `handle_child_command` serves
+        // stdin SERIALLY, so one publish blocking on a quorum that never
+        // forms wedges the whole child for 30 s - it stops answering ROLE,
+        // ISR and every later PUBLISH_BATCH, and the parent's 700 ms probe
+        // budget leaves it permanently behind. The failure then looks like
+        // "the new leader never replied" instead of naming itself. At
+        // 500 ms a missing quorum comes back as `AckTimeout { acked,
+        // required }` - the number this harness actually needs - and the
+        // child is responsive again seconds later instead of half a minute.
+        // 1,5 s, not tighter: a healthy quorum acks in milliseconds, but
+        // this harness runs three processes on one host and 500 ms was
+        // already too tight for the very first steady-state publish under
+        // load (`acked=1, required=2` before the kill). The P8 probe's own
+        // per-attempt budget below MUST stay above this value - a probe
+        // that gives up before the child answers leaves the reply in the
+        // pipe, blocks the parent's next write once the child's stdin
+        // fills, and turns a diagnosable `AckTimeout { acked, required }`
+        // into "the new leader never replied".
+        publish_ack_timeout: Duration::from_millis(1500),
+        partition_handle_lru: None,
+        settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
+            &[7u8; 32],
+        ))),
+    })
+    .expect("bus init");
+
+    let boot_writer = Arc::new(BootWriter::default());
+    if let Some(topic) = boot_writer_topic {
+        let svc = Arc::clone(&svc);
+        let writer = Arc::clone(&boot_writer);
+        let name = std::env::var("TENTAFLOW_BUS_CHAOS_NAME").unwrap_or_default();
+        let log = home.join(format!("acked-{}.log", std::process::id()));
+        tokio::spawn(run_boot_writer(svc, topic, name, log, writer));
+    }
 
     let mesh = IrohMeshManager::new(
         IrohMeshConfig {
@@ -1204,75 +1500,6 @@ async fn child_main() {
         }
     });
 
-    // TentaBus M1/M2 service + replication - mirrors `tentaflow/src/
-    // main.rs`'s wiring order (bus first with an allow-all authorizer
-    // instead of `RbacBusAuthorizer`, then replication once the mesh
-    // manager exists).
-    let bus_dir = home.join("bus");
-    let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
-    tentaflow_core::bus::db::migrate(&local_conn).expect("migrate local db");
-    let local_db: tentaflow_core::db::DbPool =
-        Arc::new(tentaflow_core::db::Db::from_connection(local_conn));
-    // Parsed once and reused for both `BusInitConfig::instance_id` and
-    // `ReplicationInitConfig::instance_id` below (review finding D1): the
-    // two must name the SAME engine, exactly what `replication::init` now
-    // checks (`cfg.provider.instance_id()` vs `cfg.instance_id`) and
-    // resolves through `bus::instance(&id)` rather than `bus::global()`.
-    let instance_id = tentaflow_core::bus::instance::BusInstanceId::parse("tentabus-00000001")
-        .expect("valid instance id");
-    // The instance is an installed app on every node, as in production. The
-    // bus materializers refuse ops for an instance a node does not host
-    // (`core_materializer::bus_instance_is_local`, `R4-9e-ledger-leak`), and
-    // without this row every bus op from a PEER was dropped there: topic
-    // rows, placements and deletes converged only through replication
-    // Hellos, never through the ledger this harness is meant to exercise
-    // (found reproducing topic re-creation - the delete never landed on the
-    // other nodes). `OR IGNORE`: a restarted child reopens the same home.
-    db.write()
-        .expect("db lock")
-        .execute(
-            "INSERT OR IGNORE INTO addons (addon_id, name, version, package_id, is_enabled) \
-             VALUES (?1, ?1, '1.0.0', ?2, 1)",
-            rusqlite::params![
-                instance_id.as_str(),
-                tentaflow_core::bus::instance::BusInstanceId::PACKAGE_ID
-            ],
-        )
-        .expect("register the tentabus instance as installed");
-    let svc = bus::init(BusInitConfig {
-        instance_id: instance_id.clone(),
-        local_db,
-        bus_dir,
-        db: db.clone(),
-        authorizer: Arc::new(AllowAllAuthorizer),
-        retention_interval: None,
-        dedup_expected_rate_per_sec: 10_000,
-        // NOT the 30 s production default: `handle_child_command` serves
-        // stdin SERIALLY, so one publish blocking on a quorum that never
-        // forms wedges the whole child for 30 s - it stops answering ROLE,
-        // ISR and every later PUBLISH_BATCH, and the parent's 700 ms probe
-        // budget leaves it permanently behind. The failure then looks like
-        // "the new leader never replied" instead of naming itself. At
-        // 500 ms a missing quorum comes back as `AckTimeout { acked,
-        // required }` - the number this harness actually needs - and the
-        // child is responsive again seconds later instead of half a minute.
-        // 1,5 s, not tighter: a healthy quorum acks in milliseconds, but
-        // this harness runs three processes on one host and 500 ms was
-        // already too tight for the very first steady-state publish under
-        // load (`acked=1, required=2` before the kill). The P8 probe's own
-        // per-attempt budget below MUST stay above this value - a probe
-        // that gives up before the child answers leaves the reply in the
-        // pipe, blocks the parent's next write once the child's stdin
-        // fills, and turns a diagnosable `AckTimeout { acked, required }`
-        // into "the new leader never replied".
-        publish_ack_timeout: Duration::from_millis(1500),
-        partition_handle_lru: None,
-        settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
-            &[7u8; 32],
-        ))),
-    })
-    .expect("bus init");
-
     let provider: Arc<dyn tentaflow_core::bus::replication::glue::PartitionProvider> = svc.clone();
     let repl_cfg = ReplicationInitConfig {
         db: db.clone(),
@@ -1395,6 +1622,42 @@ async fn child_main() {
             println!("TF3BUS OK STOP");
             break;
         }
+        if line == "WRITER_STOP" {
+            boot_writer
+                .stop
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while boot_writer
+                .running
+                .load(std::sync::atomic::Ordering::SeqCst)
+                && Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            println!(
+                "TF3BUS OK WRITER_STOP {} {}",
+                boot_writer.acked.load(std::sync::atomic::Ordering::SeqCst),
+                boot_writer
+                    .refused
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            );
+            std::io::stdout().flush().expect("command flush");
+            continue;
+        }
+        if line == "SHUTDOWN" {
+            // A node's normal stop (`bootstrap.rs`): the partitions it leads go
+            // to a caught-up replica, the leaders it follows are told it is
+            // leaving, then replication and the engine stop. The writer keeps
+            // publishing meanwhile, as a flow does until the process ends.
+            manager.hand_over_leaders(Duration::from_secs(5)).await;
+            manager.announce_leaving(Duration::from_secs(2)).await;
+            tentaflow_core::bus::replication::init::stop(&manager);
+            svc.shutdown();
+            mesh.shutdown().await;
+            println!("TF3BUS OK SHUTDOWN");
+            std::io::stdout().flush().expect("command flush");
+            break;
+        }
         match handle_child_command(
             &line,
             &db,
@@ -1412,6 +1675,75 @@ async fn child_main() {
         }
         std::io::stdout().flush().expect("command flush");
     }
+}
+
+/// The writer a child runs from the moment its engine starts
+/// (`TENTAFLOW_BUS_CHAOS_BOOT_WRITER`).
+#[derive(Default)]
+struct BootWriter {
+    stop: std::sync::atomic::AtomicBool,
+    running: std::sync::atomic::AtomicBool,
+    acked: std::sync::atomic::AtomicU64,
+    refused: std::sync::atomic::AtomicU64,
+}
+
+/// Publishes one record every 20 ms to partition 0 of `topic` until told to
+/// stop, each with its own payload `<name>-<pid>-<seq>`, and appends the
+/// payload of every acknowledged one to `log`: the records the topic must
+/// never lose. A refused or unanswered write is counted and not retried, so
+/// no payload is written twice.
+async fn run_boot_writer(
+    svc: Arc<tentaflow_core::bus::BusService>,
+    topic: String,
+    name: String,
+    log: PathBuf,
+    writer: Arc<BootWriter>,
+) {
+    use std::sync::atomic::Ordering;
+    writer.running.store(true, Ordering::SeqCst);
+    let mut acked_log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .expect("open the acked log");
+    let pid = std::process::id();
+    let mut seq: u64 = 0;
+    while !writer.stop.load(Ordering::SeqCst) {
+        let payload = format!("{name}-{pid}-{seq}");
+        let batch = PublishBatch {
+            partition: Some(PARTITION),
+            producer: None,
+            records: vec![PublishRecord {
+                key: None,
+                headers: Vec::new(),
+                payload: Bytes::from(payload.clone()),
+                timestamp_ms: now_ms(),
+                schema_id: 0,
+                seq: None,
+            }],
+        };
+        match svc
+            .publish_async(&harness_ctx(&svc, ORG_ID), &topic, batch)
+            .await
+        {
+            Ok(_) => {
+                // One write per record: a SIGKILL leaves whole lines behind.
+                acked_log
+                    .write_all(format!("{payload}\n").as_bytes())
+                    .expect("append to the acked log");
+                writer.acked.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(e) => {
+                let refused = writer.refused.fetch_add(1, Ordering::SeqCst);
+                if refused % 100 == 0 {
+                    eprintln!("TF3BUS boot writer: refused ({} so far): {e}", refused + 1);
+                }
+            }
+        }
+        seq += 1;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    writer.running.store(false, Ordering::SeqCst);
 }
 
 fn harness_ctx(svc: &tentaflow_core::bus::BusService, org: &str) -> BusCallContext {
@@ -1772,6 +2104,41 @@ async fn handle_child_command(
             }
             let digest = hasher.finalize();
             Ok(format!("HASH_LOG {} {count}", hex_encode(&digest)))
+        }
+        ["DUMP_LOG", org, topic, partition, path] => {
+            // Every record of this node's own copy, `<offset> <payload>` per
+            // line, whatever its role.
+            let part = svc
+                .local_partition(&harness_ctx(svc, org), topic, partition.parse()?)
+                .map_err(|e| anyhow::anyhow!("partition: {e:?}"))?;
+            let reader = part.open_reader();
+            let mut out = String::new();
+            let mut count: u64 = 0;
+            let mut cursor: u64 = 0;
+            loop {
+                let batches = reader
+                    .fetch_from_offset(cursor, 4 * 1024 * 1024)
+                    .map_err(|e| anyhow::anyhow!("fetch_from_offset: {e}"))?;
+                let mut advanced = false;
+                for view in &batches {
+                    for rv in view.records_from(cursor) {
+                        let rv = rv.map_err(|e| anyhow::anyhow!("decode record: {e}"))?;
+                        let offset = view.header().base_offset + rv.offset_delta as u64;
+                        out.push_str(&format!(
+                            "{offset} {}\n",
+                            String::from_utf8_lossy(&rv.payload)
+                        ));
+                        count += 1;
+                        cursor = offset + 1;
+                        advanced = true;
+                    }
+                }
+                if !advanced {
+                    break;
+                }
+            }
+            std::fs::write(path, out)?;
+            Ok(format!("DUMP_LOG {count}"))
         }
         _ => anyhow::bail!("unknown command: {line}"),
     }

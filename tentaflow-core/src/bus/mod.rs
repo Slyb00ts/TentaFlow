@@ -14000,6 +14000,96 @@ mod tests {
         assert!(batch2.records.is_empty());
     }
 
+    /// O-4 (TB-05): on a node with a mesh configured the engines start
+    /// before the mesh, and a write served in between landed in the local copy
+    /// as if this node were alone - a record no leader wrote, with the
+    /// committed offset moved to it. Until the coordinator is installed the
+    /// engine appends, reads and commits nothing, and answers like a partition
+    /// mid-election; a node whose mesh will not start serves alone again.
+    #[test]
+    fn an_engine_awaiting_its_coordinator_appends_reads_and_commits_nothing() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let topic = "hl7.adt.ack";
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let publish_one = |payload: &str| {
+            svc.publish(
+                &ctx,
+                topic,
+                PublishBatch {
+                    partition: None,
+                    producer: None,
+                    records: vec![record(payload)],
+                },
+            )
+        };
+        publish_one("before").unwrap();
+        let handle = svc
+            .open_consumer(
+                &ctx,
+                "relay",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .unwrap();
+        let part = svc.local_partition(&ctx, topic, 0).unwrap();
+        assert_eq!((part.log_end_offset(), part.committed_offset()), (1, 1));
+
+        svc.await_replication();
+
+        let refused = |result: Result<(), BusServiceError>, what: &str| {
+            assert!(
+                matches!(
+                    result,
+                    Err(BusServiceError::NotLeader {
+                        leader_node_id: None,
+                        ..
+                    })
+                ),
+                "{what} while the coordinator is awaited: {result:?}"
+            );
+        };
+        refused(publish_one("in the window").map(|_| ()), "a publish");
+        assert_eq!(
+            (part.log_end_offset(), part.committed_offset()),
+            (1, 1),
+            "the local copy took a write before replication was installed"
+        );
+        refused(handle.fetch(1024 * 1024, 10).map(|_| ()), "a fetch");
+        let first = TopicPartition {
+            topic: topic.to_string(),
+            partition: 0,
+        };
+        refused(handle.commit(&[(first, 1)]).map(|_| ()), "a commit");
+        refused(
+            svc.open_consumer(
+                &ctx,
+                "relay-2",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .map(|_| ()),
+            "an open_consumer",
+        );
+        assert!(!svc.is_partition_leader("org-1", topic, 0));
+
+        svc.release_replication_wait();
+        publish_one("alone again").unwrap();
+        assert_eq!(part.log_end_offset(), 2);
+    }
+
     #[test]
     fn producer_idempotency_returns_original_offset_on_duplicate() {
         let (_tmp, svc) = test_service();

@@ -9221,8 +9221,46 @@ mod tests {
 
     // ---- full election happy path ----------------------------------------
 
+    /// Collects the message of every event logged on the thread that holds
+    /// the guard `capture_messages` returns.
+    struct MessageCapture(Arc<Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for MessageCapture {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Message(String);
+            impl tracing::field::Visit for Message {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().push(message.0);
+        }
+    }
+
+    fn capture_messages() -> (Arc<Mutex<Vec<String>>>, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::layer::SubscriberExt;
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(MessageCapture(Arc::clone(&messages)));
+        (messages, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// Also the node log's record of the takeover: the audit row alone left a
+    /// leader "committing alone" in the log with no line saying it took over.
     #[tokio::test]
     async fn lease_expiry_election_reaches_promoted_with_its_own_next_epoch() {
+        let (messages, _capture) = capture_messages();
         let fx = build("f1");
         let a = assignment(
             "org",
@@ -9291,6 +9329,12 @@ mod tests {
             took >= 7000,
             "the takeover is timed from the old leader's last sign of life, not from the vote: {took} ms"
         );
+        let takeovers = messages
+            .lock()
+            .iter()
+            .filter(|m| m.contains("took over the partition"))
+            .count();
+        assert_eq!(takeovers, 1, "one takeover, one log line");
     }
 
     // ---- candidate not in ISR never proposes (via the manager) ------------
@@ -9786,6 +9830,53 @@ mod tests {
         fx.assignments
             .stored(&("org".to_string(), "orders".to_string(), 0))
             .expect("assignment stored")
+    }
+
+    /// A replica that is out of the live in-sync set for the moment (a
+    /// dropped stream, a restart it is still catching up from) is a target
+    /// that is behind, which a retry can move to; only a node outside the
+    /// replica set is no replica.
+    #[tokio::test]
+    async fn transfer_to_a_replica_out_of_the_in_sync_set_is_refused_as_behind() {
+        let (fx, handle) = transfer_fixture().await;
+        handle.set_progress("f1", 100, 0);
+        *handle.isr.lock() = vec!["l".to_string(), "f2".to_string()];
+
+        let manager = fx.manager.clone();
+        let err =
+            tokio::task::spawn_blocking(move || manager.transfer_leader("org", "orders", 0, "f1"))
+                .await
+                .unwrap()
+                .unwrap_err();
+        assert!(
+            matches!(&err, ReplError::TransferTargetBehind { node_id, .. } if node_id == "f1"),
+            "got {err:?}"
+        );
+        let manager = fx.manager.clone();
+        let err =
+            tokio::task::spawn_blocking(move || manager.transfer_leader("org", "orders", 0, "x"))
+                .await
+                .unwrap()
+                .unwrap_err();
+        assert!(
+            matches!(&err, ReplError::NotAReplica { node_id, .. } if node_id == "x"),
+            "got {err:?}"
+        );
+        assert_eq!(
+            fx.manager.role("org", "orders", 0),
+            PartitionRole::Leader { epoch: 4 }
+        );
+        assert_eq!(stored_orders(&fx).leader_node_id, "l");
+        assert_eq!(*fx.audit.transfers.lock(), 0);
+
+        // Back in sync, the same transfer goes through.
+        *handle.isr.lock() = vec!["l".to_string(), "f1".to_string(), "f2".to_string()];
+        let manager = fx.manager.clone();
+        tokio::task::spawn_blocking(move || manager.transfer_leader("org", "orders", 0, "f1"))
+            .await
+            .unwrap()
+            .expect("the transfer succeeds once the target is in sync");
+        assert_eq!(*fx.audit.transfers.lock(), 1);
     }
 
     #[tokio::test]

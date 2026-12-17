@@ -2198,6 +2198,61 @@ mod tests {
         assert_eq!(part.log_end_offset(), 1);
     }
 
+    /// A promoted leader's writes open as soon as it is attached, before its
+    /// deferred epoch stamp runs. A write in that window is held by the
+    /// leader alone, so at RF 2 it must not count as committed: a copy whose
+    /// committed offset is past the next leader's log refuses that leader's
+    /// `Truncate` for good and never converges.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_deferred_leader_commits_nothing_before_a_follower_holds_it() {
+        let provider = FakeNodeProvider::new();
+        let mut a = assignment(&["l", "f1"], "l", &["l", "f1"], 5);
+        a.partition = 4;
+        let factory = GlueLeaderFactory::new(
+            "l",
+            NodeEnvironment::Prod,
+            Arc::clone(&provider) as Arc<dyn PartitionProvider>,
+            Arc::new(DeadTransport) as Arc<dyn Transport>,
+            fast_leader_config(),
+            Arc::new(LeaderMetrics::new()),
+        );
+        // On the only thread of a current-thread runtime the stamp task this
+        // spawns cannot run until the test yields, which pins the window
+        // between the open writes and the stamp.
+        let handle = factory
+            .spawn_deferred(&a, Vec::new())
+            .expect("leader spawn");
+        handle.open_writes();
+        let part = provider
+            .partition("org-1", "orders", 4, a.topic_generation)
+            .unwrap();
+        // `append_batch*` blocks its thread on the writer. A plain thread,
+        // joined without yielding the runtime, keeps the stamp task parked.
+        let writer = part.clone();
+        std::thread::spawn(move || {
+            let mut b = tentaflow_bus::BatchBuilder::new(writer.log_end_offset(), 1);
+            b.push(tentaflow_bus::RecordInput::new(
+                bytes::Bytes::from_static(b"promoted"),
+                0,
+            ))
+            .unwrap();
+            writer.append_batch_as_leader(b.build().unwrap(), 5)
+        })
+        .join()
+        .unwrap()
+        .expect("a promoted leader writes before its stamp");
+        assert_eq!(part.log_end_offset(), 1);
+        assert_eq!(
+            part.committed_offset(),
+            0,
+            "no follower holds the record, so nothing is committed"
+        );
+        assert_eq!(part.high_watermark(), 0);
+        tokio::task::spawn_blocking(move || handle.stop())
+            .await
+            .unwrap();
+    }
+
     /// The producer marks follow the log: a mark of a batch the cut to the
     /// committed offset took away is retracted with it, and one a log lost
     /// some other way (a torn tail, a missed `Truncate`) is retracted when the
