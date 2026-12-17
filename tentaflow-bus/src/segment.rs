@@ -576,11 +576,23 @@ pub struct TruncateBoundary {
 
 /// What a scan found at one position of a segment.
 enum Scanned {
-    /// A whole batch, header and stored body, whose checksum matches.
+    /// A whole batch, header and stored body, whose checksum matches, and
+    /// never a V1 header over an empty body (`empty_v1`).
     Batch(BatchHeader, Vec<u8>),
     /// No such batch: a torn write, unused preallocated space, or damage,
     /// with the reason for an error that refuses to cut it.
     Unreadable(BusError),
+}
+
+/// Whether `header` is a V1 header over an empty body, which proves
+/// nothing about a batch. A V1 batch always holds a record, its header lies
+/// outside its checksum, and the checksum of an empty body is 0. A torn
+/// write that loses the page holding a header's first bytes leaves the
+/// length, base offset and record count zero beside whatever the next page
+/// kept; when that is a stored checksum of 0, which a producer can choose
+/// with four payload bytes, the header and its empty body check out.
+fn empty_v1(header: &BatchHeader) -> bool {
+    !header.is_compacted() && header.body_len == 0
 }
 
 /// Reads the batch at `pos` of the segment file, `len` bytes long. `Err`
@@ -600,6 +612,9 @@ fn read_batch_at(file: &File, path: &Path, pos: u64, len: u64) -> Result<Scanned
         Ok(header) => header,
         Err(e) => return Ok(Scanned::Unreadable(e)),
     };
+    if empty_v1(&header) {
+        return Ok(Scanned::Unreadable(BusError::EmptyBatch));
+    }
     let total = BATCH_HEADER_LEN as u64 + u64::from(header.body_len);
     if total > left {
         return Ok(Scanned::Unreadable(BusError::TruncatedBatch {
@@ -800,10 +815,11 @@ pub struct RecoveryReport {
     /// The bytes `side_file` holds: `cut_bytes` when there is one, else 0.
     pub saved_bytes: u64,
     /// The first intact batch past the cut point: a known version, offsets
-    /// its header can hold, none below `cut_offset`, inside the file and
-    /// with a matching checksum. A torn append never leaves one after the
-    /// batch it tore, so this points at a batch written whole and maybe
-    /// acknowledged; the cut bytes then deserve a look before they go.
+    /// its header can hold, none below `cut_offset`, inside the file, with
+    /// a matching checksum and, for V1, a body that is not empty. A torn
+    /// append never leaves one after the batch it tore, so this points at a
+    /// batch written whole and maybe acknowledged; the cut bytes then
+    /// deserve a look before they go.
     pub intact_batch_beyond_cut: Option<IntactBatch>,
     /// `false` when the search for `intact_batch_beyond_cut` stopped at its
     /// budget before the end of the cut bytes: then `None` there says
@@ -872,6 +888,7 @@ impl TailSearch<'_> {
             };
             let body_len = u64::from(header.body_len);
             if header.base_offset < self.expected
+                || empty_v1(&header)
                 || header.check_offsets().is_err()
                 || body_len > self.len - q - HEADER
             {
@@ -1245,9 +1262,11 @@ impl Segment {
     /// fails is never a reason to cut either.
     ///
     /// Above the floor the segment is cut at the first batch that does not
-    /// read back, as after any crash during an append, but nothing is
-    /// destroyed: the cut bytes are first saved beside the segment and made
-    /// durable (`save_cut_tail`), unless they are all zeros. The floor comes
+    /// read back, as after any crash during an append - a V1 header over an
+    /// empty body counts as one, since a torn header can look like that
+    /// (`empty_v1`) and no V1 batch is empty - but nothing is destroyed:
+    /// the cut bytes are first saved beside the segment and made durable
+    /// (`save_cut_tail`), unless they are all zeros. The floor comes
     /// from watermarks persisted lazily, so it can lag the
     /// acknowledgements, and without a durable record of what was
     /// acknowledged, a group of appends torn by a power cut (a batch missing
