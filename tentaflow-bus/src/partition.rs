@@ -96,7 +96,7 @@ use crate::index::{
     floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
     TimeEntry, TimeIndex,
 };
-use crate::segment::{self, InstallFailure, RecoveryReport, RollPolicy, Segment};
+use crate::segment::{self, InstallFailure, RecoveredBatch, RecoveryReport, RollPolicy, Segment};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -503,36 +503,111 @@ fn prealloc_bytes(roll_policy: &RollPolicy) -> u64 {
     }
 }
 
-/// `Partition::open`'s check of one sealed segment: it must begin where the
-/// previous segment ended (`expected_start`, when known), and its first
-/// batch must carry the offset the segment is named after. Either mismatch
-/// refuses the open - see `BusError::SegmentOffsetMismatch`.
-fn check_segment_start(
-    seg: &Segment,
-    dir: &Path,
-    base_offset: u64,
-    expected_start: Option<u64>,
-) -> Result<()> {
-    let path = segment::log_path(dir, base_offset);
-    if let Some(expected) = expected_start {
-        if expected != base_offset {
-            return Err(BusError::SegmentOffsetMismatch {
-                path,
-                expected_offset: expected,
-                found_offset: base_offset,
-            });
-        }
-    }
+/// `Partition::open`'s check that a sealed segment's first batch carries
+/// the offset the segment is named after. A mismatch refuses the open - see
+/// `BusError::SegmentOffsetMismatch`.
+fn check_segment_start(seg: &Segment, dir: &Path, base_offset: u64) -> Result<()> {
     if let Some(first) = seg.batch_header_at(0)? {
         if first.base_offset != base_offset {
             return Err(BusError::SegmentOffsetMismatch {
-                path,
+                path: segment::log_path(dir, base_offset),
                 expected_offset: base_offset,
                 found_offset: first.base_offset,
             });
         }
     }
     Ok(())
+}
+
+/// `Partition::open`'s check that sealed segment `seg` ends where the next
+/// segment, at `next_base`, begins. Its offset index says so with one header
+/// read: the batch at its last entry ends at `next_base`. But an index is
+/// written without a sync while its segment is active, and one sealed
+/// before rolls synced it can have lost its last entries, or all of them,
+/// to a power cut that the log, synced at the roll, survived whole. So when
+/// the index stops short, the log decides: read from its start
+/// (`segment::scan_sealed_batches`), it must reach `next_base`, and both
+/// indexes are rebuilt from it and synced. Only a log that does not reach
+/// it refuses the open. Costs a read of the segment, once: the rebuilt
+/// index reaches `next_base` at the next open.
+fn check_sealed_end(
+    dir: &Path,
+    seg: &Segment,
+    oidx: &mut OffsetIndex,
+    tidx: &mut TimeIndex,
+    next_base: u64,
+) -> Result<()> {
+    if let Some(last) = oidx.last() {
+        // A header that does not decode is no reason to refuse here: the
+        // log below decides.
+        if let Ok(Some(header)) = seg.batch_header_at(u64::from(last.file_pos)) {
+            if header.next_offset() == next_base {
+                return Ok(());
+            }
+        }
+    }
+    let indexed = oidx.entries().len();
+    let batches = segment::scan_sealed_batches(
+        seg.file(),
+        seg.path(),
+        seg.base_offset(),
+        seg.len(),
+        next_base,
+        &segment::log_path(dir, next_base),
+    )?;
+    let mut offsets = Vec::with_capacity(batches.len());
+    let mut times = Vec::with_capacity(batches.len());
+    for rb in &batches {
+        let (offset, time) = index_entries(rb, seg.base_offset())?;
+        offsets.push(offset);
+        times.push(time);
+    }
+    oidx.rebuild(offsets)?;
+    tidx.rebuild(times)?;
+    // An index file the power cut took whole was created again above.
+    segment::fsync_dir(dir)?;
+    tracing::warn!(
+        path = %seg.path().display(),
+        indexed,
+        batches = batches.len(),
+        next_base,
+        "rebuilt the index of a sealed segment from its log: the index stopped short of the next segment, as a power cut after a roll can leave it"
+    );
+    Ok(())
+}
+
+/// The index entries of `rb`, a batch of the segment at `base_offset`.
+fn index_entries(rb: &RecoveredBatch, base_offset: u64) -> Result<(OffsetEntry, TimeEntry)> {
+    // A recovery scan only accepts batches whose `base_offset` continues
+    // the chain starting at the segment's own, so this cannot underflow -
+    // `checked_sub` turns a violated invariant into a clean error instead
+    // of a panic or a wrapped `as u32`.
+    let offset_delta_u64 =
+        rb.header
+            .base_offset
+            .checked_sub(base_offset)
+            .ok_or(BusError::OffsetChainCorrupt {
+                log_end_offset: rb.header.base_offset,
+                segment_base_offset: base_offset,
+            })?;
+    let offset_delta = u32::try_from(offset_delta_u64).map_err(|_| BusError::PositionOverflow {
+        field: "offset_delta",
+        pos: offset_delta_u64,
+    })?;
+    let file_pos = u32::try_from(rb.file_pos).map_err(|_| BusError::PositionOverflow {
+        field: "file_pos",
+        pos: rb.file_pos,
+    })?;
+    Ok((
+        OffsetEntry {
+            offset_delta,
+            file_pos,
+        },
+        TimeEntry {
+            ts_ms: rb.header.base_timestamp_ms,
+            offset_delta,
+        },
+    ))
 }
 
 /// Seals the active segment and opens the next one at `next_base_offset` -
@@ -557,6 +632,12 @@ fn roll(
     // tail so a segment that rolled early does not permanently occupy
     // `max_bytes` on disk.
     handles.active_segment.fsync()?;
+    // Its indexes too, so the next open finds them reaching the next
+    // segment instead of reading the whole log to rebuild them
+    // (`check_sealed_end`). Two more syncs per roll, of 8 and 12 bytes per
+    // batch that are mostly written back already.
+    handles.active_offset_index.sync()?;
+    handles.active_time_index.sync()?;
     handles.active_segment.truncate_to_len()?;
 
     let new_segment = Segment::create_new(dir, next_base_offset, prealloc_bytes(roll_policy))?;
@@ -2228,11 +2309,13 @@ pub struct Partition {
 
 impl Partition {
     /// Opens (or creates) a partition directory. If the directory already
-    /// holds segments, every segment but the last is trusted as sealed;
-    /// the last one is rescanned from byte 0 and truncated at the last
-    /// batch with a valid, chain-consistent header and CRC (PLAN §2.2
-    /// crash recovery) - never below what the partition already reported
-    /// durable under an fsync policy, where it refuses to open instead
+    /// holds segments, every segment but the last is trusted as sealed
+    /// once it is shown to end where the next one begins (an index that
+    /// stops short is rebuilt from the log, `check_sealed_end`); the last
+    /// one is rescanned from byte 0 and truncated at the last batch with a
+    /// valid, chain-consistent header and CRC (PLAN §2.2 crash recovery) -
+    /// never below what the partition already reported durable under an
+    /// fsync policy, where it refuses to open instead
     /// (`BusError::SegmentCorrupt`). Cut bytes that are not all zeros are
     /// saved beside the segment first, and the cut is reported
     /// (`recovery_report`).
@@ -2319,24 +2402,18 @@ impl Partition {
             active_time_index = tidx;
             log_end_offset = 0;
         } else {
-            let (sealed, last_slice) = base_offsets.split_at(base_offsets.len() - 1);
-            let last_base = last_slice[0];
+            let last_base = base_offsets[base_offsets.len() - 1];
 
-            // Where the next segment must begin: the previous sealed
-            // segment's end, when its index names its last batch.
-            let mut expected_next: Option<u64> = None;
-            for &base_offset in sealed {
+            // Every sealed segment must end where the next one begins.
+            for pair in base_offsets.windows(2) {
+                let (base_offset, next_base) = (pair[0], pair[1]);
                 let seg = Segment::open_sealed(&dir, base_offset)?;
-                check_segment_start(&seg, &dir, base_offset, expected_next)?;
-                let oidx =
+                check_segment_start(&seg, &dir, base_offset)?;
+                let mut oidx =
                     OffsetIndex::open_or_create(segment::offset_index_path(&dir, base_offset))?;
-                expected_next = match oidx.last() {
-                    Some(last) => seg
-                        .batch_header_at(u64::from(last.file_pos))?
-                        .map(|h| h.next_offset()),
-                    None => None,
-                };
-                let tidx = TimeIndex::open_or_create(segment::time_index_path(&dir, base_offset))?;
+                let mut tidx =
+                    TimeIndex::open_or_create(segment::time_index_path(&dir, base_offset))?;
+                check_sealed_end(&dir, &seg, &mut oidx, &mut tidx, next_base)?;
                 segments_state.push(Arc::new(SegmentDescriptor {
                     base_offset,
                     log_path: segment::log_path(&dir, base_offset),
@@ -2347,15 +2424,6 @@ impl Partition {
                 }));
             }
 
-            if let Some(expected) = expected_next {
-                if expected != last_base {
-                    return Err(BusError::SegmentOffsetMismatch {
-                        path: segment::log_path(&dir, last_base),
-                        expected_offset: expected,
-                        found_offset: last_base,
-                    });
-                }
-            }
             let (seg, recovered, cut) =
                 Segment::open_active_with_recovery(&dir, last_base, durable_floor)?;
             recovery_report = cut;
@@ -2365,35 +2433,9 @@ impl Partition {
             oidx.reset()?;
             tidx.reset()?;
             for rb in &recovered {
-                // Safe by construction: `Segment::open_active_with_recovery`
-                // only accepts batches whose `base_offset` continues the
-                // chain starting at `last_base`, so this subtraction cannot
-                // underflow - `checked_sub` here turns a violated invariant
-                // into a clean error instead of a panic or a wrapped `as u32`.
-                let offset_delta_u64 = rb.header.base_offset.checked_sub(last_base).ok_or(
-                    BusError::OffsetChainCorrupt {
-                        log_end_offset: rb.header.base_offset,
-                        segment_base_offset: last_base,
-                    },
-                )?;
-                let offset_delta =
-                    u32::try_from(offset_delta_u64).map_err(|_| BusError::PositionOverflow {
-                        field: "offset_delta",
-                        pos: offset_delta_u64,
-                    })?;
-                let file_pos =
-                    u32::try_from(rb.file_pos).map_err(|_| BusError::PositionOverflow {
-                        field: "file_pos",
-                        pos: rb.file_pos,
-                    })?;
-                oidx.append(OffsetEntry {
-                    offset_delta,
-                    file_pos,
-                })?;
-                tidx.append(TimeEntry {
-                    ts_ms: rb.header.base_timestamp_ms,
-                    offset_delta,
-                })?;
+                let (offset, time) = index_entries(rb, last_base)?;
+                oidx.append(offset)?;
+                tidx.append(time)?;
             }
             segments_state.push(Arc::new(SegmentDescriptor {
                 base_offset: last_base,
@@ -2410,9 +2452,9 @@ impl Partition {
             // filename), the only trustworthy source for the resulting
             // `log_end_offset` is that filename itself. The previous
             // fallback here read the *previous* sealed segment's `.oidx`
-            // tail - but `.oidx` is never fsynced (`index.rs` writes go
-            // through plain `write_all`), so its last entry can be stale
-            // after a crash and could report an offset *behind*
+            // tail - but an `.oidx` written before rolls synced it can have
+            // lost entries to a crash (`check_sealed_end` now rebuilds such
+            // an index), so its last entry could report an offset *behind*
             // `last_base`, underflowing every subsequent offset-delta
             // computation. `last_base` is always correct
             // here and requires trusting nothing but the filename a prior

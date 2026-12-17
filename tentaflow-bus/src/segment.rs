@@ -1099,6 +1099,59 @@ pub fn scan_truncate_boundary(
     })
 }
 
+/// Every batch of the sealed segment `base_offset` at `path`, `len` bytes
+/// long, from the first through the one that ends at `end_offset`, where
+/// the next segment, at `next_path`, begins: what `Partition::open`
+/// rebuilds the segment's indexes from when they stop short of
+/// `end_offset`. Each batch is read whole and checked as the active
+/// segment's recovery checks it (`read_batch_at`, `check_scanned`). The log
+/// was synced before the next segment was created (`roll`), so it reaches
+/// `end_offset` unless it is damaged: bytes before it that do not read back
+/// as a batch (`BusError::SegmentCorrupt`), or a log that ends before it or
+/// runs past it (`BusError::SegmentOffsetMismatch`), refuse the open, with
+/// nothing changed. Bytes past `end_offset` are not read: they may be
+/// preallocated space the roll's trim never made durable.
+pub(crate) fn scan_sealed_batches(
+    file: &File,
+    path: &Path,
+    base_offset: u64,
+    len: u64,
+    end_offset: u64,
+    next_path: &Path,
+) -> Result<Vec<RecoveredBatch>> {
+    let mut pos: u64 = 0;
+    let mut expected = base_offset;
+    let mut batches = Vec::new();
+    while expected < end_offset && pos < len {
+        let (header, raw) = match read_batch_at(file, path, pos, len)? {
+            Scanned::Batch(header, raw) => (header, raw),
+            Scanned::Unreadable(cause) => {
+                return Err(BusError::SegmentCorrupt {
+                    path: path.to_path_buf(),
+                    file_pos: pos,
+                    source: Box::new(cause),
+                })
+            }
+        };
+        let total = raw.len() as u64;
+        check_scanned(&header, raw, path, expected)?;
+        expected = header.next_offset();
+        batches.push(RecoveredBatch {
+            file_pos: pos,
+            header,
+        });
+        pos += total;
+    }
+    if expected != end_offset {
+        return Err(BusError::SegmentOffsetMismatch {
+            path: next_path.to_path_buf(),
+            expected_offset: expected,
+            found_offset: end_offset,
+        });
+    }
+    Ok(batches)
+}
+
 /// An append-only segment file. Owned exclusively by the partition's single
 /// writer thread; readers never touch this struct, they open their own
 /// `File` on the same path (PLAN §5.3.4: "czytelnicy nigdy nie dotykają
@@ -1181,7 +1234,8 @@ impl Segment {
     /// Opens a sealed (non-active) segment without scanning its content -
     /// PLAN §2.2 recovery only re-validates the tail of the *last* segment;
     /// earlier segments were rolled cleanly (fsynced, then closed) and are
-    /// trusted as-is. `batch_count` is left at 0 here since roll decisions
+    /// trusted as-is, unless their index stops short of the next segment
+    /// (`scan_sealed_batches`). `batch_count` is left at 0 here since roll decisions
     /// are only ever made against the active segment. Opened without write
     /// access - sealed segments are read-only history.
     pub fn open_sealed(dir: &Path, base_offset: u64) -> Result<Self> {
