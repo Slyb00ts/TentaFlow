@@ -188,6 +188,26 @@ impl BatchHeader {
         }
     }
 
+    /// The write side of what recovery reads as a whole batch: exactly one
+    /// batch, offsets its header can hold, no empty V1 body and a checksum
+    /// that matches. Recovery cuts a batch failing any of these together
+    /// with every batch written after it, so each write path checks all of
+    /// them before a byte lands: a batch a restart would cut is refused,
+    /// never acknowledged.
+    pub fn check_whole_for_write(batch: &[u8]) -> Result<BatchHeader> {
+        let header = BatchHeader::decode(batch)?;
+        if header.wire_len()? != batch.len() {
+            return Err(BusError::BatchRecordsInvalid {
+                base_offset: header.base_offset,
+                magic_version: header.magic_version,
+                reason: "the bytes are not exactly one batch",
+            });
+        }
+        header.check_writable()?;
+        header.verify_checksum(&batch[BATCH_HEADER_LEN..])?;
+        Ok(header)
+    }
+
     /// `check_offsets` plus what only the write paths can demand: a V1
     /// batch always holds at least one record, so a V1 header with an
     /// empty body describes no batch at all. Recovery reads exactly that

@@ -791,14 +791,13 @@ fn append_one(
             // `&batch[..40]`) means a short buffer is rejected by
             // `BatchHeader::decode`'s own length check instead of
             // panicking at the slice expression itself.
-            let header = BatchHeader::decode(&batch)?;
+            let header = BatchHeader::check_whole_for_write(&batch)?;
             // Gaps are made only by `rewrite_sealed_segment`, in sealed
             // segments: a local write is always contiguous, and one that
             // claims otherwise would hand out offsets no record holds.
             if header.is_compacted() {
                 return Err(BusError::BadMagic(header.magic_version));
             }
-            header.check_writable()?;
             // A write admitted as leader of `epoch` lands only while this
             // partition still recognizes that term. A newer leader's Hello
             // or a step-down raised it meanwhile: the write would sit in a
@@ -834,8 +833,7 @@ fn append_one(
         } => {
             // A compacted batch is accepted here: a leader that rewrote a
             // sealed segment feeds it as it now is to a follower catching up.
-            let header = BatchHeader::decode(&batch)?;
-            header.check_writable()?;
+            let header = BatchHeader::check_whole_for_write(&batch)?;
             if header.base_offset != base_offset {
                 return Err(BusError::OffsetMismatch {
                     expected: base_offset,
@@ -5647,6 +5645,46 @@ mod tests {
         match follower.append_replicated(empty, 0, 1, 1) {
             Err(BusError::BatchRecordsInvalid { .. }) => {}
             other => panic!("replicated append: {other:?}"),
+        }
+        assert_eq!(follower.log_end_offset(), 0);
+    }
+
+    /// The same for a V1 batch whose body checksum does not match, or whose
+    /// bytes are not exactly one batch: recovery cuts either together with
+    /// the acknowledged batch after it, so no write path may take one in.
+    #[test]
+    fn neither_write_path_takes_a_v1_batch_recovery_would_cut() {
+        let mut one = crate::batch::BatchBuilder::new(0, 1);
+        one.push(RecordInput::new(Bytes::from_static(b"one"), 1_000))
+            .unwrap();
+        let whole = one.build().unwrap();
+        let mut bad_crc = whole.to_vec();
+        bad_crc[36] ^= 0x01;
+        let bad_crc = Bytes::from(bad_crc);
+        let trailing = Bytes::from([&whole[..], &[0u8; 8][..]].concat());
+
+        let dir = temp_dir("partition-bad-v1-local");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match part.append_batch(bad_crc.clone()) {
+            Err(BusError::CrcMismatch { .. }) => {}
+            other => panic!("local append, bad checksum: {other:?}"),
+        }
+        match part.append_batch(trailing) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("local append, trailing bytes: {other:?}"),
+        }
+        assert_eq!(part.append_batch(whole.clone()).unwrap().base_offset, 0);
+        drop(part);
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        assert_eq!(part.log_end_offset(), 1);
+        assert!(part.recovery_report().is_none());
+        drop(part);
+
+        let dir = temp_dir("partition-bad-v1-replicated");
+        let follower = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match follower.append_replicated(bad_crc, 0, 1, 1) {
+            Err(BusError::CrcMismatch { .. }) => {}
+            other => panic!("replicated append, bad checksum: {other:?}"),
         }
         assert_eq!(follower.log_end_offset(), 0);
     }
