@@ -15968,6 +15968,10 @@ pub(crate) mod tests {
         /// Overrides `await_outcome` for single partitions.
         partition_awaits:
             parking_lot::Mutex<std::collections::HashMap<u32, Result<AckOutcome, ReplError>>>,
+        /// Overrides `await_outcome` for every partition of one topic; wins
+        /// over `partition_awaits`.
+        topic_awaits:
+            parking_lot::Mutex<std::collections::HashMap<String, Result<AckOutcome, ReplError>>>,
         #[allow(clippy::type_complexity)]
         note_offset_commit_calls: parking_lot::Mutex<Vec<(String, String, String, u32, u64, u32)>>,
         note_dlq_handled_calls: parking_lot::Mutex<Vec<(String, String, u32, u64)>>,
@@ -15997,6 +16001,9 @@ pub(crate) mod tests {
         forward_script: parking_lot::Mutex<std::collections::VecDeque<ForwardStep>>,
         /// Every `forward_publish` call: target and request.
         forward_calls: parking_lot::Mutex<Vec<(String, ProduceForward)>>,
+        /// Nodes `forward_publish` hands the request to, as the transport
+        /// does, instead of following `forward_script`.
+        forward_peers: parking_lot::Mutex<std::collections::HashMap<String, ForwardPeer>>,
         /// How long `forward_publish` keeps the reply pending, asking the
         /// caller's validity check as the real transport does; the call ends
         /// as outcome unknown when the check fails.
@@ -16014,6 +16021,9 @@ pub(crate) mod tests {
         /// What `leader_counts` answers.
         led_counts: parking_lot::Mutex<std::collections::HashMap<String, u32>>,
     }
+
+    /// The node a `forward_publish` to one target reaches.
+    type ForwardPeer = Arc<dyn Fn(ProduceForward) -> ProduceForwardReply + Send + Sync>;
 
     /// One scripted `forward_publish` answer, plus the role changes (and the
     /// assignment-change wake-up) that follow it, as a leader move would.
@@ -16038,6 +16048,7 @@ pub(crate) mod tests {
                     hw: 0,
                 }),
                 partition_awaits: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                topic_awaits: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 note_offset_commit_calls: parking_lot::Mutex::new(Vec::new()),
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
@@ -16048,6 +16059,7 @@ pub(crate) mod tests {
                 forwarding: std::sync::atomic::AtomicBool::new(false),
                 forward_script: parking_lot::Mutex::new(std::collections::VecDeque::new()),
                 forward_calls: parking_lot::Mutex::new(Vec::new()),
+                forward_peers: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 forward_hold: parking_lot::Mutex::new(Duration::ZERO),
                 assignment_gen: std::sync::atomic::AtomicU64::new(0),
                 assigned_leaders: parking_lot::Mutex::new(std::collections::HashMap::new()),
@@ -16078,6 +16090,15 @@ pub(crate) mod tests {
         }
         fn set_partition_await(&self, partition: u32, outcome: Result<AckOutcome, ReplError>) {
             self.partition_awaits.lock().insert(partition, outcome);
+        }
+        fn set_topic_await(&self, topic: &str, outcome: Result<AckOutcome, ReplError>) {
+            self.topic_awaits.lock().insert(topic.to_string(), outcome);
+        }
+        /// Turns forwarding on and has `node` answer what is forwarded to it.
+        fn add_forward_peer(&self, node: &str, peer: ForwardPeer) {
+            self.forwarding
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.forward_peers.lock().insert(node.to_string(), peer);
         }
         fn set_local_node_id(&self, id: &str) {
             *self.local_node_id.lock() = id.to_string();
@@ -16227,12 +16248,15 @@ pub(crate) mod tests {
         fn await_acks(
             &self,
             _org: &str,
-            _topic: &str,
+            topic: &str,
             partition: u32,
             _next_offset: u64,
             _acks: topics::Acks,
             _timeout: Duration,
         ) -> Result<AckOutcome, ReplError> {
+            if let Some(outcome) = self.topic_awaits.lock().get(topic) {
+                return outcome.clone();
+            }
             match self.partition_awaits.lock().get(&partition) {
                 Some(outcome) => outcome.clone(),
                 None => Ok(*self.await_outcome.lock()),
@@ -16364,7 +16388,11 @@ pub(crate) mod tests {
         ) -> Result<ProduceForwardReply, ForwardUnavailable> {
             self.forward_calls
                 .lock()
-                .push((target.to_string(), request));
+                .push((target.to_string(), request.clone()));
+            let peer = self.forward_peers.lock().get(target).cloned();
+            if let Some(peer) = peer {
+                return Ok(peer(request));
+            }
             let Some(step) = self.forward_script.lock().pop_front() else {
                 return Err(ForwardUnavailable::Unsupported);
             };
@@ -16850,6 +16878,358 @@ pub(crate) mod tests {
 
     fn forwarded_error(reply: ProduceForwardReply) -> BusServiceError {
         replication::forward::error_from_wire(reply.error.expect("the request is refused"))
+    }
+
+    // ---- what became of each record of a partly applied publish ----------
+
+    /// `topic` of `partitions` partitions on `svc` with schema validation
+    /// `dlq` (schema `orders`, `id` required) and its dead-letter topic made,
+    /// taking writes as leader on `open` and on every DLQ partition.
+    fn dlq_checked_topic(svc: &BusService, topic: &str, partitions: u32, open: &[u32]) {
+        let ctx = test_ctx("org-1");
+        register_schema(svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(partitions),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.update_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", topic)
+            .unwrap()
+            .unwrap();
+        svc.ensure_dlq_topic(&ctx, topic, &cfg).unwrap();
+        let system_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: crate::auth::actor::ActorKind::System,
+            ..ctx.clone()
+        };
+        for partition in 0..partitions {
+            open_leader_writes(svc, &system_ctx, &dlq::dlq_topic_name(topic), partition);
+        }
+        for partition in open {
+            open_leader_writes(svc, &ctx, topic, *partition);
+        }
+    }
+
+    /// Records in the logs of all partitions of `topic` on `svc`.
+    fn records_in(svc: &BusService, topic: &str) -> u64 {
+        let ctx = test_ctx("org-1");
+        let partitions = svc.topic_config("org-1", topic).unwrap().partitions;
+        (0..partitions)
+            .map(|p| svc.local_partition(&ctx, topic, p).unwrap().log_end_offset())
+            .sum()
+    }
+
+    /// Has `node` answer what `coord` forwards to it with `peer`, a real
+    /// `BusService`, as the transport delivers it. The two services keep
+    /// their own catalogs, so the incarnation of a topic differs between
+    /// them: the request states none (`0`), as a sender predating the check.
+    fn relay_to(coord: &FakeCoordinator, node: &str, peer: &Arc<BusService>) {
+        let peer = Arc::clone(peer);
+        coord.add_forward_peer(
+            node,
+            Arc::new(move |mut request: ProduceForward| {
+                request.topic_generation = 0;
+                request.partitions = 0;
+                peer.publish_forwarded("node-a", request)
+            }),
+        );
+    }
+
+    /// The partitions of `acked` and the state of each record of a partly
+    /// applied publish.
+    fn partial_outcome(err: BusServiceError) -> (Vec<u32>, Vec<u32>, Vec<RecordState>) {
+        match err {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                records,
+                ..
+            } => (
+                acked.iter().map(|a| a.partition).collect(),
+                uncertain.clone(),
+                record_states(&acked, &uncertain, &records),
+            ),
+            other => panic!("expected a partly applied publish, got {other:?}"),
+        }
+    }
+
+    /// Node A leads partition 0 and forwards partition 1 to B and partition
+    /// 2 to C, in that order. B quarantines a record and stores the rest of
+    /// its group, then C refuses. The record B diverted is in B's DLQ once
+    /// and is reported as such, not as stored in the topic (B confirmed its
+    /// partition) nor as one to send again.
+    #[test]
+    fn a_record_one_leader_quarantined_is_reported_as_dlq_when_the_next_leader_refuses() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 3, &[0]);
+        dlq_checked_topic(&b, topic, 3, &[1]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        coord.set_partition_role(2, follower_of("node-c", 1));
+        relay_to(&coord, "node-b", &b);
+        coord.script_forwarding(vec![answered_with(&BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        })]);
+        a.set_replication(coord.clone());
+
+        // Keyless records take turns: partitions 0, 1, 2, 0, 1, 2.
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+                record(r#"{"id":"r2"}"#),
+                record(r#"{"id":"r3"}"#),
+                record(r#"{"id":"r4"}"#),
+                record(r#"{"id":"r5"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Dlq,
+                RecordState::NotStored,
+                RecordState::Stored,
+                RecordState::Stored,
+                RecordState::NotStored,
+            ]
+        );
+        let targets: Vec<String> = coord
+            .forward_calls
+            .lock()
+            .iter()
+            .map(|(target, _)| target.clone())
+            .collect();
+        assert_eq!(targets, vec!["node-b", "node-c"]);
+        assert_eq!(records_in(&b, &dlq_topic), 1, "one quarantine copy, on B");
+        assert_eq!(records_in(&a, &dlq_topic), 0);
+        assert_eq!(records_in(&b, topic), 1);
+        assert_eq!(records_in(&a, topic), 2);
+    }
+
+    /// B writes the quarantine copy of a record, then refuses the rest of
+    /// the group as a leader handing its partition over does (`NotLeader`).
+    /// A refusal like that is asked again at the next leader as a rule; here
+    /// it must not be, or the copy is written twice. The record in the DLQ is
+    /// reported as such and the one B refused as not stored.
+    #[test]
+    fn a_leader_refusing_after_its_quarantine_copy_is_not_asked_again() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 2, &[0]);
+        // B takes the writes of its DLQ, not of partition 1.
+        dlq_checked_topic(&b, topic, 2, &[]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        relay_to(&coord, "node-b", &b);
+        a.set_replication(coord.clone());
+
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+                record(r#"{"id":"r2"}"#),
+                record(r#"{"id":"r3"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0]);
+        assert!(uncertain.is_empty());
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Dlq,
+                RecordState::Stored,
+                RecordState::NotStored,
+            ]
+        );
+        assert_eq!(coord.forward_calls.lock().len(), 1, "B is not asked again");
+        assert_eq!(records_in(&b, &dlq_topic), 1, "one quarantine copy");
+        assert_eq!(records_in(&b, topic), 0);
+        assert_eq!(records_in(&a, topic), 2);
+    }
+
+    /// B appends the quarantine copy of the record forwarded to it, and the
+    /// leader of the DLQ partition loses its role before the replicas
+    /// confirm it. The copy may or may not stay: the record is uncertain, the
+    /// call is not sent again, and the DLQ partition (a number of another
+    /// topic) shows in neither list of the topic.
+    #[test]
+    fn a_quarantine_copy_in_doubt_makes_its_record_uncertain_not_a_partition_of_the_topic() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 2, &[0]);
+        dlq_checked_topic(&b, topic, 2, &[1]);
+        let b_coord = FakeCoordinator::leader(1);
+        b_coord.set_topic_await(
+            &dlq_topic,
+            Err(ReplError::EpochFenced {
+                have: 2,
+                requested: 1,
+            }),
+        );
+        b.set_replication(b_coord);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        relay_to(&coord, "node-b", &b);
+        a.set_replication(coord.clone());
+
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0]);
+        assert!(uncertain.is_empty(), "no DLQ partition: {uncertain:?}");
+        assert_eq!(states, vec![RecordState::Stored, RecordState::Uncertain]);
+        assert_eq!(coord.forward_calls.lock().len(), 1, "B is not asked again");
+        assert_eq!(records_in(&b, &dlq_topic), 1, "the copy in doubt");
+        assert_eq!(records_in(&a, topic), 1);
+    }
+
+    /// The answer of a leader of the released v0.6.0-beta, which lists a
+    /// partition in `acked` before its replicas confirm it and knows neither
+    /// `uncertain` nor `diverted`, encoded as that version encodes it.
+    fn v060_ack_timeout_reply(acked_partition: u32) -> ProduceForwardReply {
+        #[derive(serde::Serialize)]
+        struct V060ForwardError {
+            code: String,
+            message: String,
+            texts: Vec<String>,
+            numbers: Vec<u64>,
+            acked: Vec<replication::frames::ForwardAck>,
+        }
+        #[derive(serde::Serialize)]
+        struct V060Reply {
+            result: Option<replication::frames::ForwardResult>,
+            error: Option<V060ForwardError>,
+        }
+        let reply = V060Reply {
+            result: None,
+            error: Some(V060ForwardError {
+                code: "bus.ack_timeout".to_string(),
+                message: "1 of 2 replicas acknowledged".to_string(),
+                texts: Vec::new(),
+                numbers: vec![1, 2],
+                acked: vec![replication::frames::ForwardAck {
+                    partition: acked_partition,
+                    base_offset: 0,
+                    accepted: 1,
+                }],
+            }),
+        };
+        let mut body = Vec::new();
+        ciborium::ser::into_writer(&reply, &mut body).unwrap();
+        ciborium::de::from_reader(std::io::Cursor::new(body)).unwrap()
+    }
+
+    /// A rolling upgrade: node A of this version leads partition 0, B of
+    /// this version leads partition 1 and C, still on v0.6.0-beta, leads
+    /// partition 2. C's replicas time out after it listed partition 2 as
+    /// acknowledged. Its `acked` proves nothing: partition 2 is uncertain,
+    /// while what A and B confirmed stays stored.
+    #[test]
+    fn an_older_leaders_acked_partition_next_to_a_timeout_is_uncertain() {
+        let topic = "orders.fwd-upgrade";
+        let send = |c_reply: ProduceForwardReply| {
+            let (_tmp, svc) = forwarding_service(topic, 3);
+            let coord = FakeCoordinator::leader(1);
+            coord.set_partition_role(1, follower_of("node-b", 1));
+            coord.set_partition_role(2, follower_of("node-c", 1));
+            coord.script_forwarding(vec![
+                landed(1, 0, 1),
+                ForwardStep {
+                    reply: Ok(c_reply),
+                    then_roles: Vec::new(),
+                },
+            ]);
+            svc.set_replication(coord.clone());
+            open_leader_writes(&svc, &test_ctx("org-1"), topic, 0);
+            let err = fwd_publish(
+                &svc,
+                topic,
+                None,
+                vec![
+                    record(r#"{"id":"r0"}"#),
+                    record(r#"{"id":"r1"}"#),
+                    record(r#"{"id":"r2"}"#),
+                ],
+            )
+            .unwrap_err();
+            assert_eq!(coord.forward_calls.lock().len(), 2, "C is not asked again");
+            partial_outcome(err)
+        };
+
+        let old = v060_ack_timeout_reply(2);
+        let wire = old.error.as_ref().unwrap();
+        assert_eq!(wire.uncertain, None, "an old frame states no `uncertain`");
+        assert_eq!(wire.diverted, None);
+        let (acked, uncertain, states) = send(old.clone());
+        assert_eq!(acked, vec![0, 1]);
+        assert_eq!(uncertain, vec![2]);
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Stored,
+                RecordState::Uncertain,
+            ]
+        );
+
+        // The same answer from a leader that states `uncertain`, even empty,
+        // vouches for its `acked`.
+        let mut new = old;
+        let error = new.error.as_mut().unwrap();
+        error.uncertain = Some(Vec::new());
+        error.diverted = Some(Vec::new());
+        let (acked, uncertain, states) = send(new);
+        assert_eq!(acked, vec![0, 1, 2]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, vec![RecordState::Stored; 3]);
     }
 
     /// A delete and recreate race: a sender on the old incarnation is refused

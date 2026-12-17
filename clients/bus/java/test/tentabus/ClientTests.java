@@ -209,27 +209,55 @@ public final class ClientTests {
             eq(-1L, Retry.delayMs(status, PartialPublish.CODE, 1, 0, false), "a partly stored publish is final, " + status);
             eq(-1L, Retry.delayMs(status, PartialPublish.CODE, 1, 0, true), "a partly stored publish is final, " + status);
         }
+        oldRetryDecisions();
     }
 
-    static void partialPublish() {
-        // Partition 0 stored, 1 not, 2 in doubt, one record sent to the DLQ.
-        TentaBusException e = TentaBusException.fromResponse(500,
-                "{\"error\":{\"type\":\"bus_partially_published\",\"code\":\"bus_partially_published\","
-                        + "\"message\":\"m\",\"cause\":\"bus_not_leader\",\"cause_status\":503,"
-                        + "\"acked\":[{\"partition\":0,\"base_offset\":41,\"accepted\":2}],\"uncertain\":[2],"
-                        + "\"record_partitions\":[0,1,0,2,null]}}", null);
-        eq(-1L, Retry.delayMs(e.httpStatus(), e.code(), e.retryAfterSeconds(), 0, false), "the 500 itself is final");
-        PartialPublish p = PartialPublish.of(e, 5);
-        eq("bus_not_leader", p.cause(), "cause");
-        eq(503, p.causeStatus(), "cause status");
-        eq(List.of(PartialPublish.Fate.STORED, PartialPublish.Fate.NOT_STORED, PartialPublish.Fate.STORED,
-                PartialPublish.Fate.UNCERTAIN, PartialPublish.Fate.DIVERTED), p.fates(), "fates");
-        eq(1000L, Retry.delayMs(p.causeStatus(), p.cause(), -1, 0, false), "the records not stored may go again");
-        eq(java.util.Collections.nCopies(4, PartialPublish.Fate.UNCERTAIN), PartialPublish.of(e, 4).fates(),
-                "a placement that does not match the records sent leaves all in doubt");
+    /** The form of earlier releases still answers by the status alone. */
+    @SuppressWarnings("deprecation")
+    static void oldRetryDecisions() {
+        eq(1000L, Retry.delayMs(503, 1, 0, false), "old form: 503");
+        eq(3000L, Retry.delayMs(429, 3, 0, false), "old form: 429");
+        eq(-1L, Retry.delayMs(504, -1, 0, false), "old form: 504 of a publish");
+        eq(1000L, Retry.delayMs(504, -1, 0, true), "old form: 504 of a commit");
+        eq(-1L, Retry.delayMs(500, 1, 0, false), "old form: 500");
+        eq(-1L, Retry.delayMs(503, 1, Retry.MAX_RETRIES, false), "old form: the sixth refusal");
+    }
+
+    /** A partly stored publish as a node answered it (clients/bus/test/answers). */
+    private static TentaBusException recordedAnswer(String name) throws java.io.IOException {
+        String body = java.nio.file.Files.readString(java.nio.file.Path.of("..", "test", "answers", name),
+                StandardCharsets.UTF_8);
+        return TentaBusException.fromResponse(500, body, null);
+    }
+
+    static void partialPublish() throws java.io.IOException {
+        PartialPublish.Fate stored = PartialPublish.Fate.STORED;
+        PartialPublish.Fate notStored = PartialPublish.Fate.NOT_STORED;
+        PartialPublish.Fate uncertain = PartialPublish.Fate.UNCERTAIN;
+        PartialPublish.Fate diverted = PartialPublish.Fate.DIVERTED;
+        record Case(String file, String cause, int causeStatus, List<PartialPublish.Fate> fates) { }
+        List<Case> cases = List.of(
+                new Case("split.json", "bus_not_leader", 503, List.of(stored, notStored, stored)),
+                new Case("uncertain.json", "bus_ack_timeout", 504, List.of(stored, uncertain, stored)),
+                new Case("dlq.json", "bus_not_leader", 503, List.of(stored, diverted, notStored)));
+        for (Case c : cases) {
+            TentaBusException e = recordedAnswer(c.file());
+            eq(PartialPublish.CODE, e.code(), c.file() + ": code");
+            eq(-1L, Retry.delayMs(e.httpStatus(), e.code(), e.retryAfterSeconds(), 0, false),
+                    c.file() + ": the 500 itself is final");
+            PartialPublish p = PartialPublish.of(e, c.fates().size());
+            eq(c.cause(), p.cause(), c.file() + ": cause");
+            eq(c.causeStatus(), p.causeStatus(), c.file() + ": cause status");
+            eq(c.fates(), p.fates(), c.file() + ": fates");
+            eq(java.util.Collections.nCopies(c.fates().size() + 1, uncertain),
+                    PartialPublish.of(e, c.fates().size() + 1).fates(),
+                    c.file() + ": states that do not match the records sent leave all in doubt");
+        }
+        eq(1000L, Retry.delayMs(503, "bus_not_leader", -1, 0, false), "the records not stored may go again");
+        eq(-1L, Retry.delayMs(504, "bus_ack_timeout", -1, 0, false), "not after a timeout");
 
         TentaBusException html = new TentaBusException(500, "", PartialPublish.CODE, "", -1, "<html>", null);
-        eq(java.util.Collections.nCopies(2, PartialPublish.Fate.UNCERTAIN), PartialPublish.of(html, 2).fates(),
+        eq(java.util.Collections.nCopies(2, uncertain), PartialPublish.of(html, 2).fates(),
                 "an unreadable body leaves all in doubt");
         eq(0, PartialPublish.of(html, 2).causeStatus(), "and nothing to retry by");
         eq(null, PartialPublish.of(TentaBusException.fromResponse(503,

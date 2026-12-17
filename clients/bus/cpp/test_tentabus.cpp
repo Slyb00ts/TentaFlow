@@ -54,22 +54,50 @@ int main() {
         }
     }
     {
-        // Which records of a partly stored publish may go again: partition 0
-        // stored, 1 not, 2 in doubt, one record sent to the DLQ.
-        Error e(500, "bus_partially_published", "bus_partially_published", "m", -1,
-                "{\"error\":{\"type\":\"bus_partially_published\",\"code\":\"bus_partially_published\","
-                "\"message\":\"m\",\"cause\":\"rate_limit_error\",\"cause_status\":429,"
-                "\"acked\":[{\"partition\":0,\"base_offset\":7,\"accepted\":1}],\"uncertain\":[2],"
-                "\"record_partitions\":[0,1,2,null]}}");
-        CHECK(RetryDelayMs(e.http_status, e.code, e.retry_after_s, 0, false) == -1);
-        auto p = ParsePartialPublish(e, 4);
-        CHECK(p && p->cause == "rate_limit_error" && p->cause_status == 429);
-        CHECK(p && p->fates == (std::vector<RecordFate>{RecordFate::Stored, RecordFate::NotStored,
-                                                        RecordFate::Uncertain, RecordFate::Diverted}));
-        CHECK(p && RetryDelayMs(p->cause_status, p->cause, -1, 0, false) == 1000);
-        // A placement that does not match the records sent: all in doubt.
-        auto off = ParsePartialPublish(e, 3);
-        CHECK(off && off->fates == std::vector<RecordFate>(3, RecordFate::Uncertain));
+        // The form of earlier releases still answers by the status alone.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        CHECK(RetryDelayMs(503, 1, 0, false) == 1000 && RetryDelayMs(429, 3, 0, false) == 3000);
+        CHECK(RetryDelayMs(504, -1, 0, false) == -1 && RetryDelayMs(504, -1, 0, true) == 1000);
+        CHECK(RetryDelayMs(500, 1, 0, false) == -1 && RetryDelayMs(503, 1, 5, false) == -1);
+#pragma GCC diagnostic pop
+    }
+    {
+        // Which records of a partly stored publish may go again, read from
+        // answers a node gave (clients/bus/test/answers).
+        struct Case {
+            const char* file;
+            const char* cause;
+            long cause_status;
+            std::vector<RecordFate> fates;
+        };
+        const Case cases[] = {
+            {"split.json", "bus_not_leader", 503,
+             {RecordFate::Stored, RecordFate::NotStored, RecordFate::Stored}},
+            {"uncertain.json", "bus_ack_timeout", 504,
+             {RecordFate::Stored, RecordFate::Uncertain, RecordFate::Stored}},
+            {"dlq.json", "bus_not_leader", 503,
+             {RecordFate::Stored, RecordFate::Diverted, RecordFate::NotStored}},
+        };
+        for (const Case& c : cases) {
+            std::ifstream in(std::string("../test/answers/") + c.file, std::ios::binary);
+            CHECK(in.good());
+            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            Error e = ParseError(500, body);
+            CHECK(e.code == "bus_partially_published");
+            CHECK(RetryDelayMs(e.http_status, e.code, e.retry_after_s, 0, false) == -1);
+            auto p = ParsePartialPublish(e, c.fates.size());
+            CHECK(p && p->cause == c.cause && p->cause_status == c.cause_status);
+            if (!(p && p->fates == c.fates)) std::cerr << c.file << ": fates differ\n";
+            CHECK(p && p->fates == c.fates);
+            // States that do not match the records sent: all in doubt.
+            auto off = ParsePartialPublish(e, c.fates.size() + 1);
+            CHECK(off && off->fates == std::vector<RecordFate>(c.fates.size() + 1, RecordFate::Uncertain));
+        }
+        // The not stored records of a refusal that passes may go again; the
+        // records of a timeout may not.
+        CHECK(RetryDelayMs(503, "bus_not_leader", -1, 0, false) == 1000);
+        CHECK(RetryDelayMs(504, "bus_ack_timeout", -1, 0, false) == -1);
         // An unreadable body: all in doubt, and nothing to retry by.
         Error html(500, "", "bus_partially_published", "", -1, "<html>");
         auto bad = ParsePartialPublish(html, 2);

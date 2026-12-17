@@ -6,19 +6,19 @@ nested and flat error shapes, `commit=auto|manual` reads, the idempotent commit
 route, Content-Length required on bodies, NDJSON publish) but it is NOT the
 node: the real interop run is against a live TentaFlow. It has one partition.
 
-Topics named `partial.split` and `partial.uncertain` have two partitions: a
-record goes to the partition of the number its key ends with, modulo 2. The
-first publish of each payload tag to them stores the records of partition 0 and
-answers 500 `bus_partially_published` (cause 503 `bus_not_leader`), the way the
-node answers a publish refused after some partitions stored their records. On
-`partial.split` partition 1 stored nothing; on `partial.uncertain` it stored its
-records without confirming them and is reported in `uncertain`. Later publishes
-store everything (test/partial_publish.sh).
+Topics named `partial.<answer>` have two partitions. The first publish of
+each payload tag to one is answered with the recorded node answer
+`answers/<answer>.json` (500 `bus_partially_published`, one state per record
+sent in `error.record_states`), and the records are kept as that answer says:
+a `stored` or `uncertain` record in the topic, a `dlq` record in
+`__dlq.partial.<answer>`, a `not_stored` record nowhere. Later publishes store
+everything (test/partial_publish.sh).
 
 Usage: fake_node.py <port> <api_key> <org_id> <instance_id>
 """
 import base64
 import json
+import os
 import sys
 import threading
 import time
@@ -30,8 +30,22 @@ LOCK = threading.Lock()
 TOPICS = {}   # topic -> list of record dicts
 OFFSETS = {}  # (topic, group) -> next index
 SUBJECTS = {}  # subject -> list of schema texts
-PARTIAL_TOPICS = ("partial.split", "partial.uncertain")
+ANSWERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "answers")
 PARTIAL_DONE = set()  # (topic, tag) already answered with a partial publish
+
+
+def recorded_answer(topic):
+    """The recorded node answer a `partial.<answer>` topic replays, or None."""
+    if not topic.startswith("partial."):
+        return None
+    name = topic[len("partial."):]
+    if not name.replace("_", "").isalnum():
+        return None
+    try:
+        with open(os.path.join(ANSWERS, name + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except OSError:
+        return None
 
 
 def partition_of(rec):
@@ -132,31 +146,29 @@ class Handler(BaseHTTPRequestHandler):
                 records.append(rec)
             if not records or len(records) > 1000:
                 return self.reply(*nested(400, "invalid_request_error", "publish batch has no records"))
-            partial = topic in PARTIAL_TOPICS
-            placed = [partition_of(rec) if partial else 0 for rec in records]
+            answer = recorded_answer(topic)
             with LOCK:
-                log = TOPICS.setdefault(topic, [])
-                first = partial and (topic, tag_of(records[0])) not in PARTIAL_DONE
-                stored = [p == 0 or not first or topic == "partial.uncertain" for p in placed]
-                base = len(log)
-                for rec, p, keep in zip(records, placed, stored):
-                    if keep:
-                        log.append({"topic": topic, "partition": p, "offset": len(log),
-                                    "timestamp_ms": int(time.time() * 1000),
-                                    "key": rec.get("key"), "headers": rec.get("headers", {}),
-                                    "payload": rec["payload_b64"], "schema_id": 0})
-                if first:
+                first = answer is not None and (topic, tag_of(records[0])) not in PARTIAL_DONE
+                mismatch = first and len(answer["error"]["record_states"]) != len(records)
+                if mismatch:
+                    states, placed = [], []
+                elif first:
+                    states = answer["error"]["record_states"]
+                    placed = answer["error"]["record_partitions"]
                     PARTIAL_DONE.add((topic, tag_of(records[0])))
+                else:
+                    states = ["stored"] * len(records)
+                    placed = [partition_of(rec) if answer is not None else 0 for rec in records]
+                for rec, state, p in zip(records, states, placed):
+                    if state in ("stored", "uncertain"):
+                        self.append(topic, p, rec)
+                    elif state == "dlq":
+                        self.append("__dlq." + topic, 0, rec)
+            if mismatch:
+                return self.reply(*nested(400, "invalid_request_error",
+                                          f"the answer of {topic} is for another number of records"))
             if first:
-                acked = placed.count(0)
-                return self.reply(500, {"error": {
-                    "type": "bus_partially_published", "code": "bus_partially_published",
-                    "message": "publish partially applied before failing (bus_not_leader); resend only the "
-                               "records whose partition is in neither acked nor uncertain",
-                    "cause": "bus_not_leader", "cause_status": 503,
-                    "acked": [{"partition": 0, "base_offset": base, "accepted": acked}] if acked else [],
-                    "uncertain": [1] if topic == "partial.uncertain" else [],
-                    "record_partitions": placed}})
+                return self.reply(500, answer)
             return self.reply(200, {"published": len(records), "schema_rejected": 0,
                                     "schema_dropped": 0, "correlation_id": self.headers.get("X-Correlation-Id"),
                                     "correlation_ids": ["id"] * len(records)})
@@ -176,6 +188,14 @@ class Handler(BaseHTTPRequestHandler):
             if chunk or time.time() >= deadline:
                 return self.reply(200, {"records": chunk})
             time.sleep(0.05)
+
+    @staticmethod
+    def append(topic, partition, rec):
+        log = TOPICS.setdefault(topic, [])
+        log.append({"topic": topic, "partition": partition, "offset": len(log),
+                    "timestamp_ms": int(time.time() * 1000),
+                    "key": rec.get("key"), "headers": rec.get("headers", {}),
+                    "payload": rec["payload_b64"], "schema_id": 0})
 
     def commit(self, topic, query, body):
         allowed = {"org_id", "group"}
@@ -204,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
             if log is None:
                 return self.reply(*nested(404, "not_found_error", "topic not found"))
             # Offsets of a two-partition topic are positions in its one log.
-            partitions = 2 if topic in PARTIAL_TOPICS else 1
+            partitions = 2 if topic.startswith("partial.") else 1
             if any(p >= partitions for p, _ in entries):
                 return self.reply(*nested(400, "invalid_request_error", "partition out of range"))
             if any(o > len(log) for _, o in entries):

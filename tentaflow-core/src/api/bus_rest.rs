@@ -2472,6 +2472,16 @@ mod tests {
         let throttled = BusServiceError::Throttled {
             retry_after_ms: 2000,
         };
+        // The replicas of node-b's partition did not confirm it in time.
+        let in_doubt = BusServiceError::PartialPublish {
+            acked: Vec::new(),
+            uncertain: vec![1],
+            records: Vec::new(),
+            source: Box::new(BusServiceError::AckTimeout {
+                acked: 1,
+                required: 2,
+            }),
+        };
         struct Case<'a> {
             /// Partitions led by `node-b`, which answers with `answer`.
             remote: &'a [u32],
@@ -2483,6 +2493,11 @@ mod tests {
             retry_after: Option<&'a str>,
             /// `cause` and `cause_status` of a partly applied publish.
             cause: Option<(&'a str, u16)>,
+            uncertain: &'a [u32],
+            states: &'a [&'a str],
+            /// The answer as recorded in `clients/bus/test/answers`, which
+            /// the client tests parse and `test/fake_node.py` replays.
+            recorded: Option<&'a str>,
         }
         let cases = [
             Case {
@@ -2492,6 +2507,9 @@ mod tests {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 retry_after: None,
                 cause: Some(("bus_not_leader", 503)),
+                uncertain: &[],
+                states: &["stored", "not_stored", "stored"],
+                recorded: Some(include_str!("../../../clients/bus/test/answers/split.json")),
             },
             Case {
                 remote: &[1],
@@ -2500,6 +2518,22 @@ mod tests {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 retry_after: None,
                 cause: Some(("rate_limit_error", 429)),
+                uncertain: &[],
+                states: &["stored", "not_stored", "stored"],
+                recorded: None,
+            },
+            Case {
+                remote: &[1],
+                answer: &in_doubt,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("bus_ack_timeout", 504)),
+                uncertain: &[1],
+                states: &["stored", "uncertain", "stored"],
+                recorded: Some(include_str!(
+                    "../../../clients/bus/test/answers/uncertain.json"
+                )),
             },
             Case {
                 remote: &[],
@@ -2508,6 +2542,9 @@ mod tests {
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 retry_after: Some("1"),
                 cause: None,
+                uncertain: &[],
+                states: &[],
+                recorded: None,
             },
             Case {
                 remote: &[0, 1],
@@ -2516,6 +2553,9 @@ mod tests {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 retry_after: Some("2"),
                 cause: None,
+                uncertain: &[],
+                states: &[],
+                recorded: None,
             },
         ];
         for (n, case) in cases.iter().enumerate() {
@@ -2571,12 +2611,29 @@ mod tests {
                         serde_json::json!([{"partition": 0, "base_offset": 0, "accepted": 2}]),
                         "case {n}"
                     );
-                    assert_eq!(error["uncertain"], serde_json::json!([]), "case {n}");
+                    assert_eq!(
+                        error["uncertain"],
+                        serde_json::json!(case.uncertain),
+                        "case {n}"
+                    );
                     assert_eq!(
                         error["record_partitions"],
                         serde_json::json!([0, 1, 0]),
                         "case {n}"
                     );
+                    assert_eq!(
+                        error["record_states"],
+                        serde_json::json!(case.states),
+                        "case {n}"
+                    );
+                    if let Some(recorded) = case.recorded {
+                        let recorded: serde_json::Value = serde_json::from_str(recorded).unwrap();
+                        assert_eq!(
+                            reply.json, recorded,
+                            "case {n}: the answer differs from the one recorded in \
+                             clients/bus/test/answers"
+                        );
+                    }
                     assert!(
                         !reply.json.to_string().contains("node-b"),
                         "case {n}: no topology in the answer: {}",
@@ -2585,6 +2642,156 @@ mod tests {
                 }
                 None => assert_ne!(error["code"], PARTIALLY_PUBLISHED, "case {n}"),
             }
+        }
+    }
+
+    /// A batch of a `validation = dlq` topic: its second record breaks the
+    /// schema and is written to the dead-letter topic, then the topic itself
+    /// refuses partition 1 (`open: [0]`), or every partition (`open: []`).
+    /// Whatever the topic stored, the call is a 500 that no client repeats:
+    /// repeating it writes a second copy to the DLQ. The record in the DLQ
+    /// is `dlq`, the refused ones `not_stored`.
+    #[test]
+    fn a_publish_refused_after_a_quarantine_copy_is_a_500_naming_the_dlq_record() {
+        let topic = "orders.checked";
+        let dlq_topic = bus::dlq::dlq_topic_name(topic);
+        let not_leader = BusServiceError::NotLeader {
+            leader_node_id: Some("node-b".to_string()),
+            leader_epoch: 1,
+        };
+        let cases: [(&[u32], &[&str], u64, Option<&str>); 2] = [
+            (
+                &[0],
+                &["stored", "dlq", "not_stored"],
+                1,
+                Some(include_str!("../../../clients/bus/test/answers/dlq.json")),
+            ),
+            (&[], &["not_stored", "dlq", "not_stored"], 0, None),
+        ];
+        for (n, (open, states, stored, recorded)) in cases.into_iter().enumerate() {
+            let fx = key_fixture(&format!("cccc710{n}"));
+            let admin = fx.user_ctx("u-admin");
+            fx.grant("u-admin", "bus.read");
+            bus::schema_registry::registry::register(
+                &fx.state.db,
+                fx.instance.as_str(),
+                ORG,
+                "orders-checked",
+                bus::schema_registry::SchemaType::JsonSchema,
+                r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#,
+                None,
+                None,
+            )
+            .expect("register schema");
+            fx.svc
+                .create_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        partitions: Some(2),
+                        content_type: Some("application/json".to_string()),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("create topic");
+            fx.svc
+                .update_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        schema_id: Some("orders-checked".to_string()),
+                        validation: Some(bus::topics::ValidationMode::Dlq),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("bind schema");
+            let cfg = bus::topics::get_topic(&fx.state.db, fx.svc.instance_id(), ORG, topic)
+                .expect("topic row")
+                .expect("topic");
+            fx.svc
+                .ensure_dlq_topic(&admin, topic, &cfg)
+                .expect("dead-letter topic");
+            let system = BusCallContext {
+                actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+                actor_kind: ActorKind::System,
+                ..admin.clone()
+            };
+            for partition in 0..2 {
+                fx.svc
+                    .local_partition(&system, &dlq_topic, partition)
+                    .expect("DLQ partition")
+                    .open_leader_writes();
+            }
+            for partition in open {
+                fx.svc
+                    .local_partition(&admin, topic, *partition)
+                    .expect("partition")
+                    .open_leader_writes();
+            }
+            fx.svc
+                .set_replication(bus::tests::rest_publish_coordinator(&[], &not_leader));
+            let writer = fx.key_on(topic, &["write"]);
+            // The records kept take turns: partitions 0 and 1.
+            let body = [r#"{"id":"a"}"#, r#"{"status":"no id"}"#, r#"{"id":"c"}"#]
+                .map(ndjson)
+                .join("\n");
+
+            let reply = fx.send_to(
+                fx.instance.as_str(),
+                topic,
+                "POST",
+                key_principal(&writer),
+                &format!("org_id={ORG}"),
+                &body,
+            );
+            assert_eq!(
+                reply.status,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "case {n}: {}",
+                reply.json
+            );
+            assert_eq!(reply.retry_after, None, "case {n}");
+            let error = &reply.json["error"];
+            assert_eq!(error["code"], PARTIALLY_PUBLISHED, "case {n}");
+            assert_eq!(error["cause"], "bus_not_leader", "case {n}");
+            assert_eq!(error["cause_status"], 503, "case {n}");
+            assert_eq!(error["uncertain"], serde_json::json!([]), "case {n}");
+            assert_eq!(
+                error["record_partitions"],
+                serde_json::json!([0, null, 1]),
+                "case {n}"
+            );
+            assert_eq!(
+                error["record_states"],
+                serde_json::json!(states),
+                "case {n}"
+            );
+            if let Some(recorded) = recorded {
+                let recorded: serde_json::Value = serde_json::from_str(recorded).unwrap();
+                assert_eq!(
+                    reply.json, recorded,
+                    "case {n}: the answer differs from the one recorded in \
+                     clients/bus/test/answers"
+                );
+            }
+            let copies: u64 = (0..2)
+                .map(|p| {
+                    fx.svc
+                        .local_partition(&system, &dlq_topic, p)
+                        .unwrap()
+                        .log_end_offset()
+                })
+                .sum();
+            assert_eq!(copies, 1, "case {n}: one quarantine copy");
+            let in_topic: u64 = (0..2)
+                .map(|p| {
+                    fx.svc
+                        .local_partition(&admin, topic, p)
+                        .unwrap()
+                        .log_end_offset()
+                })
+                .sum();
+            assert_eq!(in_topic, stored, "case {n}");
         }
     }
 }

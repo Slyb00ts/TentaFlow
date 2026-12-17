@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# The example publish loop of every client against test/fake_node.py, on a
-# publish the node answers 500 bus_partially_published (cause 503):
-#   partial.split      partition 0 stored, partition 1 not: the example sends
-#                      only the record(s) of partition 1 again, so each record
-#                      is stored once (PUBLISHED 3, then a read finds 3).
-#   partial.uncertain  partition 1 stored but unconfirmed: the example leaves
-#                      its records to the caller (PUBLISHED 1, UNCERTAIN 2,
-#                      exit 5) and sends nothing again (a read finds 3, not 5).
+# The example publish loop of every client against test/fake_node.py, which
+# answers the first publish with a recorded node answer (test/answers), 500
+# bus_partially_published with one state per record:
+#   partial.split      stored, not_stored, stored (cause 503): the example sends
+#                      only the not stored record again, so each record is
+#                      stored once (PUBLISHED 3, then a read finds 3).
+#   partial.uncertain  stored, uncertain, stored (cause 504): the example leaves
+#                      the uncertain record to the caller (PUBLISHED 2,
+#                      UNCERTAIN 1, exit 5) and sends nothing again (a read
+#                      finds 3, not 4).
+#   partial.dlq        stored, dlq, not_stored (cause 503): the record in the
+#                      topic's DLQ is not sent again, only the not stored one
+#                      (PUBLISHED 2, DLQ 1; the topic holds 2 records and
+#                      __dlq.partial.dlq 1, not 2).
 # Builds the clients unless SKIP_BUILD=1; INTEROP_LANGS selects a subset.
 set -u
 cd "$(dirname "$0")/.."
@@ -49,28 +55,35 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 
+# check <lang> <tag> <answer> <rc> <out> <topic count> <dlq count> <what>
+check() {
+  local lang="$1" tag="$2" answer="$3" want_rc="$4" want_out="$5" want_count="$6" want_dlq="$7" what="$8"
+  local topic="partial.$answer" out rc read_out count dlq_out dlq
+  out="$(TENTABUS_TOPIC="$topic" cli "$lang" publish --tag "$tag" --count 3 2>/dev/null)"
+  rc=$?
+  read_out="$(TENTABUS_TOPIC="$topic" cli "$lang" consume --tag "$tag" --group "g-$tag" --expect "$want_count" --timeout 5 2>/dev/null)"
+  count="$(printf '%s\n' "$read_out" | sed -n 's/^COUNT //p')"
+  dlq=0
+  if [ "$want_dlq" != 0 ]; then
+    dlq_out="$(TENTABUS_TOPIC="__dlq.$topic" cli "$lang" consume --tag "$tag" --group "g-$tag" --expect "$want_dlq" --timeout 5 2>/dev/null)"
+    dlq="$(printf '%s\n' "$dlq_out" | sed -n 's/^COUNT //p')"
+  fi
+  if [ "$rc" = "$want_rc" ] && [ "$out" = "$want_out" ] && [ "$count" = "$want_count" ] && [ "$dlq" = "$want_dlq" ]; then
+    pass "$lang $what"
+  else
+    fail "$lang $topic: rc=$rc out=$(printf '%s' "$out" | tr '\n' ' ') read=${count:-none} dlq=${dlq:-none}"
+  fi
+}
+
 RUN="$(date +%s)"
 for lang in "${LANGS[@]}"; do
   tag="partial-$RUN-$lang"
-  out="$(TENTABUS_TOPIC=partial.split cli "$lang" publish --tag "$tag" --count 3 2>/dev/null)"
-  rc=$?
-  read_out="$(TENTABUS_TOPIC=partial.split cli "$lang" consume --tag "$tag" --group "g-$tag" --expect 3 --timeout 5 2>/dev/null)"
-  count="$(printf '%s\n' "$read_out" | sed -n 's/^COUNT //p')"
-  if [ "$rc" = 0 ] && [ "$out" = "PUBLISHED 3" ] && [ "$count" = 3 ]; then
-    pass "$lang sent again only the records no node stored (stored once each)"
-  else
-    fail "$lang partial.split: rc=$rc out=$(printf '%s' "$out" | tr '\n' ' ') read=${count:-none}"
-  fi
-
-  out="$(TENTABUS_TOPIC=partial.uncertain cli "$lang" publish --tag "$tag" --count 3 2>/dev/null)"
-  rc=$?
-  read_out="$(TENTABUS_TOPIC=partial.uncertain cli "$lang" consume --tag "$tag" --group "g-$tag" --expect 3 --timeout 5 2>/dev/null)"
-  count="$(printf '%s\n' "$read_out" | sed -n 's/^COUNT //p')"
-  if [ "$rc" = 5 ] && [ "$out" = $'PUBLISHED 1\nUNCERTAIN 2' ] && [ "$count" = 3 ]; then
-    pass "$lang left the uncertain records to the caller (nothing sent twice)"
-  else
-    fail "$lang partial.uncertain: rc=$rc out=$(printf '%s' "$out" | tr '\n' ' ') read=${count:-none}"
-  fi
+  check "$lang" "$tag" split 0 "PUBLISHED 3" 3 0 \
+    "sent again only the records no node stored (stored once each)"
+  check "$lang" "$tag" uncertain 5 $'PUBLISHED 2\nUNCERTAIN 1' 3 0 \
+    "left the uncertain record to the caller (nothing sent twice)"
+  check "$lang" "$tag" dlq 0 $'PUBLISHED 2\nDLQ 1' 2 1 \
+    "did not send the record in the DLQ again (one copy)"
 done
 
 if [ "$FAILED" -eq 0 ]; then
