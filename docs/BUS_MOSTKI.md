@@ -2,7 +2,10 @@
 
 Dokument dla administratorów, którzy łączą topiki TentaBus z systemem poza
 TentaFlow. Dziś działają mostki **MQTT** (3.1.1 i 5) i **RabbitMQ** (AMQP
-0-9-1). Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
+0-9-1) oraz mostek **„Dziennik komunikatów”**, który nie łączy z brokerem, tylko
+zapisuje wykaz wiadomości w PostgreSQL albo SQLite (opis w osobnym dokumencie:
+`docs/BUS_STATYSTYKI_DZIENNIK.md`; dane osobowe: `docs/BUS_RODO_STATYSTYKI_DZIENNIK.md`).
+Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
 w kodzie i w interfejsie w dniu pisania; liczby i nazwy z ekranów są cytowane
 dosłownie. Zakres wspólny dla obu rodzajów opisują rozdziały ogólne, a to, co
 dotyczy tylko jednego z nich, jest oznaczone („MQTT”, „RabbitMQ”) albo ma
@@ -968,8 +971,11 @@ wiadomość” = „Porzuć” zamiast kopii liczy porzucenie i zostawia błąd 
 Zmiany i zdarzenia mostka trafiają do dziennika audytu (łańcuch haszy) i do
 sekcji „Dziennik” (kolumny „Kiedy”, „Co”, „Kto”, „Szczegóły”; 50 najnowszych,
 z ostatnich 200 000 wpisów audytu: bardzo spokojny mostek może pokazywać krótszą
-historię). **Audytu pojedynczych wiadomości nie ma**: ślad wiadomości to
-nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log segmentu.
+historię). **Mostki MQTT i RabbitMQ nie audytują pojedynczych wiadomości**: ich
+ślad to nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log
+segmentu. Wykaz pojedynczych wiadomości (metadane, opcjonalnie treść) prowadzi
+osobny mostek „Dziennik komunikatów”: `docs/BUS_STATYSTYKI_DZIENNIK.md`,
+rozdział „Dziennik komunikatów”.
 
 | Akcja (`bus.bridge.…`) | Napis w „Dzienniku” | Kiedy |
 | --- | --- | --- |
@@ -991,6 +997,14 @@ nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log segme
 | `delivery_failed` | „Odłożono niedostarczone wiadomości” | `count` = wiadomości odłożonych do „Nieprzetworzonych” |
 | `data_gap` | „Utracono wiadomości (retencja topiku)” | `count` = wiadomości pominiętych; to jest strata |
 | `loop_dropped` | „Pominięto wiadomość z pętli” | `count` |
+| `content_mode` | „Zmieniono tryb treści w dzienniku” | mostek „Dziennik komunikatów”: zmiana trybu trasy (metadane, treść po maskowaniu, pełna treść) |
+| `full_content_confirmed` / `full_content_withdrawn` | „Potwierdzono zapis pełnej treści w dzienniku” / „Cofnięto zapis pełnej treści w dzienniku” | potwierdzenie przez wpisanie nazwy tematu i jego cofnięcie |
+
+Poza akcjami mostka audyt zapisuje jeszcze `bus.log.browse` (przeglądanie
+dziennika komunikatów: kto, kiedy, z jakimi filtrami; bez treści i klucza),
+`bus.log.maintenance` (usunięcie partycji dziennika przez utrzymanie) i
+`bus.stats.settings_update` (zmiana ustawień statystyk). Opis:
+`docs/BUS_STATYSTYKI_DZIENNIK.md`.
 
 Wpisy `state`, `delivery_retry`, `delivery_failed`, `data_gap` i `loop_dropped`
 są **okienkowane**: pierwsze zdarzenie jest zapisane od razu, kolejne zlewają się
@@ -1170,6 +1184,11 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
   topiku źródłowego). Traktuj je jak dane źródłowe: retencja, dostęp i
   usuwanie według polityki topiku. Wyjątek: wiadomość z zewnątrz większa niż
   limit trafia do kolejki bez treści.
+- **Dziennik komunikatów** (osobny mostek) może, po jawnym włączeniu na karcie
+  tematu, trzymać treść wiadomości w PostgreSQL albo w pliku SQLite, a jego
+  metadane (nadawca, identyfikator korelacji, skrót klucza) mogą pośrednio
+  identyfikować osobę. Co dokładnie, gdzie, jak długo, kto to widzi i jak
+  usunąć: `docs/BUS_RODO_STATYSTYKI_DZIENNIK.md`.
 - **Logi i audyt** nie zawierają treści wiadomości ani sekretów. Teksty błędów
   są budowane ze stałych kodów, nie z tego, co odesłał serwer (serwer mógłby
   zacytować wysłane dane). Błąd wyrażenia mapowania pokazuje wyrażenie i rodzaj
@@ -1199,7 +1218,10 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
 - **Aktualizuj wszystkie nody razem.** Wersja z mostkami dodaje migrację bazy
   rdzenia **216** (`bus_bridges`, wraz z przebudową tabeli reguł ukrywania pól
   o podmiot `api_key`), zasób księgi zmian `core.bus_bridge` i nowe tabele w
-  lokalnej bazie `tentabus.db` (krok 4). Stary node (zachowanie wersji sprzed
+  lokalnej bazie `tentabus.db` (krok 4). Dziennik komunikatów dodaje migrację
+  **222** (rodzaj mostka `message_log`, `bus_bridges_message_log_kind`); format mesh
+  statystyk i dziennika (`WIRE_VERSION` 5) wymaga tej samej wersji na wszystkich
+  nodach (rozdział „Aktualizacja klastra” w `docs/BUS_STATYSTYKI_DZIENNIK.md`). Stary node (zachowanie wersji sprzed
   mostków) nie zna zasobu mostka i odrzuca replikowane reguły pól dla klucza
   (zapisuje konflikt w skrzynce), a jego ekran kluczy nie chroni kluczy mostków.
 - Dlatego tworzenie mostka jest blokowane, dopóki każdy node nie zgłosi w
@@ -1213,8 +1235,9 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
   tworzeniu.
 - Uprawnienie `bus.bridge` pojawia się w katalogu uprawnień istniejącej instancji
   po odświeżeniu manifestu aplikacji; do czasu nadania jest domyślnie odmowne.
-- Wykres „Ostatnie 24 godziny” i dziennik czytane są z tego noda (próbki są
-  lokalne), a stan z raportów wszystkich nodów.
+- Wykres „Ostatnie 24 godziny” i dziennik zdarzeń mostka czytane są z tego noda
+  (próbki są lokalne), a stan z raportów wszystkich nodów. (Statystyki ruchu i
+  dziennik komunikatów to co innego: konsola łączy je z wielu nodów.)
 
 ## Statystyki ruchu we wspólnym PostgreSQL
 
@@ -1813,6 +1836,18 @@ Liczniki (rosnące, Zabbix liczy z nich tempo):
 Liczniki nie maleją po usunięciu trasy, usunięciu mostka ani po wyłączeniu
 i ponownym włączeniu instancji. Zerują się dopiero po restarcie procesu.
 
+Opóźnienia (p95, z mierników statystyk ruchu, nie z mostków):
+
+- `tentaflow_bus_publish_latency_p95_us[<instancja>]` i
+  `tentaflow_bus_consume_latency_p95_us[<instancja>]` - p95 czasu publikacji i
+  dostarczenia w mikrosekundach z ostatnich pięciu pełnych minut i bieżącej;
+  0, gdy nic nie zmierzono.
+- `tentaflow_flow_latency_p95_us` (na hoście) - p95 czasu przepływów.
+- `tentaflow_traffic_stats_overflowed_total` - ile razy licznik statystyk
+  zrzucił klucz do „Pozostałe” (limit 10 000 kluczy).
+
+Statystyki ruchu, ich zapis i eksport: `docs/BUS_STATYSTYKI_DZIENNIK.md`.
+
 Wskaźniki chwilowe:
 
 - `tentaflow_bus_bridge_out_lag_max` - największa liczba rekordów, które trasa
@@ -2024,7 +2059,8 @@ ją zmierzono, a sam sufit zależy od brokera, sieci i rozmiaru wiadomości.
 
 - **Brak natywnego nasłuchu MQTT**: TentaBus nie jest brokerem MQTT i nie
   przyjmuje połączeń klientów MQTT; potrzebny jest zewnętrzny broker.
-- **Brak audytu pojedynczej wiadomości**: patrz „Dziennik i audyt”.
+- **Brak audytu pojedynczej wiadomości w mostkach MQTT i RabbitMQ**: patrz
+  „Dziennik i audyt” (wykaz wiadomości daje mostek „Dziennik komunikatów”).
 - **Brak przekształcania treści**: mostek nie zmienia formatu ani nie filtruje po
   treści. Użyj przepływu `bus_consume`, `bus_transform`, `bus_publish` na topiku
   pośrednim.
