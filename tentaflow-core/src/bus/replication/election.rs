@@ -83,6 +83,17 @@ pub fn min_isr_required(replication_factor: usize) -> usize {
     replication_factor / 2 + 1
 }
 
+/// The fewest copies of a set of `replication_factor` that every majority of
+/// it (`min_isr_required`) meets: with this many holding a record, an
+/// election on the set always hears at least one of them. A set grows only
+/// once this many of its copies hold the leader's whole log
+/// (`ReplicationManager::add_replicas`), so new copies with empty logs can
+/// never make up a majority that elects a leader without an acknowledged
+/// record.
+pub fn copies_every_majority_meets(replication_factor: usize) -> usize {
+    replication_factor - replication_factor / 2
+}
+
 /// The smallest group of replicas that may act for a partition without the
 /// rest: elect a leader (`TooFewReplies`, `admitted_by_quorum`), keep one
 /// leading (`PartitionLeader::has_quorum_lease`), and accept an
@@ -934,6 +945,20 @@ mod tests {
             assert_eq!(minted.len(), EPOCH_SLOTS as usize, "current={current}");
             assert!(minted.iter().all(|e| *e > current));
         }
+    }
+
+    /// Every majority of a set meets that many copies, and one fewer is not
+    /// enough: some majority avoids them all.
+    #[test]
+    fn every_majority_meets_the_copies_a_set_needs_before_it_grows() {
+        for rf in 1..=7usize {
+            let holders = copies_every_majority_meets(rf);
+            assert!(holders + min_isr_required(rf) > rf, "rf={rf}");
+            assert!(holders - 1 + min_isr_required(rf) <= rf, "rf={rf}");
+        }
+        assert_eq!(copies_every_majority_meets(5), 3);
+        assert_eq!(copies_every_majority_meets(4), 2);
+        assert_eq!(copies_every_majority_meets(2), 1);
     }
 
     // ---- choose_candidate --------------------------------------------------

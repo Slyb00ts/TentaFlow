@@ -1832,7 +1832,8 @@ fn map_repl_error(
         | ReplError::TransferRefused { .. }
         | ReplError::NodeWithoutForwarding { .. }
         | ReplError::ReplicaPlanStale { .. }
-        | ReplError::ReplicaRemovalUnsupported { .. } => BusServiceError::PartitionUnavailable {
+        | ReplError::ReplicaRemovalUnsupported { .. }
+        | ReplError::ReplicaAddTooMany { .. } => BusServiceError::PartitionUnavailable {
             reason: err.to_string(),
         },
         ReplError::NoAssignment { .. }
@@ -2862,6 +2863,22 @@ pub enum ReplError {
         partition: u32,
         node_id: String,
     },
+    /// An addition of copies was refused: only `holding` copies of the
+    /// partition (its leader among them) hold the leader's whole log, and a
+    /// set of more than `max_copies` would have a majority that holds none of
+    /// them - new copies with empty logs could elect a leader without an
+    /// acknowledged record. Nothing was changed; the rest is added once the
+    /// copies have caught up.
+    #[error(
+        "only {holding} copies of '{topic}'/{partition} hold every acknowledged record, so it \
+         can have at most {max_copies} copies now"
+    )]
+    ReplicaAddTooMany {
+        topic: String,
+        partition: u32,
+        holding: u32,
+        max_copies: u32,
+    },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
 }
@@ -3130,8 +3147,11 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// made against another row is refused (`ReplicaPlanStale`), and so is
     /// one that drops a copy (`ReplicaRemovalUnsupported`): a copy removed
     /// before the new ones hold the acknowledged writes could leave a
-    /// majority without them. Runs on the partition's leader; returns `1`
-    /// when copies were added, `0` when the set already held them all.
+    /// majority without them. The set grows only while enough of its copies
+    /// hold the leader's whole log that every majority of the grown set meets
+    /// one of them; otherwise the change is refused (`ReplicaAddTooMany`).
+    /// Runs on the partition's leader; returns `1` when copies were added,
+    /// `0` when the set already held them all.
     fn add_replicas(
         &self,
         org: &str,

@@ -752,6 +752,19 @@ fn map_repl_error(e: ReplError) -> ProtocolError {
                  '{topic}'/{partition} on '{node_id}'; copies are only ever added"
             ),
         ),
+        ReplError::ReplicaAddTooMany {
+            topic,
+            partition,
+            holding,
+            max_copies,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_too_many: only {holding} copies of '{topic}'/{partition} hold \
+                 every acknowledged record, so it can have at most {max_copies} copies now; add \
+                 the rest once the copies have caught up"
+            ),
+        ),
         ReplError::Internal(msg) => {
             ProtocolError::internal(format!("bus.replication_internal_error: {msg}"))
         }

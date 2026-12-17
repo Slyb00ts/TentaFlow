@@ -5274,27 +5274,31 @@ impl ReplicationManager {
         ))
     }
 
-    /// The newest row of `key` this node knows: the ledger's materialized
-    /// row - which a proposal made here reaches at once - unless the
-    /// registry already follows a newer claim (a `Hello` adopted ahead of
-    /// its row).
     /// Proposes `assignment` with `replicas` as its replica set, in a term of
     /// its own: the in-sync set keeps only the members that stay (a joining
     /// node enters it once it has caught up), and a joining node gets an
-    /// epoch slot no node ever held here.
+    /// epoch slot no node ever held here. `in_sync` names members the caller
+    /// saw hold the leader's whole log with its writes closed; they enter
+    /// the in-sync set of the new row. Returns the row proposed.
     fn propose_replica_set(
         &self,
         key: &PartitionKey,
         mut assignment: PartitionAssignment,
         replicas: Vec<String>,
-    ) -> Result<(), ReplError> {
+        in_sync: &[String],
+    ) -> Result<PartitionAssignment, ReplError> {
         let isr_before = assignment.isr.len();
         let slots = assignment.resolved_epoch_slots();
         assignment.isr.retain(|n| replicas.contains(n));
-        assignment.replicas = replicas;
         if assignment.isr.len() < isr_before {
             self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
         }
+        for node_id in in_sync {
+            if replicas.contains(node_id) && !assignment.isr.contains(node_id) {
+                assignment.isr.push(node_id.clone());
+            }
+        }
+        assignment.replicas = replicas;
         // See `evict_node_from_replica_sets`'s identical comment: a
         // replica-set change is an epoch change, or the materializer's
         // admission gate silently drops a same-leader reassign. One that
@@ -5304,10 +5308,33 @@ impl ReplicationManager {
             .map_err(|_| slots_exhausted(key))?;
         assignment.leader_epoch = self.next_term(key, &assignment, &assignment.leader_node_id)?;
         assignment.updated_at_ms = now_ms();
-        self.assignments.propose(assignment)?;
-        Ok(())
+        self.assignments.propose(assignment.clone())?;
+        Ok(assignment)
     }
 
+    /// The entry of `key` has moved past the handle `old` that led before
+    /// `proposed`: it runs that row (or a newer one) on another handle, or
+    /// no longer leads.
+    fn runs_newer_handle(
+        &self,
+        key: &PartitionKey,
+        proposed: &PartitionAssignment,
+        old: &Arc<dyn LeaderHandle>,
+    ) -> bool {
+        self.registry.get(key).is_none_or(|entry| {
+            entry.role != LocalRole::Leader
+                || (entry.assignment.leader_epoch >= proposed.leader_epoch
+                    && entry
+                        .leader
+                        .as_ref()
+                        .is_some_and(|handle| !Arc::ptr_eq(handle, old)))
+        })
+    }
+
+    /// The newest row of `key` this node knows: the ledger's materialized
+    /// row - which a proposal made here reaches at once - unless the
+    /// registry already follows a newer claim (a `Hello` adopted ahead of
+    /// its row).
     fn current_row(&self, key: &PartitionKey) -> Option<PartitionAssignment> {
         let held = self.registry.get(key).map(|e| e.assignment.clone());
         let stored = self
@@ -6089,7 +6116,7 @@ impl ReplicationCoordinator for ReplicationManager {
                     leader_epoch: assignment.leader_epoch,
                 });
             }
-            self.propose_replica_set(&key, assignment, replicas.to_vec())?;
+            self.propose_replica_set(&key, assignment, replicas.to_vec(), &[])?;
             // An empty replica set is `delete_topic`/`purge_org`'s "stop
             // replicating this" signal: tear the local state down now rather
             // than when the assignment poll notices the rows are gone.
@@ -6162,7 +6189,94 @@ impl ReplicationCoordinator for ReplicationManager {
                 leader_epoch: assignment.leader_epoch,
             });
         }
-        self.propose_replica_set(&key, assignment, next)?;
+        // The joining copies start empty and vote at once. A write the old
+        // set acknowledged is held by a majority of the OLD set only, so a
+        // majority of the grown set made of the new copies and the old ones
+        // that missed it could elect a leader without it. The set therefore
+        // grows only once enough old copies hold the leader's whole log that
+        // every majority of the grown set meets one of them (`needed`); a
+        // candidate that lacks a record such a copy holds is outranked by it.
+        let needed = election::copies_every_majority_meets(next.len());
+        let too_many = |holding: usize| ReplError::ReplicaAddTooMany {
+            topic: topic.to_string(),
+            partition,
+            holding: holding as u32,
+            max_copies: (2 * holding).max(assignment.replicas.len()) as u32,
+        };
+        if assignment.replicas.len() < needed {
+            return Err(too_many(assignment.replicas.len()));
+        }
+        let handle = self
+            .registry
+            .get(&key)
+            .filter(|entry| {
+                entry.role == LocalRole::Leader
+                    && entry.assignment.leader_epoch == assignment.leader_epoch
+                    && entry.assignment.replicas == assignment.replicas
+            })
+            .and_then(|entry| entry.leader.clone())
+            .ok_or_else(|| ReplError::NoAssignment {
+                topic: topic.to_string(),
+                partition,
+            })?;
+        // New writes wait in `preflight` and the handle lets no append land
+        // past this point, so the log end read below is final: every write
+        // acknowledged so far, or later on the old set, lies below it.
+        let _hold = self.transfer_holds.hold(&key);
+        if !handle.close_writes_for_transfer() {
+            // The leader is not taking writes yet (a term still being
+            // claimed) or is being replaced: they could open while the
+            // copies are counted. Refused as retryable, like a write that
+            // finds no leader at work.
+            return Err(ReplError::NotPartitionLeader {
+                topic: topic.to_string(),
+                partition,
+                leader: String::new(),
+                leader_epoch: assignment.leader_epoch,
+            });
+        }
+        let mut reopen = ReopenWritesUnlessProposed {
+            handle: &handle,
+            armed: true,
+        };
+        let log_end = handle.log_end_offset();
+        let holders = || -> Vec<String> {
+            let live_isr = handle.isr();
+            assignment
+                .replicas
+                .iter()
+                .filter(|node_id| {
+                    let node_id = node_id.as_str();
+                    node_id == self.local_node_id
+                        || (live_isr.iter().any(|n| n == node_id)
+                            && handle
+                                .replica_progress(node_id)
+                                .is_some_and(|p| p.leo >= log_end))
+                })
+                .cloned()
+                .collect()
+        };
+        let catch_up_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
+        let holding = loop {
+            let holding = holders();
+            if holding.len() >= needed {
+                break holding;
+            }
+            if Instant::now() >= catch_up_until {
+                return Err(too_many(holding.len()));
+            }
+            std::thread::sleep(TRANSFER_CATCH_UP_POLL);
+        };
+        let proposed = self.propose_replica_set(&key, assignment.clone(), next, &holding)?;
+        // Proposed: it may be admitted from here on, and a write the old
+        // handle took now would be acknowledged by a majority of the old set
+        // alone. The writes stay closed until the grown set's handle runs.
+        reopen.armed = false;
+        super::assignment::notify_rows_applied();
+        let switch_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
+        while Instant::now() < switch_until && !self.runs_newer_handle(&key, &proposed, &handle) {
+            std::thread::sleep(TRANSFER_CATCH_UP_POLL);
+        }
         Ok(1)
     }
 
@@ -7199,7 +7313,9 @@ fn repl_error_to_wire(e: &ReplError) -> ForwardError {
         ),
         // Only an admin's change of the copies, run on the leader itself,
         // refuses this way; a transfer never does.
-        ReplError::ReplicaPlanStale { .. } | ReplError::ReplicaRemovalUnsupported { .. } => {
+        ReplError::ReplicaPlanStale { .. }
+        | ReplError::ReplicaRemovalUnsupported { .. }
+        | ReplError::ReplicaAddTooMany { .. } => {
             (CODE_REPLICATION_INTERNAL, vec![e.to_string()], Vec::new())
         }
         ReplError::Internal(message) => {
@@ -10921,6 +11037,118 @@ mod tests {
                 .expect("nothing to add"),
             0
         );
+    }
+
+    /// Round 4, blocker 2: copies join empty and vote at once, so {A,B,C}
+    /// grows to five only while three of its copies hold the leader's whole
+    /// log. With C behind, C, D and E would make a majority of five without
+    /// a record A and B acknowledged: the change is refused after the wait
+    /// for C, nothing is proposed, and the writes closed for the count open
+    /// again. Once C holds the log the set grows, C enters the in-sync set
+    /// of the new row, and the old handle's writes stay closed until the new
+    /// set's handle runs.
+    #[tokio::test]
+    async fn copies_are_added_only_while_every_majority_of_the_grown_set_meets_the_whole_log() {
+        let row = assignment("org", "orders", 0, "A", &["A", "B", "C"], &["A", "B"], 4);
+        let key = ("org".to_string(), "orders".to_string(), 0u32);
+        let a = build("A");
+        a.assignments.seed(row.clone());
+        a.manager.apply_assignment(row.clone()).await;
+        let handle = a.leader_factory.handles.lock()[0].clone();
+        handle.leo.store(10, Ordering::SeqCst);
+        handle.set_isr(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
+        handle.set_progress("C", 9, 0);
+        let five: Vec<String> = ["A", "B", "C", "D", "E"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let before = a.assignments.stored(&key);
+
+        let manager = a.manager.clone();
+        let add = five.clone();
+        let started = Instant::now();
+        let refused =
+            tokio::task::spawn_blocking(move || manager.add_replicas("org", "orders", 0, 4, &add))
+                .await
+                .unwrap()
+                .expect_err("C lacks the last record");
+        assert!(
+            matches!(
+                refused,
+                ReplError::ReplicaAddTooMany {
+                    holding: 2,
+                    max_copies: 4,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(
+            started.elapsed() >= TRANSFER_CATCH_UP_MAX,
+            "C was not waited for"
+        );
+        assert_eq!(a.assignments.stored(&key), before, "nothing proposed");
+        let events = handle.events.lock().clone();
+        assert_eq!(events.first(), Some(&"close"), "events: {events:?}");
+        assert_eq!(events.last(), Some(&"reopen"), "events: {events:?}");
+
+        handle.set_progress("C", 10, 0);
+        handle.events.lock().clear();
+        let manager = a.manager.clone();
+        let add = five.clone();
+        let adding =
+            tokio::task::spawn_blocking(move || manager.add_replicas("org", "orders", 0, 4, &add));
+        let grown = loop {
+            if let Some(stored) = a.assignments.stored(&key).filter(|r| r.replicas == five) {
+                break stored;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert!(grown.leader_epoch > row.leader_epoch, "{grown:?}");
+        for node_id in ["A", "B", "C"] {
+            assert!(grown.isr.iter().any(|n| n == node_id), "{grown:?}");
+        }
+        assert!(!grown.isr.iter().any(|n| n == "D" || n == "E"), "{grown:?}");
+        assert!(
+            !adding.is_finished(),
+            "returned before the new set's handle ran"
+        );
+        let switched = Instant::now();
+        a.manager.apply_assignment(grown.clone()).await;
+        assert_eq!(adding.await.unwrap().expect("C holds the whole log"), 1);
+        assert!(
+            switched.elapsed() < TRANSFER_CATCH_UP_MAX,
+            "the new handle was not seen"
+        );
+        assert_eq!(a.leader_factory.handles.lock().len(), 2);
+        let events = handle.events.lock().clone();
+        assert_eq!(events.first(), Some(&"close"), "events: {events:?}");
+        assert!(!events.contains(&"reopen"), "events: {events:?}");
+        assert!(handle.writes_closed.load(Ordering::SeqCst));
+
+        // One copy cannot become three: the two new ones would be a majority
+        // that never held a record. Refused before any write is held.
+        let lone = assignment("org", "audit", 0, "A", &["A"], &["A"], 4);
+        a.assignments.seed(lone.clone());
+        a.manager.apply_assignment(lone).await;
+        let lone_handle = a.leader_factory.handles.lock().last().unwrap().clone();
+        let three: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
+        let refused = a
+            .manager
+            .add_replicas("org", "audit", 0, 4, &three)
+            .expect_err("one copy cannot vouch for a majority of three");
+        assert!(
+            matches!(
+                refused,
+                ReplError::ReplicaAddTooMany {
+                    holding: 1,
+                    max_copies: 2,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(lone_handle.events.lock().is_empty(), "writes were held");
     }
 
     /// Review round 6, finding 2: epoch 6 on {A,B,C}, A crashed. B evicts C

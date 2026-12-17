@@ -221,6 +221,7 @@ pub(super) fn error_code(e: &ReplError) -> &'static str {
         ReplError::NodeWithoutForwarding { .. } => "bus.node_without_forwarding",
         ReplError::ReplicaPlanStale { .. } => "bus.replica_plan_stale",
         ReplError::ReplicaRemovalUnsupported { .. } => "bus.replica_removal_unsupported",
+        ReplError::ReplicaAddTooMany { .. } => "bus.replica_add_too_many",
         ReplError::Internal(_) => "bus.replication_internal_error",
     }
 }
