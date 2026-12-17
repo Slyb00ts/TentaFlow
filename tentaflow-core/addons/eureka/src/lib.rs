@@ -49,21 +49,20 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
-            return write_response(
+            return write_json_response(
                 out_ptr,
                 out_cap,
                 out_len_ptr,
-                &json!({"ok": false, "error": format!("Niepoprawny request JSON: {}", e)}),
+                &json!({"ok": false, "error": format!("Niepoprawny request: {}", e)}),
             );
         }
     };
 
-    let tool_name = request.get("tool").and_then(Value::as_str).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
     let result = match tool_name {
         "search" => handle_search(&params),
         "get_entry" => handle_get_entry(&params),
@@ -75,7 +74,7 @@ pub extern "C" fn on_request(
         _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 fn handle_search(params: &Value) -> Value {
@@ -432,21 +431,27 @@ struct FetchError {
 
 fn fetch_and_store_entry(id: i64) -> FetchResult {
     let url = format!("{}/informacje/{}", BASE_API, id);
-    let mut headers = HashMap::new();
-    headers.insert("Accept".to_string(), "application/json".to_string());
-    headers.insert(
-        "User-Agent".to_string(),
-        "TentaFlow-Eureka-Addon/1.0".to_string(),
-    );
-    let response = match http_send(&HttpRequest {
-        method: "GET".to_string(),
+    let header = |name: &str, value: &str| HttpHeader {
+        name: name.to_string(),
+        value: value.to_string(),
+    };
+    let response = match http_send(&HttpRequestInput {
+        method: HttpMethod::Get,
         url,
-        headers,
+        headers: vec![
+            header("Accept", "application/json"),
+            header("User-Agent", "TentaFlow-Eureka-Addon/1.0"),
+        ],
         body: None,
+        timeout_ms: None,
     }) {
-        Ok(response) => response,
-        Err(e) => {
-            let message = format!("HTTP błąd dla id={}: {}", id, e);
+        Ok(response) if response.error.is_none() => response,
+        failed => {
+            let detail = match failed {
+                Ok(response) => response.error.unwrap_or_default(),
+                Err(e) => e.to_string(),
+            };
+            let message = format!("HTTP błąd dla id={}: {}", id, detail);
             let _ = record_fetch_status(id, "error", None, &message);
             return FetchResult::Failed(FetchError { message });
         }
@@ -462,7 +467,7 @@ fn fetch_and_store_entry(id: i64) -> FetchResult {
         return FetchResult::Failed(FetchError { message });
     }
 
-    let raw: Value = match serde_json::from_str(&response.body) {
+    let raw: Value = match serde_json::from_slice(&response.body) {
         Ok(v) => v,
         Err(e) => {
             let message = format!("Niepoprawny JSON dla id={}: {}", id, e);
@@ -864,21 +869,6 @@ fn unix_time() -> i64 {
         .unwrap_or(0)
 }
 
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz eureka");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
-}
 
 #[cfg(test)]
 mod tests {

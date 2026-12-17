@@ -37,6 +37,15 @@ directory containing a `.csproj` + `manifest.toml`, and skips with a warning
 when the dotnet SDK or WASI SDK is missing (mirroring the Rust
 `wasm32-wasip1`-target skip).
 
+macOS has no NativeAOT-LLVM host package, so there `build.rs` runs the same
+publish in a Linux container: the image comes from
+`scripts/dotnet-addons/Dockerfile` (SDK image digest and WASI SDK checksum
+from `scripts/versions.env`), NuGet packages stay in the
+`tentaflow-dotnet-addons-nuget` volume, and the container is skipped while the
+addon, SDK and pins are unchanged. It needs a running Docker daemon, e.g.
+`brew install colima docker && colima start --cpu 4 --memory 4`; without one
+the addons are skipped with a warning.
+
 ## Host contract (DotnetAdapter)
 
 The wasm module is a WASI **reactor** (`-mexec-model=reactor`):
@@ -100,6 +109,33 @@ complete template, including `Directory.Build.rsp` and `nuget.config`):
   (`Value`, `Component`, `FieldMap`, `HandlerMap`, `StatePath`, `PanelShell`,
   `SlotContent`, `StatePatch`, …) live in this project and produce canonical
   CBOR byte-identical to the Rust encoders.
+- Panel view state and collections (N2): `PanelShell.Ui` / `Templates` /
+  `Collections` / `I18n` / `Shortcuts`, `StatePath.Ui(...)` and
+  `StatePath.Item(...)` for the reserved `__ui` / `__item` roots,
+  `Bind.I18n(key, Bind.Arg(...))`, `HandlerBackend.IncludeState`,
+  `PanelOpenContext.Decode` with `CollectionCursors`, and
+  `CollectionDelta.Chunk` / `Ui.RenderCollection`, which split one update into
+  deltas of at most 960 KiB and 4096 items.
+- N3: `CollectionDelta.Continuity(DeltaCursor)` (`DeltaContinuity` Apply /
+  AlreadyHeld / Gap, the same rule as Rust's `CollectionDelta::continuity`;
+  `CursorAfter` keeps a chunked reset one transaction),
+  derived collections (`CollectionDecl.Derive` = `CollectionDerive`, items
+  `{id, count}` computed by the client), `Bind.CollectionCount(id, conditions)`
+  and `Bind.CollectionField(id, "__ui.active_tab", "title")`,
+  `Bind.Where(field, op, value)` for conditions, `StatePath.Dotted(...)`,
+  `PanelShell.Palette` (`PaletteDecl` / `PaletteSource` / `PaletteCommand` /
+  `PaletteBackend`, limits and the `"query"` param in `PaletteLimits`),
+  `ListLimits.MaxLen` for `LocalActionListAdd`, and the `Backslash` chord key.
+  `List.SelectedPath`, `CollectionQuery.SortPresets` / `SortPresetPath` and
+  the `list_add` / `list_remove` / `list_move` / `flush_debounce` local
+  actions are generated in `Components.g.cs`.
+- N3 tab bar and reload: `List.Orientation` (`ListOrientation.Horizontal`,
+  a tab strip with `SelectedPath`), `Bind.Match(on, otherwise, (when, then)...)`
+  and `Bind.Record(("id", ...), ("kind", ...))` (a tab element for
+  `list_add`; list operations treat two maps with the same text `id` as one
+  element), and `PanelOpenContext.UiState` / `UiValue("__ui.active_tab")`:
+  the page's persisted `__ui` values, filtered and capped by Core, so
+  `on_panel_open` can render the kept view in its reply.
 
 Regenerate the component catalog after a spec change:
 
@@ -116,6 +152,14 @@ vectors produced by the Rust `tentaflow-sdk-spec` encoders
 ```bash
 cd tentaflow-sdk-dotnet/TentaFlow.Sdk.Tests && dotnet test
 ```
+
+The N2 vectors (`include_state`, i18n `BindRef`, `PanelShell` keys 7-11,
+`collection_cursors`, `CollectionDelta`) and the N3 vectors (collection
+`BindRef`s, list operations, `List.selected_path` with sort presets, derived
+collections, `PanelShell.palette`) are built in
+`tentaflow-sdk-spec/tests/dotnet_golden.rs`, which compares them with the same
+file. After a deliberate wire change print the new lines with
+`TENTAFLOW_PRINT_DOTNET_GOLDEN=1 cargo test -p tentaflow-sdk-spec --test dotnet_golden -- --nocapture`.
 
 End-to-end host tests (wasmtime loads the built hello-dotnet module and calls
 the lifecycle exports + host functions):

@@ -20,36 +20,20 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue, tagBoundEdit, tagBoundEdits } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat, tagBoundEdit, tagBoundEdits } from './bind-resolver.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory
 // =============================================================================
 
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 const SLIDER_ROW_LAYOUTS = new Set(['horizontal', 'compact']);
 const INPUT_SIZES = new Set(['sm', 'md', 'lg']);
 const SLIDER_MARK_KEYS = new Set([0, 1]);
 // ISO 4217: trzy wielkie litery.
 const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
-const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
 
-/// Eager shape-check dla opcjonalnego ValueFormat - niezależnie od tego, czy
-/// renderer wykorzystuje go w danej ścieżce. Bez tej walidacji bind-resolver
-/// `formatValue` lazy-throw'a dopiero gdy badge jest renderowany, co
-/// pozwala niepoprawnym konfiguracjom przejść przez render.
-function assertValueFormat(fmt, ctx) {
-  if (fmt == null) return;
-  if (!fmt || typeof fmt !== 'object') {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
-  }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind must be one of ${[...VALUE_FORMAT_KINDS].join('/')}`);
-  }
-}
 
 function requireEnum(v, set, ctx) {
   if (typeof v !== 'string' || !set.has(v)) {
@@ -117,11 +101,6 @@ function parseSliderMark(raw, ctx) {
   return { value, label };
 }
 
-/// Wspólna konfiguracja minimum/maximum/step dla wszystkich sliderów.
-function parseSliderBounds(min, max, step, name) {
-  if (min >= max) throw new TypeError(`${name}: min must be < max`);
-  if (step <= 0) throw new TypeError(`${name}: step must be > 0`);
-}
 
 /// Format value na potrzeby badge'a "show_value". Używa formatValue z
 /// bind-resolver gdy `format` jest set; inaczej trim trailing zeros.
@@ -208,7 +187,7 @@ function renderSlider(component, ctx) {
   const min = requireF64(ctx.readField(component.fields, 1), 'Slider.min');
   const max = requireF64(ctx.readField(component.fields, 2), 'Slider.max');
   const step = requireF64(ctx.readField(component.fields, 3), 'Slider.step');
-  parseSliderBounds(min, max, step, 'Slider');
+  checkLimits('Slider', { min, max, step });
   const labelBind = ctx.readField(component.fields, 4);
   const showValue = requireBool(ctx.readField(component.fields, 5), 'Slider.show_value');
   const format = ctx.readField(component.fields, 6);
@@ -247,7 +226,7 @@ function renderSlider(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('tf-slider.a11y.label must resolve to non-blank string');
+      throw new DisplayError('tf-slider.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -378,7 +357,7 @@ function buildSliderUi({
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(`${className}.a11y.label must resolve to non-blank string`);
+      throw new DisplayError(`${className}.a11y.label must resolve to non-blank string`);
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -461,7 +440,6 @@ function renderRangeSlider(component, ctx) {
   const min = requireF64(ctx.readField(component.fields, 2), 'RangeSlider.min');
   const max = requireF64(ctx.readField(component.fields, 3), 'RangeSlider.max');
   const step = requireF64(ctx.readField(component.fields, 4), 'RangeSlider.step');
-  parseSliderBounds(min, max, step, 'RangeSlider');
   const labelBind = ctx.readField(component.fields, 5);
   const showValue = requireBool(ctx.readField(component.fields, 6), 'RangeSlider.show_value');
   const format = ctx.readField(component.fields, 7);
@@ -473,10 +451,7 @@ function renderRangeSlider(component, ctx) {
   })();
   const tone = requireEnum(ctx.readField(component.fields, 9), TONES, 'RangeSlider.tone');
   const minSeparation = requireF64(ctx.readField(component.fields, 10), 'RangeSlider.min_separation');
-  if (minSeparation < 0) throw new TypeError('RangeSlider.min_separation must be >= 0');
-  if (minSeparation > max - min) {
-    throw new TypeError('RangeSlider.min_separation must be <= (max - min)');
-  }
+  checkLimits('RangeSlider', { min, max, step, min_separation: minSeparation });
 
   const wrapper = document.createElement('div');
   wrapper.classList.add('tf-range-slider');
@@ -524,7 +499,7 @@ function renderRangeSlider(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('RangeSlider.a11y.label must resolve to non-blank string');
+      throw new DisplayError('RangeSlider.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -655,7 +630,7 @@ function renderSliderRow(component, ctx) {
   const min = requireF64(ctx.readField(component.fields, 1), 'SliderRow.min');
   const max = requireF64(ctx.readField(component.fields, 2), 'SliderRow.max');
   const step = requireF64(ctx.readField(component.fields, 3), 'SliderRow.step');
-  parseSliderBounds(min, max, step, 'SliderRow');
+  checkLimits('SliderRow', { min, max, step });
   const labelBind = ctx.readField(component.fields, 4);
   if (labelBind == null) throw new TypeError('SliderRow.label is required');
   const format = ctx.readField(component.fields, 5);
@@ -689,7 +664,6 @@ function renderNumericInput(component, ctx) {
   const minRaw = ctx.readField(component.fields, 1);
   const maxRaw = ctx.readField(component.fields, 2);
   const step = requireF64(ctx.readField(component.fields, 3), 'NumericInput.step');
-  if (step <= 0) throw new TypeError('NumericInput.step must be > 0');
   const precision = requireU8(ctx.readField(component.fields, 4), 'NumericInput.precision');
   const format = ctx.readField(component.fields, 5);
   assertValueFormat(format, 'NumericInput.format');
@@ -699,9 +673,7 @@ function renderNumericInput(component, ctx) {
   const localeAware = requireBool(ctx.readField(component.fields, 9), 'NumericInput.locale_aware');
   const minVal = minRaw == null ? null : requireF64(minRaw, 'NumericInput.min');
   const maxVal = maxRaw == null ? null : requireF64(maxRaw, 'NumericInput.max');
-  if (minVal != null && maxVal != null && minVal > maxVal) {
-    throw new TypeError('NumericInput.min must be <= max');
-  }
+  checkLimits('NumericInput', { step, min: minVal, max: maxVal });
 
   return buildNumericUi({
     component, ctx, bindPath, minVal, maxVal, step, precision, format,
@@ -737,13 +709,10 @@ function renderCurrencyInput(component, ctx) {
   const localeAware = requireBool(ctx.readField(component.fields, 10), 'CurrencyInput.locale_aware');
   // §5 0x0313 defaults: step=0.01, precision=2.
   const step = stepRaw == null ? 0.01 : requireF64(stepRaw, 'CurrencyInput.step');
-  if (step <= 0) throw new TypeError('CurrencyInput.step must be > 0');
   const precision = precisionRaw == null ? 2 : requireU8(precisionRaw, 'CurrencyInput.precision');
   const minVal = minRaw == null ? null : requireF64(minRaw, 'CurrencyInput.min');
   const maxVal = maxRaw == null ? null : requireF64(maxRaw, 'CurrencyInput.max');
-  if (minVal != null && maxVal != null && minVal > maxVal) {
-    throw new TypeError('CurrencyInput.min must be <= max');
-  }
+  checkLimits('CurrencyInput', { step, min: minVal, max: maxVal });
 
   // Currency-style format dla badge'a - Intl.NumberFormat.
   const fmtBadge = (val) => {
@@ -829,7 +798,7 @@ function buildNumericUi({
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(`${className}.a11y.label must resolve to non-blank string`);
+      throw new DisplayError(`${className}.a11y.label must resolve to non-blank string`);
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);

@@ -16,8 +16,10 @@ import PackageDescription
 let package = Package(
     name: "MLXBridge",
     platforms: [
-        // mlx-swift-examples wymaga macOS 14+ (Sonoma) dla Metal Performance Shaders.
-        .macOS(.v14),
+        // 26.4: the pinned mlx-swift calls Logger.isEnabled(type:) unguarded
+        // (macOS 26.4+). tentaflow/build.rs passes the same target to every
+        // package target; see SWIFT_BRIDGE_DEPLOYMENT_TARGET there.
+        .macOS("26.4"),
     ],
     products: [
         // .dynamic = .dylib ktory Rust binary linkuje przy starcie.

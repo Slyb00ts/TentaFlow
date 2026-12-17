@@ -15,6 +15,10 @@
 //       `mono` switches the chip to the monospace face with normal casing -
 //       the pair used for machine-readable context (branch name, mode, profile)
 //       that must stay legible character by character.
+//       `prefix` puts a short mark before the label (the `#` of a tag),
+//       coloured by `prefix-tone` (the dot tones).
+//       `variant="raised"` is the bordered chip on the raised background
+//       (a tag chip of a sidebar).
 //       `variant="outline"` keeps the status pill but renders it sentence-case
 //       with a tinted 1px border (.tf-chip--outline).
 // Przyklad: <tf-chip status="online" dot>Online</tf-chip>
@@ -22,6 +26,7 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { safeIconName } from './icon-name.js';
 
 const STATUS_CLASSES = new Set([
   'ok', 'warn', 'err', 'info', 'accent', 'neutral',
@@ -32,24 +37,19 @@ const STATUS_CLASSES = new Set([
 
 // Tones for the `dot-tone` attribute - dot color independent of chip status.
 const DOT_TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
+  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted', 'tag',
 ]);
 
 const TAG_TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
+  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted', 'tag',
 ]);
 const TAG_SIZES = new Set(['xs', 'sm', 'md']);
-
-function safeIconName(value) {
-  const text = String(value || '').trim();
-  return /^[a-z0-9_-]{1,64}$/i.test(text) ? text : '';
-}
 
 class TfChip extends HTMLElement {
   static get observedAttributes() {
     return [
       'status', 'dot', 'dot-tone', 'clickable', 'active', 'icon',
-      'label', 'variant', 'tone', 'size', 'removable', 'mono',
+      'label', 'variant', 'tone', 'size', 'removable', 'mono', 'prefix', 'prefix-tone',
     ];
   }
 
@@ -120,7 +120,9 @@ class TfChip extends HTMLElement {
     const hasDot = this.hasAttribute('dot');
     const icon = safeIconName(this.getAttribute('icon'));
     const cls = ['tf-chip'];
-    if ((this.getAttribute('variant') || '') === 'outline') cls.push('tf-chip--outline');
+    const variant = this.getAttribute('variant') || '';
+    if (variant === 'outline') cls.push('tf-chip--outline');
+    if (variant === 'raised') cls.push('tf-chip--raised');
     if (STATUS_CLASSES.has(status)) cls.push(status);
     else cls.push('info');
     // Tryb klikalny - chip moze pelnic role filtra/togglera. Klasy 'clickable'
@@ -146,6 +148,15 @@ class TfChip extends HTMLElement {
       span.appendChild(tmp.firstChild);
     }
     if (this._lead) span.appendChild(this._lead);
+    const prefix = this.getAttribute('prefix');
+    if (prefix) {
+      const mark = document.createElement('span');
+      mark.className = 'tf-chip__prefix';
+      const prefixTone = (this.getAttribute('prefix-tone') || '').toLowerCase();
+      if (DOT_TONES.has(prefixTone)) mark.classList.add(`tf-chip__prefix--tone-${prefixTone}`);
+      mark.textContent = prefix;
+      span.appendChild(mark);
+    }
     span.appendChild(document.createTextNode(label));
     if (this.hasAttribute('removable')) {
       const btn = document.createElement('button');

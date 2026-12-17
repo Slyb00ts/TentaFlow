@@ -17,7 +17,7 @@ use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
 use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap};
 use tentaflow_sdk_spec::protocol::ui::a11y::EventKind;
 use tentaflow_sdk_spec::protocol::ui::data::{Heading, Text};
-use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
+use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
 use tentaflow_sdk_spec::protocol::ui::inline::NavTab;
 use tentaflow_sdk_spec::protocol::ui::layout::{NavTabs, Stack};
 use tentaflow_sdk_spec::protocol::ui::molecules::Inspector;
@@ -27,11 +27,12 @@ use tentaflow_sdk_spec::protocol::ui::slot::{
     CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
 };
 use tentaflow_sdk_spec::protocol::ui::slot_msg::SlotContent;
-use tentaflow_sdk_spec::protocol::ui::state::StatePatch;
 use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, NavTabsVariant, Spacing, TextStyle, Tone};
 use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
+use tentaflow_addon_sdk::{read_json_tool_request, ui_v1, write_json_response};
 use tentaflow_sdk_spec::protocol::control::CborMap;
 use tentaflow_sdk_spec::protocol::value::Value as CborValue;
+use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
 
 // =============================================================================
 // Host function imports
@@ -39,38 +40,21 @@ use tentaflow_sdk_spec::protocol::value::Value as CborValue;
 
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
-    fn ui_render_cbor(cbor_ptr: i32, cbor_len: i32) -> i32;
     fn log_info(msg_ptr: i32, msg_len: i32) -> i32;
     fn log_warn(msg_ptr: i32, msg_len: i32) -> i32;
-    fn tool_register(def_ptr: i32, def_len: i32) -> i32;
-    fn ui_notify(
-        title_ptr: i32, title_len: i32,
-        body_ptr: i32, body_len: i32,
-        level_ptr: i32, level_len: i32,
-    ) -> i32;
-    fn http_request(
-        req_ptr: i32, req_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
-    ) -> i32;
     fn sql_exec_v1(
         query_ptr: i32, query_len: i32,
-        params_json_ptr: i32, params_json_len: i32,
+        params_ptr: i32, params_len: i32,
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
     fn sql_query_v1(
         query_ptr: i32, query_len: i32,
-        params_json_ptr: i32, params_json_len: i32,
+        params_ptr: i32, params_len: i32,
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
     fn sql_query_one_v1(
         query_ptr: i32, query_len: i32,
-        params_json_ptr: i32, params_json_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
-    ) -> i32;
-    fn llm_generate(
-        prompt_ptr: i32, prompt_len: i32,
-        model_ptr: i32, model_len: i32,
-        options_ptr: i32, options_len: i32,
+        params_ptr: i32, params_len: i32,
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 }
@@ -86,15 +70,6 @@ const BASE_API: &str = "https://wl-api.mf.gov.pl/api/search";
 const DEFAULT_LIMIT: i64 = 25;
 const MAX_LIMIT: i64 = 100;
 const SQL_BUF_SIZE: usize = 65536;
-const HTTP_BUF_SIZE: usize = 65536;
-const LLM_BUF_SIZE: usize = 16384;
-
-// =============================================================================
-// Mutable state
-// =============================================================================
-
-static mut PANEL_EPOCH: u64 = 1;
-static mut STATE_REVISION: u64 = 0;
 
 // =============================================================================
 // Lifecycle exports
@@ -118,20 +93,23 @@ pub extern "C" fn on_start() -> i32 {
 }
 
 /// Canonical render entry: the host invokes this on every panel open (cold and
-/// warm) with the session-assigned epoch. Rendering here - never in on_start -
+/// warm) with the epoch of the opening tab. Rendering here - never in on_start -
 /// guarantees the PanelShell carries the epoch the host expects.
 #[no_mangle]
-pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    panel_id_ptr: i32,
+    panel_id_len: i32,
+    epoch: i64,
+    _ctx_ptr: i32,
+    _ctx_len: i32,
+) -> i32 {
     let panel_id = read_guest_string(panel_id_ptr, panel_id_len);
     if panel_id != PANEL_ID {
         return 0;
     }
-    unsafe {
-        PANEL_EPOCH = epoch as u64;
-        STATE_REVISION = 0;
-    }
-    send_panel_shell();
-    send_tab_content("all");
+    let epoch = epoch as u64;
+    send_panel_shell(epoch);
+    send_tab_content(epoch, "all");
     0
 }
 
@@ -153,52 +131,40 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_guest_string(input_ptr, input_len);
-    let request: JsonValue = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
-            return write_response(
+            return write_json_response(
                 out_ptr, out_cap, out_len_ptr,
-                &json_error(format!("Invalid request JSON: {}", e)),
+                &json_error(format!("Invalid request: {}", e)),
             );
         }
     };
 
-    let tool_name = request.get("tool").and_then(JsonValue::as_str).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
         handle_flow_block(block_type, &params)
     } else {
         handle_tool(tool_name, &params)
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
-}
-
-#[no_mangle]
-pub extern "C" fn alloc(size: i32) -> i32 {
-    let layout = core::alloc::Layout::from_size_align(size as usize, 8).unwrap();
-    unsafe { alloc::alloc::alloc(layout) as i32 }
-}
-
-#[no_mangle]
-pub extern "C" fn dealloc(ptr: i32, size: i32) {
-    let layout = core::alloc::Layout::from_size_align(size as usize, 8).unwrap();
-    unsafe { alloc::alloc::dealloc(ptr as *mut u8, layout) }
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
 // UI - CBOR panel shell + slot content
 // =============================================================================
 
-fn send_ui(payload: &UiPayload) -> i32 {
-    let mut buf = Vec::with_capacity(1024);
-    minicbor::encode(payload, &mut buf).unwrap();
-    unsafe { ui_render_cbor(buf.as_ptr() as i32, buf.len() as i32) }
+/// Sends one UI message; a refusal (panel closed meanwhile, call superseded)
+/// leaves nothing to repaint, so it is logged and dropped.
+fn send_ui(payload: &UiPayload) {
+    if let Err(e) = ui_v1::render(payload) {
+        log_warning(&format!("ui message not delivered: {e}"));
+    }
 }
 
-fn send_panel_shell() {
-    let epoch = unsafe { PANEL_EPOCH };
+fn send_panel_shell(epoch: u64) {
 
     let mut nav_tabs = NavTabs {
         items: vec![
@@ -221,6 +187,9 @@ fn send_panel_shell() {
             params: CborMap(vec![]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Only the newest tab switch of a burst is worth painting.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
 
@@ -258,6 +227,7 @@ fn send_panel_shell() {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
+            owner: None,
         }],
         initial_state: vec![
             StateEntry {
@@ -278,14 +248,21 @@ fn send_panel_shell() {
             },
         ],
         initial_commands: vec![],
+        ui: None,
+        templates: Vec::new(),
+        collections: Vec::new(),
+        i18n: None,
+        shortcuts: Vec::new(),
+        palette: None,
+        client: None,
+        client_unavailable: None,
     };
 
     send_ui(&UiPayload::PanelShell(shell));
 }
 
-fn send_tab_content(tab: &str) {
+fn send_tab_content(epoch: u64, tab: &str) {
     let fragment = build_tab_content(tab);
-    let epoch = unsafe { PANEL_EPOCH };
 
     let slot_content = SlotContent {
         addon_id: ADDON_ID.into(),
@@ -302,32 +279,22 @@ fn send_tab_content(tab: &str) {
     };
 
     send_ui(&UiPayload::SlotContent(slot_content));
-    update_stats_state();
+    update_stats_state(epoch);
 }
 
-fn update_stats_state() {
+fn update_stats_state(epoch: u64) {
     let companies = count_table("companies").unwrap_or(0) as u64;
     let persons = count_table("persons").unwrap_or(0) as u64;
     let relations = count_table("person_relations").unwrap_or(0) as u64;
 
-    let base = unsafe { STATE_REVISION };
-    unsafe { STATE_REVISION += 1 };
-    let new_rev = unsafe { STATE_REVISION };
-
-    let patch = StatePatch {
-        addon_id: ADDON_ID.into(),
-        panel_id: PANEL_ID.into(),
-        panel_epoch: unsafe { PANEL_EPOCH },
-        base_revision: base,
-        new_revision: new_rev,
-        ops: vec![
-            PatchOp { path: state_path("companies_count"), op: PatchOpKind::Set { value: CborValue::U64(companies) } },
-            PatchOp { path: state_path("persons_count"), op: PatchOpKind::Set { value: CborValue::U64(persons) } },
-            PatchOp { path: state_path("relations_count"), op: PatchOpKind::Set { value: CborValue::U64(relations) } },
-        ],
-    };
-
-    send_ui(&UiPayload::StatePatch(patch));
+    let ops = vec![
+        PatchOp { path: state_path("companies_count"), op: PatchOpKind::Set { value: CborValue::U64(companies) } },
+        PatchOp { path: state_path("persons_count"), op: PatchOpKind::Set { value: CborValue::U64(persons) } },
+        PatchOp { path: state_path("relations_count"), op: PatchOpKind::Set { value: CborValue::U64(relations) } },
+    ];
+    if let Err(e) = ui_v1::render_state_patch(ADDON_ID, PANEL_ID, epoch, ops) {
+        log_warning(&format!("stats patch not delivered: {e}"));
+    }
 }
 
 fn build_tab_content(tab: &str) -> Component {
@@ -394,7 +361,7 @@ fn build_relationship_map_tab() -> Component {
 fn build_smart_lists_tab() -> Component {
     let rows = sql_query_raw(
         "SELECT id, name, kind, is_public FROM smart_lists ORDER BY updated_at DESC LIMIT 24",
-        "[]",
+        &[],
     );
 
     match rows {
@@ -420,6 +387,7 @@ fn text_component(id: &str, content: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")
@@ -460,6 +428,7 @@ fn empty_state_component(id: &str, title: &str, message: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")
@@ -579,14 +548,9 @@ fn register_contacts_tools() {
 }
 
 fn register_tool_json(name: &str, description: &str, schema: &str) {
-    let def = serde_json::json!({
-        "name": name,
-        "description": description,
-        "parameters": serde_json::from_str::<JsonValue>(schema).unwrap_or(serde_json::json!({}))
-    });
-    let def_str = serde_json::to_string(&def).unwrap_or_default();
-    unsafe {
-        tool_register(def_str.as_ptr() as i32, def_str.len() as i32);
+    match serde_json::from_str::<JsonValue>(schema) {
+        Ok(schema) => tentaflow_addon_sdk::register_tool(name, description, schema),
+        Err(e) => log_warning(&format!("contacts: schema of {name} is not JSON: {e}")),
     }
 }
 
@@ -616,30 +580,45 @@ fn handle_tool(tool_name: &str, params: &JsonValue) -> JsonValue {
 
 fn handle_ui_action(tool_name: &str, params: &JsonValue) -> JsonValue {
     let action_id = tool_name.rsplit('.').next().unwrap_or("");
+    // Every browser tab has its own panel epoch and one pooled instance serves
+    // them all, so the reply is addressed with the epoch of THIS action.
+    let Some(epoch) = params.get("__panel_epoch").and_then(JsonValue::as_u64) else {
+        return json_error("UI action without __panel_epoch");
+    };
     match action_id {
         "panel-navigate" => {
             let tab = optional_string(params, "panel_id")
                 .or_else(|| optional_string(params, "id"))
                 .unwrap_or_else(|| "all".to_string());
-            send_tab_content(&tab);
+            send_tab_content(epoch, &tab);
             serde_json::json!({"ok": true, "panel_id": tab})
         }
         "refresh" => {
-            send_tab_content("all");
+            send_tab_content(epoch, "all");
             serde_json::json!({"ok": true})
         }
         "create-company-ui" => match save_company(params) {
             Ok(company) => {
-                notify("Firma zapisana", "", "success");
-                send_tab_content("companies");
+                // A toast that did not show leaves the save itself standing.
+                let _ = tentaflow_addon_sdk::notify_with_level(
+                    "Firma zapisana",
+                    "",
+                    tentaflow_addon_sdk::NotifyLevel::Success,
+                );
+                send_tab_content(epoch, "companies");
                 serde_json::json!({"ok": true, "company": company})
             }
             Err(e) => json_error(e),
         },
         "create-person-ui" => match save_person(params) {
             Ok(person) => {
-                notify("Osoba zapisana", "", "success");
-                send_tab_content("persons");
+                // A toast that did not show leaves the save itself standing.
+                let _ = tentaflow_addon_sdk::notify_with_level(
+                    "Osoba zapisana",
+                    "",
+                    tentaflow_addon_sdk::NotifyLevel::Success,
+                );
+                send_tab_content(epoch, "persons");
                 serde_json::json!({"ok": true, "person": person})
             }
             Err(e) => json_error(e),
@@ -1208,7 +1187,7 @@ fn query_person_by_field(field: &str, value: &str) -> Result<Option<JsonValue>, 
 fn first_company_id() -> Result<Option<String>, String> {
     let row = sql_query_one_raw(
         "SELECT id FROM companies WHERE is_active = 1 ORDER BY updated_at DESC LIMIT 1",
-        "[]",
+        &[],
     )?;
     Ok(row.and_then(|r| row_str(&r, 0)))
 }
@@ -1304,7 +1283,7 @@ fn count_table(table: &str) -> Result<i64, String> {
         "person_relations" => "SELECT COUNT(*) FROM person_relations",
         _ => return Err("Niepoprawna tabela statystyk".to_string()),
     };
-    let row = sql_query_one_raw(query, "[]")?;
+    let row = sql_query_one_raw(query, &[])?;
     Ok(row.and_then(|r| row_i64(&r, 0)).unwrap_or(0))
 }
 
@@ -1508,84 +1487,20 @@ fn log_warning(msg: &str) {
     unsafe { log_warn(msg.as_ptr() as i32, msg.len() as i32); }
 }
 
-fn notify(title: &str, body: &str, level: &str) {
-    unsafe {
-        ui_notify(
-            title.as_ptr() as i32, title.len() as i32,
-            body.as_ptr() as i32, body.len() as i32,
-            level.as_ptr() as i32, level.len() as i32,
-        );
-    }
-}
 
 fn http_get_request(url: &str) -> Result<String, String> {
-    let req = serde_json::json!({
-        "method": "GET",
-        "url": url,
-        "headers": {},
-        "body": ""
-    });
-    let req_str = serde_json::to_string(&req).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; HTTP_BUF_SIZE];
-    let mut out_len: i32 = 0;
-
-    let rc = unsafe {
-        http_request(
-            req_str.as_ptr() as i32, req_str.len() as i32,
-            buf.as_mut_ptr() as i32, buf.len() as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-
-    if rc != 0 {
-        return Err(format!("HTTP request failed, code={}", rc));
+    let response = tentaflow_addon_sdk::http_get(url).map_err(|e| e.to_string())?;
+    if let Some(error) = response.error {
+        return Err(error);
     }
-    if out_len <= 0 || out_len as usize > buf.len() {
-        return Err("HTTP response empty or too large".to_string());
+    if !(200..300).contains(&response.status) {
+        return Err(format!("HTTP status {}", response.status));
     }
-
-    let response_str = core::str::from_utf8(&buf[..out_len as usize])
-        .map_err(|_| "HTTP response not valid UTF-8".to_string())?;
-
-    let response: JsonValue = serde_json::from_str(response_str)
-        .map_err(|e| format!("HTTP response parse error: {}", e))?;
-
-    let status = response.get("status").and_then(JsonValue::as_i64).unwrap_or(0);
-    if status < 200 || status >= 300 {
-        return Err(format!("HTTP status {}", status));
-    }
-
-    response.get("body").and_then(JsonValue::as_str)
-        .map(|s| s.to_string())
-        .ok_or_else(|| "HTTP response body missing".to_string())
+    String::from_utf8(response.body).map_err(|_| "HTTP response not valid UTF-8".to_string())
 }
 
 fn generate(prompt: &str) -> Result<String, String> {
-    let model = "";
-    let options = "";
-    let mut buf = vec![0u8; LLM_BUF_SIZE];
-    let mut out_len: i32 = 0;
-
-    let rc = unsafe {
-        llm_generate(
-            prompt.as_ptr() as i32, prompt.len() as i32,
-            model.as_ptr() as i32, model.len() as i32,
-            options.as_ptr() as i32, options.len() as i32,
-            buf.as_mut_ptr() as i32, buf.len() as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-
-    if rc != 0 {
-        return Err(format!("LLM generate failed, code={}", rc));
-    }
-    if out_len <= 0 || out_len as usize > buf.len() {
-        return Err("LLM response empty or too large".to_string());
-    }
-
-    core::str::from_utf8(&buf[..out_len as usize])
-        .map(|s| s.to_string())
-        .map_err(|_| "LLM response not valid UTF-8".to_string())
+    tentaflow_addon_sdk::generate(prompt).map_err(|e| e.to_string())
 }
 
 // =============================================================================
@@ -1601,28 +1516,36 @@ enum SqlParam<'a> {
     OptF64(Option<f64>),
 }
 
-fn sql_params(items: &[SqlParam]) -> String {
-    let values: Vec<JsonValue> = items.iter().map(|p| match p {
-        SqlParam::Str(s) => JsonValue::String(s.to_string()),
-        SqlParam::OptStr(Some(s)) => JsonValue::String(s.to_string()),
-        SqlParam::OptStr(None) => JsonValue::Null,
-        SqlParam::I64(v) => serde_json::json!(*v),
-        SqlParam::OptI64(Some(v)) => serde_json::json!(*v),
-        SqlParam::OptI64(None) => JsonValue::Null,
-        SqlParam::OptF64(Some(v)) => serde_json::json!(*v),
-        SqlParam::OptF64(None) => JsonValue::Null,
+/// CBOR params of the sql_* host functions (`tentaflow_sdk_spec::protocol::sql`).
+fn sql_params(items: &[SqlParam]) -> Vec<u8> {
+    let values: Vec<SqlValue> = items.iter().map(|p| match p {
+        SqlParam::Str(s) | SqlParam::OptStr(Some(s)) => SqlValue::String(s.to_string()),
+        SqlParam::I64(v) | SqlParam::OptI64(Some(v)) => SqlValue::I64(*v),
+        SqlParam::OptF64(Some(v)) => SqlValue::F64(*v),
+        SqlParam::OptStr(None) | SqlParam::OptI64(None) | SqlParam::OptF64(None) => SqlValue::Null,
     }).collect();
-    serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string())
+    minicbor::to_vec(&values).unwrap_or_default()
 }
 
-fn sql_exec_raw(query: &str, params_json: &str) -> Result<(), String> {
+/// A result cell as the JSON value the tool replies carry.
+fn cell_to_json(cell: SqlValue) -> JsonValue {
+    match cell {
+        SqlValue::Null | SqlValue::Bytes(_) => JsonValue::Null,
+        SqlValue::Bool(b) => JsonValue::Bool(b),
+        SqlValue::I64(v) => JsonValue::from(v),
+        SqlValue::F64(v) => JsonValue::from(v),
+        SqlValue::String(s) => JsonValue::String(s),
+    }
+}
+
+fn sql_exec_raw(query: &str, params: &[u8]) -> Result<(), String> {
     let mut buf = vec![0u8; 256];
     let mut out_len: i32 = 0;
 
     let rc = unsafe {
         sql_exec_v1(
             query.as_ptr() as i32, query.len() as i32,
-            params_json.as_ptr() as i32, params_json.len() as i32,
+            params.as_ptr() as i32, params.len() as i32,
             buf.as_mut_ptr() as i32, buf.len() as i32,
             &mut out_len as *mut i32 as i32,
         )
@@ -1634,14 +1557,14 @@ fn sql_exec_raw(query: &str, params_json: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn sql_query_raw(query: &str, params_json: &str) -> Result<Vec<Vec<JsonValue>>, String> {
+fn sql_query_raw(query: &str, params: &[u8]) -> Result<Vec<Vec<JsonValue>>, String> {
     let mut buf = vec![0u8; SQL_BUF_SIZE];
     let mut out_len: i32 = 0;
 
     let rc = unsafe {
         sql_query_v1(
             query.as_ptr() as i32, query.len() as i32,
-            params_json.as_ptr() as i32, params_json.len() as i32,
+            params.as_ptr() as i32, params.len() as i32,
             buf.as_mut_ptr() as i32, buf.len() as i32,
             &mut out_len as *mut i32 as i32,
         )
@@ -1650,51 +1573,42 @@ fn sql_query_raw(query: &str, params_json: &str) -> Result<Vec<Vec<JsonValue>>, 
     if rc != 0 {
         return Err(format!("SQL query error, code={}", rc));
     }
-
-    if out_len <= 0 {
-        return Ok(Vec::new());
+    if out_len < 0 || out_len as usize > buf.len() {
+        return Err("SQL response length out of range".to_string());
     }
 
-    let response_str = core::str::from_utf8(&buf[..out_len as usize])
-        .map_err(|_| "SQL response not valid UTF-8".to_string())?;
-
-    let rows: Vec<Vec<JsonValue>> = serde_json::from_str(response_str)
+    let reply: SqlQueryOutput = minicbor::decode(&buf[..out_len as usize])
         .map_err(|e| format!("SQL response parse error: {}", e))?;
-
-    Ok(rows)
+    Ok(reply
+        .rows
+        .into_iter()
+        .map(|row| row.into_iter().map(cell_to_json).collect())
+        .collect())
 }
 
-fn sql_query_one_raw(query: &str, params_json: &str) -> Result<Option<Vec<JsonValue>>, String> {
+fn sql_query_one_raw(query: &str, params: &[u8]) -> Result<Option<Vec<JsonValue>>, String> {
     let mut buf = vec![0u8; SQL_BUF_SIZE];
     let mut out_len: i32 = 0;
 
     let rc = unsafe {
         sql_query_one_v1(
             query.as_ptr() as i32, query.len() as i32,
-            params_json.as_ptr() as i32, params_json.len() as i32,
+            params.as_ptr() as i32, params.len() as i32,
             buf.as_mut_ptr() as i32, buf.len() as i32,
             &mut out_len as *mut i32 as i32,
         )
     };
 
-    if rc == 10 {
-        return Ok(None);
-    }
     if rc != 0 {
         return Err(format!("SQL query_one error, code={}", rc));
     }
-
-    if out_len <= 0 {
-        return Ok(None);
+    if out_len < 0 || out_len as usize > buf.len() {
+        return Err("SQL response length out of range".to_string());
     }
 
-    let response_str = core::str::from_utf8(&buf[..out_len as usize])
-        .map_err(|_| "SQL response not valid UTF-8".to_string())?;
-
-    let row: Vec<JsonValue> = serde_json::from_str(response_str)
+    let reply: SqlQueryOneOutput = minicbor::decode(&buf[..out_len as usize])
         .map_err(|e| format!("SQL response parse error: {}", e))?;
-
-    Ok(Some(row))
+    Ok(reply.row.map(|row| row.into_iter().map(cell_to_json).collect()))
 }
 
 fn row_str(row: &Vec<JsonValue>, index: usize) -> Option<String> {
@@ -1885,25 +1799,6 @@ fn read_guest_string(ptr: i32, len: i32) -> String {
     }
     let slice = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
     String::from_utf8_lossy(slice).into_owned()
-}
-
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, response: &JsonValue) -> i32 {
-    let response_str = serde_json::to_string(response).unwrap_or_else(|e| {
-        format!(
-            "{{\"ok\":false,\"error\":\"Błąd serializacji odpowiedzi: {}\"}}",
-            e
-        )
-    });
-    let bytes = response_str.as_bytes();
-    if bytes.len() > out_cap as usize {
-        log_warning("Output buffer too small for Contacts response");
-        return 2;
-    }
-    let dest = unsafe { core::slice::from_raw_parts_mut(out_ptr as *mut u8, out_cap as usize) };
-    dest[..bytes.len()].copy_from_slice(bytes);
-    let len_dest = unsafe { core::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    len_dest.copy_from_slice(&(bytes.len() as i32).to_le_bytes());
-    0
 }
 
 // =============================================================================

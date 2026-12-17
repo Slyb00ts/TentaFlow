@@ -9,6 +9,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 
 // Module-scoped state - resetowany w mount().
@@ -1623,8 +1624,7 @@ async function onOpenDiag() {
         return;
       }
       if (kind === 'screenshot') {
-        const png = resp.png instanceof Uint8Array ? resp.png : new Uint8Array(resp.png || []);
-        renderScreenshot(png);
+        renderScreenshot(resp.png);
       } else {
         renderDom(String(resp.html ?? ''));
       }
@@ -1669,12 +1669,12 @@ async function onDownloadTranscript() {
 
 async function onLeave() {
   if (!state.sessionDetail?.sessionId) return;
-  const confirmed = await confirmDialog(
-    I18n.t('meeting.live.leave_confirm_title'),
-    I18n.t('meeting.live.leave_confirm_body'),
-    I18n.t('meeting.live.leave_confirm_yes'),
-    I18n.t('meeting.live.leave_confirm_no'),
-  );
+  const confirmed = await confirmDialog({
+    title: I18n.t('meeting.live.leave_confirm_title'),
+    lead: I18n.t('meeting.live.leave_confirm_body'),
+    confirmLabel: I18n.t('meeting.live.leave_confirm_yes'),
+    cancelLabel: I18n.t('meeting.live.leave_confirm_no'),
+  });
   if (!confirmed) return;
   try {
     await ApiBinary.one('meetingSessionLeaveRequest', { sessionId: state.sessionDetail.sessionId });
@@ -1692,42 +1692,6 @@ async function onBack() {
   Router.navigate('meeting');
 }
 
-// --- Modal helper -----------------------------------------------------------
-
-function confirmDialog(title, body, yesLabel, noLabel) {
-  return new Promise((resolve) => {
-    const win = document.createElement('tf-window');
-    win.setAttribute('title', title);
-    win.setAttribute('buttons', 'close');
-    win.setAttribute('width', '460');
-    win.setAttribute('initial-x', 'center');
-    win.setAttribute('initial-y', 'center');
-    const bodyEl = document.createElement('div');
-    bodyEl.slot = 'body';
-    bodyEl.innerHTML = `<p style="margin:0; color: var(--text-2); font-size: 13.5px; line-height: 1.55;">${escapeHtml(body)}</p>`;
-    win.appendChild(bodyEl);
-    const foot = document.createElement('div');
-    foot.slot = 'footer';
-    foot.innerHTML = `
-      <tf-button variant="ghost" data-action="cancel">${escapeHtml(noLabel)}</tf-button>
-      <tf-button variant="danger" data-action="confirm">${escapeHtml(yesLabel)}</tf-button>
-    `;
-    win.appendChild(foot);
-    const backdrop = document.createElement('div');
-    backdrop.className = 'tf-window-backdrop';
-    document.body.append(backdrop, win);
-    const cleanup = (result) => {
-      win.remove();
-      backdrop.remove();
-      resolve(result);
-    };
-    win.addEventListener('action', (e) => {
-      const a = e.detail?.action;
-      if (a === 'cancel' || a === 'close') cleanup(false);
-      else if (a === 'confirm') cleanup(true);
-    });
-  });
-}
 
 // --- Utils ------------------------------------------------------------------
 

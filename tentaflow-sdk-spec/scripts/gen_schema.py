@@ -9,6 +9,7 @@ Scans:
   src/protocol/ui/actions/*.rs
   src/protocol/ui/feedback/*.rs
   src/protocol/ui/specialized/*.rs
+  src/protocol/ui/domain/*.rs
 
 Emits a single Rust file: src/protocol/ui/schema/data.rs
 with `pub const <NAME>_SCHEMA: ComponentMeta = ...` per component and
@@ -26,6 +27,7 @@ SECTIONS = {
     "actions": "ACTION",
     "feedback": "FEEDBACK",
     "specialized": "SPECIALIZED",
+    "domain": "DOMAIN",
 }
 
 # Catalog-declared handler IDs per component (manual override; the catalog
@@ -41,8 +43,8 @@ HANDLERS_OVERRIDES = {
     "Pagination": ("change",),
     # §4 Data
     "Table": ("row_click", "row_double_click", "selection_change"),
-    "List": ("item_click",),
-    "Tree": ("expand", "collapse", "select"),
+    "List": ("item_click", "item_aux_click"),
+    "Tree": ("expand", "collapse", "select", "context_menu"),
     "Chip": ("click", "remove"),
     "Tag": ("click",),
     "LineChart": ("point_hover", "range_select"),
@@ -91,10 +93,13 @@ HANDLERS_OVERRIDES = {
     "LiveCameraTile": ("click", "fullscreen"),
     "MapView": ("click", "marker_click", "zoom_end", "pan_end"),
     "CodeEditor": ("change", "blur", "save_shortcut"),
+    "RichEditor": ("item_click",),
     "Audio": ("play", "pause", "ended"),
     "ImageGallery": ("image_click",),
     "StepProgress": ("step_click",),
     "VirtualizedLog": ("event_click", "scroll_top", "filter_change"),
+    # §9 Domain-specific
+    "RelationGraph": ("node_click", "edge_click", "deselect"),
 }
 
 # Manual default-on-decode overrides for cases the parser can't detect
@@ -103,6 +108,26 @@ HANDLERS_OVERRIDES = {
 DEFAULTS_OVERRIDES = {
     # Card.shadow has variant-dependent default applied via local binding.
     ("Card", "shadow"): "variant-dependent (Elevated → Subtle, others → None)",
+}
+
+# Typed components that live outside the frozen v1 catalog on purpose (their
+# source says so): product components no SDK generates bindings for.
+OUTSIDE_CATALOG = {"ZoneEditor"}
+
+# Wire fields with no struct field behind them: the encoder writes a constant
+# at that key, so the positional key of every later struct field moves up by
+# one. Keyed by (struct, wire key) -> (name, wire, default, comment lines).
+# The default makes generated SDKs send the only value the decoder accepts.
+WIRE_ONLY_FIELDS = {
+    ("Combobox", 4): (
+        "searchable",
+        "bool",
+        "true",
+        (
+            "§5 0x0305: searchable always true - the Rust encoder hardcodes it",
+            "at key 4 and the JS renderer enforces it; later keys follow.",
+        ),
+    ),
 }
 
 # Override map for fields whose Rust type is plain `Component` or
@@ -160,7 +185,7 @@ TYPE_ALIASES = {
     "LiveRegionPoliteness": "LiveRegion",
 }
 
-# Known tstr-enum names: discover from tokens.rs.
+# Catalog enum names (`Enum<X>` wire types), discovered from the sources below.
 ENUMS = set()
 
 # Known inline-struct names: discover from inline.rs.
@@ -171,25 +196,47 @@ INLINE_STRUCTS = set()
 COMPONENT_TAGS = {}  # name -> "0xNNNN"
 
 
-_STRING_ENUM_RE = re.compile(
-    r"string_enum!\s*\{(?:\s*///[^\n]*\n)*\s*pub enum (\w+) \{",
+# Files whose `wire_enum!` blocks are catalog enums (`ALL_ENUMS`, `Enum<X>`).
+# Protocol enums elsewhere (EventKind, CloseReason, ...) are not catalog types
+# and only enter `ALL_WIRE_ENUMS`.
+CATALOG_ENUM_SOURCES = [
+    "src/protocol/ui/tokens.rs",
+    "src/protocol/ui/value_format.rs",
+    "src/protocol/ui/inline.rs",
+    "src/protocol/ui/icon_name.rs",
+    "src/protocol/control.rs",
+    "src/protocol/ui/handler.rs",
+]
+
+WIRE_ENUM_RE = re.compile(
+    r"wire_enum!\s*\{(?:\s*///[^\n]*\n)*\s*pub enum (\w+) \{",
     re.DOTALL,
 )
 
 
+def module_path(rel: str) -> str:
+    parts = Path(rel).with_suffix("").parts
+    assert parts[0] == "src", rel
+    parts = list(parts[1:])
+    if parts[-1] == "mod":
+        parts.pop()
+    return "::".join(["crate", *parts])
+
+
+def wire_enums(repo: Path, sources):
+    """`crate::...::X` path of every `wire_enum!` block in `sources`, in
+    source order. Numbers and names come from the macro's `X::META`."""
+    for rel in sources:
+        for m in WIRE_ENUM_RE.finditer((repo / rel).read_text()):
+            yield f"{module_path(rel)}::{m.group(1)}"
+
+
 def discover_enums(repo: Path) -> None:
-    # Only `string_enum! { pub enum X { ... } }` blocks are pure tstr enums.
-    # Custom `pub enum X { ... }` declarations (e.g. ValueFormat, ValidationRule)
-    # are tagged unions with manual Encode/Decode and don't fit `Enum<X>`.
-    for src in [
-        repo / "src/protocol/ui/tokens.rs",
-        repo / "src/protocol/ui/value_format.rs",
-        repo / "src/protocol/ui/inline.rs",
-        repo / "src/protocol/ui/icon_name.rs",
-        repo / "src/protocol/control.rs",
-    ]:
-        for m in _STRING_ENUM_RE.finditer(src.read_text()):
-            ENUMS.add(m.group(1))
+    # Only `wire_enum!` blocks are unit enums. Custom `pub enum X { ... }`
+    # declarations (e.g. ValueFormat, ValidationRule) are tagged unions with
+    # manual Encode/Decode and don't fit `Enum<X>`.
+    for path in wire_enums(repo, CATALOG_ENUM_SOURCES):
+        ENUMS.add(path.rsplit("::", 1)[1])
 
 
 def discover_inline_structs(repo: Path) -> None:
@@ -200,54 +247,28 @@ def discover_inline_structs(repo: Path) -> None:
         INLINE_STRUCTS.add(m.group(1))
 
 
-ENUM_BLOCK_RE = re.compile(
-    r"string_enum!\s*\{(?P<doc>(?:\s*///[^\n]*\n)*)\s*pub enum (?P<name>\w+) \{(?P<body>[^}]*)\}",
-    re.DOTALL,
-)
-ENUM_VARIANT_RE = re.compile(
-    r"^[ \t]*(?P<variant>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*\"(?P<wire>[^\"]+)\",",
-    re.MULTILINE,
-)
-
-
-def parse_string_enums(repo: Path):
-    """Yield (name, [(variant_rust, variant_wire), ...]) for every
-    `string_enum! { pub enum X { Variant = \"wire\", ... } }` block in any
-    of the catalog source files."""
-    sources = [
-        repo / "src/protocol/ui/tokens.rs",
-        repo / "src/protocol/ui/value_format.rs",
-        repo / "src/protocol/ui/inline.rs",
-        repo / "src/protocol/ui/icon_name.rs",
-        repo / "src/protocol/control.rs",
-    ]
-    for src in sources:
-        t = src.read_text()
-        for m in ENUM_BLOCK_RE.finditer(t):
-            name = m.group("name")
-            variants = [
-                (v.group("variant"), v.group("wire"))
-                for v in ENUM_VARIANT_RE.finditer(m.group("body"))
-            ]
-            yield (name, variants)
-
-
 # Inline structs that use `#[cbor(map)]` wire encoding (field-keyed map).
 # Matches both fully-derived (`#[derive(Encode, Decode)]`) AND structs that
 # only derive `Encode` and provide a manual `Decode` (e.g. BreadcrumbItem,
 # SidebarItem for mutual-exclusion enforcement). The wire schema is
 # identical; only the decoder is bespoke.
 # Tagged-union inline types (manual Encode/Decode like DimensionToken,
-# SelectValue, BorderToken, ...) are NOT captured here - they get a
-# separate UnionMeta registry in a follow-up.
+# SelectValue, BorderToken, ...) are NOT captured here - `wire_union_meta!`
+# declares their `META` and `data_unions.rs` lists it.
 INLINE_STRUCT_RE = re.compile(
     r"#\[derive\([^)]*\bEncode\b[^)]*\)\]\s*"
     r"#\[cbor\(map\)\]\s*"
     r"pub struct (?P<name>\w+) \{(?P<body>[^}]*)\}",
     re.DOTALL,
 )
+# A `#[cbor(skip_if = ...)]` between the key and the field keeps the key off
+# the wire while the value is empty, so generated SDKs must treat it as
+# optional (`skip`). A skipped `Vec` gets the default `[]`: absent and empty
+# are one value, and SDKs omit the key for an empty list exactly as Rust
+# does (an `Option<Vec>` instead writes `[]` for `Some(vec![])`).
 INLINE_FIELD_RE = re.compile(
-    r"#\[n\((?P<key>\d+)\)\]\s*pub (?P<name>\w+):\s*(?P<type>[^,\n]+),",
+    r"#\[n\((?P<key>\d+)\)\]\s*(?P<skip>#\[cbor\(skip_if[^\]]*\)\]\s*)?"
+    r"pub (?P<name>\w+):\s*(?P<type>[^,\n]+),",
 )
 
 
@@ -287,9 +308,14 @@ def _parse_inline_fields(body: str):
         key = int(fm.group("key"))
         fname = fm.group("name")
         ftype = fm.group("type").strip()
-        optional = ftype.startswith("Option<")
         wire = rust_type_to_wire(ftype)
-        fields.append((key, fname, wire, not optional, None))
+        default = None
+        if fm.group("skip") and not wire.startswith("Option<"):
+            if wire.startswith("Array<"):
+                default = "[]"
+            wire = f"Option<{wire}>"
+        optional = wire.startswith("Option<")
+        fields.append((key, fname, wire, not optional, default))
     return fields
 
 
@@ -340,6 +366,9 @@ def rust_type_to_wire(rust: str, doc: str = "") -> str:
         return "BindRef"
     if rust == "StatePath":
         return "StatePath"
+    if rust == "PathSegment":
+        # A bare tstr (key) or uint (index), not a union map.
+        return "PathSegment"
     if rust == "Component":
         # Doc may say `ComponentRef<X>` (case-insensitive match, preserve case in X).
         m = re.search(r"componentref<(\w+)", doc, re.IGNORECASE)
@@ -464,6 +493,8 @@ def parse_component(text: str, src_path: Path):
     """Yield (struct_name, tag, [(field_name, field_type, doc), ...]) tuples."""
     for m in COMPONENT_RE.finditer(text):
         name = m.group("name")
+        if name in OUTSIDE_CATALOG:
+            continue
         tag = m.group("tag")
         body = m.group("body")
         defaults = find_defaults_in_file(text, name)
@@ -486,6 +517,11 @@ def parse_component(text: str, src_path: Path):
                 continue
             fname = fm.group(2)
             ftype = fm.group(3).strip()
+            wire_only = WIRE_ONLY_FIELDS.get((name, idx))
+            if wire_only:
+                (wname, wwire, wdefault, _comment) = wire_only
+                fields.append((idx, wname, wwire, True, wdefault))
+                idx += 1
             doc = " ".join(cur_doc)
             cur_doc = []
             optional = ftype.startswith("Option<")
@@ -529,7 +565,13 @@ def collect(repo: Path):
                     "handlers": handlers,
                 })
                 COMPONENT_TAGS[name] = tag
-    enums = list(parse_string_enums(repo))
+    enums = {
+        "catalog": list(wire_enums(repo, CATALOG_ENUM_SOURCES)),
+        "all": list(wire_enums(
+            repo,
+            sorted(str(p.relative_to(repo)) for p in (repo / "src").rglob("*.rs")),
+        )),
+    }
     inline_structs = list(parse_inline_structs(repo))
     return components, enums, inline_structs
 
@@ -560,6 +602,10 @@ def emit(components, enums, inline_structs, out_path: Path):
             for (idx, fname, wire, required, default) in c["fields"]:
                 # Strip r# raw-identifier prefix from field display name.
                 disp = fname[2:] if fname.startswith("r#") else fname
+                wire_only = WIRE_ONLY_FIELDS.get((c["name"], idx))
+                if wire_only:
+                    for comment in wire_only[3]:
+                        lines.append(f"        // {comment}")
                 req = "true" if required else "false"
                 if default is None:
                     dflt = "None"
@@ -584,21 +630,18 @@ def emit(components, enums, inline_structs, out_path: Path):
         lines.append(f"    &{c['name'].upper()}_SCHEMA,")
     lines.append("];")
     lines.append("")
-    # --- string enums -------------------------------------------------------
-    for (name, variants) in enums:
-        const_name = f"{name.upper()}_ENUM"
-        lines.append(f"pub const {const_name}: EnumMeta = EnumMeta {{")
-        lines.append(f"    name: \"{name}\",")
-        lines.append(f"    variants: &[")
-        for (variant_rust, variant_wire) in variants:
-            lines.append(f"        (\"{variant_rust}\", \"{variant_wire}\"),")
-        lines.append(f"    ],")
-        lines.append(f"}};")
-        lines.append("")
-    lines.append("/// All catalog string-enums (tokens.rs `string_enum!` blocks).")
+    # --- enums ---------------------------------------------------------------
+    lines.append("/// All catalog enums (`Enum<X>` wire types), from each `wire_enum!`'s `META`.")
     lines.append("pub const ALL_ENUMS: &[&EnumMeta] = &[")
-    for (name, _) in enums:
-        lines.append(f"    &{name.upper()}_ENUM,")
+    for path in enums["catalog"]:
+        lines.append(f"    &{path}::META,")
+    lines.append("];")
+    lines.append("")
+    lines.append("/// Every `wire_enum!` of the crate: the catalog enums plus protocol enums")
+    lines.append("/// (EventKind, CloseReason, ...). `wire-numbers.lock` pins all of them.")
+    lines.append("pub const ALL_WIRE_ENUMS: &[&EnumMeta] = &[")
+    for path in enums["all"]:
+        lines.append(f"    &{path}::META,")
     lines.append("];")
     lines.append("")
     # --- inline structs -----------------------------------------------------
@@ -610,19 +653,20 @@ def emit(components, enums, inline_structs, out_path: Path):
             lines.append(f"    fields: &[],")
         else:
             lines.append(f"    fields: &[")
-            for (key, fname, wire, required, _default) in fields:
+            for (key, fname, wire, required, default) in fields:
                 req = "true" if required else "false"
+                dflt = "None" if default is None else f"Some(\"{default}\")"
                 lines.append(
                     f"        FieldMeta {{ key: {key}, name: \"{fname}\", wire: \"{wire}\", "
-                    f"required: {req}, default: None }},"
+                    f"required: {req}, default: {dflt} }},"
                 )
             lines.append(f"    ],")
         lines.append(f"}};")
         lines.append("")
     lines.append("/// All catalog inline structs (cbor(map)-derived structs in inline.rs).")
     lines.append("/// Tagged-union inline types (DimensionToken, SelectValue, BorderToken, …)")
-    lines.append("/// have manual `Encode`/`Decode` and are not field-keyed maps; they are")
-    lines.append("/// tracked separately when the union registry lands.")
+    lines.append("/// have manual `Encode`/`Decode` and are listed in")
+    lines.append("/// `data_unions::ALL_TAGGED_UNIONS`.")
     lines.append("pub const ALL_INLINE_STRUCTS: &[&InlineMeta] = &[")
     for (name, _) in inline_structs:
         lines.append(f"    &{name.upper()}_INLINE,")
@@ -636,6 +680,7 @@ if __name__ == "__main__":
     components, enums, inline_structs = collect(repo)
     emit(components, enums, inline_structs, repo / "src/protocol/ui/schema/data.rs")
     print(
-        f"Emitted {len(components)} components, {len(enums)} enums, "
+        f"Emitted {len(components)} components, {len(enums['catalog'])} catalog enums "
+        f"({len(enums['all'])} wire enums), "
         f"{len(inline_structs)} inline structs"
     )

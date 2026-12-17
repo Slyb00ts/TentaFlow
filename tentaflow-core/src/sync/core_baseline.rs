@@ -1253,6 +1253,9 @@ pub fn import_baseline(
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         report
     };
+    // The merge replaced accounts, roles and memberships, which the addon
+    // permission checker holds in memory.
+    crate::addon::permissions::refresh_global_identity();
 
     finish_post_commit(db, &snapshot.epoch, donor_node_id)?;
 

@@ -508,6 +508,14 @@ wasmtime-wasi = { version = "29", optional = true }
 
 Wszystkie host functions operuja na **liniowej pamieci WASM** - stringi/dane przekazywane jako `(ptr, len)` do guest memory, wyniki pisane do guest-allocated bufora.
 
+**Aktualny kontrakt:** `tentaflow-core/docs/ADDON_HOST_FUNCTIONS.md` (sygnatury,
+eksporty `on_request` / `on_event`, kody bledow) oraz typy CBOR w
+`tentaflow-sdk-spec/src/protocol/`. Wejscia i wyjscia strukturalne to CBOR z
+kluczami liczbowymi i enumami jako liczby (`ADDON_WIRE_REV` = 2); tresc
+dowolna to `Value` / `CborMap`. Funkcje ponizej, ktore przyjmuja JSON
+(`llm_generate_stream`, `llm_embeddings`, UI, Audio, Timer), nie istnieja w
+ABI; obowiazuja tylko sygnatury z dokumentu kontraktu.
+
 ### Konwencje ABI
 
 ```
@@ -527,16 +535,11 @@ Jesli bufor za maly: zwraca wymagany rozmiar (addon realokuje i ponawia).
 ### 3.1 LLM API
 
 ```rust
-// Generowanie tekstu (synchroniczne - blokuje guest)
-// prompt_ptr/len: wskaznik do UTF-8 stringa z promptem
-// model_ptr/len: opcjonalna nazwa modelu (0,0 = domyslny)
-// options_ptr/len: JSON z opcjami {temperature, max_tokens, ...}
-// out_ptr/out_cap: bufor na odpowiedz
-// out_len_ptr: ile bajtow zapisano
+// Generowanie tekstu albo embeddingu (synchroniczne - blokuje guest)
+// in: CBOR LlmGenerateInput {0: prompt, 1?: model, 2: LlmOptions}
+// out: CBOR LlmGenerateOutput {0?: text, 1?: embedding}
 fn llm_generate(
-    prompt_ptr: i32, prompt_len: i32,
-    model_ptr: i32, model_len: i32,
-    options_ptr: i32, options_len: i32,
+    in_ptr: i32, in_len: i32,
     out_ptr: i32, out_cap: i32,
     out_len_ptr: i32,
 ) -> i32;
@@ -580,7 +583,7 @@ fn storage_delete(
 // Lista kluczy z opcjonalnym prefixem
 fn storage_list(
     prefix_ptr: i32, prefix_len: i32,  // 0,0 = wszystkie
-    out_ptr: i32, out_cap: i32,        // JSON array of strings
+    out_ptr: i32, out_cap: i32,        // CBOR StorageListOutput {0: [klucz]}
     out_len_ptr: i32,
 ) -> i32;
 ```
@@ -589,10 +592,9 @@ fn storage_list(
 
 ```rust
 // HTTP request przez Core proxy (z audit logowaniem)
-// request_json: {method, url, headers: {}, body: "", timeout_ms: 30000}
 fn http_request(
-    request_json_ptr: i32, request_json_len: i32,
-    out_ptr: i32, out_cap: i32,    // JSON: {status, headers: {}, body: ""}
+    in_ptr: i32, in_len: i32,      // CBOR HttpRequestInput {0: method, 1: url, 2: headers, 3?: body, 4?: timeout_ms}
+    out_ptr: i32, out_cap: i32,    // CBOR HttpResponseOutput {0: status, 1: headers, 2: body, 3?: error}
     out_len_ptr: i32,
 ) -> i32;
 ```
@@ -600,18 +602,16 @@ fn http_request(
 ### 3.4 Event API
 
 ```rust
-// Subskrybuj event type. Core wywola guest export `on_event(event_json_ptr, event_json_len)`.
+// Subskrybuj event type. Core wywola guest export `on_event(in_ptr, in_len)` z CBOR EventDelivery.
 fn event_subscribe(
-    event_type_ptr: i32, event_type_len: i32,
-    filter_json_ptr: i32, filter_json_len: i32,  // 0,0 = brak filtra
+    in_ptr: i32, in_len: i32,  // CBOR EventSubscribeInput {0: event_type, 1?: filter}
 ) -> i32;  // subscription_id lub blad
 
 fn event_unsubscribe(subscription_id: i32) -> i32;
 
 // Publikuj event (jesli addon ma uprawnienia 'events' z access_level 'rw')
 fn event_publish(
-    event_type_ptr: i32, event_type_len: i32,
-    payload_json_ptr: i32, payload_json_len: i32,
+    in_ptr: i32, in_len: i32,  // CBOR EventPublishInput {0: event_type, 1: payload}
 ) -> i32;
 ```
 
@@ -666,16 +666,15 @@ fn audio_play(
 ```rust
 // Pobierz info o aktualnym uzytkowniku
 fn user_get_current(
-    out_ptr: i32, out_cap: i32,  // JSON: {id, username, display_name, email, groups: [...]}
+    out_ptr: i32, out_cap: i32,  // CBOR UserInfoOutput {0?: id, 1: username, 2?: display_name, 3?: email, 4: groups}
     out_len_ptr: i32,
 ) -> i32;
 
-// Sprawdz uprawnienie
+// Sprawdz uprawnienie (bez poziomow dostepu)
 fn user_check_permission(
     permission_type_ptr: i32, permission_type_len: i32,
-    resource_ptr: i32, resource_len: i32,
-    access_level_ptr: i32, access_level_len: i32,  // "ro", "rw", "rwd"
-) -> i32;  // 0 = granted, -1 = denied
+    resource_ptr: i32, resource_len: i32,  // 0,0 = bez zasobu
+) -> i32;  // 0 = granted, ABI_ERR_PERMISSION = denied
 ```
 
 ### 3.8 Secrets API
@@ -723,8 +722,11 @@ fn on_stop() -> i32;
 
 // Opcjonalne:
 fn on_upgrade(old_version_ptr: i32, old_version_len: i32) -> i32;
-fn on_event(event_json_ptr: i32, event_json_len: i32) -> i32;
-fn on_request(request_json_ptr: i32, request_json_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
+fn on_event(in_ptr: i32, in_len: i32) -> i32;  // CBOR EventDelivery
+// CBOR ToolRequest {0: tool, 1: params, 2: user_id, 3?: idempotency_key};
+// odpowiedz: jedna wartosc CBOR, kod 3 = za maly bufor (Core ponawia)
+fn on_request(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
+// The tentaflow.wire_rev custom section contains ADDON_WIRE_REV as u32 LE.
 fn on_stream_chunk(callback_id: i32, chunk_ptr: i32, chunk_len: i32) -> i32;
 fn on_audio_chunk(stream_id: i32, pcm_ptr: i32, pcm_len: i32, sample_rate: i32) -> i32;
 fn on_timer(timer_id: i32) -> i32;

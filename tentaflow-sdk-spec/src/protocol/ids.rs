@@ -1,7 +1,7 @@
 // =============================================================================
 // File: protocol/ids.rs - fixed-size binary identifier newtypes
 // Purpose: typed wrappers for bstr 16 IDs (SessionId, TraceId, NodeId,
-// DeviceId, ClientActionId) and bstr 32 (Hash32 for capability hashes).
+// DeviceId, ClientActionId, IdempotencyKey) and bstr 32 (Hash32 for capability hashes).
 // Decoder rejects wrong-length byte strings.
 // =============================================================================
 
@@ -73,6 +73,11 @@ fixed_bstr_newtype!(
     ClientActionId,
     16,
     "Idempotency key for an Action submitted by the client."
+);
+fixed_bstr_newtype!(
+    IdempotencyKey,
+    16,
+    "Idempotency key of a mutating server-function call: 8 bytes of issue time (ms, big endian) and 8 random bytes."
 );
 fixed_bstr_newtype!(
     Hash32,

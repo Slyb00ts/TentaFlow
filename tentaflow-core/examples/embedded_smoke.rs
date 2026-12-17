@@ -65,7 +65,6 @@ async fn run_whisper(
             .transcribe(TranscribeParams {
                 audio_data: std::sync::Arc::from(audio_data.into_boxed_slice()),
                 language: None,
-                translate: false,
                 word_timestamps: false,
                 temperature: None,
                 no_speech_threshold: None,

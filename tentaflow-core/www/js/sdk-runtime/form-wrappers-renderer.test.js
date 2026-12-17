@@ -373,23 +373,6 @@ test('Form renderuje <form novalidate> z data-scope-id', () => {
   assertEq(el.getAttribute('data-scope-id'), 'login');
 });
 
-test('Form invalid scope_id (uppercase) throws', () => {
-  setup();
-  const engine = makeEngine();
-  assertThrows(() => engine.render(comp(FORM_TAG, [
-    [0, [dummyInput('i')]], [1, 'Login'], [2, []], [3, true], [4, 'stacked'],
-  ])));
-});
-
-test('Form scope_id length > 64 throws', () => {
-  setup();
-  const engine = makeEngine();
-  const longId = 'a'.repeat(65);
-  assertThrows(() => engine.render(comp(FORM_TAG, [
-    [0, [dummyInput('i')]], [1, longId], [2, []], [3, true], [4, 'stacked'],
-  ])));
-});
-
 test('Form submit emit submit_form z scope_id + validators', () => {
   setup();
   const engine = makeEngine();

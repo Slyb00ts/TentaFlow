@@ -13,7 +13,7 @@ use tentaflow_addon_sdk::ui_v1::{
     self as ui, backend, backend_kv, bound, lit, local, state_path,
 };
 use tentaflow_addon_sdk::ui_v1::{
-    BindRef, CachePolicy, CborMap, Component, EventKind, FailurePolicy, Handler, HandlerMap,
+    ActionLane, BindRef, CachePolicy, CborMap, Component, EventKind, FailurePolicy, Handler, HandlerMap,
     Heading, LocalAction, PatchOp, PatchOpKind, PathSegment, SlotContent, SlotDecl,
     SlotDefault, SlotSemantics, SlotVisibility, StateEntry, StatePatch, StatePath, TestId,
     Text, TextStyle, Tone, UiPayload, Value,
@@ -38,6 +38,7 @@ fn sample_text() -> Component {
         max_lines: Some(3),
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component("txt-1")
     .expect("Text into_component")
@@ -69,6 +70,8 @@ fn sample_heading() -> Component {
             ]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c.test_id = Some(TestId::new("hd-test").expect("test id"));
@@ -80,7 +83,7 @@ fn text_component_matches_csharp_golden() {
     let bytes = encode(&sample_text());
     assert_eq!(
         hex(&bytes),
-        "a30019020101657478742d3102a400a2646b696e64676c69746572616c6576616c75656548656c6c6f0164626f647902677072696d6172790503"
+        "a30019020101657478742d3102a400a20000016548656c6c6f010702010503"
     );
     tentaflow_sdk_spec::validate_canonical(&bytes).expect("canonical CBOR");
 
@@ -100,7 +103,7 @@ fn heading_with_handler_matches_csharp_golden() {
     let bytes = encode(&sample_heading());
     assert_eq!(
         hex(&bytes),
-        "a500190202016468642d3102a200a2646b696e6465626f756e64647061746882a2646b696e64636b65796576616c7565657469746c65a2646b696e6465696e6465786576616c756502010203a165636c69636ba4646b696e64676261636b656e6466706172616d73a26261616178627a7a0969616374696f6e5f696465646f2d69746a6f6e5f6661696c757265a1646b696e6465746f617374076768642d74657374"
+        "a500190202016468642d3102a200a200010182657469746c6502010203a100a400010165646f2d697402a26261616178627a7a0904a10000076768642d74657374"
     );
     tentaflow_sdk_spec::validate_canonical(&bytes).expect("canonical CBOR");
 
@@ -135,7 +138,7 @@ fn slot_content_payload_matches_csharp_golden() {
     let bytes = encode(&payload);
     assert_eq!(
         hex(&bytes),
-        "82190110a6006c68656c6c6f2d646f746e657401646d61696e02070367636f6e74656e7404a30019020101657478742d3102a400a2646b696e64676c69746572616c6576616c75656548656c6c6f0164626f647902677072696d61727905030581a20081a2646b696e64636b65796576616c756565726561647901f5"
+        "82190110a6006c68656c6c6f2d646f746e657401646d61696e02070367636f6e74656e7404a30019020101657478742d3102a400a20000016548656c6c6f0107020105030581a2008165726561647901f5"
     );
     tentaflow_sdk_spec::validate_canonical(&bytes).expect("canonical CBOR");
 
@@ -169,7 +172,7 @@ fn state_patch_payload_matches_csharp_golden() {
     let bytes = encode(&payload);
     assert_eq!(
         hex(&bytes),
-        "82190121a6006c68656c6c6f2d646f746e657401646d61696e0207030304040583a20081a2646b696e64636b65796576616c756565636f756e7401a2646b696e6469696e6372656d656e746564656c746121a20081a2646b696e64636b65796576616c7565656974656d7301a2646b696e646c617070656e645f61727261796576616c7565636e6577a20081a2646b696e64636b65796576616c756563746d7001a1646b696e646664656c657465"
+        "82190121a6006c68656c6c6f2d646f746e657401646d61696e0207030304040583a2008165636f756e7401a200070121a20081656974656d7301a2000201636e6577a2008163746d7001a10001"
     );
     tentaflow_sdk_spec::validate_canonical(&bytes).expect("canonical CBOR");
 
@@ -203,12 +206,21 @@ fn panel_shell_built_from_typed_bindings_round_trips() {
             cache_policy: CachePolicy::TtlSeconds { value: 60 },
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
+            owner: None,
         }],
         initial_state: vec![StateEntry {
             path: state_path("count"),
             value: Value::U64(42),
         }],
         initial_commands: vec![],
+        ui: None,
+        templates: Vec::new(),
+        collections: Vec::new(),
+        i18n: None,
+        shortcuts: Vec::new(),
+        palette: None,
+        client: None,
+        client_unavailable: None,
     });
 
     let bytes = encode(&payload);
@@ -258,3 +270,71 @@ fn state_path_and_bind_helpers() {
         BindRef::Bound(StatePath::new(vec![PathSegment::Key("items".into())]))
     );
 }
+
+#[test]
+fn panel_open_context_reads_cursors_and_skips_unknown_keys() {
+    use tentaflow_addon_sdk::ui_v1::{
+        CollectionCursor, PanelOpenContext, StateEntry, Value, Viewport,
+    };
+    let ctx = PanelOpenContext {
+        user_id: "u1".into(),
+        locale: "pl".into(),
+        theme: "dark".into(),
+        viewport: Viewport { width_px: 1280, height_px: 800, density: 2.0 },
+        deep_link: None,
+        prefers_reduced_motion: false,
+        prefers_high_contrast: false,
+        assigned_epoch: 7,
+        collection_cursors: vec![CollectionCursor { collection_id: "notes".into(), seq: 42 }],
+        ui_state: vec![StateEntry {
+            path: ui::state_path("__ui.active_tab"),
+            value: Value::Text("n1".into()),
+        }],
+    };
+    let bytes = encode(&ctx);
+    assert_eq!(ui::decode_panel_open_context(&bytes), Some(ctx.clone()));
+
+    // A newer host may add keys; the map head grows by one and an unknown
+    // key 99 follows. The addon must still read what it knows.
+    assert!((0xa1..0xb7).contains(&bytes[0]), "a short map head expected");
+    let mut newer = vec![bytes[0] + 1];
+    newer.extend_from_slice(&bytes[1..]);
+    newer.extend_from_slice(&[0x18, 99, 0x63, b'n', b'e', b'w']);
+    let read = ui::decode_panel_open_context(&newer).expect("unknown key skipped");
+    assert_eq!(read.collection_cursors[0].seq, 42);
+    assert_eq!(read.locale, "pl");
+    assert_eq!(
+        ui::panel_ui_value(&read, "__ui.active_tab"),
+        Some(&Value::Text("n1".into()))
+    );
+    assert_eq!(ui::panel_ui_value(&read, "__ui.tabs"), None);
+
+    assert_eq!(ui::panel_open_context(0, 0), None, "no context from the host");
+}
+
+#[test]
+fn render_to_audience_is_the_canonical_array_the_host_decodes() {
+    let bytes = ui::encode_audience(&["alice", "bob"]).expect("two users");
+    // 0x82 = array(2), then two text strings - what `decode_audience` reads.
+    assert_eq!(hex(&bytes), "8265616c69636563626f62");
+    tentaflow_sdk_spec::validate_canonical(&bytes).expect("canonical CBOR");
+    let read: Vec<String> = minicbor::decode(&bytes).expect("decodes as Vec<String>");
+    assert_eq!(read, vec!["alice".to_owned(), "bob".to_owned()]);
+
+    let full: Vec<String> = (0..ui::RENDER_AUDIENCE_MAX).map(|i| format!("u{i}")).collect();
+    let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+    assert!(ui::encode_audience(&refs).is_ok(), "the host cap itself is allowed");
+}
+
+#[test]
+fn render_to_refuses_an_audience_the_host_would_refuse() {
+    assert!(matches!(ui::encode_audience(&[]), Err(ui::UiRenderError::Encode(_))));
+    assert!(matches!(
+        ui::encode_audience(&["alice", ""]),
+        Err(ui::UiRenderError::Encode(_))
+    ));
+    let over: Vec<String> = (0..=ui::RENDER_AUDIENCE_MAX).map(|i| format!("u{i}")).collect();
+    let refs: Vec<&str> = over.iter().map(String::as_str).collect();
+    assert!(matches!(ui::encode_audience(&refs), Err(ui::UiRenderError::Encode(_))));
+}
+

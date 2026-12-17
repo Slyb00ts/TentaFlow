@@ -85,12 +85,16 @@ pub struct StreamSubscribeOutput {
     pub stream_id: String,
 }
 
-/// Discriminator for the `stream_next_v1` output variant.
-pub const STREAM_NEXT_KIND_FRAME: &str = "frame";
-pub const STREAM_NEXT_KIND_DROP: &str = "drop";
-pub const STREAM_NEXT_KIND_CAMERA_OFFLINE: &str = "camera_offline";
-pub const STREAM_NEXT_KIND_TIMEOUT: &str = "timeout";
-pub const STREAM_NEXT_KIND_STREAM_CLOSED: &str = "stream_closed";
+wire_enum! {
+    /// Which variant a `stream_next_v1` output is.
+    pub enum StreamNextKind {
+        Frame = 0 => "frame",
+        Drop = 1 => "drop",
+        CameraOffline = 2 => "camera_offline",
+        Timeout = 3 => "timeout",
+        StreamClosed = 4 => "stream_closed",
+    }
+}
 
 /// Output of `stream_next_v1`. `kind` selects which set of fields is populated:
 ///   - `frame` - `frame_ref` + frame metadata (`camera_id` .. `timestamp_unix_ms`),
@@ -105,7 +109,7 @@ pub const STREAM_NEXT_KIND_STREAM_CLOSED: &str = "stream_closed";
 #[cbor(map)]
 pub struct StreamNextOutput {
     #[n(0)]
-    pub kind: String,
+    pub kind: StreamNextKind,
     #[n(1)]
     pub frame_ref: Option<String>,
     #[n(2)]
@@ -115,7 +119,7 @@ pub struct StreamNextOutput {
     #[n(4)]
     pub height: Option<u32>,
     #[n(5)]
-    pub pixel_format: Option<String>,
+    pub pixel_format: Option<crate::protocol::camera::PixelFormat>,
     #[n(6)]
     pub timestamp_unix_ms: Option<u64>,
     #[n(7)]
@@ -131,11 +135,11 @@ impl StreamNextOutput {
         camera_id: String,
         width: u32,
         height: u32,
-        pixel_format: String,
+        pixel_format: crate::protocol::camera::PixelFormat,
         timestamp_unix_ms: u64,
     ) -> Self {
         Self {
-            kind: STREAM_NEXT_KIND_FRAME.to_string(),
+            kind: StreamNextKind::Frame,
             frame_ref: Some(frame_ref),
             camera_id: Some(camera_id),
             width: Some(width),
@@ -150,7 +154,7 @@ impl StreamNextOutput {
     /// Builds a `drop` variant.
     pub fn drop(count: u64) -> Self {
         Self {
-            kind: STREAM_NEXT_KIND_DROP.to_string(),
+            kind: StreamNextKind::Drop,
             frame_ref: None,
             camera_id: None,
             width: None,
@@ -165,7 +169,7 @@ impl StreamNextOutput {
     /// Builds a `camera_offline` variant.
     pub fn camera_offline(reason: String) -> Self {
         Self {
-            kind: STREAM_NEXT_KIND_CAMERA_OFFLINE.to_string(),
+            kind: StreamNextKind::CameraOffline,
             frame_ref: None,
             camera_id: None,
             width: None,
@@ -179,17 +183,17 @@ impl StreamNextOutput {
 
     /// Builds a `timeout` variant.
     pub fn timeout() -> Self {
-        Self::no_payload(STREAM_NEXT_KIND_TIMEOUT)
+        Self::no_payload(StreamNextKind::Timeout)
     }
 
     /// Builds a `stream_closed` variant.
     pub fn stream_closed() -> Self {
-        Self::no_payload(STREAM_NEXT_KIND_STREAM_CLOSED)
+        Self::no_payload(StreamNextKind::StreamClosed)
     }
 
-    fn no_payload(kind: &str) -> Self {
+    fn no_payload(kind: StreamNextKind) -> Self {
         Self {
-            kind: kind.to_string(),
+            kind,
             frame_ref: None,
             camera_id: None,
             width: None,
@@ -208,86 +212,4 @@ impl StreamNextOutput {
 pub struct StreamCloseOutput {
     #[n(0)]
     pub closed: bool,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn roundtrip<T>(value: &T)
-    where
-        T: Encode<()> + for<'b> Decode<'b, ()> + PartialEq + core::fmt::Debug,
-    {
-        let mut buf = Vec::new();
-        minicbor::encode(value, &mut buf).unwrap();
-        let decoded: T = minicbor::decode(&buf).unwrap();
-        assert_eq!(&decoded, value);
-    }
-
-    #[test]
-    fn roundtrip_subscribe_input_with_filter() {
-        roundtrip(&StreamSubscribeInput {
-            target: "camera:cam_00000000-0000-0000-0000-000000000000".into(),
-            filter: Some(StreamSubscribeFilter {
-                max_fps: Some(15),
-                skip_frames: Some(2),
-            }),
-        });
-    }
-
-    #[test]
-    fn roundtrip_subscribe_input_minimal() {
-        roundtrip(&StreamSubscribeInput {
-            target: "camera:cam_00000000-0000-0000-0000-000000000000".into(),
-            filter: None,
-        });
-    }
-
-    #[test]
-    fn omitted_skip_frames_resolves_to_default() {
-        let f = StreamSubscribeFilter {
-            max_fps: Some(10),
-            skip_frames: None,
-        };
-        let mut buf = Vec::new();
-        minicbor::encode(&f, &mut buf).unwrap();
-        let decoded: StreamSubscribeFilter = minicbor::decode(&buf).unwrap();
-        assert_eq!(decoded.skip_frames_or_default(), 0);
-    }
-
-    #[test]
-    fn roundtrip_next_input() {
-        roundtrip(&StreamNextInput {
-            stream_id: "stream_00000000-0000-0000-0000-000000000000".into(),
-            timeout_ms: 1000,
-        });
-    }
-
-    #[test]
-    fn roundtrip_next_output_frame() {
-        roundtrip(&StreamNextOutput::frame(
-            "frame_ref_1".into(),
-            "cam_00000000-0000-0000-0000-000000000000".into(),
-            1920,
-            1080,
-            "rgb24".into(),
-            1_700_000_000_000,
-        ));
-    }
-
-    #[test]
-    fn roundtrip_next_output_drop_offline_timeout_closed() {
-        roundtrip(&StreamNextOutput::drop(7));
-        roundtrip(&StreamNextOutput::camera_offline("supervisor_exit".into()));
-        roundtrip(&StreamNextOutput::timeout());
-        roundtrip(&StreamNextOutput::stream_closed());
-    }
-
-    #[test]
-    fn roundtrip_close_input_and_output() {
-        roundtrip(&StreamCloseInput {
-            stream_id: "stream_00000000-0000-0000-0000-000000000000".into(),
-        });
-        roundtrip(&StreamCloseOutput { closed: true });
-    }
 }

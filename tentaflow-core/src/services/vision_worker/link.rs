@@ -142,7 +142,7 @@ impl CameraAssignment {
     /// session-vendor translation the runtime add path applies).
     #[cfg(feature = "camera")]
     pub fn from_row(row: &crate::db::repository::CameraRow) -> Self {
-        let vendor = if row.vendor == "onvif" {
+        let vendor = if row.vendor == tentaflow_sdk_spec::CameraVendor::Onvif {
             "rtsp"
         } else {
             row.vendor.as_str()

@@ -27,6 +27,14 @@ pub type WasmLinker<T> = wasmi::Linker<T>;
 pub type WasmInstance = wasmi::Instance;
 pub type WasmCaller<'a, T> = wasmi::Caller<'a, T>;
 pub type WasmMemory = wasmi::Memory;
+/// Error a guest call returns (`TypedFunc::call`).
+pub type WasmError = wasmi::Error;
+
+/// wasmi has no epoch interruption, so no call ever stops on a deadline:
+/// on mobile a UI handler's time is measured, never cut off.
+pub fn is_deadline_trap(_error: &WasmError) -> bool {
+    false
+}
 
 // =============================================================================
 // Re-eksporty traitow potrzebnych w host functions

@@ -109,31 +109,22 @@ znaki diakrytyczne w formie prekomponowanej (ą, ć, ę, ł, ń, ó, ś, ź, ż 
 pojedyncze punkty kodowe Unicode, nie kombinacje bazowy-znak + akcent) - autor
 strony nie musi normalizować tekstu przed renderem.
 
-## Self-hosting fontów - dziś i plan
+## Self-hosting fontów
 
-Dziś Manrope ładuje się przez Google Fonts (`tentaflow-core/www/index.html:15`):
+Manrope i JetBrains Mono są serwowane z własnego originu dashboardu:
+`tentaflow-core/www/fonts/fonts.css` deklaruje `@font-face` (zmienna oś `wght`,
+`font-display: swap`) z osobnym plikiem woff2 na każdy podzbiór pisma
+(`unicode-range`: latin, latin-ext, cyrillic, greek, vietnamese, dla JetBrains
+Mono także cyrillic-ext), więc przeglądarka pobiera tylko podzbiory, których
+znaki są na stronie. Wersje, źródła i sumy kontrolne są w
+`www/fonts/VERSIONS.json`, licencje OFL 1.1 w `www/fonts/<rodzina>/OFL.txt`.
+CSP dashboardu ma `font-src 'self' data:`, więc strona nie pobierze fontu z
+obcego hosta. Każda strona HTML dashboardu (także fixture'y i okno eksportu
+PDF) linkuje `/fonts/fonts.css` zamiast Google Fonts.
 
-```html
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-```
-
-Zero `@font-face` w repozytorium - brak self-hostowanego fallbacku, brak plików
-fontów w `www/`. To jest ryzyko dla trzech scenariuszy, w których TentaFlow ma
-działać:
-
-- **Offline / PWA** - instalacja bez połączenia z internetem traci font (spada
-  na fallback systemowy), łamiąc spójność wizualną poza kontrolą aplikacji.
-- **ESP32-P4** - panel nie ma przeglądarki ani dostępu do Google Fonts; natywny
-  renderer musi mieć font zapisany lokalnie w firmware.
-- **Prywatność/sieć** - każde żądanie do `fonts.googleapis.com` to zależność
-  sieciowa i wyciek adresu IP do Google przy każdym starcie aplikacji.
-
-Plan (zgodny z `platform.esp32p4_tab5.fonts` w tokens.json: „Latin+Polish
-subset, 4 sizes × 2 weights"): self-hostować podzbiór Manrope ograniczony do
-alfabetu łacińskiego + polskich diakrytyków, resztę platform (web, mobile)
-serwować pełniejszym subsetem z własnej domeny zamiast Google Fonts, a na
-ESP32-P4 wbudować w firmware tylko 4 rozmiary × 2 wagi (nie całą skalę
-`TextStyle` × wszystkie wagi - panel dotykowy 720×1280 nie potrzebuje 15
+Na ESP32-P4 (zgodnie z `platform.esp32p4_tab5.fonts` w tokens.json: „Latin+Polish
+subset, 4 sizes × 2 weights") panel nie ma przeglądarki, więc firmware wbudowuje tylko 4 rozmiary × 2 wagi
+(nie całą skalę `TextStyle` × wszystkie wagi - panel dotykowy 720×1280 nie potrzebuje 15
 stylów w 5 wagach jednocześnie zapisanych we flashu).
 
 ## Checklist dla autora strony

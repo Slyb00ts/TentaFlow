@@ -11,9 +11,10 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef } from './bind-resolver.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 const SPARKLINE_VARIANTS = new Set(['line', 'area', 'bar']);
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 
 // Map SDK tone to tf-sparkline color role names
 const TONE_TO_COLOR = {
@@ -70,9 +71,8 @@ function renderSparkline(component, ctx) {
   const variant = requireEnum(ctx.readField(component.fields, 1), SPARKLINE_VARIANTS, 'Sparkline.variant');
   const tone = requireEnum(ctx.readField(component.fields, 2), TONES, 'Sparkline.tone');
   const widthPx = requireU16(ctx.readField(component.fields, 3), 'Sparkline.width_px');
-  if (widthPx === 0) throw new TypeError('Sparkline.width_px must be > 0');
   const heightPx = requireU16(ctx.readField(component.fields, 4), 'Sparkline.height_px');
-  if (heightPx === 0) throw new TypeError('Sparkline.height_px must be > 0');
+  checkLimits('Sparkline', { width_px: widthPx, height_px: heightPx });
   const showMinMax = requireBool(ctx.readField(component.fields, 5), 'Sparkline.show_min_max');
 
   const wrapper = document.createElement('span');

@@ -11,7 +11,8 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use tentaflow_sdk_spec::{RobotControlResponseWire, RobotDispatchInput};
+use tentaflow_sdk_spec::protocol::value_json::json_to_value;
+use tentaflow_sdk_spec::{RobotControlResponseWire, RobotDispatchInput, RobotRejectReason};
 
 use super::abi_helpers::PayloadKind;
 use super::cbor_io::{read_input_cbor, write_cbor_capped};
@@ -39,27 +40,37 @@ fn audit(state: &AddonState, resource: Option<&str>, result: &str, reason: Optio
     );
 }
 
-/// Stable refusal tag for the wire response (greppable, language-neutral).
-fn reject_tag(reason: &RejectReason) -> &'static str {
+fn wire_reject_reason(reason: &RejectReason) -> RobotRejectReason {
     match reason {
-        RejectReason::Expired => "expired",
-        RejectReason::FutureDated => "future_dated",
-        RejectReason::Malformed => "malformed",
-        RejectReason::MoveDurationTooLong => "move_duration_too_long",
-        RejectReason::PermissionDenied => "permission_denied",
-        RejectReason::EstopActive => "estop_active",
-        RejectReason::UntrustedPeer => "untrusted_peer",
-        RejectReason::UnknownRobot => "unknown_robot",
+        RejectReason::Expired => RobotRejectReason::Expired,
+        RejectReason::FutureDated => RobotRejectReason::FutureDated,
+        RejectReason::Malformed => RobotRejectReason::Malformed,
+        RejectReason::MoveDurationTooLong => RobotRejectReason::MoveDurationTooLong,
+        RejectReason::PermissionDenied => RobotRejectReason::PermissionDenied,
+        RejectReason::EstopActive => RobotRejectReason::EstopActive,
+        RejectReason::UntrustedPeer => RobotRejectReason::UntrustedPeer,
+        RejectReason::UnknownRobot => RobotRejectReason::UnknownRobot,
     }
 }
 
-fn to_wire_response(resp: RobotControlResponse) -> RobotControlResponseWire {
-    RobotControlResponseWire {
+/// The wire response, and whether the owner's result was dropped: the mesh
+/// response carries it as JSON text, and a text that does not parse as JSON
+/// never reaches the addon. The action has already run by then, so its
+/// outcome still does, without the result.
+fn to_wire_response(resp: RobotControlResponse) -> (RobotControlResponseWire, bool) {
+    let result = resp.result_json.as_deref().map(|text| {
+        serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|json| json_to_value(&json).ok())
+    });
+    let dropped = matches!(result, Some(None));
+    let wire = RobotControlResponseWire {
         ok: resp.ok,
-        result_json: resp.result_json,
-        rejected: resp.rejected.as_ref().map(|r| reject_tag(r).to_string()),
+        result: result.flatten(),
+        rejected: resp.rejected.as_ref().map(wire_reject_reason),
         error: resp.error,
-    }
+    };
+    (wire, dropped)
 }
 
 pub fn robot_dispatch_v1(
@@ -183,9 +194,14 @@ pub fn robot_dispatch_v1(
     } else {
         "error"
     };
-    audit(caller.data(), Some(&input.robot_id), outcome, None);
+    let (out, result_dropped) = to_wire_response(resp);
+    audit(
+        caller.data(),
+        Some(&input.robot_id),
+        outcome,
+        result_dropped.then_some("result_not_json"),
+    );
 
-    let out = to_wire_response(resp);
     write_cbor_capped(
         &memory,
         &mut caller,

@@ -216,10 +216,20 @@ const kbText = (bytes, lang) => {
   return decimals(kb, kb < 100 ? 1 : 0, lang);
 };
 
-/** "average / largest KB" of a row; `-` when no call carried a size. */
+/**
+ * Whether the mean of a row lies above its maximum. The mean covers every
+ * publish counted, refused ones included, while the maximum covers accepted
+ * records only, so a row that refused a larger publish can have both.
+ */
+export const meanAboveMax = (avg, max) => avg != null && max != null && Number(avg) > Number(max);
+
+/**
+ * "average / largest KB" of a row; `-` when no call carried a size. A mean
+ * above the maximum is marked with `*`, which the legend under the table explains.
+ */
 export function fmtSizes(avg, max, lang) {
   if (avg == null || max == null) return '-';
-  return `${kbText(avg, lang)} / ${kbText(max, lang)} KB`;
+  return `${kbText(avg, lang)} / ${kbText(max, lang)} KB${meanAboveMax(avg, max) ? ' *' : ''}`;
 }
 
 const two = (n) => String(n).padStart(2, '0');

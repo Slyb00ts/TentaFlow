@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Notatki · Stany (N09)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/notatki.css?v=7">
+<link rel="stylesheet" href="shared/n09.css?v=3">
+</head>
+<body class="nt-page">
+<script src="shared/sprite.js?v=2"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">N09</span><h2>Stany</h2>
+    <div class="desc">Sześć stanów jednego obszaru roboczego: pusty start, import sejfu, praca offline, indeksowanie po dużym wklejeniu, brak modelu i kosz.</div>
+    <!-- mockup only: scene switch and frame size switch -->
+    <div class="frame-tools">
+      <button class="btn btn-ghost btn-sm" type="button" data-scene-replay><svg class="icon"><use href="#i-refresh"/></svg>Od nowa</button>
+      <div class="segmented" role="group" aria-label="Stan ekranu (tylko mockup)">
+        <button type="button" data-scene-set="pusty" class="active">Pusty start</button>
+        <button type="button" data-scene-set="import">Import</button>
+        <button type="button" data-scene-set="offline">Offline</button>
+        <button type="button" data-scene-set="indeksowanie">Indeksowanie</button>
+        <button type="button" data-scene-set="brak-modelu">Brak modelu</button>
+        <button type="button" data-scene-set="kosz">Kosz</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Rozmiar ramki (tylko mockup)">
+        <button type="button" data-view-set="desktop" class="active"><svg class="icon"><use href="#i-monitor"/></svg>Desktop</button>
+        <button type="button" data-view-set="phone"><svg class="icon"><use href="#i-phone"/></svg>Telefon 390</button>
+      </div>
+    </div>
+  </div>
+  <div class="screen-frame" data-default-view="desktop">
+    <div class="app">
+      <!-- ===== TentaFlow chrome (copy verbatim): phone top bar, drawer scrim, global sidebar.
+           The sidebar collapses to an icon strip: .app[data-nt-nav="expanded|collapsed"], remembered for the whole set. ===== -->
+      <div class="mobile-bar"><button class="nav-toggle" type="button" aria-label="Menu TentaFlow"><svg class="icon icon-lg"><use href="#i-menu"/></svg></button><span class="mb-logo">TentaFlow</span><span class="mb-sep">·</span><span class="mb-title">Notatki</span><span class="mb-avatar">AK</span></div>
+      <div class="nav-scrim"></div>
+      <aside class="sidebar">
+        <div class="logo">
+          <span class="nt-nav-mark" aria-hidden="true">T</span><span class="name">TentaFlow</span>
+          <button class="nt-icon-btn" type="button" data-nt-toggle="nav" aria-label="Zwiń pasek TentaFlow" data-tip="Zwiń pasek TentaFlow" data-tip-pos="right"><svg class="icon"><use href="#i-nav-close"/></svg></button>
+        </div>
+        <div class="nav-section">
+          <div class="heading"><svg class="icon"><use href="#i-settings"/></svg>Ogólne</div>
+          <div class="nav-item" data-tip="Pulpit"><svg class="icon"><use href="#i-home"/></svg><span class="nt-nav-text">Pulpit</span></div>
+          <div class="nav-item" data-tip="Serwisy"><svg class="icon"><use href="#i-services"/></svg><span class="nt-nav-text">Serwisy</span></div>
+          <div class="nav-item" data-tip="Nody mesh"><svg class="icon"><use href="#i-cpu"/></svg><span class="nt-nav-text">Nody mesh</span></div>
+        </div>
+        <div class="nav-section">
+          <div class="heading"><svg class="icon"><use href="#i-activity"/></svg>Aplikacje</div>
+          <div class="nav-item active" data-tip="Notatki"><svg class="icon"><use href="#i-note"/></svg><span class="nt-nav-text">Notatki</span></div>
+          <div class="nav-item" data-tip="Projekty"><svg class="icon"><use href="#i-folder"/></svg><span class="nt-nav-text">Projekty</span></div>
+          <div class="nav-item" data-tip="ML Studio"><svg class="icon"><use href="#i-brain"/></svg><span class="nt-nav-text">ML Studio</span></div>
+          <div class="nav-item" data-tip="Benchmark Studio"><svg class="icon"><use href="#i-flask"/></svg><span class="nt-nav-text">Benchmark Studio</span></div>
+          <div class="nav-item" data-tip="Agenci"><svg class="icon"><use href="#i-bot"/></svg><span class="nt-nav-text">Agenci</span></div>
+          <div class="nav-item" data-tip="TentaQuant"><svg class="icon"><use href="#i-atom"/></svg><span class="nt-nav-text">TentaQuant</span></div>
+        </div>
+        <div class="nav-section">
+          <div class="heading"><svg class="icon"><use href="#i-users"/></svg>Zarządzanie</div>
+          <div class="nav-item" data-tip="Użytkownicy"><svg class="icon"><use href="#i-users"/></svg><span class="nt-nav-text">Użytkownicy</span></div>
+          <div class="nav-item" data-tip="Dziennik audytu"><svg class="icon"><use href="#i-audit"/></svg><span class="nt-nav-text">Dziennik audytu</span></div>
+        </div>
+        <div class="footer">
+          <div class="user-chip" data-tip="Anna Kowalska · Zespół Platformy AI" data-tip-pos="right"><div class="avatar">AK</div><div><div class="name-t">Anna Kowalska</div><div class="role">Zespół Platformy AI</div></div></div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- ===== Notatki workbench. Start state = these attributes (plus data-zone on phones).
+             Zones: side panel | work (top bar + panes) | context panel. There is no mode rail: Szukaj and Graf are tabs,
+             "Udostępnione mi" and "Kosz" are reached from Widoki. ===== -->
+        <div class="nt-shell" data-mode="notatki" data-side="open" data-ctx="open" data-focus="off" data-side-layout="stacked">
+
+          <!-- ----- Side panel: one pane per mode ----- -->
+          <aside class="nt-side" aria-label="Panel boczny">
+            <div class="nt-resize" data-resize="side"></div>
+
+            <!-- mode: notatki = tree (Widoki, Foldery, Tagi, Projekty) + note list; .nt-browse switches between
+                 "lista pod drzewkiem" and "lista obok drzewka" (.nt-shell[data-side-layout]) -->
+            <div class="nt-pane nt-browse" data-pane="notatki">
+              <header class="nt-side-head">
+                <span class="nt-side-title">Notatki</span>
+                <button class="nt-icon-btn is-accent" type="button" data-cmd="note.new" aria-label="Nowa notatka" data-tip="Nowa notatka"><svg class="icon"><use href="#i-plus"/></svg></button>
+                <button class="nt-icon-btn" type="button" data-cmd="side.layout" data-phone="hide" aria-label="Lista obok drzewka" data-tip="Lista obok drzewka"><svg class="icon"><use href="#i-layout-columns"/></svg></button>
+                <button class="nt-icon-btn" type="button" data-nt-toggle="side" aria-label="Zwiń panel boczny" data-tip="Zwiń panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              </header>
+              <button class="nt-jump" type="button" data-nt-palette-open aria-label="Szukaj lub przejdź do notatki"><svg class="icon"><use href="#i-search"/></svg><span>Szukaj lub przejdź do…</span><kbd data-kbd="Mod+K">Ctrl+K</kbd></button>
+              <div class="nt-nav">
+                <section class="nt-sec" data-sec="views" data-open="true">
+                  <button class="nt-sec-head" type="button" aria-expanded="true"><svg class="icon"><use href="#i-chevron-d"/></svg>Widoki</button>
+                  <div class="nt-sec-body">
+                    <button class="nt-nav-item active" type="button" data-scope="view:all"><svg class="icon"><use href="#i-file-text"/></svg><span class="nt-nav-label">Wszystkie</span><span class="nt-nav-count" data-count="view:all">2 431</span></button>
+                    <button class="nt-nav-item" type="button" data-scope="view:pinned"><svg class="icon"><use href="#i-pin"/></svg><span class="nt-nav-label">Przypięte</span><span class="nt-nav-count" data-count="view:pinned">6</span></button>
+                    <button class="nt-nav-item" type="button" data-scope="view:recent"><svg class="icon"><use href="#i-clock"/></svg><span class="nt-nav-label">Ostatnie</span></button>
+                    <button class="nt-nav-item" type="button" data-mode-set="udostepnione"><svg class="icon"><use href="#i-inbox"/></svg><span class="nt-nav-label">Udostępnione mi</span><span class="nt-nav-count" data-count="view:shared">14</span></button>
+                    <button class="nt-nav-item" type="button" data-mode-set="kosz"><svg class="icon"><use href="#i-trash"/></svg><span class="nt-nav-label">Kosz</span><span class="nt-nav-count" data-count="view:trash">3</span></button>
+                  </div>
+                </section>
+                <!-- Foldery: "+" creates a folder in place (under the selected one); rows carry a menu and accept dragged notes -->
+                <section class="nt-sec" data-sec="folders" data-open="true">
+                  <button class="nt-sec-head" type="button" aria-expanded="true"><svg class="icon"><use href="#i-chevron-d"/></svg>Foldery</button>
+                  <button class="nt-icon-btn nt-sec-act" type="button" data-cmd="folder.new" aria-label="Nowy folder" data-tip="Nowy folder"><svg class="icon"><use href="#i-plus"/></svg></button>
+                  <div class="nt-sec-body" data-nt-render="folders"><!-- tree with counts, rendered from NT_DATA.folders --></div>
+                </section>
+                <!-- Tagi: "+" adds a tag to the open note; chips carry a menu (rename, merge, delete) and accept dragged notes -->
+                <section class="nt-sec" data-sec="tags" data-open="true">
+                  <button class="nt-sec-head" type="button" aria-expanded="true"><svg class="icon"><use href="#i-chevron-d"/></svg>Tagi</button>
+                  <button class="nt-icon-btn nt-sec-act" type="button" data-cmd="tag.add" aria-label="Dodaj tag do otwartej notatki" aria-haspopup="dialog" data-tip="Dodaj tag do notatki"><svg class="icon"><use href="#i-plus"/></svg></button>
+                  <div class="nt-sec-body nt-tagcloud" data-nt-render="tags"><!-- chips of the tags in use, rendered from NT_DATA.tags --></div>
+                </section>
+                <!-- Projekty: come from the Projekty addon (no "+"); without the addon this section does not exist -->
+                <section class="nt-sec" data-sec="projects" data-open="true">
+                  <button class="nt-sec-head" type="button" aria-expanded="true"><svg class="icon"><use href="#i-chevron-d"/></svg>Projekty</button>
+                  <span class="nt-icon-btn nt-sec-act is-info" tabindex="0" role="note" aria-label="Skąd biorą się projekty" data-tip-wide data-tip="Projekty pochodzą z aplikacji Projekty. Notatkę podpinasz z jej nagłówka albo przeciągając ją tutaj z listy."><svg class="icon"><use href="#i-info"/></svg></span>
+                  <div class="nt-sec-body" data-nt-render="projects"><!-- projects of the Projekty addon --></div>
+                </section>
+              </div>
+              <div class="nt-resize" data-resize="nav"></div>
+              <div class="nt-resize" data-resize="tree"></div>
+              <div class="nt-listbox">
+                <div class="nt-list-head"><span class="nt-list-title" data-nt="list-title">Wszystkie notatki</span><span class="nt-list-count" data-nt="list-count">2 431</span></div>
+                <div class="nt-list-tools">
+                  <label class="search-box nt-filter"><svg class="icon"><use href="#i-filter"/></svg><input type="text" data-nt-filter placeholder="Filtruj" aria-label="Filtruj listę notatek" autocomplete="off" spellcheck="false"><button class="nt-filter-clear" type="button" aria-label="Wyczyść filtr"><svg class="icon"><use href="#i-x"/></svg></button></label>
+                  <button class="nt-icon-btn" type="button" data-nt-menu="sort" data-menu-align="end" aria-label="Sortowanie" aria-haspopup="menu" data-tip="Sortowanie"><svg class="icon"><use href="#i-sort"/></svg></button>
+                </div>
+                <div class="nt-list-tags" data-nt="list-tags" aria-label="Tagi w tym zakresie" hidden><!-- tags used in the selected folder or project, as quick filters --></div>
+                <div class="nt-list" data-nt-list="main" data-scope="view:all" data-sort="modified" aria-label="Lista notatek"><!-- virtualized rows, draggable onto folders, tags and projects --></div>
+              </div>
+            </div>
+
+            <!-- mode: szukaj = local filters of the result list -->
+            <div class="nt-pane" data-pane="szukaj">
+              <header class="nt-side-head has-back">
+                <button class="nt-icon-btn" type="button" data-mode-set="notatki" aria-label="Wróć do drzewka" data-tip="Wróć do drzewka"><svg class="icon"><use href="#i-arrow-l"/></svg></button>
+                <span class="nt-side-title">Szukaj</span>
+                <button class="nt-icon-btn" type="button" data-nt-toggle="side" aria-label="Zwiń panel boczny" data-tip="Zwiń panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              </header>
+              <div class="nt-side-scroll">
+                <div class="nt-fgroup" data-projects-only>
+                  <div class="nt-fgroup-title">Zakres</div>
+                  <div class="segmented" role="group" aria-label="Zakres wyszukiwania">
+                    <button type="button" class="active">Notatki</button>
+                    <a href="n05-szukaj.html"><!-- otwiera: N05 -->Notatki + projekty</a>
+                  </div>
+                </div>
+                <div class="nt-fgroup">
+                  <div class="nt-fgroup-title">Tagi</div>
+                  <div class="nt-tagcloud">
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:spotkanie">spotkanie</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:decyzja">decyzja</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:rag">rag</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:tentagraf">tentagraf</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:vllm">vllm</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:przetarg">przetarg</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:pomysł">pomysł</button>
+                    <button class="nt-tagchip" type="button" data-list="search" data-list-filter="tag:do-zrobienia">do-zrobienia</button>
+                  </div>
+                </div>
+                <div class="nt-fgroup">
+                  <div class="nt-fgroup-title">Foldery</div>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="folder:praca"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Praca<span class="nt-nav-count" data-count="folder:praca">1 580</span></button>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="folder:dziennik"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Dziennik<span class="nt-nav-count" data-count="folder:dziennik">460</span></button>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="folder:pomysly"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Pomysły<span class="nt-nav-count" data-count="folder:pomysly">234</span></button>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="folder:osobiste"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Osobiste<span class="nt-nav-count" data-count="folder:osobiste">157</span></button>
+                </div>
+                <div class="nt-fgroup">
+                  <div class="nt-fgroup-title">Właściwości</div>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="flag:shared"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Udostępnione</button>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="flag:image"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Ma obraz</button>
+                  <button class="nt-check-row" type="button" role="checkbox" aria-checked="false" data-list="search" data-list-filter="flag:project"><span class="nt-box"><svg class="icon"><use href="#i-check"/></svg></span>Podpięte do projektu</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- mode: graf = what the map shows; the full filter set lives on N04 -->
+            <div class="nt-pane" data-pane="graf">
+              <header class="nt-side-head has-back">
+                <button class="nt-icon-btn" type="button" data-mode-set="notatki" aria-label="Wróć do drzewka" data-tip="Wróć do drzewka"><svg class="icon"><use href="#i-arrow-l"/></svg></button>
+                <span class="nt-side-title">Graf</span>
+                <button class="nt-icon-btn" type="button" data-nt-toggle="side" aria-label="Zwiń panel boczny" data-tip="Zwiń panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              </header>
+              <div class="nt-side-scroll">
+                <p class="nt-side-sub">Mapa pokazuje notatki pisane w ostatnich tygodniach razem z tagami<span data-projects-only> i projektami</span>. Najedź na węzeł, aby zobaczyć jego połączenia; kliknięcie otwiera notatkę w nowej karcie.</p>
+                <div class="nt-fgroup">
+                  <div class="nt-fgroup-title">Rodzaje węzłów</div>
+                  <div class="nt-check-row"><span class="nt-kdot" data-kind="note"></span>Notatki<span class="nt-nav-count" data-count="view:all">2 431</span></div>
+                  <div class="nt-check-row"><span class="nt-kdot" data-kind="tag"></span>Tagi<span class="nt-nav-count">8</span></div>
+                  <div class="nt-check-row" data-projects-only><span class="nt-kdot" data-kind="project"></span>Projekty<span class="nt-nav-count">3</span></div>
+                  <div class="nt-check-row"><span class="nt-kdot" data-kind="person"></span>Osoby<span class="nt-nav-count">5</span></div>
+                </div>
+              </div>
+              <div class="nt-side-foot"><span>Warstwy, filtry i oś czasu</span><a class="btn btn-sm" href="n04-graf.html">Pełny graf<svg class="icon"><use href="#i-arrow-r"/></svg></a></div>
+            </div>
+
+            <!-- mode: udostepnione = notes owned by other people (entered from Widoki) -->
+            <div class="nt-pane" data-pane="udostepnione">
+              <header class="nt-side-head has-back">
+                <button class="nt-icon-btn" type="button" data-mode-set="notatki" aria-label="Wróć do drzewka" data-tip="Wróć do drzewka"><svg class="icon"><use href="#i-arrow-l"/></svg></button>
+                <span class="nt-side-title">Udostępnione mi</span>
+                <button class="nt-icon-btn" type="button" data-nt-toggle="side" aria-label="Zwiń panel boczny" data-tip="Zwiń panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              </header>
+              <div class="nt-listbox is-solo">
+                <div class="nt-list-head"><span class="nt-list-title">Od innych osób</span><span class="nt-list-count" data-nt="list-count">14</span></div>
+                <div class="nt-list-tools">
+                  <label class="search-box nt-filter"><svg class="icon"><use href="#i-filter"/></svg><input type="text" data-nt-filter placeholder="Filtruj" aria-label="Filtruj udostępnione notatki" autocomplete="off" spellcheck="false"><button class="nt-filter-clear" type="button" aria-label="Wyczyść filtr"><svg class="icon"><use href="#i-x"/></svg></button></label>
+                </div>
+                <div class="nt-list" data-nt-list="shared" data-scope="view:shared" data-row="shared" data-pinned-first="false" aria-label="Notatki udostępnione mi"></div>
+              </div>
+            </div>
+
+            <!-- mode: kosz = restore or delete for good (entered from Widoki) -->
+            <div class="nt-pane" data-pane="kosz">
+              <header class="nt-side-head has-back">
+                <button class="nt-icon-btn" type="button" data-mode-set="notatki" aria-label="Wróć do drzewka" data-tip="Wróć do drzewka"><svg class="icon"><use href="#i-arrow-l"/></svg></button>
+                <span class="nt-side-title">Kosz</span>
+                <button class="nt-icon-btn" type="button" data-nt-toggle="side" aria-label="Zwiń panel boczny" data-tip="Zwiń panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              </header>
+              <div class="nt-listbox is-solo">
+                <div class="nt-list-head"><span class="nt-list-title">Usunięte notatki</span><span class="nt-list-count" data-nt="list-count">3</span></div>
+                <!-- N09: the row adds who deleted the note and how many days are left (row type registered in shared/n09.js) -->
+                <div class="nt-list" data-nt-list="trash" data-scope="view:trash" data-row="trash9" data-pinned-first="false" aria-label="Notatki w koszu"></div>
+              </div>
+              <div class="nt-side-foot"><span>Kosz czyści się sam po 30 dniach</span><button class="btn btn-danger btn-sm" type="button" data-cmd="trash.empty">Opróżnij</button></div>
+            </div>
+          </aside>
+
+          <!-- ----- Work area: one pane per mode group ----- -->
+          <section class="nt-work" aria-label="Obszar pracy">
+
+            <!-- top bar, present in every mode. Left: sidebar drawer button (narrow frames), back (phones), side-panel toggle
+                 (only while that panel is closed), tabs, new note. Right: the magnifier (palette), then ONLY Graf, focus mode,
+                 settings and the context toggle (only while that panel is closed). Graf opens as a special tab; so does
+                 Szukaj, reached from the palette ("Szukaj w treści"). Notatki, Udostępnione mi and Kosz are NOT here: Widoki. -->
+            <div class="nt-tabs" data-tabs="n-euvic,n-arch,n-vllm" data-active="n-euvic">
+              <button class="nt-icon-btn nav-toggle" type="button" aria-label="Menu TentaFlow" data-tip="Menu TentaFlow"><svg class="icon"><use href="#i-menu"/></svg></button>
+              <button class="nt-icon-btn" type="button" data-phone="only" data-nt-zone="side" aria-label="Wróć do listy"><svg class="icon"><use href="#i-arrow-l"/></svg></button>
+              <button class="nt-icon-btn" type="button" data-nt-toggle="side" data-phone="hide" aria-label="Pokaż panel boczny" data-tip="Pokaż panel boczny" data-kbd="Mod+\"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              <div class="nt-tabs-list" role="tablist" aria-label="Otwarte karty"><!-- note tabs and the special tabs Szukaj / Graf, rendered by notatki.js --></div>
+              <button class="nt-icon-btn" type="button" data-cmd="note.new" aria-label="Nowa notatka" data-tip="Nowa notatka"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <span class="nt-tabs-spacer"></span>
+              <button class="nt-icon-btn" type="button" data-nt-palette-open aria-label="Paleta: notatki, tagi, komendy" data-tip="Szukaj i komendy" data-kbd="Mod+K"><svg class="icon"><use href="#i-search"/></svg></button>
+              <button class="nt-icon-btn" type="button" data-mode-set="graf" data-phone="hide" aria-label="Graf" data-tip="Graf"><svg class="icon"><use href="#i-graph"/></svg></button>
+              <span class="nt-tabs-sep"></span>
+              <button class="nt-icon-btn" type="button" data-nt-toggle="focus" data-phone="hide" aria-label="Tryb skupienia" data-tip="Tryb skupienia · Esc wychodzi"><svg class="icon"><use href="#i-focus"/></svg></button>
+              <button class="nt-icon-btn" type="button" data-nt-menu="settings" data-menu-align="end" aria-label="Ustawienia Notatek" aria-haspopup="menu" data-tip="Ustawienia Notatek"><svg class="icon"><use href="#i-settings"/></svg></button>
+              <button class="nt-icon-btn" type="button" data-nt-toggle="ctx" aria-label="Pokaż panel kontekstu" data-tip="Pokaż panel kontekstu" data-kbd="Mod+Shift+\"><svg class="icon"><use href="#i-panel-right"/></svg></button>
+            </div>
+
+            <!-- editor: note head, toolbar, body, status bar -->
+            <div class="nt-pane nt-editor" data-pane="notatki udostepnione kosz" data-view="visual">
+              <!-- thin bar that replaces the chrome in focus mode -->
+              <div class="nt-focusbar">
+                <span class="nt-save" data-nt="save" data-state="saved"></span>
+                <span class="nt-focusbar-title" data-nt="focus-title">Spotkanie z Euvic - 28.11</span>
+                <button class="btn btn-ghost btn-sm" type="button" data-nt-toggle="focus">Wyjdź<kbd>Esc</kbd></button>
+              </div>
+
+              <!-- N09 offline: slim, non-blocking bar; shown while the shell carries data-net="offline" (set by NT.setOnline) -->
+              <div class="n9-netbar" role="status">
+                <svg class="icon"><use href="#i-cloud-off"/></svg>
+                <span><b>Brak połączenia.</b> Pisz dalej - zmiany wyślą się same, gdy połączenie wróci. Do tego czasu są tylko w tej karcie; nic nie jest zapisywane na dysku.</span>
+                <button class="btn btn-sm" type="button" data-n9="reconnect"><svg class="icon"><use href="#i-refresh"/></svg>Połącz ponownie</button>
+              </div>
+
+              <div class="nt-doc">
+                <!-- N09 brak-modelu: one-time notice in a calm tone; nothing is blocked -->
+                <aside class="n9-notice" data-n9="notice" aria-label="Wyszukiwanie po znaczeniu czeka na administratora" hidden>
+                  <div class="n9-notice-head">
+                    <span class="n9-notice-ico"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+                    <div class="n9-notice-text">
+                      <b>Notatki działają w pełni. Wyszukiwanie po znaczeniu czeka na administratora.</b>
+                      <p>Organizacja nie ma jeszcze podpiętego modelu do rozumienia treści. To niczego nie blokuje: piszesz, łączysz i szukasz jak zwykle, a brakujące funkcje włączą się same, gdy administrator doda model.</p>
+                    </div>
+                    <button class="nt-icon-btn" type="button" data-n9="notice-ok" aria-label="Zamknij informację" data-tip="Zamknij"><svg class="icon"><use href="#i-x"/></svg></button>
+                  </div>
+                  <div class="n9-notice-cols">
+                    <div>
+                      <div class="n9-label">Działa w pełni</div>
+                      <ul class="n9-checks"><li data-state="done">Notatki i edytor</li><li data-state="done">Linki między notatkami i tagi</li><li data-state="done">Wyszukiwanie słów</li><li data-state="done">Graf jawnych połączeń</li></ul>
+                    </div>
+                    <div>
+                      <div class="n9-label">Czeka na model</div>
+                      <ul class="n9-checks"><li data-state="wait">Wyszukiwanie po znaczeniu</li><li data-state="wait">Graf wiedzy z treści notatek</li></ul>
+                    </div>
+                  </div>
+                  <div class="n9-notice-foot">
+                    <span>Ta informacja pokazuje się raz. Stan indeksu jest zawsze w pasku na dole.</span>
+                    <button class="btn btn-sm" type="button" data-n9="notify-admin"><svg class="icon"><use href="#i-send"/></svg>Powiadom administratora</button>
+                    <button class="btn btn-primary btn-sm" type="button" data-n9="notice-ok">Rozumiem</button>
+                  </div>
+                </aside>
+                <div class="nt-banner" data-nt="banner" hidden></div>
+                <!-- note head: ONE title row (title + pin) and ONE meta row; the folder is a chip in the meta row -->
+                <header class="nt-note-head">
+                  <div class="nt-title-row">
+                    <h1 class="nt-title" data-nt="title" contenteditable="true" spellcheck="false" data-placeholder="Bez tytułu">Spotkanie z Euvic - 28.11</h1>
+                    <button class="nt-icon-btn" type="button" data-cmd="note.pin" aria-label="Przypnij" data-tip="Przypnij"><svg class="icon"><use href="#i-pin"/></svg></button>
+                  </div>
+                  <div class="nt-meta">
+                    <span class="nt-meta-group" data-nt="author"><span class="nt-av" data-tone="brand">AK</span><span class="nt-author">Anna Kowalska</span></span>
+                    <span class="nt-meta-group" data-nt="presence"><!-- who else has this note open right now (live co-editing): ringed avatars with a live dot --></span>
+                    <span class="nt-meta-sep"></span>
+                    <span class="nt-save" data-nt="save" data-state="saved" role="status"><svg class="icon"><use href="#i-check"/></svg><span>Zapisano 12:41</span></span>
+                    <span class="nt-meta-sep"></span>
+                    <span class="nt-meta-group" data-nt="sharing"><!-- recipients + "Udostępnij" (otwiera: N06) --></span>
+                    <span class="nt-meta-group" data-nt="project"><!-- project chip (otwiera: N07) --></span>
+                    <span class="nt-meta-group" data-nt="folder"><!-- folder chip: a click selects the folder in the tree --></span>
+                    <span class="nt-meta-group" data-nt="tags"><!-- tag chips --></span>
+                    <button class="nt-icon-btn" type="button" data-nt-menu="note" data-menu-align="end" aria-label="Więcej akcji" aria-haspopup="menu" data-tip="Więcej"><svg class="icon"><use href="#i-more"/></svg></button>
+                  </div>
+                </header>
+
+                <!-- toolbar. In the row: history | paragraph style | size | bold, italic, underline | lists | link, image, table |
+                     microphone | "więcej". Groups marked data-pri="more" never show in the row: they are the content of the
+                     "więcej" popover (and of the slash menu on N02). data-pri="2" / "1" join it only on very narrow work areas. -->
+                <div class="nt-toolbar" role="toolbar" aria-label="Formatowanie">
+                  <div class="nt-toolbar-row">
+                    <div class="nt-tb-group">
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.undo" aria-label="Cofnij" data-tip="Cofnij" data-kbd="Mod+Z"><svg class="icon"><use href="#i-undo"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.redo" aria-label="Ponów" data-tip="Ponów" data-kbd="Mod+Shift+Z"><svg class="icon"><use href="#i-redo"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group">
+                      <button class="nt-tb-btn nt-tb-select" type="button" data-nt-menu="block" aria-haspopup="menu" aria-label="Styl akapitu" data-tip="Styl akapitu"><span data-nt="block-label">Tekst</span><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group">
+                      <button class="nt-tb-btn nt-tb-select is-size" type="button" data-nt-menu="size" aria-haspopup="menu" aria-label="Rozmiar tekstu" data-tip="Rozmiar tekstu"><span data-nt="size-label">M</span><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group">
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.bold" data-state="bold" aria-label="Pogrubienie" data-tip="Pogrubienie" data-kbd="Mod+B"><svg class="icon"><use href="#i-bold"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.italic" data-state="italic" aria-label="Kursywa" data-tip="Kursywa" data-kbd="Mod+I"><svg class="icon"><use href="#i-italic"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.underline" data-state="underline" aria-label="Podkreślenie" data-tip="Podkreślenie" data-kbd="Mod+U"><svg class="icon"><use href="#i-underline"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group" data-pri="2">
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.ul" data-state="insertUnorderedList" aria-label="Lista punktowana" data-tip="Lista punktowana"><svg class="icon"><use href="#i-list"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.ol" data-state="insertOrderedList" aria-label="Lista numerowana" data-tip="Lista numerowana"><svg class="icon"><use href="#i-list-ordered"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.tasks" data-state="tasks" aria-label="Lista zadań" data-tip="Lista zadań"><svg class="icon"><use href="#i-check-square"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group" data-pri="1">
+                      <a class="nt-tb-btn" href="n02-edytor.html" aria-label="Link" data-tip="Link"><!-- otwiera: N02 --><svg class="icon"><use href="#i-link"/></svg></a>
+                      <a class="nt-tb-btn" href="n02-edytor.html" aria-label="Obraz" data-tip="Obraz"><!-- otwiera: N02 --><svg class="icon"><use href="#i-image"/></svg></a>
+                      <button class="nt-tb-btn" type="button" data-cmd="ins.table" aria-label="Tabela" data-tip="Tabela 3 × 3"><svg class="icon"><use href="#i-table"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group">
+                      <a class="nt-tb-btn" href="n03-dyktowanie.html" aria-label="Dyktuj" data-tip="Dyktuj · transkrypcja lokalna"><!-- otwiera: N03 --><svg class="icon"><use href="#i-mic"/></svg></a>
+                    </div>
+                    <!-- only in "więcej" -->
+                    <div class="nt-tb-group" data-pri="more">
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.strike" data-state="strikeThrough" aria-label="Przekreślenie"><svg class="icon"><use href="#i-strikethrough"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.mark" data-state="mark" aria-label="Wyróżnienie"><svg class="icon"><use href="#i-highlighter"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-nt-menu="color" aria-haspopup="menu" aria-label="Kolor tekstu"><svg class="icon"><use href="#i-color"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group" data-pri="more">
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.outdent" aria-label="Zmniejsz wcięcie"><svg class="icon"><use href="#i-outdent"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="fmt.indent" aria-label="Zwiększ wcięcie"><svg class="icon"><use href="#i-indent"/></svg></button>
+                    </div>
+                    <div class="nt-tb-group" data-pri="more">
+                      <a class="nt-tb-btn" href="n02-edytor.html" aria-label="Link do notatki"><!-- otwiera: N02 --><svg class="icon"><use href="#i-wikilink"/></svg></a>
+                      <button class="nt-tb-btn" type="button" data-cmd="ins.callout" aria-label="Blok wyróżniony"><svg class="icon"><use href="#i-callout"/></svg></button>
+                      <button class="nt-tb-btn" type="button" data-cmd="ins.hr" aria-label="Linia pozioma"><svg class="icon"><use href="#i-minus"/></svg></button>
+                    </div>
+                    <button class="nt-tb-btn nt-tb-more" type="button" aria-label="Więcej narzędzi" aria-haspopup="true" data-tip="Więcej"><svg class="icon"><use href="#i-more"/></svg></button>
+                  </div>
+                </div>
+
+                <!-- note body: filled from NT_DATA.contentOf(id); typing flips the save indicator -->
+                <article class="nt-prose" data-nt="body" contenteditable="true" spellcheck="false" aria-label="Treść notatki"></article>
+                <pre class="nt-source" data-nt="source" aria-label="Źródło markdown"></pre>
+              </div>
+
+              <footer class="nt-status">
+                <span class="nt-status-item" data-nt="words">373 słowa</span>
+                <span class="nt-status-item" data-nt="readtime" data-opt2>2 min czytania</span>
+                <a class="nt-status-item" data-nt="version" data-opt2 href="n08-historia.html" data-tip="Historia wersji" data-tip-pos="top">Wersja 14</a>
+                <!-- N09: the index state is a button; in the scenes "indeksowanie" and "brak-modelu" it opens an explanation -->
+                <button class="nt-status-item" type="button" data-nt="index" data-n9="index-btn" aria-haspopup="dialog" aria-expanded="false"><span class="nt-dot"></span><span>Zaindeksowano</span><span data-opt>· graf aktualny</span></button>
+                <span class="nt-status-spacer"></span>
+                <div class="nt-seg" role="group" aria-label="Tryb dokumentu">
+                  <button type="button" class="active" data-nt-view-set="visual" data-tip="Edycja wizualna" data-tip-pos="top"><svg class="icon"><use href="#i-type"/></svg><span>Wizualny</span></button>
+                  <button type="button" data-nt-view-set="source" data-tip="Źródło markdown" data-tip-pos="top"><svg class="icon"><use href="#i-code"/></svg><span>Źródło</span></button>
+                  <button type="button" data-nt-view-set="read" data-tip="Tylko czytanie" data-tip-pos="top"><svg class="icon"><use href="#i-book"/></svg><span>Czytanie</span></button>
+                </div>
+              </footer>
+
+              <!-- N09 indeksowanie / brak-modelu: popover opened from the index state in the status bar -->
+              <div class="n9-pop nt-float" data-n9="index-pop" role="dialog" aria-label="Stan indeksu" hidden>
+                <div class="n9-pop-head"><b data-n9="pop-title">Indeksowanie wklejonej treści</b><button class="nt-icon-btn" type="button" data-n9="pop-close" aria-label="Zamknij"><svg class="icon"><use href="#i-x"/></svg></button></div>
+                <div class="n9-pop-progress" data-n9="pop-progress"><div class="n9-bar"><i data-n9="pop-bar"></i></div><span data-n9="pop-count">2 z 5 fragmentów</span></div>
+                <div class="n9-label">Działa już teraz</div>
+                <ul class="n9-checks"><li data-state="done">Wyszukiwanie słów</li><li data-state="done">Linki</li><li data-state="done">Tagi</li><li data-state="done">Powiązania jawne</li></ul>
+                <div class="n9-label" data-n9="pop-later">Za chwilę</div>
+                <ul class="n9-checks"><li data-state="busy" data-n9="tier-meaning">Wyszukiwanie po znaczeniu</li><li data-state="busy" data-n9="tier-graph">Graf wiedzy</li></ul>
+                <p class="n9-pop-note" data-n9="pop-note">Słowa, linki i tagi nadążają za każdą zmianą. Znaczenie i graf wiedzy liczą się w tle po krótkiej przerwie w pisaniu.</p>
+              </div>
+
+              <!-- N09 pusty start: shown instead of the generic empty state while no note exists -->
+              <div class="n9-welcome" data-n9="welcome" hidden>
+                <div class="n9-welcome-in">
+                  <svg class="n9-mark" viewBox="0 0 72 56" aria-hidden="true"><rect class="n9-mark-back" x="22" y="4" width="40" height="46" rx="8"/><rect class="n9-mark-front" x="10" y="8" width="40" height="46" rx="8"/><path class="n9-mark-line" d="M19 22h22M19 31h22M19 40h13"/></svg>
+                  <h1>Zacznij od pierwszej notatki</h1>
+                  <p>Notatki są prywatne, dopóki ich nie udostępnisz. Linki, tagi i wyszukiwanie działają od pierwszego zdania.</p>
+                  <div class="n9-ways">
+                    <button class="n9-way" type="button" data-cmd="note.new" data-n9-key="n"><span class="n9-way-ico"><svg class="icon"><use href="#i-edit"/></svg></span><b>Napisz pierwszą notatkę</b><span class="n9-way-text">Pusta strona i pasek narzędzi. Markdown zostaje pod spodem.</span><kbd>N</kbd></button>
+                    <a class="n9-way" href="n03-dyktowanie.html" data-n9-key="d"><!-- otwiera: N03 --><span class="n9-way-ico"><svg class="icon"><use href="#i-mic"/></svg></span><b>Podyktuj</b><span class="n9-way-text">Mów, a tekst pojawi się w notatce. Transkrypcja działa lokalnie.</span><kbd>D</kbd></a>
+                    <button class="n9-way" type="button" data-nt-window-open="import" data-n9-key="i"><span class="n9-way-ico"><svg class="icon"><use href="#i-upload"/></svg></span><b>Zaimportuj</b><span class="n9-way-text">Pliki .md albo sejf Obsidiana: foldery, linki, załączniki i tagi.</span><kbd>I</kbd></button>
+                  </div>
+                  <div class="n9-welcome-hint">Szukanie i komendy są zawsze pod <kbd data-kbd="Mod+K">Ctrl+K</kbd></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- search: the instant, local level; the answer card and hybrid search are on N05 -->
+            <div class="nt-pane nt-search nt-listbox is-solo" data-pane="szukaj">
+              <div class="nt-search-head">
+                <div class="nt-search-row">
+                  <label class="nt-search-field"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-nt-filter placeholder="Szukaj w notatkach…" aria-label="Szukaj w notatkach" autocomplete="off" spellcheck="false"></label>
+                </div>
+                <div class="nt-search-info"><span><b data-nt="list-count">0</b> wyników · lokalnie: tytuły, tagi i pierwsze zdania</span><a href="n05-szukaj.html">Odpowiedź z notatek<svg class="icon"><use href="#i-arrow-r"/></svg></a></div>
+              </div>
+              <div class="nt-list" data-nt-list="search" data-row="result" data-sort="relevance" data-pinned-first="false" data-require-query aria-label="Wyniki wyszukiwania"></div>
+            </div>
+
+            <!-- graph: 2D map of the hand-written notes; the WebGL graph with thousands of nodes is N04 -->
+            <div class="nt-pane" data-pane="graf">
+              <div class="nt-graph-stage" data-nt-graphmap>
+                <div class="nt-graph-note">
+                  <span><b>Mapa ostatnich notatek.</b> Pełny graf pokazuje 3 000 węzłów z wyszukiwaniem i warstwami<span data-projects-only> oraz mostami do projektów</span>.</span>
+                  <a class="btn btn-primary btn-sm" href="n04-graf.html"><svg class="icon"><use href="#i-graph"/></svg>Otwórz pełny graf</a>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ----- Context panel: built-in panes are rendered by notatki.js (data-nt-auto). Its header carries the panel
+               button while it is open; while it is closed the same button sits at the right end of the top bar. ----- -->
+          <aside class="nt-ctx" aria-label="Kontekst notatki" data-ctx-tab="links">
+            <div class="nt-resize" data-resize="ctx"></div>
+            <header class="nt-ctx-head">
+              <div class="nt-ctx-tabs" role="tablist" aria-label="Kontekst">
+                <button class="nt-ctx-tab active" type="button" role="tab" data-ctx-tab-set="links">Powiązania</button>
+                <button class="nt-ctx-tab" type="button" role="tab" data-ctx-tab-set="outline">Spis treści</button>
+                <button class="nt-ctx-tab" type="button" role="tab" data-ctx-tab-set="graph">Graf</button>
+                <button class="nt-ctx-tab" type="button" role="tab" data-ctx-tab-set="info">Info</button>
+              </div>
+              <button class="nt-icon-btn" type="button" data-nt-toggle="ctx" aria-label="Zwiń panel kontekstu" data-tip="Zwiń panel kontekstu" data-kbd="Mod+Shift+\"><svg class="icon"><use href="#i-panel-right"/></svg></button>
+            </header>
+            <div class="nt-ctx-body">
+              <div class="nt-ctx-pane" data-ctx-pane="links" data-nt-auto role="tabpanel"></div>
+              <div class="nt-ctx-pane" data-ctx-pane="outline" data-nt-auto role="tabpanel" hidden></div>
+              <div class="nt-ctx-pane" data-ctx-pane="graph" data-nt-auto role="tabpanel" hidden></div>
+              <div class="nt-ctx-pane" data-ctx-pane="info" data-nt-auto role="tabpanel" hidden></div>
+            </div>
+          </aside>
+
+          <!-- ----- Phone only: bottom mode bar ----- -->
+          <nav class="nt-modebar" aria-label="Tryby Notatek">
+            <button class="nt-modebar-btn" type="button" data-mode-set="notatki"><svg class="icon"><use href="#i-note"/></svg>Notatki</button>
+            <button class="nt-modebar-btn" type="button" data-mode-set="szukaj"><svg class="icon"><use href="#i-search"/></svg>Szukaj</button>
+            <button class="nt-modebar-btn" type="button" data-mode-set="graf"><svg class="icon"><use href="#i-graph"/></svg>Graf</button>
+            <button class="nt-modebar-btn" type="button" data-mode-set="udostepnione"><svg class="icon"><use href="#i-inbox"/></svg>Dla mnie</button>
+            <button class="nt-modebar-btn" type="button" data-cmd="note.new"><svg class="icon"><use href="#i-plus"/></svg>Nowa</button>
+          </nav>
+        </div>
+      </main>
+
+      <!-- ===== Menus: opened by [data-nt-menu="name"], placed under the trigger by notatki.js ===== -->
+      <div class="tf-menu" data-menu="sort" hidden>
+        <div class="mn-label">Sortuj według</div>
+        <button type="button" role="menuitemradio" data-sort-set="modified"><svg class="icon"><use href="#i-clock"/></svg>Ostatnio zmienione<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-sort-set="created"><svg class="icon"><use href="#i-calendar"/></svg>Data utworzenia<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-sort-set="title"><svg class="icon"><use href="#i-sort"/></svg>Tytuł A-Z<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-sort-set="title-desc"><svg class="icon"><use href="#i-sort"/></svg>Tytuł Z-A<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <div class="mn-sep"></div>
+        <button type="button" role="menuitemcheckbox" data-cmd="list.pinnedFirst" data-keep-open><svg class="icon"><use href="#i-pin"/></svg>Przypięte na górze<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+      </div>
+
+      <div class="tf-menu" data-menu="note" hidden>
+        <button type="button" role="menuitem" data-cmd="note.pin"><svg class="icon"><use href="#i-pin"/></svg><span data-label>Przypnij</span></button>
+        <button type="button" role="menuitem" data-nt-menu="move"><svg class="icon"><use href="#i-folder"/></svg>Przenieś do…<svg class="icon mn-end"><use href="#i-chevron-r"/></svg></button>
+        <button type="button" role="menuitem" data-cmd="note.copylink"><svg class="icon"><use href="#i-link"/></svg>Kopiuj link</button>
+        <button type="button" role="menuitem" data-cmd="note.export"><svg class="icon"><use href="#i-download"/></svg>Eksportuj do .md</button>
+        <a role="menuitem" href="n08-historia.html"><svg class="icon"><use href="#i-history"/></svg>Historia wersji</a>
+        <a role="menuitem" href="n06-udostepnianie.html"><svg class="icon"><use href="#i-share"/></svg>Udostępnij…</a>
+        <div class="mn-sep"></div>
+        <button type="button" role="menuitem" class="danger" data-cmd="note.trash"><svg class="icon"><use href="#i-trash"/></svg>Przenieś do kosza</button>
+      </div>
+
+      <div class="tf-menu" data-menu="move" hidden>
+        <div class="mn-label">Przenieś do folderu</div>
+        <div data-nt-render="move-folders"><!-- folders, rendered from NT_DATA.folders --></div>
+      </div>
+
+      <div class="tf-menu" data-menu="block" hidden>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="p">Tekst<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="h1"><span class="mn-h1">Nagłówek 1</span><svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="h2"><span class="mn-h2">Nagłówek 2</span><svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="h3"><span class="mn-h3">Nagłówek 3</span><svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <div class="mn-sep"></div>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="quote"><svg class="icon"><use href="#i-quote"/></svg>Cytat<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.block" data-arg="code"><svg class="icon"><use href="#i-code"/></svg><span class="mn-mono">Kod</span><svg class="icon mn-check"><use href="#i-check"/></svg></button>
+      </div>
+
+      <div class="tf-menu" data-menu="size" hidden>
+        <div class="mn-label">Rozmiar tekstu</div>
+        <button type="button" role="menuitemradio" data-cmd="fmt.size" data-arg="s"><span class="mn-size">S</span>Mały<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.size" data-arg="m"><span class="mn-size">M</span>Zwykły<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.size" data-arg="l"><span class="mn-size">L</span>Duży<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+        <button type="button" role="menuitemradio" data-cmd="fmt.size" data-arg="xl"><span class="mn-size">XL</span>Bardzo duży<svg class="icon mn-check"><use href="#i-check"/></svg></button>
+      </div>
+
+      <div class="tf-menu" data-menu="color" hidden>
+        <div class="mn-label">Kolor tekstu</div>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="none"><span class="nt-tb-swatch"></span>Domyślny</button>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="accent"><span class="nt-tb-swatch" data-color="accent"></span>Indygo</button>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="info"><span class="nt-tb-swatch" data-color="info"></span>Niebieski</button>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="success"><span class="nt-tb-swatch" data-color="success"></span>Zielony</button>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="warning"><span class="nt-tb-swatch" data-color="warning"></span>Bursztynowy</button>
+        <button type="button" role="menuitem" data-cmd="fmt.color" data-arg="danger"><span class="nt-tb-swatch" data-color="danger"></span>Czerwony</button>
+      </div>
+
+      <div class="tf-menu" data-menu="settings" hidden>
+        <div class="mn-label">Notatki</div>
+        <button type="button" role="menuitem" data-nt-window-open="import"><svg class="icon"><use href="#i-upload"/></svg>Importuj pliki .md lub sejf Obsidiana</button>
+        <button type="button" role="menuitem" data-nt-window-open="shortcuts"><svg class="icon"><use href="#i-zap"/></svg>Skróty klawiaturowe</button>
+        <div class="mn-sep"></div>
+        <button type="button" role="menuitem" data-cmd="side.layout"><svg class="icon"><use href="#i-layout-columns"/></svg>Lista obok drzewka albo pod nim</button>
+        <button type="button" role="menuitem" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć domyślny układ</button>
+      </div>
+
+      <!-- ===== Windows: .window-backdrop is the LAST child of .app; opened by [data-nt-window-open="name"] ===== -->
+      <!-- N09 import: wizard for a set of .md files or an Obsidian vault; the progress is a fixed scenario driven by shared/n09.js -->
+      <div class="window-backdrop" data-window="import" hidden>
+        <div class="window n9-import" role="dialog" aria-modal="true" aria-label="Import notatek" data-n9="import" data-state="running">
+          <div class="window-head">
+            <div class="window-title"><svg class="icon"><use href="#i-upload"/></svg>Import notatek</div>
+            <button class="window-close" type="button" aria-label="Zamknij"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="window-body">
+            <!-- the folder picker belongs to the system, so the mockup starts with the vault already chosen -->
+            <div class="n9-src">
+              <span class="n9-src-ico"><svg class="icon"><use href="#i-folder-open"/></svg></span>
+              <div class="n9-src-main"><b>Sejf-Platforma</b><span>~/Dokumenty/Sejf-Platforma</span></div>
+              <span class="chip accent">sejf Obsidiana</span>
+            </div>
+            <div class="n9-found" role="group" aria-label="Znaleziono w sejfie">
+              <div><b>1 248</b><span>notatek</span></div>
+              <div><b>96</b><span>załączników</span></div>
+              <div><b>3 410</b><span>wiki-linków</span></div>
+              <div><b>57</b><span>tagów</span></div>
+            </div>
+
+            <div class="n9-prog" data-n9="imp-prog">
+              <div class="n9-prog-head">
+                <b data-n9="imp-title">Importowanie</b><span class="n9-prog-pct" data-n9="imp-percent">0%</span>
+                <button class="btn btn-sm" type="button" data-n9="imp-pause" aria-pressed="false"><svg class="icon"><use href="#i-pause"/></svg><span>Wstrzymaj</span></button>
+              </div>
+              <div class="n9-phase" data-phase="files" data-state="wait"><span class="n9-phase-dot"></span><span class="n9-phase-name">Pliki</span><div class="n9-bar" role="progressbar" aria-label="Pliki" aria-valuemin="0" aria-valuemax="1248" aria-valuenow="0"><i></i></div><span class="n9-phase-count">0 z 1 248</span></div>
+              <div class="n9-phase" data-phase="links" data-state="wait"><span class="n9-phase-dot"></span><span class="n9-phase-name">Linki</span><div class="n9-bar" role="progressbar" aria-label="Linki" aria-valuemin="0" aria-valuemax="3410" aria-valuenow="0"><i></i></div><span class="n9-phase-count">0 z 3 410</span></div>
+              <div class="n9-phase" data-phase="atts" data-state="wait"><span class="n9-phase-dot"></span><span class="n9-phase-name">Załączniki</span><div class="n9-bar" role="progressbar" aria-label="Załączniki" aria-valuemin="0" aria-valuemax="96" aria-valuenow="0"><i></i></div><span class="n9-phase-count">0 z 96</span></div>
+            </div>
+
+            <div class="n9-done" data-n9="imp-done" hidden>
+              <svg class="icon"><use href="#i-check-circle"/></svg>
+              <div><b>Zaimportowano</b><span>1 248 notatek, 94 z 96 załączników, 3 410 linków i 57 tagów jest w folderze „Sejf-Platforma”. Wyszukiwanie słów, linki i tagi działają od razu. Wyszukiwanie po znaczeniu i graf wiedzy dojdą po indeksowaniu w tle.</span></div>
+            </div>
+
+            <div class="n9-issues">
+              <div class="n9-label">Do sprawdzenia<span class="n" data-n9="imp-issue-count">0</span></div>
+              <div class="n9-issues-none" data-n9="imp-none">Na razie bez uwag. Jeśli coś będzie wymagało decyzji, pojawi się tutaj.</div>
+              <div class="n9-issue" data-issue="files" data-open="false" hidden>
+                <div class="n9-issue-row">
+                  <svg class="icon"><use href="#i-paperclip"/></svg>
+                  <div class="n9-issue-main"><b>2 pliki pominięto, bo przekraczają limit 25 MB</b><span>Notatki, które do nich prowadzą, są zaimportowane. W miejscu załącznika została jego nazwa.</span></div>
+                  <button class="btn btn-sm" type="button" data-n9="issue-toggle" aria-expanded="false">Pokaż</button>
+                  <button class="btn btn-sm" type="button" data-n9="issue-copy">Kopiuj nazwy</button>
+                </div>
+                <ul class="n9-issue-list">
+                  <li><span class="n9-file">zalaczniki/warsztat-rag-nagranie.mp4</span><span>212 MB</span></li>
+                  <li><span class="n9-file">zalaczniki/eksport-bazy-wiedzy.zip</span><span>48 MB</span></li>
+                </ul>
+              </div>
+              <div class="n9-issue" data-issue="links" data-open="false" hidden>
+                <div class="n9-issue-row">
+                  <svg class="icon"><use href="#i-wikilink"/></svg>
+                  <div class="n9-issue-main"><b>12 linków prowadzi do notatek, których nie ma w sejfie</b><span data-n9="links-state">Zachowane po tytule: zaczną działać, gdy powstanie notatka o tej nazwie.</span></div>
+                  <button class="btn btn-sm" type="button" data-n9="issue-toggle" aria-expanded="false">Pokaż</button>
+                  <button class="btn btn-sm" type="button" data-n9="issue-create" aria-pressed="false">Utwórz puste notatki</button>
+                </div>
+                <ul class="n9-issue-list">
+                  <li><span class="nt-wikilink is-missing">Polityka retencji logów</span><span>w 3 notatkach</span></li>
+                  <li><span class="nt-wikilink is-missing">Słownik pojęć wdrożeniowych</span><span>w 3 notatkach</span></li>
+                  <li><span class="nt-wikilink is-missing">Checklista odbioru pilota</span><span>w 2 notatkach</span></li>
+                  <li><span class="nt-wikilink is-missing">Umowa ramowa - załącznik 4</span><span>w 2 notatkach</span></li>
+                  <li><span class="nt-wikilink is-missing">Kontakty po stronie klienta</span><span>w 2 notatkach</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          <div class="window-foot n9-import-foot">
+            <span class="n9-foot-note" data-n9="imp-note">Okno można schować - import trwa w tle. Pliki w sejfie nie są zmieniane.</span>
+            <button class="btn btn-ghost" type="button" data-n9="imp-cancel">Anuluj import</button>
+            <button class="btn" type="button" data-n9="imp-hide" data-nt-window-close>Schowaj okno</button>
+            <button class="btn btn-ghost" type="button" data-n9="imp-undo" hidden><svg class="icon"><use href="#i-undo"/></svg>Cofnij import</button>
+            <button class="btn btn-primary" type="button" data-n9="imp-open" hidden>Otwórz zaimportowane<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="window-backdrop" data-window="shortcuts" hidden>
+        <div class="window is-sm" role="dialog" aria-modal="true" aria-label="Skróty klawiaturowe">
+          <div class="window-head">
+            <div class="window-title"><svg class="icon"><use href="#i-zap"/></svg>Skróty klawiaturowe</div>
+            <button class="window-close" type="button" aria-label="Zamknij"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="window-body">
+            <dl class="nt-keys">
+              <dt>Paleta: notatki, tagi, komendy</dt><dd><kbd data-kbd="Mod+K">Ctrl+K</kbd></dd>
+              <dt>Panel boczny</dt><dd><kbd data-kbd="Mod+\">Ctrl+\</kbd></dd>
+              <dt>Panel kontekstu</dt><dd><kbd data-kbd="Mod+Shift+\">Ctrl+Shift+\</kbd></dd>
+              <dt>Tryb skupienia</dt><dd>przycisk na górnym pasku, wyjście <kbd>Esc</kbd></dd>
+              <dt>Pogrubienie, kursywa, podkreślenie</dt><dd><kbd data-kbd="Mod+B">Ctrl+B</kbd><kbd data-kbd="Mod+I">Ctrl+I</kbd><kbd data-kbd="Mod+U">Ctrl+U</kbd></dd>
+              <dt>Notatka z listy w nowej karcie</dt><dd><kbd data-kbd="Mod">Ctrl</kbd> + klik albo środkowy przycisk</dd>
+              <dt>Link do notatki</dt><dd>zawsze w nowej karcie</dd>
+              <dt>Zamknij kartę</dt><dd>krzyżyk albo środkowy przycisk</dd>
+              <dt>Lista notatek</dt><dd><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd></dd>
+              <dt>Zamknij wierzchnią warstwę</dt><dd><kbd>Esc</kbd></dd>
+            </dl>
+          </div>
+          <div class="window-foot"><button class="btn btn-primary" type="button" data-nt-window-close>Gotowe</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=6"></script>
+<!-- N09 "Pusty start": a first run has no notes and no folders. The sample data is emptied BEFORE the shell reads it,
+     so the tree, the list and the context panel show the shell's own empty states in both side-panel layouts. -->
+<script>
+(function () {
+  var scene = new URLSearchParams(location.search).get('scene');
+  if (scene && scene !== 'pusty') return;
+  var D = window.NT_DATA;
+  D.notes.splice(0, D.notes.length);
+  D.folders.splice(0, D.folders.length);
+  D.touch();
+})();
+</script>
+<script src="shared/notatki.js?v=7"></script>
+<script src="shared/n09.js?v=3"></script>
+</body>
+</html>

@@ -367,11 +367,8 @@ async function handleDownload(ctx) {
       nodeId: ctx.report.node_id || '',
       sessionId: ctx.report.session_id,
     });
-    const bytes = resp.tarballBytes instanceof Uint8Array
-      ? resp.tarballBytes
-      : new Uint8Array(resp.tarballBytes || []);
     const filename = resp.filename || `profile-${ctx.report.session_id}.tar.gz`;
-    const blob = new Blob([bytes], { type: 'application/gzip' });
+    const blob = new Blob([resp.tarballBytes], { type: 'application/gzip' });
     triggerDownload(blob, filename);
   } catch (err) {
     console.error('download failed', err);

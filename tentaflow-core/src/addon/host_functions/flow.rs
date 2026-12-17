@@ -18,15 +18,16 @@
 // `B` for status/cancel as well (the operations expose RODO-tracked DAG
 // state).
 //
-// Wire format: CBOR on both sides (structs in `tentaflow-sdk-spec`). The opaque
-// flow-operator payload still rides inside the CBOR input/output as TOML text
-// (`input_toml` / `result_toml`) - that is the flow runtime's own data-plane
-// contract, not the host-fn ABI format. The output of invoke/status mirrors the
-// `InvocationStatus` shape returned by `FlowScheduler` so the addon SDK can
-// decode a single struct regardless of which call produced the row.
+// Wire format: CBOR on both sides (structs in `tentaflow-sdk-spec`). The flow
+// input and result are free-form `Value`s on the wire; the runtime works on
+// `toml::Value`, so they are converted here and nowhere else. The output of
+// invoke/status mirrors the `InvocationStatus` shape returned by
+// `FlowScheduler` so the addon SDK can decode a single struct regardless of
+// which call produced the row.
 
 use tentaflow_sdk_spec::{
-    FlowCancelOutput, FlowInvocationIdInput, FlowInvocationOutput, FlowInvokeInput,
+    FlowCancelOutput, FlowInvocationIdInput, FlowInvocationOutput, FlowInvocationStatus,
+    FlowInvokeInput, Value,
 };
 
 use super::abi_helpers::PayloadKind;
@@ -36,6 +37,7 @@ use super::{
 };
 use crate::addon::errors::AbiError;
 use crate::audit::RiskClass;
+use crate::flow_runtime::operators::{toml_to_value, value_to_toml};
 use crate::flow_runtime::scheduler::{
     FlowScheduler, InvocationStatus, InvokeError, MAX_SYNC_WAIT_MS,
 };
@@ -51,24 +53,35 @@ const ACTION_STATUS: &str = "flow.status";
 const ACTION_CANCEL: &str = "flow.cancel";
 
 // =============================================================================
-// Wire payloads - defined in `tentaflow-sdk-spec` (CBOR). The flow-operator
-// data plane (`input_toml` / `result_toml`) crosses inside those structs as
-// opaque TOML text; it is the flow runtime's own contract, not the host-fn ABI
-// serialization format. The conversion to the scheduler's `toml::Value`
-// happens at this boundary only.
+// Wire payloads - defined in `tentaflow-sdk-spec` (CBOR). The scheduler row
+// keeps its status and the stored `result_toml` text; both become typed wire
+// values here.
 // =============================================================================
 
-fn invocation_output_from_status(s: InvocationStatus) -> FlowInvocationOutput {
-    FlowInvocationOutput {
+fn invocation_output_from_status(
+    s: InvocationStatus,
+) -> Result<FlowInvocationOutput, (AbiError, &'static str)> {
+    // Both come from rows the scheduler wrote, so a miss is a corrupt row.
+    let status = FlowInvocationStatus::from_name(&s.status)
+        .ok_or((AbiError::Operation, "unknown_invocation_status"))?;
+    let result = match s.result_toml.as_deref() {
+        None => None,
+        Some(text) => {
+            let parsed = toml::from_str::<toml::Value>(text)
+                .map_err(|_| (AbiError::Operation, "result_unreadable"))?;
+            Some(toml_to_value(&parsed))
+        }
+    };
+    Ok(FlowInvocationOutput {
         invocation_id: s.invocation_id,
-        status: s.status,
+        status,
         started_at: s.started_at,
         finished_at: s.finished_at,
         operators_completed: s.operators_completed,
         operators_total: s.operators_total,
         error: s.error,
-        result_toml: s.result_toml,
-    }
+        result,
+    })
 }
 
 // =============================================================================
@@ -184,25 +197,24 @@ pub fn dispatch_invoke(
         return DispatchOutcome::Err(AbiError::Permission);
     }
 
-    // The opaque operator payload arrives as TOML text inside the CBOR input;
-    // parse it into the scheduler's `toml::Value` here at the ABI boundary. An
-    // empty/absent blob collapses to an empty TOML table (trigger-only flow).
-    let input_text = input.input_toml_or_empty().trim();
-    let operator_input = if input_text.is_empty() {
-        toml::Value::Table(toml::value::Table::new())
-    } else {
-        match toml::from_str::<toml::Value>(input_text) {
-            Ok(v) => v,
-            Err(_) => {
-                audit(
-                    state,
-                    ACTION_INVOKE,
-                    Some(&input.flow_id),
-                    "denied",
-                    Some("bad_input"),
-                );
-                return DispatchOutcome::Err(AbiError::Operation);
-            }
+    // An absent input is an empty table (trigger-only flow); a present one is
+    // a map, as a TOML document is a table.
+    let operator_input = match input.input.as_ref() {
+        None => Ok(toml::Value::Table(toml::value::Table::new())),
+        Some(v @ Value::Map(_)) => value_to_toml(v).map_err(|_| ()),
+        Some(_) => Err(()),
+    };
+    let operator_input = match operator_input {
+        Ok(v) => v,
+        Err(()) => {
+            audit(
+                state,
+                ACTION_INVOKE,
+                Some(&input.flow_id),
+                "denied",
+                Some("bad_input"),
+            );
+            return DispatchOutcome::Err(AbiError::Operation);
         }
     };
 
@@ -293,7 +305,7 @@ pub fn run_invoke_in_run(
         provenance,
     ));
     match res {
-        Ok(status) => Ok(invocation_output_from_status(status)),
+        Ok(status) => invocation_output_from_status(status),
         Err(e) => Err(map_invoke_error(&e)),
     }
 }
@@ -306,7 +318,7 @@ pub fn run_status(
 ) -> Result<FlowInvocationOutput, (AbiError, &'static str)> {
     let res = block_on_runtime(scheduler.status(invocation_id, addon_id));
     match res {
-        Ok(status) => Ok(invocation_output_from_status(status)),
+        Ok(status) => invocation_output_from_status(status),
         Err(e) => Err(map_invoke_error(&e)),
     }
 }

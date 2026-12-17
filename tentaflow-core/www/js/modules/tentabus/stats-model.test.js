@@ -8,7 +8,7 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { coverageOf, csvLines, matchesSearch, scopeOf, splitChosen, stamp, MAX_CHART_ROWS } = await import('./stats-model.js');
+const { coverageOf, csvLines, fmtSizes, matchesSearch, scopeOf, splitChosen, stamp, MAX_CHART_ROWS } = await import('./stats-model.js');
 
 test('names are neutralised and quoted, decimals follow the separator', () => {
   const row = (name) => ({ kind: 'publish', subject: [name], calls: 2, records: 2, errors: 0, bytes: 10, durP95Us: 1500 });
@@ -114,4 +114,20 @@ test('split by node, every chosen row keeps a line, the busiest nodes first, and
   assert.equal(split.dropped, 12 - MAX_CHART_ROWS);
   // Lines already named fit as they are.
   assert.deepEqual(splitChosen(split.chosen, rows), { chosen: split.chosen, dropped: 0 });
+});
+
+// The row `bus_stats::a_refused_larger_publish_lifts_the_mean_above_the_maximum_of_the_taken`
+// answers: 1024 B and 3072 B taken, 8192 B refused on a topic with a 4096 B limit.
+const refusedLarger = figures({ kind: 'publish', subject: ['orders'], calls: 3, records: 3, errors: 1, bytes: 12_288, sizeAvg: 4096, sizeMax: 3072, sizeP50: 1024, sizeP95: 3072 });
+
+test('a mean above the maximum is shown as the server counted it, marked, and exported unchanged', () => {
+  // The old cap showed 3,0 / 3,0 KB, which is neither mean.
+  assert.equal(fmtSizes(4096, 3072, 'pl'), '4,0 / 3,0 KB *');
+  assert.equal(fmtSizes(2048, 3072, 'pl'), '2,0 / 3,0 KB', 'no marker while the mean is within the maximum');
+  assert.equal(fmtSizes(3072, 3072, 'pl'), '3,0 / 3,0 KB');
+  assert.equal(fmtSizes(null, null, 'pl'), '-');
+  const [header, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [refusedLarger] }, csvOptions(';'));
+  assert.equal(header, 'h');
+  // from, to, node, kind, subject, detail, flow_id, step_id, calls, records, errors, bytes, size_avg_kb, size_max_kb, size_p50_kb, size_p95_kb
+  assert.deepEqual(line.split(';').slice(8, 16), ['3', '3', '1', '12288', '4,0', '3,0', '1,0', '3,0']);
 });

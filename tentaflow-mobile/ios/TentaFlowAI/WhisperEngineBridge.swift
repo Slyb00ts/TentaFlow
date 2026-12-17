@@ -47,7 +47,7 @@ private func whisperTranscribe(
     _ context: UnsafeMutableRawPointer?
 ) -> UnsafeMutablePointer<CChar>? {
     guard let pcm, nSamples > 0 else { return nil }
-    let lang = language.flatMap { String(cString: $0) } ?? "en"
+    let lang = language.flatMap { String(cString: $0) }
     let buffer = UnsafeBufferPointer(start: pcm, count: Int(nSamples))
     let samples = Array(buffer)
     guard let text = MLXWhisperEngine.shared.transcribe(pcm: samples, language: lang) else {

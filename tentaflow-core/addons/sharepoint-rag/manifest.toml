@@ -1,7 +1,7 @@
 [addon]
 id = "sharepoint-rag"
 name = "SharePoint RAG"
-version = "0.1.0"
+version = "0.1.4"
 description = "Index and search SharePoint files for Retrieval-Augmented Generation (RAG)."
 category = "files"
 keywords = ["sharepoint", "files", "documents", "RAG", "search", "index", "knowledge", "retrieval"]

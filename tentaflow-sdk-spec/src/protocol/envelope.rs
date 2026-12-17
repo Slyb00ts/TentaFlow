@@ -1,7 +1,7 @@
 // =============================================================================
 // File: protocol/envelope.rs - generic Envelope<P> with channel/flags/priority
 // Purpose: typed CBOR envelope per docs/ADDON_BINARY_PROTOCOL_v1.md §4.
-// Map encoding with integer keys 0..10, canonical (sorted by key).
+// Map encoding with integer keys 0..11, canonical (sorted by key).
 // =============================================================================
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
@@ -196,7 +196,7 @@ impl<'b, C> Decode<'b, C> for Flags {
 /// Generic envelope parameterised over the channel-specific payload type.
 ///
 /// Layout matches §4. Optional fields (`Option<T>`) are absent in the encoded
-/// CBOR map when None - CBOR `null` is NOT used. Integer key order (0..10) is
+/// CBOR map when None - CBOR `null` is NOT used. Integer key order (0..11) is
 /// canonical because all keys encode in a single byte (≤ 23) and bytewise
 /// lexicographic ordering matches numeric ordering.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -224,6 +224,13 @@ pub struct Envelope<P> {
     pub flags: Flags,
     #[n(10)]
     pub payload: P,
+    /// Freshness stamp: sequence number of the client intent this message is
+    /// based on. The host fills it for every UI message of one addon call;
+    /// the browser drops a message whose basis is older than the latest intent
+    /// that touched the same slot or state path. Absent on channels and
+    /// messages that carry no such ordering.
+    #[n(11)]
+    pub basis_seq: Option<u64>,
 }
 
 #[cfg(test)]
@@ -247,6 +254,7 @@ mod tests {
                 code: SessionEndCode::UserInitiated,
                 reason: "user closed".into(),
             }),
+            basis_seq: None,
         }
     }
 
@@ -262,6 +270,45 @@ mod tests {
         let mut buf2 = Vec::new();
         minicbor::encode(&decoded, &mut buf2).unwrap();
         assert_eq!(buf1, buf2, "re-encoding must produce bit-identical bytes");
+    }
+
+    /// Bytes of `sample()` as encoded before key 11 existed. An envelope
+    /// without `basis_seq` must keep producing exactly these bytes, so peers
+    /// that predate the freshness stamp read it unchanged.
+    const SAMPLE_WITHOUT_BASIS_SEQ_HEX: &str = "aa0001010502182a0307041b0000018bcfe5680005501111111111111111111111111111111107191388080309090a82190511a20000016b7573657220636c6f736564";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn envelope_without_basis_seq_keeps_legacy_bytes() {
+        let mut buf = Vec::new();
+        minicbor::encode(&sample(), &mut buf).unwrap();
+        assert_eq!(hex(&buf), SAMPLE_WITHOUT_BASIS_SEQ_HEX);
+
+        let decoded: Envelope<ControlPayload> = minicbor::decode(&buf).unwrap();
+        assert_eq!(decoded.basis_seq, None);
+    }
+
+    #[test]
+    fn envelope_basis_seq_roundtrips_as_key_11() {
+        let env = Envelope {
+            basis_seq: Some(1_234_567),
+            ..sample()
+        };
+        let mut buf = Vec::new();
+        minicbor::encode(&env, &mut buf).unwrap();
+
+        // Map header grows from 10 to 11 entries (0xaa -> 0xab) and key 11
+        // with u32 1234567 (0x1a 0012d687) follows the payload.
+        assert_eq!(buf[0], 0xab);
+        let legacy_body = &SAMPLE_WITHOUT_BASIS_SEQ_HEX[2..];
+        assert_eq!(hex(&buf[1..]), format!("{legacy_body}0b1a0012d687"));
+
+        let decoded: Envelope<ControlPayload> = minicbor::decode(&buf).unwrap();
+        assert_eq!(decoded, env);
+        assert_eq!(decoded.basis_seq, Some(1_234_567));
     }
 
     #[test]

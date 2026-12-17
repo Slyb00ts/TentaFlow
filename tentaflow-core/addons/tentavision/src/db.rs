@@ -1,7 +1,7 @@
 // =============================================================================
 // File: addons/tentavision/src/db.rs
 // TentaVision SQLite access layer. Typed CRUD over the per-addon database via
-// the sql_* host functions. Cameras are implemented now; later tabs (profiles,
+// the sql_* host functions (CBOR wire). Cameras are implemented now; later tabs (profiles,
 // alarms, zones, models, audit, evidence, settings) add their CRUD alongside,
 // reusing the SqlValue/row-decoding helpers below.
 // =============================================================================
@@ -12,39 +12,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::{self, json, Value as JsonValue};
+use tentaflow_sdk_spec::protocol::sql::SqlValue as WireValue;
 
 use crate::AbiError;
 
-// =============================================================================
-// SQL host imports - JSON wire (params array in, {rows|row|rows_affected} out).
-// Matches tentaflow-core/src/addon/host_functions/sql.rs and the addon-sdk
-// SqlValue JSON mapping (TEXT/INTEGER/REAL/NULL; BLOB as {"$bytes": base64}).
-// =============================================================================
-
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn sql_exec_v1(
-        query_ptr: i32,
-        query_len: i32,
-        params_json_ptr: i32,
-        params_json_len: i32,
-        out_ptr: i32,
-        out_cap: i32,
-        out_len_ptr: i32,
-    ) -> i32;
-    fn sql_query_v1(
-        query_ptr: i32,
-        query_len: i32,
-        params_json_ptr: i32,
-        params_json_len: i32,
-        out_ptr: i32,
-        out_cap: i32,
-        out_len_ptr: i32,
-    ) -> i32;
-}
-
-/// A single SQL value, mirroring the JSON wire mapping the host expects.
+/// A single SQL value as this addon binds and reads it.
 #[derive(Debug, Clone)]
 pub enum SqlValue {
     Null,
@@ -54,26 +26,22 @@ pub enum SqlValue {
 }
 
 impl SqlValue {
-    fn to_json(&self) -> JsonValue {
+    fn to_wire(&self) -> WireValue {
         match self {
-            SqlValue::Null => JsonValue::Null,
-            SqlValue::I64(v) => json!(v),
-            SqlValue::F64(v) => json!(v),
-            SqlValue::Text(s) => JsonValue::String(s.clone()),
+            SqlValue::Null => WireValue::Null,
+            SqlValue::I64(v) => WireValue::I64(*v),
+            SqlValue::F64(v) => WireValue::F64(*v),
+            SqlValue::Text(s) => WireValue::String(s.clone()),
         }
     }
 
-    fn from_json(v: &JsonValue) -> SqlValue {
+    fn from_wire(v: WireValue) -> SqlValue {
         match v {
-            JsonValue::Null => SqlValue::Null,
-            JsonValue::Bool(b) => SqlValue::I64(i64::from(*b)),
-            JsonValue::Number(n) => n
-                .as_i64()
-                .map(SqlValue::I64)
-                .or_else(|| n.as_f64().map(SqlValue::F64))
-                .unwrap_or(SqlValue::Null),
-            JsonValue::String(s) => SqlValue::Text(s.clone()),
-            _ => SqlValue::Null,
+            WireValue::Bool(b) => SqlValue::I64(i64::from(b)),
+            WireValue::I64(n) => SqlValue::I64(n),
+            WireValue::F64(f) => SqlValue::F64(f),
+            WireValue::String(s) => SqlValue::Text(s),
+            WireValue::Null | WireValue::Bytes(_) => SqlValue::Null,
         }
     }
 
@@ -96,74 +64,30 @@ impl SqlValue {
 /// A result row - values in column order of the SELECT.
 pub type Row = Vec<SqlValue>;
 
-const SQL_BUF: usize = 65536;
-
-fn params_to_json(params: &[SqlValue]) -> String {
-    let arr: Vec<JsonValue> = params.iter().map(SqlValue::to_json).collect();
-    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into())
+fn to_wire_params(params: &[SqlValue]) -> Vec<WireValue> {
+    params.iter().map(SqlValue::to_wire).collect()
 }
 
-fn call_sql(
-    host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32) -> i32,
-    query: &str,
-    params: &[SqlValue],
-) -> Result<Vec<u8>, AbiError> {
-    let params_json = params_to_json(params);
-    let q = query.as_bytes();
-    let p = params_json.as_bytes();
-    let mut cap = SQL_BUF;
-    loop {
-        let mut out = alloc::vec![0u8; cap];
-        let mut out_len: i32 = 0;
-        let ret = unsafe {
-            host_fn(
-                q.as_ptr() as i32,
-                q.len() as i32,
-                p.as_ptr() as i32,
-                p.len() as i32,
-                out.as_mut_ptr() as i32,
-                out.len() as i32,
-                &mut out_len as *mut i32 as i32,
-            )
-        };
-        // OutputBufferTooSmall == 6: host wrote the required size into out_len.
-        if ret == 6 {
-            cap = (out_len as usize).max(cap.saturating_mul(2));
-            continue;
-        }
-        if ret != 0 {
-            return Err(AbiError::from_code(ret));
-        }
-        out.truncate(out_len as usize);
-        return Ok(out);
-    }
+/// The SDK wrappers own the call loop (two attempts, 4 MiB output cap); only
+/// their error type differs from this addon's, and both carry the host code.
+fn from_sdk(error: tentaflow_addon_sdk::AbiError) -> AbiError {
+    AbiError::from_code(error.as_i32())
 }
 
 /// Executes a DML statement (INSERT/UPDATE/DELETE). Returns rows affected.
 pub fn exec(query: &str, params: &[SqlValue]) -> Result<u64, AbiError> {
-    let bytes = call_sql(sql_exec_v1, query, params)?;
-    let v: JsonValue = serde_json::from_slice(&bytes).map_err(|_| AbiError::Operation)?;
-    Ok(v.get("rows_affected")
-        .and_then(JsonValue::as_u64)
-        .unwrap_or(0))
+    tentaflow_addon_sdk::sql_exec(query, &to_wire_params(params))
+        .map(|out| out.rows_affected)
+        .map_err(from_sdk)
 }
 
 /// Runs a SELECT and decodes every row.
 pub fn query(query_str: &str, params: &[SqlValue]) -> Result<Vec<Row>, AbiError> {
-    let bytes = call_sql(sql_query_v1, query_str, params)?;
-    let v: JsonValue = serde_json::from_slice(&bytes).map_err(|_| AbiError::Operation)?;
-    let rows = v
-        .get("rows")
-        .and_then(JsonValue::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let rows =
+        tentaflow_addon_sdk::sql_query(query_str, &to_wire_params(params)).map_err(from_sdk)?;
     Ok(rows
-        .iter()
-        .map(|row| {
-            row.as_array()
-                .map(|cols| cols.iter().map(SqlValue::from_json).collect())
-                .unwrap_or_default()
-        })
+        .into_iter()
+        .map(|row| row.into_iter().map(SqlValue::from_wire).collect())
         .collect())
 }
 
@@ -631,7 +555,7 @@ pub fn count_active_profiles() -> Result<i64, AbiError> {
 /// An alarm row joined with its camera's display name. Carries the full decision
 /// lifecycle (status / decided_by / decided_at) so the Alarm Center can render
 /// both the feed and the detail/workflow panel from a single fetch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AlarmRow {
     pub id: String,
     pub camera_id: String,
@@ -1443,6 +1367,117 @@ pub fn set_setting(key: &str, value: &str) -> Result<u64, AbiError> {
             SqlValue::Text(key.into()),
             SqlValue::Text(value.into()),
             SqlValue::I64(now),
+        ],
+    )
+}
+
+// =============================================================================
+// Camera-add submits in flight (per user and panel)
+// =============================================================================
+
+/// Takes the submit of one panel unless a submit started at or after
+/// `stale_before` still holds it. Params: user, epoch, now, stale_before.
+pub const CLAIM_CAMERA_ADD_SUBMIT_SQL: &str =
+    "INSERT INTO camera_add_submits (user_id, panel_epoch, started_at) VALUES (?1, ?2, ?3) \
+     ON CONFLICT(user_id, panel_epoch) DO UPDATE SET started_at = excluded.started_at \
+     WHERE camera_add_submits.started_at < ?4";
+
+/// Ends the submit of one panel. Params: user, epoch.
+pub const RELEASE_CAMERA_ADD_SUBMIT_SQL: &str =
+    "DELETE FROM camera_add_submits WHERE user_id = ?1 AND panel_epoch = ?2";
+
+/// Drops the submits of a panel that was just opened, and every submit too
+/// old to belong to a running job. Params: epoch, stale_before.
+pub const CLEAR_CAMERA_ADD_SUBMITS_SQL: &str =
+    "DELETE FROM camera_add_submits WHERE panel_epoch = ?1 OR started_at < ?2";
+
+/// Epochs are u64 on the wire; SQLite stores the same 64 bits as INTEGER.
+fn epoch_value(epoch: u64) -> SqlValue {
+    SqlValue::I64(epoch as i64)
+}
+
+/// `true` when this call now holds the submit of the user's panel.
+pub fn claim_camera_add_submit(
+    user_id: &str,
+    epoch: u64,
+    now: i64,
+    stale_before: i64,
+) -> Result<bool, AbiError> {
+    let affected = exec(
+        CLAIM_CAMERA_ADD_SUBMIT_SQL,
+        &[
+            SqlValue::Text(user_id.into()),
+            epoch_value(epoch),
+            SqlValue::I64(now),
+            SqlValue::I64(stale_before),
+        ],
+    )?;
+    Ok(affected == 1)
+}
+
+pub fn release_camera_add_submit(user_id: &str, epoch: u64) -> Result<u64, AbiError> {
+    exec(
+        RELEASE_CAMERA_ADD_SUBMIT_SQL,
+        &[SqlValue::Text(user_id.into()), epoch_value(epoch)],
+    )
+}
+
+pub fn clear_camera_add_submits(epoch: u64, stale_before: i64) -> Result<u64, AbiError> {
+    exec(
+        CLEAR_CAMERA_ADD_SUBMITS_SQL,
+        &[epoch_value(epoch), SqlValue::I64(stale_before)],
+    )
+}
+
+// -----------------------------------------------------------------------------
+// Panel views (view state per user and panel epoch)
+// -----------------------------------------------------------------------------
+
+/// The stored view of one panel. Params: user, epoch.
+pub const LOAD_PANEL_VIEW_SQL: &str =
+    "SELECT state FROM panel_views WHERE user_id = ?1 AND panel_epoch = ?2";
+
+/// Writes the view of one panel. Params: user, epoch, state, now.
+pub const SAVE_PANEL_VIEW_SQL: &str =
+    "INSERT INTO panel_views (user_id, panel_epoch, state, updated_at) VALUES (?1, ?2, ?3, ?4) \
+     ON CONFLICT(user_id, panel_epoch) DO UPDATE SET state = excluded.state, \
+     updated_at = excluded.updated_at";
+
+/// Drops the view of a panel that was just opened, and every view no call
+/// touched since `stale_before`. Params: user, epoch, stale_before.
+pub const CLEAR_PANEL_VIEWS_SQL: &str =
+    "DELETE FROM panel_views WHERE (user_id = ?1 AND panel_epoch = ?2) OR updated_at < ?3";
+
+pub fn load_panel_view(user_id: &str, epoch: u64) -> Result<Option<String>, AbiError> {
+    let rows = query(
+        LOAD_PANEL_VIEW_SQL,
+        &[SqlValue::Text(user_id.into()), epoch_value(epoch)],
+    )?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.first())
+        .map(|v| v.as_str().to_string()))
+}
+
+pub fn save_panel_view(user_id: &str, epoch: u64, state: &str, now: i64) -> Result<u64, AbiError> {
+    exec(
+        SAVE_PANEL_VIEW_SQL,
+        &[
+            SqlValue::Text(user_id.into()),
+            epoch_value(epoch),
+            SqlValue::Text(state.into()),
+            SqlValue::I64(now),
+        ],
+    )
+}
+
+pub fn clear_panel_views(user_id: &str, epoch: u64, stale_before: i64) -> Result<u64, AbiError> {
+    exec(
+        CLEAR_PANEL_VIEWS_SQL,
+        &[
+            SqlValue::Text(user_id.into()),
+            epoch_value(epoch),
+            SqlValue::I64(stale_before),
         ],
     )
 }

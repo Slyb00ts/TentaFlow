@@ -63,6 +63,25 @@ for (const key of EXPORTED_GLOBALS) {
   globalThis[key] = BOUND_FUNCTIONS.has(key) ? value.bind(window) : value;
 }
 
+// happy-dom 20.11.2 has the `popover` attribute but no showPopover /
+// hidePopover. The stand-in follows the browser's checks (no popover attribute
+// throws, a detached element cannot be shown, showing a shown or hiding a
+// hidden popover does nothing) and records what is in the top layer, so a test
+// can tell where a panel is drawn.
+export const topLayer = new Set();
+const popoverProto = window.HTMLElement.prototype;
+if (typeof popoverProto.showPopover !== 'function') {
+  popoverProto.showPopover = function showPopover() {
+    if (!this.hasAttribute('popover')) throw new window.DOMException('not a popover', 'NotSupportedError');
+    if (!this.isConnected) throw new window.DOMException('detached popover', 'InvalidStateError');
+    topLayer.add(this);
+  };
+  popoverProto.hidePopover = function hidePopover() {
+    if (!this.hasAttribute('popover')) throw new window.DOMException('not a popover', 'NotSupportedError');
+    topLayer.delete(this);
+  };
+}
+
 export function resetHarnessDocument() {
   window.document.body.innerHTML = '';
   window.document.head.innerHTML = '';

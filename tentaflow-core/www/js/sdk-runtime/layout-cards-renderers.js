@@ -11,12 +11,17 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  containerUpdater,
 } from './component-renderer.js';
 import {
   resolveBindRef,
   subscribeBindRef,
 } from './bind-resolver.js';
 import { applyBoxStyle } from './layout-containers-renderers.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // Token whitelisty (spec §1.5)
@@ -33,10 +38,7 @@ const SHADOW_TOKENS = new Set([
   'none', 'subtle', 'medium', 'elevated', 'floating', 'accent_glow',
 ]);
 const BACKGROUND_TOKENS = new Set([
-  'none', 'subtle', 'muted', 'accent', 'inverse',
-]);
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
+  'none', 'subtle', 'muted', 'accent', 'inverse', 'surface', 'raised',
 ]);
 const ACCORDION_MODES = new Set(['single', 'multiple']);
 
@@ -218,7 +220,7 @@ function renderCard(component, ctx) {
 
   // Plain (headerless) tf-section-card variant: the component leaves the
   // light DOM alone and the renderer drives the tf-card--* token classes.
-  const el = document.createElement('tf-section-card');
+  const el = ctx.host ?? document.createElement('tf-section-card');
   el.setAttribute('plain', '');
   el.classList.add('tf-card');
   applyCardClasses(el, {
@@ -399,6 +401,10 @@ function renderSectionCard(component, ctx) {
 
 export const COLLAPSIBLE_TAG = 0x010D;
 const COLLAPSIBLE_FIELD_KEYS = new Set([0, 1, 2, 3]);
+// Controls an addon puts into a header ("+", a menu) act on their own: a
+// click or key on one of them never folds the section.
+const HEADER_CONTROLS = 'a[href], button, input, select, textarea, [contenteditable], [tabindex], '
+  + 'tf-button, tf-input, tf-select, tf-checkbox, tf-toggle, tf-textarea, tf-combobox, .tf-menu-button';
 
 function renderCollapsible(component, ctx) {
   assertOnlyKnownFields(component.fields, COLLAPSIBLE_FIELD_KEYS, 'Collapsible');
@@ -427,6 +433,13 @@ function renderCollapsible(component, ctx) {
   headerEl.classList.add('tf-collapsible__header');
   headerEl.setAttribute('role', 'button');
   headerEl.setAttribute('tabindex', '0');
+  const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  chevron.classList.add('tf-collapsible__chevron');
+  chevron.setAttribute('aria-hidden', 'true');
+  const chevronUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  chevronUse.setAttribute('href', '#i-chevron-down');
+  chevron.appendChild(chevronUse);
+  headerEl.appendChild(chevron);
   headerEl.appendChild(ctx.renderChild(headerComp));
   wrapper.appendChild(headerEl);
 
@@ -461,16 +474,36 @@ function renderCollapsible(component, ctx) {
       new (globalThis.CustomEvent || globalThis.Event)(eventName, { bubbles: false })
     );
   };
+  const fromControl = (e) => {
+    const hit = e.target instanceof Element ? e.target.closest(HEADER_CONTROLS) : null;
+    return hit !== null && hit !== headerEl && headerEl.contains(hit);
+  };
+  const onClick = (e) => {
+    if (!fromControl(e)) toggle();
+  };
   const onKey = (e) => {
+    if (e.target !== headerEl) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       toggle();
     }
   };
-  headerEl.addEventListener('click', toggle);
+  // The section's open/close handlers listen on the wrapper, and a tf-menu
+  // inside (a folder row's menu, the header's "+") emits bubbling `open` /
+  // `close` of its own: those would fold the section the menu sits in.
+  const stopNested = (e) => e.stopPropagation();
+  for (const el of [headerEl, bodyEl]) {
+    el.addEventListener('open', stopNested);
+    el.addEventListener('close', stopNested);
+  }
+  headerEl.addEventListener('click', onClick);
   headerEl.addEventListener('keydown', onKey);
   ctx.registerCleanup(() => {
-    headerEl.removeEventListener('click', toggle);
+    for (const el of [headerEl, bodyEl]) {
+      el.removeEventListener('open', stopNested);
+      el.removeEventListener('close', stopNested);
+    }
+    headerEl.removeEventListener('click', onClick);
     headerEl.removeEventListener('keydown', onKey);
   });
   return wrapper;
@@ -512,9 +545,7 @@ function renderAccordion(component, ctx) {
     }
     assertOnlyKnownFieldMapKeys(item, ACCORDION_ITEM_KEYS, `Accordion.items[${i}]`);
     const itemId = requireString(ctx.readField(item, 0), `Accordion.items[${i}].id`);
-    if (itemId.length === 0) {
-      throw new TypeError(`Accordion.items[${i}].id must be non-empty`);
-    }
+    checkLimits('AccordionItem', { id: itemId }, `Accordion.items[${i}]`);
     const itemHeader = ctx.readField(item, 1);
     if (itemHeader == null || typeof itemHeader !== 'object') {
       throw new TypeError(`Accordion.items[${i}].header must be Component`);
@@ -630,6 +661,7 @@ function bindTextContent(element, bindRef, ctx) {
 
 export function registerLayoutCardsRenderers() {
   if (!lookupComponentRenderer(CARD_TAG)) registerComponentRenderer(CARD_TAG, renderCard);
+  if (!lookupComponentUpdater(CARD_TAG)) registerComponentUpdater(CARD_TAG, containerUpdater(8));
   if (!lookupComponentRenderer(SECTION_CARD_TAG)) registerComponentRenderer(SECTION_CARD_TAG, renderSectionCard);
   if (!lookupComponentRenderer(COLLAPSIBLE_TAG)) registerComponentRenderer(COLLAPSIBLE_TAG, renderCollapsible);
   if (!lookupComponentRenderer(ACCORDION_TAG)) registerComponentRenderer(ACCORDION_TAG, renderAccordion);

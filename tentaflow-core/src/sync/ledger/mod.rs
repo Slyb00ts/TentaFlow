@@ -7,8 +7,8 @@ mod fjall_store;
 mod types;
 mod validation;
 
-pub use fjall_store::FjallSyncLedgerStore;
-pub(crate) use types::{decode, encode, hash_canonical};
+pub use fjall_store::{FjallSyncLedgerStore, RetainedRow};
+pub(crate) use types::{decode, encode, encoded_len, hash_canonical};
 pub use types::{
     partition_materialization_order, ActionType, AppendResult, BaselineEpoch, CompactionPolicy,
     FieldValue, HybridLogicalTimestamp, InboxEntry, LedgerResult, NewSyncOperation, NodeChainEntry,

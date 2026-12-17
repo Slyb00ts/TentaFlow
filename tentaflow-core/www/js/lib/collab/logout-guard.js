@@ -1,0 +1,140 @@
+// =============================================================================
+// File: lib/collab/logout-guard.js
+// Purpose: The deliberate logout asks first (SPEC §2.5): when the page's
+//          DocStore holds unsaved changes or versions set aside, a dialog
+//          lists those notes and lets the user wait for the save (every Yjs
+//          update `Saved` and every source draft `Written`, at most
+//          `LOGOUT_SAVE_WAIT_MS`), copy their text, or discard them. Only a
+//          decision ends the session; every way out without one (Escape,
+//          the close button, the backdrop), also while the save is awaited,
+//          keeps the user signed in. A forced logout (expired token, another login) never
+//          comes here - it wipes the store at once, and closes this dialog
+//          if it is open, so no note title outlives the session.
+// Example: if (await confirmLogout()) { ApiBinary.clearSession(); ... }
+// =============================================================================
+
+import { I18n } from '/js/i18n.js';
+import { escapeHtml } from '/js/utils.js';
+import { TfToast } from '/js/components/tf-toast.js';
+import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { showModalWindow } from '/js/lib/confirm-dialog.js';
+import { plainTextOf } from '/js/lib/editor/schema.js';
+import { docStoreIfStarted, loadEditorVendor } from './doc-store.js';
+
+export const LOGOUT_SAVE_WAIT_MS = 10_000;
+
+const t = (key, vars) => I18n.t(`nav.${key}`, vars);
+
+/// Everything of `entry` the user could lose: the note as this tab holds it
+/// with its unsaved source text, and the version set aside under its own
+/// title, copied as the editor's shelf copies it (`shelvedText`).
+function entryText(entry) {
+  const parts = [];
+  if (entry.holdsPending()) {
+    const title = entry.ydoc.getText('title').toString() || t('logout_unsaved_untitled');
+    parts.push(`${title}\n\n${plainTextOf(entry.Y, entry.ydoc)}`.trim());
+    if (entry.sourceDraft && entry.sourceDraft.state !== 'refused') parts.push(entry.sourceDraft.text.trim());
+  }
+  if (entry.hasShelved()) parts.push(entry.shelvedText());
+  return parts.filter(Boolean).join('\n\n');
+}
+
+function listHtml(entries) {
+  return entries.map((entry) => `
+    <div class="confirm-dlg__item">
+      <span>${escapeHtml(entry.title() || t('logout_unsaved_untitled'))}</span>
+    </div>`).join('');
+}
+
+/// Resolves true when the session may end now, false to stay signed in.
+export async function confirmLogout(store = docStoreIfStarted()) {
+  if (!store || store.unsavedEntries().length === 0) return true;
+  const generation = ApiBinary.sessionGeneration();
+  await loadEditorVendor();
+  // A forced session change while the editor loaded already wiped the store:
+  // no dialog, and this logout is no longer the one that ends the session.
+  if (ApiBinary.sessionGeneration() !== generation) return false;
+  return new Promise((resolve) => {
+    const win = document.createElement('tf-window');
+    win.setAttribute('title', t('logout_unsaved_title'));
+    win.setAttribute('icon', 'alert');
+    win.setAttribute('buttons', 'close');
+    win.setAttribute('width', '480');
+    win.setAttribute('initial-x', 'center');
+    win.setAttribute('initial-y', 'center');
+    win.classList.add('tf-window--confirm', 'tf-window--confirm-danger');
+
+    const body = document.createElement('div');
+    body.slot = 'body';
+    body.className = 'confirm-dlg__body';
+    const lead = document.createElement('p');
+    lead.className = 'confirm-dlg__lead';
+    const list = document.createElement('div');
+    list.className = 'confirm-dlg__consequences confirm-dlg__consequences--danger';
+    body.append(lead, list);
+    win.appendChild(body);
+
+    const foot = document.createElement('div');
+    foot.slot = 'footer';
+    foot.className = 'confirm-dlg__foot';
+    const button = (action, variant, label, icon) => {
+      const b = document.createElement('tf-button');
+      b.setAttribute('variant', variant);
+      b.setAttribute('data-action', action);
+      if (icon) b.setAttribute('icon', icon);
+      b.textContent = label;
+      return b;
+    };
+    const copy = button('copy', 'ghost', t('logout_unsaved_copy'), 'copy');
+    const wait = button('wait', 'secondary', t('logout_unsaved_wait'));
+    const discard = button('discard', 'danger-solid', t('logout_unsaved_discard'));
+    foot.append(copy, wait, discard);
+    win.appendChild(foot);
+
+    const refresh = (leadKey) => {
+      const entries = store.unsavedEntries();
+      lead.textContent = t(leadKey, { count: entries.length });
+      list.innerHTML = listHtml(entries);
+      // Waiting helps only changes that still have a handle to save through.
+      const savable = entries.some((e) => e.holdsPending() && e.transport === 'live');
+      if (savable) wait.removeAttribute('disabled');
+      else wait.setAttribute('disabled', '');
+      return entries;
+    };
+    refresh('logout_unsaved_lead');
+
+    let waiting = false;
+    // The session ended meanwhile (another login, a rejected token): the
+    // store is already empty and the user is signed out, so the dialog goes
+    // without a logout of its own, at once rather than faded, so no note
+    // title outlives the session.
+    const offSession = ApiBinary.onSessionChange(() => win.remove());
+    const settle = showModalWindow(win, false, (result) => {
+      offSession();
+      resolve(result);
+    });
+
+    win.addEventListener('action', (e) => {
+      const action = e.detail?.action;
+      if (action === 'discard') {
+        settle(true);
+      } else if (action === 'copy') {
+        const text = store.unsavedEntries().map((entry) => entryText(entry)).join('\n\n---\n\n');
+        Promise.resolve()
+          .then(() => globalThis.navigator.clipboard.writeText(text))
+          .then(() => TfToast.show({ tone: 'success', title: t('logout_unsaved_copied') }))
+          .catch(() => TfToast.show({ tone: 'danger', title: t('logout_unsaved_copy_failed') }));
+      } else if (action === 'wait' && !waiting) {
+        waiting = true;
+        wait.setAttribute('disabled', '');
+        lead.textContent = t('logout_unsaved_saving');
+        store.waitSaved(LOGOUT_SAVE_WAIT_MS).then(() => {
+          waiting = false;
+          // Saved: the session ends. Whatever is still unsaved stays listed
+          // for the user's decision, never dropped silently.
+          if (refresh('logout_unsaved_left').length === 0) settle(true);
+        });
+      }
+    });
+  });
+}

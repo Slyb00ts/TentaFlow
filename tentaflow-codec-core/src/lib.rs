@@ -565,6 +565,15 @@ mod tests {
     }
 
     #[test]
+    fn ui_channel_envelope_arrives_as_a_byte_string_under_value() {
+        let wire = wire(&MessageBody::UiChannelEnvelope(vec![0xab, 0x00, 0x01]));
+        assert_eq!(wire, map(vec![("UiChannelEnvelope", Value::Bytes(vec![0xab, 0x00, 0x01]))]));
+        let tree = decode(&wire);
+        assert_eq!(tree.get("_variant"), &Tree::Text("UiChannelEnvelope".into()));
+        assert_eq!(tree.get("value"), &Tree::Bytes(vec![0xab, 0x00, 0x01]));
+    }
+
+    #[test]
     fn rejects_untagged_bodies() {
         let mut sink = TreeSink;
         assert_eq!(decode_body(&Value::Integer(1.into()), &mut sink), Err(ShapeError::NotTagged { found: "integer" }));

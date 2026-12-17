@@ -9,8 +9,9 @@
 //   * `event`              - `event_publish::publish_event` on the global bus.
 //   * `sql_exec`           - `storage_sql_exec::exec_for_addon` (DML). Requires
 //                            manifest permission `sql.write`.
-//   * `ui_notify`          - publishes a `"ui.notification"` event carrying
-//                            the per-record payload plus `level`/`message`.
+//   * `ui_notify`          - publishes a `"ui.notification"` header event:
+//                            `level` plus the byte sizes of the message and
+//                            the record, never their content.
 //
 // Per design, every per-record failure is `Skip` - Sink errors are audited
 // and the flow keeps running. A missing required parameter or a bad `kind`
@@ -118,21 +119,27 @@ pub async fn run(
                     SinkKind::Event => {
                         let bus = ctx.event_bus.as_ref().unwrap();
                         let topic = topic.as_deref().unwrap();
-                        let payload = toml_to_json(&record);
-                        publish_event(
-                            bus,
-                            &ctx.db,
-                            &ctx.caller(),
-                            Some(&ctx.permission_checker),
-                            &ctx.permissions,
-                            topic,
-                            payload,
-                        )
-                        .map_err(|e| e.to_string())
+                        toml_to_json(&record)
+                            .map_err(|e| format!("record has no JSON form: {e}"))
+                            .and_then(|payload| {
+                                publish_event(
+                                    bus,
+                                    &ctx.db,
+                                    &ctx.caller(),
+                                    Some(&ctx.permission_checker),
+                                    &ctx.permissions,
+                                    topic,
+                                    payload,
+                                )
+                                .map_err(|e| e.to_string())
+                            })
                     }
-                    SinkKind::SqlExec => {
+                    SinkKind::SqlExec => 'sql: {
                         let q = query.as_deref().unwrap();
-                        let (sql, params_vec) = substitute_placeholders(q, &record);
+                        let (sql, params_vec) = match substitute_placeholders(q, &record) {
+                            Ok(bound) => bound,
+                            Err(e) => break 'sql Err(format!("record has no JSON form: {e}")),
+                        };
                         let addon_id = ctx.addon_id.clone();
                         // Prefer the org the invocation was started under;
                         // fall back to `org-default` (with a one-line warn)
@@ -175,12 +182,18 @@ pub async fn run(
                             }
                         }
                     }
-                    SinkKind::UiNotify => {
+                    SinkKind::UiNotify => 'notify: {
                         let bus = ctx.event_bus.as_ref().unwrap();
+                        let record_bytes = match toml_to_json(&record) {
+                            Ok(json) => json.to_string().len(),
+                            Err(e) => break 'notify Err(format!("record has no JSON form: {e}")),
+                        };
+                        // A header only: the bus ring buffer and wildcard
+                        // subscribers must not hold record data or text.
                         let payload = json!({
                             "level": ui_level.as_deref().unwrap_or("info"),
-                            "message": ui_message.as_deref().unwrap_or(""),
-                            "record": toml_to_json(&record),
+                            "message_bytes": ui_message.as_deref().map_or(0, str::len),
+                            "record_bytes": record_bytes,
                         });
                         // Goes through `publish_event` so the `events`
                         // permission gate (and its audit row) applies the
@@ -255,7 +268,10 @@ pub async fn run(
 /// Replaces every `:name` placeholder in `query` with `?` and returns the
 /// rewritten query plus the bound JSON value sequence in the same order.
 /// Placeholder names map to record table keys; missing keys bind `null`.
-fn substitute_placeholders(query: &str, record: &toml::Value) -> (String, Vec<serde_json::Value>) {
+fn substitute_placeholders(
+    query: &str,
+    record: &toml::Value,
+) -> Result<(String, Vec<serde_json::Value>), super::ValueConversionError> {
     let bytes = query.as_bytes();
     let mut out = String::with_capacity(query.len());
     let mut params: Vec<serde_json::Value> = Vec::new();
@@ -270,10 +286,10 @@ fn substitute_placeholders(query: &str, record: &toml::Value) -> (String, Vec<se
                 end += 1;
             }
             let name = &query[i + 1..end];
-            let val = record
-                .get(name)
-                .map(toml_to_json)
-                .unwrap_or(serde_json::Value::Null);
+            let val = match record.get(name) {
+                Some(field) => toml_to_json(field)?,
+                None => serde_json::Value::Null,
+            };
             params.push(val);
             out.push('?');
             i = end;
@@ -282,5 +298,5 @@ fn substitute_placeholders(query: &str, record: &toml::Value) -> (String, Vec<se
             i += 1;
         }
     }
-    (out, params)
+    Ok((out, params))
 }

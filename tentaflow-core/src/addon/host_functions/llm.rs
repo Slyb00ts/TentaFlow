@@ -16,14 +16,14 @@ use futures::StreamExt;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use tentaflow_sdk_spec::{LlmStreamNextInput, LlmStreamNextOutput};
+use tentaflow_sdk_spec::{
+    LlmFinishReason, LlmGenerateInput, LlmGenerateOutput, LlmOptions, LlmStreamNextInput,
+    LlmStreamNextOutput, LlmTask,
+};
 
 use super::abi_helpers::PayloadKind;
 use super::cbor_io::{read_input_cbor, write_cbor_capped};
-use super::{
-    audit_log, check_permission, get_memory, read_guest_string, write_guest_output, AddonState,
-    WasmCaller, ABI_ERR_OPERATION, ABI_ERR_PERMISSION, ABI_ERR_RATE_LIMIT,
-};
+use super::{audit_log, check_permission, get_memory, AddonState, WasmCaller};
 
 use crate::addon::errors::AbiError;
 use crate::addon::rate_limiter::ResourceType;
@@ -44,10 +44,10 @@ fn authorize_llm_call(
     state: &AddonState,
     action: &str,
     model_name: Option<&str>,
-) -> Result<(), i32> {
+) -> Result<(), AbiError> {
     if !check_permission(state, "llm", None) {
         audit_log(state, action, Some("llm"), model_name, "denied", None);
-        return Err(ABI_ERR_PERMISSION);
+        return Err(AbiError::Permission);
     }
 
     let Some(model) = model_name else {
@@ -85,10 +85,10 @@ fn authorize_llm_call(
                     "denied",
                     Some("alias_permission_denied"),
                 );
-                return Err(ABI_ERR_PERMISSION);
+                return Err(AbiError::Permission);
             }
             warn!("{action}: alias gate error for '{model}': {e}");
-            return Err(ABI_ERR_OPERATION);
+            return Err(AbiError::Operation);
         }
     };
 
@@ -110,38 +110,24 @@ fn authorize_llm_call(
             "denied",
             None,
         );
-        return Err(ABI_ERR_PERMISSION);
+        return Err(AbiError::Permission);
     }
 
     Ok(())
 }
 
-/// RAG E2.0 - the narrow allowlist of call options copied into flow.meta:
-/// `collection_id` (str) and `top_k` (a positive integer). Nothing else passes,
-/// so an addon cannot inject arbitrary fields into a flow's meta. The search
-/// flow reads no knowledge graph, so the graph toggle and entity maps the RAG
-/// addon still sends stop here.
-fn build_flow_meta(
-    options: Option<&serde_json::Value>,
-) -> std::collections::BTreeMap<String, serde_json::Value> {
-    let mut flow_meta: std::collections::BTreeMap<String, serde_json::Value> =
-        std::collections::BTreeMap::new();
-    let Some(opts) = options else {
-        return flow_meta;
-    };
-    if let Some(cid) = opts.get("collection_id").and_then(|v| v.as_str()) {
-        if !cid.is_empty() {
-            flow_meta.insert(
-                "collection_id".to_string(),
-                serde_json::Value::String(cid.to_string()),
-            );
-        }
+/// RAG E2.0 - the call options copied into flow.meta: `collection_id` (non-empty)
+/// and `top_k` (positive). `LlmOptions` has no other field an addon could
+/// inject into a flow's meta.
+fn build_flow_meta(options: &LlmOptions) -> std::collections::BTreeMap<String, serde_json::Value> {
+    let mut flow_meta = std::collections::BTreeMap::new();
+    if let Some(cid) = options.collection_id.as_deref().filter(|c| !c.is_empty()) {
+        flow_meta.insert(
+            "collection_id".to_string(),
+            serde_json::Value::String(cid.to_string()),
+        );
     }
-    if let Some(k) = opts
-        .get("top_k")
-        .and_then(|v| v.as_u64())
-        .filter(|n| *n > 0)
-    {
+    if let Some(k) = options.top_k.filter(|n| *n > 0) {
         flow_meta.insert("top_k".to_string(), serde_json::Value::from(k));
     }
     flow_meta
@@ -151,25 +137,24 @@ fn build_flow_meta(
 /// kontrolowany przez addon; cap chroni backend inferencji przed nadmiernie dlugim wsadem.
 const SYSTEM_PROMPT_MAX_CHARS: usize = 8192;
 
-/// Buduje liste wiadomosci czatu dla wywolania LLM. Gdy `options.system` zawiera niepusty
-/// (po przycieciu) string, poprzedza wiadomosc uzytkownika wiadomoscia roli `system`;
-/// w przeciwnym razie zwraca sam prompt uzytkownika (dotychczasowe zachowanie). Wspoldzielone
-/// przez `llm_generate` i `llm_generate_stream_start`, zeby konstrukcja messages sie nie rozjezdzala.
 /// Reads `options.reasoning` ("none"/"off" to disable) into the field the
 /// request already carries. Absent means unchanged: a model that thinks by
 /// default keeps doing so unless the addon says otherwise.
-fn reasoning_from_options(options: Option<&serde_json::Value>) -> Option<String> {
+fn reasoning_from_options(options: &LlmOptions) -> Option<String> {
     options
-        .and_then(|o| o.get("reasoning"))
-        .and_then(|v| v.as_str())
+        .reasoning
+        .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
 }
 
-fn build_messages(options: Option<&serde_json::Value>, prompt: String) -> Vec<Message> {
+/// Builds the chat messages of an LLM call: a non-empty (trimmed) `system`
+/// option, capped at `SYSTEM_PROMPT_MAX_CHARS`, goes before the user turn.
+/// Shared by `llm_generate` and `llm_generate_stream_start`.
+fn build_messages(options: &LlmOptions, prompt: String) -> Vec<Message> {
     let mut messages = Vec::with_capacity(2);
     if let Some(system) = options
-        .and_then(|o| o.get("system"))
-        .and_then(|v| v.as_str())
+        .system
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
@@ -204,59 +189,41 @@ fn build_messages(options: Option<&serde_json::Value>, prompt: String) -> Vec<Me
 // llm_generate - synchroniczne generowanie tekstu
 // =============================================================================
 
-/// Host function: generuje tekst za pomoca LLM (synchronicznie).
+/// Host function: generates text (or an embedding) through the LLM router.
 ///
-/// ABI:
-/// - prompt_ptr/prompt_len: wskaznik do UTF-8 stringa z promptem
-/// - model_ptr/model_len: opcjonalna nazwa modelu (0,0 = domyslny)
-/// - options_ptr/options_len: JSON z opcjami {temperature, max_tokens, ...}
-/// - out_ptr/out_cap: bufor na odpowiedz
-/// - out_len_ptr: ile bajtow zapisano
-/// - Zwraca: ABI_OK lub kod bledu
+/// ABI (CBOR): input `LlmGenerateInput`, output `LlmGenerateOutput`.
+/// Returns 0 or an `AbiError` code.
 pub fn llm_generate(
     mut caller: WasmCaller<'_, AddonState>,
-    prompt_ptr: i32,
-    prompt_len: i32,
-    model_ptr: i32,
-    model_len: i32,
-    options_ptr: i32,
-    options_len: i32,
+    input_ptr: i32,
+    input_len: i32,
     out_ptr: i32,
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
-    // Odczytaj prompt z pamieci WASM
-    let prompt = match read_guest_string(&memory, &caller, prompt_ptr, prompt_len) {
-        Some(s) => s.to_string(),
-        None => {
-            warn!("llm_generate: niepoprawny wskaznik promptu");
-            return ABI_ERR_OPERATION;
-        }
-    };
-
-    // Odczytaj opcjonalna nazwe modelu
-    let model_name = if model_ptr != 0 && model_len > 0 {
-        read_guest_string(&memory, &caller, model_ptr, model_len).map(|s| s.to_string())
-    } else {
-        None
-    };
-
-    // Odczytaj opcje jako JSON
-    let _options_json = if options_ptr != 0 && options_len > 0 {
-        read_guest_string(&memory, &caller, options_ptr, options_len)
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-    } else {
-        None
+    let LlmGenerateInput {
+        prompt,
+        model: model_name,
+        options,
+    } = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => return e.as_i32(),
     };
 
     // Sprawdz uprawnienia + bramka aliasow + per-model "llm_model"
     if let Err(code) = authorize_llm_call(caller.data(), "llm.generate", model_name.as_deref()) {
-        return code;
+        return code.as_i32();
     }
 
     let addon_id = caller.data().addon_id.clone();
@@ -286,7 +253,7 @@ pub fn llm_generate(
                 "error",
                 Some("rate limit exceeded"),
             );
-            return ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
     }
 
@@ -303,24 +270,15 @@ pub fn llm_generate(
                 "error",
                 Some("router unavailable"),
             );
-            return ABI_ERR_OPERATION;
+            return AbiError::Operation.as_i32();
         }
     };
 
     // Rozgałęzienie po zadaniu: `task=="embedding"` idzie przez dedykowaną ścieżkę
     // embeddingów (FlowDispatcher / mesh-forward), a NIE przez chat completion.
     // Bez tego embedding-only model dostaje request czatu i zwraca pusty tekst.
-    let task = _options_json
-        .as_ref()
-        .and_then(|o| o.get("task"))
-        .and_then(|v| v.as_str());
-
-    if task == Some("embedding") {
-        let dimensions = _options_json
-            .as_ref()
-            .and_then(|o| o.get("dimensions"))
-            .and_then(|v| v.as_u64())
-            .map(|v| v as u32);
+    if options.task == Some(LlmTask::Embedding) {
+        let dimensions = options.dimensions;
 
         // Alias przekazujemy bez zmian - dispatcher embeddingów rozwiązuje aliasy
         // tak samo jak ścieżka czatu (`try_dispatch` po nazwie modelu).
@@ -362,77 +320,52 @@ pub fn llm_generate(
                     "error",
                     Some(&e.to_string()),
                 );
-                return ABI_ERR_OPERATION;
+                return AbiError::Operation.as_i32();
             }
         };
 
-        let response = route_result.response;
-        let result_text = match serde_json::to_string(&response) {
-            Ok(s) => s,
-            Err(e) => {
-                error!(
-                    "llm_generate: serializacja embeddingu dla addon='{}': {}",
-                    addon_id, e
-                );
-                audit_log(
-                    caller.data(),
-                    "llm.generate",
-                    Some("llm"),
-                    None,
-                    "error",
-                    Some(&e.to_string()),
-                );
-                return ABI_ERR_OPERATION;
-            }
-        };
+        let embedding = route_result
+            .response
+            .data
+            .into_iter()
+            .next()
+            .map(|d| d.embedding)
+            .unwrap_or_default();
 
         if let Some(ref rate_limiter) = caller.data().rate_limiter {
-            let estimated_tokens = (result_text.len() / 4).max(1) as u64;
+            let estimated_tokens = (embedding.len() / 4).max(1) as u64;
             rate_limiter.record_usage(&addon_id, ResourceType::LlmTokens, estimated_tokens);
         }
 
         audit_log(caller.data(), "llm.generate", Some("llm"), None, "ok", None);
 
-        return write_guest_output(
+        return write_cbor_capped(
             &memory,
             &mut caller,
+            &LlmGenerateOutput {
+                text: None,
+                embedding: Some(embedding),
+            },
             out_ptr,
             out_cap,
             out_len_ptr,
-            result_text.as_bytes(),
+            PayloadKind::ServiceCall,
         );
     }
-
-    // Parsuj opcje z JSON
-    let temperature = _options_json
-        .as_ref()
-        .and_then(|o| o.get("temperature"))
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32);
-    let max_tokens = _options_json
-        .as_ref()
-        .and_then(|o| o.get("max_tokens"))
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u32);
-    let top_p = _options_json
-        .as_ref()
-        .and_then(|o| o.get("top_p"))
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32);
 
     // Zbuduj ChatCompletionRequest
     let request = ChatCompletionRequest {
         // Addons pass it through `options.reasoning`: an addon doing extraction
         // work (summarise this page, classify this text) has no use for a
         // thinking block and pays for every token of one.
-        reasoning_effort: reasoning_from_options(_options_json.as_ref()),
+        reasoning_effort: reasoning_from_options(&options),
         modalities: None,
         audio: None,
         model: model_name.unwrap_or_else(|| "default".to_string()),
-        messages: build_messages(_options_json.as_ref(), prompt),
-        temperature,
-        max_tokens,
-        top_p,
+        messages: build_messages(&options, prompt),
+        temperature: options.temperature.map(|v| v as f32),
+        max_tokens: options.max_tokens,
+        top_p: options.top_p.map(|v| v as f32),
         frequency_penalty: None,
         presence_penalty: None,
         stop: None,
@@ -450,7 +383,7 @@ pub fn llm_generate(
 
     // Most async→sync: host function jest synchroniczna, router jest async.
     // Uzywamy tokio::task::block_in_place aby uniknac deadlocka w wielowatkowym runtime.
-    let flow_meta = build_flow_meta(_options_json.as_ref());
+    let flow_meta = build_flow_meta(&options);
 
     let compliance_context = crate::compliance::ai_gateway::AiGatewayContext {
         parent_run: call_provenance.parent.clone(),
@@ -465,6 +398,8 @@ pub fn llm_generate(
         // request_id (§3.4); per-call flow events copy it from there.
         correlation_id: None,
         flow_meta,
+        flow_citations: None,
+        flow_steps: None,
     };
     let result = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(router.route_chat_completion(
@@ -513,7 +448,7 @@ pub fn llm_generate(
                 "error",
                 Some(&e.to_string()),
             );
-            return ABI_ERR_OPERATION;
+            return AbiError::Operation.as_i32();
         }
     };
 
@@ -523,19 +458,20 @@ pub fn llm_generate(
         rate_limiter.record_usage(&addon_id, ResourceType::LlmTokens, estimated_tokens);
     }
 
-    let result_bytes = result_text.as_bytes();
-
     // Loguj do audit
     audit_log(caller.data(), "llm.generate", Some("llm"), None, "ok", None);
 
-    // Zapisz wynik do pamieci guest
-    write_guest_output(
+    write_cbor_capped(
         &memory,
         &mut caller,
+        &LlmGenerateOutput {
+            text: Some(result_text),
+            embedding: None,
+        },
         out_ptr,
         out_cap,
         out_len_ptr,
-        result_bytes,
+        PayloadKind::ServiceCall,
     )
 }
 
@@ -547,8 +483,17 @@ pub fn llm_generate(
 #[derive(Debug)]
 pub(crate) enum LlmStreamEvent {
     Chunk(String),
-    Done { finish_reason: Option<String> },
+    /// `citations`: what the answering flow run cited (`rag_citations`), when
+    /// it was a search flow. Only a stream bound to a panel passes them on (to
+    /// its completion action); `stream_next` has no field for them.
+    Done {
+        finish_reason: Option<String>,
+        citations: Option<serde_json::Value>,
+    },
     Error(String),
+    /// A step of the answering flow run settled. Liveness only: it carries no
+    /// text, a pulled stream skips it and a bound one never shows it.
+    Step,
 }
 
 /// Slot aktywnego strumienia. Drop slotu (cancel / reap / unload) zamyka
@@ -596,7 +541,7 @@ impl Drop for InUseGuard {
 }
 
 /// Limit rownoleglych strumieni LLM per addon.
-const MAX_LLM_STREAMS_PER_ADDON: usize = 4;
+pub(crate) const MAX_LLM_STREAMS_PER_ADDON: usize = 4;
 /// Strumien bez `stream_next` przez ten czas jest anulowany i usuwany.
 const LLM_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Gorny limit pojedynczego oczekiwania w `stream_next`.
@@ -700,6 +645,73 @@ fn register_stream(
     Ok(id)
 }
 
+/// A stream taken out of the registry by `ui_stream_bind_llm_v1`: Core reads
+/// it from now on, so it no longer counts against the addon's quota and the
+/// reaper no longer sees it. Dropping it aborts the pump, which drops the
+/// backend stream and stops the generation (the slot's own `Drop`).
+pub(crate) struct DetachedLlmStream {
+    receiver: tokio::sync::OwnedMutexGuard<mpsc::Receiver<LlmStreamEvent>>,
+    _slot: LlmStreamSlot,
+}
+
+impl DetachedLlmStream {
+    /// Next event of the stream; `None` once the pump ended without saying why.
+    pub(crate) async fn recv(&mut self) -> Option<LlmStreamEvent> {
+        self.receiver.recv().await
+    }
+}
+
+/// Removes the addon's stream `callback_id` from the registry and hands it
+/// over. Keyed by the calling addon, so another addon's id is simply not
+/// found. A stream an addon is pulling right now (`stream_next` in progress)
+/// cannot change owners mid-batch: `Conflict`.
+pub(crate) fn detach_stream(
+    addon_id: &str,
+    callback_id: i32,
+) -> Result<DetachedLlmStream, AbiError> {
+    if callback_id <= 0 {
+        return Err(AbiError::Operation);
+    }
+    let key = (addon_id.to_string(), callback_id);
+    let mut streams = llm_streams().lock();
+    let slot = streams.get(&key).ok_or(AbiError::StreamNotFound)?;
+    if slot.in_use.load(Ordering::Acquire) {
+        return Err(AbiError::Conflict);
+    }
+    let receiver = slot
+        .receiver
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| AbiError::Conflict)?;
+    let slot = streams.remove(&key).ok_or(AbiError::StreamNotFound)?;
+    Ok(DetachedLlmStream {
+        receiver,
+        _slot: slot,
+    })
+}
+
+/// Streams of an addon still in the registry (what its quota counts).
+#[cfg(test)]
+pub(crate) fn registered_streams(addon_id: &str) -> usize {
+    llm_streams()
+        .lock()
+        .keys()
+        .filter(|(aid, _)| aid == addon_id)
+        .count()
+}
+
+/// Registers a stream fed by the returned sender instead of a backend, for
+/// tests of code that consumes registered streams.
+#[cfg(test)]
+pub(crate) fn register_test_stream(
+    addon_id: &str,
+) -> Result<(i32, mpsc::Sender<LlmStreamEvent>), AbiError> {
+    let (tx, rx) = mpsc::channel::<LlmStreamEvent>(LLM_STREAM_CHANNEL_CAP);
+    let pump = tokio::spawn(std::future::pending::<()>());
+    let id = register_stream(addon_id, rx, pump.abort_handle())?;
+    Ok((id, tx))
+}
+
 /// Batch-drain kolejki strumienia: czeka (max `timeout`) na PIERWSZE zdarzenie,
 /// potem zbiera wszystko co juz czeka bez dalszego czekania. Zwraca gotowy
 /// `LlmStreamNextOutput`; `finished == true` oznacza ze caller ma usunac slot.
@@ -717,7 +729,7 @@ async fn drain_stream_batch(
     // Kanal zamkniety bez Done/Error = pump-task zostal abortowany w locie.
     let mark_aborted = |out: &mut LlmStreamNextOutput| {
         out.finished = true;
-        out.finish_reason = Some("error".to_string());
+        out.finish_reason = Some(LlmFinishReason::Error);
         out.error = Some("stream aborted".to_string());
     };
 
@@ -727,14 +739,19 @@ async fn drain_stream_batch(
                 out.chunks.push(text);
                 false
             }
-            LlmStreamEvent::Done { finish_reason } => {
+            LlmStreamEvent::Step => false,
+            LlmStreamEvent::Done { finish_reason, .. } => {
                 out.finished = true;
-                out.finish_reason = finish_reason.or_else(|| Some("stop".to_string()));
+                out.finish_reason = Some(
+                    finish_reason
+                        .as_deref()
+                        .map_or(LlmFinishReason::Stop, LlmFinishReason::from_backend),
+                );
                 true
             }
             LlmStreamEvent::Error(e) => {
                 out.finished = true;
-                out.finish_reason = Some("error".to_string());
+                out.finish_reason = Some(LlmFinishReason::Error);
                 out.error = Some(e);
                 true
             }
@@ -791,57 +808,45 @@ async fn drain_stream_batch(
 // llm_generate_stream_start - rozpoczecie strumieniowego generowania
 // =============================================================================
 
-/// Host function: rozpoczyna strumieniowe generowanie tekstu.
-/// Uruchamia pump-task konsumujacy streaming router'a do kolejki per-strumien;
-/// addon odbiera partie fragmentow przez `llm_generate_stream_next`.
+/// Host function: starts a streamed generation. A pump task feeds the
+/// stream's queue; the addon pulls batches through `llm_generate_stream_next`.
 ///
-/// ABI:
-/// - prompt_ptr/prompt_len: prompt
-/// - model_ptr/model_len: model (0,0 = domyslny)
-/// - options_ptr/options_len: opcje JSON {temperature, max_tokens, top_p, ...}
-/// - Zwraca: callback_id (>0) lub blad (<0 stary kod ABI, >0 nigdy nie koliduje
-///   bo QuotaExceeded zwracamy jako ujemna wartosc AbiError)
+/// ABI (CBOR): input `LlmGenerateInput` (the embedding task is refused).
+/// Returns the callback_id (> 0) or a negated `AbiError` code.
 pub fn llm_generate_stream_start(
     mut caller: WasmCaller<'_, AddonState>,
-    prompt_ptr: i32,
-    prompt_len: i32,
-    model_ptr: i32,
-    model_len: i32,
-    options_ptr: i32,
-    options_len: i32,
+    input_ptr: i32,
+    input_len: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return -AbiError::Operation.as_i32(),
     };
 
-    // Odczytaj prompt
-    let prompt = match read_guest_string(&memory, &caller, prompt_ptr, prompt_len) {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
+    let LlmGenerateInput {
+        prompt,
+        model: model_name,
+        options,
+    } = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => return -e.as_i32(),
     };
-
-    // Odczytaj model
-    let model_name = if model_ptr != 0 && model_len > 0 {
-        read_guest_string(&memory, &caller, model_ptr, model_len).map(|s| s.to_string())
-    } else {
-        None
-    };
-
-    // Odczytaj opcje jako JSON
-    let options_json = if options_ptr != 0 && options_len > 0 {
-        read_guest_string(&memory, &caller, options_ptr, options_len)
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-    } else {
-        None
-    };
+    if options.task == Some(LlmTask::Embedding) {
+        return -AbiError::Operation.as_i32();
+    }
 
     // Sprawdz uprawnienia + bramka aliasow + per-model "llm_model" - ta sama
     // semantyka co llm_generate (wspolny helper).
     if let Err(code) =
         authorize_llm_call(caller.data(), "llm.generate_stream", model_name.as_deref())
     {
-        return code;
+        return -code.as_i32();
     }
 
     let addon_id = caller.data().addon_id.clone();
@@ -865,7 +870,7 @@ pub fn llm_generate_stream_start(
                 "error",
                 Some("rate limit exceeded"),
             );
-            return ABI_ERR_RATE_LIMIT;
+            return -AbiError::QuotaExceeded.as_i32();
         }
     }
 
@@ -884,7 +889,7 @@ pub fn llm_generate_stream_start(
                 "error",
                 Some("router unavailable"),
             );
-            return ABI_ERR_OPERATION;
+            return -AbiError::Operation.as_i32();
         }
     };
 
@@ -901,7 +906,7 @@ pub fn llm_generate_stream_start(
                 "error",
                 Some("no tokio runtime"),
             );
-            return ABI_ERR_OPERATION;
+            return -AbiError::Operation.as_i32();
         }
     };
 
@@ -912,34 +917,18 @@ pub fn llm_generate_stream_start(
         prompt.len()
     );
 
-    let temperature = options_json
-        .as_ref()
-        .and_then(|o| o.get("temperature"))
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32);
-    let max_tokens = options_json
-        .as_ref()
-        .and_then(|o| o.get("max_tokens"))
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u32);
-    let top_p = options_json
-        .as_ref()
-        .and_then(|o| o.get("top_p"))
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32);
-
     let request = ChatCompletionRequest {
         // Addons pass it through `options.reasoning`: an addon doing extraction
         // work (summarise this page, classify this text) has no use for a
         // thinking block and pays for every token of one.
-        reasoning_effort: reasoning_from_options(options_json.as_ref()),
+        reasoning_effort: reasoning_from_options(&options),
         modalities: None,
         audio: None,
         model: model_name.clone().unwrap_or_else(|| "default".to_string()),
-        messages: build_messages(options_json.as_ref(), prompt),
-        temperature,
-        max_tokens,
-        top_p,
+        messages: build_messages(&options, prompt),
+        temperature: options.temperature.map(|v| v as f32),
+        max_tokens: options.max_tokens,
+        top_p: options.top_p.map(|v| v as f32),
         frequency_penalty: None,
         presence_penalty: None,
         stop: None,
@@ -958,6 +947,17 @@ pub fn llm_generate_stream_start(
     // Compliance: zdarzenie AI startuje w route_chat_completion_stream i jest
     // domykane przez ComplianceAuditStream po skonsumowaniu / porzuceniu
     // strumienia - identycznie jak dla klienta SSE.
+    let citations = crate::routing::FlowCitations::new();
+    let (tx, rx) = mpsc::channel::<LlmStreamEvent>(LLM_STREAM_CHANNEL_CAP);
+    // Weak: the run's sink outlives the pump, and a live sender there would
+    // keep the channel open after the pump is gone. A full channel drops the
+    // step - it is full of tokens, which prove liveness themselves.
+    let step_tx = tx.downgrade();
+    let steps = crate::routing::FlowSteps::new(move || {
+        if let Some(tx) = step_tx.upgrade() {
+            let _ = tx.try_send(LlmStreamEvent::Step);
+        }
+    });
     let compliance_context = crate::compliance::ai_gateway::AiGatewayContext {
         parent_run: call_provenance.parent.clone(),
         org_id: caller.data().org_id.clone(),
@@ -968,10 +968,13 @@ pub fn llm_generate_stream_start(
         agent_id: None,
         agent_run_id: None,
         correlation_id: None,
-        flow_meta: build_flow_meta(options_json.as_ref()),
+        flow_meta: build_flow_meta(&options),
+        // Filled by the router before the stream ends; read once the pump has
+        // seen the end, so `Done` carries the run's citations.
+        flow_citations: Some(citations.clone()),
+        flow_steps: Some(steps),
     };
 
-    let (tx, rx) = mpsc::channel::<LlmStreamEvent>(LLM_STREAM_CHANNEL_CAP);
     let pump_addon = addon_id.clone();
     // Captured for the pump task: the worker is returned to the pool as soon as
     // the host fn returns, so the stamp must be COPIED here, not read later.
@@ -1023,7 +1026,12 @@ pub fn llm_generate_stream_start(
                         }
                     }
                 }
-                let _ = tx.send(LlmStreamEvent::Done { finish_reason }).await;
+                let _ = tx
+                    .send(LlmStreamEvent::Done {
+                        finish_reason,
+                        citations: citations.take(),
+                    })
+                    .await;
             }
             Err(e) => {
                 error!(
@@ -1084,7 +1092,7 @@ pub fn llm_generate_stream_next(
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let input: LlmStreamNextInput = match read_input_cbor(
@@ -1257,7 +1265,6 @@ mod tests {
                 crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
             ),
             router: None,
-            ui_panels: None,
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
         }
@@ -1266,14 +1273,17 @@ mod tests {
     #[test]
     fn build_messages_without_system_keeps_user_only() {
         // Brak `options.system` → dotychczasowe zachowanie: pojedyncza wiadomosc uzytkownika.
-        let msgs = build_messages(None, "hej".to_string());
+        let msgs = build_messages(&LlmOptions::default(), "hej".to_string());
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].role, "user");
         assert!(matches!(&msgs[0].content, Some(MessageContent::Text(t)) if t == "hej"));
 
         // Pusty / bialy system tez degraduje do samego usera.
-        let opts = serde_json::json!({ "system": "   " });
-        let msgs = build_messages(Some(&opts), "hej".to_string());
+        let opts = LlmOptions {
+            system: Some("   ".into()),
+            ..Default::default()
+        };
+        let msgs = build_messages(&opts, "hej".to_string());
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].role, "user");
     }
@@ -1281,8 +1291,11 @@ mod tests {
     #[test]
     fn build_messages_with_system_prepends_system_message() {
         // Niepusty `options.system` → [system, user] w tej kolejnosci, system przyciety.
-        let opts = serde_json::json!({ "system": "  You are terse.  " });
-        let msgs = build_messages(Some(&opts), "hej".to_string());
+        let opts = LlmOptions {
+            system: Some("  You are terse.  ".into()),
+            ..Default::default()
+        };
+        let msgs = build_messages(&opts, "hej".to_string());
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, "system");
         assert!(matches!(&msgs[0].content, Some(MessageContent::Text(t)) if t == "You are terse."));
@@ -1294,8 +1307,11 @@ mod tests {
     fn build_messages_caps_overlong_system_prompt() {
         // System dluzszy niz cap jest obcinany do SYSTEM_PROMPT_MAX_CHARS znakow.
         let long = "x".repeat(SYSTEM_PROMPT_MAX_CHARS + 100);
-        let opts = serde_json::json!({ "system": long });
-        let msgs = build_messages(Some(&opts), "hej".to_string());
+        let opts = LlmOptions {
+            system: Some(long),
+            ..Default::default()
+        };
+        let msgs = build_messages(&opts, "hej".to_string());
         assert_eq!(msgs.len(), 2);
         match &msgs[0].content {
             Some(MessageContent::Text(t)) => assert_eq!(t.chars().count(), SYSTEM_PROMPT_MAX_CHARS),
@@ -1469,13 +1485,14 @@ mod tests {
             .unwrap();
         tx.send(LlmStreamEvent::Done {
             finish_reason: Some("length".into()),
+            citations: None,
         })
         .await
         .unwrap();
         let out = drain_stream_batch(&mut rx, Duration::from_millis(500)).await;
         assert_eq!(out.chunks, vec!["koniec"]);
         assert!(out.finished);
-        assert_eq!(out.finish_reason.as_deref(), Some("length"));
+        assert_eq!(out.finish_reason, Some(LlmFinishReason::Length));
         assert!(out.error.is_none());
     }
 
@@ -1492,6 +1509,18 @@ mod tests {
         );
     }
 
+    /// A flow step is liveness for a bound stream only; a pulled batch skips it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn drain_batch_skips_flow_steps() {
+        let (tx, mut rx) = mpsc::channel::<LlmStreamEvent>(8);
+        tx.send(LlmStreamEvent::Step).await.unwrap();
+        tx.send(LlmStreamEvent::Chunk("a".into())).await.unwrap();
+        tx.send(LlmStreamEvent::Step).await.unwrap();
+        let out = drain_stream_batch(&mut rx, Duration::from_millis(100)).await;
+        assert_eq!(out.chunks, vec!["a".to_string()]);
+        assert!(!out.finished);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn drain_batch_error_event_finishes_stream() {
         let (tx, mut rx) = mpsc::channel::<LlmStreamEvent>(4);
@@ -1500,7 +1529,7 @@ mod tests {
             .unwrap();
         let out = drain_stream_batch(&mut rx, Duration::from_millis(500)).await;
         assert!(out.finished);
-        assert_eq!(out.finish_reason.as_deref(), Some("error"));
+        assert_eq!(out.finish_reason, Some(LlmFinishReason::Error));
         assert_eq!(out.error.as_deref(), Some("backend down"));
     }
 
@@ -1510,7 +1539,7 @@ mod tests {
         drop(tx);
         let out = drain_stream_batch(&mut rx, Duration::from_millis(500)).await;
         assert!(out.finished);
-        assert_eq!(out.finish_reason.as_deref(), Some("error"));
+        assert_eq!(out.finish_reason, Some(LlmFinishReason::Error));
         assert!(
             out.error.is_some(),
             "abort pompy bez Done/Error musi byc widoczny dla addonu"

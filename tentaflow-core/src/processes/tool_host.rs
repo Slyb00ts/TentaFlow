@@ -146,22 +146,18 @@ pub trait ProcessToolHost: Send + Sync {
 }
 
 /// The organization rule for process calls. The process path never starts an
-/// addon (a main instance started here would be created under the initiator's
-/// identity and organization), so a stopped addon is unavailable and a running
-/// one must belong to the initiator's organization. An instance started at
-/// boot has no organization and serves the default one.
-pub fn check_addon_organization(
-    running: bool,
-    instance_org: Option<&str>,
-    requested_org: &str,
-) -> Result<(), ToolAccessError> {
-    if !running {
-        return Err(ToolAccessError::Unavailable);
+/// addon for an organization (a start here would run under the initiator's
+/// identity), so the addon must serve the initiator's organization already:
+/// its service, a start or a worker of that organization. An addon serving
+/// only other organizations is another organization's; one serving none is
+/// unavailable. A service started at boot has no organization and serves the
+/// default one.
+pub fn check_addon_organization(serves_org: bool, runs: bool) -> Result<(), ToolAccessError> {
+    match (serves_org, runs) {
+        (true, _) => Ok(()),
+        (false, true) => Err(ToolAccessError::OtherOrganization),
+        (false, false) => Err(ToolAccessError::Unavailable),
     }
-    if instance_org.unwrap_or(crate::services::org::DEFAULT_ORG_ID) != requested_org {
-        return Err(ToolAccessError::OtherOrganization);
-    }
-    Ok(())
 }
 
 impl crate::addon::AddonManager {
@@ -175,9 +171,8 @@ impl crate::addon::AddonManager {
         org_id: &str,
     ) -> Result<String, ToolAccessError> {
         check_addon_organization(
-            self.has_running_instance(addon_id),
-            self.instance_org_id(addon_id).as_deref(),
-            org_id,
+            self.serves_org(addon_id, org_id),
+            self.has_running_instance(addon_id) || self.service_running(addon_id),
         )?;
         if !self
             .permission_checker()
@@ -518,24 +513,11 @@ mod tests {
     
 
     #[test]
-    fn organization_rule_needs_a_running_addon_of_the_same_organization() {
-        use crate::services::org::DEFAULT_ORG_ID;
+    fn organization_rule_needs_an_addon_serving_the_same_organization() {
+        assert_eq!(check_addon_organization(false, false), Err(ToolAccessError::Unavailable));
+        assert_eq!(check_addon_organization(true, true), Ok(()));
         assert_eq!(
-            check_addon_organization(false, Some("org-a"), "org-a"),
-            Err(ToolAccessError::Unavailable)
-        );
-        assert_eq!(
-            check_addon_organization(true, Some("org-a"), "org-a"),
-            Ok(())
-        );
-        assert_eq!(
-            check_addon_organization(true, Some("org-a"), "org-b"),
-            Err(ToolAccessError::OtherOrganization)
-        );
-        // A boot-started instance has no organization and serves the default one.
-        assert_eq!(check_addon_organization(true, None, DEFAULT_ORG_ID), Ok(()));
-        assert_eq!(
-            check_addon_organization(true, None, "org-b"),
+            check_addon_organization(false, true),
             Err(ToolAccessError::OtherOrganization)
         );
     }

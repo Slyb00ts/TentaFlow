@@ -170,48 +170,59 @@ pub async fn run(
                     }
                 }
 
-                let payload_json = toml_to_json(&record).to_string();
-                let req = ServiceCallRequest {
-                    caller: caller.clone(),
-                    service_name: alias.clone(),
-                    payload_json,
-                    timeout_ms,
-                    // Predict mints alias-gated calls; dispatch must reject
-                    // Ok(None) (treat as concrete service) so a same-named
-                    // live service cannot be reached if the alias was
-                    // revoked between Predict's preflight resolve and
-                    // dispatch's own resolve.
-                    alias_required: true,
-                };
                 let started = Instant::now();
-                let sm_ref = ctx.service_manager.as_ref();
-                let executor_ref = ctx.executor.as_ref();
-                let call_fut = dispatch(
-                    req,
-                    &ctx.db,
-                    sm_ref,
-                    executor_ref,
-                    Some(&ctx.permission_checker),
-                    &ctx.permissions,
-                );
-                let outcome = with_timeout(timeout_ms, call_fut).await;
+                // A record or a response with no form on the other side (a
+                // non-finite float in the record, a null in the response) fails
+                // that record under the `on_error` policy like a failed call.
+                let outcome = match toml_to_json(&record) {
+                    Ok(payload) => {
+                        let req = ServiceCallRequest {
+                            caller: caller.clone(),
+                            service_name: alias.clone(),
+                            payload_json: payload.to_string(),
+                            timeout_ms,
+                            // Predict mints alias-gated calls; dispatch must
+                            // reject Ok(None) (treat as concrete service) so a
+                            // same-named live service cannot be reached if the
+                            // alias was revoked between Predict's preflight
+                            // resolve and dispatch's own resolve.
+                            alias_required: true,
+                        };
+                        let call_fut = dispatch(
+                            req,
+                            &ctx.db,
+                            ctx.service_manager.as_ref(),
+                            ctx.executor.as_ref(),
+                            Some(&ctx.permission_checker),
+                            &ctx.permissions,
+                        );
+                        with_timeout(timeout_ms, call_fut).await.map(|res| {
+                            res.and_then(|resp| {
+                                prediction_from_response(&resp.response_json).map_err(|e| {
+                                    ServiceCallError::Internal(format!(
+                                        "response has no TOML form: {e}"
+                                    ))
+                                })
+                            })
+                        })
+                    }
+                    Err(e) => Ok(Err(ServiceCallError::Internal(format!(
+                        "record has no JSON form: {e}"
+                    )))),
+                };
                 let duration_ms = started.elapsed().as_millis() as i64;
 
                 match outcome {
-                    Ok(Ok(resp)) => {
-                        let parsed: serde_json::Value = serde_json::from_str(&resp.response_json)
-                            .unwrap_or_else(|_| {
-                                serde_json::Value::String(resp.response_json.clone())
-                            });
+                    Ok(Ok(prediction)) => {
                         let mut record = record;
                         if let toml::Value::Table(ref mut t) = record {
-                            t.insert("prediction".to_string(), super::json_to_toml(&parsed));
+                            t.insert("prediction".to_string(), prediction);
                         } else {
                             // If the inbound record is not a table we wrap it
                             // so the prediction field is reachable downstream.
                             let mut wrap = toml::value::Table::new();
                             wrap.insert("input".to_string(), record);
-                            wrap.insert("prediction".to_string(), super::json_to_toml(&parsed));
+                            wrap.insert("prediction".to_string(), prediction);
                             record = toml::Value::Table(wrap);
                         }
                         for (_, edge) in &outbound {
@@ -338,4 +349,15 @@ pub async fn run(
         ctx.org_id.as_deref(),
     );
     Ok(())
+}
+
+/// The service's reply as a record field: its JSON, or the raw text when the
+/// reply is not JSON.
+fn prediction_from_response(
+    response_json: &str,
+) -> Result<toml::Value, super::ValueConversionError> {
+    match serde_json::from_str::<serde_json::Value>(response_json) {
+        Ok(parsed) => super::json_to_toml(&parsed),
+        Err(_) => Ok(toml::Value::String(response_json.to_string())),
+    }
 }

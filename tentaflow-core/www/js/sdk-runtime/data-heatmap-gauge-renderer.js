@@ -11,12 +11,13 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue, assertBindRef } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertBindRef, assertValueFormat } from './bind-resolver.js';
 import {
   TONES,
   requireEnum, requireBool, requireU16, requireF64, requireString,
-  requirePath, assertOnlyKnownFields, assertValueFormat,
+  requirePath, assertOnlyKnownFields,
 } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // Heatmap (0x021B) - uses <tf-heatmap> web component
@@ -29,9 +30,9 @@ const HEATMAP_ROW_KEYS = new Set([0, 1]);
 const HEATMAP_COL_KEYS = new Set([0, 1]);
 const HEATMAP_BUCKET_KEYS = new Set([0, 1, 2]);
 const HEATMAP_SCALE_KINDS = new Set(['linear', 'logarithmic', 'categorical']);
-const ID_RE = /^[a-z0-9_-]{1,64}$/;
 
-function parseHeatmapRow(raw, ctx) {
+// A row and a column have the same fields.
+function parseHeatmapEntry(raw, ctx) {
   if (!Array.isArray(raw)) throw new TypeError(`${ctx}: HeatmapRow must be FieldMap`);
   const seen = new Set();
   let id, label;
@@ -43,7 +44,6 @@ function parseHeatmapRow(raw, ctx) {
     seen.add(k);
     if (k === 0) {
       id = requireString(v, `${ctx}.id`);
-      if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
     } else {
       assertBindRef(v, `${ctx}.label`);
       label = v;
@@ -52,9 +52,6 @@ function parseHeatmapRow(raw, ctx) {
   if (id == null) throw new TypeError(`${ctx}: id required`);
   if (label == null) throw new TypeError(`${ctx}: label required`);
   return { id, label };
-}
-function parseHeatmapColumn(raw, ctx) {
-  return parseHeatmapRow(raw, ctx);
 }
 
 function parseHeatmapBucket(raw, ctx) {
@@ -91,7 +88,7 @@ function parseHeatmapScale(raw, ctx) {
     }
     const min = requireF64(raw.min, `${ctx}.min`);
     const max = requireF64(raw.max, `${ctx}.max`);
-    if (min >= max) throw new TypeError(`${ctx}: min must be < max`);
+    checkLimits('HeatmapScale.Linear', { min, max }, ctx);
     const color_from = requireEnum(raw.color_from, TONES, `${ctx}.color_from`);
     const color_to = requireEnum(raw.color_to, TONES, `${ctx}.color_to`);
     return { kind: 'linear', min, max, color_from, color_to };
@@ -105,9 +102,7 @@ function parseHeatmapScale(raw, ctx) {
     const min = requireF64(raw.min, `${ctx}.min`);
     const max = requireF64(raw.max, `${ctx}.max`);
     const base = requireF64(raw.base, `${ctx}.base`);
-    if (min <= 0 || max <= 0) throw new TypeError(`${ctx}: min/max must be > 0 for logarithmic`);
-    if (min >= max) throw new TypeError(`${ctx}: min must be < max`);
-    if (base <= 1) throw new TypeError(`${ctx}.base must be > 1`);
+    checkLimits('HeatmapScale.Logarithmic', { min, max, base }, ctx);
     return { kind: 'logarithmic', min, max, base };
   }
   // categorical
@@ -116,15 +111,13 @@ function parseHeatmapScale(raw, ctx) {
       throw new TypeError(`${ctx}: unexpected key '${k}' for kind=categorical`);
     }
   }
-  if (!Array.isArray(raw.buckets) || raw.buckets.length === 0) {
-    throw new TypeError(`${ctx}.buckets must be non-empty array`);
-  }
-  const buckets = raw.buckets.map((b, i) => parseHeatmapBucket(b, `${ctx}.buckets[${i}]`));
-  for (let i = 1; i < buckets.length; i++) {
-    if (buckets[i].threshold < buckets[i - 1].threshold) {
-      throw new TypeError(`${ctx}.buckets must be sorted by threshold ascending`);
-    }
-  }
+  if (!Array.isArray(raw.buckets)) throw new TypeError(`${ctx}.buckets must be an array`);
+  checkLimits('HeatmapScale.Categorical', { buckets: raw.buckets }, ctx);
+  // A value belongs to the bucket of the lowest threshold it does not
+  // exceed; the catalog leaves the order of the list to the addon, so it is
+  // sorted here (stable: equal thresholds keep their order).
+  const buckets = raw.buckets.map((b, i) => parseHeatmapBucket(b, `${ctx}.buckets[${i}]`))
+    .sort((a, b) => a.threshold - b.threshold);
   return { kind: 'categorical', buckets };
 }
 
@@ -134,30 +127,20 @@ function renderHeatmap(component, ctx) {
   const rowsRaw = ctx.readField(component.fields, 0);
   const rows = rowsRaw == null ? [] : (() => {
     if (!Array.isArray(rowsRaw)) throw new TypeError('Heatmap.rows: expected Array<HeatmapRow>');
-    return rowsRaw.map((r, i) => parseHeatmapRow(r, `Heatmap.rows[${i}]`));
+    return rowsRaw.map((r, i) => parseHeatmapEntry(r, `Heatmap.rows[${i}]`));
   })();
   const colsRaw = ctx.readField(component.fields, 1);
   const columns = colsRaw == null ? [] : (() => {
     if (!Array.isArray(colsRaw)) throw new TypeError('Heatmap.columns: expected Array<HeatmapColumn>');
-    return colsRaw.map((c, i) => parseHeatmapColumn(c, `Heatmap.columns[${i}]`));
+    return colsRaw.map((c, i) => parseHeatmapEntry(c, `Heatmap.columns[${i}]`));
   })();
-  const rowIds = new Set();
-  for (const r of rows) {
-    if (rowIds.has(r.id)) throw new TypeError(`Heatmap.rows: duplicate id '${r.id}'`);
-    rowIds.add(r.id);
-  }
-  const colIds = new Set();
-  for (const c of columns) {
-    if (colIds.has(c.id)) throw new TypeError(`Heatmap.columns: duplicate id '${c.id}'`);
-    colIds.add(c.id);
-  }
   const cellsPath = requirePath(ctx.readField(component.fields, 2), 'Heatmap.cells_path');
   const scaleRaw = ctx.readField(component.fields, 3);
   if (scaleRaw == null) throw new TypeError('Heatmap.scale is required');
   const scale = parseHeatmapScale(scaleRaw, 'Heatmap.scale');
   const legendPosition = requireEnum(ctx.readField(component.fields, 4), HEATMAP_LEGEND_POSITIONS, 'Heatmap.legend_position');
   const cellSizePx = requireU16(ctx.readField(component.fields, 5), 'Heatmap.cell_size_px');
-  if (cellSizePx === 0) throw new TypeError('Heatmap.cell_size_px must be > 0');
+  checkLimits('Heatmap', { rows: rowsRaw, columns: colsRaw, cell_size_px: cellSizePx });
   const tooltipEnabled = requireBool(ctx.readField(component.fields, 6), 'Heatmap.tooltip');
 
   // <tf-heatmap> web component
@@ -289,7 +272,7 @@ function renderGauge(component, ctx) {
   if (valueBind == null) throw new TypeError('Gauge.value is required (BindRef)');
   const min = requireF64(ctx.readField(component.fields, 1), 'Gauge.min');
   const max = requireF64(ctx.readField(component.fields, 2), 'Gauge.max');
-  if (min >= max) throw new TypeError('Gauge.min must be < max');
+  checkLimits('Gauge', { min, max });
   const thresholdsRaw = ctx.readField(component.fields, 3);
   const thresholds = thresholdsRaw == null ? [] : (() => {
     if (!Array.isArray(thresholdsRaw)) throw new TypeError('Gauge.thresholds: expected Array<GaugeThreshold>');
@@ -300,7 +283,7 @@ function renderGauge(component, ctx) {
   const format = ctx.readField(component.fields, 6);
   assertValueFormat(format, 'Gauge.format', ctx.locale);
   const sizePx = requireU16(ctx.readField(component.fields, 7), 'Gauge.size_px');
-  if (sizePx === 0) throw new TypeError('Gauge.size_px must be > 0');
+  checkLimits('Gauge', { size_px: sizePx });
 
   // <tf-gauge> web component - renderer only maps validated fields onto it.
   const el = document.createElement('tf-gauge');

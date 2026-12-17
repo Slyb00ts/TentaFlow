@@ -1,0 +1,192 @@
+/* ===== File: n08.css - N08 Historia i wspólna edycja: version timeline with authors, comparison view, live-session card, scenario annotation ===== */
+/*
+   Builds on shared/styles.css and shared/notatki.css; only tokens from those two files are used.
+   State lives in attributes: .nt-editor[data-n8-view] swaps the document for .n8-view,
+   .n8-view[data-layout="split|inline"] picks the comparison layout, .n8-view[data-narrow] marks a work area
+   too narrow for two columns. Added and removed text is marked with colour AND underline / strikethrough;
+   an added fragment carries the colour of the person who wrote it (data-nt-c -> --nt-pc, set by the shell).
+   Carets, selections and presence of the live scenario are drawn by the shell (NT.collab), not here.
+*/
+
+/* the timeline needs a little more room than the default context panel; a dragged width still wins */
+.nt-page .nt-shell { --nt-ctx: 344px; }
+.nt-page .nt-status button.nt-status-item { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; transition: color var(--dur-fast) var(--ease); }
+.nt-page .nt-status button.nt-status-item:hover { color: var(--text); }
+.n8-view[hidden], .n8-view [hidden], .n8-anno[hidden], .screen-header [data-n8-demo][hidden] { display: none !important; }
+
+/* Between 720 and 1319 px the context panel is an overlay (shared rule). On this screen it is the navigation of the
+   comparison, so the work area keeps clear of it instead of hiding under it. */
+@container ntframe (min-width: 720px) and (max-width: 1319px) {
+  .nt-shell[data-ctx="open"] > .nt-work { padding-right: var(--nt-ctx); }
+}
+
+/* ----- Marks of the comparison ----- */
+.n8-view ins, .n8-view del { border-radius: 3px; padding: 1px 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.n8-view ins {
+  --_m: var(--nt-pc, var(--success));
+  background: color-mix(in srgb, var(--_m) 18%, transparent); color: var(--text);
+  text-decoration: underline; text-decoration-color: var(--_m); text-decoration-thickness: 2px; text-underline-offset: 3px;
+}
+.n8-view del {
+  background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--text-2);
+  text-decoration: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 2px;
+}
+/* character counts: the sign carries the meaning, the colour repeats it */
+.n8-plus { color: var(--success); font-weight: 700; font-variant-numeric: tabular-nums; }
+.n8-minus { color: var(--danger); font-weight: 700; font-variant-numeric: tabular-nums; }
+/* an avatar in the history wears the colour its owner has in the text */
+.n8-avs .nt-av[data-nt-c] { color: var(--nt-pc); background: color-mix(in srgb, var(--nt-pc) 22%, var(--bg-3)); box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3px color-mix(in srgb, var(--nt-pc) 70%, transparent); }
+.n8-avs { flex-shrink: 0; gap: 5px; }
+.n8-avs .nt-av + .nt-av { margin-left: 0; }
+
+/* =============================================================================
+   1. Timeline (context panel, tab "Historia")
+   ============================================================================= */
+.n8-hist { display: flex; flex-direction: column; gap: 10px; }
+.n8-hist-tools { display: flex; align-items: center; gap: 8px; }
+.n8-hist-tools .n8-keys { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.n8-tl { display: flex; flex-direction: column; outline: none; border-radius: 8px; }
+/* the list keeps the focus; the selected row shows it */
+.nt-shell .n8-tl:focus-visible { outline: none; }
+.n8-tl:focus-visible [aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--accent-1); }
+.n8-day {
+  position: relative; display: flex; align-items: center; height: 28px; padding-left: 34px;
+  font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); white-space: nowrap;
+}
+.n8-ver {
+  position: relative; height: 66px; display: flex; align-items: flex-start; gap: 9px; padding: 9px 8px 0 34px; border-radius: 8px; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.n8-ver:hover { background: var(--nt-hover); }
+.n8-ver[aria-selected="true"] { background: var(--nt-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-1) 55%, transparent); }
+.n8-ver-main { flex: 1; min-width: 0; }
+.n8-ver-top { display: flex; align-items: center; gap: 6px; height: 22px; }
+.n8-ver-top b { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.n8-ver-top .chip { padding: 0 6px; }
+.n8-ver-top time { margin-left: auto; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n8-ver-sub, .n8-ver-meta { font-size: 11px; line-height: 16px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n8-ver-sub { color: var(--text-2); }
+.n8-ver-sub .k { font-weight: 700; color: var(--_k, var(--text-2)); }
+.n8-ver[data-kind="auto"] { --_k: var(--k-note); } .n8-ver[data-kind="named"] { --_k: var(--k-org); } .n8-ver[data-kind="restore"] { --_k: var(--k-person); }
+.n8-rail { position: absolute; left: 4px; top: 0; width: 26px; height: 100%; overflow: visible; pointer-events: none; }
+.n8-rail path { fill: none; stroke: var(--border-hover); stroke-width: 2; stroke-linecap: round; }
+.n8-rail circle { fill: var(--bg-2); stroke: var(--_k, var(--text-3)); stroke-width: 2; }
+.n8-ver[aria-selected="true"] .n8-rail circle { fill: var(--_k, var(--text-3)); }
+.n8-tl-note { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--border-hover); border-radius: 8px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+
+/* the session that is running now sits above the versions: it has no version yet */
+.n8-live { padding: 10px 12px 11px; border: 1px solid color-mix(in srgb, var(--k-note) 40%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--k-note) 7%, transparent); }
+.n8-live-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.n8-live-head b { font-size: 13px; color: var(--text); }
+.n8-live-row { display: flex; align-items: center; gap: 9px; min-height: 30px; font-size: 12px; color: var(--text); }
+.n8-live-row .m { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.n8-live-note { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--nt-line); font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.n8-live[data-net="offline"] { border-color: color-mix(in srgb, var(--warning) 36%, var(--border)); background: color-mix(in srgb, var(--warning) 6%, transparent); }
+.n8-live[data-net="offline"] .n8-live-row + .n8-live-row .nt-av { opacity: .5; }
+
+/* =============================================================================
+   2. Work area: the comparison
+   ============================================================================= */
+.nt-editor[data-n8-view] > .nt-doc { display: none; }
+.n8-view { flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; animation: ntSwap var(--dur-fast) var(--ease) both; }
+.n8-bar { flex: 0 0 auto; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.n8-bar-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 8px 14px; }
+.n8-step { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-3); }
+.n8-step .nt-icon-btn { width: 26px; height: 26px; }
+.n8-step .nt-icon-btn[disabled] { opacity: .35; cursor: default; pointer-events: none; }
+.n8-id { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; }
+.n8-id b { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n8-id span { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.n8-bar .segmented { padding: 2px; }
+.n8-bar .segmented button { padding: 4px 10px; font-size: 11px; white-space: nowrap; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.n8-bar .btn { white-space: nowrap; }
+.n8-bar .btn-sm { padding: 5px 10px; }
+.nt-shell[data-ctx="open"]:not([data-bp="phone"]) .n8-open-hist { display: none; }
+.n8-view[data-narrow] .n8-layout { display: none; }
+.n8-sum { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 14px; min-height: 34px; padding: 6px 14px; border-top: 1px solid var(--nt-line); font-size: 12px; color: var(--text-2); }
+.n8-sum > .icon { width: 14px; height: 14px; color: var(--k-note); }
+.n8-sum b { color: var(--text); font-weight: 700; }
+.n8-sum .n8-chars { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the legend is made of the marks themselves: one sample per person who wrote something in this comparison */
+.n8-who-legend { margin-left: auto; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; font-size: 11px; }
+.n8-who-label { color: var(--text-3); }
+.n8-sum .segmented { flex-shrink: 0; }
+/* the history panel has its own "Oznacz wersję" button, so the bar can drop this one first */
+@container ntwork (max-width: 759px) { .n8-bar .n8-mark-btn { display: none; } }
+
+.n8-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.n8-page { width: min(100%, 1240px); margin-inline: auto; padding: 0 28px 96px; }
+.n8-view[data-layout="inline"] .n8-page { width: min(100%, calc(var(--nt-prose) + 72px)); padding-inline: 36px; }
+.n8-title { margin: 22px 0 6px; }
+.n8-cols {
+  position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 40px;
+  padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-3);
+}
+.n8-cols > div { display: flex; align-items: center; gap: 9px; min-width: 0; padding-left: 14px; white-space: nowrap; overflow: hidden; }
+.n8-cols b { color: var(--text); font-size: 12px; }
+.n8-cols .nt-av { width: 18px; height: 18px; }
+.n8-view[data-layout="inline"] .n8-cols { display: none; }
+
+/* the diff reuses the prose typography; the reading-column box rules of .nt-prose do not apply here */
+.n8-diff.nt-prose { width: auto; margin: 0; padding: 14px 0 0; min-height: 0; }
+.n8-view[data-layout="split"] .n8-diff { font-size: 14px; line-height: 1.65; background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat; }
+.n8-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 40px; }
+/* the right padding holds the end cap of a wiki-link that wraps at the edge of the column */
+.n8-cell { position: relative; min-width: 0; padding: 2px 6px 2px 14px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0; }
+.n8-view[data-layout="split"] .n8-cell.is-inline { display: none; }
+.n8-view[data-layout="inline"] .n8-row { grid-template-columns: minmax(0, 1fr); }
+.n8-view[data-layout="inline"] .n8-cell.is-old, .n8-view[data-layout="inline"] .n8-cell.is-new { display: none; }
+.n8-row[data-type="mod"] .n8-cell { border-left-color: var(--k-note); background: color-mix(in srgb, var(--k-note) 5%, transparent); }
+.n8-row[data-type="add"] .n8-cell.is-new, .n8-row[data-type="add"] .n8-cell.is-inline { border-left-color: var(--success); background: color-mix(in srgb, var(--success) 6%, transparent); }
+.n8-row[data-type="del"] .n8-cell.is-old, .n8-row[data-type="del"] .n8-cell.is-inline { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.n8-cell.is-void {
+  border-radius: 6px; background: repeating-linear-gradient(135deg, transparent 0 7px, var(--nt-line) 7px 8px);
+}
+.n8-cell > :first-child, .n8-blk > :not(.n8-tag):first-of-type { margin-top: 0; }
+.n8-blk { padding: 4px 0 6px; }
+.n8-tag {
+  display: inline-flex; align-items: center; gap: 4px; margin-bottom: 4px; padding: 1px 7px; border-radius: 9px; font-size: 10px; font-weight: 800;
+  letter-spacing: .08em; text-transform: uppercase; line-height: 16px; background: var(--bg-3); color: var(--text-2);
+}
+.n8-tag .icon { width: 10px; height: 10px; stroke-width: 3; }
+.n8-row[data-type="add"] .n8-tag { color: var(--nt-pc, var(--success)); } .n8-row[data-type="del"] .n8-tag { color: var(--danger); }
+.n8-blk ins, .n8-blk del { background: transparent; padding: 0; }
+.n8-diff tr.n8-tr-add > * { background: color-mix(in srgb, var(--success) 8%, transparent); }
+.n8-diff tr.n8-tr-del > * { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.n8-diff li.n8-li-add::marker { color: var(--success); } .n8-diff li.n8-li-del::marker { color: var(--danger); }
+.n8-flip { margin-left: 8px; padding: 0 6px; border: 1px solid var(--border-hover); border-radius: 8px; font-size: 11px; font-weight: 700; color: var(--k-note); text-decoration: none; white-space: nowrap; }
+.n8-same-note { padding: 28px 0; text-align: center; font-size: 12px; color: var(--text-3); }
+
+/* =============================================================================
+   3. Wspólna edycja: scenario annotation (mockup only) and the look of a lost connection
+   ============================================================================= */
+.n8-anno {
+  width: min(100% - 72px, var(--nt-prose)); margin: 16px auto 0; display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px;
+  border: 1px dashed var(--border-hover); border-radius: var(--radius); background: var(--bg-2); font-size: 12px; line-height: 1.5; color: var(--text-2);
+}
+.n8-anno-tag { flex: 0 0 auto; margin-top: 1px; padding: 1px 7px; border-radius: 5px; background: var(--bg-3); color: var(--text-3); font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.n8-anno-text { flex: 1; min-width: 0; }
+.n8-anno b { color: var(--text); font-weight: 700; }
+.n8-anno-phase { display: block; min-height: 18px; margin-top: 3px; color: var(--k-note); font-weight: 600; }
+/* The shell draws the carets and the presence; while the local user is offline they are only the last known state:
+   dimmed, not pulsing, and every caret keeps its name flag up with the reason next to the name. */
+.nt-shell[data-net="offline"] .nt-collab-layer { opacity: .6; }
+.nt-shell[data-net="offline"] .nt-rcaret .nt-rcaret-flag { opacity: 1; transform: none; }
+.nt-shell[data-net="offline"] .nt-rcaret-flag::after { content: ' · brak połączenia'; font-weight: 600; }
+.nt-shell[data-net="offline"] .nt-presence .nt-pres { opacity: .55; }
+.nt-shell[data-net="offline"] .nt-presence .nt-pres-dot { background: var(--text-3); animation: none; }
+
+@container ntwork (max-width: 639px) {
+  .n8-page, .n8-view[data-layout="inline"] .n8-page { padding: 0 16px 72px; }
+  .n8-bar-row { padding: 8px 10px; }
+  .n8-sum { padding: 6px 10px; }
+  .n8-who-legend { margin-left: 0; }
+  .n8-anno { width: calc(100% - 32px); }
+}
+
+.n8-field { margin-bottom: 0; }
+.n8-field .input { font-family: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  .n8-view { animation: none !important; }
+}

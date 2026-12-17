@@ -12,12 +12,12 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { TONES } from './data-chart-shared.js';
+import { DisplayError } from './ui-limits.js';
 
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
-]);
 const TOGGLE_SIZES = new Set(['sm', 'md', 'lg']);
 const TOGGLE_POSITIONS = new Set(['leading', 'trailing']);
 const CHECKBOX_SIZES = new Set(['sm', 'md', 'lg']);
@@ -194,7 +194,7 @@ function renderToggle(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Toggle.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -290,7 +290,7 @@ function renderCheckbox(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Checkbox.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -379,6 +379,10 @@ function renderRadio(component, ctx) {
 
   const el = document.createElement('tf-radio');
   el.setAttribute('value', String(parsedValue.value));
+  // tf-radio's `value` is the option it stands for and is read-only; a two_way
+  // bind writing the store value into it would throw whenever the store holds
+  // another option. Checked state follows the store through applyChecked.
+  registerTwoWayValueAdapter(el, () => String(parsedValue.value));
 
   // Reactive label attr
   const applyLabel = () => {

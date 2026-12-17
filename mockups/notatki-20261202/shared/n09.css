@@ -1,0 +1,202 @@
+/* ===== File: n09.css - N09 Stany: first-run welcome, import wizard, offline bar, indexing popover, no-model notice, trash rows ===== */
+/*
+   Builds on shared/styles.css and shared/notatki.css; only tokens from those two files are used.
+   The scene is an attribute on the shell (data-n9-scene), set by shared/n09.js from ?scene=. Everything that belongs to one
+   scene is in the HTML with the hidden attribute and is revealed by the script, so the markup can be read as a whole.
+   Progress bars grow with transform: scaleX, never with width.
+*/
+
+.n9-welcome[hidden], .n9-pop[hidden], .n9-notice[hidden], .n9-pop [hidden], .n9-import [hidden] { display: none !important; }
+
+/* the index state in the status bar is a button on this screen */
+.nt-page .nt-status button.nt-status-item { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; transition: color var(--dur-fast) var(--ease); }
+.nt-page .nt-status button.nt-status-item:hover, .nt-page .nt-status button.nt-status-item[aria-expanded="true"] { color: var(--text); }
+
+/* ----- Shared bits: section label, checklist, progress bar ----- */
+.n9-label { display: flex; align-items: center; gap: 6px; margin: 12px 0 7px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.n9-label .n { padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.n9-checks { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.n9-checks li { position: relative; padding-left: 24px; font-size: 12px; line-height: 18px; color: var(--text); }
+.n9-checks li::before { content: ''; position: absolute; left: 1px; top: 2px; width: 14px; height: 14px; border-radius: 50%; }
+.n9-checks li[data-state="done"]::before { background: var(--success); }
+.n9-checks li[data-state="done"]::after { content: ''; position: absolute; left: 6px; top: 5px; width: 4px; height: 7px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.n9-checks li[data-state="wait"], .n9-checks li[data-state="busy"] { color: var(--text-2); }
+.n9-checks li[data-state="wait"]::before { border: 2px dotted var(--text-3); }
+.n9-checks li[data-state="busy"]::before { border: 2px solid color-mix(in srgb, var(--k-note) 45%, transparent); }
+.n9-checks li[data-state="busy"]::after { content: ''; position: absolute; left: 5px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--k-note); animation: ntPulse 1s ease-in-out infinite; }
+.n9-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
+.n9-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--gradient-accent); transform-origin: left center; transform: scaleX(var(--p, 0)); transition: transform 140ms linear; }
+
+/* =============================================================================
+   1. Pusty start
+   ============================================================================= */
+.n9-welcome { position: absolute; inset: 0; z-index: 2; display: flex; overflow-y: auto; padding: 24px; background: var(--bg); animation: ntSwap var(--dur-fast) var(--ease) both; }
+.n9-welcome-in { margin: auto; width: min(100%, 780px); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.n9-mark { width: 72px; height: 56px; margin-bottom: 16px; }
+.n9-mark-back { fill: color-mix(in srgb, var(--k-note) 14%, var(--bg-2)); stroke: var(--border-hover); }
+.n9-mark-front { fill: var(--bg-card); stroke: var(--k-note); stroke-width: 1.5; }
+.n9-mark-line { fill: none; stroke: var(--text-3); stroke-width: 2.5; stroke-linecap: round; }
+.n9-welcome h1 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; color: var(--text); }
+.n9-welcome-in > p { max-width: 520px; margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.n9-ways { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+.n9-way {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 5px; min-height: 152px; padding: 16px 16px 16px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--text-2);
+  cursor: pointer; font: inherit; text-align: left; text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.n9-way:hover { border-color: var(--accent-1); background: var(--bg-card); color: var(--text-2); }
+.n9-way:active { transform: scale(.985); }
+.n9-way-ico { width: 38px; height: 38px; margin-bottom: 8px; display: grid; place-items: center; border-radius: 11px; background: var(--nt-tint); color: var(--k-note); }
+.n9-way-ico .icon { width: 19px; height: 19px; }
+.n9-way b { font-size: 15px; font-weight: 700; color: var(--text); }
+.n9-way-text { font-size: 12px; line-height: 1.5; }
+.n9-way kbd { position: absolute; top: 14px; right: 14px; }
+.n9-welcome-hint { display: flex; align-items: center; gap: 7px; margin-top: 20px; font-size: 12px; color: var(--text-3); }
+@container ntwork (max-width: 699px) {
+  .n9-welcome { padding: 20px 16px; }
+  .n9-ways { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 22px; }
+  .n9-way { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; min-height: 0; padding: 14px; }
+  .n9-way-ico { grid-row: 1 / 3; margin-bottom: 0; }
+  .n9-way b, .n9-way-text { grid-column: 2; }
+  .n9-way kbd { position: static; grid-column: 3; grid-row: 1 / 3; align-self: center; }
+}
+/* a phone has no keyboard shortcuts to advertise */
+@container ntframe (max-width: 719px) { .n9-way kbd, .n9-welcome-hint { display: none; } }
+
+/* =============================================================================
+   2. Import
+   ============================================================================= */
+.nt-page .window.n9-import { width: min(660px, 94%); max-height: 92%; }
+.n9-src { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); }
+.n9-src-ico { width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; background: var(--nt-tint); color: var(--k-note); }
+.n9-src-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.n9-src-main b { font-size: 13px; color: var(--text); }
+.n9-src-main span { font: 500 11px var(--nt-mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n9-found { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.n9-found > div { display: flex; flex-direction: column; padding: 8px 12px 9px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.n9-found b { font-size: 18px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n9-found span { font-size: 11px; color: var(--text-3); }
+.n9-prog { margin-top: 16px; }
+.n9-prog-head { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-bottom: 6px; }
+.n9-prog-head b { font-size: 13px; color: var(--text); }
+.n9-prog-pct { font: 700 12px var(--nt-mono); color: var(--text-2); }
+.n9-prog-head .btn { margin-left: auto; }
+.n9-phase { display: grid; grid-template-columns: 14px 84px minmax(0, 1fr) 104px; align-items: center; gap: 10px; height: 30px; font-size: 12px; color: var(--text-3); }
+.n9-phase-dot { width: 10px; height: 10px; margin: auto; border-radius: 50%; border: 2px solid var(--border-hover); }
+.n9-phase[data-state="run"] .n9-phase-dot { border-color: var(--k-note); background: var(--k-note); animation: ntPulse 1s ease-in-out infinite; }
+.n9-phase[data-state="done"] .n9-phase-dot { border-color: var(--success); background: var(--success); }
+.n9-phase[data-state="run"] .n9-phase-name { color: var(--text); font-weight: 700; }
+.n9-phase[data-state="done"] .n9-phase-name { color: var(--text-2); }
+.n9-phase-count { text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n9-import[data-state="paused"] .n9-bar > i { background: var(--text-3); }
+.n9-import[data-state="paused"] .n9-phase-dot { animation: none; }
+.n9-done { display: flex; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--success) 34%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--success) 8%, transparent); }
+.n9-done > .icon { width: 20px; height: 20px; margin-top: 1px; color: var(--success); }
+.n9-done b { display: block; font-size: 15px; color: var(--text); }
+.n9-done span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.n9-issues { margin-top: 4px; }
+.n9-issues-none { font-size: 12px; color: var(--text-3); }
+.n9-issue { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); animation: ntSwap var(--dur) var(--ease) both; }
+.n9-issue + .n9-issue { margin-top: 8px; }
+.n9-issue-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+.n9-issue-row > .icon { color: var(--k-note); }
+.n9-issue-main { flex: 1 1 240px; min-width: 0; }
+.n9-issue-main b { display: block; font-size: 12px; color: var(--text); }
+.n9-issue-main span { display: block; margin-top: 1px; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+.n9-issue-row .btn[aria-pressed="true"] { border-color: var(--accent-1); background: var(--nt-tint-strong); color: var(--text); }
+.n9-issue-list { list-style: none; display: none; padding: 0 12px 8px 38px; }
+.n9-issue[data-open="true"] .n9-issue-list { display: block; }
+.n9-issue-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; border-top: 1px solid var(--nt-line); font-size: 11px; color: var(--text-3); }
+.n9-issue-list li.more { justify-content: flex-start; }
+.n9-file { font: 500 11px var(--nt-mono); color: var(--text-2); overflow-wrap: anywhere; }
+.n9-issue-list .nt-wikilink { cursor: default; font-size: 12px; }
+.n9-import-foot { align-items: center; flex-wrap: wrap; }
+.n9-foot-note { flex: 1 1 220px; min-width: 0; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+@container ntframe (max-width: 719px) {
+  .n9-found { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .n9-phase { grid-template-columns: 14px 74px minmax(0, 1fr) 92px; gap: 8px; }
+  .n9-issue-list { padding-left: 12px; }
+}
+
+/* =============================================================================
+   3. Offline
+   ============================================================================= */
+.n9-netbar {
+  display: none; flex: 0 0 auto; align-items: center; gap: 10px; min-height: 34px; padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border)); background: color-mix(in srgb, var(--warning) 9%, var(--bg-2));
+  font-size: 12px; line-height: 1.45; color: var(--text-2);
+}
+.nt-shell[data-net="offline"] .n9-netbar { display: flex; animation: ntSwap var(--dur) var(--ease) both; }
+.n9-netbar > .icon { color: var(--warning); }
+.n9-netbar > span { flex: 1; min-width: 0; }
+.n9-netbar b { color: var(--text); }
+.n9-netbar .btn { flex-shrink: 0; white-space: nowrap; }
+.nt-shell[data-focus="on"] .n9-netbar { justify-content: center; }
+.nt-shell[data-focus="on"] .n9-netbar > span { flex: 0 1 auto; }
+
+/* =============================================================================
+   4. Indeksowanie: popover above the status bar, placeholder in the context panel
+   ============================================================================= */
+.n9-pop {
+  position: absolute; left: 12px; bottom: 37px; z-index: 12; width: min(328px, calc(100% - 16px)); padding: 10px 14px 14px;
+  border-radius: 12px; font-size: 12px; color: var(--text-2); animation: ntToastIn var(--dur) var(--ease-emph) both;
+}
+.n9-pop::after {
+  content: ''; position: absolute; left: var(--n9-caret, 24px); bottom: -6px; width: 10px; height: 10px; transform: rotate(45deg);
+  border: solid var(--nt-float-border); border-width: 0 1px 1px 0; background: var(--bg-card);
+}
+.n9-pop-head { display: flex; align-items: center; gap: 8px; }
+.n9-pop-head b { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.n9-pop-head .nt-icon-btn { margin-right: -6px; }
+.n9-pop-progress { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.n9-pop-progress .n9-bar { flex: 1; }
+.n9-pop-progress span { font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n9-pop-note { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--nt-line); font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.n9-pop-note .btn { margin-top: 8px; }
+/* the full index text has to fit the status bar: secondary items step aside first (n09.js shortens the text on phones) */
+@container ntwork (max-width: 639px) { .nt-shell[data-n9-scene="indeksowanie"] .nt-status [data-opt2] { display: none; } }
+.n9-wait-row { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border: 1px dashed var(--border-hover); border-radius: var(--radius); font-size: 12px; line-height: 1.45; color: var(--text-3); }
+.n9-wait-row b { display: block; font-weight: 600; color: var(--text-2); }
+.n9-filled .nt-card { animation: ntToastIn var(--dur-slow) var(--ease-emph) both; }
+
+/* =============================================================================
+   5. Brak modelu: one-time notice in the reading column
+   ============================================================================= */
+.n9-notice {
+  width: min(100% - 72px, var(--nt-prose)); margin: 16px auto 0; padding: 14px 16px 12px;
+  border: 1px solid color-mix(in srgb, var(--k-note) 32%, var(--border)); border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--k-note) 6%, var(--bg-2)); font-size: 12px; color: var(--text-2);
+  animation: ntSwap var(--dur) var(--ease) both;
+}
+.n9-notice-head { display: flex; align-items: flex-start; gap: 12px; }
+.n9-notice-ico { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; background: var(--nt-tint); color: var(--k-note); }
+.n9-notice-text { flex: 1; min-width: 0; }
+.n9-notice-text b { display: block; font-size: 14px; line-height: 1.4; color: var(--text); }
+.n9-notice-text p { margin-top: 4px; line-height: 1.55; }
+.n9-notice-head .nt-icon-btn { margin: -4px -6px 0 0; }
+.n9-notice-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; margin-left: 44px; }
+.n9-notice-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--nt-line); }
+.n9-notice-foot > span { flex: 1 1 220px; min-width: 0; font-size: 11px; color: var(--text-3); }
+@container ntwork (max-width: 559px) {
+  .n9-notice { width: calc(100% - 32px); }
+  .n9-notice-cols { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
+}
+
+/* =============================================================================
+   6. Kosz: who deleted, when, how long it stays
+   ============================================================================= */
+.n9-row-left { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.n9-row-left .icon { width: 12px; height: 12px; }
+.n9-row-left[data-soon="true"] { color: var(--warning); }
+.nt-banner .n9-banner-acts { margin-left: auto; display: flex; flex-shrink: 0; gap: 6px; }
+.nt-banner .n9-banner-acts .btn { margin-left: 0; }
+@container ntwork (max-width: 559px) {
+  .nt-banner[data-n9-trash] { flex-wrap: wrap; }
+  .nt-banner[data-n9-trash] > span { flex: 1 1 200px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .n9-welcome, .n9-issue, .n9-pop, .n9-notice, .n9-filled .nt-card, .nt-shell[data-net="offline"] .n9-netbar,
+  .n9-checks li[data-state="busy"]::after, .n9-phase[data-state="run"] .n9-phase-dot { animation: none !important; }
+}

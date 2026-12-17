@@ -146,7 +146,7 @@ test('Toggle stays on through a stale snapshot after an optimistic edit', () => 
     store,
     eventDispatcher: {
       emit({ dom_event }) {
-        for (const { path, value } of dom_event.__tfBoundEdits || []) store.setLocalEdit(path, value);
+        for (const { path, value } of dom_event.__tfBoundEdits || []) store.setLocalEdit(path, value, 1);
       },
     },
     locale: 'en-US',
@@ -164,12 +164,12 @@ test('Toggle stays on through a stale snapshot after an optimistic edit', () => 
   // The addon pushes its state before it handled the action: still the old value.
   store.applySnapshot({
     entries: [{ path: PATH('on'), value: false }],
-    state_revision: 1, truncated: false,
+    state_revision: 1, truncated: false, basis: 0,
   });
   assertEq(toggle.hasAttribute('checked'), true, 'no bounce on a stale snapshot');
   store.applySnapshot({
     entries: [{ path: PATH('on'), value: true }],
-    state_revision: 2, truncated: false,
+    state_revision: 2, truncated: false, basis: 1,
   });
   assertEq(store._pending.size, 0, 'echo settles the edit');
   store.destroy();

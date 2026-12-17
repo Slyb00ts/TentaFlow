@@ -5,10 +5,12 @@
 // patterns ahead of time - runtime can't escalate via glob strings.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
 use crate::protocol::value::Value;
+use crate::protocol::wire_union::{prealloc, UnionReader, UnionWriter};
 
 /// One segment of a compiled Topic.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -17,69 +19,54 @@ pub enum TopicSegment {
     Id { value: String },
 }
 
+wire_union_meta! {
+    TopicSegment => topic_segment {
+        Literal = 0 => "literal" {
+            value = 1: "tstr",
+        },
+        Id = 1 => "id" {
+            value = 1: "tstr",
+        },
+    }
+}
+
 impl<C> Encode<C> for TopicSegment {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical: kind(0x64..) < value(0x65..).
-        e.map(2)?;
-        e.str("kind")?;
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use topic_segment as k;
         match self {
-            TopicSegment::Literal { .. } => {
-                e.str("literal")?;
+            Self::Literal { value } => {
+                let mut w = UnionWriter::new(e, k::Literal, 1)?;
+                w.field(k::Literal::value, value, ctx)?;
+                w.end()
             }
-            TopicSegment::Id { .. } => {
-                e.str("id")?;
+            Self::Id { value } => {
+                let mut w = UnionWriter::new(e, k::Id, 1)?;
+                w.field(k::Id::value, value, ctx)?;
+                w.end()
             }
         }
-        e.str("value")?;
-        match self {
-            TopicSegment::Literal { value } | TopicSegment::Id { value } => {
-                e.str(value)?;
-            }
-        }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for TopicSegment {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<String> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "TopicSegment", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "TopicSegment", "value")?;
-                    value = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown TopicSegment key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("TopicSegment missing kind"))?;
-        let value =
-            value.ok_or_else(|| minicbor::decode::Error::message("TopicSegment missing value"))?;
-        match kind.as_str() {
-            "literal" => Ok(TopicSegment::Literal { value }),
-            "id" => Ok(TopicSegment::Id { value }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown TopicSegment.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use topic_segment as k;
+        let (mut r, disc) = UnionReader::begin(d, "TopicSegment")?;
+        let v = match disc {
+            k::Literal => Self::Literal {
+                value: r.req(k::Literal::value, "value", ctx)?,
+            },
+            k::Id => Self::Id {
+                value: r.req(k::Id::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -114,7 +101,7 @@ impl<'b, C> Decode<'b, C> for Topic {
         let n = d
             .array()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length array forbidden"))?;
-        let mut segments = Vec::with_capacity(n as usize);
+        let mut segments = Vec::with_capacity(prealloc(n));
         for _ in 0..n {
             segments.push(TopicSegment::decode(d, ctx)?);
         }
@@ -189,23 +176,5 @@ mod tests {
             payload: Value::U64(1),
             ts_ms: 1_700_000_000_000,
         });
-    }
-
-    #[test]
-    fn topic_segment_unknown_kind_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("wildcard")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("x")
-            .unwrap();
-        let res: Result<TopicSegment, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 }

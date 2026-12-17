@@ -9,12 +9,16 @@
 //   - Named { name: IconName, size?, tone? }     - ikona z named sprite
 //   - Asset { ref_, size_px?, alt? }              - addon-supplied URL
 //
-// Named: renderowane jako <svg> z `<use href="#tf-icon-<name>">` -
-// głównej dashboard SVG sprite (zarejestrowany w `index.html`). Sprite'a
-// nie ładuje ten moduł; addon korzysta z 142 zarezerwowanych nazw.
+// Named: an <svg> with `<use href="#i-<name>">` from the page sprite in
+// `index.html` (icon-sprite.test.js keeps every name there).
 // Asset: <img src="..."> z URL-scheme allowlist + `alt` jako wymaganym
 // dla a11y (gdy alt absent, używamy aria-hidden=true).
 // =============================================================================
+
+import { safeIconName } from '../components/icon-name.js';
+import { TONES } from './data-chart-shared.js';
+import { renderEffect } from './component-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // Whitelist 142 nazw z spec'u `protocol/ui/icon_name.rs`. Pełne odbicie
 // - addon nie może wymyślić nazwy (decoder spec'a też odrzuca).
@@ -23,30 +27,27 @@ export const ICON_NAMES = new Set([
   'arrow_out', 'arrow_right', 'arrow_up', 'audit', 'ban', 'bar_chart',
   'bell', 'bolt', 'brain', 'branch', 'cameras', 'cancel', 'catalog',
   'chart_line', 'chat', 'check', 'chevron_down', 'chevron_left',
-  'chevron_right', 'chevron_up', 'chip', 'clock', 'clock_glance',
-  'close', 'cloud', 'cluster', 'code', 'collapse', 'copy', 'core', 'cpu',
-  'cylinder', 'danger', 'dashboard', 'database', 'delete', 'desktop',
-  'docker', 'document', 'download', 'edit', 'evidence', 'external_link',
-  'eye', 'eye_off', 'face', 'file', 'file_text', 'filter', 'flow',
-  'folder', 'globe', 'globe_grid', 'gpu', 'grid_rows', 'grip', 'help',
-  'home', 'home_simple', 'host', 'iface_lan', 'iface_loop', 'iface_tb',
-  'iface_virt', 'iface_vpn', 'iface_wifi', 'image', 'info', 'key',
-  'line_chart', 'list', 'lock', 'locked', 'logout', 'management', 'max',
-  'meeting', 'message', 'mic', 'min', 'model', 'models', 'more',
-  'network', 'network_svg', 'os', 'paperclip', 'pause', 'person', 'pi',
-  'pin', 'play', 'plus', 'power', 'profiles', 'prompt', 'puzzle',
-  'question', 'rag_db', 'ram', 'record', 'record_dot', 'refresh',
-  'registry', 'rotate', 'rules', 'save', 'search', 'send', 'services',
-  'settings', 'settings2', 'share', 'shield', 'sparkle', 'speaker', 'speaker_alt',
-  'star', 'stop', 'success', 'transform', 'trash', 'trend', 'unlock',
-  'unlocked', 'user', 'users', 'vehicle', 'video', 'volume', 'warning',
-  'workflow_app', 'x', 'zap', 'zones',
+  'chevron_right', 'chevron_up', 'chip', 'clock', 'clock_glance', 'close',
+  'cloud', 'cluster', 'code', 'collapse', 'copy', 'core', 'cpu', 'cylinder',
+  'danger', 'dashboard', 'database', 'delete', 'desktop', 'docker',
+  'document', 'download', 'edit', 'evidence', 'external_link', 'eye',
+  'eye_off', 'face', 'file', 'file_text', 'filter', 'flow', 'focus',
+  'folder', 'globe', 'globe_grid', 'gpu', 'grid_rows', 'grip', 'hash',
+  'help', 'home', 'home_simple', 'host', 'iface_lan', 'iface_loop',
+  'iface_tb', 'iface_virt', 'iface_vpn', 'iface_wifi', 'image', 'info',
+  'key', 'line_chart', 'list', 'lock', 'locked', 'logout', 'management',
+  'max', 'meeting', 'message', 'mic', 'min', 'model', 'models', 'more',
+  'network', 'network_svg', 'os', 'panel_left', 'panel_right', 'paperclip',
+  'pause', 'person', 'pi', 'pin', 'play', 'plus', 'power', 'profiles',
+  'prompt', 'puzzle', 'question', 'rag_db', 'ram', 'record', 'record_dot',
+  'refresh', 'registry', 'rotate', 'rules', 'save', 'search', 'send',
+  'services', 'settings', 'settings2', 'share', 'shield', 'sort', 'sparkle',
+  'speaker', 'speaker_alt', 'star', 'stop', 'success', 'transform', 'trash',
+  'trend', 'unlock', 'unlocked', 'user', 'users', 'vehicle', 'video',
+  'volume', 'warning', 'workflow_app', 'x', 'zap', 'zones',
 ]);
 
 const ICON_SIZES = new Set(['xs', 'sm', 'md', 'lg', 'xl']);
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
-]);
 
 const NAMED_KEYS = new Set(['kind', 'name', 'size', 'tone']);
 const ASSET_KEYS = new Set(['kind', 'ref', 'size_px', 'alt']);
@@ -104,31 +105,28 @@ export function renderIcon(iconRef, ctx) {
     svg.setAttribute('aria-hidden', 'true'); // domyślnie decorative; aria-label przychodzi z parent'a
     svg.setAttribute('focusable', 'false');
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    // Sprite contract per `www/img/icons.svg` header: symbol id `icon-K`
-    // gdzie K = wire name z `_` zamienionym na `-`. href format:
-    // `/img/icons.svg#icon-arrow-down` itd.
-    const spriteKey = name.replace(/_/g, '-');
-    use.setAttribute('href', `/img/icons.svg#icon-${spriteKey}`);
+    // The page sprite (`#i-<name>`, see icon-name.js). An external sprite
+    // URL is revalidated by the browser for every new <use>, so each
+    // re-render of a panel cost a request.
+    use.setAttribute('href', `#i-${safeIconName(name)}`);
     svg.appendChild(use);
     return svg;
   }
   if (iconRef.kind === 'asset') {
     assertOnlyKnownObjectKeys(iconRef, ASSET_KEYS, `${ctx}.asset`);
     const ref = iconRef.ref;
-    if (typeof ref !== 'string' || ref.length === 0) {
-      throw new TypeError(`${ctx}.asset.ref must be non-empty string`);
+    if (typeof ref !== 'string') {
+      throw new TypeError(`${ctx}.asset.ref must be a string`);
     }
+    checkLimits('IconRef.Asset', { ref_: ref }, `${ctx}.asset`);
     const safeSrc = assertSafeAssetSrc(ref, `${ctx}.asset.ref`);
     let sizePx = iconRef.size_px;
     if (sizePx != null) {
-      if (typeof sizePx === 'bigint') {
-        if (sizePx <= 0n || sizePx > 0xFFFFn) {
-          throw new TypeError(`${ctx}.asset.size_px: must be u16 > 0`);
-        }
-        sizePx = Number(sizePx);
-      } else if (!Number.isInteger(sizePx) || sizePx <= 0 || sizePx > 0xFFFF) {
-        throw new TypeError(`${ctx}.asset.size_px: must be u16 > 0`);
+      if (typeof sizePx === 'bigint') sizePx = Number(sizePx);
+      if (!Number.isInteger(sizePx) || sizePx < 0 || sizePx > 0xFFFF) {
+        throw new TypeError(`${ctx}.asset.size_px: must be u16`);
       }
+      checkLimits('IconRef.Asset', { size_px: sizePx }, `${ctx}.asset`);
     }
     const alt = iconRef.alt;
     if (alt != null && typeof alt !== 'string') {
@@ -136,7 +134,7 @@ export function renderIcon(iconRef, ctx) {
     }
     const img = document.createElement('img');
     img.classList.add('tf-icon', 'tf-icon--asset');
-    img.setAttribute('src', safeSrc);
+    renderEffect(() => img.setAttribute('src', safeSrc));
     if (sizePx != null) {
       img.setAttribute('width', String(sizePx));
       img.setAttribute('height', String(sizePx));
@@ -160,18 +158,18 @@ export function renderIcon(iconRef, ctx) {
 function assertSafeAssetSrc(raw, ctx) {
   const stripped = String(raw).replace(/^[\x00-\x20]+/, '').replace(/[\t\r\n]/g, '');
   if (stripped.length === 0) {
-    throw new TypeError(`${ctx}: empty after control-char strip`);
+    throw new DisplayError(`${ctx}: empty after control-char strip`);
   }
   if (SAFE_ASSET_DATA_PREFIX.test(stripped)) return stripped;
   let u;
   try {
     u = new URL(stripped, 'http://_/');
   } catch {
-    throw new TypeError(`${ctx}: invalid URL '${raw}'`);
+    throw new DisplayError(`${ctx}: invalid URL (${stripped.length} chars)`);
   }
   const rawHasScheme = /^[a-z][a-z0-9+.-]*:/i.test(stripped);
   if (rawHasScheme && !SAFE_ASSET_SCHEMES.has(u.protocol)) {
-    throw new TypeError(`${ctx}: unsafe URL scheme '${u.protocol}'`);
+    throw new DisplayError(`${ctx}: unsafe URL scheme '${u.protocol}'`);
   }
   return stripped;
 }

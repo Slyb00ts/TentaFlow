@@ -10,6 +10,8 @@
 //       .tf-card--* token classes directly on the host element.
 // =============================================================================
 
+import { safeIconName } from './icon-name.js';
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -123,7 +125,7 @@ class TfSectionCard extends HTMLElement {
     }
 
     const iconHtml = icon
-      ? `<svg class="tf-section-card-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/img/icons.svg#icon-${icon}"/></svg>`
+      ? `<svg class="tf-section-card-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${safeIconName(icon)}"/></svg>`
       : '';
     this._titleSpan.innerHTML = `${iconHtml}${escapeHtml(title)}`;
 

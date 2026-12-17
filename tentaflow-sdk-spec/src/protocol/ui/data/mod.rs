@@ -28,7 +28,9 @@ pub use labels::{Badge, Chip, Tag};
 pub use lists::{BulletList, Timeline};
 pub use markdown::{DataDefinitionList, JsonViewer, Markdown};
 pub use progress::{Diff, ProgressBar, RatingDisplay};
-pub use specialised::{CalendarMonth, Image, LiveRegionComponent, VisuallyHidden, ZoneEditor};
+pub use specialised::{
+    CalendarMonth, Icon, Image, LiveRegionComponent, VisuallyHidden, ZoneEditor,
+};
 pub use stat::{KeyValue, Stat, StatCard};
 pub use tables::{EmptyCell, List, Table, Tree};
 pub use text::{CodeBlock, Heading, MonoBlock, Paragraph, RichText, Text};
@@ -39,7 +41,7 @@ mod tests {
     use crate::protocol::ui::bind::BindRef;
     use crate::protocol::ui::component::{Component, FieldMap};
     use crate::protocol::ui::icon_name::IconName;
-    use crate::protocol::ui::inline::{AvatarRef, IconRef, Trend, TrendDirection};
+    use crate::protocol::ui::inline::{AvatarRef, Trend, TrendDirection};
     use crate::protocol::ui::tokens::{
         AvatarOverlap, AvatarShape, AvatarSize, AvatarStatus, BadgeVariant, BulletListVariant,
         ChipVariant, Density, KvLayout, MarkdownBlock, MarkdownMark, StatSize, TagSize, TextAlign,
@@ -86,6 +88,7 @@ mod tests {
             max_lines: Some(3),
             format: None,
             streaming: Some(lit("stream_flag")),
+            highlights: None,
         };
         rt(
             t,
@@ -105,6 +108,7 @@ mod tests {
             max_lines: None,
             format: None,
             streaming: None,
+            highlights: None,
         };
         rt(
             t,
@@ -291,6 +295,7 @@ mod tests {
             selected: None,
             removable: true,
             dot: Some(Tone::Success),
+            prefix: None,
         };
         rt(
             ch.clone(),
@@ -498,9 +503,165 @@ mod tests {
             virtualize: false,
             empty_state: None,
             max_visible: Some(50),
+            collection_id: None,
+            query: None,
+            row_height_px: None,
+            selected_path: None,
+            orientation: None,
         };
         let c = l.clone().into_component("list").unwrap();
         assert_eq!(List::try_from_component(&c).unwrap(), l);
+    }
+
+    #[test]
+    fn list_collection_query_roundtrip() {
+        use crate::protocol::ui::bind::{PathSegment, StatePath};
+        use crate::protocol::ui::inline::{CollectionQuery, QueryCondition, QuerySortKey};
+        use crate::protocol::ui::tokens::{QueryOp, SortDirection};
+        let legacy = List {
+            items_path: StatePath::new(vec![PathSegment::Key("items".into())]),
+            item_template_id: "row".into(),
+            divider: false,
+            density: Density::Default,
+            virtualize: true,
+            empty_state: None,
+            max_visible: None,
+            collection_id: None,
+            query: None,
+            row_height_px: None,
+            selected_path: None,
+            orientation: None,
+        };
+        // Without the N2 fields only keys below 7 are written.
+        let c = legacy.clone().into_component("list").unwrap();
+        assert!(c.fields.0.iter().all(|(k, _)| *k < 7));
+
+        let l = List {
+            items_path: StatePath::default(),
+            collection_id: Some("notes".into()),
+            query: Some(CollectionQuery {
+                conditions: vec![QueryCondition {
+                    field: "folder".into(),
+                    op: QueryOp::Eq,
+                    value: BindRef::Bound(StatePath::new(vec![
+                        PathSegment::Key("__ui".into()),
+                        PathSegment::Key("folder".into()),
+                    ])),
+                }],
+                sort: vec![QuerySortKey {
+                    field: "updated_at".into(),
+                    direction: SortDirection::Desc,
+                }],
+                text_fields: vec!["title".into(), "body".into()],
+                text: Some(BindRef::Bound(StatePath::new(vec![
+                    PathSegment::Key("__ui".into()),
+                    PathSegment::Key("q".into()),
+                ]))),
+                sort_presets: vec![],
+                sort_preset_path: None,
+            }),
+            row_height_px: Some(56),
+            ..legacy.clone()
+        };
+        let c = l.clone().into_component("list").unwrap();
+        let keys: Vec<u8> = c.fields.0.iter().map(|(k, _)| *k).collect();
+        assert!(keys.contains(&7) && keys.contains(&8) && keys.contains(&9));
+        assert!(
+            !keys.contains(&10),
+            "selected_path is written only when set"
+        );
+        assert_eq!(List::try_from_component(&c).unwrap(), l);
+
+        let selectable = List {
+            selected_path: Some(StatePath::new(vec![
+                PathSegment::Key("__ui".into()),
+                PathSegment::Key("list_selected".into()),
+            ])),
+            ..l.clone()
+        };
+        let c = selectable.clone().into_component("list").unwrap();
+        assert!(c.fields.0.iter().any(|(k, _)| *k == 10));
+        assert_eq!(List::try_from_component(&c).unwrap(), selectable);
+        let outside_ui = List {
+            selected_path: Some(StatePath::new(vec![PathSegment::Key("selected".into())])),
+            ..l
+        };
+        assert!(outside_ui.into_component("list").is_err());
+    }
+
+    #[test]
+    fn list_orientation_is_written_only_when_set() {
+        use crate::protocol::ui::bind::{PathSegment, StatePath};
+        use crate::protocol::ui::tokens::ListOrientation;
+        let tabs = List {
+            items_path: StatePath::new(vec![
+                PathSegment::Key("__ui".into()),
+                PathSegment::Key("tabs".into()),
+            ]),
+            item_template_id: "tab".into(),
+            divider: false,
+            density: Density::Compact,
+            virtualize: false,
+            empty_state: None,
+            max_visible: None,
+            collection_id: None,
+            query: None,
+            row_height_px: None,
+            selected_path: Some(StatePath::new(vec![
+                PathSegment::Key("__ui".into()),
+                PathSegment::Key("active_tab".into()),
+            ])),
+            orientation: Some(ListOrientation::Horizontal),
+        };
+        let c = tabs.clone().into_component("tabs").unwrap();
+        let (_, v) = c.fields.0.iter().find(|(k, _)| *k == 11).unwrap();
+        assert_eq!(*v, Value::U64(ListOrientation::Horizontal.number().into()));
+        assert_eq!(List::try_from_component(&c).unwrap(), tabs);
+        let vertical = List {
+            orientation: None,
+            ..tabs.clone()
+        };
+        let c = vertical.into_component("tabs").unwrap();
+        assert!(!c.fields.0.iter().any(|(k, _)| *k == 11));
+        // A row of items is never virtual.
+        let virtual_row = List {
+            virtualize: true,
+            row_height_px: Some(32),
+            ..tabs
+        };
+        assert!(virtual_row.into_component("tabs").is_err());
+    }
+
+    #[test]
+    fn list_needs_exactly_one_item_source() {
+        use crate::protocol::ui::bind::{PathSegment, StatePath};
+        let base = List {
+            items_path: StatePath::new(vec![PathSegment::Key("items".into())]),
+            item_template_id: "row".into(),
+            divider: false,
+            density: Density::Default,
+            virtualize: true,
+            empty_state: None,
+            max_visible: None,
+            collection_id: Some("notes".into()),
+            query: None,
+            row_height_px: None,
+            selected_path: None,
+            orientation: None,
+        };
+        assert!(base.clone().into_component("l").is_err());
+        let neither = List {
+            items_path: StatePath::default(),
+            collection_id: None,
+            ..base.clone()
+        };
+        assert!(neither.into_component("l").is_err());
+        let zero_height = List {
+            collection_id: None,
+            row_height_px: Some(0),
+            ..base
+        };
+        assert!(zero_height.into_component("l").is_err());
     }
 
     #[test]
@@ -513,6 +674,7 @@ mod tests {
             selected_id: None,
             variant: TreeVariant::WithIcons,
             lazy_load: false,
+            row_menu: None,
         };
         let c = t.clone().into_component("tree").unwrap();
         assert_eq!(Tree::try_from_component(&c).unwrap(), t);

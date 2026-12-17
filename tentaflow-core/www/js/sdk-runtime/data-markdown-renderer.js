@@ -9,7 +9,8 @@
 // image, emphasis, strong, code_inline.
 //
 // Security: all text goes through textContent. Links are validated against
-// allowed protocols (http/https/mailto). Images same. link_target controls
+// allowed protocols (http/https/mailto). Images same, and an image from
+// another origin is never loaded (placeholder). link_target controls
 // whether links open in new tab (blank_via_command) or same (self).
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/markdown.rs.
@@ -18,12 +19,16 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  renderEffect,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
   requireEnum, requireBool, requireU16, requireString,
   assertOnlyKnownFields,
 } from './data-chart-shared.js';
+import { I18n } from '../i18n.js';
+import { foreignImageHost } from '../lib/external-image.js';
+import { checkLimits } from './ui-limits.js';
 
 export const MARKDOWN_TAG = 0x0220;
 const MARKDOWN_FIELD_KEYS = new Set([0, 1, 2, 3]);
@@ -33,6 +38,16 @@ const MARKDOWN_FEATURES = new Set([
   'link', 'image', 'emphasis', 'strong', 'code_inline',
 ]);
 const SAFE_LINK_RE = /^(?:https?:|mailto:)/i;
+
+const t = (key, vars) => I18n.t(`sdk_runtime.${key}`, vars);
+
+function externalImagePlaceholder(alt, host) {
+  const span = document.createElement('span');
+  span.classList.add('tf-markdown__image-external');
+  const label = t('markdown_external_image', { host });
+  span.textContent = alt ? `${label}: ${alt}` : label;
+  return span;
+}
 
 function renderMarkdown(component, ctx) {
   assertOnlyKnownFields(component.fields, MARKDOWN_FIELD_KEYS, 'Markdown');
@@ -52,7 +67,7 @@ function renderMarkdown(component, ctx) {
   }
   const maxHeightRaw = ctx.readField(component.fields, 2);
   const maxHeightPx = maxHeightRaw != null ? requireU16(maxHeightRaw, 'Markdown.max_height_px') : null;
-  if (maxHeightPx != null && maxHeightPx === 0) throw new TypeError('Markdown.max_height_px must be > 0');
+  checkLimits('Markdown', { max_height_px: maxHeightPx });
   const linkTarget = requireEnum(ctx.readField(component.fields, 3), LINK_TARGETS, 'Markdown.link_target');
 
   const wrapper = document.createElement('div');
@@ -216,18 +231,65 @@ function parseMarkdown(src, features, linkTarget) {
 // Inline parser
 // =============================================================================
 
-function appendInline(parent, text, features, linkTarget) {
+// CommonMark backslash escapes: `\` before ASCII punctuation stands for that
+// character and is dropped (FTS snippets escape every punctuation mark they
+// quote). A code span is literal, backslashes included, and is found before
+// any escape, so `C:\` before its closing backtick stays code. Each escaped
+// character is replaced by NUL while the inline patterns run, so it opens or
+// closes no mark, and is written back from its recorded POSITION - never
+// decoded from a character value user text could also contain.
+const ESCAPABLE_RE = /[!-\/:-@\[-`{-~]/;
+const PLACEHOLDER = '\u0000';
+
+function scanEscapes(source, codeSpans) {
+  let text = '';
+  const escaped = new Map();
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (codeSpans && ch === '`') {
+      const close = source.indexOf('`', i + 1);
+      if (close > i + 1) {
+        text += source.slice(i, close + 1);
+        i = close;
+        continue;
+      }
+    }
+    if (ch === '\\' && i + 1 < source.length && ESCAPABLE_RE.test(source[i + 1])) {
+      escaped.set(text.length, source[i + 1]);
+      text += PLACEHOLDER;
+      i += 1;
+      continue;
+    }
+    text += ch;
+  }
+  return { text, escaped };
+}
+
+function appendInline(parent, source, features, linkTarget) {
+  const scanned = scanEscapes(source, features.has('code_inline'));
+  appendSpan(parent, scanned, 0, scanned.text.length, features, linkTarget);
+}
+
+// The written text of `text[from, to)`: escaped characters as themselves.
+function plain({ text, escaped }, from, to) {
+  let out = '';
+  for (let i = from; i < to; i++) out += escaped.has(i) ? escaped.get(i) : text[i];
+  return out;
+}
+
+function appendSpan(parent, scanned, from, to, features, linkTarget) {
+  const text = scanned.text.slice(from, to);
   // Process inline patterns left-to-right via regex scanning.
   // Priority: code_inline > image > link > strong > emphasis.
   const patterns = [];
-  if (features.has('code_inline')) patterns.push({ re: /`([^`]+)`/g, kind: 'code' });
-  if (features.has('image')) patterns.push({ re: /!\[([^\]]*)\]\(([^)]+)\)/g, kind: 'image' });
-  if (features.has('link')) patterns.push({ re: /\[([^\]]+)\]\(([^)]+)\)/g, kind: 'link' });
-  if (features.has('strong')) patterns.push({ re: /\*\*(.+?)\*\*/g, kind: 'strong' });
-  if (features.has('emphasis')) patterns.push({ re: /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, kind: 'em' });
+  if (features.has('code_inline')) patterns.push({ re: /`([^`]+)`/dg, kind: 'code' });
+  if (features.has('image')) patterns.push({ re: /!\[([^\]]*)\]\(([^)]+)\)/dg, kind: 'image' });
+  if (features.has('link')) patterns.push({ re: /\[([^\]]+)\]\(([^)]+)\)/dg, kind: 'link' });
+  if (features.has('strong')) patterns.push({ re: /\*\*(.+?)\*\*/dg, kind: 'strong' });
+  if (features.has('emphasis')) patterns.push({ re: /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/dg, kind: 'em' });
 
   if (patterns.length === 0) {
-    parent.appendChild(document.createTextNode(text));
+    parent.appendChild(document.createTextNode(plain(scanned, from, to)));
     return;
   }
 
@@ -251,10 +313,14 @@ function appendInline(parent, text, features, linkTarget) {
     }
   }
 
+  // Group `n` of a match as written text, and as a range of the scanned text.
+  const group = (m, n) => plain(scanned, from + m.groups.indices[n][0], from + m.groups.indices[n][1]);
+  const range = (m, n) => [from + m.groups.indices[n][0], from + m.groups.indices[n][1]];
+
   let cursor = 0;
   for (const m of filtered) {
     if (m.start > cursor) {
-      parent.appendChild(document.createTextNode(text.slice(cursor, m.start)));
+      parent.appendChild(document.createTextNode(plain(scanned, from + cursor, from + m.start)));
     }
     if (m.kind === 'code') {
       const el = document.createElement('code');
@@ -263,43 +329,46 @@ function appendInline(parent, text, features, linkTarget) {
       parent.appendChild(el);
     } else if (m.kind === 'strong') {
       const el = document.createElement('strong');
-      appendInline(el, m.groups[1], features, linkTarget);
+      appendSpan(el, scanned, ...range(m, 1), features, linkTarget);
       parent.appendChild(el);
     } else if (m.kind === 'em') {
       const el = document.createElement('em');
-      appendInline(el, m.groups[1], features, linkTarget);
+      appendSpan(el, scanned, ...range(m, 1), features, linkTarget);
       parent.appendChild(el);
     } else if (m.kind === 'link') {
-      const href = m.groups[2].trim();
+      const href = group(m, 2).trim();
       if (SAFE_LINK_RE.test(href)) {
         const a = document.createElement('a');
         a.classList.add('tf-markdown__link');
         a.href = href;
-        a.textContent = m.groups[1];
+        a.textContent = group(m, 1);
         if (linkTarget === 'blank_via_command') {
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
         }
         parent.appendChild(a);
       } else {
-        parent.appendChild(document.createTextNode(m.groups[1]));
+        parent.appendChild(document.createTextNode(group(m, 1)));
       }
     } else if (m.kind === 'image') {
-      const src = m.groups[2].trim();
-      if (SAFE_LINK_RE.test(src)) {
+      const src = group(m, 2).trim();
+      const host = foreignImageHost(src);
+      if (host != null) {
+        parent.appendChild(externalImagePlaceholder(group(m, 1), host));
+      } else if (SAFE_LINK_RE.test(src)) {
         const img = document.createElement('img');
         img.classList.add('tf-markdown__image');
-        img.alt = m.groups[1];
-        img.src = src;
+        img.alt = group(m, 1);
+        renderEffect(() => { img.src = src; });
         parent.appendChild(img);
       } else {
-        parent.appendChild(document.createTextNode(m.groups[1]));
+        parent.appendChild(document.createTextNode(group(m, 1)));
       }
     }
     cursor = m.end;
   }
   if (cursor < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(cursor)));
+    parent.appendChild(document.createTextNode(plain(scanned, from + cursor, to)));
   }
 }
 

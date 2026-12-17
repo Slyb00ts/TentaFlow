@@ -34,6 +34,9 @@ fn scalar(name: &str) -> Option<Ty> {
         "f32" => Ty::Float(32),
         "f64" => Ty::Float(64),
         "Value" => Ty::Json,
+        // `serde_bytes::ByteBuf` serializes as a byte string; it is how a list of
+        // byte vectors carries bytes, since `serde_bytes` has no `Vec<Vec<u8>>`.
+        "ByteBuf" => Ty::Bytes,
         _ => return None,
     })
 }
@@ -430,7 +433,10 @@ impl Builder<'_> {
             let mut bytes = false;
             for (key, value) in &pairs {
                 match key.as_str() {
-                    "default" | "skip_serializing_if" | "serialize_with" | "deserialize_with" => {}
+                    "default" | "skip_serializing_if" | "deserialize_with" => {}
+                    // A byte string whose own deserializer adds a bound
+                    // (length, size) still travels as a byte string.
+                    "serialize_with" => bytes |= value.as_deref() == Some("serde_bytes::serialize"),
                     "with" => bytes |= value.as_deref() == Some("serde_bytes"),
                     other => panic!("{owner}.{name}: field attribute `{other}` is not modelled by the wire schema"),
                 }
@@ -538,7 +544,18 @@ impl Builder<'_> {
                         .unwrap_or_else(|| if rename_snake { snake_case(&ident) } else { ident.clone() });
                     let shape = match &variant.fields {
                         Fields::Unit => Shape::Unit,
-                        Fields::Unnamed(u) if u.unnamed.len() == 1 => Shape::Newtype(self.resolve_ty(&u.unnamed[0].ty, &module)),
+                        Fields::Unnamed(u) if u.unnamed.len() == 1 => {
+                            let field = &u.unnamed[0];
+                            let ty = self.resolve_ty(&field.ty, &module);
+                            let mut bytes = false;
+                            for (key, value) in serde_pairs(&field.attrs) {
+                                match key.as_str() {
+                                    "with" if value.as_deref() == Some("serde_bytes") => bytes = true,
+                                    other => panic!("{owner}::{ident}: field attribute `{other}` is not modelled by the wire schema"),
+                                }
+                            }
+                            Shape::Newtype(if bytes { bytesify(ty, &format!("{owner}::{ident}")) } else { ty })
+                        }
                         Fields::Unnamed(_) => panic!("{owner}::{ident}: tuple variants with several fields are not modelled by the wire schema"),
                         Fields::Named(_) => Shape::Struct(self.fields_of(&variant.fields, &module, &format!("{owner}::{ident}"), false)),
                     };

@@ -10,11 +10,16 @@
 use std::net::{SocketAddr, ToSocketAddrs};
 use tracing::{info, warn};
 
-use super::{
-    audit_log, check_permission, get_memory, read_guest_string, write_guest_output, AddonState,
-    WasmCaller, ABI_ERR_OPERATION, ABI_ERR_PERMISSION,
+use tentaflow_sdk_spec::protocol::http::{HTTP_DEFAULT_TIMEOUT_MS, HTTP_MAX_TIMEOUT_MS};
+use tentaflow_sdk_spec::{
+    HttpHeader, HttpMethod, HttpRawInput, HttpRequestInput, HttpResponseOutput,
 };
 
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::{read_input_cbor, write_cbor_capped};
+use super::{audit_log, check_permission, get_memory, AddonState, WasmCaller};
+
+use crate::addon::errors::AbiError;
 use crate::addon::rate_limiter::ResourceType;
 
 // =============================================================================
@@ -112,52 +117,35 @@ fn is_safe_url(url: &str) -> bool {
 // http_request - proxy HTTP request
 // =============================================================================
 
-/// Host function: wykonuje HTTP request przez Core proxy.
+/// Host function: runs an HTTP request through the Core proxy.
 ///
-/// ABI:
-/// - request_json_ptr/request_json_len: JSON {method, url, headers: {}, body: "", timeout_ms: 30000}
-/// - out_ptr/out_cap: bufor na odpowiedz JSON {status, headers: {}, body: ""}
-/// - out_len_ptr: ile bajtow zapisano
-/// - Zwraca: ABI_OK lub kod bledu
+/// ABI (CBOR): input `HttpRequestInput`, output `HttpResponseOutput`.
+/// Returns 0 or an `AbiError` code; a transport failure is a response with
+/// `status = 0` and `error`.
 pub fn http_request(
     mut caller: WasmCaller<'_, AddonState>,
-    request_json_ptr: i32,
-    request_json_len: i32,
+    input_ptr: i32,
+    input_len: i32,
     out_ptr: i32,
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
-    // Odczytaj request JSON z guest memory
-    let request_str = match read_guest_string(&memory, &caller, request_json_ptr, request_json_len)
-    {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
-    };
-
-    let request: serde_json::Value = match serde_json::from_str(&request_str) {
+    let request: HttpRequestInput = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
         Ok(v) => v,
-        Err(e) => {
-            warn!("http_request: niepoprawny JSON: {}", e);
-            return ABI_ERR_OPERATION;
-        }
+        Err(e) => return e.as_i32(),
     };
-
-    let method = request
-        .get("method")
-        .and_then(|v| v.as_str())
-        .unwrap_or("GET");
-    let url = match request.get("url").and_then(|v| v.as_str()) {
-        Some(u) => u.to_string(),
-        None => {
-            warn!("http_request: brak pola 'url'");
-            return ABI_ERR_OPERATION;
-        }
-    };
+    let url = request.url.clone();
 
     let (domain, port) = match extract_http_destination(&url) {
         Some(destination) => destination,
@@ -170,7 +158,7 @@ pub fn http_request(
                 "denied",
                 Some("niepoprawny cel HTTP"),
             );
-            return ABI_ERR_PERMISSION;
+            return AbiError::Permission.as_i32();
         }
     };
 
@@ -183,7 +171,7 @@ pub fn http_request(
             "denied",
             Some("brak uprawnienia 'http.request'"),
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
     // Fail-closed: jedynym zrodlem prawdy o dozwolonych celach jest lista
@@ -204,7 +192,7 @@ pub fn http_request(
                     domain, port
                 )),
             );
-            return ABI_ERR_PERMISSION;
+            return AbiError::Permission.as_i32();
         }
     };
 
@@ -219,7 +207,7 @@ pub fn http_request(
             "denied",
             Some("SSRF: URL wskazuje na adres lokalny/wewnętrzny (reguła wildcard)"),
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
     let resolved_addrs = match resolve_destination(&domain, port, require_public) {
@@ -233,7 +221,7 @@ pub fn http_request(
                 "denied",
                 Some("DNS resolution failed or points to a local or private address"),
             );
-            return ABI_ERR_PERMISSION;
+            return AbiError::Permission.as_i32();
         }
     };
 
@@ -249,7 +237,7 @@ pub fn http_request(
                 "error",
                 Some("rate limit exceeded"),
             );
-            return super::ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
         // Zarejestruj uzycie
         rate_limiter.record_usage(&addon_id, ResourceType::HttpRequests, 1);
@@ -265,42 +253,41 @@ pub fn http_request(
                 "error",
                 Some("rate limit exceeded"),
             );
-            return super::ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
     }
 
     let addon_id = caller.data().addon_id.clone();
-    let _timeout_ms = request
-        .get("timeout_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(30_000);
+    info!(
+        "http_request: addon='{}', {} {}",
+        addon_id,
+        request.method.as_str(),
+        url
+    );
 
-    info!("http_request: addon='{}', {} {}", addon_id, method, url);
-
-    // Wykonaj HTTP request synchronicznie
-    let response_json = execute_http_request(&request, &url, method, &domain, &resolved_addrs);
-
-    let response_bytes = match serde_json::to_vec(&response_json) {
-        Ok(b) => b,
-        Err(_) => return ABI_ERR_OPERATION,
-    };
+    let response = block_io(|| execute_http_request(&request, &domain, &resolved_addrs));
 
     audit_log(
         caller.data(),
         "http.request",
         Some("http"),
         Some(&url),
-        "ok",
-        None,
+        if response.error.is_none() {
+            "ok"
+        } else {
+            "error"
+        },
+        response.error.as_deref(),
     );
 
-    write_guest_output(
+    write_cbor_capped(
         &memory,
         &mut caller,
+        &response,
         out_ptr,
         out_cap,
         out_len_ptr,
-        &response_bytes,
+        PayloadKind::ServiceCall,
     )
 }
 
@@ -344,14 +331,14 @@ where
 
 /// `http_request` (reqwest) fails against them. This speaks the minimal HTTP/1.0
 /// dialect and reads the whole response to EOF. Header terminator may be CRLFCRLF
-/// or bare LFLF. Returns `(status, body)`.
+/// or bare LFLF. Returns `(status, body)`; the body bytes are not decoded.
 fn raw_http10_post(
     addr: std::net::SocketAddr,
     host_header: &str,
     path: &str,
     content_type: &str,
     body: &[u8],
-) -> Result<(u16, String), String> {
+) -> Result<(u16, Vec<u8>), String> {
     use std::io::{Read, Write};
     // Measured on a loaded Go2: its signaling server drops SYNs while busy, so a
     // connect lands on the 3rd retransmit (~7 s), and the answer (RSA work on the
@@ -398,44 +385,46 @@ fn raw_http10_post(
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|c| c.parse::<u16>().ok())
         .unwrap_or(0);
-    let body_text = String::from_utf8_lossy(&raw[idx + sep_len..])
-        .trim()
-        .to_string();
-    Ok((status, body_text))
+    Ok((status, raw[idx + sep_len..].to_vec()))
 }
 
-/// Generic raw-HTTP/1.0 POST host fn for quirky embedded servers (input JSON
-/// `{url, content_type?, body}` → output JSON `{status, body}`). Same SSRF /
+/// Generic raw-HTTP/1.0 POST host fn for quirky embedded servers (CBOR
+/// `HttpRawInput` → `HttpResponseOutput` without headers). Same SSRF /
 /// network-rule / permission gating as `http_request`; only the transport
 /// differs (raw TCP instead of reqwest).
 pub fn http_raw_v1(
     mut caller: WasmCaller<'_, AddonState>,
-    request_json_ptr: i32,
-    request_json_len: i32,
+    input_ptr: i32,
+    input_len: i32,
     out_ptr: i32,
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
-    let request_str = match read_guest_string(&memory, &caller, request_json_ptr, request_json_len)
-    {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
-    };
-    let request: serde_json::Value = match serde_json::from_str(&request_str) {
+    let request: HttpRawInput = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
         Ok(v) => v,
-        Err(_) => return ABI_ERR_OPERATION,
+        Err(e) => return e.as_i32(),
     };
-    let url = match request.get("url").and_then(|v| v.as_str()) {
-        Some(u) => u.to_string(),
-        None => return ABI_ERR_OPERATION,
-    };
+    // The content type and the URL path go into the request head verbatim: a
+    // CR or LF in either would let the addon add headers or a second request
+    // on the connection (the URL parser drops them, the raw path keeps them).
+    let has_control = |text: &str| text.chars().any(char::is_control);
+    if has_control(&request.url) || request.content_type.as_deref().is_some_and(has_control) {
+        return AbiError::Operation.as_i32();
+    }
+    let url = request.url.clone();
     let (domain, port) = match extract_http_destination(&url) {
         Some(d) => d,
-        None => return ABI_ERR_PERMISSION,
+        None => return AbiError::Permission.as_i32(),
     };
     if !check_permission(caller.data(), "http.request", None) {
         audit_log(
@@ -446,7 +435,7 @@ pub fn http_raw_v1(
             "denied",
             Some("brak uprawnienia 'http.request'"),
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
     let rule_match = match approved_destination_match(caller.data(), &domain, port) {
         Some(m) => m,
@@ -459,7 +448,7 @@ pub fn http_raw_v1(
                 "denied",
                 Some("brak zatwierdzonej network_rule"),
             );
-            return ABI_ERR_PERMISSION;
+            return AbiError::Permission.as_i32();
         }
     };
     let require_public = rule_match == ApprovedMatch::Wildcard;
@@ -472,7 +461,7 @@ pub fn http_raw_v1(
             "denied",
             Some("SSRF: adres lokalny (reguła wildcard)"),
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
     let resolved = match resolve_destination(&domain, port, require_public) {
         Some(a) => a,
@@ -485,7 +474,7 @@ pub fn http_raw_v1(
                 "denied",
                 Some("DNS/SSRF resolution failed"),
             );
-            return ABI_ERR_PERMISSION;
+            return AbiError::Permission.as_i32();
         }
     };
     if let Some(ref rate_limiter) = caller.data().rate_limiter {
@@ -494,23 +483,19 @@ pub fn http_raw_v1(
             .check(&addon_id, ResourceType::HttpRequests)
             .is_err()
         {
-            return super::ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
         rate_limiter.record_usage(&addon_id, ResourceType::HttpRequests, 1);
     }
     let addr = match resolved.first() {
         Some(a) => *a,
-        None => return ABI_ERR_PERMISSION,
+        None => return AbiError::Permission.as_i32(),
     };
-    let content_type = request
-        .get("content_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let body = request.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let content_type = request.content_type.as_deref().unwrap_or("");
     let path = url_path(&url);
 
-    let response_json =
-        match block_io(|| raw_http10_post(addr, &domain, &path, content_type, body.as_bytes())) {
+    let response =
+        match block_io(|| raw_http10_post(addr, &domain, &path, content_type, &request.body)) {
             Ok((status, body)) => {
                 audit_log(
                     caller.data(),
@@ -520,7 +505,12 @@ pub fn http_raw_v1(
                     "ok",
                     None,
                 );
-                serde_json::json!({ "status": status, "body": body })
+                HttpResponseOutput {
+                    status,
+                    headers: Vec::new(),
+                    body,
+                    error: None,
+                }
             }
             Err(e) => {
                 audit_log(
@@ -531,14 +521,23 @@ pub fn http_raw_v1(
                     "error",
                     Some(&e),
                 );
-                serde_json::json!({ "status": 0, "body": "", "error": e })
+                HttpResponseOutput {
+                    status: 0,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    error: Some(e),
+                }
             }
         };
-    let bytes = match serde_json::to_vec(&response_json) {
-        Ok(b) => b,
-        Err(_) => return ABI_ERR_OPERATION,
-    };
-    write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &bytes)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &response,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 // =============================================================================
@@ -707,112 +706,86 @@ fn check_http_rate_limit(state: &AddonState) -> bool {
     }
 }
 
-/// Wykonuje HTTP request (synchronicznie) uzywajac zweryfikowanych adresow DNS.
+/// Runs the HTTP request (blocking) against the DNS addresses that passed
+/// the destination checks.
 fn execute_http_request(
-    request: &serde_json::Value,
-    url: &str,
-    method: &str,
+    request: &HttpRequestInput,
     domain: &str,
     resolved_addrs: &[SocketAddr],
-) -> serde_json::Value {
+) -> HttpResponseOutput {
+    let failure = |error: String| HttpResponseOutput {
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        error: Some(error),
+    };
     // Redirecty wylaczone: walidacja i pinning DNS obejmuja tylko pierwotny
     // host - follow na 3xx pozwolilby zatwierdzonemu hostowi przekierowac
     // request na adres spoza zatwierdzonych regul (redirect SSRF). Addon
     // dostaje surowy 3xx i moze podazyc recznie przez zatwierdzone hosty.
     let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_millis(30_000))
+        .timeout(std::time::Duration::from_millis(u64::from(
+            HTTP_MAX_TIMEOUT_MS,
+        )))
         .pool_max_idle_per_host(10)
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(domain, resolved_addrs)
         .build()
     {
         Ok(client) => client,
-        Err(e) => {
-            return serde_json::json!({
-                "status": 0,
-                "headers": {},
-                "body": format!("Błąd HTTP client: {}", e),
-            });
-        }
+        Err(e) => return failure(format!("http client: {e}")),
     };
 
-    let request_builder = match method.to_uppercase().as_str() {
-        "GET" => client.get(url),
-        "POST" => {
-            let mut rb = client.post(url);
-            if let Some(body) = request.get("body").and_then(|v| v.as_str()) {
-                rb = rb.body(body.to_string());
-            }
-            rb
-        }
-        "PUT" => {
-            let mut rb = client.put(url);
-            if let Some(body) = request.get("body").and_then(|v| v.as_str()) {
-                rb = rb.body(body.to_string());
-            }
-            rb
-        }
-        "DELETE" => client.delete(url),
-        "PATCH" => {
-            let mut rb = client.patch(url);
-            if let Some(body) = request.get("body").and_then(|v| v.as_str()) {
-                rb = rb.body(body.to_string());
-            }
-            rb
-        }
-        _ => {
-            return serde_json::json!({
-                "status": 0,
-                "headers": {},
-                "body": format!("Nieobsługiwana metoda HTTP: {}", method),
-            });
-        }
+    let url = request.url.as_str();
+    let mut builder = match request.method {
+        HttpMethod::Get => client.get(url),
+        HttpMethod::Post => client.post(url),
+        HttpMethod::Put => client.put(url),
+        HttpMethod::Delete => client.delete(url),
+        HttpMethod::Patch => client.patch(url),
     };
-
-    // Nadpisz timeout jesli podano w requeście
+    if let Some(body) = &request.body {
+        builder = builder.body(body.clone());
+    }
     let timeout_ms = request
-        .get("timeout_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(30_000);
-    let request_builder = request_builder.timeout(std::time::Duration::from_millis(timeout_ms));
+        .timeout_ms
+        .unwrap_or(HTTP_DEFAULT_TIMEOUT_MS)
+        .min(HTTP_MAX_TIMEOUT_MS);
+    builder = builder.timeout(std::time::Duration::from_millis(u64::from(timeout_ms)));
+    for header in &request.headers {
+        builder = builder.header(header.name.as_str(), header.value.as_str());
+    }
 
-    // Dodaj headery z requestu
-    let request_builder = if let Some(headers) = request.get("headers").and_then(|v| v.as_object())
-    {
-        let mut rb = request_builder;
-        for (key, value) in headers {
-            if let Some(val_str) = value.as_str() {
-                rb = rb.header(key.as_str(), val_str);
-            }
-        }
-        rb
-    } else {
-        request_builder
-    };
-
-    match request_builder.send() {
+    match builder.send() {
         Ok(response) => {
             let status = response.status().as_u16();
-            let headers: std::collections::HashMap<String, String> = response
+            // A header value that is not text is dropped, not mangled.
+            let headers = response
                 .headers()
                 .iter()
-                .filter_map(|(k, v)| v.to_str().ok().map(|val| (k.to_string(), val.to_string())))
+                .filter_map(|(k, v)| {
+                    v.to_str().ok().map(|value| HttpHeader {
+                        name: k.to_string(),
+                        value: value.to_string(),
+                    })
+                })
                 .collect();
-            let body = response.text().unwrap_or_default();
-
-            serde_json::json!({
-                "status": status,
-                "headers": headers,
-                "body": body,
-            })
+            match response.bytes() {
+                Ok(body) => HttpResponseOutput {
+                    status,
+                    headers,
+                    body: body.to_vec(),
+                    error: None,
+                },
+                Err(e) => HttpResponseOutput {
+                    status,
+                    headers,
+                    body: Vec::new(),
+                    error: Some(format!("http body: {e}")),
+                },
+            }
         }
-        Err(e) => {
-            serde_json::json!({
-                "status": 0,
-                "headers": {},
-                "body": format!("Błąd HTTP: {}", e),
-            })
-        }
+        Err(e) => failure(format!("http: {e}")),
     }
 }
 
@@ -854,7 +827,6 @@ mod tests {
                 crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
             ),
             router: None,
-            ui_panels: None,
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
         }

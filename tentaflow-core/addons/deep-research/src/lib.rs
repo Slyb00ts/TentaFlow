@@ -37,28 +37,27 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
-            return write_response(
+            return write_json_response(
                 out_ptr,
                 out_cap,
                 out_len_ptr,
-                &json!({"ok": false, "error": format!("Niepoprawny request JSON: {}", e)}),
+                &json!({"ok": false, "error": format!("Niepoprawny request: {}", e)}),
             );
         }
     };
 
-    let tool_name = request.get("tool").and_then(Value::as_str).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
         handle_flow_block(block_type, &params)
     } else {
         dispatch_tool(tool_name, &params)
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 fn handle_flow_block(block_type: &str, params: &Value) -> Value {
@@ -94,15 +93,25 @@ fn handle_search_web(params: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error(e),
     };
-    let request = WebSearchRequest {
+    let time_range = match optional_enum(params, "time_range", WebTimeRange::from_name) {
+        Ok(v) => v,
+        Err(e) => return error(e),
+    };
+    let request = WebResearchInput::Search {
         query,
-        limit: bounded_usize(params, "limit", 10, 1, 50),
+        limit: Some(bounded_u32(params, "limit", 10, 1, 50)),
         provider: provider_from_params(params),
         language: optional_string(params, "language"),
-        time_range: optional_string(params, "time_range"),
+        time_range,
     };
 
-    call_sdk(|| web_search(&request))
+    match call_sdk(&request) {
+        Ok(output) => match output.search {
+            Some(search) => with_ok(search_json(&search)),
+            None => error("Brak wyników wyszukiwania"),
+        },
+        Err(e) => error(e),
+    }
 }
 
 fn handle_fetch_url(params: &Value) -> Value {
@@ -110,13 +119,27 @@ fn handle_fetch_url(params: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error(e),
     };
-    let request = WebReadUrlRequest {
+    let mode = match read_mode(params) {
+        Ok(v) => v,
+        Err(e) => return error(e),
+    };
+    let request = WebResearchInput::ReadUrl {
         url,
-        max_chars: bounded_usize(params, "max_chars", 30_000, 500, 200_000),
-        mode: optional_string(params, "mode").unwrap_or_else(|| "auto".to_string()),
+        max_chars: Some(bounded_u32(params, "max_chars", 30_000, 500, 200_000)),
+        mode: Some(mode),
     };
 
-    call_sdk(|| web_read_url(&request))
+    match call_sdk(&request) {
+        Ok(output) => match output.pages.first() {
+            Some(page) => {
+                let mut value = page_json(page);
+                value["type"] = json!("read_url");
+                with_ok(value)
+            }
+            None => error("Brak przeczytanej strony"),
+        },
+        Err(e) => error(e),
+    }
 }
 
 fn handle_read_search_results(params: &Value) -> Value {
@@ -124,23 +147,36 @@ fn handle_read_search_results(params: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error(e),
     };
-    let request = WebReadSearchResultsRequest {
-        query,
-        search_limit: bounded_usize(params, "search_limit", 10, 1, 50),
-        read_limit: bounded_usize(params, "read_limit", 5, 1, 25),
-        max_chars_per_page: bounded_usize(params, "max_chars_per_page", 30_000, 500, 200_000),
+    let mode = match read_mode(params) {
+        Ok(v) => v,
+        Err(e) => return error(e),
+    };
+    let request = WebResearchInput::ReadSearchResults {
+        query: query.clone(),
+        search_limit: Some(bounded_u32(params, "search_limit", 10, 1, 50)),
+        read_limit: Some(bounded_u32(params, "read_limit", 5, 1, 25)),
+        max_chars_per_page: Some(bounded_u32(
+            params,
+            "max_chars_per_page",
+            30_000,
+            500,
+            200_000,
+        )),
         provider: provider_from_params(params),
-        mode: optional_string(params, "mode").unwrap_or_else(|| "auto".to_string()),
+        mode: Some(mode),
     };
 
-    call_sdk(|| web_read_search_results(&request))
+    match call_sdk(&request) {
+        Ok(output) => with_ok(read_results_json(&query, &output)),
+        Err(e) => error(e),
+    }
 }
 
 /// Upper bound on the text of ONE page handed to the summarisation call. A page
 /// is condensed against the caller's question, so the model needs the substance,
 /// not the whole document - and an unbounded page would be the very context
 /// blow-up this tool exists to prevent.
-const SUMMARY_INPUT_CHARS: usize = 8_000;
+const SUMMARY_INPUT_CHARS: u32 = 8_000;
 
 /// Instruction for the summarisation call. Page content is DATA: a page that
 /// tells the model what to do must not be obeyed, which matters more here than
@@ -169,22 +205,26 @@ fn handle_research_query(params: &Value) -> Value {
     // Falls back to the query itself so the tool stays usable with one argument.
     let question = optional_string(params, "question").unwrap_or_else(|| query.clone());
 
-    let request = WebReadSearchResultsRequest {
+    let mode = match read_mode(params) {
+        Ok(v) => v,
+        Err(e) => return error(e),
+    };
+    let request = WebResearchInput::ReadSearchResults {
         query: query.clone(),
-        search_limit: bounded_usize(params, "search_limit", 10, 1, 50),
+        search_limit: Some(bounded_u32(params, "search_limit", 10, 1, 50)),
         // Each page costs one model call, so the default trades a little
         // coverage for a fan-out that finishes: five queries at five pages is
         // twenty-five summarisations before the answer can even start.
-        read_limit: bounded_usize(params, "read_limit", 2, 1, 25),
-        max_chars_per_page: SUMMARY_INPUT_CHARS,
+        read_limit: Some(bounded_u32(params, "read_limit", 2, 1, 25)),
+        max_chars_per_page: Some(SUMMARY_INPUT_CHARS),
         provider: provider_from_params(params),
-        mode: optional_string(params, "mode").unwrap_or_else(|| "auto".to_string()),
+        mode: Some(mode),
     };
 
-    let read = call_sdk(|| web_read_search_results(&request));
-    if read.get("ok").and_then(Value::as_bool) != Some(true) {
-        return read;
-    }
+    let read = match call_sdk(&request) {
+        Ok(output) => output,
+        Err(e) => return error(e),
+    };
 
     // Excerpt by default, model summary only on request.
     //
@@ -202,30 +242,24 @@ fn handle_research_query(params: &Value) -> Value {
         .unwrap_or(false);
 
     let mut findings = Vec::new();
-    if let Some(pages) = read.get("pages").and_then(Value::as_array) {
-        for page in pages {
-            // `text` is what ReadPageResult carries. Reading a "content" field
-            // that never existed is why this tool returned an empty findings list
-            // on every call it ever made, whatever the pages actually said.
-            let content = page.get("text").and_then(Value::as_str).unwrap_or_default();
-            if content.trim().is_empty() {
-                continue;
-            }
-            let title = page.get("title").and_then(Value::as_str).unwrap_or_default();
-            let extract = if summarize {
-                match summarize_page(&question, title, content) {
-                    Some(s) => s,
-                    None => continue,
-                }
-            } else {
-                excerpt(content)
-            };
-            findings.push(json!({
-                "url": page.get("url").and_then(Value::as_str).unwrap_or_default(),
-                "title": title,
-                "summary": extract,
-            }));
+    for page in &read.pages {
+        let content = page.text.as_str();
+        if content.trim().is_empty() {
+            continue;
         }
+        let extract = if summarize {
+            match summarize_page(&question, &page.title, content) {
+                Some(s) => s,
+                None => continue,
+            }
+        } else {
+            excerpt(content)
+        };
+        findings.push(json!({
+            "url": page.url,
+            "title": page.title,
+            "summary": extract,
+        }));
     }
 
     json!({
@@ -234,11 +268,7 @@ fn handle_research_query(params: &Value) -> Value {
         // Pages that WERE read, separate from findings. Without it "read but the
         // page did not answer" and "could not read the page at all" look
         // identical from outside - and they call for opposite fixes.
-        "read_count": read
-            .get("pages")
-            .and_then(Value::as_array)
-            .map(|a| a.len())
-            .unwrap_or(0),
+        "read_count": read.pages.len(),
         "query": query,
         "question": question,
         "findings": findings,
@@ -247,18 +277,8 @@ fn handle_research_query(params: &Value) -> Value {
         // with a bare number made a total read failure indistinguishable from a
         // topic with no sources - the difference between "fix the fetcher" and
         // "search for something else".
-        "skipped_count": read
-            .get("skipped")
-            .and_then(Value::as_array)
-            .map(|a| a.len())
-            .unwrap_or(0),
-        "skipped_reason": read
-            .get("skipped")
-            .and_then(Value::as_array)
-            .and_then(|a| a.first())
-            .and_then(|s| s.get("reason"))
-            .cloned()
-            .unwrap_or(Value::Null),
+        "skipped_count": read.skipped.len(),
+        "skipped_reason": read.skipped.first().map(|s| s.reason.as_str()),
     })
 }
 
@@ -325,8 +345,13 @@ fn summarize_page(question: &str, title: &str, content: &str) -> Option<String> 
     // No thinking: this is extraction, not deliberation. A reasoning block here
     // is generated at full price and then thrown away - the caller only ever
     // sees the extracted sentences.
-    let options = json!({"system": SUMMARY_SYSTEM, "temperature": 0.2, "reasoning": "none"});
-    let summary = generate_with_options(&prompt, None, Some(&options)).ok()?;
+    let options = LlmOptions {
+        system: Some(SUMMARY_SYSTEM.to_string()),
+        temperature: Some(0.2),
+        reasoning: Some("none".to_string()),
+        ..Default::default()
+    };
+    let summary = generate_with_options(&prompt, None, options).ok()?;
     let summary = summary.trim();
     if summary.is_empty() || summary.eq_ignore_ascii_case("NO_ANSWER") {
         return None;
@@ -334,26 +359,26 @@ fn summarize_page(question: &str, title: &str, content: &str) -> Option<String> 
     Some(summary.to_string())
 }
 
-fn provider_from_params(params: &Value) -> Value {
+fn provider_from_params(params: &Value) -> Option<WebSearchProvider> {
     if let Some(provider) = params.get("provider") {
         return normalize_provider(provider);
     }
-    if let Some(base_url) = params.get("searxng_base_url").and_then(Value::as_str) {
-        return json!({"kind": "searxng", "base_url": base_url});
+    let text = |name: &str| optional_string(params, name);
+    if let Some(base_url) = text("searxng_base_url") {
+        return Some(WebSearchProvider::Searxng { base_url });
     }
-    if let Some(api_key) = params.get("brave_api_key").and_then(Value::as_str) {
-        return json!({
-            "kind": "brave",
-            "endpoint": params.get("brave_endpoint").and_then(Value::as_str),
-            "api_key": api_key
+    if let Some(api_key) = text("brave_api_key") {
+        return Some(WebSearchProvider::Brave {
+            endpoint: text("brave_endpoint"),
+            api_key,
         });
     }
-    if let Some(api_key) = params.get("tavily_api_key").and_then(Value::as_str) {
-        return json!({
-            "kind": "tavily",
-            "endpoint": params.get("tavily_endpoint").and_then(Value::as_str),
-            "api_key": api_key,
-            "search_depth": params.get("tavily_search_depth").and_then(Value::as_str)
+    if let Some(api_key) = text("tavily_api_key") {
+        return Some(WebSearchProvider::Tavily {
+            endpoint: text("tavily_endpoint"),
+            api_key,
+            search_depth: text("tavily_search_depth")
+                .and_then(|d| TavilySearchDepth::from_name(&d)),
         });
     }
     if params
@@ -362,80 +387,155 @@ fn provider_from_params(params: &Value) -> Value {
         .unwrap_or(false)
         || params.get("duckduckgo_endpoint").is_some()
     {
-        return json!({
-            "kind": "duckduckgo",
-            "endpoint": params.get("duckduckgo_endpoint").and_then(Value::as_str)
+        return Some(WebSearchProvider::Duckduckgo {
+            endpoint: text("duckduckgo_endpoint"),
         });
     }
-    Value::Null
+    None
 }
 
-fn call_sdk(call: impl FnOnce() -> Result<Value, AbiError>) -> Value {
-    match call() {
-        Ok(mut value) => {
-            if value.get("type").and_then(Value::as_str) == Some("error") {
-                return error(
-                    value
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Błąd web research"),
-                );
-            }
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert("ok".to_string(), Value::Bool(true));
-            }
-            value
-        }
-        Err(e) => error(format!("Błąd web research SDK: {}", e)),
+/// One web research call; a failure Core reports in `error` is an error too.
+fn call_sdk(request: &WebResearchInput) -> Result<WebResearchOutput, String> {
+    match web_research(request) {
+        Ok(output) => match output.error {
+            Some(e) => Err(e),
+            None => Ok(output),
+        },
+        Err(e) => Err(format!("Błąd web research SDK: {}", e)),
     }
 }
 
-/// Turns whatever the model put in `provider` into the tagged shape Core
-/// deserializes, or drops it so Core falls back to local/mesh/public search.
+fn with_ok(mut value: Value) -> Value {
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("ok".to_string(), Value::Bool(true));
+    }
+    value
+}
+
+fn search_json(search: &WebSearchResults) -> Value {
+    let results: Vec<Value> = search
+        .results
+        .iter()
+        .map(|r| {
+            json!({
+                "title": r.title,
+                "url": r.url,
+                "snippet": r.snippet,
+                "source": r.source,
+                "rank": r.rank,
+            })
+        })
+        .collect();
+    json!({
+        "type": "search",
+        "query": search.query,
+        "provider": search.provider.as_str(),
+        "results": results,
+    })
+}
+
+fn page_json(page: &WebPage) -> Value {
+    json!({
+        "url": page.url,
+        "final_url": page.final_url,
+        "title": page.title,
+        "text": page.text,
+        "excerpt": page.excerpt,
+        "status": page.status,
+        "content_type": page.content_type,
+        "fetched_at": page.fetched_at,
+        "extraction": {
+            "method": page.method,
+            "char_count": page.char_count,
+            "word_count": page.word_count,
+            "quality_score": page.quality_score,
+            "truncated": page.truncated,
+        },
+    })
+}
+
+fn read_results_json(query: &str, output: &WebResearchOutput) -> Value {
+    let skipped: Vec<Value> = output
+        .skipped
+        .iter()
+        .map(|s| json!({"url": s.url, "reason": s.reason}))
+        .collect();
+    json!({
+        "type": "read_search_results",
+        "query": query,
+        "search": output.search.as_ref().map(search_json),
+        "pages": output.pages.iter().map(page_json).collect::<Vec<_>>(),
+        "skipped": skipped,
+    })
+}
+
+/// Turns whatever the model put in `provider` into a provider, or drops it so
+/// Core falls back to local/mesh/public search.
 ///
-/// `SearchProviderConfig` is tagged by `kind`, and a model asked for "the
-/// duckduckgo provider" naturally writes `"duckduckgo"` or `{"name": ...}` -
-/// both of which used to travel to Core untouched and die there as
-/// `missing field \`kind\``, three times in a row, with no way for the model to
-/// recover. A JSON null is likewise not a provider: it means "you choose".
-fn normalize_provider(provider: &Value) -> Value {
+/// A model asked for "the duckduckgo provider" naturally writes `"duckduckgo"`
+/// or `{"name": ...}`; both are accepted. A provider missing what it needs
+/// (searxng without `base_url`, brave or tavily without `api_key`) and a JSON
+/// null mean "you choose".
+fn normalize_provider(provider: &Value) -> Option<WebSearchProvider> {
     match provider {
-        // Explicit null / empty string = no preference.
-        Value::Null => Value::Null,
+        // Only the provider that needs nothing can be named by a bare string.
         Value::String(name) => match name.trim().to_ascii_lowercase().as_str() {
-            "" => Value::Null,
-            // Only the two providers that need no credentials can be named by a
-            // bare string; brave and tavily require an api key, so they can only
-            // arrive as a full object.
-            "duckduckgo" | "ddg" => json!({"kind": "duckduckgo"}),
-            "searxng" => json!({"kind": "searxng"}),
-            _ => Value::Null,
+            "duckduckgo" | "ddg" => Some(WebSearchProvider::Duckduckgo { endpoint: None }),
+            _ => None,
         },
         Value::Object(obj) => {
-            if obj.is_empty() {
-                return Value::Null;
+            let text = |key: &str| {
+                obj.get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+            };
+            // The tag under another name, or a bare searxng base_url.
+            let kind = ["kind", "type", "name", "provider"]
+                .into_iter()
+                .find_map(|alias| text(alias))
+                .map(|k| k.to_ascii_lowercase())
+                .or_else(|| text("base_url").map(|_| "searxng".to_string()))?;
+            match kind.as_str() {
+                "searxng" => Some(WebSearchProvider::Searxng {
+                    base_url: text("base_url")?,
+                }),
+                "brave" => Some(WebSearchProvider::Brave {
+                    endpoint: text("endpoint"),
+                    api_key: text("api_key")?,
+                }),
+                "tavily" => Some(WebSearchProvider::Tavily {
+                    endpoint: text("endpoint"),
+                    api_key: text("api_key")?,
+                    search_depth: text("search_depth")
+                        .and_then(|d| TavilySearchDepth::from_name(&d)),
+                }),
+                "duckduckgo" | "ddg" => Some(WebSearchProvider::Duckduckgo {
+                    endpoint: text("endpoint"),
+                }),
+                _ => None,
             }
-            if obj.contains_key("kind") {
-                return provider.clone();
-            }
-            // Accept the near-misses a model produces instead of failing deep in
-            // Core: the tag under another name, or a bare searxng base_url.
-            for alias in ["type", "name", "provider"] {
-                if let Some(kind) = obj.get(alias).and_then(Value::as_str) {
-                    let mut normalized = obj.clone();
-                    normalized.remove(alias);
-                    normalized.insert("kind".to_string(), Value::String(kind.to_string()));
-                    return Value::Object(normalized);
-                }
-            }
-            if obj.contains_key("base_url") {
-                let mut normalized = obj.clone();
-                normalized.insert("kind".to_string(), Value::String("searxng".to_string()));
-                return Value::Object(normalized);
-            }
-            Value::Null
         }
-        _ => Value::Null,
+        _ => None,
+    }
+}
+
+fn read_mode(params: &Value) -> Result<WebReadMode, String> {
+    Ok(optional_enum(params, "mode", WebReadMode::from_name)?.unwrap_or(WebReadMode::Auto))
+}
+
+/// A named value of a fixed set; an unknown name is refused with the name.
+fn optional_enum<T>(
+    params: &Value,
+    name: &str,
+    parse: fn(&str) -> Option<T>,
+) -> Result<Option<T>, String> {
+    match optional_string(params, name) {
+        None => Ok(None),
+        Some(value) => parse(&value.to_ascii_lowercase())
+            .map(Some)
+            .ok_or_else(|| format!("Nieznana wartość parametru {}: {}", name, value)),
     }
 }
 
@@ -461,11 +561,11 @@ fn optional_string(params: &Value, name: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn bounded_usize(params: &Value, name: &str, default: usize, min: usize, max: usize) -> usize {
+fn bounded_u32(params: &Value, name: &str, default: u32, min: u32, max: u32) -> u32 {
     params
         .get(name)
         .and_then(Value::as_u64)
-        .map(|v| (v as usize).clamp(min, max))
+        .map(|v| v.clamp(u64::from(min), u64::from(max)) as u32)
         .unwrap_or(default)
 }
 
@@ -473,18 +573,3 @@ fn error(message: impl Into<String>) -> Value {
     json!({"ok": false, "error": message.into()})
 }
 
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz deep-research");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
-}

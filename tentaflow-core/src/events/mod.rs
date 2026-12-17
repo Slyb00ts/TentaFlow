@@ -12,6 +12,7 @@
 // the cross-run query the Events browser (§2.10) reads through
 // `dispatch/events_browser.rs`; `store::read_run` stays the per-run cursor.
 
+pub mod addon_audit_outbox;
 pub mod audit_outbox;
 pub mod browse;
 pub mod db;
@@ -34,7 +35,8 @@ pub use store::{
 
 /// Opens `<data>/events.db`, publishes the pool and STARTS everything the log
 /// needs to be more than an empty file: the progress subscriber that fills it,
-/// the audit-outbox delivery loop and the retention sweep.
+/// the two audit-outbox delivery loops (run provenance, addon host calls) and the
+/// retention sweep.
 ///
 /// Starting them here is the point. The same two mechanisms exist in
 /// `code_studio` - `audit_outbox::spawn_delivery_loop`,
@@ -44,9 +46,18 @@ pub use store::{
 ///
 /// Call once at startup from within the tokio runtime, next to
 /// `project_studio::init`.
+///
+/// A second call is harmless: the pool is opened once (`db::init`) and the
+/// background work is started once (`STARTED`), so it cannot run two delivery
+/// loops racing over the same outbox rows.
 pub fn init(main_db: &crate::db::DbPool) -> Result<()> {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let pool = db::init(&crate::paths::data_dir().join("events.db"))?;
+    if STARTED.set(()).is_err() {
+        return Ok(());
+    }
     audit_outbox::spawn_delivery_loop(main_db.clone(), pool.clone());
+    addon_audit_outbox::spawn_delivery_loop(main_db.clone(), pool.clone());
     retention::start_retention_task(main_db.clone(), pool.clone());
     progress_log::start(pool);
     Ok(())

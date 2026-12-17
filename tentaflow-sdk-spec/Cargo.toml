@@ -10,7 +10,13 @@ publish = false
 name = "tentaflow_sdk_spec"
 path = "src/lib.rs"
 
+[features]
+# `Value <-> serde_json::Value` conversion (`protocol::value_json`) for hosts
+# and SDKs that hand CBOR content to JSON consumers.
+json = ["dep:serde_json"]
+
 [dependencies]
+serde_json = { workspace = true, features = ["std"], optional = true }
 minicbor = { workspace = true, features = ["alloc", "derive"] }
 
 # UFP/2 crypto - Ed25519 sign/verify (RFC 8032). 4c1b only uses sign/verify;

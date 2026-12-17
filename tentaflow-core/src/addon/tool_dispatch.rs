@@ -6,10 +6,10 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::flow_engine::dispatchers::LlmToolSpec;
-use crate::flow_engine::envelope::{ChatMessage, ChatMessageContent, ChatRole, LlmToolCall};
+use crate::flow_engine::envelope::{ChatMessage, ChatMessageContent, ChatRole};
 
 use super::{AddonManager, ToolDefinition};
 
@@ -110,6 +110,7 @@ impl ToolDispatcher {
         tool_name: &str,
         arguments: serde_json::Value,
         user_id: &str,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         let tools = self.addon_manager.list_tools();
         let tool = resolve_tool(&tools, tool_name)?;
@@ -118,27 +119,7 @@ impl ToolDispatcher {
             tool_name, user_id
         );
         self.addon_manager
-            .call_tool(&tool.addon_id, &tool.tool_name, arguments, user_id)
-    }
-
-    /// Like `dispatch_tool_call` but skips the addon permission check - the
-    /// caller (harness tool_exec permission path) already adjudicated the grant
-    /// (§3.13 B). Used only for AllowOnce / AllowForRun retries, which do not
-    /// persist a grant the checker would otherwise see.
-    pub fn dispatch_tool_call_preauthorized(
-        &self,
-        tool_name: &str,
-        arguments: serde_json::Value,
-        user_id: &str,
-    ) -> Result<serde_json::Value> {
-        let tools = self.addon_manager.list_tools();
-        let tool = resolve_tool(&tools, tool_name)?;
-        self.addon_manager.call_tool_preauthorized(
-            &tool.addon_id,
-            &tool.tool_name,
-            arguments,
-            user_id,
-        )
+            .call_tool(&tool.addon_id, &tool.tool_name, arguments, user_id, org_id)
     }
 
     /// [`Self::dispatch_tool_call`] (or the pre-authorized variant) for a call
@@ -150,7 +131,7 @@ impl ToolDispatcher {
         user_id: &str,
         preauthorized: bool,
         parent: crate::flow_engine::dispatchers::ParentRun,
-        expected_org: Option<&str>,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         let tools = self.addon_manager.list_tools();
         let tool = resolve_tool(&tools, tool_name)?;
@@ -161,45 +142,8 @@ impl ToolDispatcher {
             user_id,
             preauthorized,
             parent,
-            expected_org,
+            org_id,
         )
-    }
-
-    /// Executes every call requested by one assistant turn, in order
-    /// (sequential by design - simpler to audit, addon instances pool
-    /// anyway). A failed call becomes an error result, never an aborted
-    /// batch: the model expects a role:"tool" reply for every call id it
-    /// emitted. Invalid argument JSON fails the call instead of invoking
-    /// the tool with empty arguments.
-    pub fn process_tool_calls(
-        &self,
-        tool_calls: &[LlmToolCall],
-        user_id: &str,
-    ) -> Vec<ToolCallResult> {
-        let mut results = Vec::with_capacity(tool_calls.len());
-        for call in tool_calls {
-            let arguments = match serde_json::from_str::<serde_json::Value>(&call.arguments) {
-                Ok(value) => value,
-                Err(e) => {
-                    warn!("invalid JSON arguments in tool call '{}': {}", call.name, e);
-                    results.push(failed_result(call, format!("invalid arguments JSON: {e}")));
-                    continue;
-                }
-            };
-            match self.dispatch_tool_call(&call.name, arguments, user_id) {
-                Ok(result) => results.push(ToolCallResult {
-                    tool_call_id: call.id.clone(),
-                    name: call.name.clone(),
-                    content: serde_json::to_string(&result).unwrap_or_default(),
-                    success: true,
-                }),
-                Err(e) => {
-                    warn!("tool call '{}' failed: {}", call.name, e);
-                    results.push(failed_result(call, e.to_string()));
-                }
-            }
-        }
-        results
     }
 
     /// Tools visible to `user_id`, in the wire shape advertised to models.
@@ -217,15 +161,6 @@ impl ToolDispatcher {
             })
             .map(tool_definition_to_spec)
             .collect()
-    }
-}
-
-fn failed_result(call: &LlmToolCall, error: String) -> ToolCallResult {
-    ToolCallResult {
-        tool_call_id: call.id.clone(),
-        name: call.name.clone(),
-        content: serde_json::json!({ "error": error }).to_string(),
-        success: false,
     }
 }
 

@@ -25,6 +25,7 @@ impl Router {
         user: Option<crate::auth::acl::UserContext>,
         origin: crate::flow_engine::dispatcher::FlowOrigin,
         actor: crate::flow_engine::dispatcher::FlowActor,
+        dictation: bool,
     ) -> Result<crate::routing::RouteResult<TranscriptionResponse>> {
         if let Some(ref u) = user {
             if let Some(ref db) = self.db {
@@ -52,20 +53,44 @@ impl Router {
             let header_audio_ms = wav_duration_ms(&request.file);
             let user_id = user.as_ref().map(|u| u.user_id.clone());
             let model = request.model.clone();
+            // Dictation audio lives in the in-memory frame store for this
+            // one run and is deleted after it whatever the outcome; the
+            // durable store would keep it on disk and replicate it.
+            let blobs = if dictation {
+                dispatcher.frame_blobs()
+            } else {
+                dispatcher.blobs()
+            };
             match crate::services::runtime::executor::stt_request_to_initial_envelope(
                 &request,
                 user.clone(),
                 origin,
                 actor.clone(),
-                dispatcher.blobs(),
+                blobs.clone(),
             )
             .await
             {
-                Ok((initial, meta)) => {
-                    match dispatcher
+                Ok((initial, mut meta)) => {
+                    // Dictation names the addon's alias: served by its own
+                    // targets or refused, never by another local STT service.
+                    meta.exact_model = dictation;
+                    let ephemeral_ref = match &initial.payload {
+                        crate::flow_engine::envelope::FlowValue::Audio { blob_ref, .. }
+                            if dictation =>
+                        {
+                            Some(blob_ref.clone())
+                        }
+                        _ => None,
+                    };
+                    let dispatched = dispatcher
                         .try_dispatch(&request.model, "stt", initial, meta)
-                        .await
-                    {
+                        .await;
+                    if let Some(blob_ref) = ephemeral_ref {
+                        if let Err(e) = blobs.delete(&blob_ref).await {
+                            tracing::warn!(error = %e, "STT: ephemeral audio not deleted");
+                        }
+                    }
+                    match dispatched {
                         Ok(outcome) => {
                             let response =
                                 crate::services::runtime::executor::flow_outcome_to_stt_response(
@@ -237,6 +262,7 @@ impl Router {
                 avg_logprob_threshold,
                 compression_ratio_threshold,
                 extra_params: _,
+                exact_model,
             } => {
                 debug!(
                     "Audio STT: model={}, rozmiar_audio={} bajtow, response_format={:?}",
@@ -297,6 +323,7 @@ impl Router {
                                 "mesh_peer",
                             ),
                         );
+                        exec_ctx.exact_model = *exact_model;
                         match executor.execute_stt(request.clone(), &mut exec_ctx).await {
                             Ok(response) => Ok(crate::routing::RouteResult {
                                 response,
@@ -312,6 +339,11 @@ impl Router {
                                     finish_reason: None,
                                 },
                             }),
+                            // The generic router may answer with any STT
+                            // service; a call bound to its model refuses.
+                            Err(ExecutorError::SttRuntimeUnavailable) if *exact_model => {
+                                Err(crate::error::CoreError::SttServiceUnavailable.into())
+                            }
                             Err(ExecutorError::SttRuntimeUnavailable) => {
                                 self.route_audio_transcription(request).await
                             }
@@ -332,6 +364,9 @@ impl Router {
                             }
                             .into()),
                         }
+                    }
+                    None if *exact_model => {
+                        Err(crate::error::CoreError::SttServiceUnavailable.into())
                     }
                     None => self.route_audio_transcription(request).await,
                 };

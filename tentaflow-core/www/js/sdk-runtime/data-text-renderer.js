@@ -6,9 +6,7 @@
 //   - Paragraph  (0x0203) - multi-line z markdown subset (bold/italic/code/link)
 //   - RichText   (0x0204) - markdown z allowed_blocks/marks
 //   - MonoBlock  (0x0205) - preformatted text + word_wrap + copyable
-//   - CodeBlock  (0x0206) - syntax-highlighted code (visual hint przez classę
-//                            tf-codeblock--lang-X; pełne kolorowanie po stronie
-//                            CSS theme'u lub późniejszego highlightera)
+//   - CodeBlock  (0x0206) - code with the language in data-language
 //
 // **Bezpieczeństwo:** ŻADEN renderer NIE używa innerHTML z user input'em.
 // Markdown parsing tworzy DOM tree przez document.createElement + textContent.
@@ -20,9 +18,14 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  rehostUpdate,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat } from './bind-resolver.js';
 import { I18n } from '../i18n.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory
@@ -31,17 +34,13 @@ import { I18n } from '../i18n.js';
 const TEXT_STYLES = new Set([
   'display', 'title', 'h1', 'h2', 'h3', 'h4',
   'body_lg', 'body', 'body_strong', 'caption', 'caption_strong', 'overline',
-  'code', 'mono', 'quote',
+  'code', 'mono', 'quote', 'body_sm', 'body_sm_strong', 'body_xs', 'body_xs_strong',
+  'caption_semibold',
 ]);
 const TEXT_ALIGNS = new Set(['start', 'center', 'end', 'justify']);
 const TEXT_WRAPS = new Set(['wrap', 'nowrap', 'balance', 'pretty']);
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 const MARKDOWN_MARKS = new Set(['bold', 'italic', 'code', 'link']);
 const MARKDOWN_BLOCKS = new Set(['heading', 'list', 'code_block', 'blockquote', 'table']);
-const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
 // Safe link schemes - https only per spec security model (NavigateExternal).
 const SAFE_LINK_RE = /^https:\/\/[^\s<>"']+$/;
 // Valid language ident dla CodeBlock - [a-z0-9_-]+ length 1..=32.
@@ -92,46 +91,73 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
     }
   }
 }
-function assertValueFormat(fmt, ctx, locale) {
-  if (fmt == null) return;
-  if (typeof fmt !== 'object' || Array.isArray(fmt)) {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
+
+/// `Text.highlights` -> sorted, merged [start, end) pairs over `length`
+/// Unicode scalar values. Ranges past the text are clipped; an entry that is
+/// not a pair of non-negative integers, or covers nothing, is skipped.
+function highlightRanges(raw, length) {
+  if (!Array.isArray(raw)) return [];
+  const ranges = [];
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue;
+    // Bound state delivers integers as BigInt; any range past the text is
+    // clipped below, so a huge value converts safely.
+    const [start, len] = entry.map((v) => (typeof v === 'bigint' ? Number(v) : v));
+    if (!Number.isInteger(start) || !Number.isInteger(len) || start < 0 || len <= 0) continue;
+    const end = Math.min(start + len, length);
+    if (start < end) ranges.push([start, end]);
   }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push(r);
   }
-  // Eager probe - wywołaj formatValue z sample wartością odpowiednią dla
-  // wariantu. bind-resolver waliduje variant-specific fields (decimals,
-  // currency.code, bytes.base etc.) dopiero przy format-call; bez probe'a
-  // niepoprawny `{ kind: 'currency' }` bez `code` przeszedłby przez render
-  // i silentnie fallback'ował przy każdej apply().
-  const probe = (fmt.kind === 'date' || fmt.kind === 'time' || fmt.kind === 'datetime' || fmt.kind === 'relative')
-    ? 0  // unix-millis 1970-01-01
-    : 0;  // 0 jako liczba dla numeric variants
-  try {
-    formatValue(probe, fmt, locale);
-  } catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
+  return merged;
+}
+
+/// Writes `text` with the ranges wrapped in <mark>, all through text nodes.
+function writeHighlighted(element, text, raw) {
+  const chars = Array.from(text);
+  const ranges = highlightRanges(raw, chars.length);
+  if (ranges.length === 0) { element.textContent = text; return; }
+  const parts = [];
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) parts.push(document.createTextNode(chars.slice(at, start).join('')));
+    const mark = document.createElement('mark');
+    mark.className = 'tf-text__mark';
+    mark.textContent = chars.slice(start, end).join('');
+    parts.push(mark);
+    at = end;
   }
+  if (at < chars.length) parts.push(document.createTextNode(chars.slice(at).join('')));
+  element.replaceChildren(...parts);
 }
 
 /// Reactive textContent. Gdy ValueFormat set, formatuje wartość przez Intl.
-function applyReactiveText(element, bindRef, ctx, valueFormat) {
+/// `highlightsBind` (Text only) marks ranges of the text as shown, so they
+/// apply after formatting.
+function applyReactiveText(element, bindRef, ctx, valueFormat, highlightsBind = null) {
   const apply = () => {
     const raw = resolveBindRef(bindRef, ctx.store);
-    if (raw == null) { element.textContent = ''; return; }
-    if (valueFormat != null) {
+    let text = '';
+    if (raw != null && valueFormat != null) {
       try {
-        element.textContent = formatValue(raw, valueFormat, ctx.locale);
+        text = formatValue(raw, valueFormat, ctx.locale);
       } catch {
-        element.textContent = String(raw);
+        text = String(raw);
       }
-    } else {
-      element.textContent = String(raw);
+    } else if (raw != null) {
+      text = String(raw);
     }
+    if (highlightsBind == null) element.textContent = text;
+    else writeHighlighted(element, text, resolveBindRef(highlightsBind, ctx.store));
   };
   apply();
   ctx.registerCleanup(subscribeBindRef(bindRef, ctx.store, apply));
+  if (highlightsBind != null) ctx.registerCleanup(subscribeBindRef(highlightsBind, ctx.store, apply));
 }
 
 // =============================================================================
@@ -337,7 +363,7 @@ function renderRichTextBlocks(source, allowedBlocks, allowedMarks) {
 // =============================================================================
 
 export const TEXT_TAG = 0x0201;
-const TEXT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+const TEXT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 
 function renderText(component, ctx) {
   assertOnlyKnownFields(component.fields, TEXT_FIELD_KEYS, 'Text');
@@ -353,17 +379,16 @@ function renderText(component, ctx) {
   const wrap = wrapRaw == null ? null : requireEnum(wrapRaw, TEXT_WRAPS, 'Text.wrap');
   const maxLinesRaw = ctx.readField(component.fields, 5);
   const maxLines = maxLinesRaw == null ? null : requireU8(maxLinesRaw, 'Text.max_lines');
-  if (maxLines != null && maxLines === 0) {
-    throw new TypeError('Text.max_lines must be > 0 if set');
-  }
+  checkLimits('Text', { max_lines: maxLines });
   const format = ctx.readField(component.fields, 6);
   assertValueFormat(format, 'Text.format', ctx.locale);
   // streaming: Option<BindRef> - while the bound flag is truthy the renderer
   // shows a semantic blinking caret (`.sdk-text--streaming`), so the addon
   // declares "this text is mid-stream" instead of animating its own cursor.
   const streaming = ctx.readField(component.fields, 7);
+  const highlights = ctx.readField(component.fields, 8) ?? null;
 
-  const el = document.createElement('span');
+  const el = ctx.host ?? document.createElement('span');
   el.classList.add('tf-text');
   el.classList.add(`tf-text--style-${style}`);
   if (tone) el.classList.add(`tf-text--tone-${tone}`);
@@ -373,7 +398,7 @@ function renderText(component, ctx) {
     el.classList.add('tf-text--clamp');
     el.style.setProperty('--tf-text-max-lines', String(maxLines));
   }
-  applyReactiveText(el, content, ctx, format);
+  applyReactiveText(el, content, ctx, format, highlights);
 
   if (streaming != null) {
     const applyStreaming = () => {
@@ -399,7 +424,7 @@ function renderHeading(component, ctx) {
   const content = ctx.readField(component.fields, 0);
   if (content == null) throw new TypeError('Heading.content is required');
   const level = requireU8(ctx.readField(component.fields, 1), 'Heading.level');
-  if (level < 1 || level > 6) throw new TypeError('Heading.level must be 1..=6');
+  checkLimits('Heading', { level });
   const toneRaw = ctx.readField(component.fields, 2);
   const tone = toneRaw == null ? null : requireEnum(toneRaw, TONES, 'Heading.tone');
   const alignRaw = ctx.readField(component.fields, 3);
@@ -445,9 +470,7 @@ function renderParagraph(component, ctx) {
   if (!allowLinks) allowedMarks.delete('link');
   const maxLinesRaw = ctx.readField(component.fields, 4);
   const maxLines = maxLinesRaw == null ? null : requireU8(maxLinesRaw, 'Paragraph.max_lines');
-  if (maxLines != null && maxLines === 0) {
-    throw new TypeError('Paragraph.max_lines must be > 0 if set');
-  }
+  checkLimits('Paragraph', { max_lines: maxLines });
 
   const el = document.createElement('p');
   el.classList.add('tf-paragraph');
@@ -504,9 +527,7 @@ function renderRichText(component, ctx) {
   const allowedMarks = new Set(allowedMarksArr);
   const maxHeightRaw = ctx.readField(component.fields, 3);
   const maxHeightPx = maxHeightRaw == null ? null : requireU16(maxHeightRaw, 'RichText.max_height_px');
-  if (maxHeightPx != null && maxHeightPx === 0) {
-    throw new TypeError('RichText.max_height_px must be > 0 if set');
-  }
+  checkLimits('RichText', { max_height_px: maxHeightPx });
 
   const el = document.createElement('div');
   el.classList.add('tf-richtext');
@@ -541,9 +562,7 @@ function renderMonoBlock(component, ctx) {
   if (content == null) throw new TypeError('MonoBlock.content is required');
   const maxHeightRaw = ctx.readField(component.fields, 1);
   const maxHeightPx = maxHeightRaw == null ? null : requireU16(maxHeightRaw, 'MonoBlock.max_height_px');
-  if (maxHeightPx != null && maxHeightPx === 0) {
-    throw new TypeError('MonoBlock.max_height_px must be > 0 if set');
-  }
+  checkLimits('MonoBlock', { max_height_px: maxHeightPx });
   const wordWrap = requireBool(ctx.readField(component.fields, 2), 'MonoBlock.word_wrap');
   const copyable = requireBool(ctx.readField(component.fields, 3), 'MonoBlock.copyable');
 
@@ -597,16 +616,11 @@ function renderCodeBlock(component, ctx) {
   const content = ctx.readField(component.fields, 0);
   if (content == null) throw new TypeError('CodeBlock.content is required');
   const language = requireString(ctx.readField(component.fields, 1), 'CodeBlock.language');
-  if (!LANGUAGE_RE.test(language)) {
-    throw new TypeError('CodeBlock.language must match [a-z0-9_-]+ length 1..=32');
-  }
   const showLineNumbers = requireBool(ctx.readField(component.fields, 2), 'CodeBlock.show_line_numbers');
   const copyable = requireBool(ctx.readField(component.fields, 3), 'CodeBlock.copyable');
   const maxHeightRaw = ctx.readField(component.fields, 4);
   const maxHeightPx = maxHeightRaw == null ? null : requireU16(maxHeightRaw, 'CodeBlock.max_height_px');
-  if (maxHeightPx != null && maxHeightPx === 0) {
-    throw new TypeError('CodeBlock.max_height_px must be > 0 if set');
-  }
+  checkLimits('CodeBlock', { max_height_px: maxHeightPx });
   const highlightLinesRaw = ctx.readField(component.fields, 5);
   const highlightLines = highlightLinesRaw == null ? [] : (() => {
     if (!Array.isArray(highlightLinesRaw)) {
@@ -618,7 +632,6 @@ function renderCodeBlock(component, ctx) {
 
   const wrapper = document.createElement('div');
   wrapper.classList.add('tf-codeblock');
-  wrapper.classList.add(`tf-codeblock--lang-${language}`);
   if (showLineNumbers) wrapper.classList.add('tf-codeblock--lineno');
   wrapper.setAttribute('data-language', language);
 
@@ -697,6 +710,7 @@ function renderCodeBlock(component, ctx) {
 
 export function registerDataTextRenderers() {
   if (!lookupComponentRenderer(TEXT_TAG)) registerComponentRenderer(TEXT_TAG, renderText);
+  if (!lookupComponentUpdater(TEXT_TAG)) registerComponentUpdater(TEXT_TAG, rehostUpdate);
   if (!lookupComponentRenderer(HEADING_TAG)) registerComponentRenderer(HEADING_TAG, renderHeading);
   if (!lookupComponentRenderer(PARAGRAPH_TAG)) registerComponentRenderer(PARAGRAPH_TAG, renderParagraph);
   if (!lookupComponentRenderer(RICH_TEXT_TAG)) registerComponentRenderer(RICH_TEXT_TAG, renderRichText);

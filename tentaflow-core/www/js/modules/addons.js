@@ -26,6 +26,7 @@ import { BindingsTab } from '/js/modules/addons/bindings.js';
 import { openInstallSteps } from '/js/modules/addons/install-steps.js';
 import { openUninstallDialog } from '/js/modules/addons/uninstall-dialog.js';
 import { confirmDisable } from '/js/modules/addons/disable-dialog.js';
+import { wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
 import { openRobotCloudDialog, robotCloudFieldValues, robotCloudVendorName } from '/js/modules/addons/robot-cloud-dialog.js';
 
 // The one package that finishes installing unable to do its job. TentaNas can
@@ -408,7 +409,7 @@ function renderList() {
       } catch (err) {
         // Rollback wizualny gdy backend odmowil.
         if (enabled) t.removeAttribute('checked'); else t.setAttribute('checked', '');
-        toast(`${I18n.t('addon_toggle.error')}: ${err.message}`, 'error');
+        toast(`${I18n.t('addon_toggle.error')}: ${wireRevRefusalText(err.message) ?? err.message}`, 'error');
       }
     });
   });

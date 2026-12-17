@@ -18,8 +18,38 @@
 // =============================================================================
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
+// The dialogs are tf-windows: their close, backdrop and focus come from it.
+import '/js/components/tf-window.js';
 
 const PEER_ICON_SVG = '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="2" x2="9" y2="4"/><line x1="15" y1="2" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="22"/><line x1="15" y1="20" x2="15" y2="22"/><line x1="20" y1="9" x2="22" y2="9"/><line x1="20" y1="14" x2="22" y2="14"/><line x1="2" y1="9" x2="4" y2="9"/><line x1="2" y1="14" x2="4" y2="14"/></svg>';
+
+// Shows `win` as a modal window and settles once, with `cancelled` for every
+// way it goes without a choice: Escape, the close button, the backdrop or
+// anything else that takes the window out of the page (`closed`). A close is
+// settled when it is accepted (`closing`), not after the animation, so input
+// that reaches the window while it fades can no longer answer. `modal` makes
+// tf-window trap Tab, block the command palette, return focus and own a
+// backdrop that leaves with it. Returns `settle(result)` for the window's own
+// choices.
+export function showModalWindow(win, cancelled, resolve) {
+  win.setAttribute('modal', '');
+  let settled = false;
+  const finish = (result) => {
+    if (settled) return false;
+    settled = true;
+    resolve(result);
+    return true;
+  };
+  const settle = (result) => {
+    if (finish(result)) win.close(true);
+  };
+  win.addEventListener('closing', () => finish(cancelled));
+  win.addEventListener('closed', () => finish(cancelled));
+  document.body.append(win);
+  // tf-window puts the backdrop of a modal window right before itself.
+  win.previousElementSibling?.addEventListener('click', () => settle(cancelled));
+  return settle;
+}
 
 const CHECK_BULLET_SVG = '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
@@ -101,26 +131,87 @@ export function confirmDialog({
     `;
     win.appendChild(foot);
 
-    const backdrop = document.createElement('div');
-    backdrop.className = 'tf-window-backdrop';
-    document.body.append(backdrop, win);
-
-    let settled = false;
-    const cleanup = (result) => {
-      if (settled) return;
-      settled = true;
-      win.remove();
-      backdrop.remove();
-      resolve(result);
-    };
-
+    const settle = showModalWindow(win, false, resolve);
     win.addEventListener('action', (e) => {
       const a = e.detail?.action;
-      if (a === 'cancel' || a === 'close') cleanup(false);
-      else if (a === 'confirm') cleanup(true);
+      if (a === 'cancel') settle(false);
+      else if (a === 'confirm') settle(true);
     });
+  });
+}
 
-    backdrop.addEventListener('click', () => cleanup(false));
+/**
+ * Asks for one line of text in the same window; resolves with the trimmed
+ * text, or null on cancel, close, Escape or the backdrop. Enter confirms;
+ * the confirm button stays disabled while the field is empty.
+ *
+ * @param {Object}  opts
+ * @param {string}  opts.title
+ * @param {string}  opts.label         - label of the field
+ * @param {string} [opts.placeholder]
+ * @param {string} [opts.hint]         - sentence under the field
+ * @param {number} [opts.maxLength]
+ * @param {string} [opts.icon]         - sprite id of the header icon
+ * @param {string}  opts.confirmLabel
+ * @param {string}  opts.cancelLabel
+ */
+export function promptDialog({ title, label, placeholder, hint, maxLength, icon, confirmLabel, cancelLabel } = {}) {
+  return new Promise((resolve) => {
+    const win = document.createElement('tf-window');
+    win.setAttribute('title', title || '');
+    win.setAttribute('icon', icon || 'edit');
+    win.setAttribute('buttons', 'close');
+    win.setAttribute('width', '460');
+    win.setAttribute('initial-x', 'center');
+    win.setAttribute('initial-y', 'center');
+    win.classList.add('tf-window--confirm', 'tf-window--confirm-primary');
+
+    const body = document.createElement('div');
+    body.slot = 'body';
+    body.className = 'confirm-dlg__body';
+    const input = document.createElement('tf-input');
+    input.setAttribute('label', label || '');
+    if (placeholder) input.setAttribute('placeholder', placeholder);
+    if (hint) input.setAttribute('hint', hint);
+    if (maxLength) input.setAttribute('maxlength', String(maxLength));
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('autofocus', '');
+    body.append(input);
+    win.appendChild(body);
+
+    const foot = document.createElement('div');
+    foot.slot = 'footer';
+    foot.className = 'confirm-dlg__foot';
+    const cancel = document.createElement('tf-button');
+    cancel.setAttribute('variant', 'ghost');
+    cancel.dataset.action = 'cancel';
+    cancel.textContent = cancelLabel || '';
+    const ok = document.createElement('tf-button');
+    ok.setAttribute('variant', 'primary');
+    ok.dataset.action = 'confirm';
+    ok.setAttribute('disabled', '');
+    ok.textContent = confirmLabel || 'OK';
+    foot.append(cancel, ok);
+    win.appendChild(foot);
+
+    const settle = showModalWindow(win, null, resolve);
+    const value = () => input.value.trim();
+    const submit = () => {
+      if (value()) settle(value());
+    };
+    input.addEventListener('input', () => ok.toggleAttribute('disabled', !value()));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    win.addEventListener('action', (e) => {
+      const a = e.detail?.action;
+      if (a === 'cancel') settle(null);
+      else if (a === 'confirm') submit();
+    });
   });
 }
 

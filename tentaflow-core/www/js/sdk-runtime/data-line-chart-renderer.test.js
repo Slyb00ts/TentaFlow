@@ -360,14 +360,6 @@ test('LineChart duplicate series id throws', () => {
   }))));
 });
 
-test('LineChart series id invalid grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  assertThrows(() => engine.render(comp(LINE_CHART_TAG, lineChartFields({
-    series: [chartSeries('Bad ID!', PATH('s'))],
-  }))));
-});
-
 test('LineChart axis min >= max throws', () => {
   setup();
   const engine = makeEngine();

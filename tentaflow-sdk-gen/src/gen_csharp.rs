@@ -36,46 +36,38 @@ fn emit_header(out: &mut String) {
     // Alias shields generated ToValue bodies from the "property named like a
     // type" lookup problem (e.g. a variant class with a `Value` property).
     out.push_str("using TfValue = TentaFlow.Sdk.Components.Value;\n\n");
+    out.push_str(
+        "/// <summary>Addon wire revision this SDK encodes (`tentaflow.wire_rev`); \
+         Core refuses another.</summary>\n",
+    );
+    out.push_str("public static class AddonWire {\n");
+    out.push_str(&format!(
+        "    public const int Rev = {};\n",
+        tentaflow_sdk_spec::ADDON_WIRE_REV
+    ));
+    out.push_str("}\n\n");
 }
 
 fn emit_enums(out: &mut String, enums: &[EnumEntry]) {
     for e in enums {
         let _ = writeln!(out, "/// <summary>Enum: {}</summary>", e.name);
-        let _ = writeln!(out, "public enum {} {{", e.name);
+        let _ = writeln!(out, "public enum {} : ushort {{", e.name);
         for (i, v) in e.variants.iter().enumerate() {
             let comma = if i + 1 < e.variants.len() { "," } else { "" };
             let _ = writeln!(
                 out,
-                "    [Wire(\"{wire}\")] {name}{comma}",
-                wire = v.wire,
+                "    {name} = {number}{comma}",
                 name = v.rust_name,
+                number = v.number,
             );
         }
         out.push_str("}\n\n");
 
-        // Wire lowering: enum value → wire tstr → Value.Text. Switch-based, no
-        // reflection (NativeAOT / trimming safe).
+        // The wire carries the variant number as a uint.
         let _ = writeln!(out, "public static class {}WireExtensions {{", e.name);
         let _ = writeln!(
             out,
-            "    public static string WireName(this {} v) => v switch {{",
-            e.name
-        );
-        for v in &e.variants {
-            let _ = writeln!(
-                out,
-                "        {}.{} => \"{}\",",
-                e.name, v.rust_name, v.wire
-            );
-        }
-        let _ = writeln!(
-            out,
-            "        _ => throw new ArgumentOutOfRangeException(nameof(v)),"
-        );
-        out.push_str("    };\n");
-        let _ = writeln!(
-            out,
-            "    public static TfValue ToWire(this {} v) => TfValue.Text(v.WireName());",
+            "    public static TfValue ToWire(this {} v) => TfValue.UInt((ushort)v);",
             e.name
         );
         out.push_str("}\n\n");
@@ -129,24 +121,48 @@ fn emit_map_entry(out: &mut String, f: &FieldEntry, key_expr: &str, indent: &str
     };
     let value = value_expr(inner_wire, &access);
     if is_optional {
+        let guard = presence_guard(&prop, f);
         let _ = writeln!(
             out,
-            "{indent}if ({prop} != null) entries.Add(new({key_expr}, {value}));"
+            "{indent}if ({guard}) entries.Add(new({key_expr}, {value}));"
         );
     } else {
         let _ = writeln!(out, "{indent}entries.Add(new({key_expr}, {value}));");
     }
 }
 
+/// Condition under which an optional field is written. A field with a
+/// declared catalog default is omitted when it holds that default, exactly as
+/// the Rust encoder does, and Core's decoder refuses an explicit default:
+/// an array defaulting to `[]` (e.g. `Handler.include_state`,
+/// `BindRef.i18n.args`, `CollectionQuery.sort_presets`) when empty, an enum
+/// (`Handler.lane` = `ActionLane::Serial`) when it is that variant. Every
+/// other optional field is an `Option` in Rust and is written when set.
+fn presence_guard(prop: &str, f: &FieldEntry) -> String {
+    let inner = &f.wire[7..f.wire.len() - 1];
+    match f.default.as_deref() {
+        Some("[]") if inner.starts_with("Array<") => {
+            format!("{prop} != null && {prop}.Count > 0")
+        }
+        Some(default) if inner.starts_with("Enum<") => {
+            let (ty, variant) = default
+                .split_once("::")
+                .unwrap_or_else(|| panic!("enum default {default:?} is not Type::Variant"));
+            format!("{prop} != null && {prop} != {ty}.{variant}")
+        }
+        _ => format!("{prop} != null"),
+    }
+}
+
 fn emit_tagged_unions(out: &mut String, unions: &[UnionEntry]) {
     for u in unions {
+        let _ = writeln!(out, "/// <summary>Tagged union: {}</summary>", u.name);
+        let _ = writeln!(out, "public abstract class {} {{", u.name);
         let _ = writeln!(
             out,
-            "/// <summary>Tagged union: {} (discriminator: \"{}\")</summary>",
-            u.name, u.discriminator_key
+            "    public abstract ushort {}Discriminant {{ get; }}",
+            u.name
         );
-        let _ = writeln!(out, "public abstract class {} {{", u.name);
-        let _ = writeln!(out, "    public abstract string {}Kind {{ get; }}", u.name);
         out.push_str("    public abstract TfValue ToValue();\n");
         out.push_str("}\n\n");
         for v in &u.variants {
@@ -159,32 +175,31 @@ fn emit_union_variant(out: &mut String, u: &UnionEntry, v: &VariantEntry) {
     let class_name = format!("{}{}", u.name, v.rust_name);
     let _ = writeln!(
         out,
-        "/// <summary>{} variant: {} (wire kind \"{}\")</summary>",
-        u.name, v.rust_name, v.wire_kind
+        "/// <summary>{} variant: {} (\"{}\", discriminant {})</summary>",
+        u.name, v.rust_name, v.name, v.discriminant
     );
     let _ = writeln!(out, "public sealed class {} : {} {{", class_name, u.name);
     let _ = writeln!(
         out,
-        "    public override string {}Kind => \"{}\";",
-        u.name, v.wire_kind
+        "    public override ushort {}Discriminant => {};",
+        u.name, v.discriminant
     );
     if !v.fields.is_empty() {
         out.push('\n');
         emit_field_properties(out, &v.fields, &class_name);
     }
-    // Wire shape: map {"<discriminator>": "<kind>", "<field>": <value>, ...}.
-    // Entry order is irrelevant - the support Value encoder sorts map keys
-    // into RFC 8949 canonical (bytewise) order, matching the Rust encoders.
+    // Wire shape: map {0: discriminant, 1..n: fields}. Entry order is
+    // irrelevant - the support Value encoder sorts map keys canonically.
     out.push('\n');
     out.push_str("    public override TfValue ToValue() {\n");
     out.push_str("        var entries = new List<KeyValuePair<TfValue, TfValue>>();\n");
     let _ = writeln!(
         out,
-        "        entries.Add(new(TfValue.Text(\"{}\"), TfValue.Text(\"{}\")));",
-        u.discriminator_key, v.wire_kind
+        "        entries.Add(new(TfValue.UInt(0), TfValue.UInt({})));",
+        v.discriminant
     );
     for f in &v.fields {
-        let key = format!("TfValue.Text(\"{}\")", wire_key(&f.name));
+        let key = format!("TfValue.UInt({})", f.key);
         emit_map_entry(out, f, &key, "        ", &class_name);
     }
     out.push_str("        return TfValue.Map(entries);\n");
@@ -276,8 +291,8 @@ fn emit_to_field_map(out: &mut String, fields: &[FieldEntry], owner: &str) {
         if is_optional {
             let _ = writeln!(
                 out,
-                "        if ({prop} != null) map.Set({key}, {value});",
-                prop = prop,
+                "        if ({guard}) map.Set({key}, {value});",
+                guard = presence_guard(&prop, f),
                 key = f.key,
                 value = value,
             );
@@ -314,16 +329,6 @@ fn value_expr(inner_wire: &str, access: &str) -> String {
         // Inline<..>, tagged-union names) lowers via its own ToValue().
         _ => format!("{access}.ToValue()"),
     }
-}
-
-/// Map a manifest field name to the wire map key emitted by the Rust
-/// encoders. Raw-identifier suffixes are stripped (`ref_` → `ref`) and
-/// `else_branch` maps to the reserved word `else`.
-fn wire_key(name: &str) -> &str {
-    if name == "else_branch" {
-        return "else";
-    }
-    name.trim_end_matches('_')
 }
 
 /// Map a manifest wire type string to a C# type string.
@@ -507,11 +512,13 @@ mod tests {
             variants: vec![
                 EnumVariant {
                     rust_name: "Primary".into(),
-                    wire: "primary".into(),
+                    name: "primary".into(),
+                    number: 0,
                 },
                 EnumVariant {
                     rust_name: "Secondary".into(),
-                    wire: "secondary".into(),
+                    name: "secondary".into(),
+                    number: 1,
                 },
             ],
         }];
@@ -523,11 +530,12 @@ mod tests {
             tagged_unions: vec![],
         };
         let code = generate(&manifest);
-        assert!(code.contains("public enum ButtonVariant {"));
-        assert!(code.contains("[Wire(\"primary\")] Primary,"));
-        assert!(code.contains("[Wire(\"secondary\")] Secondary"));
-        assert!(code.contains("public static class ButtonVariantWireExtensions {"));
-        assert!(code.contains("ButtonVariant.Primary => \"primary\","));
+        assert!(code.contains("public enum ButtonVariant : ushort {"));
+        assert!(code.contains("    Primary = 0,\n    Secondary = 1\n}"));
+        assert!(code.contains(
+            "public static TfValue ToWire(this ButtonVariant v) => TfValue.UInt((ushort)v);"
+        ));
+        assert!(!code.contains("WireName"));
     }
 
     #[test]
@@ -573,24 +581,24 @@ mod tests {
     }
 
     #[test]
-    fn generates_union_to_value_with_wire_keys() {
+    fn generates_union_to_value_with_numeric_keys() {
         use crate::VariantEntry;
         let unions = vec![UnionEntry {
             name: "IconRef".into(),
-            discriminator_key: "kind".into(),
             variants: vec![VariantEntry {
                 rust_name: "Url".into(),
-                wire_kind: "url".into(),
+                name: "url".into(),
+                discriminant: 2,
                 fields: vec![
                     FieldEntry {
-                        key: 0,
+                        key: 1,
                         name: "ref_".into(),
                         wire: "tstr".into(),
                         required: true,
                         default: None,
                     },
                     FieldEntry {
-                        key: 1,
+                        key: 2,
                         name: "size_px".into(),
                         wire: "Option<u16>".into(),
                         required: false,
@@ -608,19 +616,171 @@ mod tests {
         };
         let code = generate(&manifest);
         assert!(code.contains("public sealed class IconRefUrl : IconRef {"));
-        assert!(code.contains("entries.Add(new(TfValue.Text(\"kind\"), TfValue.Text(\"url\")));"));
-        // Raw-ident suffix stripped on the wire key, kept in the property name.
-        assert!(code.contains("entries.Add(new(TfValue.Text(\"ref\"), TfValue.Text(Ref)));"));
+        assert!(code.contains("public override ushort IconRefDiscriminant => 2;"));
+        assert!(code.contains("entries.Add(new(TfValue.UInt(0), TfValue.UInt(2)));"));
+        assert!(code.contains("entries.Add(new(TfValue.UInt(1), TfValue.Text(Ref)));"));
         assert!(code.contains(
-            "if (SizePx != null) entries.Add(new(TfValue.Text(\"size_px\"), TfValue.UInt(SizePx.Value)));"
+            "if (SizePx != null) entries.Add(new(TfValue.UInt(2), TfValue.UInt(SizePx.Value)));"
         ));
     }
 
     #[test]
-    fn else_branch_maps_to_else_wire_key() {
-        assert_eq!(wire_key("else_branch"), "else");
-        assert_eq!(wire_key("ref_"), "ref");
-        assert_eq!(wire_key("path"), "path");
+    fn optional_array_with_empty_default_is_omitted_when_empty() {
+        use crate::VariantEntry;
+        let unions = vec![UnionEntry {
+            name: "Handler".into(),
+            variants: vec![VariantEntry {
+                rust_name: "Backend".into(),
+                name: "backend".into(),
+                discriminant: 1,
+                fields: vec![
+                    FieldEntry {
+                        key: 6,
+                        name: "include_state".into(),
+                        wire: "Option<Array<StatePath>>".into(),
+                        required: false,
+                        default: Some("[]".into()),
+                    },
+                    FieldEntry {
+                        key: 7,
+                        name: "extra".into(),
+                        wire: "Option<Array<tstr>>".into(),
+                        required: false,
+                        default: None,
+                    },
+                ],
+            }],
+        }];
+        let manifest = ManifestEnvelope {
+            protocol_version: 1,
+            components: vec![],
+            enums: vec![],
+            inline_structs: vec![],
+            tagged_unions: unions,
+        };
+        let code = generate(&manifest);
+        assert!(code.contains(
+            "if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(6),"
+        ));
+        assert!(code.contains("if (Extra != null) entries.Add(new(TfValue.UInt(7),"));
+    }
+
+    /// Top-level CBOR map keys of an encoded value, rendered as strings.
+    fn wire_keys<T: minicbor::Encode<()>>(v: &T) -> Vec<String> {
+        use tentaflow_sdk_spec::protocol::value::Value;
+        let bytes = minicbor::to_vec(v).expect("encode");
+        let Value::Map(entries) = minicbor::decode::<Value>(&bytes).expect("decode") else {
+            panic!("not a map");
+        };
+        entries
+            .into_iter()
+            .map(|(k, _)| match k {
+                Value::U64(n) => n.to_string(),
+                other => panic!("unexpected key {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rust_skips_empty_collection_query_sort_presets() {
+        use tentaflow_sdk_spec::protocol::ui::inline::CollectionQuery;
+        let query = CollectionQuery {
+            conditions: vec![],
+            sort: vec![],
+            text_fields: vec![],
+            text: None,
+            sort_presets: vec![],
+            sort_preset_path: None,
+        };
+        assert_eq!(wire_keys(&query), ["0", "1", "2"]);
+    }
+
+    #[test]
+    fn rust_keeps_empty_option_vec_fields() {
+        use tentaflow_sdk_spec::protocol::control::CborMap;
+        use tentaflow_sdk_spec::protocol::ui::bind::BindRef;
+        use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
+        use tentaflow_sdk_spec::protocol::ui::inline::SidebarItem;
+        let item = SidebarItem {
+            id: "a".into(),
+            icon: None,
+            label: BindRef::I18n {
+                key: "k".into(),
+                args: vec![],
+            },
+            badge: None,
+            active_path: None,
+            action_id: None,
+            local_action: None,
+            children: Some(vec![]),
+        };
+        assert!(wire_keys(&item).contains(&"7".to_string()));
+        let handler = Handler::Backend {
+            action_id: "a".into(),
+            params: CborMap::default(),
+            optimistic: Some(vec![]),
+            on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: vec![],
+        };
+        // Backend.optimistic is key 3.
+        assert!(wire_keys(&handler).contains(&"3".to_string()));
+    }
+
+    /// Every optional array of an inline struct or union variant is classified
+    /// by its registry default: `[]` = omitted when empty (Rust skips an
+    /// empty `Vec`), anything else = kept as `[]` (Rust `Option<Vec>`). A new
+    /// field fails here until its Rust encoding is checked and pinned above.
+    #[test]
+    fn optional_arrays_of_inline_types_are_classified() {
+        let manifest = build_manifest();
+        let mut owned: Vec<(String, &FieldEntry)> = Vec::new();
+        for s in &manifest.inline_structs {
+            owned.extend(s.fields.iter().map(|f| (s.name.clone(), f)));
+        }
+        for u in &manifest.tagged_unions {
+            for v in &u.variants {
+                let class = format!("{}{}", u.name, v.rust_name);
+                owned.extend(v.fields.iter().map(|f| (class.clone(), f)));
+            }
+        }
+        let mut omitted = Vec::new();
+        let mut kept = Vec::new();
+        for (owner, f) in owned {
+            if !f.wire.starts_with("Option<Array<") {
+                continue;
+            }
+            let id = format!("{owner}.{}", f.name);
+            if f.default.as_deref() == Some("[]") {
+                omitted.push(id);
+            } else {
+                kept.push(id);
+            }
+        }
+        omitted.sort();
+        kept.sort();
+        assert_eq!(
+            omitted,
+            [
+                "BindRefCollectionCount.conditions",
+                "BindRefI18n.args",
+                "CollectionQuery.sort_presets",
+                "HandlerBackend.include_state",
+                "HandlerBoth.include_state",
+                "HandlerClient.include_state",
+            ]
+        );
+        assert_eq!(kept, ["HandlerBackend.optimistic", "SidebarItem.children"]);
+    }
+
+    #[test]
+    fn generated_collection_query_omits_empty_sort_presets() {
+        let code = generate(&build_manifest());
+        assert!(code.contains(
+            "if (SortPresets != null && SortPresets.Count > 0) entries.Add(new(TfValue.UInt(4),"
+        ));
+        assert!(code.contains("if (Children != null) entries.Add(new(TfValue.UInt(7),"));
+        assert!(code.contains("if (Optimistic != null) entries.Add(new(TfValue.UInt(3),"));
     }
 
     #[test]
@@ -640,7 +800,7 @@ mod tests {
         // Every enum produces an enum
         for e in &manifest.enums {
             assert!(
-                code.contains(&format!("public enum {} {{", e.name)),
+                code.contains(&format!("public enum {} : ushort {{", e.name)),
                 "missing enum: {}",
                 e.name
             );

@@ -1523,7 +1523,12 @@ impl ToolExecNodeAdapter {
             ctx.progress.clone(),
             ctx.progress_scope.clone(),
         );
-        let expected_org = ctx.org_id.clone();
+        // A run without an organization acts in the default one, where
+        // org-less data lives.
+        let org_id = ctx
+            .org_id
+            .clone()
+            .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
         let outcome = tokio::task::spawn_blocking(move || {
             service.dispatch_addon_tool_in_run(
                 &name,
@@ -1531,7 +1536,7 @@ impl ToolExecNodeAdapter {
                 &user_id,
                 preauthorized,
                 parent,
-                expected_org.as_deref(),
+                &org_id,
             )
         })
         .await;

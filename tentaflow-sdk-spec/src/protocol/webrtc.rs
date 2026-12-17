@@ -74,12 +74,24 @@ pub struct WebRtcStateInput {
     pub channel_id: String,
 }
 
+wire_enum! {
+    /// State of the native peer connection behind a channel.
+    pub enum WebRtcPeerState {
+        New = 0 => "new",
+        Connecting = 1 => "connecting",
+        Connected = 2 => "connected",
+        Disconnected = 3 => "disconnected",
+        Failed = 4 => "failed",
+        Closed = 5 => "closed",
+    }
+}
+
 /// Output of `webrtc_state_v1`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct WebRtcStateOutput {
     #[n(0)]
-    pub peer_state: String,
+    pub peer_state: WebRtcPeerState,
     #[n(1)]
     pub dc_open: bool,
     #[n(2)]

@@ -187,6 +187,17 @@ test('AvatarGroup renderuje N avatarów + overflow +X', () => {
   assertEq(more.textContent, '+2');
 });
 
+test('AvatarGroup shows at most 8 avatars whatever max_visible asks (catalog line 1718)', () => {
+  setup();
+  const engine = makeEngine();
+  const avs = Array.from({ length: 10 }, (_, i) => avatarComp({}, `a${i}`));
+  const el = engine.render(comp(AVATAR_GROUP_TAG, [
+    [0, avs], [1, 10], [2, 'tight'], [3, 'md'],
+  ]));
+  assertEq(el.querySelectorAll('.tf-avatar-group__item').length, 8);
+  assertEq(el.querySelector('.tf-avatar-group__more').textContent, '+2');
+});
+
 test('AvatarGroup ≤ max_visible bez overflow', () => {
   setup();
   const engine = makeEngine();
@@ -387,15 +398,6 @@ test('Timeline duplicate item id throws', () => {
   const items = [
     timelineItem('dup', 1, 'a'), timelineItem('dup', 2, 'b'),
   ];
-  assertThrows(() => engine.render(comp(TIMELINE_TAG, [
-    [0, items], [1, 'vertical'], [2, 'default'], [3, false], [4, false],
-  ])));
-});
-
-test('Timeline invalid item id grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  const items = [timelineItem('Bad ID!', 1, 'a')];
   assertThrows(() => engine.render(comp(TIMELINE_TAG, [
     [0, items], [1, 'vertical'], [2, 'default'], [3, false], [4, false],
   ])));

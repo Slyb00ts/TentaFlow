@@ -20,6 +20,7 @@ mod tests {
     use crate::protocol::ui::actions::{Button, Fab};
     use crate::protocol::ui::bind::BindRef;
     use crate::protocol::ui::component::{Component, FieldMap};
+    use crate::protocol::ui::handler::ActionLane;
     use crate::protocol::ui::icon_name::IconName;
     use crate::protocol::ui::inline::{DimensionToken, IconRef};
     use crate::protocol::ui::tokens::{
@@ -63,6 +64,7 @@ mod tests {
             disabled: None,
             loading: None,
             density: Density::Comfortable,
+            icon_position: None,
         }
         .into_component("b")
         .unwrap()
@@ -229,6 +231,7 @@ mod tests {
             icon: None,
             action_label: Some("Undo".into()),
             action_id: Some("undoSave".into()),
+            lane: Some(ActionLane::Latest),
         };
         rt(
             v,

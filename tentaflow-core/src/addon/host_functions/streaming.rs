@@ -387,15 +387,19 @@ pub fn stream_next_v1(
             metadata,
         }) => {
             let pf = match metadata.pixel_format {
-                crate::services::frame_storage::FramePixelFormat::Rgb24 => "rgb24",
-                crate::services::frame_storage::FramePixelFormat::Nv12 => "nv12",
+                crate::services::frame_storage::FramePixelFormat::Rgb24 => {
+                    tentaflow_sdk_spec::PixelFormat::Rgb24
+                }
+                crate::services::frame_storage::FramePixelFormat::Nv12 => {
+                    tentaflow_sdk_spec::PixelFormat::Nv12
+                }
             };
             let out = StreamNextOutput::frame(
                 frame_ref.as_str().to_string(),
                 metadata.camera_id.clone(),
                 metadata.width,
                 metadata.height,
-                pf.to_string(),
+                pf,
                 metadata.timestamp_unix_ms,
             );
             audit(

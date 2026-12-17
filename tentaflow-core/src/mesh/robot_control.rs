@@ -216,7 +216,14 @@ impl RobotAction {
     /// allowlist via the shared `from_kind_params`.
     pub fn from_wire(wire: &tentaflow_sdk_spec::RobotActionWire) -> Option<RobotAction> {
         Self::from_kind_params(
-            &wire.kind, wire.vx, wire.vy, wire.vyaw, wire.p1, wire.p2, wire.p3, wire.p4,
+            wire.kind.as_str(),
+            wire.vx,
+            wire.vy,
+            wire.vyaw,
+            wire.p1,
+            wire.p2,
+            wire.p3,
+            wire.p4,
         )
     }
 
@@ -463,7 +470,7 @@ pub enum Go2Call {
         tool: String,
         params: serde_json::Value,
     },
-    /// Flow block invocation: `addon_manager.invoke_block(addon_id, block_type, params_bytes, ...)`.
+    /// Flow block invocation: `addon_manager.invoke_block(addon_id, block_type, &params, ...)`.
     Block {
         block_type: String,
         params: serde_json::Value,
@@ -711,11 +718,14 @@ pub struct ResolvedRobotAddon {
 }
 
 /// The decided dispatch for a request that passed resolution + authorization:
-/// the target addon, the actor to run as, and the safety-clamped `Go2Call`.
+/// the target addon, the actor to run as, the organization the actor was
+/// authorized in (the call runs on a worker of that organization and reads
+/// only its store), and the safety-clamped `Go2Call`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RobotExecutionPlan {
     pub addon_id: String,
     pub actor_user_id: String,
+    pub org_id: String,
     pub call: Go2Call,
 }
 
@@ -739,6 +749,7 @@ pub fn plan_execution(
     Ok(RobotExecutionPlan {
         addon_id: resolved.addon_id.clone(),
         actor_user_id: req.actor_user_id.clone(),
+        org_id: req.org_id.clone(),
         call: action.to_go2_call(),
     })
 }
@@ -763,6 +774,7 @@ pub fn execute_robot_call(
         &plan.addon_id,
         &plan.call,
         Some(&plan.actor_user_id),
+        &plan.org_id,
     );
     call_response(exec, read_only)
 }
@@ -771,36 +783,39 @@ pub fn execute_robot_call(
 /// user: the robot's own automation (gesture reactions) that the operator
 /// authorized by switching it on. Same mapping and in-band refusal handling as
 /// `execute_robot_call`, so the addon's own gates (e-stop, online) still apply.
+/// `org_id` is the organization the robot is advertised in, which its
+/// service was started for.
 pub fn execute_system_action(
     addon_manager: &crate::addon::AddonManager,
     addon_id: &str,
+    org_id: &str,
     action: &RobotAction,
 ) -> RobotControlResponse {
-    let exec = run_go2_call(addon_manager, addon_id, &action.to_go2_call(), None);
+    let exec = run_go2_call(addon_manager, addon_id, &action.to_go2_call(), None, org_id);
     call_response(exec, action.is_read_only())
 }
 
-/// Dispatch one `Go2Call` into the addon; `actor` `None` runs it as the system.
+/// Dispatch one `Go2Call` into the addon in `org_id`, the organization the
+/// command was authorized in; `actor` `None` runs it as the system.
 fn run_go2_call(
     addon_manager: &crate::addon::AddonManager,
     addon_id: &str,
     call: &Go2Call,
     actor: Option<&str>,
+    org_id: &str,
 ) -> anyhow::Result<serde_json::Value> {
     match call {
         Go2Call::Tool { tool, params } => match actor {
-            Some(user) => addon_manager.call_tool(addon_id, tool, params.clone(), user),
-            None => addon_manager.call_tool_system(addon_id, tool, params.clone()),
+            Some(user) => addon_manager.call_tool(addon_id, tool, params.clone(), user, org_id),
+            None => addon_manager.call_tool_system(addon_id, tool, params.clone(), org_id),
         },
         Go2Call::Block { block_type, params } => {
-            let bytes = serde_json::to_vec(params)
-                .map_err(|e| anyhow::anyhow!("encode block params: {e}"))?;
-            let raw = addon_manager.invoke_block(
+            addon_manager.invoke_block(
                 addon_id,
                 block_type,
-                &bytes,
+                params,
                 actor.map(str::to_string),
-                None,
+                Some(org_id.to_owned()),
                 ROBOT_BLOCK_FUEL,
                 None,
                 None,
@@ -808,9 +823,7 @@ fn run_go2_call(
                 Some(crate::flow_engine::dispatchers::ParentRun::unrecorded(
                     crate::flow_engine::dispatcher::FlowOrigin::Mesh,
                 )),
-            )?;
-            serde_json::from_slice::<serde_json::Value>(&raw)
-                .map_err(|e| anyhow::anyhow!("decode block result: {e}"))
+            )
         }
     }
 }
@@ -860,6 +873,17 @@ fn robot_call_inband_error(json: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ABI enum and the allowlist are separate lists of names; a kind the
+    /// allowlist does not know would be refused at the owner as malformed.
+    #[test]
+    fn every_abi_action_kind_is_on_the_allowlist() {
+        for variant in tentaflow_sdk_spec::RobotActionKind::META.variants {
+            let kind = tentaflow_sdk_spec::RobotActionKind::from_number(variant.number).unwrap();
+            let wire = tentaflow_sdk_spec::RobotActionWire::simple(kind);
+            assert!(RobotAction::from_wire(&wire).is_some(), "{}", variant.name);
+        }
+    }
 
     fn move_req(id: &str, vx: f64, issued: u64, expires: u64) -> RobotControlRequest {
         RobotControlRequest {
@@ -913,8 +937,14 @@ mod tests {
         );
         assert!(!RobotAction::ObstacleAvoidOn.is_read_only());
         // Gesture reactions move the robot on their own once enabled → robot.command.
-        assert_eq!(RobotAction::GesturesOn.required_permission(), "robot.command");
-        assert_eq!(RobotAction::GesturesOff.required_permission(), "robot.command");
+        assert_eq!(
+            RobotAction::GesturesOn.required_permission(),
+            "robot.command"
+        );
+        assert_eq!(
+            RobotAction::GesturesOff.required_permission(),
+            "robot.command"
+        );
         assert!(!RobotAction::GesturesOn.is_read_only());
     }
 
@@ -931,6 +961,40 @@ mod tests {
         let mut e = move_req("e1", 0.0, 1_000, 2_000);
         e.action = RobotAction::Estop;
         assert!(validate_timing(&e, now).is_ok());
+    }
+
+    /// Regression (round 5): a robot call ran in the organization the
+    /// addon's service was started for, whatever org authorized it. It runs
+    /// on a worker of the plan's organization, beside the service's.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_robot_call_runs_in_the_org_that_authorized_it() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (_db, manager) = crate::addon::deadline_fixture::manager("go2");
+            manager
+                .start_addon("go2", None, Some("org-a".into()))
+                .expect("started for org A");
+            let plan = RobotExecutionPlan {
+                addon_id: "go2".into(),
+                actor_user_id: "u1".into(),
+                org_id: "org-b".into(),
+                call: Go2Call::Tool {
+                    tool: "ui.main.quick".into(),
+                    params: serde_json::json!({}),
+                },
+            };
+
+            let response = execute_robot_call(&manager, &plan, false);
+            assert_eq!(response, RobotControlResponse::ok());
+            let mut orgs: Vec<String> = crate::addon::deadline_fixture::pooled_orgs(&manager, "go2")
+                .into_iter()
+                .map(|(_, org)| org)
+                .collect();
+            orgs.sort();
+            assert_eq!(orgs, ["org-a", "org-b"]);
+        });
     }
 
     #[test]

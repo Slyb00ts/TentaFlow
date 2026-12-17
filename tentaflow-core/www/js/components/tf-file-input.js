@@ -6,7 +6,8 @@
 //   icon="<sprite-id>" (an icon-only trigger for a toolbar or composer; `label`
 //   becomes its accessible name and tooltip, there is no drop target).
 //   Events: change (detail: {files: FileList}).
-//   Imperative: clear() forgets the picked files so the same file can be picked again.
+//   Imperative: clear() forgets the picked files so the same file can be picked again;
+//   open() opens the file picker.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
@@ -135,6 +136,12 @@ class TfFileInput extends HTMLElement {
   _onClick() {
     if (this.hasAttribute('disabled')) return;
     this._input.click();
+  }
+
+  /// Opens the file picker, as a click on the control would (a menu entry
+  /// that picks files, e.g. the editor's `/` menu).
+  open() {
+    this._onClick();
   }
 
   clear() {

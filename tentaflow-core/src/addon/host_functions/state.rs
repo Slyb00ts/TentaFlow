@@ -1,10 +1,6 @@
 // =============================================================================
 // File: addon/host_functions/state.rs - host ABI for the shared AddonStateStore
-// Purpose: expose the host-side in-memory state store (A1/A2) to WASM addons so
-//          every instance (service / pooled / ephemeral) of the SAME addon
-//          reads and writes one fast shared view instead of round-tripping
-//          SQLite. All access is scoped to `caller.data().addon_id` ONLY - there
-//          is no cross-addon read/write path here.
+// The host chooses the shard from the worker. Guests only supply keys within it.
 // Permissions: "state.read" (get/list) and "state.write" (set/delete).
 //          Fail-closed: a missing permission blocks the call before the store is
 //          touched. The CR-006 system-call bypass (is_system_call &&
@@ -15,10 +11,13 @@
 use tentaflow_sdk_spec::{StateEntryMeta, StateListOutput, StateSetInput};
 
 use super::super::errors::AbiError;
-use super::super::state_store::{AddonStateStore, StateStoreError, Tier, MAX_VALUE_BYTES};
+use super::super::state_store::{
+    AddonStateStore, StateScope, StateStoreError, Tier, MAX_VALUE_BYTES,
+};
 use super::abi_helpers::{write_output_with_retry_semantics, PayloadKind};
 use super::cbor_io::{read_input_cbor, write_cbor_capped};
 use super::{audit_log, check_permission, get_memory, read_guest_string, AddonState, WasmCaller};
+use crate::addon::ui_session::{global_registry, UiCallKind, UiCallStamp};
 
 const PERM_READ: &str = "state.read";
 const PERM_WRITE: &str = "state.write";
@@ -53,6 +52,41 @@ const STATE_LIST_MAX_BYTES: usize = 1024 * 1024;
 const TIER_EPHEMERAL: u8 = tentaflow_sdk_spec::STATE_TIER_EPHEMERAL;
 const TIER_DURABLE: u8 = tentaflow_sdk_spec::STATE_TIER_DURABLE;
 
+fn state_scope(state: &AddonState) -> StateScope {
+    StateScope::new(
+        &state.addon_id,
+        crate::addon::worker_org(state.org_id.as_deref()),
+    )
+}
+
+const ENGINE_FLOW_STATE_KEY: &str = "engine_flow_model";
+const ENGINE_FLOW_STATE_KEY_PREFIX: &str = "engine_flow_model:";
+
+fn is_model_key(key: &str) -> bool {
+    key == ENGINE_FLOW_STATE_KEY || key.starts_with(ENGINE_FLOW_STATE_KEY_PREFIX)
+}
+
+// Model names belong to the installed package. Deriving them from the manifest
+// keeps them read-only and prevents a guest write from reaching other tenants.
+fn model_entries(state: &AddonState) -> impl Iterator<Item = (String, String)> + '_ {
+    let flows = &state.manifest.engine_flows;
+    flows
+        .first()
+        .into_iter()
+        .map(|flow| (ENGINE_FLOW_STATE_KEY.to_owned(), flow))
+        .chain(
+            flows
+                .iter()
+                .map(|flow| (format!("{ENGINE_FLOW_STATE_KEY_PREFIX}{}", flow.id), flow)),
+        )
+        .map(|(key, flow)| {
+            (
+                key,
+                crate::addon::lifecycle::engine_flow_published_name(&state.addon_id, &flow.id),
+            )
+        })
+}
+
 fn tier_to_wire(tier: Tier) -> u8 {
     match tier {
         Tier::Ephemeral => TIER_EPHEMERAL,
@@ -74,6 +108,7 @@ fn store_error_to_abi(err: StateStoreError) -> AbiError {
     match err {
         StateStoreError::ValueTooLarge => AbiError::PayloadTooLarge,
         StateStoreError::AddonQuotaExceeded => AbiError::QuotaExceeded,
+        StateStoreError::AddonRemoved => AbiError::NotFound,
     }
 }
 
@@ -132,8 +167,14 @@ pub fn state_get_v1(
         return AbiError::Permission.as_i32();
     }
 
-    let addon_id = caller.data().addon_id.clone();
-    match AddonStateStore::global().get(&addon_id, &key) {
+    let value = if is_model_key(&key) {
+        model_entries(caller.data())
+            .find(|(k, _)| k == &key)
+            .map(|(_, v)| v.into_bytes())
+    } else {
+        AddonStateStore::global().get(&state_scope(caller.data()), &key)
+    };
+    match value {
         Some(value) => write_output_with_retry_semantics(
             &memory,
             &mut caller,
@@ -228,9 +269,34 @@ pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len:
         }
     };
 
-    let addon_id = caller.data().addon_id.clone();
-    match AddonStateStore::global().set(&addon_id, &input.key, input.value, tier) {
+    // Per-tab UI state is written by the calls of that tab's panel. A call a
+    // newer one already replaced must not overwrite what the newer one wrote,
+    // so its ephemeral write is refused - a write conditional on the call still
+    // being current. Durable writes are data, not view state, and stay allowed.
+    let stamp = caller.data().call_provenance.ui.clone();
+    if !write_is_current(tier, stamp.as_ref()) {
+        audit_log(
+            caller.data(),
+            "state.set",
+            Some("state"),
+            Some(&input.key),
+            "denied",
+            Some("superseded"),
+        );
+        return AbiError::Conflict.as_i32();
+    }
+
+    if is_model_key(&input.key) {
+        return AbiError::Permission.as_i32();
+    }
+    let scope = state_scope(caller.data());
+    match AddonStateStore::global().set(&scope, &input.key, input.value, tier) {
         Ok(()) => {
+            if matches!(tier, Tier::Ephemeral) {
+                if let Some(stamp) = &stamp {
+                    note_panel_key(&scope, stamp, &input.key);
+                }
+            }
             audit_log(
                 caller.data(),
                 "state.set",
@@ -254,6 +320,27 @@ pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len:
             abi.as_i32()
         }
     }
+}
+
+/// Whether a write may land: an ephemeral write of a superseded UI call may not.
+fn write_is_current(tier: Tier, stamp: Option<&UiCallStamp>) -> bool {
+    !(matches!(tier, Tier::Ephemeral) && stamp.is_some_and(|s| s.ticket.is_superseded()))
+}
+
+/// Ties an ephemeral key a panel's own call wrote to that panel, so closing
+/// the panel drops it (see `SessionRegistry::release_closed`). Addons key
+/// per-tab view state by the panel epoch, which is unique per tab: without
+/// this, every opened tab would leave its keys behind until LRU eviction.
+fn note_panel_key(scope: &StateScope, stamp: &UiCallStamp, key: &str) {
+    if !matches!(stamp.kind, UiCallKind::Action | UiCallKind::PanelOpen) {
+        return;
+    }
+    let Some(connection) = global_registry().and_then(|r| r.get(stamp.connection_id)) else {
+        return;
+    };
+    connection
+        .lock()
+        .note_ephemeral_key(scope, &stamp.panel_id, stamp.panel_epoch, key);
 }
 
 // =============================================================================
@@ -298,8 +385,10 @@ pub fn state_delete_v1(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key
         return AbiError::Permission.as_i32();
     }
 
-    let addon_id = caller.data().addon_id.clone();
-    let deleted = AddonStateStore::global().delete(&addon_id, &key);
+    if is_model_key(&key) {
+        return AbiError::Permission.as_i32();
+    }
+    let deleted = AddonStateStore::global().delete(&state_scope(caller.data()), &key);
     audit_log(
         caller.data(),
         "state.delete",
@@ -369,12 +458,12 @@ pub fn state_list_v1(
         return AbiError::Permission.as_i32();
     }
 
-    let addon_id = caller.data().addon_id.clone();
     let (collected, truncated) = AddonStateStore::global().list_bounded(
-        &addon_id,
+        &state_scope(caller.data()),
         prefix.as_deref(),
         STATE_LIST_MAX_ENTRIES,
         STATE_LIST_MAX_BYTES,
+        model_entries(caller.data()).map(|(key, model)| (key, model.len(), Tier::Durable)),
     );
     let entries = collected
         .into_iter()
@@ -400,6 +489,84 @@ pub fn state_list_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn workers_cannot_read_list_or_remove_another_organizations_keys() {
+        use crate::addon::{deadline_fixture as fixture, fs_sandbox::with_tmp_home};
+        with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let addon = "state-isolation";
+            let (db, manager) = fixture::manager(addon);
+            fixture::set_cap(&db, addon, 2);
+            let wat = format!(
+                r#"(module
+                {}
+                (import "tentaflow" "state_set_v1" (func $set (param i32 i32) (result i32)))
+                (import "tentaflow" "state_get_v1" (func $get (param i32 i32 i32 i32 i32) (result i32)))
+                (import "tentaflow" "state_list_v1" (func $list (param i32 i32 i32 i32 i32) (result i32)))
+                (import "tentaflow" "state_delete_v1" (func $del (param i32 i32) (result i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 16) "key")
+                (func (export "set") (param i32) (result i32) (call $set (i32.const 64) (local.get 0)))
+                (func (export "get") (result i32)
+                    (call $get (i32.const 16) (i32.const 3) (i32.const 256) (i32.const 512) (i32.const 32)))
+                (func (export "list") (result i32)
+                    (call $list (i32.const 0) (i32.const 0) (i32.const 256) (i32.const 512) (i32.const 32)))
+                (func (export "delete") (result i32) (call $del (i32.const 16) (i32.const 3))))"#,
+                fixture::revision_section(tentaflow_addon_wasm_check::WIRE_REV)
+            );
+            fixture::replace_code(addon, &wat);
+            for (org, value) in [("org-a", 1), ("org-b", 2), ("org-a", 0)] {
+                let mut lent = fixture::lend(&manager, addon, org);
+                let worker = &mut lent.0;
+                let store = &mut worker.store;
+                store
+                    .data_mut()
+                    .permissions
+                    .extend([PERM_READ.to_owned(), PERM_WRITE.to_owned()]);
+                let memory = worker.instance.get_memory(&mut *store, "memory").unwrap();
+                let mut call = |name: &str| {
+                    worker
+                        .instance
+                        .get_typed_func::<(), i32>(&mut *store, name)
+                        .unwrap()
+                        .call(&mut *store, ())
+                        .unwrap()
+                };
+                if value == 0 {
+                    assert_eq!(call("get"), AbiError::Ok.as_i32());
+                    assert_eq!(memory.data(&*store)[256], 1);
+                } else {
+                    assert_eq!(call("get"), AbiError::NotFound.as_i32());
+                    assert_eq!(call("delete"), 0);
+                    assert_eq!(call("list"), AbiError::Ok.as_i32());
+                    let listed: StateListOutput =
+                        minicbor::decode(&memory.data(&*store)[256..]).unwrap();
+                    assert!(listed.entries.is_empty());
+                    let bytes = minicbor::to_vec(StateSetInput {
+                        key: "key".into(),
+                        value: vec![value],
+                        tier: TIER_EPHEMERAL,
+                    })
+                    .unwrap();
+                    memory.write(&mut *store, 64, &bytes).unwrap();
+                    let set = worker
+                        .instance
+                        .get_typed_func::<i32, i32>(&mut *store, "set")
+                        .unwrap();
+                    assert_eq!(
+                        set.call(store, bytes.len() as i32).unwrap(),
+                        AbiError::Ok.as_i32()
+                    );
+                }
+                fixture::give_back(&manager, addon, lent);
+            }
+            manager.shutdown();
+            AddonStateStore::global().drop_addon(addon);
+        });
+    }
 
     #[test]
     fn tier_wire_roundtrip() {
@@ -433,6 +600,30 @@ mod tests {
     }
 
     #[test]
+    fn superseded_call_cannot_write_ephemeral_state() {
+        use crate::addon::ui_session::LaneTicket;
+        use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
+        let stamp = UiCallStamp {
+            connection_id: 1,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+            panel_id: "main".into(),
+            panel_epoch: 3,
+            intent: 9,
+            kind: UiCallKind::Action,
+            lane: ActionLane::Latest,
+            action_id: Some("open_note".into()),
+            ticket: LaneTicket::new(),
+        };
+        assert!(write_is_current(Tier::Ephemeral, Some(&stamp)));
+        assert!(write_is_current(Tier::Ephemeral, None));
+
+        stamp.ticket.supersede();
+        assert!(!write_is_current(Tier::Ephemeral, Some(&stamp)));
+        // Durable data is not view state: a superseded call may still save it.
+        assert!(write_is_current(Tier::Durable, Some(&stamp)));
+    }
+
+    #[test]
     fn state_list_budget_under_service_call_ceiling() {
         // The list byte budget stays well under the ServiceCall ceiling so a
         // bounded list can never exceed the host output cap.
@@ -446,13 +637,19 @@ mod tests {
     #[test]
     fn host_list_path_clips_full_shard() {
         let store = AddonStateStore::new();
+        let scope = StateScope::new("addon", "org-a");
         for i in 0..(STATE_LIST_MAX_ENTRIES + 500) {
             store
-                .set("addon", &format!("k{i:06}"), b"v".to_vec(), Tier::Ephemeral)
+                .set(&scope, &format!("k{i:06}"), b"v".to_vec(), Tier::Ephemeral)
                 .unwrap();
         }
-        let (entries, truncated) =
-            store.list_bounded("addon", None, STATE_LIST_MAX_ENTRIES, STATE_LIST_MAX_BYTES);
+        let (entries, truncated) = store.list_bounded(
+            &scope,
+            None,
+            STATE_LIST_MAX_ENTRIES,
+            STATE_LIST_MAX_BYTES,
+            [],
+        );
         assert_eq!(entries.len(), STATE_LIST_MAX_ENTRIES);
         assert!(truncated);
     }

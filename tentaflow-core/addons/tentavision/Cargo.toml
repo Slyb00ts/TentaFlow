@@ -7,7 +7,14 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+tentaflow-addon-sdk = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
 minicbor = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, features = ["alloc"] }
+serde = { workspace = true, features = ["derive"] }
 base64 = { workspace = true }
+
+[dev-dependencies]
+# Native-only: runs the addon's own SQL against its real migrations in an
+# in-memory SQLite (host fns are unavailable on the test target).
+rusqlite = { workspace = true, features = ["bundled"] }

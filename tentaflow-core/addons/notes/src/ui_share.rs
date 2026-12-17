@@ -1,26 +1,25 @@
 // =============================================================================
 // File: addons/notes/src/ui_share.rs
-// Purpose: note-sharing modal (mockup n03). The editor's "Udostępnij" button
-//          opens a Modal (body/footer as SlotSemantics::Modal slots, the
-//          tentavision pattern) over a per-session DRAFT kept in the host KV:
+// Purpose: note-sharing modal (mockup n03). The editor's share button shows
+//          a Modal (body/footer as SlotSemantics::Modal slots declared by
+//          the workspace shell) over a per-tab DRAFT kept in the host KV:
 //          live directory suggestions (state-driven - the search box is never
 //          re-rendered while typing), Osoby/Grupy sections with per-entry
 //          access selects, an org-wide read-only toggle and a graph-impact
-//          callout. "Zapisz dostępy" commits the draft transactionally
+//          callout. Saving commits the draft transactionally
 //          (owner-only, directory-validated) via db::replace_all_shares.
 // =============================================================================
 
 use serde_json::{json, Value as JsonValue};
 
-use tentaflow_addon_sdk::ui_v1::{self as ui, backend, bound, lit, state_path};
+use tentaflow_addon_sdk::ui_v1::{self as ui, bound, lit, state_path};
 
 use tentaflow_addon_sdk::ui_v1::{
-    Avatar, AvatarGroup, AvatarRef, AvatarShape, AvatarSize, Button, ButtonSize,
-    ButtonVariant, Callout, Card, CardVariant, CborMap, Chip, ChipVariant, Cluster, Component,
-    Density, EventKind, FailurePolicy, Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
-    Handler, HandlerMap, IconButton, IconName, InputSize, ModalSize, PatchOp, PatchOpKind,
-    SearchBox, SearchVariant, Select, SelectOption, SelectValue, ShadowToken, StateEntry,
-    TextStyle, Toggle, TogglePosition, ToggleSize, Tone,
+    Avatar, AvatarGroup, AvatarRef, AvatarShape, AvatarSize, Button, ButtonSize, ButtonVariant,
+    Callout, Card, CardVariant, Chip, ChipVariant, Cluster, Command, Component, Density, EventKind,
+    Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap, IconButton, IconName, InputSize,
+    LocalAction, ModalSize, PatchOp, PatchOpKind, SearchBox, SearchVariant, Select, SelectOption,
+    SelectValue, ShadowToken, StateEntry, TextStyle, Toggle, TogglePosition, ToggleSize, Tone,
     Value as CborValue,
 };
 use tentaflow_addon_sdk::{
@@ -28,7 +27,8 @@ use tentaflow_addon_sdk::{
 };
 
 use crate::db::{self, ShareEntry, UserCtx};
-use crate::ui::panel_epoch;
+use crate::errors::NotesError;
+use crate::ui::{backend, panel_epoch, t, t_with, tr, tr_with};
 
 pub const SLOT_SHARE_BODY: &str = "share-body";
 pub const SLOT_SHARE_FOOT: &str = "share-foot";
@@ -47,6 +47,12 @@ fn sug_path(i: usize, field: &str) -> String {
 
 // =============================================================================
 // Draft (per user+epoch, host KV) - the modal edits this, save commits it.
+//
+// The one session-KV state besides search (H15 exception):
+// the draft is seeded on the server from the note's stored shares and the
+// directory, and only the browser may write `__ui`, so it cannot start
+// there; nor can a local action change one field (the access level) of an
+// element of a `__ui` list. The draft never outlives the panel epoch.
 // =============================================================================
 
 #[derive(Debug, Clone, Default)]
@@ -75,8 +81,23 @@ fn draft_key() -> String {
     format!("sharedraft:{}:{}", crate::ui::session_user(), panel_epoch())
 }
 
-fn suggestions_key() -> String {
-    format!("sharesug:{}:{}", crate::ui::session_user(), panel_epoch())
+/// `__ui` path the picked row's subject key is copied to for `share_pick`.
+const UI_PICK: &str = "__ui.share_pick";
+
+/// `user:<id>` / `group:<id>`: the subject a suggestion row stands for.
+pub(crate) fn subject_key(is_group: bool, id: &str) -> String {
+    format!("{}:{id}", if is_group { "group" } else { "user" })
+}
+
+/// Inverse of [`subject_key`]; `None` for anything else.
+pub(crate) fn parse_subject_key(key: &str) -> Option<(bool, &str)> {
+    let (kind, id) = key.split_once(':')?;
+    let is_group = match kind {
+        "group" => true,
+        "user" => false,
+        _ => return None,
+    };
+    (!id.is_empty()).then_some((is_group, id))
 }
 
 fn entry_to_json(e: &DraftEntry) -> JsonValue {
@@ -149,12 +170,12 @@ pub(crate) struct DirUserRow {
     pub role: String,
 }
 
-/// Polish label for an RBAC role shown next to a person (mockup n03 role chip).
-pub(crate) fn role_label_pl(role: &str) -> String {
+/// Translation key of an RBAC role shown next to a person (role chip).
+pub(crate) fn role_key(role: &str) -> &'static str {
     match role {
-        "admin" => "org_admin".to_string(),
-        "power_user" => "power user".to_string(),
-        _ => "użytkownik".to_string(),
+        "admin" => "notes.share.role_admin",
+        "power_user" => "notes.share.role_power_user",
+        _ => "notes.share.role_user",
     }
 }
 
@@ -247,52 +268,47 @@ pub(crate) fn filter_suggestions(
     out
 }
 
-/// "8 osób · grupa organizacyjna"-style member line of a group row (mockup n03).
+/// Member line of a group row, in the reader's language.
 pub(crate) fn group_member_label(count: u64) -> String {
-    format!(
-        "{count} {} · grupa organizacyjna",
-        db::plural_pl(count as usize, "osoba", "osoby", "osób")
+    tr_with(
+        "notes.share.group_members",
+        &[("count", &count.to_string())],
     )
 }
 
-/// Org-share toggle label (mockup n03): names the organization when the
-/// directory resolves it, otherwise a bare "Cała organizacja". Pure.
-pub(crate) fn org_toggle_label(org_name: Option<&str>) -> String {
+/// Org-share toggle label: names the organization when the directory
+/// resolves it.
+fn org_toggle_label(org_name: Option<&str>) -> ui::BindRef {
     match org_name {
         Some(name) if !name.trim().is_empty() => {
-            format!("Cała organizacja {} - tylko odczyt", name.trim())
+            t_with("notes.share.org_named", vec![("name", lit(name.trim()))])
         }
-        _ => "Cała organizacja - tylko odczyt".to_string(),
+        _ => t("notes.share.org"),
     }
 }
 
-/// "Grupy (N)" section header label with the live count of shared groups.
-pub(crate) fn group_section_label(count: usize) -> String {
-    format!("Grupy ({count})")
-}
-
-/// Footer summary: "Udostępniasz: 3 osoby · 1 grupa · cała organizacja".
+/// Footer summary in the reader's language: people, groups, organization.
 pub(crate) fn summary_label(users: usize, groups: usize, org: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     if users > 0 {
-        parts.push(format!(
-            "{users} {}",
-            db::plural_pl(users, "osoba", "osoby", "osób")
+        parts.push(tr_with(
+            "notes.share.sum_people",
+            &[("count", &users.to_string())],
         ));
     }
     if groups > 0 {
-        parts.push(format!(
-            "{groups} {}",
-            db::plural_pl(groups, "grupa", "grupy", "grup")
+        parts.push(tr_with(
+            "notes.share.sum_groups",
+            &[("count", &groups.to_string())],
         ));
     }
     if org {
-        parts.push("cała organizacja".to_string());
+        parts.push(tr("notes.share.sum_org"));
     }
     if parts.is_empty() {
-        return "Notatka prywatna - nikt inny jej nie zobaczy.".to_string();
+        return tr("notes.share.private");
     }
-    format!("Udostępniasz: {}", parts.join(" · "))
+    tr_with("notes.share.summary", &[("parts", &parts.join(" · "))])
 }
 
 /// Maps the draft to the rows committed by share_save.
@@ -322,7 +338,7 @@ pub(crate) fn draft_to_entries(draft: &ShareDraft) -> Vec<ShareEntry> {
     out
 }
 
-fn initials(display_name: &str) -> String {
+pub(crate) fn initials(display_name: &str) -> String {
     display_name
         .split_whitespace()
         .take(2)
@@ -332,20 +348,27 @@ fn initials(display_name: &str) -> String {
 }
 
 // =============================================================================
-// Editor-meta share control: "Udostępnij" button + avatar group (owner only)
+// Editor-meta share control: share button + avatar group (owner only)
 // =============================================================================
 
 /// Share pill of the editor meta row: an avatar group of current sharers
 /// (initials of users, a users-icon for each group) and the button that opens
 /// the modal.
-pub(crate) fn share_button(note_id: &str, shares: &[ShareEntry]) -> Component {
+pub(crate) fn share_button(ctx: &db::UserCtx, note_id: &str, shares: &[ShareEntry]) -> Component {
     let mut children: Vec<Component> = Vec::new();
+    let names = db::display_names(
+        ctx,
+        shares
+            .iter()
+            .filter(|s| s.subject_type == "user")
+            .map(|s| s.subject_id.as_str()),
+    );
 
     let mut avatars: Vec<Component> = Vec::new();
     for (i, s) in shares.iter().enumerate() {
         let source = match s.subject_type.as_str() {
             "user" => AvatarRef::Initials {
-                initials: initials(&db::user_display_name(&s.subject_id)),
+                initials: initials(names.get(&s.subject_id).unwrap_or(&s.subject_id)),
             },
             _ => AvatarRef::Icon {
                 icon: crate::ui::icon(IconName::Users),
@@ -373,8 +396,8 @@ pub(crate) fn share_button(note_id: &str, shares: &[ShareEntry]) -> Component {
         children.push(
             AvatarGroup {
                 avatars,
-                max_visible: 2,
-                overlap: ui::AvatarOverlap::Tight,
+                max_visible: 3,
+                overlap: ui::AvatarOverlap::Loose,
                 size: AvatarSize::Sm,
             }
             .into_component("share-avgroup")
@@ -382,26 +405,38 @@ pub(crate) fn share_button(note_id: &str, shares: &[ShareEntry]) -> Component {
         );
     }
 
+    // N01/N02/N10: labeled pill button ("Udostepnij") on phone & private notes;
+    // compact icon beside recipient avatars on desktop via CSS.
     let mut btn = Button {
         variant: ButtonVariant::Secondary,
         tone: Tone::Primary,
-        label: lit("Udostępnij"),
+        label: t("notes.share.open"),
         icon_leading: Some(crate::ui::icon(IconName::Share)),
         icon_trailing: None,
         size: ButtonSize::Sm,
         full_width: false,
         disabled: None,
         loading: None,
-        density: Density::Compact,
+        density: Density::Default,
+        icon_position: None,
     }
     .into_component("btn-share-open")
     .expect("Button encode");
-    btn.handlers = Some(crate::ui::backend_params(
+    // The modal shows at once; the body follows from share_open.
+    btn.handlers = Some(crate::ui::on(
         EventKind::Click,
-        "share_open",
-        vec![("note_id", CborValue::Text(note_id.to_string()))],
+        crate::ui::sequence(vec![
+            crate::ui::local(LocalAction::ShowModal {
+                slot_id: SLOT_SHARE_BODY.into(),
+            }),
+            crate::ui::backend_handler(
+                "share_open",
+                vec![("note_id", CborValue::Text(note_id.to_string()))],
+                &[],
+            ),
+        ]),
     ));
-    children.push(btn);
+    children.push(crate::ui::tested(btn, "btn-share-open"));
 
     Cluster {
         gap: ui::Spacing::Sm,
@@ -409,6 +444,7 @@ pub(crate) fn share_button(note_id: &str, shares: &[ShareEntry]) -> Component {
         justify: FlexJustify::End,
         children,
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("share-pill")
     .expect("Cluster encode")
@@ -418,11 +454,11 @@ pub(crate) fn share_button(note_id: &str, shares: &[ShareEntry]) -> Component {
 // Modal shell + body + footer fragments
 // =============================================================================
 
-/// The Modal component placed in the main-area tree while the modal is open
-/// (tentavision pattern). Dismiss (×/backdrop/ESC) routes to share_close.
+/// The Modal of the workspace shell; dismissing it (×/backdrop/ESC) only
+/// hides it - the draft is dropped by the next share_open.
 pub(crate) fn share_modal_component() -> Component {
-    let mut modal = ui::Modal {
-        title: lit("Udostępnij notatkę"),
+    let modal = ui::Modal {
+        title: t("notes.share.title"),
         subtitle: None,
         body_slot: SLOT_SHARE_BODY.into(),
         footer_slot: Some(SLOT_SHARE_FOOT.into()),
@@ -434,21 +470,11 @@ pub(crate) fn share_modal_component() -> Component {
     }
     .into_component("share-modal")
     .expect("Modal encode");
-    modal.handlers = Some(HandlerMap(vec![(
-        EventKind::Dismiss,
-        Handler::Backend {
-            action_id: "share_close".into(),
-            params: CborMap(vec![]),
-            optimistic: None,
-            on_failure: FailurePolicy::Toast,
-        },
-    )]));
-    modal
+    crate::ui::tested(modal, "share-modal")
 }
 
-fn section_label(id: &str, icon_name: IconName, label: &str) -> Component {
-    let _ = icon_name;
-    crate::ui::text_c(id, lit(label), TextStyle::Overline, Some(Tone::Primary))
+fn section_label(id: &str, label: ui::BindRef) -> Component {
+    crate::ui::text_c(id, label, TextStyle::Overline, Some(Tone::Primary))
 }
 
 /// One pre-rendered suggestion row: everything bound to `share.sug.{i}.*`
@@ -490,11 +516,27 @@ fn suggestion_row(i: usize) -> Component {
         align: FlexAlign::Center,
         justify: FlexJustify::Start,
         children: vec![
-            crate::ui::text_c(&format!("sug-{i}-npre"), bound(&sug_path(i, "npre")), TextStyle::BodyStrong, None),
-            crate::ui::text_c(&format!("sug-{i}-nmark"), bound(&sug_path(i, "nmark")), TextStyle::BodyStrong, Some(Tone::Primary)),
-            crate::ui::text_c(&format!("sug-{i}-npost"), bound(&sug_path(i, "npost")), TextStyle::BodyStrong, None),
+            crate::ui::text_c(
+                &format!("sug-{i}-npre"),
+                bound(&sug_path(i, "npre")),
+                TextStyle::BodyStrong,
+                None,
+            ),
+            crate::ui::text_c(
+                &format!("sug-{i}-nmark"),
+                bound(&sug_path(i, "nmark")),
+                TextStyle::BodyStrong,
+                Some(Tone::Primary),
+            ),
+            crate::ui::text_c(
+                &format!("sug-{i}-npost"),
+                bound(&sug_path(i, "npost")),
+                TextStyle::BodyStrong,
+                None,
+            ),
         ],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(format!("sug-{i}-nameline"))
     .expect("Cluster encode");
@@ -507,7 +549,12 @@ fn suggestion_row(i: usize) -> Component {
         margin: None,
         children: vec![
             name_line,
-            crate::ui::text_c(&format!("sug-{i}-sub"), bound(&sug_path(i, "sub")), TextStyle::Caption, Some(Tone::Muted)),
+            crate::ui::text_c(
+                &format!("sug-{i}-sub"),
+                bound(&sug_path(i, "sub")),
+                TextStyle::Caption,
+                Some(Tone::Muted),
+            ),
         ],
         style: None,
         direction: Some(FlexDirection::Column),
@@ -515,6 +562,7 @@ fn suggestion_row(i: usize) -> Component {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("sug-{i}-info"))
     .expect("Box encode");
@@ -528,6 +576,7 @@ fn suggestion_row(i: usize) -> Component {
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(format!("sug-{i}-type"))
     .expect("Chip encode");
@@ -537,7 +586,11 @@ fn suggestion_row(i: usize) -> Component {
     // the shared Filled+accent-primary styling - mockup n03 first-suggestion.
     let highlight = i == 0;
     let mut card = Card {
-        variant: if highlight { CardVariant::Filled } else { CardVariant::Outlined },
+        variant: if highlight {
+            CardVariant::Filled
+        } else {
+            CardVariant::Outlined
+        },
         padding: ui::Spacing::Sm,
         gap: ui::Spacing::Xs,
         radius: ui::RadiusToken::Md,
@@ -551,6 +604,7 @@ fn suggestion_row(i: usize) -> Component {
             justify: FlexJustify::Start,
             children: vec![user_avatar, group_avatar, name_block, type_chip],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("sug-{i}-row"))
         .expect("Cluster encode")],
@@ -560,10 +614,15 @@ fn suggestion_row(i: usize) -> Component {
     }
     .into_component(format!("sug-{i}"))
     .expect("Card encode");
-    card.handlers = Some(crate::ui::backend_params(
+    // The row's subject travels with the click itself (copied into `__ui`,
+    // the only state an action may include), so a pick names exactly the
+    // subject the row showed.
+    card.handlers = Some(crate::ui::on(
         EventKind::Click,
-        "share_pick",
-        vec![("index", CborValue::Text(i.to_string()))],
+        crate::ui::sequence(vec![
+            crate::ui::set_from(UI_PICK, bound(&sug_path(i, "key"))),
+            crate::ui::backend_handler("share_pick", Vec::new(), &[UI_PICK]),
+        ]),
     ));
     crate::ui::with_visible_bound(card, &sug_path(i, "vis"))
 }
@@ -609,13 +668,18 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         name_row_children.push(
             Chip {
                 variant: ChipVariant::Soft,
-                tone: if e.role == "admin" { Tone::Warning } else { Tone::Neutral },
-                label: lit(role_label_pl(&e.role)),
+                tone: if e.role == "admin" {
+                    Tone::Warning
+                } else {
+                    Tone::Neutral
+                },
+                label: t(role_key(&e.role)),
                 icon: None,
                 avatar: None,
                 selected: None,
                 removable: false,
                 dot: None,
+                prefix: None,
             }
             .into_component(format!("shr-{subject_type}-{idx}-role"))
             .expect("Chip encode"),
@@ -626,12 +690,13 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
             Chip {
                 variant: ChipVariant::Soft,
                 tone: Tone::Primary,
-                label: lit("nowe"),
+                label: t("notes.share.new"),
                 icon: Some(crate::ui::icon(IconName::Sparkle)),
                 avatar: None,
                 selected: None,
                 removable: false,
                 dot: None,
+                prefix: None,
             }
             .into_component(format!("shr-{subject_type}-{idx}-new"))
             .expect("Chip encode"),
@@ -643,6 +708,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         justify: FlexJustify::Start,
         children: name_row_children,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-namerow"))
     .expect("Cluster encode");
@@ -671,17 +737,18 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-info"))
     .expect("Box encode");
 
-    let mut select = crate::ui::with_a11y_label(
+    let mut select = crate::ui::with_a11y(
         Select {
             bind_path: state_path(&format!("share.acc.{subject_type}.{idx}")),
             options: vec![
                 SelectOption {
                     value: SelectValue::Text("read".into()),
-                    label: lit("Odczyt"),
+                    label: t("notes.share.read"),
                     icon: Some(crate::ui::icon(IconName::Eye)),
                     disabled: false,
                     group_id: None,
@@ -689,7 +756,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
                 },
                 SelectOption {
                     value: SelectValue::Text("write".into()),
-                    label: lit("Edycja"),
+                    label: t("notes.share.write"),
                     icon: Some(crate::ui::icon(IconName::Edit)),
                     disabled: false,
                     group_id: None,
@@ -707,7 +774,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         }
         .into_component(format!("shr-{subject_type}-{idx}-acc"))
         .expect("Select encode"),
-        "Poziom dostępu",
+        "notes.share.access",
     );
     select.handlers = Some(crate::ui::backend_params(
         EventKind::Change,
@@ -730,6 +797,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-accwrap"))
     .expect("Box encode");
@@ -739,7 +807,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         variant: ButtonVariant::Ghost,
         tone: Tone::Critical,
         size: ButtonSize::Sm,
-        aria_label: "Usuń dostęp".to_string(),
+        aria_label: tr("notes.share.remove"),
         disabled: None,
         loading: None,
     }
@@ -775,6 +843,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
             justify: FlexJustify::Start,
             children: vec![avatar, info, select_wrap, remove],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("shr-{subject_type}-{idx}-row"))
         .expect("Cluster encode")],
@@ -789,18 +858,21 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
 /// Body fragment + its state overlay. The overlay reseeds the search box,
 /// suggestion rows (hidden) and per-row access selects on every re-render.
 fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
-    let mut search = crate::ui::with_a11y_label(
+    let mut search = crate::ui::with_a11y(
         SearchBox {
             bind_path: state_path(SP_SEARCH),
-            placeholder: lit("Dodaj osobę lub grupę…"),
+            placeholder: t("notes.share.search"),
             debounce_ms: 250,
             variant: SearchVariant::Prominent,
             shortcut_hint: None,
             on_search_action_id: None,
+            lane: None,
+            size: None,
+            icon: None,
         }
         .into_component("share-search")
         .expect("SearchBox encode"),
-        "Dodaj osobę lub grupę",
+        "notes.share.search_label",
     );
     // Input (per keystroke, debounced by the component) drives suggestions -
     // the response is a pure StatePatch, so focus survives.
@@ -811,43 +883,48 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
         children.push(suggestion_row(i));
     }
 
-    children.push(section_label("share-sec-users", IconName::User, "Osoby"));
+    children.push(section_label("share-sec-users", t("notes.share.people")));
     if draft.users.is_empty() {
         children.push(crate::ui::text_c(
             "share-users-empty",
-            lit("Nikt jeszcze nie ma indywidualnego dostępu."),
+            t("notes.share.people_empty"),
             TextStyle::Caption,
             Some(Tone::Muted),
         ));
     }
     for (i, u) in draft.users.iter().enumerate() {
-        let is_new = draft.last_added == format!("user:{}", u.id);
+        let is_new = draft.last_added == subject_key(false, &u.id);
         children.push(share_row(i, "user", u, is_new));
     }
 
     children.push(section_label(
         "share-sec-groups",
-        IconName::Users,
-        &group_section_label(draft.groups.len()),
+        t_with(
+            "notes.share.groups",
+            vec![(
+                "count",
+                ui::lit_value(CborValue::U64(draft.groups.len() as u64)),
+            )],
+        ),
     ));
     if draft.groups.is_empty() {
         children.push(crate::ui::text_c(
             "share-groups-empty",
-            lit("Brak grup z dostępem."),
+            t("notes.share.groups_empty"),
             TextStyle::Caption,
             Some(Tone::Muted),
         ));
     }
     for (i, g) in draft.groups.iter().enumerate() {
-        let is_new = draft.last_added == format!("group:{}", g.id);
+        let is_new = draft.last_added == subject_key(true, &g.id);
         children.push(share_row(i, "group", g, is_new));
     }
 
-    children.push(section_label("share-sec-org", IconName::Users, "Organizacja"));
+    children.push(section_label("share-sec-org", t("notes.share.org_title")));
     let org_name = directory_org().ok().map(|o| o.name);
     let mut org_toggle = Toggle {
         bind_path: state_path(SP_ORG),
-        label: Some(lit(org_toggle_label(org_name.as_deref()))),
+        label: Some(org_toggle_label(org_name.as_deref())),
         hint: None,
         size: ToggleSize::Md,
         tone: Tone::Primary,
@@ -859,10 +936,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
     org_toggle.handlers = Some(backend(EventKind::Change, "share_org"));
     let org_desc = crate::ui::text_c(
         "share-org-desc",
-        lit(
-            "Każdy zalogowany użytkownik organizacji zobaczy tę notatkę w wyszukiwaniu \
-             i w grafie. Edycja pozostaje przy osobach i grupach z listy powyżej.",
-        ),
+        t("notes.share.org_hint"),
         TextStyle::Caption,
         Some(Tone::Muted),
     );
@@ -890,6 +964,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
             align: Some(FlexAlign::Stretch),
             justify: None,
             responsive: None,
+            collapse_priority: None,
         }
         .into_component("share-org-row")
         .expect("Box encode"),
@@ -902,11 +977,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
             title: None,
             content: vec![crate::ui::text_c(
                 "share-callout-text",
-                lit(
-                    "Po udostępnieniu notatka wejdzie do grafu powiązań odbiorców - encje \
-                     i podobieństwa policzą się automatycznie. Cofnięcie dostępu usuwa też \
-                     jej krawędzie z ich grafu.",
-                ),
+                t("notes.share.graph_hint"),
                 TextStyle::Caption,
                 None,
             )],
@@ -928,6 +999,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("share-body-root")
     .expect("Box encode");
@@ -970,6 +1042,7 @@ fn footer_fragment() -> Component {
             Some(Tone::Muted),
         )],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("share-foot-summary")
     .expect("Cluster encode");
@@ -986,6 +1059,7 @@ fn footer_fragment() -> Component {
         align: Some(FlexAlign::Start),
         justify: Some(FlexJustify::Center),
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("share-foot-summary-grow")
     .expect("Box encode");
@@ -993,7 +1067,7 @@ fn footer_fragment() -> Component {
     let mut cancel = Button {
         variant: ButtonVariant::Ghost,
         tone: Tone::Neutral,
-        label: lit("Anuluj"),
+        label: t("notes.share.cancel"),
         icon_leading: None,
         icon_trailing: None,
         size: ButtonSize::Md,
@@ -1001,15 +1075,22 @@ fn footer_fragment() -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component("share-cancel")
     .expect("Button encode");
-    cancel.handlers = Some(backend(EventKind::Click, "share_close"));
+    cancel.handlers = Some(crate::ui::on(
+        EventKind::Click,
+        crate::ui::local(LocalAction::HideModal {
+            slot_id: SLOT_SHARE_BODY.into(),
+        }),
+    ));
+    let cancel = crate::ui::tested(cancel, "share-cancel");
 
     let mut save = Button {
         variant: ButtonVariant::Primary,
         tone: Tone::Primary,
-        label: lit("Zapisz dostępy"),
+        label: t("notes.share.save"),
         icon_leading: Some(crate::ui::icon(IconName::Check)),
         icon_trailing: None,
         size: ButtonSize::Md,
@@ -1017,10 +1098,12 @@ fn footer_fragment() -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component("share-save")
     .expect("Button encode");
     save.handlers = Some(backend(EventKind::Click, "share_save"));
+    let save = crate::ui::tested(save, "share-save");
 
     Flex {
         direction: FlexDirection::Row,
@@ -1041,7 +1124,7 @@ fn footer_fragment() -> Component {
 
 /// State entries hiding all suggestion rows and clearing their texts.
 fn suggestion_reset_entries() -> Vec<StateEntry> {
-    let mut out: Vec<StateEntry> = Vec::with_capacity(SUGGESTION_ROWS * 5);
+    let mut out: Vec<StateEntry> = Vec::with_capacity(SUGGESTION_ROWS * 9);
     for i in 0..SUGGESTION_ROWS {
         for (field, value) in [
             ("vis", CborValue::Bool(false)),
@@ -1053,7 +1136,7 @@ fn suggestion_reset_entries() -> Vec<StateEntry> {
                 value,
             });
         }
-        for field in ["npre", "nmark", "npost", "sub", "type"] {
+        for field in ["npre", "nmark", "npost", "sub", "type", "key"] {
             out.push(StateEntry {
                 path: state_path(&sug_path(i, field)),
                 value: CborValue::Text(String::new()),
@@ -1110,28 +1193,28 @@ fn push_summary(draft: &ShareDraft) {
 // Actions
 // =============================================================================
 
-/// Opens the modal for a note the acting user OWNS: seeds the draft from the
-/// persisted shares + directory display data, re-renders the main slot (which
-/// now contains the Modal) and fills its body/footer slots.
+/// Fills the (already shown) modal for a note the acting user OWNS: seeds the
+/// draft from the persisted shares + directory display data and renders the
+/// body/footer slots.
 pub(crate) fn action_share_open(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let note_id = match params.get("note_id").and_then(|v| v.as_str()) {
         Some(id) if !id.is_empty() => id.to_string(),
-        _ => return json!({"ok": false, "error": "Brak note_id"}),
+        _ => return json!({"ok": false, "error": "missing note_id"}),
     };
     let note = match db::get_note(ctx, &note_id) {
         Ok(Some(n)) => n,
-        Ok(None) => return json!({"ok": false, "error": "Notatka nie istnieje."}),
-        Err(e) => return json!({"ok": false, "error": e}),
+        Ok(None) => return close_with_key("notes.errors.not_found"),
+        Err(e) => return close_with(&e),
     };
     if !note.is_owner {
-        return json!({"ok": false, "error": "Tylko właściciel może udostępniać notatkę."});
+        return close_with_key("notes.errors.owner_share");
     }
 
     let users = directory_users().unwrap_or_default();
     let groups = directory_groups().unwrap_or_default();
     let shares = match db::note_shares_list(ctx, &note_id) {
         Ok(s) => s,
-        Err(e) => return json!({"ok": false, "error": e}),
+        Err(e) => return close_with(&e),
     };
 
     let mut draft = ShareDraft {
@@ -1180,23 +1263,26 @@ pub(crate) fn action_share_open(ctx: &UserCtx, params: &JsonValue) -> JsonValue 
         }
     }
     store_draft(&draft);
-
-    let mut sess = crate::ui::load_session();
-    sess.share_open = true;
-    crate::ui::store_session(&sess);
-
-    crate::ui::send_main(ctx, Some(&note));
     push_modal_content(&draft);
     json!({"ok": true})
 }
 
-/// Closes the modal without committing the draft.
-pub(crate) fn action_share_close(ctx: &UserCtx) -> JsonValue {
-    let mut sess = crate::ui::load_session();
-    sess.share_open = false;
-    crate::ui::store_session(&sess);
-    crate::ui::refresh_active_main(ctx);
-    json!({"ok": true})
+/// Hides the modal the click already showed and reports why on the status
+/// line.
+fn close_with(e: &NotesError) -> JsonValue {
+    hide_modal();
+    crate::ui::fail(e)
+}
+
+fn close_with_key(key: &str) -> JsonValue {
+    hide_modal();
+    crate::ui::fail_key(key)
+}
+
+fn hide_modal() {
+    crate::ui::send_command(Command::HideModal {
+        slot_id: SLOT_SHARE_BODY.into(),
+    });
 }
 
 /// Live directory suggestions for the search box - pure StatePatch response.
@@ -1238,17 +1324,6 @@ pub(crate) fn action_share_suggest(ctx: &UserCtx, params: &JsonValue) -> JsonVal
         &ctx.user_id,
     );
 
-    // Persist for share_pick (index → subject) in the session KV.
-    let stored: Vec<JsonValue> = suggestions
-        .iter()
-        .map(|s| json!({"is_group": s.is_group, "id": s.id, "name": s.name, "sub": s.sub, "role": s.role}))
-        .collect();
-    let _ = state_set(
-        &suggestions_key(),
-        JsonValue::Array(stored).to_string().as_bytes(),
-        StateTier::Ephemeral,
-    );
-
     let mut ops: Vec<PatchOp> = Vec::new();
     let set = |path: String, value: CborValue| PatchOp {
         path: state_path(&path),
@@ -1266,8 +1341,16 @@ pub(crate) fn action_share_suggest(ctx: &UserCtx, params: &JsonValue) -> JsonVal
                 ops.push(set(sug_path(i, "npost"), CborValue::Text(post)));
                 ops.push(set(sug_path(i, "sub"), CborValue::Text(s.sub.clone())));
                 ops.push(set(
+                    sug_path(i, "key"),
+                    CborValue::Text(subject_key(s.is_group, &s.id)),
+                ));
+                ops.push(set(
                     sug_path(i, "type"),
-                    CborValue::Text(if s.is_group { "grupa" } else { "użytkownik" }.to_string()),
+                    CborValue::Text(tr(if s.is_group {
+                        "notes.share.kind_group"
+                    } else {
+                        "notes.share.kind_user"
+                    })),
                 ));
             }
             None => {
@@ -1279,32 +1362,49 @@ pub(crate) fn action_share_suggest(ctx: &UserCtx, params: &JsonValue) -> JsonVal
     json!({"ok": true, "count": suggestions.len()})
 }
 
-/// Adds the picked suggestion to the draft (default access: read).
-pub(crate) fn action_share_pick(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let index: usize = params
-        .get("index")
-        .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64().map(|n| n as usize)))
-        .unwrap_or(usize::MAX);
-    let stored: Vec<JsonValue> = state_get(&suggestions_key())
-        .ok()
-        .flatten()
-        .and_then(|b| serde_json::from_slice::<JsonValue>(&b).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
-    let Some(picked) = stored.get(index) else {
-        return json!({"ok": false, "error": "Podpowiedź wygasła - wyszukaj ponownie."});
+/// Adds the picked suggestion to the draft (default access: read). The
+/// subject comes from the row the user clicked and is looked up in the
+/// directory again: a user who left or a group that is gone is refused.
+pub(crate) fn action_share_pick(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    let Some((is_group, id)) = params
+        .get(UI_PICK)
+        .and_then(|v| v.as_str())
+        .and_then(parse_subject_key)
+    else {
+        return crate::ui::fail_key("notes.errors.share_expired");
     };
-    let is_group = picked["is_group"].as_bool().unwrap_or(false);
-    let entry = DraftEntry {
-        id: picked["id"].as_str().unwrap_or("").to_string(),
-        name: picked["name"].as_str().unwrap_or("").to_string(),
-        sub: picked["sub"].as_str().unwrap_or("").to_string(),
-        access: "read".to_string(),
-        role: picked["role"].as_str().unwrap_or("").to_string(),
+    let entry = if is_group {
+        directory_groups()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| DraftEntry {
+                id: g.id,
+                name: g.name,
+                sub: group_member_label(g.member_count),
+                access: "read".to_string(),
+                role: String::new(),
+            })
+    } else {
+        directory_users()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|u| u.id == id && u.is_active && u.id != ctx.user_id)
+            .map(|u| DraftEntry {
+                name: if u.display_name.is_empty() {
+                    u.username
+                } else {
+                    u.display_name
+                },
+                id: u.id,
+                sub: u.email.unwrap_or_default(),
+                access: "read".to_string(),
+                role: u.role,
+            })
     };
-    if entry.id.is_empty() {
-        return json!({"ok": false, "error": "Nieprawidłowa podpowiedź."});
-    }
+    let Some(entry) = entry else {
+        return crate::ui::fail_key("notes.errors.share_expired");
+    };
 
     let mut draft = load_draft();
     let already = if is_group {
@@ -1313,7 +1413,7 @@ pub(crate) fn action_share_pick(_ctx: &UserCtx, params: &JsonValue) -> JsonValue
         draft.users.iter().any(|u| u.id == entry.id)
     };
     if !already {
-        draft.last_added = format!("{}:{}", if is_group { "group" } else { "user" }, entry.id);
+        draft.last_added = subject_key(is_group, &entry.id);
         if is_group {
             draft.groups.push(entry);
         } else {
@@ -1333,7 +1433,7 @@ pub(crate) fn action_share_remove(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
     match stype {
         "user" => draft.users.retain(|u| u.id != sid),
         "group" => draft.groups.retain(|g| g.id != sid),
-        _ => return json!({"ok": false, "error": "Nieznany typ podmiotu."}),
+        _ => return json!({"ok": false, "error": "unknown subject type"}),
     }
     draft.last_added.clear();
     store_draft(&draft);
@@ -1346,9 +1446,12 @@ pub(crate) fn action_share_remove(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
 pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let stype = params.get("stype").and_then(|v| v.as_str()).unwrap_or("");
     let sid = params.get("sid").and_then(|v| v.as_str()).unwrap_or("");
-    let access = params.get("value").and_then(|v| v.as_str()).unwrap_or("read");
+    let access = params
+        .get("value")
+        .and_then(|v| v.as_str())
+        .unwrap_or("read");
     if !matches!(access, "read" | "write") {
-        return json!({"ok": false, "error": "Nieznany poziom dostępu."});
+        return json!({"ok": false, "error": "unknown access level"});
     }
     let mut draft = load_draft();
     let entry = match stype {
@@ -1358,7 +1461,7 @@ pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
     };
     match entry {
         Some(e) => e.access = access.to_string(),
-        None => return json!({"ok": false, "error": "Wpis nie istnieje w szkicu."}),
+        None => return crate::ui::fail_key("notes.errors.share_expired"),
     }
     store_draft(&draft);
     json!({"ok": true})
@@ -1366,7 +1469,10 @@ pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
 
 /// Toggles the org-wide read share in the draft.
 pub(crate) fn action_share_org(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let enabled = params.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+    let enabled = params
+        .get("value")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut draft = load_draft();
     draft.org_read = enabled;
     store_draft(&draft);
@@ -1379,17 +1485,43 @@ pub(crate) fn action_share_org(_ctx: &UserCtx, params: &JsonValue) -> JsonValue 
 pub(crate) fn action_share_save(ctx: &UserCtx) -> JsonValue {
     let draft = load_draft();
     if draft.note_id.is_empty() {
-        return json!({"ok": false, "error": "Szkic udostępnień wygasł."});
+        return crate::ui::fail_key("notes.errors.share_expired");
     }
     let entries = draft_to_entries(&draft);
+    // Who could open the note before the change. Without both snapshots
+    // nobody's lost access can be told apart: every open editor closes and
+    // reopens with what its user may do now.
+    let before = crate::access::snapshot(&draft.note_id, &ctx.user_id);
     if let Err(e) = db::replace_all_shares(ctx, &draft.note_id, &entries) {
-        return json!({"ok": false, "error": e});
+        return crate::ui::fail(&e);
     }
-    let mut sess = crate::ui::load_session();
-    sess.share_open = false;
-    crate::ui::store_session(&sess);
-    crate::ui::refresh_active_main(ctx);
-    crate::ui::send_list(ctx);
+    let after = crate::access::snapshot(&draft.note_id, &ctx.user_id);
+    match (before, after) {
+        (Ok(before), Ok(after)) => {
+            if let Err(e) = crate::access::revoke_lowered(&draft.note_id, &before, &after) {
+                tentaflow_addon_sdk::log::warn(&format!(
+                    "notes: lowered access not revoked, every editor closed: {}",
+                    e.log_text()
+                ));
+                crate::access::revoke_all(&draft.note_id);
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            tentaflow_addon_sdk::log::warn(&format!(
+                "notes: share access not compared, every editor closed: {}",
+                e.log_text()
+            ));
+            crate::access::revoke_all(&draft.note_id);
+        }
+    }
+    hide_modal();
+    // The scope of the note changed for its readers, in the meta row and in
+    // the context panel; the editor is not repainted under the user's typing.
+    if let Err(e) = crate::feed::send_own(ctx, std::slice::from_ref(&draft.note_id)) {
+        tentaflow_addon_sdk::log::warn(&format!("notes: collection not sent: {}", e.log_text()));
+    }
+    crate::ui_workspace::send_meta(ctx, &draft.note_id);
+    crate::ui_links::send_ctx(ctx, &draft.note_id);
     json!({"ok": true})
 }
 
@@ -1450,8 +1582,14 @@ mod tests {
         let own = filter_suggestions(&users(), &groups(), "piotr", &[], &[], "u1");
         assert!(own.is_empty());
         // Already-added subjects drop out.
-        let after_add =
-            filter_suggestions(&users(), &groups(), "mar", &["u2".into()], &["g1".into()], "u1");
+        let after_add = filter_suggestions(
+            &users(),
+            &groups(),
+            "mar",
+            &["u2".into()],
+            &["g1".into()],
+            "u1",
+        );
         let names2: Vec<&str> = after_add.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names2, vec!["Marek Kowal"]);
         // Email matches too.
@@ -1460,15 +1598,6 @@ mod tests {
         assert_eq!(by_mail[0].id, "u3");
         // Empty query yields nothing.
         assert!(filter_suggestions(&users(), &groups(), "  ", &[], &[], "u1").is_empty());
-    }
-
-    #[test]
-    fn summary_label_uses_polish_plurals() {
-        assert_eq!(summary_label(3, 1, false), "Udostępniasz: 3 osoby · 1 grupa");
-        assert_eq!(summary_label(1, 0, false), "Udostępniasz: 1 osoba");
-        assert_eq!(summary_label(5, 2, true), "Udostępniasz: 5 osób · 2 grupy · cała organizacja");
-        assert_eq!(summary_label(0, 0, true), "Udostępniasz: cała organizacja");
-        assert!(summary_label(0, 0, false).contains("prywatna"));
     }
 
     #[test]
@@ -1506,41 +1635,16 @@ mod tests {
     }
 
     #[test]
-    fn group_member_label_pluralizes_with_org_group_suffix() {
-        assert_eq!(group_member_label(1), "1 osoba · grupa organizacyjna");
-        assert_eq!(group_member_label(3), "3 osoby · grupa organizacyjna");
-        assert_eq!(group_member_label(12), "12 osób · grupa organizacyjna");
-    }
-
-    #[test]
-    fn org_toggle_label_names_the_organization_when_known() {
+    fn subject_keys_round_trip_and_refuse_other_shapes() {
+        assert_eq!(subject_key(false, "u1"), "user:u1");
         assert_eq!(
-            org_toggle_label(Some("Euvic")),
-            "Cała organizacja Euvic - tylko odczyt"
+            parse_subject_key(&subject_key(true, "g:7")),
+            Some((true, "g:7"))
         );
-        assert_eq!(
-            org_toggle_label(None),
-            "Cała organizacja - tylko odczyt"
-        );
-        assert_eq!(
-            org_toggle_label(Some("   ")),
-            "Cała organizacja - tylko odczyt"
-        );
-    }
-
-    #[test]
-    fn group_section_label_carries_the_count() {
-        assert_eq!(group_section_label(0), "Grupy (0)");
-        assert_eq!(group_section_label(3), "Grupy (3)");
-    }
-
-    #[test]
-    fn role_labels_map_to_polish() {
-        assert_eq!(role_label_pl("admin"), "org_admin");
-        assert_eq!(role_label_pl("power_user"), "power user");
-        assert_eq!(role_label_pl("user"), "użytkownik");
-        // Unknown roles degrade to the plain-user label.
-        assert_eq!(role_label_pl("whatever"), "użytkownik");
+        assert_eq!(parse_subject_key("user:u1"), Some((false, "u1")));
+        for bad in ["", "user:", "org:x", "u1", ":u1"] {
+            assert_eq!(parse_subject_key(bad), None, "{bad}");
+        }
     }
 
     #[test]

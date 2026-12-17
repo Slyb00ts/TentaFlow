@@ -11,12 +11,11 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 const BUTTON_VARIANTS = new Set([
   'primary', 'secondary', 'tertiary', 'ghost', 'destructive', 'link',
-]);
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
 ]);
 const BUTTON_SIZES = new Set(['xs', 'sm', 'md', 'lg']);
 
@@ -85,9 +84,7 @@ function renderIconButton(component, ctx) {
     throw new TypeError('IconButton.aria_label is required');
   }
   const ariaLabel = requireString(ariaLabelRaw, 'IconButton.aria_label');
-  if (ariaLabel.trim().length === 0) {
-    throw new TypeError('IconButton.aria_label must be non-blank (a11y)');
-  }
+  checkLimits('IconButton', { aria_label: ariaLabel });
   const disabledBind = ctx.readField(component.fields, 5);
   const loadingBind = ctx.readField(component.fields, 6);
 

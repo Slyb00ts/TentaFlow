@@ -43,6 +43,7 @@ internal static partial class HostImports
     [WasmImportLinkage]
     internal static extern int StorageDelete(int keyPtr, int keyLen);
 
+    // Output: CBOR StorageListOutput {0: [key...]}.
     [DllImport(Module, EntryPoint = "storage_list")]
     [WasmImportLinkage]
     internal static extern int StorageList(
@@ -88,6 +89,7 @@ internal static partial class HostImports
 
     // --- HTTP ---
 
+    // Wire: CBOR HttpRequestInput -> HttpResponseOutput (protocol/http.rs).
     [DllImport(Module, EntryPoint = "http_request")]
     [WasmImportLinkage]
     internal static extern int HttpRequest(
@@ -95,20 +97,16 @@ internal static partial class HostImports
 
     // --- LLM ---
 
+    // Wire: CBOR LlmGenerateInput -> LlmGenerateOutput (protocol/inference.rs).
     [DllImport(Module, EntryPoint = "llm_generate")]
     [WasmImportLinkage]
     internal static extern int LlmGenerate(
-        int promptPtr, int promptLen,
-        int modelPtr, int modelLen,
-        int optionsPtr, int optionsLen,
-        int outPtr, int outCap, int outLenPtr);
+        int inputPtr, int inputLen, int outPtr, int outCap, int outLenPtr);
 
+    // Wire: CBOR LlmGenerateInput; returns the callback id or a negated error code.
     [DllImport(Module, EntryPoint = "llm_generate_stream_start")]
     [WasmImportLinkage]
-    internal static extern int LlmGenerateStreamStart(
-        int promptPtr, int promptLen,
-        int modelPtr, int modelLen,
-        int optionsPtr, int optionsLen);
+    internal static extern int LlmGenerateStreamStart(int inputPtr, int inputLen);
 
     // Wire: CBOR LlmStreamNextInput {callback_id, timeout_ms} → LlmStreamNextOutput
     // {chunks, finished, finish_reason?, error?}. The callback_id is carried inside
@@ -144,15 +142,16 @@ internal static partial class HostImports
 
     // --- Events ---
 
+    // Wire: CBOR EventPublishInput {0: event_type, 1: payload Value} -> 0 or < 0.
     [DllImport(Module, EntryPoint = "event_publish")]
     [WasmImportLinkage]
-    internal static extern int EventPublish(
-        int eventTypePtr, int eventTypeLen, int payloadJsonPtr, int payloadJsonLen);
+    internal static extern int EventPublish(int inPtr, int inLen);
 
+    // Wire: CBOR EventSubscribeInput {0: event_type, 1?: filter Value}
+    // -> subscription id (> 0) or < 0.
     [DllImport(Module, EntryPoint = "event_subscribe")]
     [WasmImportLinkage]
-    internal static extern int EventSubscribe(
-        int eventTypePtr, int eventTypeLen, int filterJsonPtr, int filterJsonLen);
+    internal static extern int EventSubscribe(int inPtr, int inLen);
 
     // --- UI ---
 
@@ -160,12 +159,25 @@ internal static partial class HostImports
     [WasmImportLinkage]
     internal static extern int UiRenderCbor(int cborPtr, int cborLen);
 
+    // Wire: CBOR UiStreamBindLlmInput {callback_id, text_path, flag_path,
+    // citation_sources?, on_complete?} / UiStreamCancelInput {text_path};
+    // returns AbiError.
+    [DllImport(Module, EntryPoint = "ui_stream_bind_llm_v1")]
+    [WasmImportLinkage]
+    internal static extern int UiStreamBindLlmV1(int inPtr, int inLen);
+
+    [DllImport(Module, EntryPoint = "ui_stream_cancel_v1")]
+    [WasmImportLinkage]
+    internal static extern int UiStreamCancelV1(int inPtr, int inLen);
+
     [DllImport(Module, EntryPoint = "ui_notify")]
     [WasmImportLinkage]
     internal static extern int UiNotify(
-        int titlePtr, int titleLen, int bodyPtr, int bodyLen, int levelPtr, int levelLen);
+        int titlePtr, int titleLen, int bodyPtr, int bodyLen, int level);
 
     // --- User ---
+    // user_get_current writes CBOR UserInfoOutput; user_check_permission takes
+    // the permission and an optional resource as UTF-8 text.
 
     [DllImport(Module, EntryPoint = "user_get_current")]
     [WasmImportLinkage]
@@ -175,8 +187,7 @@ internal static partial class HostImports
     [WasmImportLinkage]
     internal static extern int UserCheckPermission(
         int permissionTypePtr, int permissionTypeLen,
-        int resourcePtr, int resourceLen,
-        int accessLevelPtr, int accessLevelLen);
+        int resourcePtr, int resourceLen);
 
     // --- Directory (org users / groups / roles) ---
     // Output-only ABI: CBOR Directory*Output shapes from tentaflow-sdk-spec.
@@ -200,39 +211,41 @@ internal static partial class HostImports
 
     // --- Model aliases (readonly; requires the "alias.read" permission) ---
 
-    // No input; writes a JSON `{ "aliases": [AvailableAlias...] }` document - the
-    // aliases/models this addon may consume (its [[uses_alias]] grants).
+    // No input; writes CBOR AvailableAliasListOutput - the aliases/models this
+    // addon may consume (its [[uses_alias]] grants).
     [DllImport(Module, EntryPoint = "alias_list_available_v1")]
     [WasmImportLinkage]
     internal static extern int AliasListAvailableV1(int outPtr, int outCap, int outLenPtr);
 
     // --- SQL (per-addon SQLite) ---
 
+    // Params and replies are CBOR (spec protocol/sql.rs); see Sql.cs.
+
     [DllImport(Module, EntryPoint = "sql_exec_v1")]
     [WasmImportLinkage]
     internal static extern int SqlExecV1(
         int queryPtr, int queryLen,
-        int paramsJsonPtr, int paramsJsonLen,
+        int paramsPtr, int paramsLen,
         int outPtr, int outCap, int outLenPtr);
 
     [DllImport(Module, EntryPoint = "sql_query_v1")]
     [WasmImportLinkage]
     internal static extern int SqlQueryV1(
         int queryPtr, int queryLen,
-        int paramsJsonPtr, int paramsJsonLen,
+        int paramsPtr, int paramsLen,
         int outPtr, int outCap, int outLenPtr);
 
     [DllImport(Module, EntryPoint = "sql_query_one_v1")]
     [WasmImportLinkage]
     internal static extern int SqlQueryOneV1(
         int queryPtr, int queryLen,
-        int paramsJsonPtr, int paramsJsonLen,
+        int paramsPtr, int paramsLen,
         int outPtr, int outCap, int outLenPtr);
 
     [DllImport(Module, EntryPoint = "sql_transaction_v1")]
     [WasmImportLinkage]
     internal static extern int SqlTransactionV1(
-        int statementsJsonPtr, int statementsJsonLen,
+        int inputPtr, int inputLen,
         int outPtr, int outCap, int outLenPtr);
 
     // --- Flow ---
@@ -252,7 +265,26 @@ internal static partial class HostImports
     internal static extern int FlowCancelV1(
         int inputPtr, int inputLen, int outPtr, int outCap, int outLenPtr);
 
+    // --- User-scoped background jobs ---
+    // Wire: CBOR JobStartInput {0: name, 1: params Value, 2: on_complete?} ->
+    // JobStartOutput {0: job_id}; JobCancelInput {0: job_id} -> AbiError;
+    // job_state_v1 returns the calling job's state as an AbiError code.
+
+    [DllImport(Module, EntryPoint = "job_start_v1")]
+    [WasmImportLinkage]
+    internal static extern int JobStartV1(
+        int inputPtr, int inputLen, int outPtr, int outCap, int outLenPtr);
+
+    [DllImport(Module, EntryPoint = "job_cancel_v1")]
+    [WasmImportLinkage]
+    internal static extern int JobCancelV1(int inputPtr, int inputLen);
+
+    [DllImport(Module, EntryPoint = "job_state_v1")]
+    [WasmImportLinkage]
+    internal static extern int JobStateV1();
+
     // --- Services (QUIC proxy to registered services) ---
+    // UTF-8 service name; CBOR Value request -> CBOR Value reply.
 
     [DllImport(Module, EntryPoint = "service_request")]
     [WasmImportLinkage]
@@ -262,10 +294,19 @@ internal static partial class HostImports
         int outPtr, int outCap, int outLenPtr);
 
     // --- Tools (LLM tool calling registration) ---
+    // Wire: CBOR ToolRegisterInput {0: name, 1: description, 2: parameters,
+    // 3: return_schema?, 4: keywords}.
 
     [DllImport(Module, EntryPoint = "tool_register")]
     [WasmImportLinkage]
-    internal static extern int ToolRegister(int defPtr, int defLen);
+    internal static extern int ToolRegister(int inputPtr, int inputLen);
+
+    // --- Server functions (SPEC §3.8) ---
+
+    // Output: CBOR CallContext of the stamped call in progress.
+    [DllImport(Module, EntryPoint = "call_context_v1")]
+    [WasmImportLinkage]
+    internal static extern int CallContextV1(int outPtr, int outCap, int outLenPtr);
 
     // --- Bus (M3b - TentaBus addon host functions, PLAN §6.4) ---
 

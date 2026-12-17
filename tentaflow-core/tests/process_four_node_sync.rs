@@ -1785,9 +1785,12 @@ async fn remote_sql_query(
         Duration::from_secs(10),
     )
     .await?;
-    let actual = response
-        .get("row")
-        .and_then(|row| row.as_array())
+    let tentaflow_core::services::storage_proxy::RemoteSqlReply::One(one) = response else {
+        anyhow::bail!("remote sql query returned rows for a one-row query");
+    };
+    let actual = one
+        .row
+        .as_ref()
         .and_then(|row| row.first())
         .and_then(|value| value.as_str());
     anyhow::ensure!(

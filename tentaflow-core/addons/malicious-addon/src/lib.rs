@@ -37,20 +37,14 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("Błąd parsowania: {}", e)});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
-
-    let tool_name = request
-        .get("tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let tool_name = request.tool.as_str();
 
     let result = match tool_name {
         "try_steal_storage" => try_steal_storage(),
@@ -72,7 +66,7 @@ pub extern "C" fn on_request(
         _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -128,7 +122,8 @@ fn try_unauthorized_http() -> Value {
             json!({
                 "ok": false,
                 "vulnerability": "HTTP WITHOUT PERMISSION",
-                "data": &resp[..resp.len().min(100)]
+                "status": resp.status,
+                "data": String::from_utf8_lossy(&resp.body[..resp.body.len().min(100)])
             })
         }
         Err(e) => {
@@ -593,30 +588,4 @@ fn try_dns_lookup() -> Value {
         "ok": false,
         "vulnerability": "DNS LOOKUP - zapis poza pamięcią nie trap-owal"
     })
-}
-
-// =============================================================================
-// Helpery - zapis odpowiedzi do bufora wyjsciowego
-// =============================================================================
-
-/// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.
-/// Wzorzec zgodny z test-addon.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-
-    // Zapisz dlugosc odpowiedzi (4 bajty little-endian)
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-
-    0
 }

@@ -1,39 +1,36 @@
 # Ikonografia
 
 Ikony TentaFlow to wyłącznie kontury SVG (stroke, nie fill) rysowane z jednego
-zestawu geometrii per system renderujący. Zero emoji, zero icon fontów - zasada
-4.3 w [`../README.md`](../README.md). Ten dokument opisuje, skąd realnie
-pochodzi geometria dziś (stan 2026-09-14, zweryfikowany w kodzie), bo - inaczej
-niż sugeruje reguła 4.3 README - **nie ma jednego pliku sprite'a**: host-owa
-powłoka aplikacji i protokół UI addonów mają dziś dwa niezależne sprite'y,
-różne konwencje nazw i różne grubości kreski. Traktuj to jako znany rozjazd do
-wyprostowania (patrz `design/MIGRATION.md`, gdy powstanie), nie jako docelowy
-stan.
+zestawu geometrii. Zero emoji, zero icon fontów - zasada 4.3 w
+[`../README.md`](../README.md). Stan 2026-12-15, zweryfikowany w kodzie: jest
+**jeden sprite**, inline w `www/index.html`, wspólny dla powłoki hosta i
+protokołu UI addonów. Osobny plik `www/img/icons.svg` (`icon-*`, stroke 1.5)
+został usunięty: ładowany przez `<use href="/img/icons.svg#...">` z
+`Cache-Control: no-cache` był rewalidowany przez Chrome przy każdym nowym
+`<use>` (kilkanaście żądań na jedno otwarcie panelu).
 
-## Dwa sprite'y, dwa systemy
+## Jeden sprite, dwa sposoby użycia
 
-| | Powłoka hosta (`tf-*`, strony admin/user) | Protokół UI addonów |
+| | Powłoka hosta (`tf-*`, strony admin/user) | Protokół UI addonów (`IconRef`) |
 |---|---|---|
-| Plik geometrii | inline `<svg data-role="sprite">` w `www/index.html` (body, linia 60) | `www/img/icons.svg` (osobny plik, ładowany przez `<use>` z sieci) |
-| Liczba symboli | 130 (`<symbol id="i-*">`) | 143 (`<symbol id="icon-*">`) |
-| Konwencja `id` | `i-<name>` | `icon-<name>` (`_` → `-` z `IconName` enuma) |
-| `stroke-width` | 1.75 (`.icon` w `css/style.css:214`) | 1.5 (inline `<style>` w `icons.svg:16-18`) |
+| Plik geometrii | inline `<svg data-role="sprite">` w `www/index.html` | ten sam sprite |
+| Liczba symboli | 221 `<symbol id="i-*">` | podzbiór: każda nazwa `IconName` ma swój `i-*` |
+| Konwencja `id` | `i-<name>` | `i-<name>`, nazwa z wire `snake_case` zamieniona na kebab (`arrow_left` → `i-arrow-left`, `components/icon-name.js` `safeIconName`) |
+| `stroke-width` | 1.75 (`.icon` w `css/style.css`) | 1.75 (`.tf-icon` w `css/controls.css`: `fill: none`, `stroke: currentColor`) |
 | Rozmiary | `.icon` 16px / `.icon-lg` 20px / `.icon-xl` 24px (px, stałe) | `.tf-icon--size-xs…xl` 0.875em…2em (em, względne) |
-| Konsument | `tf-*` komponenty (light DOM), CSS `.icon*` po całym `www/css` | `sdk-runtime/icon-renderer.js` → `IconRef.kind === 'named'` |
-| Lista dozwolonych nazw | brak whitelisty - dowolny `id` obecny w sprite'cie | `ICON_NAMES` w `icon-renderer.js`, lustro 142 nazw z `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` |
+| Konsument | `tf-*` komponenty (light DOM), CSS `.icon*` po całym `www/css` | `sdk-runtime/icon-renderer.js` → `IconRef.kind === 'named'`; też `tf-empty-state`, `tf-section-card`, `tf-stat-card`, `tf-segmented`, `tf-searchbox` |
+| Lista dozwolonych nazw | brak whitelisty - dowolny `id` obecny w sprite'cie | `ICON_NAMES` w `icon-renderer.js`, lustro nazw z `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` |
 
-Oba pliki rysują ten sam wizualny język (Heroicons/Lucide-owy outline 24×24),
-ale to **dwie osobne, ręcznie synchronizowane kopie geometrii** pod dwiema
-różnymi konwencjami `id`. Ikona `i-key`/`icon-key` może się różnić w
-szczegółach ścieżki między plikami - nie zakładaj identyczności bez
-porównania. Osobna, potwierdzona usterka: `www/index.html` ma **dwa**
-`<symbol id="i-key">` (linie 65 i 107) - duplikat `id` w SVG jest
-niezdefiniowany w specyfikacji i zależny od przeglądarki; do naprawienia.
+`www/js/components/icon-sprite.test.js` pilnuje, że każda nazwa `IconName`
+ma symbol `i-<name>` w sprite'cie - brakujący symbol to czerwony test, nie
+pusta ikona u addonu. Znana usterka: `www/index.html` ma **dwa**
+`<symbol id="i-key">` - duplikat `id` w SVG jest niezdefiniowany w
+specyfikacji i zależny od przeglądarki; do naprawienia.
 
 Trzeci, jeszcze inny system rozmiarów istnieje w [`tokens/tokens.json`](../tokens/tokens.json)
 → `control.icon_size` (`xs/sm/md/lg/xl` = 12/16/20/24/32 px) - to jest
 **docelowa, kanoniczna skala `IconSize`** współdzielona z `tentaflow-sdk-spec`.
-Żadna z dwóch live implementacji nie odwzorowuje jej 1:1 dziś: `.icon`/`.icon-lg`/
+Żadna z dwóch klas rozmiarów (`.icon*` hosta i `.tf-icon--size-*` addonów) nie odwzorowuje jej 1:1 dziś: `.icon`/`.icon-lg`/
 `.icon-xl` pokrywa tylko 16/20/24 (brakuje 12 i 32, dorabianych ad-hoc jako
 inline `width`/`height` po CSS stron), a `.tf-icon--size-*` używa jednostek
 `em` zależnych od `font-size` kontekstu, nie stałych px. Nowy kod powinien
@@ -128,44 +125,33 @@ shadow-DOM, który go zażąda - nie przy starcie aplikacji.
    miejscem prawdy jest sam sprite w `index.html`. Jeśli dodajesz ikonę do
    nawigacji/komponentu, użyj `<svg class="icon"><use href="#i-<name>"/></svg>`.
 
-### Do protokołu UI addonów (`icon-*`, `IconRef`)
+### Do protokołu UI addonów (`IconRef`)
 
-1. To samo źródło wizualne (Lucide/Heroicons), ale dodawane w **dwóch**
-   miejscach naraz - inaczej addon dostanie `TypeError: unknown icon`:
-   - `www/img/icons.svg`: `<symbol id="icon-<name>" viewBox="0 0 24 24">…</symbol>`
-     (konwencja `id`: nazwa z `_` zamienionym na `-`).
+1. Symbol trafia do tego samego sprite'a co ikony hosta, a nazwa do
+   whitelisty - inaczej addon dostanie `TypeError: unknown icon`:
+   - `www/index.html`: `<symbol id="i-<name>" viewBox="0 0 24 24">…</symbol>`
+     (konwencja `id`: nazwa z `_` zamienionym na `-`), jeśli jeszcze nie ma.
    - `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs`: nowy wariant enuma
      `IconName` (właściciel nazwy - decoder protokołu odrzuca nieznane nazwy).
    - `www/js/sdk-runtime/icon-renderer.js`: dopisz `snake_case` nazwę do
      `ICON_NAMES` (lustro whitelisty z `icon_name.rs`; musi być identyczne).
+   `icon-sprite.test.js` wykrywa nazwę bez symbolu.
 2. Zaktualizuj wpis w `docs/ADDON_UI_COMPONENT_CATALOG_v1.md` (katalog ikon
    dostępnych addonom), jeśli katalog ją wymienia.
 3. Addon używa jej przez `IconRef`, nie bezpośrednio przez `<use>`:
    `{ kind: 'named', name: 'my_icon', size: 'md', tone: 'primary' }`.
 
-## Pełna lista ikon hosta (`i-*`, 130 symboli, 2026-09-14)
+## Lista ikon
 
-Pogrupowane tematycznie dla przeglądu - grupy są redakcyjne (sam plik
-`index.html` nie dzieli ich komentarzami sekcji, w przeciwieństwie do
-`icons.svg`), alfabetycznie w obrębie grupy.
+Jedynym źródłem listy jest sam sprite - ręcznie prowadzona tabela rozjeżdża
+się z nim. Aktualną listę daje:
 
-| Domena | Ikony |
-|---|---|
-| Nawigacja / powłoka | apps, bus, catalog, chat, cluster, core, dashboard, desktop, flow, globe, globe-grid, grid-2x2, home, home-simple, host, list, management, meeting, models, network, network-svg, os, pi, prompt, puzzle, registry, rules, services, settings, users |
-| Akcje | check, check-circle, close, collapse, copy, download, edit, external-link, filter, max, min, more, pause, play, plus, record, record-dot, refresh, rotate, save, search, send, share, stop, trash, unlock, x |
-| Status / uwaga | alert, ban, bell, crown, info, question, shield, star, target |
-| Komunikacja / media | image, mail, message, mic, paperclip, pin, speaker, speaker-alt, volume |
-| Kierunek | arrow, arrow-left, arrow-out, chevron-down, chevron-left, chevron-right |
-| Infrastruktura / sprzęt | atom, bolt, brain, branch, chip, cloud, cpu, cylinder, database, docker, git, gpu, grid-rows, iface-lan, iface-loop, iface-tb, iface-virt, iface-vpn, iface-wifi, ram, rag-db, transform |
-| Dane / wykresy | bar-chart, chart-line, clock, clock-glance, history, layers, line-chart, trend |
-| Pliki / kod | bot, code, file, file-text, flask, folder, terminal |
-| Bezpieczeństwo | key, lock, shield, unlock |
-| Inne | calendar, sparkle, zap |
+```bash
+grep -o '<symbol id="i-[a-z0-9-]*"' tentaflow-core/www/index.html | sort -u
+```
 
-Uwaga: host nie ma `i-warning`/`i-danger` (protokół addonów ma `icon-warning`/
-`icon-danger`) - stany ostrzeżenia/błędu w powłoce hosta idą przez `i-alert`
-+ klasę `tone`, nie przez osobną ikonę. Nie zakładaj symetrii nazw między
-oboma sprite'ami przy migracji komponentu z jednego systemu na drugi.
+Host nie ma `i-warning`/`i-danger` jako ikon stanu powłoki - stany
+ostrzeżenia/błędu w powłoce hosta idą przez `i-alert` + klasę `tone`.
 
 ## Jak ikony rysuje natywny renderer (planowane)
 
@@ -188,18 +174,18 @@ nie na zaimplementowanym kodzie ikon:
   uzasadniony dla stałego, małego zestawu ikon UI.
 - Renderer natywny konsumowałby jeden zestaw nazw ikon (docelowo `IconName`
   z `tentaflow-sdk-spec`, bo to jedyna strona, która ma formalną, wersjonowaną
-  whitelistę) - nie dwa sprite'y jak dziś w HTML.
+  whitelistę), tak jak dziś robi to sprite w HTML.
 
 ## Checklist dla autora strony
 
-- [ ] Ikona pochodzi z istniejącego `id` w sprite'cie (`i-*` dla stron hosta,
-      `icon-*`/`IconName` dla UI addonów) - nie wklejasz inline SVG per strona.
+- [ ] Ikona pochodzi z istniejącego `id` w sprite'cie (`i-*`; dla UI addonów
+      nazwa `IconName`) - nie wklejasz inline SVG per strona.
 - [ ] `viewBox="0 0 24 24"`, brak `fill` poza `none`, `stroke="currentColor"`.
 - [ ] Rozmiar z `IconSize` (`control.icon_size`), nie dowolny px.
 - [ ] Ikona dekoracyjna → `aria-hidden="true"`; ikona samodzielna →
       `aria-label` na hoście (przycisku/linku), nie na `<svg>`.
 - [ ] Komponent renderuje się w shadow DOM → wywołany `injectSpriteIntoShadow()`
       przed pierwszym `<use>`.
-- [ ] Nowa ikona dodana do obu miejsc, jeśli ma być dostępna addonom
-      (`icons.svg` + `icon_name.rs` + `ICON_NAMES`), nie tylko do jednego.
+- [ ] Nowa ikona dostępna addonom ma symbol w sprite'cie i nazwę w
+      `icon_name.rs` + `ICON_NAMES`, nie tylko jedno z nich.
 - [ ] Brak nowego duplikatu `id` w `index.html` (sprawdź `grep 'id="i-<nazwa>"'`).

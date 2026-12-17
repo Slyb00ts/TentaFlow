@@ -11,9 +11,11 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { BUTTON_TAG } from './action-button-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 const SEGMENT_SIZES = new Set(['sm', 'md', 'lg']);
 const FILTER_CHIPS_MODES = new Set(['single', 'multi']);
@@ -216,9 +218,7 @@ function renderSegmentedControl(component, ctx) {
     throw new TypeError('SegmentedControl.options is required');
   }
   const options = requireArray(optionsRaw, 'SegmentedControl.options');
-  if (options.length === 0) {
-    throw new TypeError('SegmentedControl.options must be non-empty');
-  }
+  checkLimits('SegmentedControl', { options });
   const size = requireEnum(
     ctx.readField(component.fields, 2),
     SEGMENT_SIZES,
@@ -250,7 +250,7 @@ function renderSegmentedControl(component, ctx) {
     const optLabel = ctx.readField(opt, 1);
     const optIcon = ctx.readField(opt, 2);
     if (optLabel == null && optIcon == null) {
-      throw new TypeError(
+      throw new DisplayError(
         `SegmentedControl.options[${i}]: at least one of label / icon required`
       );
     }
@@ -261,7 +261,7 @@ function renderSegmentedControl(component, ctx) {
         );
       }
       if (optIcon.kind === 'asset' && (typeof optIcon.alt !== 'string' || optIcon.alt.trim().length === 0)) {
-        throw new TypeError(
+        throw new DisplayError(
           `SegmentedControl.options[${i}]: icon-only with asset icon requires non-blank alt`
         );
       }
@@ -287,17 +287,19 @@ function renderSegmentedControl(component, ctx) {
     optionMeta.push({ parsedValue });
   }
 
-  // Set initial value from store
+  const toSegValue = (current) => {
+    for (const { parsedValue } of optionMeta) {
+      if (selectValueEquals(parsedValue, current)) return String(parsedValue.value);
+    }
+    return '';
+  };
+  // A two_way bind must write the same value as the sync below, so a store
+  // value no option carries never becomes the control's value.
+  registerTwoWayValueAdapter(seg, toSegValue);
   const applySelection = () => {
     let current;
     try { current = ctx.store.read(bindPath); } catch { current = undefined; }
-    for (const { parsedValue } of optionMeta) {
-      if (selectValueEquals(parsedValue, current)) {
-        seg.setAttribute('value', String(parsedValue.value));
-        return;
-      }
-    }
-    seg.setAttribute('value', '');
+    seg.setAttribute('value', toSegValue(current));
   };
   applySelection();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, applySelection));
@@ -362,7 +364,7 @@ function renderFilterChips(component, ctx) {
   if (clearable) el.setAttribute('clearable', '');
 
   // Parse chip definitions
-  const seenIds = new Set();
+  checkLimits('FilterChips', { chips });
   const chipDefs = [];
   const labelBinds = [];
   const countPaths = [];
@@ -373,13 +375,7 @@ function renderFilterChips(component, ctx) {
     }
     assertOnlyKnownFieldMapKeys(chip, FILTER_CHIP_DEF_KEYS, `FilterChips.chips[${i}]`);
     const chipId = requireString(ctx.readField(chip, 0), `FilterChips.chips[${i}].id`);
-    if (chipId.length === 0) {
-      throw new TypeError(`FilterChips.chips[${i}].id must be non-empty`);
-    }
-    if (seenIds.has(chipId)) {
-      throw new TypeError(`FilterChips.chips: duplicate id '${chipId}'`);
-    }
-    seenIds.add(chipId);
+    checkLimits('FilterChipDef', { id: chipId }, `FilterChips.chips[${i}]`);
     const chipLabel = ctx.readField(chip, 1);
     if (chipLabel == null) {
       throw new TypeError(`FilterChips.chips[${i}].label must be BindRef`);

@@ -473,13 +473,11 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
         let Some(am) = addon_manager.as_ref() else {
             break;
         };
-        let telemetry = read_robot_status(am, &c.addon_id, &c.package_id).await;
-        // Tenant of this robot - resolved the same way for online and offline
-        // entries (see the online push below for the full rationale).
-        let org_id = am
-            .instance_org_id(&c.addon_id)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
+        // Tenant of this robot, resolved ONCE: the status is read in it and
+        // the robot is announced in it, so a restart of the service between
+        // the two cannot attribute one org's status to another.
+        let org_id = robot_org_id(am, &c.addon_id);
+        let telemetry = read_robot_status(am, &c.addon_id, &c.package_id, &org_id).await;
         if !telemetry.is_online {
             // Owner-local visibility: record the configured robot as offline so the
             // owner's OWN dashboard can see and open it while it is powered down
@@ -518,13 +516,6 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
             .camera_id
             .clone()
             .or_else(|| last_advertised_camera_id(&c.addon_id, local_node_id));
-        // Tenant of this robot, read from the running addon instance's
-        // `AddonState`. A service/boot-started instance has no user org context
-        // (`instance_org_id` is None), and an unscoped install carries an empty
-        // org - both fall back to the default org so the robot is visible to the
-        // default-org session (the same org a membership-less-default session
-        // resolves to). A real multi-org install keeps its explicit org.
-        // (Resolved above for both online + offline entries.)
         robots.push(AdvertisedRobot {
             robot_id: c.addon_id,
             package_id: c.package_id,
@@ -548,6 +539,17 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
     global().replace_local(local_node_id, robots.clone());
     global().set_local_offline(offline);
     robots
+}
+
+/// The organization a local robot belongs to: the one its service was started
+/// for. A service started at boot or on enable has none (and an unscoped
+/// install carries an empty one): it runs in the default org, so the robot is
+/// visible to the default-org session.
+pub fn robot_org_id(addon_manager: &crate::addon::AddonManager, addon_id: &str) -> String {
+    addon_manager
+        .service_org_id(addon_id)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string())
 }
 
 /// PURE telemetry extracted from a robot addon's `<pkg>.status` tool result. A
@@ -591,7 +593,7 @@ impl RobotStatusTelemetry {
 /// must not be advertised as owned) and is logged so a broken status tool is
 /// diagnosable. The parse itself is the PURE `parse_status_telemetry` helper.
 ///
-/// `call_tool_preauthorized` is a synchronous, BLOCKING wasmtime call: it can hang
+/// `call_tool_system` is a synchronous, BLOCKING wasmtime call: it can hang
 /// if the addon instance is busy (e.g. its `on_tick` is stuck on a network call to
 /// an unreachable robot). It therefore runs on the blocking pool under a hard
 /// `STATUS_CALL_TIMEOUT`. Timeout OR error → treat the robot as NOT online, so a
@@ -600,15 +602,19 @@ async fn read_robot_status(
     addon_manager: &Arc<crate::addon::AddonManager>,
     addon_id: &str,
     package_id: &str,
+    org_id: &str,
 ) -> RobotStatusTelemetry {
     let tool = format!("{package_id}.status");
     let am = addon_manager.clone();
     let addon = addon_id.to_string();
     let tool_name = tool.clone();
+    let org_id = org_id.to_owned();
     let join = tokio::time::timeout(
         STATUS_CALL_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            am.call_tool_system(&addon, &tool_name, serde_json::Value::Null)
+            // The status lives in the robot's store of the org it is
+            // announced in, and is read there only.
+            am.call_tool_system(&addon, &tool_name, serde_json::Value::Null, &org_id)
         }),
     )
     .await;

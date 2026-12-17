@@ -30,6 +30,7 @@ import {
   requireEnum, requireBool, requireU8, requireU16,
   requirePath, requireString, assertOnlyKnownFields,
 } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // Diff (0x021F)
@@ -272,7 +273,7 @@ function renderJsonViewer(component, ctx) {
   if (collapsedDepth === undefined) collapsedDepth = 2;
   collapsedDepth = requireU8(collapsedDepth, 'JsonViewer.collapsed_depth');
   const maxHeightPx = requireU16(ctx.readField(component.fields, 2), 'JsonViewer.max_height_px');
-  if (maxHeightPx === 0) throw new TypeError('JsonViewer.max_height_px must be > 0');
+  checkLimits('JsonViewer', { max_height_px: maxHeightPx });
   const searchable = requireBool(ctx.readField(component.fields, 3), 'JsonViewer.searchable');
 
   const wrapper = document.createElement('div');

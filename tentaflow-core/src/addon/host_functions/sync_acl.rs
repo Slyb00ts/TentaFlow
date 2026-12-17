@@ -1,53 +1,28 @@
 // =============================================================================
 // Plik: addon/host_functions/sync_acl.rs
 // Opis: Host functions dla metadanych ACL zasobow synchronizowanych przez Core.
-//       Addony przekazuja binary CBOR payload, a Core zapisuje ACL.
+//       Addony przekazuja CBOR (`SyncAclUpsertInput`, `SyncAclDeleteInput`,
+//       `SyncShareInput`), a Core zapisuje ACL. Zakres, rodzaj podmiotu i akcja
+//       sa enumami liczbowymi, wiec nieznana wartosc odpada juz przy dekodowaniu.
 // =============================================================================
 
-use serde::Deserialize;
+use tentaflow_sdk_spec::{SyncAclDeleteInput, SyncAclUpsertInput, SyncShareInput};
 
-use super::{audit_log, check_permission, get_memory, read_guest_bytes, AddonState, WasmCaller};
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::read_input_cbor;
+use super::{audit_log, check_permission, get_memory, AddonState, WasmCaller};
 use crate::addon::errors::AbiError;
-
-#[derive(Debug, Deserialize)]
-struct SyncAclUpsertRequest {
-    resource_type: String,
-    resource_id: String,
-    owner_user_id: Option<String>,
-    assigned_user_id: Option<String>,
-    department_id: Option<String>,
-    manager_user_id: Option<String>,
-    visibility_scope: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct SyncAclDeleteRequest {
-    resource_type: String,
-    resource_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct SyncShareRequest {
-    resource_type: String,
-    resource_id: String,
-    subject_type: String,
-    subject_id: String,
-    action: String,
-}
 
 pub fn sync_acl_upsert_v1(
     mut caller: WasmCaller<'_, AddonState>,
     payload_ptr: i32,
     payload_len: i32,
 ) -> i32 {
-    let payload = match read_payload::<SyncAclUpsertRequest>(&mut caller, payload_ptr, payload_len)
-    {
+    let payload = match read_payload::<SyncAclUpsertInput>(&mut caller, payload_ptr, payload_len) {
         Ok(payload) => payload,
         Err(code) => return code,
     };
-    if validate_resource(&payload.resource_type, &payload.resource_id).is_err()
-        || validate_scope(&payload.visibility_scope).is_err()
-    {
+    if validate_resource(&payload.resource_type, &payload.resource_id).is_err() {
         return AbiError::Operation.as_i32();
     }
     if !check_permission(caller.data(), "sync.acl", None) {
@@ -77,7 +52,7 @@ pub fn sync_acl_upsert_v1(
         payload.assigned_user_id.as_deref(),
         department_id,
         payload.manager_user_id.as_deref(),
-        &payload.visibility_scope,
+        payload.visibility_scope.as_str(),
     ) {
         Ok(()) => {
             audit_log(
@@ -109,8 +84,7 @@ pub fn sync_acl_delete_v1(
     payload_ptr: i32,
     payload_len: i32,
 ) -> i32 {
-    let payload = match read_payload::<SyncAclDeleteRequest>(&mut caller, payload_ptr, payload_len)
-    {
+    let payload = match read_payload::<SyncAclDeleteInput>(&mut caller, payload_ptr, payload_len) {
         Ok(payload) => payload,
         Err(code) => return code,
     };
@@ -150,7 +124,7 @@ pub fn sync_share_grant_v1(
     payload_ptr: i32,
     payload_len: i32,
 ) -> i32 {
-    let payload = match read_payload::<SyncShareRequest>(&mut caller, payload_ptr, payload_len) {
+    let payload = match read_payload::<SyncShareInput>(&mut caller, payload_ptr, payload_len) {
         Ok(payload) => payload,
         Err(code) => return code,
     };
@@ -162,17 +136,16 @@ pub fn sync_share_revoke_v1(
     payload_ptr: i32,
     payload_len: i32,
 ) -> i32 {
-    let payload = match read_payload::<SyncShareRequest>(&mut caller, payload_ptr, payload_len) {
+    let payload = match read_payload::<SyncShareInput>(&mut caller, payload_ptr, payload_len) {
         Ok(payload) => payload,
         Err(code) => return code,
     };
     sync_share_apply(caller.data(), payload, false)
 }
 
-fn sync_share_apply(state: &AddonState, payload: SyncShareRequest, grant: bool) -> i32 {
+fn sync_share_apply(state: &AddonState, payload: SyncShareInput, grant: bool) -> i32 {
     if validate_resource(&payload.resource_type, &payload.resource_id).is_err()
-        || validate_subject(&payload.subject_type, &payload.subject_id).is_err()
-        || validate_action(&payload.action).is_err()
+        || validate_subject_id(&payload.subject_id).is_err()
     {
         return AbiError::Operation.as_i32();
     }
@@ -202,9 +175,9 @@ fn sync_share_apply(state: &AddonState, payload: SyncShareRequest, grant: bool) 
             &state.addon_id,
             &payload.resource_type,
             &payload.resource_id,
-            &payload.subject_type,
+            payload.subject_type.as_str(),
             &payload.subject_id,
-            &payload.action,
+            payload.action.as_str(),
             state.user_id.as_deref(),
         )
     } else {
@@ -214,9 +187,9 @@ fn sync_share_apply(state: &AddonState, payload: SyncShareRequest, grant: bool) 
             &state.addon_id,
             &payload.resource_type,
             &payload.resource_id,
-            &payload.subject_type,
+            payload.subject_type.as_str(),
             &payload.subject_id,
-            &payload.action,
+            payload.action.as_str(),
         )
     };
     match result {
@@ -225,15 +198,20 @@ fn sync_share_apply(state: &AddonState, payload: SyncShareRequest, grant: bool) 
     }
 }
 
-fn read_payload<T: for<'de> Deserialize<'de>>(
+fn read_payload<T: for<'b> minicbor::Decode<'b, ()>>(
     caller: &mut WasmCaller<'_, AddonState>,
     payload_ptr: i32,
     payload_len: i32,
 ) -> Result<T, i32> {
     let memory = get_memory(caller).ok_or_else(|| AbiError::Operation.as_i32())?;
-    let bytes = read_guest_bytes(&memory, caller, payload_ptr, payload_len)
-        .ok_or_else(|| AbiError::Operation.as_i32())?;
-    ciborium::de::from_reader(std::io::Cursor::new(bytes)).map_err(|_| AbiError::Operation.as_i32())
+    read_input_cbor(
+        &memory,
+        caller,
+        payload_ptr,
+        payload_len,
+        PayloadKind::ServiceCall,
+    )
+    .map_err(AbiError::as_i32)
 }
 
 fn validate_resource(resource_type: &str, resource_id: &str) -> Result<(), ()> {
@@ -247,27 +225,9 @@ fn validate_resource(resource_type: &str, resource_id: &str) -> Result<(), ()> {
     Ok(())
 }
 
-fn validate_scope(scope: &str) -> Result<(), ()> {
-    match scope {
-        "private" | "own" | "assigned" | "department" | "manager_subtree" | "explicit_share"
-        | "all" => Ok(()),
-        _ => Err(()),
-    }
-}
-
-fn validate_subject(subject_type: &str, subject_id: &str) -> Result<(), ()> {
+fn validate_subject_id(subject_id: &str) -> Result<(), ()> {
     if subject_id.is_empty() || subject_id.len() > 256 {
         return Err(());
     }
-    match subject_type {
-        "user" | "node" => Ok(()),
-        _ => Err(()),
-    }
-}
-
-fn validate_action(action: &str) -> Result<(), ()> {
-    match action {
-        "read" | "write" | "sync_receive" | "admin" => Ok(()),
-        _ => Err(()),
-    }
+    Ok(())
 }

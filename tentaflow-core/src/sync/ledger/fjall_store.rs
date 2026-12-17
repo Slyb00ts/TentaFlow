@@ -14,7 +14,7 @@ use super::types::{
 };
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::path::Path;
 
@@ -37,6 +37,17 @@ const REPAIR_QUEUE: &str = "repair_queue";
 const SNAPSHOTS: &str = "snapshots";
 const META: &str = "meta";
 const OPERATION_SUMMARIES: &str = "operation_summaries";
+/// Bookkeeping of addon-SQL retention: per-author scan cursors, the newest
+/// operation of every supersession key, and superseded operations waiting until
+/// they may be compacted. Derived from `node_log` + `operations`, so a wipe only
+/// restarts the scan.
+const RETENTION: &str = "retention";
+const RETENTION_CURSOR: u8 = b'c';
+const RETENTION_ROW: u8 = b'r';
+const RETENTION_UNKEYED: u8 = b'u';
+const RETENTION_CANDIDATE: u8 = b'p';
+const RETENTION_INBOX_CURSOR: u8 = b'i';
+const RETENTION_FILE_CANDIDATE: u8 = b'f';
 const META_EPOCH_KEY: &[u8] = b"baseline_epoch";
 const META_ENVIRONMENT_KEY: &[u8] = b"node_environment";
 const META_HLC_KEY: &[u8] = b"hlc_state";
@@ -76,6 +87,7 @@ pub struct FjallSyncLedgerStore {
     // Derived cache of per-operation routing summaries; rebuilt lazily from
     // `operations`, so no mutation path has to keep it in step.
     operation_summaries: Keyspace,
+    retention: Keyspace,
     // Guards only the LOCAL node's head: a node is single-writer over its own
     // chain, so this serializes node_seq minting without blocking reads.
     append_lock: Mutex<()>,
@@ -157,6 +169,51 @@ struct PendingIndex {
     inbox: FifoSet<Vec<u8>>,
     /// Inbox entries parked as `ordering_exhausted`, waiting to be reopened.
     exhausted: HashSet<Vec<u8>>,
+    /// Every peer that ever delivered an inbox row, so the rows of one operation
+    /// are found by probing these keys.
+    inbox_sources: HashSet<String>,
+    /// Inbox entries parked as `schema_pending`, per addon, waiting for that
+    /// addon's migrations to change.
+    schema_waiting: HashMap<String, SchemaWaiting>,
+}
+
+/// The parked writes of one addon, also indexed by author so a later write of
+/// the same author can wait behind them instead of overtaking them.
+#[derive(Default)]
+struct SchemaWaiting {
+    keys: HashMap<Vec<u8>, (String, u64)>,
+    by_author: HashMap<String, BTreeSet<u64>>,
+}
+
+impl SchemaWaiting {
+    fn insert(&mut self, key: &[u8], author: &str, node_seq: u64) {
+        if self
+            .keys
+            .insert(key.to_vec(), (author.to_string(), node_seq))
+            .is_none()
+        {
+            self.by_author
+                .entry(author.to_string())
+                .or_default()
+                .insert(node_seq);
+        }
+    }
+
+    fn remove(&mut self, key: &[u8]) {
+        let Some((author, node_seq)) = self.keys.remove(key) else {
+            return;
+        };
+        if let Some(seqs) = self.by_author.get_mut(&author) {
+            seqs.remove(&node_seq);
+            if seqs.is_empty() {
+                self.by_author.remove(&author);
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
 }
 
 impl PendingIndex {
@@ -166,6 +223,8 @@ impl PendingIndex {
             outbox_targets: HashSet::new(),
             inbox: FifoSet::new(),
             exhausted: HashSet::new(),
+            inbox_sources: HashSet::new(),
+            schema_waiting: HashMap::new(),
         }
     }
 
@@ -186,7 +245,11 @@ impl PendingIndex {
     }
 
     fn track_inbox(&mut self, key: &[u8], entry: &InboxEntry) {
-        if entry.applied || entry.conflicted {
+        if !self.inbox_sources.contains(entry.source.as_str()) {
+            self.inbox_sources.insert(entry.source.as_str().to_string());
+        }
+        let waiting_for_schema = entry.schema_pending && !entry.applied && !entry.conflicted;
+        if entry.applied || entry.conflicted || waiting_for_schema {
             self.inbox.remove(&key.to_vec());
         } else {
             self.inbox.insert(key.to_vec());
@@ -196,6 +259,30 @@ impl PendingIndex {
         } else {
             self.exhausted.remove(key);
         }
+        let body = &entry.operation.body;
+        if waiting_for_schema {
+            self.schema_waiting
+                .entry(body.addon_id.clone())
+                .or_default()
+                .insert(key, &body.actor_node_id, body.node_seq);
+        } else {
+            self.stop_waiting(key, &body.addon_id);
+        }
+    }
+
+    fn stop_waiting(&mut self, key: &[u8], addon_id: &str) {
+        if let Some(waiting) = self.schema_waiting.get_mut(addon_id) {
+            waiting.remove(key);
+            if waiting.len() == 0 {
+                self.schema_waiting.remove(addon_id);
+            }
+        }
+    }
+
+    fn untrack_inbox(&mut self, key: &[u8], addon_id: &str) {
+        self.inbox.remove(&key.to_vec());
+        self.exhausted.remove(key);
+        self.stop_waiting(key, addon_id);
     }
 
     /// Rebuilds the whole view from the keyspaces (open, and after a bulk reset).
@@ -401,6 +488,7 @@ impl FjallSyncLedgerStore {
         };
         Ok(Self {
             operation_summaries: db.keyspace(OPERATION_SUMMARIES, KeyspaceCreateOptions::default)?,
+            retention: db.keyspace(RETENTION, KeyspaceCreateOptions::default)?,
             operations: db.keyspace(OPERATIONS, KeyspaceCreateOptions::default)?,
             redacted_log: db.keyspace(REDACTED_LOG, KeyspaceCreateOptions::default)?,
             node_log: db.keyspace(NODE_LOG, KeyspaceCreateOptions::default)?,
@@ -456,6 +544,505 @@ impl FjallSyncLedgerStore {
             None => Ok(None),
         }
     }
+
+    /// Parks an inbox entry until its addon's schema changes: it leaves the
+    /// drain queue and waits in `schema_waiting`. Returns how many entries of
+    /// the same addon wait now, this one included.
+    pub fn mark_inbox_schema_pending(
+        &self,
+        source: &PeerId,
+        op_id: OperationId,
+        message: String,
+    ) -> LedgerResult<usize> {
+        let mut pending = self.pending.lock();
+        let mut entry = load_inbox_entry(&self.inbox, source, op_id)?;
+        entry.schema_pending = true;
+        entry.conflicted = false;
+        entry.deferred_count = 0;
+        entry.conflict_message = Some(message);
+        let key = inbox_key(source, op_id);
+        self.inbox.insert(&key, encode(&entry)?)?;
+        pending.track_inbox(&key, &entry);
+        let waiting = pending
+            .schema_waiting
+            .get(&entry.operation.body.addon_id)
+            .map_or(0, SchemaWaiting::len);
+        drop(pending);
+        self.persist()?;
+        Ok(waiting)
+    }
+
+    /// How many inbox entries of `addon_id` wait for its schema.
+    pub fn schema_pending_count(&self, addon_id: &str) -> usize {
+        self.pending
+            .lock()
+            .schema_waiting
+            .get(addon_id)
+            .map_or(0, SchemaWaiting::len)
+    }
+
+    /// Whether an earlier write of `author` to `addon_id` waits for the schema.
+    /// A later write of the same author must then wait too: applying it first
+    /// would replay that author's writes out of order.
+    pub fn schema_pending_precedes(&self, addon_id: &str, author: &str, node_seq: u64) -> bool {
+        self.pending
+            .lock()
+            .schema_waiting
+            .get(addon_id)
+            .and_then(|waiting| waiting.by_author.get(author))
+            .and_then(|seqs| seqs.first())
+            .is_some_and(|first| *first < node_seq)
+    }
+
+    /// Returns the entries waiting for the schema of `addon_id` (every addon
+    /// when `None`) to the drain queue. Returns how many were reopened.
+    pub fn reopen_schema_pending(&self, addon_id: Option<&str>) -> LedgerResult<usize> {
+        let mut pending = self.pending.lock();
+        let keys: Vec<Vec<u8>> = match addon_id {
+            Some(addon_id) => pending
+                .schema_waiting
+                .get(addon_id)
+                .map(|waiting| waiting.keys.keys().cloned().collect())
+                .unwrap_or_default(),
+            None => pending
+                .schema_waiting
+                .values()
+                .flat_map(|waiting| waiting.keys.keys().cloned())
+                .collect(),
+        };
+        let mut parked = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Some(value) = self.inbox.get(&key)? else {
+                if let Some(addon_id) = addon_id {
+                    pending.stop_waiting(&key, addon_id);
+                }
+                continue;
+            };
+            let entry: InboxEntry = decode(value.as_ref())?;
+            if !entry.schema_pending {
+                pending.track_inbox(&key, &entry);
+                continue;
+            }
+            parked.push((key, entry));
+        }
+        // Requeued in the order the authors wrote them, so a drain limited to
+        // the oldest entries picks each author's earliest writes first.
+        parked.sort_by(|(_, a), (_, b)| {
+            let order = |e: &InboxEntry| {
+                (
+                    e.operation.body.hlc_timestamp.clone(),
+                    e.operation.body.actor_node_id.clone(),
+                    e.operation.body.node_seq,
+                )
+            };
+            order(a).cmp(&order(b))
+        });
+        let mut reopened = 0usize;
+        for (key, mut entry) in parked {
+            entry.schema_pending = false;
+            entry.conflict_message = None;
+            self.inbox.insert(&key, encode(&entry)?)?;
+            pending.track_inbox(&key, &entry);
+            reopened += 1;
+        }
+        drop(pending);
+        if reopened > 0 {
+            self.persist()?;
+        }
+        Ok(reopened)
+    }
+
+    /// One page of inbox rows in key order, strictly after `after`. Retention
+    /// walks the inbox in pages so a run does bounded work.
+    pub fn inbox_page(
+        &self,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> LedgerResult<Vec<(Vec<u8>, InboxEntry)>> {
+        use std::ops::Bound;
+        let iter = match after {
+            Some(after) => self
+                .inbox
+                .range::<Vec<u8>, _>((Bound::Excluded(after.to_vec()), Bound::Unbounded)),
+            None => self.inbox.iter(),
+        };
+        let mut page = Vec::new();
+        for item in iter.take(limit) {
+            let (key, value) = item.into_inner()?;
+            page.push((key.to_vec(), decode::<InboxEntry>(value.as_ref())?));
+        }
+        Ok(page)
+    }
+
+    /// Hands the retention pass's writes to the OS in one go. The retention
+    /// setters and the inbox removals it makes do not persist one by one:
+    /// losing them to a crash only repeats work (an applied entry is never
+    /// drained again, its marker or not).
+    pub fn persist_retention(&self) -> LedgerResult<()> {
+        self.persist()
+    }
+
+    /// Records when an entry settled, for entries settled before
+    /// `settled_at_ms` existed; an entry already stamped keeps its time.
+    pub fn stamp_inbox_settled(&self, key: &[u8], at_ms: i64) -> LedgerResult<()> {
+        // Held across the read-modify-write, as every inbox writer does.
+        let _pending = self.pending.lock();
+        let Some(value) = self.inbox.get(key)? else {
+            return Ok(());
+        };
+        let mut entry: InboxEntry = decode(value.as_ref())?;
+        if entry.settled_at_ms != 0 {
+            return Ok(());
+        }
+        entry.settled_at_ms = at_ms;
+        self.inbox.insert(key, encode(&entry)?)?;
+        Ok(())
+    }
+
+    /// Removes one inbox row. Only for a settled entry: re-delivery of its
+    /// operation is answered from the author's chain frontier (`node_seq` below
+    /// the frontier is `AlreadyKnown`) and never reaches the inbox again.
+    /// Persisted by `persist_retention`.
+    pub fn remove_inbox_entry(&self, key: &[u8]) -> LedgerResult<()> {
+        let mut pending = self.pending.lock();
+        let Some(value) = self.inbox.get(key)? else {
+            return Ok(());
+        };
+        let entry: InboxEntry = decode(value.as_ref())?;
+        self.inbox.remove(key)?;
+        pending.untrack_inbox(key, &entry.operation.body.addon_id);
+        Ok(())
+    }
+
+    /// Every inbox row of `op_id` (one per peer that delivered it).
+    pub fn inbox_entries_for_operation(&self, op_id: OperationId) -> LedgerResult<Vec<InboxEntry>> {
+        let sources: Vec<String> = self.pending.lock().inbox_sources.iter().cloned().collect();
+        let mut entries = Vec::new();
+        for source in sources {
+            let source = PeerId::new(source)?;
+            if let Some(value) = self.inbox.get(inbox_key(&source, op_id))? {
+                entries.push(decode(value.as_ref())?);
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Whether the ledger holds `op_id`, in full or compacted to its chain
+    /// position.
+    pub fn holds_operation(&self, op_id: OperationId) -> LedgerResult<bool> {
+        Ok(self.operations.get(op_id.as_bytes())?.is_some()
+            || self.redacted_log.get(op_id.as_bytes())?.is_some())
+    }
+
+    /// Whether any snapshot is stored. A snapshot restore re-applies every
+    /// operation it carries and relies on the applied markers to skip those
+    /// already applied, so markers are kept while one exists.
+    pub fn has_snapshots(&self) -> LedgerResult<bool> {
+        Ok(self.snapshots.iter().next().is_some())
+    }
+
+    /// Node ids whose chain this node observed (every foreign author).
+    pub fn frontier_node_ids(&self) -> LedgerResult<Vec<String>> {
+        let mut ids = Vec::new();
+        for item in self.node_frontier.iter() {
+            let key = item.key()?;
+            ids.push(String::from_utf8_lossy(key.as_ref()).into_owned());
+        }
+        Ok(ids)
+    }
+
+    /// Replaces an operation's body with its signed chain placeholder: the
+    /// content row, its partition index entry, its routing summary and its
+    /// (acknowledged) outbox rows go; `node_log` and a `redacted_log` row keep
+    /// the position, so the author's chain stays dense for every requester and
+    /// equivocation at this position is still detected.
+    pub fn compact_operation(&self, operation: &SyncOperation) -> LedgerResult<()> {
+        let op_id = operation.op_id;
+        let record = RedactedRecord {
+            op_id,
+            operation_hash: operation.operation_hash,
+            actor_node_id: operation.body.actor_node_id.clone(),
+            node_seq: operation.body.node_seq,
+            prev_node_hash: operation.body.prev_node_hash,
+            signature: operation.signature.clone(),
+        };
+        let mut pending = self.pending.lock();
+        let targets: Vec<String> = pending.outbox_targets.iter().cloned().collect();
+        let mut batch = self.db.batch().durability(Some(PersistMode::Buffer));
+        batch.insert(
+            &self.redacted_log,
+            op_id.as_bytes().to_vec(),
+            encode(&record)?,
+        );
+        batch.remove(&self.operations, op_id.as_bytes().to_vec());
+        batch.remove(
+            &self.partition_index,
+            partition_index_key(&operation.body.partition_id, op_id),
+        );
+        batch.remove(&self.operation_summaries, op_id.as_bytes().to_vec());
+        for target in &targets {
+            let target = SyncTarget::new(target.clone())?;
+            batch.remove(&self.outbox, outbox_key(&target, op_id));
+        }
+        batch.commit()?;
+        for target in &targets {
+            if let Some(queue) = pending.outbox.get_mut(target.as_str()) {
+                queue.remove(&op_id);
+            }
+        }
+        drop(pending);
+        self.persist()
+    }
+
+    /// Up to `limit` positions of `node_id`'s chain from `from_seq` on, as
+    /// `(node_seq, op_id)`, read by key range (no scan of the earlier chain).
+    pub fn node_log_page(
+        &self,
+        node_id: &str,
+        from_seq: u64,
+        limit: usize,
+    ) -> LedgerResult<Vec<(u64, OperationId)>> {
+        let start = node_log_key(node_id, from_seq);
+        let end = node_log_key(node_id, u64::MAX);
+        let mut page = Vec::new();
+        for item in self.node_log.range(start..=end).take(limit) {
+            let (key, value) = item.into_inner()?;
+            let Some(node_seq) = node_seq_from_node_log_key(key.as_ref()) else {
+                continue;
+            };
+            page.push((node_seq, operation_id_from_bytes(value.as_ref())?));
+        }
+        Ok(page)
+    }
+
+    /// Where the retention pass stopped in the inbox (`None` = start over).
+    pub fn retention_inbox_cursor(&self) -> LedgerResult<Option<Vec<u8>>> {
+        Ok(self
+            .retention
+            .get(retention_key(RETENTION_INBOX_CURSOR, &[]))?
+            .map(|value| value.to_vec()))
+    }
+
+    pub fn set_retention_inbox_cursor(&self, cursor: Option<&[u8]>) -> LedgerResult<()> {
+        match cursor {
+            Some(cursor) => self
+                .retention
+                .insert(retention_key(RETENTION_INBOX_CURSOR, &[]), cursor.to_vec())?,
+            None => self
+                .retention
+                .remove(retention_key(RETENTION_INBOX_CURSOR, &[]))?,
+        }
+        Ok(())
+    }
+
+    /// Last `node_seq` of `author`'s chain the retention scan has processed.
+    pub fn retention_cursor(&self, author: &str) -> LedgerResult<u64> {
+        match self
+            .retention
+            .get(retention_key(RETENTION_CURSOR, author.as_bytes()))?
+        {
+            Some(value) => decode(value.as_ref()),
+            None => Ok(0),
+        }
+    }
+
+    pub fn set_retention_cursor(&self, author: &str, node_seq: u64) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_CURSOR, author.as_bytes()),
+            encode(&node_seq)?,
+        )?;
+        Ok(())
+    }
+
+    /// The newest keyed write of `author` to one row (`row_key`), if seen.
+    pub fn retention_row(
+        &self,
+        author: &str,
+        row_key: &[u8; 32],
+    ) -> LedgerResult<Option<RetainedRow>> {
+        match self
+            .retention
+            .get(retention_author_key(RETENTION_ROW, author, row_key))?
+        {
+            Some(value) => Ok(Some(decode(value.as_ref())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_retention_row(
+        &self,
+        author: &str,
+        row_key: &[u8; 32],
+        row: &RetainedRow,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_author_key(RETENTION_ROW, author, row_key),
+            encode(row)?,
+        )?;
+        Ok(())
+    }
+
+    /// `node_seq` of `author`'s newest write to one table (`table_key`) whose
+    /// rows cannot be told from its text; 0 when there was none.
+    pub fn retention_unkeyed_seq(&self, author: &str, table_key: &[u8; 32]) -> LedgerResult<u64> {
+        match self
+            .retention
+            .get(retention_author_key(RETENTION_UNKEYED, author, table_key))?
+        {
+            Some(value) => decode(value.as_ref()),
+            None => Ok(0),
+        }
+    }
+
+    pub fn set_retention_unkeyed_seq(
+        &self,
+        author: &str,
+        table_key: &[u8; 32],
+        node_seq: u64,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_author_key(RETENTION_UNKEYED, author, table_key),
+            encode(&node_seq)?,
+        )?;
+        Ok(())
+    }
+
+    /// Queues a superseded operation; it is compacted once it may be.
+    pub fn add_compaction_candidate(
+        &self,
+        op_id: OperationId,
+        superseded_by: OperationId,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_CANDIDATE, op_id.as_bytes()),
+            encode(&superseded_by)?,
+        )?;
+        Ok(())
+    }
+
+    /// Queued superseded operations with the operation that superseded each.
+    /// Every candidate is either compacted or dropped from the queue when
+    /// processed, so the oldest entries never block the rest.
+    pub fn compaction_candidates(
+        &self,
+        limit: usize,
+    ) -> LedgerResult<Vec<(OperationId, OperationId)>> {
+        let mut out = Vec::new();
+        for item in self
+            .retention
+            .prefix(retention_key(RETENTION_CANDIDATE, &[]))
+            .take(limit)
+        {
+            let (key, value) = item.into_inner()?;
+            let op_id = operation_id_from_bytes(&key[2..])?;
+            out.push((op_id, decode(value.as_ref())?));
+        }
+        Ok(out)
+    }
+
+    pub fn remove_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention
+            .remove(retention_key(RETENTION_CANDIDATE, op_id.as_bytes()))?;
+        Ok(())
+    }
+
+    /// Queues a chunk or manifest of an addon file; it is compacted once its
+    /// file is deleted, or settled everywhere and old enough.
+    pub fn add_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()),
+            Vec::<u8>::new(),
+        )?;
+        Ok(())
+    }
+
+    /// Queued addon file operations, oldest key first.
+    pub fn file_compaction_candidates(&self, limit: usize) -> LedgerResult<Vec<OperationId>> {
+        let mut out = Vec::new();
+        for item in self
+            .retention
+            .prefix(retention_key(RETENTION_FILE_CANDIDATE, &[]))
+            .take(limit)
+        {
+            let key = item.key()?;
+            out.push(operation_id_from_bytes(&key[2..])?);
+        }
+        Ok(out)
+    }
+
+    pub fn remove_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention
+            .remove(retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()))?;
+        Ok(())
+    }
+
+    /// Encoded bytes of the live values in the keyspaces that grow with every
+    /// write (operations, chain index and placeholders, outbox, inbox). A logical size,
+    /// independent of when the LSM tree reclaims deleted values on disk.
+    pub fn live_value_bytes(&self) -> LedgerResult<LedgerBytes> {
+        let sum = |keyspace: &Keyspace| -> LedgerResult<u64> {
+            let mut bytes = 0u64;
+            for item in keyspace.iter() {
+                let (key, value) = item.into_inner()?;
+                bytes += (key.len() + value.len()) as u64;
+            }
+            Ok(bytes)
+        };
+        Ok(LedgerBytes {
+            operations: sum(&self.operations)? + sum(&self.partition_index)?,
+            redacted: sum(&self.redacted_log)?,
+            chain: sum(&self.node_log)?,
+            outbox: sum(&self.outbox)?,
+            inbox: sum(&self.inbox)?,
+        })
+    }
+}
+
+/// The newest keyed write of one author to one row, as the retention scan
+/// recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RetainedRow {
+    pub node_seq: u64,
+    pub op_id: OperationId,
+    /// Statement identity of an `UPDATE`; `None` for an `INSERT` or `DELETE`,
+    /// which no later write supersedes.
+    pub update_statement: Option<[u8; 32]>,
+}
+
+/// Live bytes per ledger area, see `FjallSyncLedgerStore::live_value_bytes`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerBytes {
+    pub operations: u64,
+    pub redacted: u64,
+    pub chain: u64,
+    pub outbox: u64,
+    pub inbox: u64,
+}
+
+impl LedgerBytes {
+    pub fn total(&self) -> u64 {
+        self.operations + self.redacted + self.chain + self.outbox + self.inbox
+    }
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn retention_key(kind: u8, id: &[u8]) -> Vec<u8> {
+    let mut key = vec![kind, SEP];
+    key.extend_from_slice(id);
+    key
+}
+
+fn retention_author_key(kind: u8, author: &str, key: &[u8; 32]) -> Vec<u8> {
+    let mut out = retention_key(kind, author.as_bytes());
+    out.push(SEP);
+    out.extend_from_slice(key);
+    out
 }
 
 impl SyncLedgerStore for FjallSyncLedgerStore {
@@ -796,6 +1383,8 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             deferred_count: 0,
             ordering_exhausted: false,
             reopen_cycles: 0,
+            schema_pending: false,
+            settled_at_ms: 0,
         };
         let key = inbox_key(&source, entry.operation.op_id);
         self.inbox.insert(&key, encode(&entry)?)?;
@@ -899,7 +1488,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
                 conflict_message: None,
                 deferred_count: 0,
                 ordering_exhausted: false,
-            reopen_cycles: 0,
+                reopen_cycles: 0,
+                schema_pending: false,
+                settled_at_ms: 0,
             },
         };
 
@@ -999,7 +1590,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
                     continue;
                 }
             };
-            if entry.applied || entry.conflicted {
+            if entry.applied || entry.conflicted || entry.schema_pending {
                 stale.push(key);
             } else {
                 entries.push(entry);
@@ -1019,8 +1610,10 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             entry.applied = true;
             entry.conflicted = false;
             entry.ordering_exhausted = false;
+            entry.schema_pending = false;
             entry.conflict_message = None;
             entry.deferred_count = 0;
+            entry.settled_at_ms = wall_clock_ms();
         })
     }
 
@@ -1035,6 +1628,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             entry.ordering_exhausted = entry.reopen_cycles < MAX_ORDERING_REOPEN_CYCLES;
             entry.deferred_count = 0;
             entry.conflict_message = Some(message);
+            entry.settled_at_ms = wall_clock_ms();
             entry.reopen_cycles
         })
     }
@@ -1079,8 +1673,10 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
     ) -> LedgerResult<()> {
         self.modify_inbox_entry(&source, op_id, |entry| {
             entry.conflicted = true;
+            entry.schema_pending = false;
             entry.deferred_count = 0;
             entry.conflict_message = Some(message);
+            entry.settled_at_ms = wall_clock_ms();
         })
     }
 

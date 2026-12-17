@@ -46,10 +46,9 @@ pub struct TranscribeParams {
     /// Surowe dane audio (WAV/PCM/itp.). Arc<[u8]> dzielony z routerem
     /// zeby uniknac kopiowania bufora przy kazdym przekazaniu do silnika.
     pub audio_data: Arc<[u8]>,
-    /// Jezyk zrodlowy (None = auto-detekcja)
+    /// Jezyk zrodlowy (None = auto-detekcja). Silniki zawsze transkrybuja,
+    /// nigdy nie tlumacza.
     pub language: Option<String>,
-    /// Tlumacz na angielski
-    pub translate: bool,
     /// Generuj znaczniki czasowe per slowo
     pub word_timestamps: bool,
     /// Temperatura samplowania (None = domyslna)
@@ -65,7 +64,6 @@ impl Default for TranscribeParams {
         Self {
             audio_data: Arc::from(Vec::<u8>::new().into_boxed_slice()),
             language: None,
-            translate: false,
             word_timestamps: false,
             temperature: None,
             no_speech_threshold: None,
@@ -115,7 +113,6 @@ pub struct WhisperDeployParams {
     pub n_threads: Option<i32>,
     pub default_beam_size: Option<i32>,
     pub default_language: Option<String>,
-    pub default_translate: Option<bool>,
     // Indeks karty GPU dla whisper.cpp (single-device). Wybor kart z kreatora
     // bierze pierwsza wybrana karte - embedded nie reaguje na CUDA_VISIBLE_DEVICES.
     pub gpu_device: i32,
@@ -123,7 +120,7 @@ pub struct WhisperDeployParams {
 
 impl WhisperDeployParams {
     /// Zbuduj z `app.whisper` mapy z `apply_parameters_deploy`. Klucze:
-    /// `n_threads`, `default_beam_size`, `default_language`, `default_translate`.
+    /// `n_threads`, `default_beam_size`, `default_language`.
     pub fn from_json_map(map: &std::collections::HashMap<String, serde_json::Value>) -> Self {
         let mut p = Self::default();
         if let Some(v) = map.get("n_threads").and_then(|v| v.as_i64()) {
@@ -134,9 +131,6 @@ impl WhisperDeployParams {
         }
         if let Some(v) = map.get("default_language").and_then(|v| v.as_str()) {
             p.default_language = Some(v.to_string());
-        }
-        if let Some(v) = map.get("default_translate").and_then(|v| v.as_bool()) {
-            p.default_translate = Some(v);
         }
         p
     }
@@ -153,7 +147,7 @@ pub trait SttEngine: Send + Sync {
 
     /// Zaladuj model z podanej sciezki. `deploy_params` niesie typed
     /// load-time defaults (n_threads dla whisper.cpp) plus request-time
-    /// fallback (default_beam_size/language/translate uzywane gdy
+    /// fallback (default_beam_size/language uzywane gdy
     /// `TranscribeParams` per-call nie podala wartosci).
     async fn load_model(
         &self,
@@ -287,7 +281,7 @@ impl SttManager {
 
     /// Zaladuj model - automatycznie wybierze backend.
     /// `deploy_params` niesie typed defaults (n_threads dla whisper.cpp,
-    /// per-request fallbacki dla beam_size/language/translate).
+    /// per-request fallbacki dla beam_size/language).
     pub async fn load_model(
         &mut self,
         model_path: &Path,

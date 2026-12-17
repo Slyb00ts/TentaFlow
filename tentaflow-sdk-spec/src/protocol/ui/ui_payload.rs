@@ -1,14 +1,16 @@
 // =============================================================================
 // File: protocol/ui/ui_payload.rs - UI channel payload union + Batch (§6.1, §6.8)
-// Purpose: discriminated union over all 19 UI-channel wire messages keyed by
-// the §6.1 tag table (6 panel + 4 slot + 4 state + Action/ActionAck +
-// Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
+// Purpose: discriminated union over all 22 UI-channel wire messages keyed by
+// the §6.1 tag table (6 panel + 4 slot + 4 state + CollectionDelta +
+// Action/ActionAck + ServerCall/ServerReply + Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
 // recursively holds inner UiPayload variants but rejects nested Batch.
 // =============================================================================
 
+use crate::protocol::wire_union::prealloc;
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use super::action::{Action, ActionAck};
+use super::action::{Action, ActionAck, ServerCall, ServerReply};
+use super::collection::CollectionDelta;
 use super::command::Command;
 use super::event::Event;
 use super::panel::{PanelClose, PanelError, PanelOpen, PanelReady, PanelReset, PanelShell};
@@ -36,8 +38,11 @@ pub enum UiTag {
     StatePatch = 0x0121,
     StateReset = 0x0122,
     PatchRejected = 0x0123,
+    CollectionDelta = 0x0124,
     Action = 0x0130,
     ActionAck = 0x0131,
+    ServerCall = 0x0132,
+    ServerReply = 0x0133,
     Command = 0x0140,
     Event = 0x0150,
     Batch = 0x0160,
@@ -64,8 +69,11 @@ impl UiTag {
             0x0121 => Self::StatePatch,
             0x0122 => Self::StateReset,
             0x0123 => Self::PatchRejected,
+            0x0124 => Self::CollectionDelta,
             0x0130 => Self::Action,
             0x0131 => Self::ActionAck,
+            0x0132 => Self::ServerCall,
+            0x0133 => Self::ServerReply,
             0x0140 => Self::Command,
             0x0150 => Self::Event,
             0x0160 => Self::Batch,
@@ -93,8 +101,11 @@ pub enum UiPayload {
     StatePatch(StatePatch),
     StateReset(StateReset),
     PatchRejected(PatchRejected),
+    CollectionDelta(CollectionDelta),
     Action(Action),
     ActionAck(ActionAck),
+    ServerCall(ServerCall),
+    ServerReply(ServerReply),
     Command(Command),
     Event(Event),
     Batch(Batch),
@@ -117,8 +128,11 @@ impl UiPayload {
             Self::StatePatch(_) => UiTag::StatePatch,
             Self::StateReset(_) => UiTag::StateReset,
             Self::PatchRejected(_) => UiTag::PatchRejected,
+            Self::CollectionDelta(_) => UiTag::CollectionDelta,
             Self::Action(_) => UiTag::Action,
             Self::ActionAck(_) => UiTag::ActionAck,
+            Self::ServerCall(_) => UiTag::ServerCall,
+            Self::ServerReply(_) => UiTag::ServerReply,
             Self::Command(_) => UiTag::Command,
             Self::Event(_) => UiTag::Event,
             Self::Batch(_) => UiTag::Batch,
@@ -149,8 +163,11 @@ impl<C> Encode<C> for UiPayload {
             Self::StatePatch(v) => v.encode(e, ctx)?,
             Self::StateReset(v) => v.encode(e, ctx)?,
             Self::PatchRejected(v) => v.encode(e, ctx)?,
+            Self::CollectionDelta(v) => v.encode(e, ctx)?,
             Self::Action(v) => v.encode(e, ctx)?,
             Self::ActionAck(v) => v.encode(e, ctx)?,
+            Self::ServerCall(v) => v.encode(e, ctx)?,
+            Self::ServerReply(v) => v.encode(e, ctx)?,
             Self::Command(v) => v.encode(e, ctx)?,
             Self::Event(v) => v.encode(e, ctx)?,
             Self::Batch(v) => v.encode(e, ctx)?,
@@ -187,8 +204,11 @@ impl<'b, C> Decode<'b, C> for UiPayload {
             UiTag::StatePatch => Self::StatePatch(StatePatch::decode(d, ctx)?),
             UiTag::StateReset => Self::StateReset(StateReset::decode(d, ctx)?),
             UiTag::PatchRejected => Self::PatchRejected(PatchRejected::decode(d, ctx)?),
+            UiTag::CollectionDelta => Self::CollectionDelta(CollectionDelta::decode(d, ctx)?),
             UiTag::Action => Self::Action(Action::decode(d, ctx)?),
             UiTag::ActionAck => Self::ActionAck(ActionAck::decode(d, ctx)?),
+            UiTag::ServerCall => Self::ServerCall(ServerCall::decode(d, ctx)?),
+            UiTag::ServerReply => Self::ServerReply(ServerReply::decode(d, ctx)?),
             UiTag::Command => Self::Command(Command::decode(d, ctx)?),
             UiTag::Event => Self::Event(Event::decode(d, ctx)?),
             UiTag::Batch => Self::Batch(Batch::decode(d, ctx)?),
@@ -236,14 +256,10 @@ impl<C> Encode<C> for Batch {
                 ));
             }
         }
-        // Canonical: atomic(0x66..) > kind(0x64..)? No: 0x66 > 0x64. So
-        // "atomic" sorts after "members". Recompute:
-        //   "atomic"  = 0x66 61 ..
-        //   "members" = 0x67 6d ..
-        // → atomic(0x66) < members(0x67). Emit atomic first.
+        // `{0: atomic, 1: members}`.
         e.map(2)?;
-        e.str("atomic")?.bool(self.atomic)?;
-        e.str("members")?;
+        e.u8(0)?.bool(self.atomic)?;
+        e.u8(1)?;
         e.array(self.members.len() as u64)?;
         for m in &self.members {
             // Each member encoded inline as [tag, body] - same shape as UiPayload.
@@ -276,8 +292,11 @@ fn encode_payload_body<W: minicbor::encode::Write, C>(
         UiPayload::StatePatch(v) => v.encode(e, ctx),
         UiPayload::StateReset(v) => v.encode(e, ctx),
         UiPayload::PatchRejected(v) => v.encode(e, ctx),
+        UiPayload::CollectionDelta(v) => v.encode(e, ctx),
         UiPayload::Action(v) => v.encode(e, ctx),
         UiPayload::ActionAck(v) => v.encode(e, ctx),
+        UiPayload::ServerCall(v) => v.encode(e, ctx),
+        UiPayload::ServerReply(v) => v.encode(e, ctx),
         UiPayload::Command(v) => v.encode(e, ctx),
         UiPayload::Event(v) => v.encode(e, ctx),
         UiPayload::Batch(_) => Err(minicbor::encode::Error::message(
@@ -288,63 +307,49 @@ fn encode_payload_body<W: minicbor::encode::Write, C>(
 
 impl<'b, C> Decode<'b, C> for Batch {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut atomic: Option<bool> = None;
-        let mut members: Option<Vec<BatchMember>> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "atomic" => atomic = Some(d.bool()?),
-                "members" => {
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    if (n as usize) > BATCH_MAX_MEMBERS {
-                        return Err(minicbor::decode::Error::message(
-                            "Batch.members exceeds BATCH_MAX_MEMBERS (64)",
-                        ));
-                    }
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        let n2 = d.array()?.ok_or_else(|| {
-                            minicbor::decode::Error::message("indefinite-length array forbidden")
-                        })?;
-                        if n2 != 2 {
-                            return Err(minicbor::decode::Error::message(
-                                "BatchMember MUST be [tag, body]",
-                            ));
-                        }
-                        let tag_raw = d.u16()?;
-                        let tag = UiTag::from_u16(tag_raw).ok_or_else(|| {
-                            minicbor::decode::Error::message(
-                                "BatchMember.tag is not a known UI tag",
-                            )
-                        })?;
-                        if tag == UiTag::Batch {
-                            return Err(minicbor::decode::Error::message(
-                                "Batch may not contain another Batch as a member (§6.8)",
-                            ));
-                        }
-                        let body = decode_payload_body(tag, d, ctx)?;
-                        v.push(BatchMember { tag, body });
-                    }
-                    members = Some(v);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown Batch key: {other}"
-                    )))
-                }
-            }
+        // Both keys are required, so the map is exactly `{0: atomic, 1: members}`.
+        if d.map()? != Some(2) || d.u8()? != 0 {
+            return Err(minicbor::decode::Error::message(
+                "Batch must be the map {0: atomic, 1: members}",
+            ));
         }
-        Ok(Batch {
-            atomic: atomic
-                .ok_or_else(|| minicbor::decode::Error::message("Batch missing atomic"))?,
-            members: members
-                .ok_or_else(|| minicbor::decode::Error::message("Batch missing members"))?,
-        })
+        let atomic = d.bool()?;
+        if d.u8()? != 1 {
+            return Err(minicbor::decode::Error::message(
+                "Batch must be the map {0: atomic, 1: members}",
+            ));
+        }
+        let n = d
+            .array()?
+            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length array forbidden"))?;
+        if n > BATCH_MAX_MEMBERS as u64 {
+            return Err(minicbor::decode::Error::message(
+                "Batch.members exceeds BATCH_MAX_MEMBERS (64)",
+            ));
+        }
+        let mut members = Vec::with_capacity(prealloc(n));
+        for _ in 0..n {
+            let n2 = d.array()?.ok_or_else(|| {
+                minicbor::decode::Error::message("indefinite-length array forbidden")
+            })?;
+            if n2 != 2 {
+                return Err(minicbor::decode::Error::message(
+                    "BatchMember MUST be [tag, body]",
+                ));
+            }
+            let tag_raw = d.u16()?;
+            let tag = UiTag::from_u16(tag_raw).ok_or_else(|| {
+                minicbor::decode::Error::message("BatchMember.tag is not a known UI tag")
+            })?;
+            if tag == UiTag::Batch {
+                return Err(minicbor::decode::Error::message(
+                    "Batch may not contain another Batch as a member (§6.8)",
+                ));
+            }
+            let body = decode_payload_body(tag, d, ctx)?;
+            members.push(BatchMember { tag, body });
+        }
+        Ok(Batch { atomic, members })
     }
 }
 
@@ -368,8 +373,11 @@ fn decode_payload_body<'b, C>(
         UiTag::StatePatch => UiPayload::StatePatch(StatePatch::decode(d, ctx)?),
         UiTag::StateReset => UiPayload::StateReset(StateReset::decode(d, ctx)?),
         UiTag::PatchRejected => UiPayload::PatchRejected(PatchRejected::decode(d, ctx)?),
+        UiTag::CollectionDelta => UiPayload::CollectionDelta(CollectionDelta::decode(d, ctx)?),
         UiTag::Action => UiPayload::Action(Action::decode(d, ctx)?),
         UiTag::ActionAck => UiPayload::ActionAck(ActionAck::decode(d, ctx)?),
+        UiTag::ServerCall => UiPayload::ServerCall(ServerCall::decode(d, ctx)?),
+        UiTag::ServerReply => UiPayload::ServerReply(ServerReply::decode(d, ctx)?),
         UiTag::Command => UiPayload::Command(Command::decode(d, ctx)?),
         UiTag::Event => UiPayload::Event(Event::decode(d, ctx)?),
         UiTag::Batch => {
@@ -402,6 +410,7 @@ mod tests {
             priority: Priority::Normal,
             flags: Flags::RELIABLE,
             payload,
+            basis_seq: None,
         }
     }
 
@@ -435,6 +444,41 @@ mod tests {
             client_action_id: crate::protocol::ids::ClientActionId::from_bytes([1; 16]),
             status: ActionStatus::Ok,
         })));
+    }
+
+    /// A superseded action's acknowledgement inside a stamped envelope. The
+    /// hex is shared with `www/js/protocol/ui-envelope-wire.test.js`, which
+    /// decodes the same bytes through `decodeUiEnvelope`.
+    const SUPERSEDED_ACK_ENVELOPE_HEX: &str = "aa000101010207031829041b0000018bcfe56800055000000000000000000000000000000000080109010a82190131a60061610161700203036673656172636804500202020202020202020202020202020205a30001016a73757065727365646564021912070b1829";
+
+    fn superseded_ack_envelope() -> Envelope<UiPayload> {
+        Envelope {
+            msg_id: 7,
+            correlation_id: Some(41),
+            basis_seq: Some(41),
+            ..envelope_with(UiPayload::ActionAck(ActionAck {
+                addon_id: "a".into(),
+                panel_id: "p".into(),
+                panel_epoch: 3,
+                action_id: "search".into(),
+                client_action_id: crate::protocol::ids::ClientActionId::from_bytes([2; 16]),
+                status: ActionStatus::Rejected {
+                    reason: "superseded".into(),
+                    error_code: crate::protocol::ui::error_code::ErrorCode::ActionSuperseded
+                        .as_u16(),
+                },
+            }))
+        }
+    }
+
+    #[test]
+    fn superseded_ack_envelope_bytes_are_pinned() {
+        let env = superseded_ack_envelope();
+        let bytes = minicbor::to_vec(&env).unwrap();
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, SUPERSEDED_ACK_ENVELOPE_HEX);
+        let decoded: Envelope<UiPayload> = minicbor::decode(&bytes).unwrap();
+        assert_eq!(decoded, env);
     }
 
     #[test]
@@ -532,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_all_19_ui_variants_roundtrip() {
+    fn envelope_all_20_ui_variants_roundtrip() {
         use crate::protocol::ui::action::{ActionAck, ActionStatus};
         use crate::protocol::ui::bind::{PathSegment, StatePath};
         use crate::protocol::ui::command::Command as Cmd;
@@ -583,6 +627,8 @@ mod tests {
                 prefers_reduced_motion: false,
                 prefers_high_contrast: false,
                 assigned_epoch: 1,
+                collection_cursors: Vec::new(),
+                ui_state: Vec::new(),
             },
         }));
         rt_envelope_variant(UiPayload::PanelShell(PanelShell {
@@ -593,6 +639,14 @@ mod tests {
             slots: vec![],
             initial_state: vec![],
             initial_commands: vec![],
+            ui: None,
+            templates: Vec::new(),
+            collections: Vec::new(),
+            i18n: None,
+            shortcuts: Vec::new(),
+            palette: None,
+            client: None,
+            client_unavailable: None,
         }));
         rt_envelope_variant(UiPayload::PanelReady(PanelReady {
             addon_id: "a".into(),
@@ -611,6 +665,7 @@ mod tests {
             panel_id: "p".into(),
             panel_epoch: 1,
             reason: CloseReason::UserNavigated,
+            open_intent: None,
         }));
         rt_envelope_variant(UiPayload::PanelReset(PanelReset {
             addon_id: "a".into(),
@@ -680,6 +735,23 @@ mod tests {
             reason: PatchRejectReason::TypeMismatch,
             current_revision: None,
         }));
+        rt_envelope_variant(UiPayload::CollectionDelta(
+            crate::protocol::ui::collection::CollectionDelta {
+                addon_id: "a".into(),
+                panel_id: "p".into(),
+                panel_epoch: 1,
+                collection_id: "rows".into(),
+                base_seq: 0,
+                seq: 1,
+                upserts: vec![Value::Map(vec![(
+                    Value::Text("id".into()),
+                    Value::Text("r1".into()),
+                )])],
+                removes: vec![],
+                reset: true,
+                final_chunk: false,
+            },
+        ));
         rt_envelope_variant(UiPayload::Action(Action {
             addon_id: "a".into(),
             panel_id: "p".into(),
@@ -725,5 +797,41 @@ mod tests {
             user_gesture: true,
             client_action_id: crate::protocol::ids::ClientActionId::from_bytes([2; 16]),
         })));
+    }
+}
+
+#[cfg(test)]
+mod collection_delta_tests {
+    use super::*;
+    use crate::protocol::ui::collection::CollectionDelta;
+
+    #[test]
+    fn collection_delta_uses_tag_0x0124_and_batches() {
+        let delta = CollectionDelta {
+            addon_id: "a".into(),
+            panel_id: "p".into(),
+            panel_epoch: 2,
+            collection_id: "rows".into(),
+            base_seq: 7,
+            seq: 8,
+            upserts: vec![],
+            removes: vec!["r1".into()],
+            reset: false,
+            final_chunk: true,
+        };
+        let payload = UiPayload::CollectionDelta(delta.clone());
+        let bytes = minicbor::to_vec(&payload).unwrap();
+        // [tag, body]: 0x82, then 0x19 0x01 0x24.
+        assert_eq!(&bytes[..4], &[0x82, 0x19, 0x01, 0x24]);
+        assert_eq!(minicbor::decode::<UiPayload>(&bytes).unwrap(), payload);
+        let batch = UiPayload::Batch(Batch {
+            atomic: true,
+            members: vec![BatchMember {
+                tag: UiTag::CollectionDelta,
+                body: UiPayload::CollectionDelta(delta),
+            }],
+        });
+        let bytes = minicbor::to_vec(&batch).unwrap();
+        assert_eq!(minicbor::decode::<UiPayload>(&bytes).unwrap(), batch);
     }
 }

@@ -15,6 +15,13 @@
 //   const model = startScriptedModel({ script: helloWorldScript('hello.py') });
 //   // ... point an `openai-compatible` service at model.baseUrl ...
 //   model.stop();
+//
+//   // A long answer delivered as SSE chunks over ~15 s (see `streamSay`):
+//   const slow = startScriptedModel({ scripts: [
+//     { match: 'Pytanie:', repeat: true, steps: [streamSay(longAnswerChunks())] },
+//   ] });
+//   // slow.streams[0].chunksSent grows while the answer streams; `aborted`
+//   // turns true when the client closes the response early.
 // =============================================================================
 
 const http = require('http');
@@ -31,6 +38,34 @@ function tool(name, args) {
 }
 function say(text) {
   return { kind: 'say', text };
+}
+// A plain answer delivered piece by piece: one SSE chunk per entry of
+// `chunks`, `intervalMs` apart. A real model streams tokens for seconds; what a
+// client does WHILE an answer is still arriving (other clicks, leaving the
+// view, a cancelled request) is exactly what a one-shot answer never tests. A
+// non-streaming request gets the joined text at once.
+function streamSay(chunks, { intervalMs = 50 } = {}) {
+  if (!Array.isArray(chunks) || chunks.length === 0) {
+    throw new Error('scripted-model: streamSay needs a non-empty chunk list');
+  }
+  return { kind: 'stream', chunks, intervalMs };
+}
+
+// Chunks of a long answer, `durationMs / intervalMs` of them. Every chunk is
+// a short numbered phrase so a growing text is easy to measure. `citations`
+// are inserted verbatim at the given chunk positions - pass a marker split in
+// two (`'['` then `'7] '`) to prove a filter that works chunk by chunk.
+function longAnswerChunks({ durationMs = 15_000, intervalMs = 50, citations = {} } = {}) {
+  const count = Math.max(1, Math.round(durationMs / intervalMs));
+  const chunks = [];
+  for (let i = 0; i < count; i += 1) {
+    chunks.push(`slowo${i} `);
+    if (Object.hasOwn(citations, i)) {
+      const extra = citations[i];
+      for (const piece of Array.isArray(extra) ? extra : [extra]) chunks.push(piece);
+    }
+  }
+  return chunks;
 }
 
 // The canonical "write a program" script: look around, write the file, run it,
@@ -241,6 +276,12 @@ function bodyFor(step, id, model, request) {
       finish_reason: 'tool_calls',
     };
   }
+  if (step.kind === 'stream') {
+    return {
+      message: { role: 'assistant', content: step.chunks.join('') },
+      finish_reason: 'stop',
+    };
+  }
   return {
     message: { role: 'assistant', content: step.text },
     finish_reason: 'stop',
@@ -275,6 +316,10 @@ function startScriptedModel({
   // Every prompt the harness sent, so a spec can assert what the agent saw
   // (system prompt, tool catalogue, tool results fed back into the loop).
   const calls = [];
+  // One record per chunked answer (`streamSay`): how far it got and whether
+  // the client walked away before the end. Lets a spec prove that cancelling
+  // on the client really closed the upstream request.
+  const streams = [];
   let cursor = 0;
 
   const server = http.createServer((req, res) => {
@@ -331,6 +376,10 @@ function startScriptedModel({
 
         const id = `cmpl-${cursor}`;
         const { message, finish_reason: finish } = bodyFor(step, cursor, modelId, parsed);
+        if (step.kind === 'stream' && parsed.stream) {
+          setTimeout(() => respondChunked(res, id, step, idx), step.delayMs ?? delayMs);
+          return;
+        }
         setTimeout(() => respond(res, id, message, finish, parsed), step.delayMs ?? delayMs);
       });
       return;
@@ -369,12 +418,59 @@ function startScriptedModel({
     }));
   }
 
+  // Writes `step.chunks` as SSE, one per interval, and stops writing the moment
+  // the client closes the response - a cancelled stream must not keep a timer
+  // writing into a dead socket, and the record says when that happened.
+  function respondChunked(res, id, step, routeIdx) {
+    const record = {
+      id,
+      route: routeIdx,
+      total: step.chunks.length,
+      chunksSent: 0,
+      startedAt: Date.now(),
+      finishedAt: null,
+      aborted: false,
+      abortedAt: null,
+    };
+    streams.push(record);
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    let timer = null;
+    res.on('close', () => {
+      if (record.finishedAt != null) return;
+      record.aborted = true;
+      record.abortedAt = Date.now();
+      clearTimeout(timer);
+    });
+    const next = () => {
+      if (record.aborted) return;
+      if (record.chunksSent < step.chunks.length) {
+        const delta = record.chunksSent === 0
+          ? { role: 'assistant', content: step.chunks[0] }
+          : { content: step.chunks[record.chunksSent] };
+        res.write(chunkOf(id, modelId, delta));
+        record.chunksSent += 1;
+        timer = setTimeout(next, step.intervalMs);
+        return;
+      }
+      record.finishedAt = Date.now();
+      res.write(chunkOf(id, modelId, {}, 'stop'));
+      res.write('data: [DONE]\n\n');
+      res.end();
+    };
+    next();
+  }
+
   server.listen(port, '127.0.0.1');
 
   return {
     get port() { return server.address()?.port; },
     get baseUrl() { return `http://127.0.0.1:${server.address()?.port}/v1`; },
     get calls() { return calls; },
+    get streams() { return streams; },
     get consumed() { return cursor; },
     stop() { try { server.close(); } catch { /* already down */ } },
   };
@@ -382,4 +478,5 @@ function startScriptedModel({
 
 module.exports = {
   startScriptedModel, helloWorldScript, delegationScripts, enforcedPipelineScripts, tool, say,
+  streamSay, longAnswerChunks,
 };

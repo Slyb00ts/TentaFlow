@@ -35,7 +35,7 @@ pub struct AppState {
     pub local_node_id: Arc<str>,
     pub mesh_security: Option<Arc<crate::mesh::security::MeshSecurity>>,
     pub permission_checker: Option<Arc<crate::addon::permissions::PermissionChecker>>,
-    /// AddonManager - udostępnia ui_panels cache dla Apps menu.
+    /// AddonManager - UI actions, panel lifecycle and the Apps menu.
     /// None w testach które nie ładują WASM.
     pub addon_manager: Option<Arc<crate::addon::AddonManager>>,
     pub license: Arc<dyn LicenseChecker>,

@@ -417,6 +417,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
 
     tx.commit()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    // The writer lock goes before any post-commit hook: several of them read
+    // the applied rows back, and on a pool without readers `read()` is the
+    // writer mutex itself.
+    drop(conn);
 
     // A row that moves a partition to this node (a transfer) is acted on by the
     // replication manager's poll, which this wakes instead of leaving the row to
@@ -440,10 +444,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         crate::sla::bump_generation();
     }
     // A replicated alias must reach the router the way a local edit does, or
-    // requests keep resolving through the cache loaded before the write. The
-    // writer lock goes first: both calls read the alias table back.
+    // requests keep resolving through the cache loaded before the write.
     if rows > 0 && descriptor.kind == CoreSyncResourceKind::ModelAlias {
-        drop(conn);
         if let Some(router) = crate::routing::router::active_router() {
             router.reload_alias_cache();
             router.rebuild_catalog();
@@ -541,6 +543,24 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         crate::provider_accounts::credential_sync::spawn_reconcile(pool);
     }
     Ok(rows)
+}
+
+/// True when the operation writes an account, role or membership row. The
+/// addon permission checker keeps the admin list and the per-member expansion
+/// of group grants in memory, so an applied one must refresh it the way the
+/// local IAM handler does - otherwise a user created on another node is
+/// refused every addon action here. The inbox drain collects these and
+/// refreshes once per batch (`runtime::apply_unapplied_inbox_round`): a full
+/// reload per row made a first sync with N memberships do N reloads.
+pub(crate) fn changes_cached_identity(operation: &SyncOperation) -> bool {
+    descriptor_for_table(&operation.body.table_name).is_some_and(|descriptor| {
+        matches!(
+            descriptor.kind,
+            CoreSyncResourceKind::UserAccount
+                | CoreSyncResourceKind::UserGroup
+                | CoreSyncResourceKind::GroupMember
+        )
+    })
 }
 
 /// Returns true when `incoming` strictly exceeds the HLC currently recorded for
@@ -698,7 +718,14 @@ fn apply_addon_instance(
                     field_bool_or(operation, "admin_only", false)?,
                 ],
             )
-            .map_err(sql_error),
+            .map_err(sql_error)
+            .and_then(|written| {
+                if !field_bool_or(operation, "explicit_display_name", false)? {
+                    crate::db::migrations::restore_bundled_instance_name(tx, addon_id)
+                        .map_err(sql_error)?;
+                }
+                Ok(written)
+            }),
         ActionType::Update => tx
             .execute(
                 "UPDATE addons SET is_enabled = ?2, updated_at = datetime('now') WHERE addon_id = ?1",
@@ -6788,6 +6815,73 @@ mod tests {
         // A re-delivery of the same snapshot keeps the number it was given here.
         apply_flow_version(&tx, &flow_version_operation("v-remote", "f-1", 2)).unwrap();
         assert_eq!(number_of("v-remote"), 3);
+    }
+
+    #[test]
+    fn migration_229_repairs_bundled_defaults_and_their_ledger_replay() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run_ladder_up_to(&conn, 228);
+        conn.execute(
+            "INSERT INTO addon_packages (package_id, version, name, source, manifest_json) \
+             VALUES ('notes', '1', 'notes', 'bundled', ?1)",
+            ["[addon]\nid = 'notes'\nname = 'Notatki'\nversion = '1'"],
+        )
+        .unwrap();
+        let manifest = |id: &str, name: &str| {
+            format!("[addon]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"1\"\n# notes\n")
+        };
+        for (id, name) in [("notes-a", "notes"), ("notes-b", "Moje notatki")] {
+            conn.execute(
+                "INSERT INTO addons (addon_id, package_id, package_version, version, \
+                 name, display_name, manifest_json) VALUES (?1, 'notes', '1', '1', ?2, ?2, ?3)",
+                rusqlite::params![id, name, manifest(id, name)],
+            )
+            .unwrap();
+        }
+        crate::db::migrations::run_ladder_up_to(&conn, 229);
+        let tx = conn.transaction().unwrap();
+        let check = |id: &str, expected: &str| {
+            let row: (String, String, String, String) = tx
+                .query_row(
+                    "SELECT p.name, a.name, a.display_name, a.manifest_json FROM addons a \
+                     JOIN addon_packages p ON p.package_id = a.package_id AND p.version = a.package_version \
+                     WHERE a.addon_id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(row.0, "Notatki");
+            assert_eq!(row.1, expected);
+            assert_eq!(row.2, expected);
+            assert_eq!(row.3, manifest(id, expected));
+        };
+        check("notes-a", "Notatki");
+        check("notes-b", "Moje notatki");
+
+        let mut op = rollup_operation(
+            "notes-a",
+            field_map(&[
+                ("package_id", FieldValue::String("notes".into())),
+                ("package_version", FieldValue::String("1".into())),
+                ("version", FieldValue::String("1".into())),
+                ("name", FieldValue::String("notes".into())),
+                ("display_name", FieldValue::String("notes".into())),
+                (
+                    "manifest_json",
+                    FieldValue::String(manifest("notes-a", "notes")),
+                ),
+            ]),
+        );
+        op.body.resource_type = "core.addon_instance".into();
+        op.body.table_name = "addons".into();
+        op.body.primary_key = "addon_id".into();
+        apply_addon_instance(&tx, &op).unwrap();
+        check("notes-a", "Notatki");
+        op.body
+            .changed_fields
+            .insert("explicit_display_name".into(), FieldValue::Bool(true));
+        apply_addon_instance(&tx, &op).unwrap();
+        check("notes-a", "notes");
     }
 
     /// An operation captured before its author ran migration v218 still names

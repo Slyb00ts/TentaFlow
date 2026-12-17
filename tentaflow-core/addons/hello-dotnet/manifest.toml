@@ -1,7 +1,7 @@
 [addon]
 id = "hello-dotnet"
 name = "Hello .NET"
-version = "1.0.0"
+version = "1.0.3"
 description = "Smoke-test addon proving the .NET (NativeAOT-LLVM, wasm32-wasip1) addon toolchain: lifecycle, storage, logging, tools and a CBOR UI panel."
 category = "test"
 keywords = ["test", "dotnet", "csharp", "sdk"]

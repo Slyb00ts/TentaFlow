@@ -50,6 +50,12 @@ export function formatRelative(epochSeconds) {
     .format(diffSec >= 0 ? -value : value, unit);
 }
 
+// Apple platforms put the Mod key on Cmd; Ctrl+click is a secondary click there.
+export function isMacPlatform() {
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+  return /Mac|iPhone|iPad|iPod/i.test(p);
+}
+
 export function byId(id) {
   return document.getElementById(id);
 }

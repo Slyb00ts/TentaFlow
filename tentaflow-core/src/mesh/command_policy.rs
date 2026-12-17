@@ -63,7 +63,8 @@ pub fn required_privilege(command: &MeshCommandType) -> CommandPrivilege {
         C::CodeStudioOp { .. }
         | C::CodeStudioStreamPull { .. }
         | C::CodeStudioStreamOpen { .. }
-        | C::AppRouteOp { .. } => ActorAsserted,
+        | C::AppRouteOp { .. }
+        | C::AddonFileOpen { .. } => ActorAsserted,
 
         C::ListContainers
         | C::ListImages
@@ -85,6 +86,8 @@ pub fn required_privilege(command: &MeshCommandType) -> CommandPrivilege {
         | C::WebResearch { .. }
         | C::VectorOp { .. }
         | C::CameraRecordingsList { .. }
+        // Served only to the node that opened the session with an assertion.
+        | C::AddonFileRange { .. }
         // Authorized per acting user on the owner node; see `handle_robot_control`.
         | C::RobotControl { .. } => Peer,
     }

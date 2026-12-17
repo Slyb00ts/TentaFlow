@@ -1691,7 +1691,8 @@ const ChatScreen = {
     // Esc closes the conversation drawer first, then returns audio mode to text -
     // the keyboard way out for anyone who does not find the end-call button.
     escKeyHandler = (e) => {
-      if (e.key !== 'Escape' || document.querySelector('tf-window')) return;
+      // An Escape an open menu (or a field) already took is not for the screen.
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('tf-window')) return;
       if (byId('chat-shell')?.classList.contains('conv-open')) closeDrawer();
       else if (activeConv()?.mode === 'audio') switchMode('text');
     };

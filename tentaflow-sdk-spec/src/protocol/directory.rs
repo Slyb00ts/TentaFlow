@@ -2,10 +2,11 @@
 // File: protocol/directory.rs - directory host-function ABI payloads
 // Purpose: single source of truth for the CBOR response structs of the
 // read-only directory host functions (`directory_users_v1`,
-// `directory_groups_v1`, `directory_roles_v1`, `directory_org_v1`). Shared
-// verbatim by the core host (encode output) and the addon SDK (decode output)
-// so the wire format cannot drift. All four functions are output-only (no
-// input payload) and are scoped by the host to the calling instance's org.
+// `directory_user_v1`, `directory_groups_v1`, `directory_roles_v1`,
+// `directory_org_v1`). Shared verbatim by the core host (encode output) and the
+// addon SDK (decode output) so the wire format cannot drift. All five are
+// scoped by the host to the calling instance's org; the only input is the
+// user id of `directory_user_v1`.
 // =============================================================================
 
 use minicbor::{Decode, Encode};
@@ -14,7 +15,8 @@ use minicbor::{Decode, Encode};
 // directory_users_v1
 // -----------------------------------------------------------------------------
 
-/// One user row returned by `directory_users_v1`. Only active members of the
+/// One user row returned by `directory_users_v1` (and, alone, by
+/// `directory_user_v1`). Only active members of the
 /// caller's organization are returned; credential / SSO fields never cross
 /// the ABI. `groups` carries group IDs (`user_groups.id`), not names.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]

@@ -101,8 +101,16 @@ test('AudioCapture missing action_id throws', () => {
 test('AudioCapture unknown field key throws', () => {
   setup();
   assertThrows(() => makeEngine().render(comp(AUDIO_CAPTURE_TAG, [
-    [0, 'a'], [1, 'vad'], [9, 'nope'],
+    [0, 'a'], [1, 'vad'], [10, 'nope'],
   ])), 'unknown field rejected');
+});
+
+test('AudioCapture accepts the lane key 9 (Notes editor slot regression)', () => {
+  setup();
+  const el = mount(makeEngine().render(comp(AUDIO_CAPTURE_TAG, [
+    [0, 'onUtterance'], [1, 'vad'], [9, 'latest'],
+  ])));
+  assert(el.classList.contains('tf-audio-capture--vad'), 'rendered with lane present');
 });
 
 test('AudioCapture docked variant adds the variant class', () => {

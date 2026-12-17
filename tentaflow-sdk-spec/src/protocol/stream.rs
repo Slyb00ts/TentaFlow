@@ -18,15 +18,15 @@ use minicbor::{Decode, Decoder, Encode, Encoder};
 use crate::protocol::control::CborMap;
 use crate::protocol::ui::error_code::ErrorCode;
 
-string_enum! {
+wire_enum! {
     /// Negotiated stream kind shipped in StreamOpen.kind (§7.1).
     pub enum StreamKind {
-        LlmTokenStream = "llm_token_stream",
-        FileUpload = "file_upload",
-        FileDownload = "file_download",
-        VideoFramePreview = "video_frame_preview",
-        SearchResults = "search_results",
-        Custom = "custom",
+        LlmTokenStream = 0 => "llm_token_stream",
+        FileUpload = 1 => "file_upload",
+        FileDownload = 2 => "file_download",
+        VideoFramePreview = 3 => "video_frame_preview",
+        SearchResults = 4 => "search_results",
+        Custom = 5 => "custom",
     }
 }
 
@@ -261,6 +261,7 @@ mod tests {
             priority: Priority::Normal,
             flags: Flags::RELIABLE,
             payload,
+            basis_seq: None,
         }
     }
 

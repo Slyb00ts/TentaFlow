@@ -726,11 +726,8 @@ export class ProfilingSessionsView {
     }
     try {
       const resp = await profilingDownload({ nodeId: this.nodeId, sessionId });
-      const bytes = resp.tarballBytes instanceof Uint8Array
-        ? resp.tarballBytes
-        : new Uint8Array(resp.tarballBytes || []);
       const filename = resp.filename || `profiling-${sessionId}.tar.gz`;
-      const blob = new Blob([bytes], { type: 'application/gzip' });
+      const blob = new Blob([resp.tarballBytes], { type: 'application/gzip' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

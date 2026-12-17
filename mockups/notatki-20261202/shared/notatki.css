@@ -1,0 +1,1158 @@
+/* ===== File: notatki.css - Notatki workbench: full-height shell, panels, note list, editor prose, context panel, palette, floating layers, breakpoints ===== */
+/*
+   Builds on shared/styles.css (tokens, sidebar, .btn, .chip, .segmented, .search-box, .window). Do not restyle those here.
+
+   Zones: | TentaFlow sidebar 240 or 56 | .nt-side | .nt-work (top bar + panes) | .nt-ctx |; on phones one zone and .nt-modebar.
+   Layout state lives in attributes, never in classes:
+     .nt-shell[data-mode]         notatki | szukaj | graf | udostepnione | kosz    which pane each zone shows ([data-pane~="mode"])
+     .nt-shell[data-side]         open | closed                                    side panel
+     .nt-shell[data-ctx]          open | closed                                    context panel
+     .nt-shell[data-side-layout]  stacked | columns                                list under the tree / list beside the tree
+     .nt-shell[data-focus]        on | off                                         focus mode (mirrored to .app[data-nt-focus])
+     .nt-shell[data-zone]         side | work | ctx                                phone only: the single visible zone
+     .nt-shell[data-projects]     off                                              the Projekty addon is absent
+     .app[data-nt-nav]            expanded | collapsed                             TentaFlow sidebar: full or icon strip
+   Sizes: --nt-side, --nt-ctx, --nt-tree, --nt-list (set inline on .nt-shell while dragging), --nt-nav-h (tree/list split).
+
+   Motion: only opacity, transform and colour are animated. Panels change size instantly; their content fades or slides in.
+   Floating surfaces (menus, popovers, preview card, palette, tooltips, toasts) share ONE recipe: .nt-float / --nt-float-*.
+   Breakpoints are container queries on .screen-frame (ntframe); the toolbar adapts to .nt-work (ntwork).
+*/
+
+:root {
+  --nt-side: 288px; --nt-ctx: 312px; --nt-prose: 760px;
+  --nt-tree: 220px; --nt-list: 300px; --nt-navbar: 56px;
+  --ease: cubic-bezier(.32,.72,0,1); --ease-emph: cubic-bezier(.16,1,.3,1); --ease-exit: cubic-bezier(.7,0,.84,0);
+  --dur-fast: 120ms; --dur: 200ms; --dur-slow: 300ms;
+  /* node and marker kinds */
+  --k-note: #818cf8; --k-person: #60a5fa; --k-org: #f59e0b; --k-topic: #34d399; --k-project: #2dd4bf; --k-tag: #f472b6;
+  /* people in a note edited together: a fixed palette, one colour per person (presence ring, caret, selection) */
+  --nt-c1: #38bdf8; --nt-c2: #34d399; --nt-c3: #fbbf24; --nt-c4: #f472b6; --nt-c5: #a78bfa; --nt-c6: #fb7185;
+
+  /* derived from the tokens above and from styles.css; no new colours */
+  --nt-bar: 38px;
+  --nt-row: 74px;
+  --nt-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --nt-tint: color-mix(in srgb, var(--accent-1) 14%, transparent);
+  --nt-tint-strong: color-mix(in srgb, var(--accent-1) 24%, transparent);
+  --nt-hover: color-mix(in srgb, var(--bg-3) 70%, transparent);
+  --nt-line: color-mix(in srgb, var(--border) 70%, transparent);
+  --nt-scrim: color-mix(in srgb, var(--bg) 66%, transparent);
+  /* one surface for everything that floats above text: nearly opaque, so nothing behind stays legible even without backdrop-filter */
+  --nt-float-bg: color-mix(in srgb, var(--bg-card) 96%, transparent);
+  --nt-float-blur: blur(18px) saturate(1.3);
+  --nt-float-border: var(--border-hover);
+  --nt-float-shadow: var(--shadow-lg);
+}
+
+@keyframes ntSwap { from { opacity: .6; } to { opacity: 1; } }
+@keyframes ntFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ntSlideIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+@keyframes ntDrawerRight { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes ntDrawerLeft { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
+@keyframes ntPop { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes ntMenuIn { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ntTipIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ntToastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ntToastOut { from { opacity: 1; } to { opacity: 0; transform: translateY(4px); } }
+@keyframes ntPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes ntFlash { from { background-color: var(--nt-tint-strong); } to { background-color: transparent; } }
+
+/* =============================================================================
+   1. Full-height chain: .screen -> .screen-frame -> .app -> .main -> .nt-shell
+   Only the list, the note body and the context panel scroll; the page never does.
+   ============================================================================= */
+html { height: 100%; }
+body.nt-page { height: 100%; overflow: hidden; }
+.nt-page .screen { height: 100%; display: flex; flex-direction: column; margin: 0; padding: 0; max-width: none; }
+.nt-page .screen-header {
+  flex: 0 0 auto; align-items: center; gap: 10px; min-height: 38px; margin: 0; padding: 5px 12px;
+  border-radius: 0; border-width: 0 0 1px;
+}
+.nt-page .screen-header .num { font-size: 11px; padding: 2px 9px; flex-shrink: 0; }
+.nt-page .screen-header h2 { font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+.nt-page .screen-header .desc {
+  flex: 1 1 0; min-width: 0; max-width: none; margin-left: 0; text-align: left; font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* mockup-only controls: frame size switch and scene toggles */
+.nt-page .screen-header .frame-tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.nt-page .screen-header .segmented { padding: 2px; }
+.nt-page .screen-header .segmented button { padding: 3px 9px; font-size: 11px; }
+.nt-page .screen-header .btn-sm { padding: 3px 9px; }
+
+.nt-page .screen-frame {
+  flex: 1; min-height: 0; display: flex; border: 0; border-radius: 0; box-shadow: none;
+  container: ntframe / inline-size;
+}
+.nt-page .screen-frame.phone {
+  flex: 0 1 864px; align-self: center; width: 410px; max-width: 100%; margin: 10px auto; padding: 9px;
+  border: 1px solid var(--border-hover); border-radius: 44px; background: var(--bg-2); box-shadow: var(--shadow-lg);
+}
+.nt-page .screen-frame.phone .app { border-radius: 35px; }
+
+.nt-page .app {
+  flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden;
+  grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+}
+.nt-page .app > .sidebar { grid-column: 1; grid-row: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.nt-page .app > .main { grid-column: 2; grid-row: 1; padding: 0; min-width: 0; min-height: 0; overflow: hidden; display: flex; }
+.nt-page .mobile-bar, .nt-page .nav-scrim { display: none; }
+.nt-page .app[data-nt-focus="on"] { grid-template-columns: minmax(0, 1fr); }
+.nt-page .app[data-nt-focus="on"] > .sidebar { display: none; }
+.nt-page .app[data-nt-focus="on"] > .main { grid-column: 1; }
+
+/* Gallery pages (several fixed frames on one scrolling page, e.g. N10):
+   <body class="nt-page nt-gallery">, frames as <div class="screen-frame phone" data-view="phone"> inside .nt-gallery-row.
+   A frame with data-view keeps its size; the Desktop / Telefon switch ignores it. */
+body.nt-page.nt-gallery { height: auto; overflow: auto; }
+.nt-gallery .screen { height: auto; min-height: 100%; }
+.nt-gallery-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; padding: 24px; }
+.nt-gallery .screen-frame.phone { flex: none; width: 410px; height: 864px; margin: 0; align-self: auto; }
+.nt-gallery-caption { margin-top: 10px; text-align: center; font-size: 12px; color: var(--text-3); }
+
+@media (max-width: 900px) {
+  .nt-page .screen-header { display: none; }
+  .nt-page .screen-frame.phone { flex: 1; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; }
+  .nt-page .screen-frame.phone .app { border-radius: 0; }
+}
+
+/* =============================================================================
+   2. Shell grid and shared primitives
+   ============================================================================= */
+.nt-shell {
+  --_side: var(--nt-side); --_ctx: var(--nt-ctx);
+  flex: 1; min-width: 0; min-height: 0; position: relative; display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--_side) minmax(0, 1fr) var(--_ctx);
+  font-size: 13px; line-height: 1.45; color: var(--text);
+}
+.nt-shell > * { grid-row: 1; min-width: 0; min-height: 0; }
+.nt-shell > .nt-side { grid-column: 1; }
+.nt-shell > .nt-work { grid-column: 2; }
+.nt-shell > .nt-ctx { grid-column: 3; }
+.nt-shell > .nt-scrim, .nt-shell > .nt-modebar { display: none; }
+/* list beside the tree: the panel is as wide as its two columns */
+.nt-shell[data-side-layout="columns"] { --_side: calc(var(--nt-tree) + var(--nt-list)); }
+.nt-shell.is-resizing { user-select: none; cursor: col-resize; }
+.nt-shell.is-resizing[data-drag="nav"] { cursor: row-resize; }
+.nt-shell.is-dragging-note .nt-nav [data-scope] { transition: none; }
+.nt-shell ::selection, .nt-layer ::selection { background: color-mix(in srgb, var(--accent-1) 42%, transparent); }
+.nt-shell :focus-visible, .nt-layer :focus-visible, .nt-palette :focus-visible { outline: 2px solid var(--accent-1); outline-offset: -2px; }
+.nt-shell a:not([class]) { color: inherit; }
+/* text fields show focus on their box, not on the bare input */
+.nt-shell input:focus-visible, .nt-shell textarea:focus-visible, .nt-layer input:focus-visible, .nt-layer textarea:focus-visible,
+.nt-palette input:focus-visible, .nt-title:focus-visible, .nt-prose:focus-visible { outline: none; }
+.nt-shell .search-box { min-width: 0; }
+.nt-shell [data-phone="only"] { display: none; }
+.nt-scroll, .nt-nav, .nt-list, .nt-doc, .nt-ctx-body, .nt-pal-list { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+/* One rule set decides which pane a zone shows. A pane lists its modes: data-pane="notatki kosz". */
+/* Entry animations of containers use fill-mode backwards: a finished animation that stays applied (both / forwards) turns the
+   container into a backdrop root, and backdrop-filter on anything floating inside it stops blurring what lies behind. */
+.nt-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; animation: ntSwap var(--dur-fast) var(--ease) backwards; }
+.nt-shell[data-mode="notatki"] [data-pane]:not([data-pane~="notatki"]),
+.nt-shell[data-mode="szukaj"] [data-pane]:not([data-pane~="szukaj"]),
+.nt-shell[data-mode="graf"] [data-pane]:not([data-pane~="graf"]),
+.nt-shell[data-mode="udostepnione"] [data-pane]:not([data-pane~="udostepnione"]),
+.nt-shell[data-mode="kosz"] [data-pane]:not([data-pane~="kosz"]) { display: none; }
+
+/* Corrections on top of shared/styles.css (kept as a verbatim copy, so they live here):
+   - the hidden attribute must win over any class that sets display (.btn, .chip, .segmented, .nt-pane ...);
+   - .btn:hover repaints every button, which wiped the gradient of a hovered primary button;
+   - the toggle knob moved by animating `left`; motion in this set is opacity, transform and colour only. */
+.nt-page [hidden] { display: none !important; }
+.nt-page .btn-primary:hover { background: var(--gradient-accent); border-color: transparent; color: white; }
+.nt-page .toggle { transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.nt-page .toggle::after { transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.nt-page .toggle.on::after { left: 2px; transform: translateX(16px); }
+
+/* data-projects="off" on the shell: the Projekty addon is not installed, nothing may mention a project.
+   Rendered parts (header chip, Info row, preview card, mini-graph, row markers) are left out by notatki.js;
+   static markup is hidden here, and a screen marks anything else of its own with data-projects-only. */
+.nt-shell[data-projects="off"] [data-nt="project"], .nt-shell[data-projects="off"] .nt-sec[data-sec="projects"],
+.nt-shell[data-projects="off"] [data-scope^="project:"], .nt-shell[data-projects="off"] [data-list-filter="flag:project"],
+.nt-shell[data-projects="off"] [data-projects-only] { display: none; }
+
+/* Icon button used in headers, tab strip, note head */
+.nt-icon-btn {
+  width: 28px; height: 28px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text-3); cursor: pointer; font: inherit; text-decoration: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-icon-btn:hover { background: var(--bg-3); color: var(--text); }
+.nt-icon-btn:active { transform: scale(.94); }
+.nt-icon-btn.on, .nt-icon-btn[aria-pressed="true"] { background: var(--nt-tint); color: var(--text); }
+.nt-icon-btn .icon { width: 15px; height: 15px; }
+/* collapse buttons inside a panel header never look pressed: the panel being visible already says so */
+.nt-side-head .nt-icon-btn[aria-pressed="true"], .nt-ctx-head .nt-icon-btn[aria-pressed="true"] { background: transparent; color: var(--text-3); }
+.nt-side-head .nt-icon-btn[aria-pressed="true"]:hover, .nt-ctx-head .nt-icon-btn[aria-pressed="true"]:hover { background: var(--bg-3); color: var(--text); }
+.nt-icon-btn.is-accent { color: var(--k-note); background: var(--nt-tint); }
+.nt-icon-btn.is-accent:hover { background: var(--nt-tint-strong); color: var(--text); }
+
+.nt-kbd, .nt-shell kbd, .nt-layer kbd, .nt-palette kbd {
+  font: 600 11px/1 var(--nt-mono); padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-3); color: var(--text-3); white-space: nowrap;
+}
+
+/* Kind dots and avatars: colours come from the --k-* tokens */
+.nt-kdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--_k, var(--k-note)); }
+[data-kind="note"] { --_k: var(--k-note); } [data-kind="person"] { --_k: var(--k-person); } [data-kind="org"] { --_k: var(--k-org); }
+[data-kind="topic"] { --_k: var(--k-topic); } [data-kind="project"] { --_k: var(--k-project); } [data-kind="tag"] { --_k: var(--k-tag); }
+.nt-av {
+  width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; display: inline-grid; place-items: center;
+  font-size: 10px; font-weight: 800; text-transform: uppercase;
+  color: var(--_k, var(--k-person)); background: color-mix(in srgb, var(--_k, var(--k-person)) 24%, var(--bg-3));
+}
+.nt-av[data-tone="brand"] { background: var(--gradient-accent); color: white; }
+.nt-av[data-tone="person"] { --_k: var(--k-person); } .nt-av[data-tone="topic"] { --_k: var(--k-topic); }
+.nt-av[data-tone="org"] { --_k: var(--k-org); } .nt-av[data-tone="tag"] { --_k: var(--k-tag); }
+.nt-av.is-group { border-radius: 7px; --_k: var(--k-note); }
+.nt-av.is-lg { width: 30px; height: 30px; font-size: 11px; }
+.nt-avs { display: inline-flex; }
+.nt-avs .nt-av { box-shadow: 0 0 0 2px var(--bg); }
+.nt-avs .nt-av + .nt-av { margin-left: -2px; }
+.nt-chip-project { color: var(--k-project); background: color-mix(in srgb, var(--k-project) 10%, transparent); border-color: color-mix(in srgb, var(--k-project) 34%, transparent); }
+.nt-chip-btn { cursor: pointer; font-family: inherit; transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.nt-chip-btn:hover { border-color: var(--border-hover); color: var(--text); }
+
+/* Resize handles sit on the inner edge of the panel they resize */
+.nt-resize { position: absolute; z-index: 9; touch-action: none; }
+.nt-resize::after { content: ''; position: absolute; background: var(--accent-1); opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+.nt-resize:hover::after, .nt-resize:focus-visible::after, .nt-resize.is-active::after { opacity: 1; }
+.nt-resize[data-resize="side"], .nt-resize[data-resize="ctx"] { top: 0; bottom: 0; width: 7px; cursor: col-resize; }
+.nt-resize[data-resize="side"] { right: -4px; }
+.nt-resize[data-resize="ctx"] { left: -4px; }
+.nt-resize[data-resize="side"]::after, .nt-resize[data-resize="ctx"]::after { top: 0; bottom: 0; left: 3px; width: 2px; }
+.nt-resize[data-resize="nav"] { position: relative; flex: 0 0 7px; margin: -3px 0; cursor: row-resize; }
+.nt-resize[data-resize="nav"]::after { left: 0; right: 0; top: 3px; height: 2px; }
+.nt-resize:focus-visible { outline: none; }
+
+/* =============================================================================
+   3. Platform sidebar as an icon strip, mode buttons, phone mode bar
+   ============================================================================= */
+/* The TentaFlow sidebar collapses to a 56 px strip: logo mark, icons with tooltips, avatar. The width changes at once,
+   the content fades in. A platform control: its button sits in the sidebar itself and the state is ONE platform-level key
+   (.app[data-nt-nav], localStorage tentaflow.sidebar). */
+.nt-page .sidebar .logo { gap: 9px; padding: 0 12px 16px 18px; }
+.nt-page .sidebar .logo .name { flex: 1; min-width: 0; }
+.nt-nav-mark {
+  width: 26px; height: 26px; flex-shrink: 0; border-radius: 8px; display: grid; place-items: center;
+  background: var(--gradient-accent); color: white; font-size: 14px; font-weight: 800;
+}
+.nt-page .sidebar .nt-icon-btn { color: var(--text-3); }
+.nt-page .sidebar .nt-icon-btn[aria-pressed="true"] { background: transparent; }
+.nt-page .sidebar .nt-icon-btn:hover { background: var(--bg-3); color: var(--text); }
+.nt-page .app[data-nt-nav="expanded"] > .sidebar > * { animation: ntFade var(--dur-fast) var(--ease) backwards; }
+@container ntframe (min-width: 1023px) {
+  .nt-page .app[data-nt-nav="collapsed"] { grid-template-columns: var(--nt-navbar) minmax(0, 1fr); }
+  .nt-page .app[data-nt-nav="collapsed"] > .sidebar { padding: 12px 0 10px; align-items: center; overflow-x: hidden; scrollbar-width: none; }
+  .nt-page .app[data-nt-nav="collapsed"] > .sidebar > * { animation: ntSwap var(--dur-fast) var(--ease) backwards; }
+  .app[data-nt-nav="collapsed"] .sidebar .logo { flex-direction: column; gap: 8px; padding: 0 0 10px; }
+  .app[data-nt-nav="collapsed"] .sidebar .logo .name, .app[data-nt-nav="collapsed"] .sidebar .nt-nav-text,
+  .app[data-nt-nav="collapsed"] .sidebar .heading, .app[data-nt-nav="collapsed"] .sidebar .user-chip > div:not(.avatar) { display: none; }
+  .app[data-nt-nav="collapsed"] .sidebar .nav-section { width: 100%; padding: 6px 0 0; margin: 0 0 6px; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .app[data-nt-nav="collapsed"] .sidebar .nav-item { width: 38px; height: 34px; padding: 0; margin: 0; justify-content: center; border-left: 0; }
+  .app[data-nt-nav="collapsed"] .sidebar .nav-item .icon { width: 17px; height: 17px; }
+  .app[data-nt-nav="collapsed"] .sidebar .nav-item.active { box-shadow: inset 2px 0 0 var(--accent-1); }
+  .app[data-nt-nav="collapsed"] .sidebar .footer { width: 100%; padding: 10px 0 0; display: flex; justify-content: center; }
+  .app[data-nt-nav="collapsed"] .sidebar .user-chip { padding: 0; }
+}
+
+/* Buttons that switch the mode ([data-mode-set]) look pressed while their mode is on */
+.nt-shell[data-mode="szukaj"] .nt-icon-btn[data-mode-set="szukaj"],
+.nt-shell[data-mode="graf"] .nt-icon-btn[data-mode-set="graf"] { background: var(--nt-tint); color: var(--text); }
+
+/* Phone only: the bottom mode bar. On wider frames the same entry points are in the top bar and in the tree. */
+.nt-modebar-btn {
+  position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0;
+  border: 0; background: transparent; color: var(--text-3); cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-modebar-btn .icon { width: 18px; height: 18px; }
+.nt-modebar-btn::before {
+  content: ''; position: absolute; left: 30%; right: 30%; top: 0; height: 2px; border-radius: 2px; background: var(--accent-1);
+  opacity: 0; transform: scaleX(.4); transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.nt-shell[data-mode="notatki"] .nt-modebar-btn[data-mode-set="notatki"], .nt-shell[data-mode="szukaj"] .nt-modebar-btn[data-mode-set="szukaj"],
+.nt-shell[data-mode="graf"] .nt-modebar-btn[data-mode-set="graf"], .nt-shell[data-mode="udostepnione"] .nt-modebar-btn[data-mode-set="udostepnione"],
+.nt-shell[data-mode="kosz"] .nt-modebar-btn[data-mode-set="kosz"] { color: var(--text); background: var(--nt-tint); }
+.nt-shell[data-mode="notatki"] .nt-modebar-btn[data-mode-set="notatki"]::before, .nt-shell[data-mode="szukaj"] .nt-modebar-btn[data-mode-set="szukaj"]::before,
+.nt-shell[data-mode="graf"] .nt-modebar-btn[data-mode-set="graf"]::before, .nt-shell[data-mode="udostepnione"] .nt-modebar-btn[data-mode-set="udostepnione"]::before,
+.nt-shell[data-mode="kosz"] .nt-modebar-btn[data-mode-set="kosz"]::before { opacity: 1; transform: none; }
+
+/* =============================================================================
+   4. Side panel: header, collapsible sections, tree, tags, note list
+   ============================================================================= */
+.nt-side { position: relative; display: flex; flex-direction: column; background: var(--bg-2); border-right: 1px solid var(--border); }
+.nt-side > .nt-pane { animation-name: ntSlideIn; }
+.nt-side-head {
+  flex: 0 0 var(--nt-bar); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--border);
+}
+.nt-side-head.has-back { padding-left: 6px; }
+.nt-side-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-side-sub { padding: 10px 14px 0; font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.nt-side-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.nt-side-foot .btn { margin-left: auto; flex-shrink: 0; }
+.nt-side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 12px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+/* "Jump to" field: looks like an input, opens the palette */
+.nt-jump {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; height: 30px; margin: 10px 10px 4px; padding: 0 6px 0 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input); color: var(--text-3);
+  font: inherit; font-size: 12px; cursor: text; text-align: left;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.nt-jump:hover { border-color: var(--border-hover); color: var(--text-2); }
+.nt-jump .icon { width: 14px; height: 14px; }
+.nt-jump span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.nt-nav { flex: 0 1 auto; max-height: var(--nt-nav-h, 43%); overflow-y: auto; padding: 4px 6px 8px; }
+.nt-nav > * { flex-shrink: 0; }
+/* a scrolling zone with more content below fades out at its bottom edge, so a cut row reads as "scroll", not as a glitch;
+   notatki.js keeps data-more in sync with the scroll position */
+.nt-nav[data-more="true"], .nt-side-scroll[data-more="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 34px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 34px), transparent);
+}
+.nt-sec + .nt-sec { margin-top: 2px; }
+.nt-sec-head {
+  width: 100%; height: 26px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 4px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-3); cursor: pointer; font: inherit; font-size: 10px; font-weight: 800;
+  letter-spacing: .1em; text-transform: uppercase; text-align: left;
+  transition: color var(--dur-fast) var(--ease);
+}
+.nt-sec-head:hover { color: var(--text-2); }
+.nt-sec-head .icon { width: 12px; height: 12px; transition: transform var(--dur-fast) var(--ease); }
+.nt-sec[data-open="false"] .nt-sec-head .icon { transform: rotate(-90deg); }
+.nt-sec[data-open="false"] .nt-sec-body { display: none; }
+.nt-sec-head .n { margin-left: auto; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* section action on the right of a header: "+" for Foldery and Tagi, an info mark for Projekty */
+.nt-sec { position: relative; }
+.nt-sec-act { position: absolute; top: 1px; right: 2px; width: 24px; height: 24px; }
+.nt-sec-act .icon { width: 14px; height: 14px; }
+.nt-sec-act.is-info { cursor: help; }
+
+.nt-nav-item {
+  --lvl: 0;
+  position: relative; width: 100%; height: 26px; display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 calc(8px + var(--lvl) * 16px); border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); cursor: pointer; font: inherit; font-size: 13px; text-align: left; text-decoration: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-nav-item .icon { width: 15px; height: 15px; color: var(--text-3); transition: color var(--dur-fast) var(--ease); }
+.nt-nav-item:hover { background: var(--nt-hover); color: var(--text); }
+.nt-nav-item.active { background: var(--nt-tint); color: var(--text); font-weight: 600; }
+.nt-nav-item.active .icon:not(.nt-tree-toggle) { color: var(--k-note); }
+.nt-nav-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-nav-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; font-weight: 500; }
+.nt-nav-item.active .nt-nav-count { color: var(--text-2); }
+.nt-nav-item .chip { font-size: 11px; padding: 0 6px; }
+.nt-tree-toggle { width: 14px; height: 14px; margin: 0 -4px 0 -4px; border-radius: 4px; transition: transform var(--dur-fast) var(--ease); }
+.nt-tree-toggle:hover { color: var(--text); background: var(--bg-3); }
+.nt-tree-node[data-open="false"] > .nt-nav-item .nt-tree-toggle { transform: rotate(-90deg); }
+.nt-tree-node[data-open="false"] > .nt-tree-children { display: none; }
+.nt-tree-leaf { width: 14px; margin: 0 -4px; flex-shrink: 0; }
+/* row menu ("...") takes the place of the count while the pointer is on the row */
+.nt-nav-more { width: 20px; height: 20px; margin-right: -4px; flex-shrink: 0; border-radius: 5px; display: none; place-items: center; color: var(--text-3); }
+.nt-nav-more .icon { width: 14px; height: 14px; }
+.nt-nav-more:hover { background: var(--bg-3); color: var(--text); }
+.nt-nav-item:hover .nt-nav-more, .nt-nav-item:focus-visible .nt-nav-more, .nt-nav-more[aria-expanded="true"] { display: grid; }
+.nt-nav-item:hover .nt-nav-count:has(~ .nt-nav-more) { display: none; }
+/* a tree row being typed in: new folder, rename */
+.nt-nav-item.is-editing { cursor: default; background: var(--nt-hover); }
+.nt-nav-input {
+  flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--accent-1); border-radius: 5px; background: var(--bg-input);
+  color: var(--text); font: inherit; font-size: 13px; outline: none;
+}
+/* a note dragged from the list can land on a folder, a tag or a project */
+.nt-nav-item.is-drop, .nt-tagchip.is-drop { background: var(--nt-tint-strong); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-1); }
+.nt-row[draggable="true"] { -webkit-user-drag: element; }
+
+.nt-tagcloud { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 6px 6px; }
+.nt-tagchip {
+  height: 22px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px;
+  background: var(--bg-3); color: var(--text-2); cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-tagchip::before { content: '#'; color: var(--k-tag); font-weight: 800; margin-right: -4px; }
+.nt-tagchip .n { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.nt-tagchip:hover { color: var(--text); border-color: var(--border-hover); }
+.nt-tagchip.active { color: var(--text); border-color: var(--accent-1); background: var(--nt-tint); }
+.nt-chip-more { display: none; width: 14px; height: 14px; margin: 0 -3px 0 -2px; border-radius: 4px; place-items: center; color: var(--text-3); }
+.nt-chip-more .icon { width: 12px; height: 12px; }
+.nt-chip-more:hover { color: var(--text); background: var(--bg-card-hover); }
+.nt-tagchip:hover .nt-chip-more, .nt-chip-more[aria-expanded="true"] { display: grid; }
+.nt-tagchip:hover .n:has(~ .nt-chip-more) { display: none; }
+/* tags used inside the selected folder or project, offered as quick filters above the list */
+.nt-list-tags { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 8px; max-height: 52px; overflow: hidden; }
+
+/* "Lista obok drzewka": the browse pane becomes two columns, tree | list, each with its own width */
+.nt-resize[data-resize="tree"] { display: none; }
+.nt-shell[data-side-layout="columns"] .nt-browse {
+  display: grid; grid-template-columns: var(--nt-tree) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "head head" "jump list" "tree list";
+}
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-side-head { grid-area: head; }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-jump { grid-area: jump; }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-nav { grid-area: tree; max-height: none; min-height: 0; }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-listbox { grid-area: list; min-height: 0; border-top: 0; border-left: 1px solid var(--border); }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-resize[data-resize="nav"] { display: none; }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-resize[data-resize="tree"] { display: block; top: var(--nt-bar); bottom: 0; left: calc(var(--nt-tree) - 4px); width: 7px; cursor: col-resize; }
+.nt-shell[data-side-layout="columns"] .nt-browse > .nt-resize[data-resize="tree"]::after { top: 0; bottom: 0; left: 3px; width: 2px; }
+
+/* Note list block: header, filter, virtualized rows */
+.nt-listbox { flex: 1 1 0; min-height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.nt-listbox.is-solo { border-top: 0; }
+.nt-list-head { flex: 0 0 auto; display: flex; align-items: baseline; gap: 8px; padding: 9px 12px 6px 14px; }
+.nt-list-title { min-width: 0; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-list-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nt-list-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; padding: 0 8px 8px 10px; }
+.nt-filter { flex: 1; height: 28px; padding: 0 8px; gap: 6px; font-size: 12px; border-radius: 7px; transition: border-color var(--dur-fast) var(--ease); }
+.nt-filter:focus-within { border-color: var(--accent-1); }
+.nt-filter input { font-size: 12px; font-family: inherit; min-width: 0; width: 100%; }
+.nt-filter .icon { width: 13px; height: 13px; }
+.nt-filter-clear { width: 18px; height: 18px; border: 0; border-radius: 5px; background: transparent; color: var(--text-3); cursor: pointer; display: none; place-items: center; padding: 0; }
+.nt-filter-clear .icon { width: 11px; height: 11px; }
+.nt-filter.has-value .nt-filter-clear { display: grid; }
+.nt-filter-clear:hover { color: var(--text); background: var(--bg-3); }
+
+.nt-list { flex: 1; min-height: 0; position: relative; overflow-y: auto; overflow-x: hidden; outline: none; contain: strict; }
+.nt-vlist-sizer { position: relative; width: 100%; }
+.nt-row {
+  position: absolute; left: 0; right: 0; height: var(--nt-row); padding: 9px 12px 0 14px; cursor: pointer;
+  border-bottom: 1px solid var(--nt-line); contain: layout paint;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.nt-row:hover { background: var(--nt-hover); }
+.nt-row.active { background: var(--nt-tint); }
+.nt-row.active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent-1); }
+.nt-row.cursor { box-shadow: inset 0 0 0 1px var(--accent-1); }
+.nt-row-top { display: flex; align-items: center; gap: 6px; height: 18px; }
+.nt-row-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-row-marks { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.nt-row-marks .icon { width: 12px; height: 12px; color: var(--text-3); }
+.nt-row-marks .icon.is-pin { color: var(--k-note); }
+.nt-row-marks .icon.is-shared { color: var(--k-person); }
+.nt-row-date { flex-shrink: 0; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.nt-row-ex {
+  margin-top: 3px; font-size: 12px; line-height: 17px; color: var(--text-3); height: 34px; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.nt-row-ex.is-one { height: 17px; -webkit-line-clamp: 1; }
+.nt-row mark, .nt-pal-item mark { background: transparent; color: var(--text); font-weight: 800; text-decoration: underline; text-decoration-color: var(--accent-1); text-underline-offset: 3px; }
+.nt-row-ex mark { font-weight: 700; }
+/* row variants: shared-with-me (author line), trash (restore action), search result (fragment + meta) */
+.nt-row-by { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.nt-row-by .nt-av { width: 18px; height: 18px; }
+.nt-row-by .role { margin-left: auto; }
+.nt-row-acts { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 2px; opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+.nt-row:hover .nt-row-acts, .nt-row.cursor .nt-row-acts, .nt-row.active .nt-row-acts { opacity: 1; }
+.nt-row-acts .nt-icon-btn { width: 24px; height: 24px; background: var(--bg-2); }
+.nt-row-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.nt-row-meta .nt-tag { font-weight: 600; }
+
+.nt-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; text-align: center; color: var(--text-3); font-size: 12px; }
+.nt-empty .icon { width: 22px; height: 22px; margin-bottom: 4px; }
+.nt-empty b { color: var(--text-2); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.nt-empty .btn { margin-top: 6px; }
+.nt-empty.is-static { position: static; padding: 28px 16px; }
+.nt-empty[hidden] { display: none; }
+
+/* Filter blocks used by the Szukaj and Graf side panes */
+.nt-fgroup { padding: 10px 12px 2px; }
+.nt-fgroup-title { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); margin-bottom: 7px; }
+.nt-fgroup .segmented { display: flex; }
+.nt-fgroup .segmented button { flex: 1; justify-content: center; padding: 4px 8px; font-size: 11px; }
+.nt-fgroup .nt-tagcloud { padding: 0; }
+.nt-fgroup .segmented a { flex: 1; display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; border-radius: 5px; color: var(--text-2); font-size: 11px; font-weight: 600; white-space: nowrap; transition: color var(--dur-fast) var(--ease); }
+.nt-fgroup .segmented a:hover { color: var(--text); }
+.nt-check-row { display: flex; align-items: center; gap: 9px; width: 100%; height: 28px; padding: 0 2px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.nt-check-row:hover { color: var(--text); }
+.nt-check-row .nt-nav-count { margin-left: auto; }
+.nt-box { width: 15px; height: 15px; flex-shrink: 0; border: 1px solid var(--border-hover); border-radius: 4px; background: var(--bg-input); display: grid; place-items: center; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.nt-box .icon { width: 11px; height: 11px; color: white; opacity: 0; stroke-width: 3; }
+.active > .nt-box, [aria-checked="true"] > .nt-box { background: var(--accent-1); border-color: var(--accent-1); }
+.active > .nt-box .icon, [aria-checked="true"] > .nt-box .icon { opacity: 1; }
+
+/* =============================================================================
+   5. Work area: top bar (tabs + shell buttons), note head, toolbar, prose, status bar
+   ============================================================================= */
+.nt-work { position: relative; display: flex; flex-direction: column; background: var(--bg); container: ntwork / inline-size; }
+
+/* The top bar is a direct child of .nt-work and stays in every mode: side-panel toggle (while the panel is closed), tabs,
+   new note, then on the right: palette, Szukaj, Graf, focus mode, settings and the context toggle (while that panel is closed). */
+.nt-tabs { flex: 0 0 var(--nt-bar); display: flex; align-items: stretch; gap: 2px; padding: 0 6px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.nt-tabs-sep { align-self: center; width: 1px; height: 16px; margin: 0 4px; background: var(--border); flex-shrink: 0; }
+.nt-tabs .nav-toggle { display: none; }
+.nt-tabs > .nt-icon-btn { align-self: center; }
+.nt-tabs-list { flex: 0 1 auto; min-width: 0; display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; margin: 0 2px; }
+.nt-tabs-list::-webkit-scrollbar { display: none; }
+.nt-tabs-spacer { flex: 1; min-width: 4px; }
+.nt-tab {
+  position: relative; flex: 0 1 216px; min-width: 104px; display: flex; align-items: center; gap: 7px; padding: 0 5px 0 11px;
+  border-right: 1px solid var(--border); color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; user-select: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-tab:first-child { border-left: 1px solid var(--border); }
+.nt-tab > .icon { width: 13px; height: 13px; }
+.nt-tab-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-tab:hover { color: var(--text-2); background: var(--nt-hover); }
+.nt-tab.active { color: var(--text); background: var(--bg); }
+.nt-tab.active > .icon { color: var(--k-note); }
+.nt-tab.is-special { flex: 0 0 auto; min-width: 0; }
+.nt-tab.is-special > .icon { color: inherit; }
+.nt-tab.active::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent-1); }
+.nt-tab.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); }
+.nt-tab-close {
+  width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: inherit; cursor: pointer; opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-tab-close .icon { width: 12px; height: 12px; }
+.nt-tab:hover .nt-tab-close, .nt-tab.active .nt-tab-close, .nt-tab-close:focus-visible { opacity: .75; }
+.nt-tab-close:hover { opacity: 1; background: var(--bg-3); }
+/* unsaved marker replaces the close glyph until the pointer is over the tab */
+.nt-tab[data-dirty="true"]:not(:hover) .nt-tab-close { opacity: 1; }
+.nt-tab[data-dirty="true"]:not(:hover) .nt-tab-close .icon { display: none; }
+.nt-tab[data-dirty="true"]:not(:hover) .nt-tab-close::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--k-note); animation: ntPulse 1.2s ease-in-out infinite; }
+
+.nt-focusbar { display: none; }
+
+/* Editor pane; without an open note it shows an empty state */
+.nt-editor { position: relative; }
+.nt-editor > .nt-empty { display: none; }
+.nt-editor[data-empty] > .nt-empty { display: flex; }
+.nt-editor[data-empty] .nt-doc, .nt-editor[data-empty] .nt-status { visibility: hidden; }
+
+.nt-doc { flex: 1; min-height: 0; position: relative; overflow-x: hidden; overflow-y: auto; scroll-padding-top: 58px; }
+.nt-doc.is-swapping > .nt-note-head, .nt-doc.is-swapping > .nt-prose, .nt-doc.is-swapping > .nt-source { animation: ntSwap var(--dur-fast) var(--ease) backwards; }
+/* the reading column shared by the head, the body and the source view */
+.nt-note-head, .nt-prose, .nt-source, .nt-doc > .nt-banner {
+  width: min(100%, calc(var(--nt-prose) + 72px)); margin-inline: auto; padding-inline: 36px;
+}
+.nt-doc > .nt-banner { width: min(100% - 72px, var(--nt-prose)); padding-inline: 12px; margin-top: 16px; }
+
+/* Note head: one title row (title, pin at the height of the title) and one meta row. No other rows. */
+.nt-note-head { padding-top: 22px; }
+.nt-title-row { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.nt-title-row > .nt-icon-btn { margin-top: 3px; }
+.nt-title {
+  flex: 1; min-width: 0; font-size: 28px; font-weight: 800; line-height: 1.2; letter-spacing: -.015em; color: var(--text);
+  outline: none; overflow-wrap: anywhere; caret-color: var(--accent-1);
+}
+.nt-title:empty::before { content: attr(data-placeholder); color: var(--text-3); }
+.nt-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px 8px; padding-bottom: 14px; font-size: 12px; color: var(--text-2); overflow: hidden; }
+.nt-meta > * { flex: none; }
+.nt-meta-group { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+/* one line: notatki.js (fitMeta) drops these in order while the row is too narrow, and lets it wrap only as the last resort */
+.nt-meta[data-fit~="author"] .nt-author, .nt-meta[data-fit~="folder"] .nt-chip-path, .nt-meta[data-fit~="save"] .nt-save-text,
+.nt-meta[data-fit~="share"] .nt-share-text, .nt-meta[data-fit~="recipients"] [data-nt="sharing"] .nt-avs { display: none; }
+.nt-meta[data-fit~="wrap"] { flex-wrap: wrap; overflow: visible; }
+/* a wrapped row has no use for separators: one would end up hanging at the end of a line */
+.nt-meta[data-fit~="wrap"] .nt-meta-sep { display: none; }
+.nt-tag-more::before { content: none; }
+.nt-meta-group:empty { display: none; }
+.nt-meta-sep { width: 1px; height: 14px; background: var(--border); flex-shrink: 0; }
+.nt-author { font-weight: 600; color: var(--text); white-space: nowrap; }
+.nt-meta .nt-avs .nt-av { box-shadow: 0 0 0 2px var(--bg); }
+.nt-meta .btn-sm { padding: 3px 9px; }
+.nt-meta > .nt-icon-btn { margin-left: auto; }
+
+/* Live co-editing. Any element with data-nt-c="1..6" carries that person's colour in --nt-pc. */
+[data-nt-c="1"] { --nt-pc: var(--nt-c1); } [data-nt-c="2"] { --nt-pc: var(--nt-c2); } [data-nt-c="3"] { --nt-pc: var(--nt-c3); }
+[data-nt-c="4"] { --nt-pc: var(--nt-c4); } [data-nt-c="5"] { --nt-pc: var(--nt-c5); } [data-nt-c="6"] { --nt-pc: var(--nt-c6); }
+/* presence in the meta row: who else has the note open; the ring is the person's colour, the dot says "live" */
+.nt-presence { display: inline-flex; align-items: center; gap: 9px; padding-inline: 4px 5px; }
+.nt-meta .nt-presence .nt-pres {
+  position: relative; width: 20px; height: 20px; --_k: var(--nt-pc);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--nt-pc);
+}
+.nt-pres-dot { position: absolute; right: -5px; bottom: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 2px var(--bg); }
+.nt-pres[data-state="typing"] .nt-pres-dot { animation: ntPulse 1s ease-in-out infinite; }
+.nt-pres-more { display: none; font-size: 11px; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.nt-meta[data-fit~="presence"] .nt-pres ~ .nt-pres { display: none; }
+.nt-meta[data-fit~="presence"] .nt-pres-more { display: inline; }
+/* remote carets and selections: an overlay in the scrolling document, never inside the editable markup */
+.nt-collab-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; pointer-events: none; }
+.nt-rcaret { position: absolute; left: -1px; top: 0; width: 2px; border-radius: 1px; background: var(--nt-pc); transition: transform 70ms linear; }
+.nt-rcaret-flag {
+  position: absolute; left: 0; bottom: 100%; padding: 0 6px; border-radius: 4px 4px 4px 0; background: var(--nt-pc); color: var(--bg);
+  font-size: 10px; font-weight: 800; line-height: 16px; white-space: nowrap;
+  opacity: 0; transform: translateY(3px); transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.nt-rcaret.is-active .nt-rcaret-flag { opacity: 1; transform: none; }
+.nt-rcaret.is-flip .nt-rcaret-flag { left: auto; right: 0; border-radius: 4px 4px 0 4px; }
+.nt-rcaret.is-low .nt-rcaret-flag { bottom: auto; top: 100%; border-radius: 0 4px 4px 4px; }
+.nt-rcaret.is-low.is-flip .nt-rcaret-flag { border-radius: 4px 0 4px 4px; }
+.nt-rsel > i { position: absolute; left: 0; top: 0; border-radius: 2px; background: color-mix(in srgb, var(--nt-pc) 28%, transparent); }
+/* While the local user is offline (setOnline(false) puts data-net="offline" on the shell) the other people are only the
+   last known state: carets frozen and dimmed with the reason on every name flag, presence dimmed with a grey, still dot. */
+.nt-shell[data-net="offline"] .nt-collab-layer { opacity: .6; }
+.nt-shell[data-net="offline"] .nt-rcaret { transition: none; }
+.nt-shell[data-net="offline"] .nt-rcaret .nt-rcaret-flag { opacity: 1; transform: none; }
+.nt-shell[data-net="offline"] .nt-rcaret-flag::after { content: ' · brak połączenia'; font-weight: 600; }
+.nt-shell[data-net="offline"] .nt-presence .nt-pres { opacity: .55; }
+.nt-shell[data-net="offline"] .nt-presence .nt-pres-dot { background: var(--text-3); animation: none; }
+
+/* Unsent changes: the content lives only in this tab's memory, so closing the tab would lose them */
+.nt-unsent {
+  flex: none; display: flex; align-items: center; gap: 9px; padding: 5px 8px 5px 14px; font-size: 12px; line-height: 1.45; color: var(--text-2);
+  background: color-mix(in srgb, var(--warning) 11%, var(--bg-2)); border-bottom: 1px solid color-mix(in srgb, var(--warning) 34%, var(--border));
+  animation: ntFade var(--dur) var(--ease) both;
+}
+.nt-unsent > .icon { width: 15px; height: 15px; flex-shrink: 0; color: var(--warning); }
+.nt-unsent-text { flex: 1; min-width: 0; }
+.nt-unsent-text b { font-weight: 700; color: var(--text); }
+.nt-chip-folder { max-width: 220px; }
+.nt-chip-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Save state: saved | saving | offline (the only looping animation here is the "in progress" dot) */
+.nt-save { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nt-save .icon { width: 13px; height: 13px; color: var(--success); }
+.nt-save-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--k-note); }
+.nt-save[data-state="saving"] { color: var(--text-2); }
+.nt-save[data-state="saving"] .icon { display: none; }
+.nt-save[data-state="saving"] .nt-save-dot { display: block; animation: ntPulse 1s ease-in-out infinite; }
+.nt-save[data-state="offline"] { color: var(--warning); }
+.nt-save[data-state="offline"] .icon { color: var(--warning); }
+
+/* Toolbar: one row, sticky under the note head. In the row: history | paragraph style | text size | bold, italic, underline |
+   bullet, numbered, task list | link, image, table | microphone | "więcej". Everything else (strikethrough, highlight,
+   colour, wiki-link, callout, line, indents) is marked data-pri="more": never in the row, always in the "więcej" popover.
+   Width tiers: below 664 px of work width the row turns compact; only then, on very narrow work areas, the lists
+   (data-pri="2", below 520) and the inserts (data-pri="1", below 440) join the popover. */
+.nt-toolbar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-block: 1px solid var(--border); }
+.nt-toolbar-row { display: flex; align-items: center; justify-content: center; height: 40px; padding-inline: 20px; }
+.nt-tb-group { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
+.nt-tb-group + .nt-tb-group::before { content: ''; width: 1px; height: 18px; margin: 0 7px; background: var(--border); }
+.nt-tb-btn {
+  width: 28px; height: 28px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-2); cursor: pointer; font: inherit; text-decoration: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-tb-btn .icon { width: 15px; height: 15px; }
+.nt-tb-btn:hover { background: var(--bg-3); color: var(--text); }
+.nt-tb-btn:active { transform: scale(.94); }
+.nt-tb-btn.on { background: var(--nt-tint-strong); color: var(--text); }
+.nt-tb-btn[disabled] { opacity: .4; cursor: default; }
+.nt-tb-select { width: 108px; display: inline-flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 6px 0 9px; font-size: 12px; font-weight: 600; }
+.nt-tb-select > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-tb-select .icon { width: 12px; height: 12px; color: var(--text-3); }
+.nt-tb-select.is-size { width: 50px; font-weight: 800; color: var(--text); }
+.nt-tb-swatch { width: 15px; height: 15px; border-radius: 50%; background: var(--_c, var(--text)); box-shadow: 0 0 0 1px var(--border-hover); }
+.nt-tb-pop { padding: 8px; display: flex; flex-direction: column; gap: 6px; border-radius: var(--radius); animation: ntMenuIn var(--dur) var(--ease-emph) both; }
+/* the "więcej" popover reads as a menu: one labelled row per tool, groups divided by a line */
+.nt-tb-pop { min-width: 216px; padding: 5px; gap: 0; font-size: 12px; }
+.nt-tb-pop .nt-tb-group { flex-direction: column; align-items: stretch; gap: 0; }
+.nt-tb-pop .nt-tb-group::before { display: none; }
+.nt-tb-pop .nt-tb-group + .nt-tb-group { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
+.nt-tb-pop .nt-tb-btn { width: auto; height: 30px; display: flex; align-items: center; justify-content: flex-start; gap: 9px; padding: 0 9px; }
+.nt-tb-pop .nt-tb-btn:hover { background: var(--bg-card-hover); }
+
+.nt-toolbar-row [data-pri="more"] { display: none; }
+.nt-tb-more { margin-left: auto; }
+@container ntwork (max-width: 663px) {
+  .nt-toolbar-row { justify-content: flex-start; padding-inline: 8px; }
+  .nt-toolbar-row .nt-tb-btn { width: 24px; }
+  .nt-toolbar-row .nt-tb-select { width: 88px; padding: 0 3px 0 7px; gap: 2px; }
+  .nt-toolbar-row .nt-tb-select.is-size { width: 42px; }
+  .nt-toolbar-row .nt-tb-group + .nt-tb-group::before { margin: 0 4px; }
+}
+@container ntwork (max-width: 519px) { .nt-toolbar-row [data-pri="2"] { display: none; } }
+@container ntwork (max-width: 439px) { .nt-toolbar-row [data-pri="1"] { display: none; } }
+
+/* Prose: 15 px / 1.7, reading width --nt-prose */
+.nt-prose {
+  padding-top: 18px; padding-bottom: 140px; min-height: 55%; font-size: 15px; line-height: 1.7; color: var(--text);
+  outline: none; overflow-wrap: break-word; caret-color: var(--accent-1);
+}
+.nt-prose > * + * { margin-top: 12px; }
+.nt-prose p { margin-bottom: 0; }
+.nt-prose .nt-lead { color: var(--text-2); }
+.nt-prose h1 { font-size: 22px; font-weight: 800; line-height: 1.3; letter-spacing: -.01em; margin-top: 30px; }
+.nt-prose h2 { font-size: 18px; font-weight: 700; line-height: 1.35; letter-spacing: -.005em; margin-top: 28px; }
+.nt-prose h3 { font-size: 15px; font-weight: 700; line-height: 1.5; margin-top: 22px; }
+.nt-prose h1 + *, .nt-prose h2 + *, .nt-prose h3 + * { margin-top: 8px; }
+.nt-prose h1.is-flash, .nt-prose h2.is-flash, .nt-prose h3.is-flash { border-radius: 6px; animation: ntFlash 900ms var(--ease) both; }
+.nt-prose ul, .nt-prose ol { padding-left: 24px; }
+.nt-prose li + li { margin-top: 4px; }
+.nt-prose li::marker { color: var(--text-3); }
+.nt-prose strong, .nt-prose b { font-weight: 700; }
+.nt-prose s, .nt-prose strike { color: var(--text-3); }
+.nt-prose u { text-underline-offset: 3px; }
+.nt-prose mark { padding: 1px 2px; border-radius: 3px; background: color-mix(in srgb, var(--warning) 30%, transparent); color: inherit; }
+.nt-prose hr { height: 1px; margin: 24px 0; border: 0; background: var(--border); }
+.nt-prose a:not(.nt-wikilink) { color: var(--info); text-decoration: underline; text-underline-offset: 3px; }
+.nt-prose code { font: 500 13px var(--nt-mono); padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-3); color: var(--text-2); }
+.nt-prose pre, .nt-code {
+  position: relative; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-input); font: 500 13px/1.6 var(--nt-mono); color: var(--text-2); white-space: pre; tab-size: 2;
+}
+.nt-prose pre code { padding: 0; border: 0; background: transparent; font: inherit; color: inherit; }
+.nt-code[data-lang]::after { content: attr(data-lang); position: absolute; top: 7px; right: 10px; font: 700 10px var(--nt-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.nt-prose blockquote { padding: 2px 0 2px 16px; border-left: 3px solid var(--border-hover); color: var(--text-2); }
+.nt-prose blockquote cite { display: block; margin-top: 4px; font-size: 12px; font-style: normal; color: var(--text-3); }
+.nt-prose [data-size="s"] { font-size: 13px; } .nt-prose [data-size="l"] { font-size: 18px; } .nt-prose [data-size="xl"] { font-size: 22px; line-height: 1.4; }
+[data-color="accent"] { --_c: var(--k-note); } [data-color="success"] { --_c: var(--success); } [data-color="warning"] { --_c: var(--warning); }
+[data-color="danger"] { --_c: var(--danger); } [data-color="info"] { --_c: var(--info); }
+.nt-prose [data-color] { color: var(--_c); }
+
+/* Wiki-links, mentions and tags are coloured by the kind they point to */
+.nt-wikilink {
+  padding: 1px 4px; margin: 0 -1px; border-radius: 4px; color: var(--k-note); text-decoration: none; cursor: pointer;
+  /* box-decoration-break stays at slice: with clone the padding of a fragment at a line end is not counted when the line
+     is broken, so a wrapped link stuck out of the text column */
+  background: color-mix(in srgb, var(--k-note) 11%, transparent);
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-wikilink:hover, .nt-wikilink.is-hover { color: var(--text); background: color-mix(in srgb, var(--k-note) 26%, transparent); }
+.nt-wikilink.is-missing { color: var(--text-3); background: transparent; text-decoration: underline dashed; text-underline-offset: 3px; }
+.nt-mention { color: var(--k-person); font-weight: 600; white-space: nowrap; }
+.nt-tag { color: var(--k-tag); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.nt-hypo { color: var(--text-3); font-style: italic; }
+
+/* Task list: the checkbox is a pseudo-element, the state is data-checked on the item */
+.nt-prose ul.nt-tasks { padding-left: 2px; list-style: none; }
+.nt-tasks > li { position: relative; padding-left: 28px; }
+.nt-tasks > li::before {
+  content: ''; position: absolute; left: 0; top: 5px; width: 16px; height: 16px; border: 1px solid var(--border-hover); border-radius: 5px;
+  background: var(--bg-input); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.nt-tasks > li:hover::before { border-color: var(--accent-1); }
+.nt-tasks > li[data-checked="true"]::before { background: var(--accent-1); border-color: var(--accent-1); }
+.nt-tasks > li[data-checked="true"]::after {
+  content: ''; position: absolute; left: 6px; top: 8px; width: 5px; height: 9px; border: solid white; border-width: 0 2px 2px 0;
+  transform: rotate(45deg); pointer-events: none;
+}
+.nt-tasks > li[data-checked="true"] { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--border-hover); }
+
+.nt-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.nt-prose table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.nt-prose > table { border: 1px solid var(--border); }
+.nt-prose th { padding: 8px 12px; text-align: left; font-size: 12px; font-weight: 700; color: var(--text-2); background: var(--bg-2); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.nt-prose td { padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--border); }
+.nt-prose th + th, .nt-prose td + td { border-left: 1px solid var(--border); }
+.nt-prose tbody tr:last-child td { border-bottom: 0; }
+
+.nt-callout {
+  --_c: var(--info);
+  position: relative; padding: 11px 14px 12px 44px; border: 1px solid color-mix(in srgb, var(--_c) 34%, transparent);
+  border-radius: var(--radius); background: color-mix(in srgb, var(--_c) 8%, transparent);
+}
+.nt-callout[data-kind="warn"] { --_c: var(--warning); }
+.nt-callout[data-kind="tip"] { --_c: var(--success); }
+.nt-callout::before {
+  content: 'i'; position: absolute; left: 14px; top: 14px; width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--_c); color: var(--bg); font: 800 12px/1 var(--nt-mono);
+}
+.nt-callout[data-kind="warn"]::before { content: '!'; }
+.nt-callout[data-kind="tip"]::before { content: '+'; }
+.nt-callout-title { font-size: 14px; font-weight: 700; color: var(--text); }
+.nt-callout p { margin-top: 2px; font-size: 14px; line-height: 1.6; color: var(--text-2); }
+
+/* Images in the mockup are inline SVG diagrams built by data.js */
+.nt-figure { margin-block: 18px; }
+.nt-figure-canvas {
+  padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background-color: var(--bg-2);
+  background-image: radial-gradient(var(--nt-line) 1px, transparent 1px); background-size: 16px 16px;
+}
+.nt-figure figcaption { margin-top: 7px; font-size: 12px; line-height: 1.5; color: var(--text-3); text-align: center; }
+.nt-diagram { display: block; width: 100%; height: auto; font-family: inherit; }
+.nt-dg-box { fill: var(--bg-card); stroke: var(--border-hover); }
+.nt-dg-dot, .nt-dg-node { fill: var(--_k, var(--k-note)); }
+.nt-dg-node { stroke: var(--bg-2); stroke-width: 2; }
+.nt-dg-title { fill: var(--text); font-size: 14px; font-weight: 700; }
+.nt-dg-sub { fill: var(--text-3); font-size: 12px; font-weight: 500; }
+.nt-dg-edge { fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.nt-dg-zone { fill: color-mix(in srgb, var(--bg-3) 55%, transparent); stroke: var(--border-hover); stroke-dasharray: 4 5; }
+.nt-dg-zone-label { fill: var(--text-2); font-size: 12px; font-weight: 700; }
+.nt-dg-bridge { fill: none; stroke: var(--accent-1); stroke-width: 2; stroke-dasharray: 5 5; stroke-linecap: round; }
+.nt-dg-axis { fill: none; stroke: var(--border-hover); }
+.nt-dg-bar { fill: color-mix(in srgb, var(--k-note) 72%, transparent); }
+.nt-dg-bar.is-hot { fill: var(--warning); }
+
+/* Source view (markdown under the hood) and reading view */
+.nt-source { display: none; padding-top: 18px; padding-bottom: 140px; font: 500 13px/1.75 var(--nt-mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.nt-source .md-m { color: var(--k-note); }
+.nt-source .md-h { color: var(--text); font-weight: 700; }
+.nt-source .md-l { color: var(--k-note); }
+.nt-source .md-p { color: var(--k-person); }
+.nt-source .md-t { color: var(--k-tag); }
+.nt-editor[data-view="source"] .nt-prose { display: none; }
+.nt-editor[data-view="source"] .nt-source { display: block; }
+.nt-editor[data-view="source"] .nt-toolbar-row, .nt-editor[data-readonly] .nt-toolbar-row { opacity: .38; pointer-events: none; }
+.nt-editor[data-view="read"] .nt-toolbar { display: none; }
+.nt-editor[data-view="read"] .nt-tasks > li::before { cursor: default; }
+
+/* Inline notice bar: trash, shared note, offline, collision */
+.nt-banner {
+  --_c: var(--info);
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--_c) 34%, transparent);
+  border-radius: var(--radius); background: color-mix(in srgb, var(--_c) 9%, transparent); font-size: 12px; color: var(--text-2);
+}
+.nt-banner[data-tone="warn"] { --_c: var(--warning); } .nt-banner[data-tone="danger"] { --_c: var(--danger); } .nt-banner[data-tone="ok"] { --_c: var(--success); }
+.nt-banner > .icon { color: var(--_c); }
+.nt-banner b { color: var(--text); }
+.nt-banner .btn { margin-left: auto; flex-shrink: 0; }
+.nt-banner[hidden] { display: none; }
+
+.nt-status {
+  flex: 0 0 28px; display: flex; align-items: center; gap: 14px; padding: 0 5px 0 14px; overflow: hidden;
+  border-top: 1px solid var(--border); background: var(--bg-2); font-size: 11px; color: var(--text-3); white-space: nowrap;
+}
+.nt-status-item { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.nt-status-item .icon { width: 12px; height: 12px; }
+.nt-status-item b { color: var(--text-2); font-weight: 600; }
+a.nt-status-item { color: inherit; transition: color var(--dur-fast) var(--ease); }
+a.nt-status-item:hover { color: var(--text); }
+.nt-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
+.nt-dot[data-state="busy"] { background: var(--k-note); animation: ntPulse 1s ease-in-out infinite; }
+.nt-dot[data-state="warn"] { background: var(--warning); }
+.nt-dot[data-state="off"] { background: var(--text-3); }
+.nt-status-spacer { flex: 1; }
+.nt-seg { display: inline-flex; height: 20px; padding: 1px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-3); flex-shrink: 0; }
+.nt-seg button { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.nt-seg button .icon { width: 11px; height: 11px; }
+.nt-seg button:hover { color: var(--text); }
+.nt-seg button.active { background: var(--bg); color: var(--text); }
+/* the status bar sheds detail before it sheds facts: inactive view labels, then the index detail, then the secondary items */
+@container ntwork (max-width: 759px) { .nt-seg button:not(.active) span { display: none; } .nt-seg button:not(.active) { padding: 0 7px; } }
+@container ntwork (max-width: 589px) { .nt-status [data-opt] { display: none; } }
+@container ntwork (max-width: 439px) { .nt-status [data-opt2] { display: none; } .nt-seg button span { display: none; } }
+
+/* Search pane (local, instant level) */
+.nt-search-head { flex: 0 0 auto; padding: 16px 20px 10px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.nt-search-row { display: flex; align-items: center; gap: 8px; }
+.nt-search-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 1px solid var(--border-hover); border-radius: var(--radius); background: var(--bg-input); transition: border-color var(--dur-fast) var(--ease); }
+.nt-search-field:focus-within { border-color: var(--accent-1); }
+.nt-search-field .icon { color: var(--text-3); }
+.nt-search-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 15px; font-weight: 500; }
+.nt-search-info { display: flex; align-items: center; gap: 10px; margin-top: 9px; font-size: 11px; color: var(--text-3); }
+.nt-search-info b { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.nt-search-info a { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--k-note); font-weight: 600; text-decoration: none; }
+.nt-search-info a:hover { color: var(--text); }
+.nt-search-info a .icon { width: 12px; height: 12px; }
+.nt-search .nt-list { --nt-row: 88px; }
+.nt-search .nt-row { padding-inline: 20px; }
+
+/* Graph pane placeholder on screens without the WebGL engine: a 2D map of the hand-written notes */
+.nt-graph-stage { flex: 1; min-height: 0; position: relative; background: radial-gradient(ellipse at 50% 40%, var(--bg-2), var(--bg) 70%); }
+.nt-graph-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.nt-graph-note {
+  position: absolute; left: 16px; bottom: 16px; max-width: min(360px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+  border-radius: var(--radius); font-size: 12px; color: var(--text-2); line-height: 1.5;
+}
+.nt-graph-note b { color: var(--text); }
+.nt-graph-note .btn { align-self: flex-start; text-decoration: none; }
+.nt-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 11px; color: var(--text-3); }
+.nt-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* =============================================================================
+   6. Context panel
+   ============================================================================= */
+.nt-ctx { position: relative; display: flex; flex-direction: column; background: var(--bg-2); border-left: 1px solid var(--border); }
+.nt-ctx-head { flex: 0 0 var(--nt-bar); display: flex; align-items: stretch; padding: 0 5px 0 6px; border-bottom: 1px solid var(--border); }
+.nt-ctx-head > .nt-icon-btn { align-self: center; }
+.nt-ctx-tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
+.nt-ctx-tabs::-webkit-scrollbar { display: none; }
+.nt-ctx-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; background: transparent;
+  color: var(--text-3); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease);
+}
+.nt-ctx-tab .icon { width: 13px; height: 13px; }
+.nt-ctx-tab:hover { color: var(--text-2); }
+.nt-ctx-tab.active { color: var(--text); }
+.nt-ctx-tab::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent-1); opacity: 0; transform: scaleX(.5); transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.nt-ctx-tab.active::after { opacity: 1; transform: none; }
+.nt-ctx-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; animation: ntSlideIn var(--dur-fast) var(--ease) backwards; }
+.nt-ctx-pane { display: flex; flex-direction: column; gap: 16px; animation: ntSwap var(--dur-fast) var(--ease) backwards; }
+.nt-ctx-pane > * { flex-shrink: 0; }
+.nt-ctx-pane[hidden] { display: none; }
+.nt-ctx-sec-title { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.nt-ctx-sec-title .n { padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.nt-ctx-sec-title .icon { width: 12px; height: 12px; }
+.nt-ctx-list { display: flex; flex-direction: column; gap: 6px; }
+.nt-ctx-none { padding: 2px 0; font-size: 12px; color: var(--text-3); }
+
+.nt-card {
+  display: block; width: 100%; padding: 9px 11px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-card); color: inherit; cursor: pointer; font: inherit; text-align: left;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-card:hover { border-color: var(--border-hover); background: var(--bg-card-hover); }
+.nt-card-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text); }
+.nt-card-title > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-card-title .icon { width: 13px; height: 13px; color: var(--k-note); }
+.nt-card-meta { margin-top: 1px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.nt-card-snip { margin-top: 6px; font-size: 12px; line-height: 1.55; color: var(--text-2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.nt-card-snip mark { padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--k-note) 16%, transparent); color: var(--k-note); font-weight: 600; }
+.nt-card-snip mark.is-plain { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--text); }
+.nt-card-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-3); }
+.nt-card-foot .btn { margin-left: auto; }
+.nt-linkrow {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; text-align: left;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.nt-linkrow:hover { background: var(--nt-hover); color: var(--text); }
+.nt-linkrow .icon { width: 13px; height: 13px; color: var(--text-3); }
+.nt-linkrow > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-linkrow > .nt-kdot { flex: none; }
+.nt-linkrow .m { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
+
+.nt-outline { display: flex; flex-direction: column; }
+.nt-outline button {
+  --lvl: 1;
+  display: block; width: 100%; padding: 5px 8px 5px calc(10px + (var(--lvl) - 1) * 12px); border: 0; border-left: 2px solid var(--border);
+  background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; line-height: 1.4; text-align: left;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.nt-outline button:hover { color: var(--text); border-left-color: var(--border-hover); }
+.nt-outline button.active { color: var(--text); border-left-color: var(--accent-1); font-weight: 600; }
+.nt-outline button[data-level="0"] { font-weight: 700; color: var(--text); }
+
+.nt-minigraph { position: relative; height: 264px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.nt-minigraph canvas { display: block; width: 100%; height: 100%; }
+.nt-props { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 10px; font-size: 12px; }
+.nt-props dt { color: var(--text-3); }
+.nt-props dd { min-width: 0; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.nt-props dd .mono { font-family: var(--nt-mono); font-size: 11px; color: var(--text-2); }
+
+/* =============================================================================
+   7. Floating layer: tooltip, menus, preview card, toasts, palette, windows
+   ============================================================================= */
+.nt-layer { position: absolute; inset: 0; z-index: 80; overflow: hidden; pointer-events: none; font-size: 13px; }
+.nt-layer > * { position: absolute; pointer-events: auto; }
+
+/* ONE surface for everything that floats over text. The background alone (96 % opaque) keeps the text behind unreadable;
+   the blur is a refinement where backdrop-filter exists. Other screens put .nt-float on their own popups, or reuse the
+   four custom properties. */
+.nt-float, .tf-menu, .nt-tb-pop, .nt-hovercard, .nt-palette, .nt-tip, .nt-toast, .nt-graph-note {
+  background: var(--nt-float-bg); -webkit-backdrop-filter: var(--nt-float-blur); backdrop-filter: var(--nt-float-blur);
+  border: 1px solid var(--nt-float-border); box-shadow: var(--nt-float-shadow);
+}
+
+.nt-tip {
+  display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px;
+  color: var(--text); font-size: 11px; font-weight: 600; white-space: nowrap;
+  pointer-events: none; animation: ntTipIn var(--dur-fast) var(--ease) 320ms both;
+}
+.nt-tip.is-instant { animation-delay: 0ms; }
+.nt-tip.is-wide { width: 250px; padding: 8px 10px; white-space: normal; line-height: 1.5; font-weight: 500; color: var(--text-2); }
+
+.tf-menu {
+  min-width: 212px; max-width: 320px; max-height: 70%; overflow-y: auto; padding: 5px; border-radius: var(--radius); font-size: 12px;
+  animation: ntMenuIn var(--dur) var(--ease-emph) both;
+}
+.tf-menu[hidden] { display: none; }
+.tf-menu button, .tf-menu a {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); cursor: pointer; font: inherit; text-align: left; text-decoration: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.tf-menu button:hover, .tf-menu a:hover, .tf-menu button:focus-visible, .tf-menu a:focus-visible, .tf-menu button.sel { background: var(--bg-card-hover); color: var(--text); outline: none; }
+.tf-menu button > span:not([class]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-menu .icon { width: 14px; height: 14px; }
+.tf-menu kbd, .tf-menu .mn-end { margin-left: auto; }
+.tf-menu .mn-sep { height: 1px; margin: 5px 2px; background: var(--border); }
+.tf-menu .mn-label { padding: 6px 9px 3px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.tf-menu .danger { color: var(--danger); }
+.tf-menu .danger:hover, .tf-menu .danger:focus-visible { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.tf-menu .mn-check { margin-left: auto; color: var(--k-note); opacity: 0; }
+.tf-menu [aria-checked="true"] { color: var(--text); }
+.tf-menu [aria-checked="true"] .mn-check { opacity: 1; }
+.tf-menu .mn-h1 { font-size: 16px; font-weight: 800; color: var(--text); } .tf-menu .mn-h2 { font-size: 14px; font-weight: 700; color: var(--text); }
+.tf-menu .mn-h3 { font-size: 13px; font-weight: 700; color: var(--text); }
+.tf-menu .mn-size { width: 18px; font-weight: 800; color: var(--text); } .tf-menu .mn-mono { font-family: var(--nt-mono); }
+/* popover with one field and a list (add a tag, rename a tag) */
+.nt-pop { width: 264px; padding: 8px; }
+.nt-pop .mn-label { padding: 2px 4px 6px; }
+.nt-pop-field { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; border: 1px solid var(--border-hover); border-radius: 7px; background: var(--bg-input); transition: border-color var(--dur-fast) var(--ease); }
+.nt-pop-field:focus-within { border-color: var(--accent-1); }
+.nt-pop-field > span { color: var(--k-tag); font-weight: 800; }
+.nt-pop-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.nt-pop-list { margin-top: 6px; display: flex; flex-direction: column; }
+.nt-pop-list:empty { display: none; }
+.nt-pop-list .mn-end { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.nt-pop-hint { margin-top: 8px; padding: 8px 4px 2px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.5; color: var(--text-3); }
+
+.nt-hovercard {
+  width: 324px; max-width: calc(100% - 16px); padding: 12px 14px; border-radius: 12px; cursor: pointer;
+  animation: ntMenuIn var(--dur) var(--ease-emph) both;
+}
+.nt-hovercard-title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: var(--text); }
+.nt-hovercard-title .icon { width: 14px; height: 14px; color: var(--k-note); }
+.nt-hovercard-meta { margin-top: 2px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.nt-hovercard-ex { margin-top: 8px; font-size: 12px; line-height: 1.55; color: var(--text-2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.nt-hovercard-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 9px; font-size: 11px; }
+.nt-hovercard-tags .hint { margin-left: auto; color: var(--text-3); }
+
+.nt-toasts { right: 16px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.nt-toast {
+  display: flex; align-items: center; gap: 10px; max-width: 400px; padding: 8px 8px 8px 12px; border-radius: var(--radius);
+  color: var(--text); font-size: 12px; pointer-events: auto;
+  animation: ntToastIn var(--dur) var(--ease-emph) both;
+}
+.nt-toast.is-out { animation: ntToastOut var(--dur-fast) var(--ease-exit) both; }
+.nt-toast > .icon { color: var(--success); }
+.nt-toast[data-tone="warn"] > .icon { color: var(--warning); } .nt-toast[data-tone="danger"] > .icon { color: var(--danger); } .nt-toast[data-tone="info"] > .icon { color: var(--info); }
+.nt-toast-msg { flex: 1; min-width: 0; line-height: 1.45; }
+.nt-toast-undo { padding: 4px 8px; border: 0; border-radius: 6px; background: var(--nt-tint); color: var(--k-note); cursor: pointer; font: inherit; font-weight: 700; white-space: nowrap; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.nt-toast-undo:hover { background: var(--nt-tint-strong); color: var(--text); }
+.nt-toast .nt-icon-btn { width: 24px; height: 24px; }
+
+.nt-palette-backdrop {
+  position: absolute; inset: 0; z-index: 70; display: flex; justify-content: center; align-items: flex-start; padding: min(13%, 104px) 16px 16px;
+  background: var(--nt-scrim); animation: ntFade var(--dur) var(--ease) both;
+}
+.nt-palette-backdrop[hidden] { display: none; }
+.nt-palette {
+  /* the height cap follows the frame: 72% of the space under the top offset, never less than 520 px when that fits */
+  width: min(640px, 100%); max-height: min(max(520px, 72%), 100%); display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--radius-lg); font-size: 13px; color: var(--text); animation: ntPop var(--dur-slow) var(--ease-emph) both;
+}
+.nt-pal-input { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.nt-pal-input > .icon { color: var(--text-3); }
+.nt-pal-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 15px; font-weight: 500; }
+.nt-pal-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 6px; }
+.nt-pal-list > * { flex-shrink: 0; }
+.nt-pal-sec { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 10px 4px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.nt-pal-sec span { font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.nt-pal-item { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px; border-radius: 8px; color: var(--text-2); cursor: pointer; }
+.nt-pal-item > .icon { width: 15px; height: 15px; color: var(--text-3); }
+.nt-pal-item .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-pal-item .m { flex-shrink: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.nt-pal-item.sel { background: var(--nt-tint-strong); color: var(--text); }
+.nt-pal-item.sel > .icon { color: var(--k-note); }
+.nt-pal-empty { padding: 22px 12px; text-align: center; font-size: 12px; color: var(--text-3); }
+.nt-pal-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.nt-pal-foot span { display: inline-flex; align-items: center; gap: 5px; }
+
+.nt-page .window-backdrop { animation: ntFade var(--dur) var(--ease) both; }
+.nt-page .window-backdrop[hidden] { display: none; }
+.nt-page .window { animation: ntPop var(--dur-slow) var(--ease-emph) both; font-size: 13px; }
+.nt-page .window.is-sm { width: min(440px, 92%); }
+.nt-page .window-body p { color: var(--text-2); line-height: 1.6; }
+.nt-confirm-list { margin-top: 10px; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--text); }
+.nt-confirm-list li + li { margin-top: 2px; }
+.nt-confirm-list li::marker { color: var(--text-3); }
+.nt-keys { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 18px; align-items: center; font-size: 13px; }
+.nt-keys dt { color: var(--text-2); }
+.nt-keys dd { display: flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+
+/* =============================================================================
+   8. States and breakpoints (container: .screen-frame)
+   Desktop rules and phone rules never overlap: one set of visibility rules per width.
+   ============================================================================= */
+@container ntframe (min-width: 720px) {
+  .nt-shell[data-side="closed"] { --_side: 0px; }
+  .nt-shell[data-side="closed"] > .nt-side { display: none; }
+  .nt-shell[data-ctx="closed"] { --_ctx: 0px; }
+  .nt-shell[data-ctx="closed"] > .nt-ctx { display: none; }
+  /* the top bar offers "show panel" only while that panel is closed; an open panel carries the same button in its own header */
+  .nt-shell[data-side="open"] .nt-tabs [data-nt-toggle="side"], .nt-shell[data-ctx="open"] .nt-tabs [data-nt-toggle="ctx"] { display: none; }
+
+  /* Focus mode: reading column and a thin title bar, nothing else */
+  .nt-shell[data-focus="on"] { --_side: 0px; --_ctx: 0px; }
+  .nt-shell[data-focus="on"] > .nt-side, .nt-shell[data-focus="on"] > .nt-ctx,
+  .nt-shell[data-focus="on"] .nt-tabs, .nt-shell[data-focus="on"] .nt-toolbar, .nt-shell[data-focus="on"] .nt-status,
+  .nt-shell[data-focus="on"] .nt-title-row > .nt-icon-btn, .nt-shell[data-focus="on"] .nt-meta { display: none; }
+  .nt-shell[data-focus="on"] .nt-focusbar {
+    flex: 0 0 34px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--text-3); animation: ntFade var(--dur) var(--ease) backwards;
+  }
+  .nt-focusbar-title { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text-2); }
+  .nt-shell[data-focus="on"] .nt-note-head { padding-top: 40px; }
+}
+
+/* Below 1320: the context panel leaves the grid and opens as an overlay from the right */
+@container ntframe (min-width: 720px) and (max-width: 1319px) {
+  .nt-shell { --_ctx: 0px; }
+  .nt-shell > .nt-ctx {
+    grid-column: 1 / -1; position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(var(--nt-ctx), 88%);
+    box-shadow: var(--shadow-lg); animation: ntDrawerRight var(--dur) var(--ease-emph) backwards;
+  }
+  .nt-resize[data-resize="ctx"] { display: none; }
+}
+
+/* Below 1023: the TentaFlow sidebar becomes a drawer (always full width), opened from the left end of the top bar */
+@container ntframe (max-width: 1022px) {
+  .nt-page .app { grid-template-columns: minmax(0, 1fr); }
+  .nt-page .app > .main { grid-column: 1; }
+  .nt-page .app > .sidebar {
+    position: absolute; top: 0; bottom: 0; left: 0; z-index: 60; width: 272px; max-width: 86%;
+    transform: translateX(-104%); box-shadow: var(--shadow-lg); transition: transform var(--dur) var(--ease);
+  }
+  .nt-page .app.nav-open > .sidebar { transform: none; }
+  .nt-page .nav-scrim { display: block; position: absolute; inset: 0; z-index: 55; background: var(--nt-scrim); opacity: 0; pointer-events: none; transition: opacity var(--dur) var(--ease); }
+  .nt-page .app.nav-open > .nav-scrim { opacity: 1; pointer-events: auto; }
+  .nt-tabs .nav-toggle { display: inline-grid; }
+  .nt-page .sidebar [data-nt-toggle="nav"] { display: none; }
+}
+
+/* Below 860: the side panel is a drawer from the left edge */
+@container ntframe (min-width: 720px) and (max-width: 859px) {
+  .nt-shell { --_side: 0px; }
+  .nt-shell > .nt-side {
+    grid-column: 1 / -1; position: absolute; top: 0; bottom: 0; left: 0; z-index: 30; width: min(var(--nt-side), 86%);
+    box-shadow: var(--shadow-lg); animation: ntDrawerLeft var(--dur) var(--ease-emph) backwards;
+  }
+  .nt-resize[data-resize="side"] { display: none; }
+  .nt-shell[data-side="open"] > .nt-scrim, .nt-shell[data-ctx="open"] > .nt-scrim {
+    display: block; grid-column: 1 / -1; z-index: 25; background: var(--nt-scrim); animation: ntFade var(--dur) var(--ease) both;
+  }
+}
+
+/* Below 720: phone. One zone at a time (data-zone) and the bottom mode bar (.nt-modebar). */
+@container ntframe (max-width: 719px) {
+  .nt-page .app { display: flex; flex-direction: column; }
+  .nt-page .app > .main { flex: 1; }
+  .nt-page .mobile-bar { flex: 0 0 44px; display: flex; align-items: center; gap: 9px; padding: 0 12px 0 8px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+  .mobile-bar .nav-toggle { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; }
+  .mobile-bar .mb-logo { font-size: 14px; font-weight: 800; background: var(--gradient-logo); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .mobile-bar .mb-sep { color: var(--text-3); }
+  .mobile-bar .mb-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-bar .mb-avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--gradient-accent); color: white; font-size: 10px; font-weight: 800; }
+
+  .nt-shell { display: flex; flex-direction: column; }
+  .nt-shell > .nt-side, .nt-shell > .nt-work, .nt-shell > .nt-ctx { display: none; flex: 1 1 0; border: 0; }
+  .nt-shell[data-zone="side"] > .nt-side, .nt-shell[data-zone="work"] > .nt-work, .nt-shell[data-zone="ctx"] > .nt-ctx { display: flex; }
+  .nt-shell > .nt-ctx, .nt-shell > .nt-work { animation: ntSlideIn var(--dur-fast) var(--ease) backwards; }
+  .nt-shell [data-phone="hide"], .nt-shell .nt-tabs .nav-toggle, .nt-shell .nt-tabs-sep, .nt-shell .nt-resize { display: none; }
+  .nt-shell .nt-tabs [data-nt-toggle="ctx"] { display: inline-grid; }
+  .nt-shell .nt-icon-btn[data-phone="only"] { display: inline-grid; }
+
+  .nt-shell > .nt-modebar { order: 9; flex: 0 0 56px; display: flex; align-items: stretch; padding: 0 4px; background: var(--bg-2); border-top: 1px solid var(--border); }
+
+  .nt-shell .nt-nav { max-height: 42%; }
+  .nt-note-head, .nt-prose, .nt-source { padding-inline: 16px; }
+  /* the meta row wraps on phones; its menu button keeps the top right corner instead of dropping to a line of its own */
+  .nt-meta { position: relative; padding-right: 36px; }
+  .nt-meta > .nt-icon-btn { position: absolute; top: -3px; right: 0; }
+  .nt-doc > .nt-banner { width: calc(100% - 32px); }
+  .nt-title { font-size: 22px; }
+  /* the phone toolbar is the same short row as on the desktop: the tiers above move the rest under "więcej". A row
+     that still does not fit (larger touch targets over a keyboard, N10) scrolls sideways instead of sticking out. */
+  .nt-shell .nt-toolbar-row { padding-inline: 8px; overflow-x: auto; scrollbar-width: none; }
+  .nt-tab { flex: 0 0 auto; min-width: 0; max-width: 190px; }
+  .nt-toasts { left: 12px; right: 12px; bottom: 68px; align-items: stretch; }
+  .nt-palette-backdrop { padding: 8px; }
+  .nt-palette { max-height: 100%; }
+  .nt-pal-item .m { max-width: 34%; }
+  .nt-hovercard { display: none; }
+  .nt-page .window-backdrop { align-items: flex-end; }
+  .nt-page .window, .nt-page .window.is-sm { width: 100%; max-height: 90%; border-radius: 18px 18px 0 0; border-bottom: 0; }
+}
+
+/* =============================================================================
+   9. Reduced motion: every animation ends in its rest state, transitions are instant
+   ============================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .nt-pane, .nt-side > .nt-pane, .nt-ctx-body, .nt-ctx-pane, .nt-doc.is-swapping > *, .nt-tip, .tf-menu, .nt-tb-pop, .nt-hovercard,
+  .nt-toast, .nt-toast.is-out, .nt-palette-backdrop, .nt-palette, .nt-page .window-backdrop, .nt-page .window,
+  .nt-shell > .nt-ctx, .nt-shell > .nt-side, .nt-shell > .nt-work, .nt-shell > .nt-scrim, .nt-focusbar,
+  .nt-prose .is-flash, .nt-save-dot, .nt-dot, .nt-pres-dot, .nt-unsent, .nt-tab-close::before, .nt-page .app > .sidebar > * { animation: none !important; }
+  .nt-page *, .nt-page *::before, .nt-page *::after { transition-duration: .001ms !important; }
+}

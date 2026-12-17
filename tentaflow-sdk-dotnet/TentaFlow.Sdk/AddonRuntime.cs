@@ -3,12 +3,17 @@
 // module initializers, including the addon's registration), then the
 // `tentaflow_*` exports below. Buffer ownership follows the Rust addon ABI:
 // the host allocates guest memory through the exported `alloc`/`dealloc`.
+// `on_request` reads a CBOR ToolRequest and answers one CBOR Value; `on_event`
+// reads a CBOR EventDelivery (tentaflow-sdk-spec/src/protocol/export.rs).
 
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using TentaFlow.Sdk.Cbor;
+using TentaFlow.Sdk.Components;
 
 namespace TentaFlow.Sdk;
 
@@ -25,15 +30,17 @@ public abstract class AddonBase
     }
 
     /// <summary>
-    /// Tool / flow-block dispatch. `requestJson` is
-    /// {"tool": name, "params": {...}, ...}; flow blocks arrive with
-    /// tool = "block.&lt;type&gt;". Returns the response JSON.
+    /// Tool / panel-action / flow-block dispatch. Panel actions arrive with
+    /// tool = "ui.&lt;panel&gt;.&lt;action&gt;", flow blocks with
+    /// tool = "block.&lt;type&gt;" and the flow envelope as params. Returns
+    /// the reply (any CBOR value; a JSON consumer such as the LLM needs one
+    /// with a JSON form).
     /// </summary>
-    public virtual string OnRequest(string requestJson) =>
-        "{\"ok\":false,\"error\":\"addon does not handle requests\"}";
+    public virtual Value OnRequest(ToolRequest request) =>
+        Value.MapOf(("ok", Value.Bool(false)), ("error", Value.Text("addon does not handle requests")));
 
-    /// <summary>Event bus delivery for subscribed event types (JSON payload).</summary>
-    public virtual void OnEvent(string eventJson)
+    /// <summary>Event bus delivery for subscribed event types.</summary>
+    public virtual void OnEvent(EventDelivery delivery)
     {
     }
 
@@ -45,9 +52,134 @@ public abstract class AddonBase
     /// <summary>
     /// Panel open with the host-assigned epoch. Render the PanelShell here -
     /// never in OnStart - so the shell carries the epoch the host expects.
+    /// `context` is the browser's `PanelOpenContext` (Core-set user id and
+    /// epoch, locale, collection cursors) or null when the open came from no
+    /// browser or the bytes did not decode. With a cursor for a collection
+    /// the addon may answer with a `CollectionDelta` from that seq instead of
+    /// a reset.
     /// </summary>
-    public virtual void OnPanelOpen(string panelId, ulong epoch)
+    public virtual void OnPanelOpen(string panelId, ulong epoch, PanelOpenContext? context)
     {
+    }
+}
+
+/// <summary>
+/// Input of `on_request` (wire: ToolRequest {0: tool, 1: params map,
+/// 2: user_id, 3?: idempotency_key}).
+/// </summary>
+public sealed class ToolRequest
+{
+    public string Tool { get; init; } = "";
+
+    /// <summary>Text-keyed map of the call's params.</summary>
+    public Value Params { get; init; } = Value.EmptyMap();
+
+    /// <summary>User the call acts for; "system" for a call with no principal.</summary>
+    public string UserId { get; init; } = "";
+
+    /// <summary>Set only for a process-driven call: one id per dispatch.</summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>The param named `name`, or null when the call has none.</summary>
+    public Value? Param(string name)
+    {
+        foreach (var (key, value) in Params.AsMap)
+        {
+            if (key.Kind == Value.ValueKind.Text && key.AsText == name)
+            {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Decodes the export input. Unknown keys are skipped.</summary>
+    public static ToolRequest Decode(byte[] cbor)
+    {
+        var map = DecodeMap(cbor, "ToolRequest");
+        string tool = "", userId = "";
+        string? key = null;
+        Value? parameters = null;
+        foreach (var (k, v) in map)
+        {
+            switch (k.AsUInt)
+            {
+                case 0: tool = v.AsText; break;
+                case 1:
+                    parameters = v.Kind == Value.ValueKind.Map
+                        ? v
+                        : throw new FormatException("ToolRequest: params is not a map");
+                    break;
+                case 2: userId = v.AsText; break;
+                case 3: key = v.AsText; break;
+            }
+        }
+        return new ToolRequest
+        {
+            Tool = tool,
+            Params = parameters ?? Value.EmptyMap(),
+            UserId = userId,
+            IdempotencyKey = key,
+        };
+    }
+
+    internal static List<KeyValuePair<Value, Value>> DecodeMap(byte[] cbor, string what)
+    {
+        var reader = new CborReader(cbor);
+        var map = Value.Decode(reader);
+        if (!reader.AtEnd)
+        {
+            throw new FormatException($"{what}: trailing bytes");
+        }
+        return map.AsMap;
+    }
+}
+
+/// <summary>
+/// Input of `on_event` (wire: EventDelivery {0: event_type, 1: payload,
+/// 2?: source_addon, 3?: source_user, 4: timestamp_ms}).
+/// </summary>
+public sealed class EventDelivery
+{
+    public string EventType { get; init; } = "";
+    public Value Payload { get; init; } = Value.Null();
+
+    /// <summary>Publishing addon; null for a system event.</summary>
+    public string? SourceAddon { get; init; }
+
+    /// <summary>User who caused the event; null when none did.</summary>
+    public string? SourceUser { get; init; }
+
+    /// <summary>Unix time of the publish, in milliseconds.</summary>
+    public long TimestampMs { get; init; }
+
+    /// <summary>Decodes the export input. Unknown keys are skipped.</summary>
+    public static EventDelivery Decode(byte[] cbor)
+    {
+        var map = ToolRequest.DecodeMap(cbor, "EventDelivery");
+        string eventType = "";
+        string? sourceAddon = null, sourceUser = null;
+        Value payload = Value.Null();
+        long timestamp = 0;
+        foreach (var (k, v) in map)
+        {
+            switch (k.AsUInt)
+            {
+                case 0: eventType = v.AsText; break;
+                case 1: payload = v; break;
+                case 2: sourceAddon = v.AsText; break;
+                case 3: sourceUser = v.AsText; break;
+                case 4: timestamp = v.AsInt; break;
+            }
+        }
+        return new EventDelivery
+        {
+            EventType = eventType,
+            Payload = payload,
+            SourceAddon = sourceAddon,
+            SourceUser = sourceUser,
+            TimestampMs = timestamp,
+        };
     }
 }
 
@@ -84,36 +216,26 @@ internal static unsafe class Exports
         return Encoding.UTF8.GetString((byte*)ptr, len);
     }
 
+    private static byte[] ReadBytes(int ptr, int len) =>
+        ptr == 0 || len <= 0 ? System.Array.Empty<byte>() : new ReadOnlySpan<byte>((void*)ptr, len).ToArray();
+
+    /// <summary>`on_request` result code: the reply did not fit, its length is at out_len_ptr.</summary>
+    internal const int OutputBufferTooSmall = 3;
+
     /// <summary>
-    /// Writes `payload` into the host-provided output buffer and its length
-    /// into out_len_ptr (i32 LE). Returns 0, or a nonzero code when the
-    /// response does not fit.
-    ///
-    /// The host calls `tentaflow_on_request` with a FIXED 64 KiB output buffer
-    /// and bails on any nonzero return - there is no "buffer too small → retry
-    /// with required size" protocol for this guest export (verified against
-    /// tentaflow-core/src/addon/mod.rs call_tool). So a tool / flow-block
-    /// response is hard-capped at the host's 64 KiB, exactly like Rust addons.
-    /// Rather than silently truncating, we log and fail loudly (matching the
-    /// Rust addon write_response). Large UI never travels this path - panels go
-    /// through `ui_render_cbor` (Ui.Render), which the host bounds at 2 MiB with
-    /// its own buffer-too-small retry.
+    /// Writes the CBOR reply and its length (i32 LE) to out_len_ptr. Returns
+    /// 0, or <see cref="OutputBufferTooSmall"/> when it does not fit: Core
+    /// then retries with a buffer of the length written (up to 8 MiB).
     /// </summary>
-    private static int WriteResponse(string payload, int outPtr, int outCap, int outLenPtr)
+    private static int WriteResponse(Value reply, int outPtr, int outCap, int outLenPtr)
     {
-        var bytes = Encoding.UTF8.GetBytes(payload);
+        var bytes = reply.ToCborBytes();
+        *(int*)outLenPtr = bytes.Length;
         if (bytes.Length > outCap)
         {
-            SafeLogError(
-                $"on_request response is {bytes.Length} bytes but the host output " +
-                $"buffer is only {outCap} bytes - response dropped. Split large " +
-                "payloads or push data through ui_render_cbor / state instead.");
-            // Nonzero → the host bails loudly; the request fails visibly rather
-            // than the caller receiving a truncated (invalid) JSON body.
-            return LegacyAbi.ErrBufferTooSmall;
+            return OutputBufferTooSmall;
         }
         new ReadOnlySpan<byte>(bytes).CopyTo(new Span<byte>((void*)outPtr, outCap));
-        *(int*)outLenPtr = bytes.Length;
         return 0;
     }
 
@@ -176,18 +298,16 @@ internal static unsafe class Exports
     {
         try
         {
-            string request = ReadUtf8(inPtr, inLen);
-            string response = AddonRuntime.Current.OnRequest(request);
-            return WriteResponse(response, outPtr, outCap, outLenPtr);
+            var request = ToolRequest.Decode(ReadBytes(inPtr, inLen));
+            return WriteResponse(AddonRuntime.Current.OnRequest(request), outPtr, outCap, outLenPtr);
         }
         catch (Exception e)
         {
             SafeLogError($"on_request failed: {e}");
-            // Best effort: surface the failure as a JSON error envelope.
             try
             {
                 return WriteResponse(
-                    "{\"ok\":false,\"error\":\"unhandled addon exception\"}",
+                    Value.MapOf(("ok", Value.Bool(false)), ("error", Value.Text("unhandled addon exception"))),
                     outPtr, outCap, outLenPtr);
             }
             catch
@@ -202,7 +322,7 @@ internal static unsafe class Exports
     {
         try
         {
-            AddonRuntime.Current.OnEvent(ReadUtf8(ptr, len));
+            AddonRuntime.Current.OnEvent(EventDelivery.Decode(ReadBytes(ptr, len)));
             return 0;
         }
         catch (Exception e)
@@ -227,18 +347,54 @@ internal static unsafe class Exports
         }
     }
 
+    /// <summary>
+    /// Decodes the panel-open context the host passed. Empty bytes mean the
+    /// host sent none (`ctx_len == 0`); malformed bytes throw, and the export
+    /// turns that into a null context so the panel still opens.
+    /// </summary>
+    internal static PanelOpenContext? DecodePanelOpenContext(ReadOnlySpan<byte> ctx) =>
+        ctx.IsEmpty ? null : PanelOpenContext.Decode(ctx.ToArray());
+
+    // Five-argument form: Core picks the export by signature and passes the
+    // canonical CBOR `PanelOpenContext` after the epoch.
     [UnmanagedCallersOnly(EntryPoint = "tentaflow_on_panel_open")]
-    internal static int OnPanelOpen(int panelIdPtr, int panelIdLen, long epoch)
+    internal static int OnPanelOpen(int panelIdPtr, int panelIdLen, long epoch, int ctxPtr, int ctxLen)
     {
         try
         {
-            AddonRuntime.Current.OnPanelOpen(ReadUtf8(panelIdPtr, panelIdLen), (ulong)epoch);
+            PanelOpenContext? context = null;
+            if (ctxPtr != 0 && ctxLen > 0)
+            {
+                try
+                {
+                    context = DecodePanelOpenContext(new ReadOnlySpan<byte>((void*)ctxPtr, ctxLen));
+                }
+                catch (Exception e)
+                {
+                    // A context the addon cannot read must not keep the panel
+                    // closed; the addon then answers as for a fresh client.
+                    SafeLogWarn($"on_panel_open: context ignored, decode failed: {e.Message}");
+                }
+            }
+            AddonRuntime.Current.OnPanelOpen(ReadUtf8(panelIdPtr, panelIdLen), (ulong)epoch, context);
             return 0;
         }
         catch (Exception e)
         {
             SafeLogError($"on_panel_open failed: {e}");
             return 1;
+        }
+    }
+
+    private static void SafeLogWarn(string message)
+    {
+        try
+        {
+            Log.Warn(message);
+        }
+        catch
+        {
+            // Logging must never break the open itself.
         }
     }
 

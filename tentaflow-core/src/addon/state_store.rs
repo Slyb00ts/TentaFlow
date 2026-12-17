@@ -1,24 +1,8 @@
 // =============================================================================
 // File: addon/state_store.rs - host-side shared in-memory state for addons (A1)
 //
-// WHY: WASM instances are memory-isolated (no wasm-threads / shared linear
-// memory), so any state that must be shared across the service / pooled /
-// ephemeral instances of the SAME addon has to live in the HOST. Today every
-// cross-instance read/write round-trips SQLite, which does not scale to
-// thousands of robots/users. This store is the fast shared layer that sits in
-// front of (future, A2) persistence.
-//
-// SHARDING: outer `DashMap<addon_id, Arc<AddonStateShard>>` gives lock-free
-// per-addon lookup. Each addon owns its shard so different addons never
-// contend on the same lock. Critically for multi-robot: every robot is a
-// separate addon INSTANCE = its own addon_id = its own shard, so robots scale
-// horizontally without lock contention between them.
-//
-// SCOPE (A1): the store + its API + unit tests ONLY. Persistence (A2),
-// host functions (A3) and the go2 migration (A4) wire into the API exposed
-// here but are out of scope for this chunk. `take_dirty` / `load_durable`
-// are provided now for the A2 flusher; `drop_addon` for the unload/uninstall
-// call site that A4/B will wire.
+// Workers of one addon share state only within their organization. Separate
+// shards also isolate eviction, quotas, pending tombstones and load guards.
 // =============================================================================
 
 use std::collections::{HashMap, HashSet};
@@ -34,16 +18,10 @@ use parking_lot::RwLock;
 // key.len() + value.len() for every entry.
 // =============================================================================
 
-/// Maximum number of entries a single addon may hold. An addon = one shard,
-/// and for multi-robot each robot is its own addon_id, so this is a per-robot
-/// budget, not a global one. 50k live keys per addon is generous for the
-/// expected "live state" workload (telemetry snapshots, control flags, small
-/// caches) while still bounding RAM under a misbehaving addon.
+/// Maximum number of entries per organization and addon.
 pub const MAX_ENTRIES_PER_ADDON: usize = 50_000;
 
-/// Maximum total bytes (sum of key.len()+value.len() over all entries) a
-/// single addon may hold. 32 MiB per addon keeps the aggregate RAM footprint
-/// predictable even with many addons/robots resident at once.
+/// Maximum total key and value bytes per organization and addon.
 pub const MAX_BYTES_PER_ADDON: usize = 32 * 1024 * 1024;
 
 /// Maximum size of a single value. 1 MiB is large for "live state"; anything
@@ -93,6 +71,9 @@ pub enum StateStoreError {
     /// the in-RAM map already holds quota-violating data, so it is reported as
     /// a quota failure rather than a panic.
     AddonQuotaExceeded,
+    /// The addon was uninstalled ([`AddonStateStore::drop_addon`]) and not
+    /// activated since: a worker that outlived it writes nothing back.
+    AddonRemoved,
 }
 
 impl fmt::Display for StateStoreError {
@@ -108,6 +89,7 @@ impl fmt::Display for StateStoreError {
                 "addon state quota exceeded (max {} entries / {} bytes)",
                 MAX_ENTRIES_PER_ADDON, MAX_BYTES_PER_ADDON
             ),
+            StateStoreError::AddonRemoved => write!(f, "addon was uninstalled"),
         }
     }
 }
@@ -164,16 +146,12 @@ impl DirtySet {
 /// batch must NOT resurrect rows. `remark_dirty` re-arms onto THIS shard only
 /// (never recreating a shard for an uninstalled addon).
 pub(crate) struct TakenBatch {
-    addon_id: String,
+    pub(crate) scope: StateScope,
     shard: Arc<AddonStateShard>,
     set: DirtySet,
 }
 
 impl TakenBatch {
-    pub(crate) fn addon_id(&self) -> &str {
-        &self.addon_id
-    }
-
     pub(crate) fn set(&self) -> &DirtySet {
         &self.set
     }
@@ -239,13 +217,13 @@ struct AddonStateShard {
     entries: RwLock<ShardInner>,
     entry_count: AtomicUsize,
     byte_count: AtomicUsize,
-    /// Cheap "has anything to flush" signal so `dirty_addons` can skip clean
+    /// Cheap "has anything to flush" signal so `dirty_scopes` can skip clean
     /// shards without taking each shard's write lock + scanning the map. Set
     /// true (under the write lock) on every durable upsert and tombstone;
     /// cleared inside `take_dirty` once the dirty set is fully drained. Always
     /// mutated under the `entries` write lock so it stays consistent with the
     /// per-entry `dirty` flags and `dirty_deletes`. Read with `Acquire` from
-    /// `dirty_addons` (lock-free observation): a stale `false` is impossible
+    /// `dirty_scopes` (lock-free observation): a stale `false` is impossible
     /// because the producer sets it under the same lock the consumer's
     /// `take_dirty` will later take, and a stale `true` only costs one wasted
     /// `take_dirty` that returns an empty set.
@@ -301,11 +279,31 @@ impl AddonStateShard {
 // Store
 // =============================================================================
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StateScope {
+    pub addon_id: String,
+    pub org_id: String,
+}
+
+impl StateScope {
+    pub fn new(addon_id: &str, org_id: &str) -> Self {
+        Self {
+            addon_id: addon_id.to_owned(),
+            org_id: org_id.to_owned(),
+        }
+    }
+}
+
 /// Process-global shared state store for all addons. Cheap to share - the
 /// per-addon shards are `Arc`'d and the outer map is a `DashMap`. `Send+Sync`
 /// and safe under concurrent multi-thread access (that is the whole point).
 pub struct AddonStateStore {
-    shards: DashMap<String, Arc<AddonStateShard>>,
+    shards: DashMap<StateScope, Arc<AddonStateShard>>,
+    /// Addons dropped by an uninstall and not activated since. A worker lent
+    /// out across the uninstall would otherwise recreate the shard with its
+    /// next write, and the flusher would persist it again: `addon_state`
+    /// has no foreign key to stop it.
+    removed: dashmap::DashSet<String>,
 }
 
 impl Default for AddonStateStore {
@@ -318,6 +316,7 @@ impl AddonStateStore {
     pub fn new() -> Self {
         Self {
             shards: DashMap::new(),
+            removed: dashmap::DashSet::new(),
         }
     }
 
@@ -332,22 +331,22 @@ impl AddonStateStore {
     /// Look up (or lazily create) the shard for an addon. Lock-free on the
     /// common hot path (existing shard); only the first touch for an addon
     /// inserts.
-    fn shard(&self, addon_id: &str) -> Arc<AddonStateShard> {
-        if let Some(existing) = self.shards.get(addon_id) {
+    fn shard(&self, scope: &StateScope) -> Arc<AddonStateShard> {
+        if let Some(existing) = self.shards.get(scope) {
             return existing.clone();
         }
-        // entry() serializes concurrent first-touch for the same addon_id so
+        // entry() serializes concurrent first-touch for the same scope so
         // two threads can't create two shards.
         self.shards
-            .entry(addon_id.to_string())
+            .entry(scope.clone())
             .or_insert_with(|| Arc::new(AddonStateShard::new()))
             .clone()
     }
 
     /// Read a value out, cloned. Concurrent under the shard read lock. Returns
     /// `None` if the addon has no shard or the key is absent.
-    pub fn get(&self, addon_id: &str, key: &str) -> Option<Vec<u8>> {
-        let shard = self.shards.get(addon_id)?;
+    pub fn get(&self, scope: &StateScope, key: &str) -> Option<Vec<u8>> {
+        let shard = self.shards.get(scope)?;
         let inner = shard.entries.read();
         inner.map.get(key).map(|e| e.value.clone())
     }
@@ -367,7 +366,7 @@ impl AddonStateStore {
     /// `dirty=true`.
     pub fn set(
         &self,
-        addon_id: &str,
+        scope: &StateScope,
         key: &str,
         value: Vec<u8>,
         tier: Tier,
@@ -381,13 +380,27 @@ impl AddonStateStore {
         // shard cannot be closed while we hold its write lock (drop_addon must
         // take the same write lock to close it), so this terminates.
         loop {
-            let shard = self.shard(addon_id);
+            // Checked again under the write lock below; this one only keeps a
+            // removed addon from creating a shard on every refused write.
+            if self.removed.contains(&scope.addon_id) {
+                return Err(StateStoreError::AddonRemoved);
+            }
+            #[cfg(test)]
+            set_hooks::before_shard();
+            let shard = self.shard(scope);
             let mut inner = shard.entries.write();
             if inner.closed {
                 // Detached underneath us; the Arc we hold is orphaned. Drop the
                 // lock and re-resolve a live shard.
                 drop(inner);
                 continue;
+            }
+            // `drop_addon` marks the addon before it takes any shard's write
+            // lock. Seen unmarked here, its close waits for this write and
+            // discards it with the shard; a shard created after its sweep is
+            // never closed, but the mark is already set when it is locked.
+            if self.removed.contains(&scope.addon_id) {
+                return Err(StateStoreError::AddonRemoved);
             }
 
             let new_size = match Entry::size(key, &value) {
@@ -584,13 +597,13 @@ impl AddonStateStore {
     /// Remove a key. Returns true if it existed. Updates counters. If the
     /// removed entry was `Durable`, records a tombstone in `dirty_deletes` so
     /// the A2 flusher will DELETE the persisted row.
-    pub fn delete(&self, addon_id: &str, key: &str) -> bool {
+    pub fn delete(&self, scope: &StateScope, key: &str) -> bool {
         // Re-resolve loop mirrors `set`: a shard detached by a concurrent
         // `drop_addon` is orphaned, so we re-resolve. After drop the addon has
         // no key anyway; re-resolving yields a fresh empty shard → returns
         // false, which is correct (the key is gone).
         loop {
-            let Some(shard) = self.shards.get(addon_id) else {
+            let Some(shard) = self.shards.get(scope) else {
                 return false;
             };
             let shard = shard.clone();
@@ -616,13 +629,40 @@ impl AddonStateStore {
         }
     }
 
+    /// Remove a key only while it is still `Ephemeral`. Panel cleanup uses it:
+    /// a key the addon later promoted to `Durable` is no longer per-tab state.
+    /// Returns true if an ephemeral entry was removed.
+    pub fn delete_ephemeral(&self, scope: &StateScope, key: &str) -> bool {
+        loop {
+            let Some(shard) = self.shards.get(scope) else {
+                return false;
+            };
+            let shard = shard.clone();
+            let mut inner = shard.entries.write();
+            if inner.closed {
+                drop(inner);
+                continue;
+            }
+            if !matches!(inner.map.get(key), Some(e) if matches!(e.tier, Tier::Ephemeral)) {
+                return false;
+            }
+            if let Some(removed) = inner.map.remove(key) {
+                if let Some(sz) = Entry::size(key, &removed.value) {
+                    shard.entry_count.fetch_sub(1, Ordering::Relaxed);
+                    shard.byte_count.fetch_sub(sz, Ordering::Relaxed);
+                }
+            }
+            return true;
+        }
+    }
+
     /// List keys for an addon, optionally filtered by prefix. Returns
     /// `(key, value_size_bytes, tier)`. Order is unspecified. UNBOUNDED - only
     /// for internal callers/tests that know the shard is small; the host ABI
     /// path uses `list_bounded` so a 50k-key shard can never materialise a
     /// multi-megabyte response.
-    pub fn list(&self, addon_id: &str, prefix: Option<&str>) -> Vec<(String, usize, Tier)> {
-        let Some(shard) = self.shards.get(addon_id) else {
+    pub fn list(&self, scope: &StateScope, prefix: Option<&str>) -> Vec<(String, usize, Tier)> {
+        let Some(shard) = self.shards.get(scope) else {
             return Vec::new();
         };
         let inner = shard.entries.read();
@@ -649,24 +689,26 @@ impl AddonStateStore {
     /// `max_bytes` is a safe budget that the real encoded output never exceeds.
     pub fn list_bounded(
         &self,
-        addon_id: &str,
+        scope: &StateScope,
         prefix: Option<&str>,
         max_entries: usize,
         max_bytes: usize,
+        metadata: impl IntoIterator<Item = (String, usize, Tier)>,
     ) -> (Vec<(String, usize, Tier)>, bool) {
-        let Some(shard) = self.shards.get(addon_id) else {
-            return (Vec::new(), false);
-        };
-        let inner = shard.entries.read();
+        let shard = self.shards.get(scope);
+        let inner = shard.as_ref().map(|shard| shard.entries.read());
+        let matches = |key: &str| prefix.is_none_or(|p| key.starts_with(p));
+        let stored = inner
+            .iter()
+            .flat_map(|entries| entries.map.iter())
+            .filter(|(key, _)| matches(key))
+            .map(|(key, entry)| (key.clone(), entry.value.len(), entry.tier));
+        let additional = metadata.into_iter().filter(|(key, _, _)| matches(key));
 
-        let mut out: Vec<(String, usize, Tier)> = Vec::new();
+        let mut out = Vec::new();
         let mut est_bytes: usize = 0;
         let mut truncated = false;
-
-        for (k, e) in inner.map.iter() {
-            if !prefix.map(|p| k.starts_with(p)).unwrap_or(true) {
-                continue;
-            }
+        for (k, size, tier) in additional.chain(stored) {
             if out.len() >= max_entries {
                 truncated = true;
                 break;
@@ -681,16 +723,13 @@ impl AddonStateStore {
                 break;
             }
             est_bytes = next_est;
-            out.push((k.clone(), e.value.len(), e.tier));
+            out.push((k, size, tier));
         }
 
         (out, truncated)
     }
 
-    /// Remove the whole shard for an addon (unload / uninstall). Any unflushed
-    /// durable state is dropped - callers that need persistence must flush
-    /// (A2) before dropping. A1 only provides the entry point; A4/B wires the
-    /// call site.
+    /// Uninstall removes all organizations of an addon, including dirty shards.
     ///
     /// To avoid losing a write that races with the drop, we mark the shard
     /// `closed` UNDER its write lock first. A concurrent `set`/`delete` that
@@ -699,36 +738,45 @@ impl AddonStateStore {
     /// holds the write lock - then this close blocks until it finishes, and its
     /// write landed before the shard was orphaned (but is then dropped with the
     /// shard, which is the intended unload semantics: a write strictly before
-    /// the unload may or may not survive; a write that observes the close
-    /// re-targets a fresh shard and is never silently lost).
+    /// the unload may or may not survive; a write that observes the close is
+    /// refused with [`StateStoreError::AddonRemoved`] until
+    /// [`Self::reopen_addon`]).
     pub fn drop_addon(&self, addon_id: &str) {
-        if let Some((_, shard)) = self.shards.remove(addon_id) {
+        // Before the shards close: a write that finds its shard closed
+        // re-resolves and must then see the addon gone.
+        self.removed.insert(addon_id.to_owned());
+        self.shards.retain(|scope, shard| {
+            if scope.addon_id != addon_id {
+                return true;
+            }
             shard.entries.write().closed = true;
             // Mark the detached shard purged so any in-flight `TakenBatch` taken
             // before this drop refuses to commit (no row resurrection after
             // uninstall) and `remark_dirty` refuses to recreate a shard for it.
             shard.purged.store(true, Ordering::Release);
-            // Reset the load-once guard: a future cold start under the same
-            // addon_id resolves a FRESH shard (this one is orphaned), so the
-            // guard is implicitly reset by the new shard's default `false`.
-            // Clearing here is belt-and-suspenders for any retained `Arc`.
-            shard.loaded.store(false, Ordering::Release);
-        }
+            false
+        });
+    }
+
+    /// Accepts writes for `addon_id` again: an activation of an installed
+    /// addon (a reinstall under the same id included) ends a removal.
+    pub fn reopen_addon(&self, addon_id: &str) {
+        self.removed.remove(addon_id);
     }
 
     /// Clear the load-once guard after a FAILED load so a retried addon start
     /// re-seeds the shard. Merge semantics make the reload idempotent (present
     /// keys are skipped), so any rows that did land before the failure are kept
     /// and the rest are filled on retry. No-op if the addon has no shard.
-    pub(crate) fn reset_loaded(&self, addon_id: &str) {
-        if let Some(shard) = self.shards.get(addon_id) {
+    pub(crate) fn reset_loaded(&self, scope: &StateScope) {
+        if let Some(shard) = self.shards.get(scope) {
             shard.loaded.store(false, Ordering::Release);
         }
     }
 
     /// Observability: `(entries, bytes)` for an addon, or `None` if no shard.
-    pub fn addon_stats(&self, addon_id: &str) -> Option<(usize, usize)> {
-        let shard = self.shards.get(addon_id)?;
+    pub fn addon_stats(&self, scope: &StateScope) -> Option<(usize, usize)> {
+        let shard = self.shards.get(scope)?;
         Some((
             shard.entry_count.load(Ordering::Relaxed),
             shard.byte_count.load(Ordering::Relaxed),
@@ -739,10 +787,10 @@ impl AddonStateStore {
     /// their dirty flags, so the A2 flusher persists a consistent batch. A
     /// write that happens after this returns re-marks the entry dirty for the
     /// next round. Ephemeral entries are never included. Used by A2 flusher.
-    pub(crate) fn take_dirty(&self, addon_id: &str) -> TakenBatch {
-        let Some(shard_ref) = self.shards.get(addon_id) else {
+    pub(crate) fn take_dirty(&self, scope: &StateScope) -> TakenBatch {
+        let Some(shard_ref) = self.shards.get(scope) else {
             return TakenBatch {
-                addon_id: addon_id.to_string(),
+                scope: scope.clone(),
                 shard: Arc::new(AddonStateShard::new()),
                 set: DirtySet::default(),
             };
@@ -762,7 +810,7 @@ impl AddonStateStore {
         let deletes: Vec<String> = inner.dirty_deletes.drain().collect();
 
         // Everything dirty has been drained into the batch - clear the cheap
-        // signal so a clean shard is skipped by the next `dirty_addons` scan.
+        // signal so a clean shard is skipped by the next `dirty_scopes` scan.
         // Done under the write lock so a concurrent dirty `set`/`delete` either
         // ran before us (its change is in this batch) or runs after this guard
         // is released (it re-sets the flag). `remark_dirty` re-sets it on a
@@ -771,20 +819,20 @@ impl AddonStateStore {
 
         drop(inner);
         TakenBatch {
-            addon_id: addon_id.to_string(),
+            scope: scope.clone(),
             shard,
             set: DirtySet { upserts, deletes },
         }
     }
 
-    /// Addon ids whose shard currently has pending durable writes (upserts or
+    /// Scopes whose shard currently has pending durable writes (upserts or
     /// tombstones). The flusher uses this to touch only addons with work to do
     /// instead of scanning every shard's map. Lock-free per shard - reads the
     /// `has_dirty` signal maintained under the write lock. A shard that just
     /// dropped to clean may still be returned (benign: `take_dirty` then yields
     /// an empty batch); a shard that just became dirty is always returned (the
     /// producer set the flag under the lock before releasing it).
-    pub(crate) fn dirty_addons(&self) -> Vec<String> {
+    pub(crate) fn dirty_scopes(&self) -> Vec<StateScope> {
         self.shards
             .iter()
             .filter(|e| e.value().has_dirty.load(Ordering::Acquire))
@@ -875,11 +923,11 @@ impl AddonStateStore {
     /// `entries` is an iterator so the caller can stream rows out of the backing
     /// store and stop reading once the per-addon cap is hit - the load never
     /// materialises an unbounded Vec of a huge/corrupt table.
-    pub(crate) fn load_durable<I>(&self, addon_id: &str, entries: I) -> LoadOutcome
+    pub(crate) fn load_durable<I>(&self, scope: &StateScope, entries: I) -> LoadOutcome
     where
         I: IntoIterator<Item = (String, Vec<u8>)>,
     {
-        let shard = self.shard(addon_id);
+        let shard = self.shard(scope);
         let mut inner = shard.entries.write();
 
         // Load-once guard: only the FIRST load after a cold start seeds the
@@ -958,10 +1006,35 @@ impl AddonStateStore {
 // Tests
 // =============================================================================
 
+/// A point where a test runs a drop between a write's removed check and
+/// its shard lookup.
+#[cfg(test)]
+mod set_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BEFORE_SHARD: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    pub(super) fn set_before_shard(hook: impl FnOnce() + 'static) {
+        BEFORE_SHARD.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn before_shard() {
+        if let Some(hook) = BEFORE_SHARD.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Barrier;
+
+    fn scope(addon: &str) -> StateScope {
+        StateScope::new(addon, "org-a")
+    }
 
     fn store() -> AddonStateStore {
         AddonStateStore::new()
@@ -970,36 +1043,36 @@ mod tests {
     #[test]
     fn set_get_delete_round_trip() {
         let s = store();
-        assert!(s.get("addon", "k").is_none());
+        assert!(s.get(&scope("addon"), "k").is_none());
 
-        s.set("addon", "k", b"hello".to_vec(), Tier::Ephemeral)
+        s.set(&scope("addon"), "k", b"hello".to_vec(), Tier::Ephemeral)
             .unwrap();
-        assert_eq!(s.get("addon", "k"), Some(b"hello".to_vec()));
+        assert_eq!(s.get(&scope("addon"), "k"), Some(b"hello".to_vec()));
 
         // Replace.
-        s.set("addon", "k", b"world!!".to_vec(), Tier::Ephemeral)
+        s.set(&scope("addon"), "k", b"world!!".to_vec(), Tier::Ephemeral)
             .unwrap();
-        assert_eq!(s.get("addon", "k"), Some(b"world!!".to_vec()));
+        assert_eq!(s.get(&scope("addon"), "k"), Some(b"world!!".to_vec()));
 
-        assert!(s.delete("addon", "k"));
-        assert!(!s.delete("addon", "k"));
-        assert!(s.get("addon", "k").is_none());
+        assert!(s.delete(&scope("addon"), "k"));
+        assert!(!s.delete(&scope("addon"), "k"));
+        assert!(s.get(&scope("addon"), "k").is_none());
     }
 
     #[test]
     fn list_with_and_without_prefix() {
         let s = store();
-        s.set("a", "robot:1", b"x".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "robot:1", b"x".to_vec(), Tier::Ephemeral)
             .unwrap();
-        s.set("a", "robot:2", b"yy".to_vec(), Tier::Durable)
+        s.set(&scope("a"), "robot:2", b"yy".to_vec(), Tier::Durable)
             .unwrap();
-        s.set("a", "user:1", b"zzz".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "user:1", b"zzz".to_vec(), Tier::Ephemeral)
             .unwrap();
 
-        let all = s.list("a", None);
+        let all = s.list(&scope("a"), None);
         assert_eq!(all.len(), 3);
 
-        let robots = s.list("a", Some("robot:"));
+        let robots = s.list(&scope("a"), Some("robot:"));
         assert_eq!(robots.len(), 2);
         assert!(robots.iter().all(|(k, _, _)| k.starts_with("robot:")));
 
@@ -1015,20 +1088,20 @@ mod tests {
     #[test]
     fn per_addon_isolation() {
         let s = store();
-        s.set("addon_a", "k", b"A".to_vec(), Tier::Ephemeral)
+        s.set(&scope("addon_a"), "k", b"A".to_vec(), Tier::Ephemeral)
             .unwrap();
-        s.set("addon_b", "k", b"B".to_vec(), Tier::Ephemeral)
+        s.set(&scope("addon_b"), "k", b"B".to_vec(), Tier::Ephemeral)
             .unwrap();
 
-        assert_eq!(s.get("addon_a", "k"), Some(b"A".to_vec()));
-        assert_eq!(s.get("addon_b", "k"), Some(b"B".to_vec()));
-        assert_eq!(s.list("addon_a", None).len(), 1);
-        assert_eq!(s.list("addon_b", None).len(), 1);
+        assert_eq!(s.get(&scope("addon_a"), "k"), Some(b"A".to_vec()));
+        assert_eq!(s.get(&scope("addon_b"), "k"), Some(b"B".to_vec()));
+        assert_eq!(s.list(&scope("addon_a"), None).len(), 1);
+        assert_eq!(s.list(&scope("addon_b"), None).len(), 1);
 
         // Deleting in A leaves B intact.
-        s.delete("addon_a", "k");
-        assert!(s.get("addon_a", "k").is_none());
-        assert_eq!(s.get("addon_b", "k"), Some(b"B".to_vec()));
+        s.delete(&scope("addon_a"), "k");
+        assert!(s.get(&scope("addon_a"), "k").is_none());
+        assert_eq!(s.get(&scope("addon_b"), "k"), Some(b"B".to_vec()));
     }
 
     #[test]
@@ -1044,12 +1117,14 @@ mod tests {
         // This test instead verifies that replacing an existing ephemeral key
         // never grows the entry count (so it can't trigger eviction).
         let s = store();
-        s.set("a", "k", vec![0u8; 10], Tier::Ephemeral).unwrap();
-        let (entries_before, _) = s.addon_stats("a").unwrap();
+        s.set(&scope("a"), "k", vec![0u8; 10], Tier::Ephemeral)
+            .unwrap();
+        let (entries_before, _) = s.addon_stats(&scope("a")).unwrap();
         for _ in 0..100 {
-            s.set("a", "k", vec![1u8; 10], Tier::Ephemeral).unwrap();
+            s.set(&scope("a"), "k", vec![1u8; 10], Tier::Ephemeral)
+                .unwrap();
         }
-        let (entries_after, _) = s.addon_stats("a").unwrap();
+        let (entries_after, _) = s.addon_stats(&scope("a")).unwrap();
         assert_eq!(entries_before, 1);
         assert_eq!(entries_after, 1);
     }
@@ -1066,19 +1141,30 @@ mod tests {
             // Distinct keys; sleep 1ms to guarantee strictly increasing
             // updated_at_ms so eviction order is deterministic.
             std::thread::sleep(std::time::Duration::from_millis(1));
-            s.set("a", &format!("k{i:03}"), chunk.clone(), Tier::Ephemeral)
-                .unwrap();
+            s.set(
+                &scope("a"),
+                &format!("k{i:03}"),
+                chunk.clone(),
+                Tier::Ephemeral,
+            )
+            .unwrap();
         }
 
-        let (_, bytes) = s.addon_stats("a").unwrap();
+        let (_, bytes) = s.addon_stats(&scope("a")).unwrap();
         assert!(
             bytes <= MAX_BYTES_PER_ADDON,
             "byte count {bytes} should be within cap"
         );
 
         // Oldest keys evicted, newest survive.
-        assert!(s.get("a", "k000").is_none(), "oldest should be evicted");
-        assert!(s.get("a", "k039").is_some(), "newest should survive");
+        assert!(
+            s.get(&scope("a"), "k000").is_none(),
+            "oldest should be evicted"
+        );
+        assert!(
+            s.get(&scope("a"), "k039").is_some(),
+            "newest should survive"
+        );
     }
 
     #[test]
@@ -1089,7 +1175,7 @@ mod tests {
         let mut i = 0;
         loop {
             let key = format!("d{i:03}");
-            match s.set("a", &key, chunk.clone(), Tier::Durable) {
+            match s.set(&scope("a"), &key, chunk.clone(), Tier::Durable) {
                 Ok(()) => i += 1,
                 Err(StateStoreError::AddonQuotaExceeded) => break,
                 Err(e) => panic!("unexpected error: {e}"),
@@ -1102,14 +1188,14 @@ mod tests {
 
         // New durable key is rejected.
         let err = s
-            .set("a", "new_key", chunk.clone(), Tier::Durable)
+            .set(&scope("a"), "new_key", chunk.clone(), Tier::Durable)
             .unwrap_err();
         assert_eq!(err, StateStoreError::AddonQuotaExceeded);
 
         // Replacing an existing key with a same-size value is allowed (no
         // entry growth, byte delta == 0).
         let existing = format!("d{:03}", i - 1);
-        s.set("a", &existing, chunk.clone(), Tier::Durable)
+        s.set(&scope("a"), &existing, chunk.clone(), Tier::Durable)
             .expect("replace of existing durable key must be allowed");
     }
 
@@ -1117,25 +1203,29 @@ mod tests {
     fn value_too_large_rejected() {
         let s = store();
         let too_big = vec![0u8; MAX_VALUE_BYTES + 1];
-        let err = s.set("a", "k", too_big, Tier::Durable).unwrap_err();
+        let err = s.set(&scope("a"), "k", too_big, Tier::Durable).unwrap_err();
         assert_eq!(err, StateStoreError::ValueTooLarge);
         // No state change.
-        assert!(s.get("a", "k").is_none());
-        assert!(s.addon_stats("a").is_none() || s.addon_stats("a") == Some((0, 0)));
+        assert!(s.get(&scope("a"), "k").is_none());
+        assert!(s.addon_stats(&scope("a")).is_none() || s.addon_stats(&scope("a")) == Some((0, 0)));
     }
 
     #[test]
     fn take_dirty_collects_durable_upserts_and_deletes_only() {
         let s = store();
-        s.set("a", "dur1", b"v1".to_vec(), Tier::Durable).unwrap();
-        s.set("a", "dur2", b"v2".to_vec(), Tier::Durable).unwrap();
-        s.set("a", "eph1", b"e1".to_vec(), Tier::Ephemeral).unwrap();
-        s.delete("a", "dur2");
+        s.set(&scope("a"), "dur1", b"v1".to_vec(), Tier::Durable)
+            .unwrap();
+        s.set(&scope("a"), "dur2", b"v2".to_vec(), Tier::Durable)
+            .unwrap();
+        s.set(&scope("a"), "eph1", b"e1".to_vec(), Tier::Ephemeral)
+            .unwrap();
+        s.delete(&scope("a"), "dur2");
         // Deleting an ephemeral never produces a tombstone.
-        s.set("a", "eph2", b"e2".to_vec(), Tier::Ephemeral).unwrap();
-        s.delete("a", "eph2");
+        s.set(&scope("a"), "eph2", b"e2".to_vec(), Tier::Ephemeral)
+            .unwrap();
+        s.delete(&scope("a"), "eph2");
 
-        let dirty = s.take_dirty("a");
+        let dirty = s.take_dirty(&scope("a"));
         // Only dur1 is a live durable upsert (dur2 was deleted).
         assert_eq!(dirty.upserts.len(), 1);
         assert_eq!(dirty.upserts[0], ("dur1".to_string(), b"v1".to_vec()));
@@ -1143,12 +1233,13 @@ mod tests {
         assert_eq!(dirty.deletes, vec!["dur2".to_string()]);
 
         // A second take with no writes is empty (dirty flags cleared).
-        let again = s.take_dirty("a");
+        let again = s.take_dirty(&scope("a"));
         assert!(again.is_empty());
 
         // A subsequent write re-marks dirty for the next round.
-        s.set("a", "dur1", b"v1b".to_vec(), Tier::Durable).unwrap();
-        let third = s.take_dirty("a");
+        s.set(&scope("a"), "dur1", b"v1b".to_vec(), Tier::Durable)
+            .unwrap();
+        let third = s.take_dirty(&scope("a"));
         assert_eq!(third.upserts.len(), 1);
         assert_eq!(third.upserts[0], ("dur1".to_string(), b"v1b".to_vec()));
         assert!(third.deletes.is_empty());
@@ -1158,7 +1249,7 @@ mod tests {
     fn load_durable_seeds_clean_entries() {
         let s = store();
         let outcome = s.load_durable(
-            "a",
+            &scope("a"),
             vec![
                 ("k1".to_string(), b"v1".to_vec()),
                 ("k2".to_string(), b"v2".to_vec()),
@@ -1167,32 +1258,34 @@ mod tests {
         assert_eq!(outcome.loaded, 2);
         assert_eq!(outcome.skipped_value_too_large, 0);
         assert_eq!(outcome.skipped_quota, 0);
-        assert_eq!(s.get("a", "k1"), Some(b"v1".to_vec()));
-        assert_eq!(s.get("a", "k2"), Some(b"v2".to_vec()));
+        assert_eq!(s.get(&scope("a"), "k1"), Some(b"v1".to_vec()));
+        assert_eq!(s.get(&scope("a"), "k2"), Some(b"v2".to_vec()));
         // Seeded entries are Durable.
-        let listed = s.list("a", None);
+        let listed = s.list(&scope("a"), None);
         assert!(listed.iter().all(|(_, _, t)| *t == Tier::Durable));
         // And clean - nothing to flush.
-        assert!(s.take_dirty("a").is_empty());
+        assert!(s.take_dirty(&scope("a")).is_empty());
 
-        let (entries, _) = s.addon_stats("a").unwrap();
+        let (entries, _) = s.addon_stats(&scope("a")).unwrap();
         assert_eq!(entries, 2);
     }
 
     #[test]
     fn drop_addon_removes_everything_leaves_others() {
         let s = store();
-        s.set("a", "k", b"x".to_vec(), Tier::Durable).unwrap();
-        s.set("b", "k", b"y".to_vec(), Tier::Durable).unwrap();
+        s.set(&scope("a"), "k", b"x".to_vec(), Tier::Durable)
+            .unwrap();
+        s.set(&scope("b"), "k", b"y".to_vec(), Tier::Durable)
+            .unwrap();
 
         s.drop_addon("a");
-        assert!(s.get("a", "k").is_none());
-        assert!(s.addon_stats("a").is_none());
-        assert!(s.list("a", None).is_empty());
+        assert!(s.get(&scope("a"), "k").is_none());
+        assert!(s.addon_stats(&scope("a")).is_none());
+        assert!(s.list(&scope("a"), None).is_empty());
 
         // Other addon intact.
-        assert_eq!(s.get("b", "k"), Some(b"y".to_vec()));
-        assert_eq!(s.addon_stats("b"), Some((1, b"ky".len())));
+        assert_eq!(s.get(&scope("b"), "k"), Some(b"y".to_vec()));
+        assert_eq!(s.addon_stats(&scope("b")), Some((1, b"ky".len())));
     }
 
     #[test]
@@ -1211,9 +1304,10 @@ mod tests {
                 barrier.wait();
                 for i in 0..writes_per_thread {
                     let key = format!("k{i}");
-                    s.set(&addon, &key, vec![0u8; 8], Tier::Ephemeral).unwrap();
+                    s.set(&scope(&addon), &key, vec![0u8; 8], Tier::Ephemeral)
+                        .unwrap();
                     // Read back something we just wrote.
-                    assert!(s.get(&addon, &key).is_some());
+                    assert!(s.get(&scope(&addon), &key).is_some());
                 }
             }));
         }
@@ -1224,7 +1318,7 @@ mod tests {
         // Each addon shard has exactly writes_per_thread entries.
         for t in 0..threads {
             let addon = format!("addon_{t}");
-            let (entries, bytes) = s.addon_stats(&addon).unwrap();
+            let (entries, bytes) = s.addon_stats(&scope(&addon)).unwrap();
             assert_eq!(entries, writes_per_thread);
             // Bytes = sum over keys of key.len() + 8.
             let expected: usize = (0..writes_per_thread)
@@ -1251,7 +1345,8 @@ mod tests {
                 for i in 0..keys_per_thread {
                     // Disjoint key namespaces per thread → deterministic count.
                     let key = format!("t{t}_k{i}");
-                    s.set("shared", &key, vec![1u8; 4], Tier::Durable).unwrap();
+                    s.set(&scope("shared"), &key, vec![1u8; 4], Tier::Durable)
+                        .unwrap();
                 }
             }));
         }
@@ -1259,10 +1354,10 @@ mod tests {
             h.join().expect("thread panicked");
         }
 
-        let (entries, _) = s.addon_stats("shared").unwrap();
+        let (entries, _) = s.addon_stats(&scope("shared")).unwrap();
         assert_eq!(entries, threads * keys_per_thread);
         // All durable writes are dirty until flushed.
-        let dirty = s.take_dirty("shared");
+        let dirty = s.take_dirty(&scope("shared"));
         assert_eq!(dirty.upserts.len(), threads * keys_per_thread);
     }
 
@@ -1271,20 +1366,21 @@ mod tests {
     #[test]
     fn durable_to_ephemeral_downgrade_tombstones() {
         let s = store();
-        s.set("a", "k", b"durable".to_vec(), Tier::Durable).unwrap();
+        s.set(&scope("a"), "k", b"durable".to_vec(), Tier::Durable)
+            .unwrap();
         // First take consumes the durable upsert.
-        let first = s.take_dirty("a");
+        let first = s.take_dirty(&scope("a"));
         assert_eq!(first.upserts.len(), 1);
         assert!(first.deletes.is_empty());
 
         // Overwrite the SAME key with an ephemeral value.
-        s.set("a", "k", b"ephemeral".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "k", b"ephemeral".to_vec(), Tier::Ephemeral)
             .unwrap();
-        assert_eq!(s.get("a", "k"), Some(b"ephemeral".to_vec()));
+        assert_eq!(s.get(&scope("a"), "k"), Some(b"ephemeral".to_vec()));
 
         // The downgrade must produce a tombstone so A2 deletes the durable row;
         // there must be no upsert (ephemeral is RAM-only).
-        let second = s.take_dirty("a");
+        let second = s.take_dirty(&scope("a"));
         assert!(second.upserts.is_empty(), "ephemeral must not be persisted");
         assert_eq!(
             second.deletes,
@@ -1293,7 +1389,7 @@ mod tests {
         );
 
         // The live entry is ephemeral.
-        let listed = s.list("a", None);
+        let listed = s.list(&scope("a"), None);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].2, Tier::Ephemeral);
     }
@@ -1308,7 +1404,7 @@ mod tests {
         let mut i = 0;
         loop {
             let key = format!("d{i:03}");
-            match s.set("a", &key, chunk.clone(), Tier::Durable) {
+            match s.set(&scope("a"), &key, chunk.clone(), Tier::Durable) {
                 Ok(()) => i += 1,
                 Err(StateStoreError::AddonQuotaExceeded) => break,
                 Err(e) => panic!("unexpected: {e}"),
@@ -1318,16 +1414,19 @@ mod tests {
             }
         }
 
-        let (_, bytes_before) = s.addon_stats("a").unwrap();
+        let (_, bytes_before) = s.addon_stats(&scope("a")).unwrap();
         // An ephemeral write cannot evict durable entries → must be rejected,
         // not silently admitted past the cap.
         let err = s
-            .set("a", "eph", chunk.clone(), Tier::Ephemeral)
+            .set(&scope("a"), "eph", chunk.clone(), Tier::Ephemeral)
             .unwrap_err();
         assert_eq!(err, StateStoreError::AddonQuotaExceeded);
-        assert!(s.get("a", "eph").is_none(), "rejected write must not land");
+        assert!(
+            s.get(&scope("a"), "eph").is_none(),
+            "rejected write must not land"
+        );
 
-        let (_, bytes_after) = s.addon_stats("a").unwrap();
+        let (_, bytes_after) = s.addon_stats(&scope("a")).unwrap();
         assert_eq!(bytes_before, bytes_after, "no bytes added on rejection");
         assert!(bytes_after <= MAX_BYTES_PER_ADDON);
     }
@@ -1347,12 +1446,12 @@ mod tests {
         // key.len() has no cap: build a key larger than the byte cap.
         let huge_key = "x".repeat(MAX_BYTES_PER_ADDON + 1);
         let err = s
-            .set("a", &huge_key, b"v".to_vec(), Tier::Ephemeral)
+            .set(&scope("a"), &huge_key, b"v".to_vec(), Tier::Ephemeral)
             .unwrap_err();
         assert_eq!(err, StateStoreError::AddonQuotaExceeded);
-        assert!(s.get("a", &huge_key).is_none());
+        assert!(s.get(&scope("a"), &huge_key).is_none());
         // Shard stayed empty / within bounds.
-        assert!(s.addon_stats("a").is_none() || s.addon_stats("a") == Some((0, 0)));
+        assert!(s.addon_stats(&scope("a")).is_none() || s.addon_stats(&scope("a")) == Some((0, 0)));
     }
 
     // FIX 3: load_durable enforces per-value and per-addon caps, reporting skips
@@ -1362,7 +1461,7 @@ mod tests {
         let s = store();
         let too_big = vec![0u8; MAX_VALUE_BYTES + 1];
         let outcome = s.load_durable(
-            "a",
+            &scope("a"),
             vec![
                 ("ok".to_string(), b"v".to_vec()),
                 ("big".to_string(), too_big),
@@ -1371,8 +1470,8 @@ mod tests {
         assert_eq!(outcome.loaded, 1);
         assert_eq!(outcome.skipped_value_too_large, 1);
         assert_eq!(outcome.skipped_quota, 0);
-        assert_eq!(s.get("a", "ok"), Some(b"v".to_vec()));
-        assert!(s.get("a", "big").is_none());
+        assert_eq!(s.get(&scope("a"), "ok"), Some(b"v".to_vec()));
+        assert!(s.get(&scope("a"), "big").is_none());
     }
 
     #[test]
@@ -1383,9 +1482,9 @@ mod tests {
         let entries: Vec<(String, Vec<u8>)> = (0..40)
             .map(|i| (format!("k{i:03}"), chunk.clone()))
             .collect();
-        let outcome = s.load_durable("a", entries);
+        let outcome = s.load_durable(&scope("a"), entries);
 
-        let (entries_n, bytes) = s.addon_stats("a").unwrap();
+        let (entries_n, bytes) = s.addon_stats(&scope("a")).unwrap();
         assert!(bytes <= MAX_BYTES_PER_ADDON, "byte cap must hold: {bytes}");
         assert_eq!(outcome.loaded, entries_n);
         assert!(outcome.loaded < 40, "cap must truncate the load");
@@ -1406,9 +1505,9 @@ mod tests {
             pulled.set(pulled.get() + 1);
             (format!("k{i:05}"), chunk.clone())
         });
-        let outcome = s.load_durable("a", iter);
+        let outcome = s.load_durable(&scope("a"), iter);
 
-        let (_, bytes) = s.addon_stats("a").unwrap();
+        let (_, bytes) = s.addon_stats(&scope("a")).unwrap();
         assert!(bytes <= MAX_BYTES_PER_ADDON);
         assert!(outcome.loaded > 0);
         // Stopped reading: pulled only the loaded rows + the one over-cap row
@@ -1427,34 +1526,36 @@ mod tests {
     #[test]
     fn load_durable_load_once_guard() {
         let s = store();
-        let first = s.load_durable("a", vec![("k".to_string(), b"persisted".to_vec())]);
+        let first = s.load_durable(&scope("a"), vec![("k".to_string(), b"persisted".to_vec())]);
         assert_eq!(first.loaded, 1);
         assert!(!first.already_loaded);
 
         // Another instance writes a NEWER durable value (unflushed).
-        s.set("a", "k", b"newer".to_vec(), Tier::Durable).unwrap();
+        s.set(&scope("a"), "k", b"newer".to_vec(), Tier::Durable)
+            .unwrap();
         // It is dirty (pending flush).
-        assert_eq!(s.take_dirty("a").upserts.len(), 1);
-        s.set("a", "k", b"newer".to_vec(), Tier::Durable).unwrap();
+        assert_eq!(s.take_dirty(&scope("a")).upserts.len(), 1);
+        s.set(&scope("a"), "k", b"newer".to_vec(), Tier::Durable)
+            .unwrap();
 
         // A redundant load (second instance start) must NOT reload/clobber.
-        let second = s.load_durable("a", vec![("k".to_string(), b"persisted".to_vec())]);
+        let second = s.load_durable(&scope("a"), vec![("k".to_string(), b"persisted".to_vec())]);
         assert!(second.already_loaded);
         assert_eq!(second.loaded, 0);
         assert_eq!(
-            s.get("a", "k"),
+            s.get(&scope("a"), "k"),
             Some(b"newer".to_vec()),
             "load-once must not clobber the newer live value"
         );
         // The newer value is still dirty (its tombstone/clobber was not cleared).
-        assert_eq!(s.take_dirty("a").upserts.len(), 1);
+        assert_eq!(s.take_dirty(&scope("a")).upserts.len(), 1);
 
         // After drop, the guard resets → a fresh start reloads.
         s.drop_addon("a");
-        let third = s.load_durable("a", vec![("k".to_string(), b"persisted".to_vec())]);
+        let third = s.load_durable(&scope("a"), vec![("k".to_string(), b"persisted".to_vec())]);
         assert!(!third.already_loaded);
         assert_eq!(third.loaded, 1);
-        assert_eq!(s.get("a", "k"), Some(b"persisted".to_vec()));
+        assert_eq!(s.get(&scope("a"), "k"), Some(b"persisted".to_vec()));
     }
 
     // FIX 1b: merge semantics - even on the FIRST load, a key already live is not
@@ -1464,13 +1565,15 @@ mod tests {
     fn load_durable_merge_skips_present_and_tombstoned() {
         let s = store();
         // Live key written before any load (e.g. on_start ran early).
-        s.set("a", "live", b"ram".to_vec(), Tier::Durable).unwrap();
+        s.set(&scope("a"), "live", b"ram".to_vec(), Tier::Durable)
+            .unwrap();
         // A durable key deleted before load leaves a pending tombstone.
-        s.set("a", "gone", b"x".to_vec(), Tier::Durable).unwrap();
-        assert!(s.delete("a", "gone"));
+        s.set(&scope("a"), "gone", b"x".to_vec(), Tier::Durable)
+            .unwrap();
+        assert!(s.delete(&scope("a"), "gone"));
 
         let outcome = s.load_durable(
-            "a",
+            &scope("a"),
             vec![
                 ("live".to_string(), b"disk".to_vec()),
                 ("gone".to_string(), b"disk".to_vec()),
@@ -1481,18 +1584,18 @@ mod tests {
         assert_eq!(outcome.loaded, 1);
         assert_eq!(outcome.skipped_present, 2);
         assert_eq!(
-            s.get("a", "live"),
+            s.get(&scope("a"), "live"),
             Some(b"ram".to_vec()),
             "live key must not be clobbered by the seed"
         );
         assert!(
-            s.get("a", "gone").is_none(),
+            s.get(&scope("a"), "gone").is_none(),
             "tombstoned key must stay deleted"
         );
-        assert_eq!(s.get("a", "fresh"), Some(b"disk".to_vec()));
+        assert_eq!(s.get(&scope("a"), "fresh"), Some(b"disk".to_vec()));
 
         // The pending tombstone for "gone" must survive the load.
-        let dirty = s.take_dirty("a");
+        let dirty = s.take_dirty(&scope("a"));
         assert!(dirty.deletes.contains(&"gone".to_string()));
     }
 
@@ -1501,8 +1604,9 @@ mod tests {
     #[test]
     fn taken_batch_observes_purge_and_remark_refuses() {
         let s = store();
-        s.set("a", "k", b"v".to_vec(), Tier::Durable).unwrap();
-        let batch = s.take_dirty("a");
+        s.set(&scope("a"), "k", b"v".to_vec(), Tier::Durable)
+            .unwrap();
+        let batch = s.take_dirty(&scope("a"));
         assert!(!batch.is_purged());
 
         // Uninstall: drop the shard.
@@ -1513,31 +1617,53 @@ mod tests {
         // Remark must NOT recreate a shard for the purged addon.
         s.remark_dirty(batch);
         assert!(
-            s.addon_stats("a").is_none(),
+            s.addon_stats(&scope("a")).is_none(),
             "remark must not recreate a shard for an uninstalled addon"
         );
-        assert!(s.dirty_addons().is_empty());
+        assert!(s.dirty_scopes().is_empty());
     }
 
-    // FIX 4: a set that races with drop_addon is never silently lost - after a
-    // close, the writer re-resolves a fresh live shard and the write is visible.
+    // Regression (round 9): a write that passed the removed check before an
+    // uninstall dropped the addon took a fresh shard after the sweep and
+    // landed, so the uninstalled addon held state again.
     #[test]
-    fn set_after_close_reresolves_and_is_visible() {
-        let s = store();
-        s.set("a", "k", b"v1".to_vec(), Tier::Durable).unwrap();
-
-        // Simulate the close: drop the shard. The next set must create a fresh
-        // shard and land there (no lost write into the detached shard).
-        s.drop_addon("a");
-        assert!(s.get("a", "k").is_none(), "drop clears state");
-
-        s.set("a", "k2", b"v2".to_vec(), Tier::Durable).unwrap();
+    fn a_write_that_raced_the_drop_does_not_land() {
+        let s = Arc::new(store());
+        let dropping = s.clone();
+        set_hooks::set_before_shard(move || dropping.drop_addon("a"));
         assert_eq!(
-            s.get("a", "k2"),
+            s.set(&scope("a"), "k", b"v".to_vec(), Tier::Durable),
+            Err(StateStoreError::AddonRemoved)
+        );
+        assert!(s.get(&scope("a"), "k").is_none(), "the write landed after the drop");
+    }
+
+    // A write after an uninstall is refused (a worker lent out across it would
+    // otherwise recreate the persisted state), until an activation reopens the
+    // addon; the reopened addon writes into a fresh live shard.
+    #[test]
+    fn a_write_after_drop_is_refused_until_reopened() {
+        let s = store();
+        s.set(&scope("a"), "k", b"v1".to_vec(), Tier::Durable)
+            .unwrap();
+
+        s.drop_addon("a");
+        assert!(s.get(&scope("a"), "k").is_none(), "drop clears state");
+        assert_eq!(
+            s.set(&scope("a"), "k2", b"v2".to_vec(), Tier::Durable),
+            Err(StateStoreError::AddonRemoved)
+        );
+        assert!(s.addon_stats(&scope("a")).is_none(), "no shard recreated");
+
+        s.reopen_addon("a");
+        s.set(&scope("a"), "k2", b"v2".to_vec(), Tier::Durable)
+            .unwrap();
+        assert_eq!(
+            s.get(&scope("a"), "k2"),
             Some(b"v2".to_vec()),
             "post-close write must be visible"
         );
-        assert_eq!(s.addon_stats("a"), Some((1, b"k2v2".len())));
+        assert_eq!(s.addon_stats(&scope("a")), Some((1, b"k2v2".len())));
     }
 
     #[test]
@@ -1556,16 +1682,19 @@ mod tests {
                 s1.drop_addon("race");
             });
             let writer = std::thread::spawn(move || {
-                s2.set("race", &k, b"v".to_vec(), Tier::Durable).unwrap();
+                // Before the drop it lands, after it it is refused.
+                let written = s2.set(&scope("race"), &k, b"v".to_vec(), Tier::Durable);
+                assert!(matches!(written, Ok(()) | Err(StateStoreError::AddonRemoved)));
             });
             dropper.join().unwrap();
             writer.join().unwrap();
-            // After both joined, do a definitive write and read it back: this
-            // must always be visible (no detached-shard swallow).
-            s.set("race", "final", b"f".to_vec(), Tier::Durable)
+            // After both joined and a reopen, do a definitive write and read it
+            // back: this must always be visible (no detached-shard swallow).
+            s.reopen_addon("race");
+            s.set(&scope("race"), "final", b"f".to_vec(), Tier::Durable)
                 .unwrap();
             assert_eq!(
-                s.get("race", "final"),
+                s.get(&scope("race"), "final"),
                 Some(b"f".to_vec()),
                 "final write lost at round {round}"
             );
@@ -1583,41 +1712,51 @@ mod tests {
         let fill = (MAX_BYTES_PER_ADDON / MAX_VALUE_BYTES) - 1;
         for i in 0..fill {
             std::thread::sleep(std::time::Duration::from_millis(1));
-            s.set("a", &format!("k{i:03}"), big.clone(), Tier::Ephemeral)
-                .unwrap();
+            s.set(
+                &scope("a"),
+                &format!("k{i:03}"),
+                big.clone(),
+                Tier::Ephemeral,
+            )
+            .unwrap();
         }
         // Add one more key "victim" as the OLDEST so it would be evicted first.
         // Actually make k000 the oldest; ensure it survives a shrinking replace.
-        let (entries_before, _) = s.addon_stats("a").unwrap();
-        assert!(s.get("a", "k000").is_some());
+        let (entries_before, _) = s.addon_stats(&scope("a")).unwrap();
+        assert!(s.get(&scope("a"), "k000").is_some());
 
         // Replace an existing 1 MiB value with a tiny value: bytes shrink, so no
         // eviction should occur and the oldest key must survive.
         let last = format!("k{:03}", fill - 1);
-        s.set("a", &last, b"tiny".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), &last, b"tiny".to_vec(), Tier::Ephemeral)
             .unwrap();
 
-        let (entries_after, _) = s.addon_stats("a").unwrap();
+        let (entries_after, _) = s.addon_stats(&scope("a")).unwrap();
         assert_eq!(
             entries_before, entries_after,
             "shrinking replace must not change entry count"
         );
         assert!(
-            s.get("a", "k000").is_some(),
+            s.get(&scope("a"), "k000").is_some(),
             "oldest key must survive a shrinking replace (no over-eviction)"
         );
-        assert_eq!(s.get("a", &last), Some(b"tiny".to_vec()));
+        assert_eq!(s.get(&scope("a"), &last), Some(b"tiny".to_vec()));
     }
 
     #[test]
     fn list_bounded_stops_at_entry_cap() {
         let s = store();
         for i in 0..50 {
-            s.set("a", &format!("k{i:03}"), b"v".to_vec(), Tier::Ephemeral)
-                .unwrap();
+            s.set(
+                &scope("a"),
+                &format!("k{i:03}"),
+                b"v".to_vec(),
+                Tier::Ephemeral,
+            )
+            .unwrap();
         }
         // Generous byte budget so only the entry cap can trigger truncation.
-        let (entries, truncated) = s.list_bounded("a", None, 10, 1024 * 1024);
+        let (entries, truncated) = s.list_bounded(&scope("a"), None, 10, 1024 * 1024, []);
         assert_eq!(entries.len(), 10);
         assert!(truncated, "entry cap must mark the result truncated");
     }
@@ -1626,13 +1765,18 @@ mod tests {
     fn list_bounded_stops_at_byte_budget() {
         let s = store();
         for i in 0..50 {
-            s.set("a", &format!("k{i:03}"), b"v".to_vec(), Tier::Ephemeral)
-                .unwrap();
+            s.set(
+                &scope("a"),
+                &format!("k{i:03}"),
+                b"v".to_vec(),
+                Tier::Ephemeral,
+            )
+            .unwrap();
         }
         // Tiny byte budget: only a couple of entries fit before the byte cap.
         let per_entry = "k000".len() + STATE_LIST_ENTRY_OVERHEAD;
         let budget = per_entry * 3;
-        let (entries, truncated) = s.list_bounded("a", None, 1000, budget);
+        let (entries, truncated) = s.list_bounded(&scope("a"), None, 1000, budget, []);
         assert!(entries.len() <= 3, "byte budget must cap collected entries");
         assert!(!entries.is_empty(), "at least one entry must be returned");
         assert!(truncated, "byte budget must mark the result truncated");
@@ -1641,9 +1785,11 @@ mod tests {
     #[test]
     fn list_bounded_under_limits_not_truncated() {
         let s = store();
-        s.set("a", "k1", b"v".to_vec(), Tier::Ephemeral).unwrap();
-        s.set("a", "k2", b"vv".to_vec(), Tier::Durable).unwrap();
-        let (entries, truncated) = s.list_bounded("a", None, 1000, 1024 * 1024);
+        s.set(&scope("a"), "k1", b"v".to_vec(), Tier::Ephemeral)
+            .unwrap();
+        s.set(&scope("a"), "k2", b"vv".to_vec(), Tier::Durable)
+            .unwrap();
+        let (entries, truncated) = s.list_bounded(&scope("a"), None, 1000, 1024 * 1024, []);
         assert_eq!(entries.len(), 2);
         assert!(!truncated, "a small list must not be marked truncated");
     }
@@ -1651,9 +1797,10 @@ mod tests {
     #[test]
     fn list_bounded_admits_single_oversized_key() {
         let s = store();
-        s.set("a", "k", b"v".to_vec(), Tier::Ephemeral).unwrap();
+        s.set(&scope("a"), "k", b"v".to_vec(), Tier::Ephemeral)
+            .unwrap();
         // A byte budget smaller than one entry still returns that one entry.
-        let (entries, truncated) = s.list_bounded("a", None, 1000, 1);
+        let (entries, truncated) = s.list_bounded(&scope("a"), None, 1000, 1, []);
         assert_eq!(entries.len(), 1, "first entry always admitted");
         assert!(!truncated, "single matching entry is not truncated");
     }
@@ -1661,13 +1808,14 @@ mod tests {
     #[test]
     fn list_bounded_respects_prefix() {
         let s = store();
-        s.set("a", "robot:1", b"x".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "robot:1", b"x".to_vec(), Tier::Ephemeral)
             .unwrap();
-        s.set("a", "robot:2", b"y".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "robot:2", b"y".to_vec(), Tier::Ephemeral)
             .unwrap();
-        s.set("a", "user:1", b"z".to_vec(), Tier::Ephemeral)
+        s.set(&scope("a"), "user:1", b"z".to_vec(), Tier::Ephemeral)
             .unwrap();
-        let (entries, truncated) = s.list_bounded("a", Some("robot:"), 1000, 1024 * 1024);
+        let (entries, truncated) =
+            s.list_bounded(&scope("a"), Some("robot:"), 1000, 1024 * 1024, []);
         assert_eq!(entries.len(), 2);
         assert!(entries.iter().all(|(k, _, _)| k.starts_with("robot:")));
         assert!(!truncated);

@@ -192,7 +192,7 @@ impl FlowScheduler {
         }
     }
 
-    /// Drops the per-addon cap entry. Called from `uninstall_addon` so a
+    /// Drops the per-addon cap entry. Called on an uninstall so a
     /// reinstall starts from a clean slate.
     pub fn clear_addon_concurrency_cap(&self, addon_id: &str) {
         self.concurrency_overrides.lock().remove(addon_id);
