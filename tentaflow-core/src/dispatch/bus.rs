@@ -2340,16 +2340,25 @@ async fn topic_list_v1(
     let org_id = g.org_id.clone();
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
-    let topics =
-        run_blocking(move || topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error))
-            .await?;
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     // The topics of the bridges are the broker's own: not for a user to see,
-    // write to or delete (the authorizer refuses it all).
-    let wire: Vec<BusTopicSummaryWire> = topics
-        .iter()
-        .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
-        .map(topic_config_to_summary_wire)
-        .collect();
+    // write to or delete (the authorizer refuses it all). Of the rest, the
+    // caller sees the topics it may read, by its own rules or its groups',
+    // and the ones it may administer: whoever set the rules of a topic must
+    // still reach it to change them, even after denying itself the reading.
+    let topics = run_blocking(move || {
+        let topics = topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error)?;
+        Ok(topics
+            .into_iter()
+            .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+            .filter(|topic| {
+                let (read, _, admin) = svc.topic_access(&bctx, &topic.name);
+                read || admin
+            })
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    let wire: Vec<BusTopicSummaryWire> = topics.iter().map(topic_config_to_summary_wire).collect();
     Ok(BusPayload::TopicListResponse { topics: wire })
 }
 
@@ -2401,10 +2410,11 @@ async fn topic_delete_v1(
 
 /// Config, per-partition figures and per-group lag of one topic, plus the
 /// caller's own rights on it. Everything below the config needs read access
-/// to the topic; without it the response still carries the config (the
-/// topic list shows it anyway) and `access`, so the UI can say why the rest
-/// is not shown. Lag comes from `BusService::group_lag`, which never writes
-/// the group's `bus_groups` row.
+/// to the topic; without it the response still carries the config (its
+/// shape, not what the topic carries: the list leaves such a topic out, but
+/// a link from another screen still opens it) and `access`, so the UI can say
+/// why the rest is not shown. Lag comes from `BusService::group_lag`, which
+/// never writes the group's `bus_groups` row.
 async fn topic_detail_v1(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -6583,6 +6593,80 @@ mod tests {
         topic_list_v1(&ctx, fixture_instance_id().as_str())
             .await
             .expect("bus.read on instance A must still work");
+    }
+
+    /// TB-08 #23: the topic list carries only the topics the caller may read.
+    /// A reader whose group is denied reading a topic does not see it while
+    /// another member of the organization does. A topic the reader's other
+    /// group may read stays listed although its first group is denied writing
+    /// to it: the list asks about reading, not about any rule of the topic.
+    /// (Reading is allowed unless denied, `topic_acl_allows`, so a group's
+    /// allow row is never what decides on its own.)
+    #[tokio::test]
+    async fn the_topic_list_shows_only_the_topics_the_caller_may_read() {
+        let (_guard, db) = bus_fixture();
+        let (admin, org_id, _) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (hidden, shown) = (format!("hidden.{tag}"), format!("shown.{tag}"));
+        make_topic(&admin, &hidden).await;
+        make_topic(&admin, &shown).await;
+        let (reader, other) = (format!("r-{tag}"), format!("o-{tag}"));
+        let (denied, readers) = (format!("gd-{tag}"), format!("gr-{tag}"));
+        for user in [&reader, &other] {
+            seed_user(&db, user, user);
+            seed_org_member(&db, &org_id, user);
+            seed_bus_permissions(&db, user, &["bus.read"]);
+        }
+        db.write()
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO user_groups (id, name) VALUES ('{denied}', 'Denied {tag}'); \
+                 INSERT INTO user_groups (id, name) VALUES ('{readers}', 'Readers {tag}'); \
+                 INSERT INTO group_members VALUES ('{denied}', '{reader}'); \
+                 INSERT INTO group_members VALUES ('{readers}', '{reader}');"
+            ))
+            .unwrap();
+        for (topic, group, level, action) in [
+            (&hidden, &denied, "deny", "read"),
+            (&shown, &denied, "deny", "write"),
+            (&shown, &readers, "allow", "read"),
+        ] {
+            acl_set_v1(
+                &admin,
+                inst.as_str(),
+                topic.clone(),
+                "group".to_string(),
+                group.clone(),
+                level.to_string(),
+                action.to_string(),
+            )
+            .await
+            .expect("acl set");
+        }
+        let listed = |user: &str| {
+            let ctx = handler_ctx(db.clone(), org_context(&org_id, user, &[]));
+            let tag = tag.clone();
+            async move {
+                let BusPayload::TopicListResponse { topics } =
+                    topic_list_v1(&ctx, fixture_instance_id().as_str())
+                        .await
+                        .expect("topic list")
+                else {
+                    panic!("unexpected response");
+                };
+                let mut names: Vec<String> = topics
+                    .into_iter()
+                    .map(|t| t.name)
+                    .filter(|name| name.ends_with(&tag))
+                    .collect();
+                names.sort();
+                names
+            }
+        };
+
+        assert_eq!(listed(&reader).await, [shown.clone()]);
+        assert_eq!(listed(&other).await, [hidden, shown]);
     }
 
     /// Locates the next `fn <name>_v1(` (sync or async) definition at or
