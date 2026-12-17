@@ -97,6 +97,14 @@ def expect(sid, status, body, want_status, want_code):
 s3 = boto3.client("s3", endpoint_url=EP, region_name=REGION, aws_access_key_id=AK,
                   aws_secret_access_key=SK,
                   config=Config(signature_version="s3v4", s3={"addressing_style": "path"}))
+# A person's key (the scratch node's admin, `s3.admin` of the bucket's
+# organization): owner decision P18 lets only people remove a legal hold,
+# never a service key such as MAIN. On the devserver the same as MAIN.
+PERSON_AK = os.environ.get("S3_PERSON_AK") or AK
+PERSON_SK = os.environ.get("S3_PERSON_SK") or SK
+person = boto3.client("s3", endpoint_url=EP, region_name=REGION, aws_access_key_id=PERSON_AK,
+                      aws_secret_access_key=PERSON_SK,
+                      config=Config(signature_version="s3v4", s3={"addressing_style": "path"}))
 bucket = f"g5-{uuid.uuid4().hex[:12]}"
 s3.create_bucket(Bucket=bucket)
 s3.put_object(Bucket=bucket, Key="o.txt", Body=b"secret data")
@@ -179,7 +187,7 @@ if failures:
     print(f"RESULT g5.object-lock FAIL {'; '.join(failures)[:300]}")
 else:
     print("RESULT g5.object-lock PASS DELETE, DeleteObjects and DeleteBucket refused (403/409)")
-s3.put_object_legal_hold(Bucket=lb, Key="h", VersionId=h, LegalHold={"Status": "OFF"})
+person.put_object_legal_hold(Bucket=lb, Key="h", VersionId=h, LegalHold={"Status": "OFF"})
 for key, vid in (("g", g), ("h", h)):
     s3.delete_object(Bucket=lb, Key=key, VersionId=vid, BypassGovernanceRetention=True)
 s3.delete_bucket(Bucket=lb)
@@ -832,9 +840,12 @@ def volume_encryption(api):
 
 
 def legal_hold_removal(api):
-    # P11: setting a legal hold is a write; removing it needs admin rights on
-    # the bucket (the owner here), never a policy grant, and an explicit Deny
-    # of s3:PutObjectLegalHold still binds the owner.
+    # P18 (refining P11): setting a legal hold is a write; removing it is for
+    # people only (here the node's admin, `s3.admin` of the bucket's
+    # organization), never for a service key: not with a write grant, not
+    # with an ACL `admin` grant, not as the bucket's owner (MAIN), never
+    # through a policy grant. An explicit Deny of s3:PutObjectLegalHold
+    # still binds the person.
     f = []
     alt_ak, alt_sk = os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"]
     alt = client(alt_ak, alt_sk)
@@ -852,28 +863,34 @@ def legal_hold_removal(api):
             f.append(f"setting the hold with a write grant: {err(e)}")
         if (r := refused(lambda: hold(alt, "OFF"))) is not None:
             f.append(f"removing it with a write grant: {r}")
+        if (r := refused(lambda: hold(s3, "OFF"))) is not None:
+            f.append(f"the owner, a service key, removing it: {r}")
+        api.s3("AclSetRequest", {"instance_id": INST, "bucket": lb, "grant": {
+            "subject_type": "key", "subject_id": alt_ak, "action": "admin", "effect": "allow"}})
+        if (r := refused(lambda: hold(alt, "OFF"))) is not None:
+            f.append(f"a service key with an ACL admin grant removing it: {r}")
         policy = {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Principal": {"AWS": [os.environ["S3_ALT_ARN"]]},
              "Action": "s3:PutObjectLegalHold", "Resource": f"arn:aws:s3:::{lb}/*"},
-            {"Effect": "Deny", "Principal": {"AWS": [os.environ["S3_MAIN_ARN"]]},
+            {"Effect": "Deny", "Principal": {"AWS": [os.environ["S3_PERSON_ARN"]]},
              "Action": "s3:PutObjectLegalHold", "Resource": f"arn:aws:s3:::{lb}/*"}]}
         s3.put_bucket_policy(Bucket=lb, Policy=json.dumps(policy))
         if (r := refused(lambda: hold(alt, "OFF"))) is not None:
             f.append(f"removing it with a policy grant: {r}")
-        if (r := refused(lambda: hold(s3, "OFF"))) is not None:
-            f.append(f"the owner removing it under an explicit Deny: {r}")
+        if (r := refused(lambda: hold(person, "OFF"))) is not None:
+            f.append(f"a person removing it under an explicit Deny: {r}")
         s3.delete_bucket_policy(Bucket=lb)
         try:
-            hold(s3, "OFF")
+            hold(person, "OFF")
         except ClientError as e:
-            f.append(f"the owner removing it: {err(e)}")
+            f.append(f"a person removing it: {err(e)}")
         st = s3.get_object_legal_hold(Bucket=lb, Key="h", VersionId=vid)["LegalHold"]["Status"]
         if st != "OFF":
-            f.append(f"legal hold after the owner removed it: {st}")
+            f.append(f"legal hold after a person removed it: {st}")
     finally:
         try:
             s3.delete_bucket_policy(Bucket=lb)
-            hold(s3, "OFF")
+            hold(person, "OFF")
         except ClientError:
             pass
         s3.delete_object(Bucket=lb, Key="h", VersionId=vid)
@@ -895,8 +912,8 @@ if TENTAFLOW:
              "encrypted | not_encrypted | unknown for the volume and the access log, data keys per KEK",
              lambda: volume_encryption(api))
     scenario("g5.legal-hold-off",
-             "a write grant sets a legal hold but cannot remove it, nor can a policy grant; "
-             "the owner can, unless an explicit Deny says otherwise",
+             "a write grant sets a legal hold; no service key removes it (write or ACL admin grant, "
+             "owner), nor a policy grant; a person can, unless an explicit Deny says otherwise",
              lambda: legal_hold_removal(api))
 
 

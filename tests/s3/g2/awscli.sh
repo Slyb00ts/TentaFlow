@@ -10,6 +10,10 @@ B="g2-awscli-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 ok() { echo "RESULT $1 PASS ${2:-}"; }
 bad() { echo "RESULT $1 FAIL ${2:-}"; }
 a() { aws --endpoint-url "$EP" "$@"; }
+# A person's key for removing legal holds: a service key such as MAIN never
+# removes one on the TentaFlow binary (owner decision P18); on the devserver
+# S3_PERSON_* is MAIN.
+ap() { AWS_ACCESS_KEY_ID="$S3_PERSON_AK" AWS_SECRET_ACCESS_KEY="$S3_PERSON_SK" aws --endpoint-url "$EP" "$@"; }
 
 EP="$S3_ENDPOINT"
 a s3 mb "s3://$B" || { bad g2.awscli.cp-multipart "mb failed"; }
@@ -76,7 +80,7 @@ purge() {
         --query '[Versions[].[Key,VersionId], DeleteMarkers[].[Key,VersionId]][]' 2>/dev/null |
         while read -r k v; do
             [[ -z "$k" || "$k" == "None" ]] && continue
-            a s3api put-object-legal-hold --bucket "$b" --key "$k" --version-id "$v" \
+            ap s3api put-object-legal-hold --bucket "$b" --key "$k" --version-id "$v" \
                 --legal-hold Status=OFF >/dev/null 2>&1 || true
             a s3api delete-object --bucket "$b" --key "$k" --version-id "$v" \
                 --bypass-governance-retention >/dev/null 2>&1 || echo "NOTE awscli: $b/$k $v stays"
@@ -124,7 +128,7 @@ if a s3api create-bucket --bucket "$LB" --object-lock-enabled-for-bucket >/dev/n
     hold="$(q get-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --query LegalHold.Status)"
     if [[ "$hold" == ON ]] \
         && ! a s3api delete-object --bucket "$LB" --key h --version-id "$hv" --bypass-governance-retention >/dev/null 2>&1 \
-        && a s3api put-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --legal-hold Status=OFF \
+        && ap s3api put-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --legal-hold Status=OFF \
         && a s3api delete-object --bucket "$LB" --key h --version-id "$hv" >/dev/null; then
         ok g2.awscli.s3api-legal-hold "hold refuses the delete (also with bypass), released it goes"
     else

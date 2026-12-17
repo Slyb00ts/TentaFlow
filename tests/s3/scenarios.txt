@@ -74,7 +74,7 @@ g5.volume-encryption         ONLY tentaflow bucket security answer of the node A
 g5.pab-instance-default      ONLY @pab-on the installation default: the instance switch on
 g5.pab-existing-policy       ONLY tentaflow@pab-on switching it on silences a public policy stored before
 # S3-6-2 re-check fixes
-g5.legal-hold-off            ONLY tentaflow removing a legal hold needs admin rights on the bucket (core ACL), never a policy grant
+g5.legal-hold-off            ONLY tentaflow only a person removes a legal hold (P18), never a service key or a policy grant
 
 # ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
 g3.expected-model
@@ -102,11 +102,12 @@ g3.sts-trino-reads
 restore.seed                 ONLY tentaflow objects, locks and the key bundle on the first node
 restore.identity             ONLY tentaflow a volume of another instance is refused, the status says why (P14)
 restore.claim                ONLY tentaflow the volume is claimed with a typed confirmation
-restore.adopt                ONLY tentaflow bucket trees are reported, never removed, and registered again (P12)
+restore.b4-intent            ONLY tentaflow a finished sweeper pass over the empty registry keeps a bucket an interrupted delete marked (B4)
+restore.adopt                ONLY tentaflow bucket trees are reported, never removed, and registered again with the name typed (P12); the delete mark goes
 restore.keys-import          ONLY tentaflow the bundle brings the KEKs, a new STS key is made (P15)
-restore.restart              ONLY tentaflow the instance restarts with no orphan left
+restore.restart              ONLY tentaflow the instance restarts with no orphan left; the sweeper pass of each start finished
 restore.rewrap               ONLY tentaflow the data keys of the copy move from the imported KEKs to the node's own
 restore.read                 ONLY tentaflow every version reads back with the same bytes
 restore.locks                ONLY tentaflow legal hold and retention as before, locked versions refuse deletion
 restore.upload               ONLY tentaflow an upload started before the copy completes on the restored node
-restore.sweeper              ONLY tentaflow the sweeper removed no data file, database or open upload part of the two-day-old copy
+restore.sweeper              ONLY tentaflow only the exact paths listed before the start went (parts of the completed upload, the delete mark); no data file, database or open upload part

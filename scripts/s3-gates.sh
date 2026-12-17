@@ -274,6 +274,9 @@ start_devserver() {
         # Policy principal name of the key on StaticPlatform.
         export "S3_${role}_ARN=arn:aws:iam::${!ak}:root"
     done
+    # A person's key (owner decision P18, removing legal holds): the
+    # StaticPlatform has no people, MAIN stands in.
+    export S3_PERSON_AK="$S3_MAIN_AK" S3_PERSON_SK="$S3_MAIN_SK" S3_PERSON_ARN="$S3_MAIN_ARN"
     local vol="${S3_VOLUME:-$LOG_DIR/vol}"
     [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
     rm -rf "$vol" && mkdir -p "$vol"
@@ -532,6 +535,16 @@ stage_restore() {
     local vol="${S3_VOLUME:-$LOG_DIR/vol}" copy="$LOG_DIR/vol-restored" home="$LOG_DIR/tf-home-b"
     rm -rf "$copy" "$home"
     cp -a "$vol" "$copy" || { record "restore: copy of the volume" FAIL; return; }
+    local manifest="$TFS3_WORK/data/restore/manifest.json" intent_id
+    intent_id=$(python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); print(m["bucket_ids"][m["buckets"][0]])' \
+        "$manifest") || { record "restore: bucket id of the locked bucket in the manifest" FAIL; return; }
+    # Review S3-6-3 B4: the locked bucket carries the mark of a delete that
+    # the first node began and a crash interrupted before its registration
+    # went. On the second node the registry is empty; the bucket must stay
+    # (no sweeper pass removes it) until an admin adopts it, which clears the
+    # mark. The mark ages with the rest of the copy.
+    mkdir -p "$copy/.tfs3/tombstones" && : >"$copy/.tfs3/tombstones/$intent_id.deleting" \
+        || { record "restore: interrupted delete mark in the copy" FAIL; return; }
     python3 - "$copy" <<'PY'
 import os, sys, time
 old = time.time() - 2 * 86400
@@ -543,6 +556,19 @@ PY
     # (data, bucket databases, uploads) must survive the restore.
     local listing='find . -type f ! -name "*-wal" ! -name "*-shm" ! -name "*-journal"'
     (cd "$copy" && eval "$listing" | LC_ALL=C sort) >"$LOG_DIR/restore-files-before.txt"
+    # Exact paths that may go (review D8): the part files of the upload the
+    # first node completed (left when it stopped within its 30 s delete
+    # grace), and the interrupted delete mark, cleared by the adoption.
+    python3 - "$copy" "$manifest" "$intent_id" >"$LOG_DIR/restore-files-may-go.txt" <<'PY'
+import json, os, sys
+copy, manifest, intent = sys.argv[1:4]
+for up in json.load(open(manifest))["completed_uploads"]:
+    d = os.path.join(".tfs3", "tmp", "mpu", intent, up)
+    if os.path.isdir(os.path.join(copy, d)):
+        for n in sorted(os.listdir(os.path.join(copy, d))):
+            print("./" + os.path.join(d, n))
+print(f"./.tfs3/tombstones/{intent}.deleting")
+PY
     mkdir -p "$home"
     log "restore: starting a fresh node on a copy of the volume (home $home)"
     (cd "$home" && HOME="$home" RUST_LOG="${RUST_LOG:-info}" exec "$TF_BIN" --home "$home" \
@@ -551,10 +577,12 @@ PY
     run_driver "restore node" python3 "$GATES/restore/node_b.py" --api "127.0.0.1:$S3_TF_API_PORT" \
         --env-out "$LOG_DIR/restore.env" --volume "$copy" --bind "$S3_HOST:$S3_PORT" \
         --plain-bind "$S3_HOST:$S3_PLAIN_PORT" --cert "$TFS3_WORK/certs/server.pem" \
-        --key "$TFS3_WORK/certs/server.key" --work "$TFS3_WORK/data"
+        --key "$TFS3_WORK/certs/server.key" --work "$TFS3_WORK/data" \
+        --log "$LOG_DIR/server-b.log" --intent-id "$intent_id"
     if [[ -f "$LOG_DIR/restore.env" ]] && wait_port "$S3_ENDPOINT"; then
-        # Two sweeper passes have run by now (start and restart). The listing
-        # comes before `verify`, which completes the pending upload and so
+        # Two sweeper passes have finished by now (node_b.py waits for the
+        # "s3 sweeper pass finished" line of each start). The listing comes
+        # before `verify`, which completes the pending upload and so
         # legitimately consumes its part files.
         (cd "$copy" && eval "$listing" | LC_ALL=C sort) >"$LOG_DIR/restore-files-after.txt"
         set -a
@@ -565,32 +593,37 @@ PY
             -c "python3 /gates/restore/objects.py verify"
         # Parts of an upload completed on the first node stay on the copy when
         # that node stopped within its 30 s delete grace: interrupted writes
-        # of a known bucket, which the sweeper removes (P12). Any other file
-        # gone, or a removal of data files or bucket trees, fails.
+        # of a known bucket, which the sweeper removes (P12). Only the exact
+        # paths listed before the start may go; any other file gone, or a
+        # removal of data files or bucket trees, fails.
         python3 - "$LOG_DIR/restore-files-before.txt" "$LOG_DIR/restore-files-after.txt" \
-            "$TFS3_WORK/data/restore/manifest.json" "$LOG_DIR/server-b.log" <<'PY' |
-import json, re, sys
-before = set(open(sys.argv[1]).read().split())
-after = set(open(sys.argv[2]).read().split())
-done = set(json.load(open(sys.argv[3]))["completed_uploads"])
+            "$LOG_DIR/restore-files-may-go.txt" "$LOG_DIR/server-b.log" <<'PY' |
+import re, sys
+
+
+def lines(p):
+    return set(line for line in open(p).read().splitlines() if line)
+
+
+before, after, may_go = lines(sys.argv[1]), lines(sys.argv[2]), lines(sys.argv[3])
 log = open(sys.argv[4], errors="replace").read()
-
-
-def leftover(p):
-    parts = p.split("/")
-    return p.startswith("./.tfs3/tmp/mpu/") and len(parts) == 7 and parts[5] in done
-
-
+parts = sorted(p for p in may_go if "/tmp/mpu/" in p)
 gone = sorted(before - after)
-bad = [p for p in gone if not leftover(p)]
+bad = [p for p in gone if p not in may_go]
+mark_kept = sorted(p for p in may_go - set(parts) if p in after)
 removals = re.findall(r"data_files: (\d+), bucket_trees: (\d+)", log)
 data = sum(int(d) + int(t) for d, t in removals)
-if bad or data:
-    print(f"RESULT restore.sweeper FAIL gone: {' '.join(bad[:5])} data files or trees removed: {data}")
+passes = log.count("s3 sweeper pass finished")
+failed = log.count("s3 sweeper failed")
+if bad or data or mark_kept or len(parts) > 2 or passes < 2 or failed:
+    print(f"RESULT restore.sweeper FAIL gone: {' '.join(bad[:5])} data files or trees removed: {data} "
+          f"mark kept: {mark_kept} parts allowed: {len(parts)} passes: {passes} failed: {failed}")
 else:
     print(f"RESULT restore.sweeper PASS {len(before) - len(gone)} of {len(before)} files of the copy "
-          f"(two days old) kept; removed only {len(gone)} part file(s) of the upload completed "
-          f"on the first node; no data file, database or part of the open upload")
+          f"(two days old) kept over {passes} finished sweeper passes; gone only "
+          f"{len(gone) - 1} of the {len(parts)} part file(s) of the upload completed on the first "
+          f"node and the interrupted delete mark its adoption cleared; no data file, database "
+          f"or part of the open upload")
 PY
             tee -a "$LOG_DIR/results.txt"
     fi
