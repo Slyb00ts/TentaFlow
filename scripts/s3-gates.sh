@@ -75,8 +75,9 @@
 #   TFS3_IVY_CACHE           Maven/Ivy cache of the Spark container (default ~/.cache/tf-s3-ivy)
 #   S3_G1_SELECT             pytest -k expression for a partial G1 run (debugging;
 #                            the ratchet verdict then covers only the selected tests)
-#   S3_GATES_UPDATE_RATCHET  1 = after a G1 run without regressions, write the
-#                            new pass list to tests/s3/s3tests-pass.txt
+#   S3_GATES_UPDATE_RATCHET  1 = after a full devserver G1 run without
+#                            regressions, write the new pass list to
+#                            tests/s3/s3tests-pass.txt (other runs never do)
 #   S3_KEEP_STACK            1 = leave the server and the containers running
 #   S3_GATES_LOCK_FILE       one run per host at a time (flock)
 #
@@ -458,12 +459,21 @@ compose_run() {
 
 # ---- stages -----------------------------------------------------------------
 stage_g1() {
+    # A list left by an earlier run never stands in for this one.
+    rm -f "$TFS3_WORK/data/g1/ratchet-new.txt" 2>/dev/null || true
     run_driver "g1 s3-tests" compose_run -e S3_G1_SELECT="${S3_G1_SELECT:-}" \
         -e S3_GATES_UPDATE_RATCHET="${S3_GATES_UPDATE_RATCHET:-0}" py /gates/g1/run.sh
     cp -r "$TFS3_WORK/data/g1" "$LOG_DIR/g1" 2>/dev/null || true
     judge_stage g1
-    if [[ "${S3_GATES_UPDATE_RATCHET:-0}" == "1" && -f "$TFS3_WORK/data/g1/ratchet-new.txt" ]]; then
-        if grep -qE '^RESULT g1\.ratchet PASS' "$LOG_DIR/results.txt"; then
+    if [[ "${S3_GATES_UPDATE_RATCHET:-0}" == "1" ]]; then
+        # The shared list follows full devserver runs only (review S3-6-4):
+        # a binary run judges it without the P4/P18 deselections, a partial
+        # run did not run everything.
+        if [[ "$S3_SERVER" != "devserver" || -n "${S3_G1_SELECT:-}" ]]; then
+            log "ratchet NOT updated: only a full devserver run updates it"
+        elif [[ ! -f "$TFS3_WORK/data/g1/ratchet-new.txt" ]]; then
+            log "ratchet NOT updated: the run wrote no list"
+        elif grep -qE '^RESULT g1\.ratchet PASS' "$LOG_DIR/results.txt"; then
             cp "$TFS3_WORK/data/g1/ratchet-new.txt" "$GATES/s3tests-pass.txt"
             log "ratchet updated: $(grep -vc '^#' "$GATES/s3tests-pass.txt") tests in tests/s3/s3tests-pass.txt"
         else
