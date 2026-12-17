@@ -22,6 +22,7 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -222,9 +223,7 @@ function renderMultiSelect(component, ctx) {
   }
   const maxSelectionsRaw = ctx.readField(component.fields, 10);
   const maxSelections = maxSelectionsRaw == null ? null : requireU32(maxSelectionsRaw, 'MultiSelect.max_selections');
-  if (maxSelections != null && maxSelections === 0) {
-    throw new TypeError('MultiSelect.max_selections must be > 0 if set');
-  }
+  checkLimits('MultiSelect', { max_selections: maxSelections });
   const showSelectAll = requireBool(ctx.readField(component.fields, 11), 'MultiSelect.show_select_all');
 
   const el = document.createElement('tf-multiselect');
@@ -253,7 +252,7 @@ function renderMultiSelect(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'MultiSelect.a11y.label must resolve to non-blank string at initial render'
       );
     }

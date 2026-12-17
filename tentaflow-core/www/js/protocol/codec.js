@@ -4897,7 +4897,13 @@ export const encode = {
    * wgrywanego z panelu UI addona do JEGO document store. Klient dzieli plik na
    * części `seq` (0..totalChunks) pod wspólnym `uploadId`; serwer zwraca `docRef`
    * po ostatnim fragmencie. `org` bierze z sesji - NIE jest polem requestu.
-   * payload: { addonId, uploadId, filename, mime, seq, totalChunks, bytes }
+   * `fileStore` sends the upload to that `[[file_store]]` of the addon; the
+   * last chunk then answers a staged reference the addon commits.
+   * `collabHandle` (an open collab handle of this socket) authorizes the
+   * upload instead of an open panel: a dictation recording for `transcribe`,
+   * or an attachment of the handle's document whose file id the last chunk
+   * answers.
+   * payload: { addonId, uploadId, filename, mime, seq, totalChunks, bytes, fileStore?, collabHandle? }
    */
   addonDocumentUploadChunkRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4912,6 +4918,47 @@ export const encode = {
       Number(payload.totalChunks ?? payload.total_chunks ?? 0),
       String(payload.source ?? ''),
       bytes,
+      payload.fileStore ?? null,
+      payload.collabHandle ?? null,
+    );
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /**
+   * MessageBody::AddonDocumentBody(UploadAbortRequest). Frees the slot of an
+   * unfinished upload of this connection at once instead of after its TTL.
+   * payload: { addonId, uploadId }
+   */
+  addonDocumentUploadAbortRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonDocumentUploadAbortRequest(
+      String(payload.addonId ?? ''),
+      String(payload.uploadId ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /**
+   * MessageBody::AddonDocumentBody(FileReadRequest). Reads up to 512 KiB of an
+   * addon file with a grant the addon minted for this user and connection.
+   * payload: { grant, offset, len }
+   */
+  addonDocumentFileReadRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonDocumentFileReadRequest(
+      String(payload.grant ?? ''),
+      Number(payload.offset ?? 0),
+      Number(payload.len ?? 0),
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),

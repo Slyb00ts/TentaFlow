@@ -3,7 +3,8 @@
 Notatki to addon do szybkiego notowania z lokalna analiza tresci. Obszar
 roboczy na pelnym ekranie: pasek boczny z widokami, folderami, tagami
 i lista notatek, karty notatek w srodku, panel kontekstu po prawej. Tresc
-to markdown w polu tekstowym z autozapisem. Cala tresc zostaje na wlasnej
+pisze sie we wspolnym edytorze tekstu sformatowanego, w ktorym kilka osob
+moze edytowac te sama notatke naraz. Cala tresc zostaje na wlasnej
 infrastrukturze.
 
 ## Obszar roboczy
@@ -24,11 +25,13 @@ infrastrukturze.
 - **Panel kontekstu** - powiazania wychodzace i przychodzace (wiki-linki),
   spis tresci z naglowkow markdownu, wlasciwosci (wlasciciel, zakres,
   folder, tagi) oraz automatyczne powiazania z analizy.
-- **Zapis** - autozapis 300 ms po ostatnim znaku i przy utracie fokusu;
-  `Ctrl/Cmd+S` zapisuje od razu. Oczekujacy zapis wychodzi przed kazdym
-  przelaczeniem notatki, przy zamknieciu panelu i ukryciu strony. Jesli ktos
-  inny zapisal notatke od jej otwarcia, edytor pyta: nadpisz, wczytaj albo
-  zachowaj moja wersje jako kopie.
+- **Edytor** - tytul i tresc to jeden wspolny dokument notatki, ktory
+  utrzymuje Core. Kazdy znak trafia do dokumentu od razu, bez przyciskow
+  zapisu i bez konfliktow wersji: zmiany wielu osob lacza sie, widac ich
+  kursory. Pasek formatowania, tryby wizualny / zrodlo markdown / czytanie
+  (zapamietywany w przegladarce) i stan zapisu na pasku stanu edytora.
+  Edycje dostaje wlasciciel i osoby z udzialem "Edycja"; pozostali czytelnicy
+  widza notatke tylko do odczytu.
 - **Tryby** - karta Szukaj (Slowa albo Znaczenie), karta Graf, tryb skupienia
   (chowa panele, Escape wraca). Skroty: `Ctrl/Cmd+\` pasek boczny,
   `Ctrl/Cmd+Shift+\` panel kontekstu.
@@ -57,12 +60,14 @@ uzytkownika jako wlasciciela.
 ## Wiki-linki
 
 `[[Tytul]]`, `[[Tytul#Naglowek]]`, `[[Tytul|etykieta]]` (poza blokami kodu).
+Edytor podpowiada tytuly po wpisaniu `[[` z listy notatek w przegladarce.
 Cel jest rozwiazywany osobno dla kazdego czytelnika: tylko notatki, ktore
 moze czytac, najpierw wlasne, potem najnowsze. Link do notatki niewidocznej
 wyglada jak link do nieistniejacej; klikniecie takiego linku tworzy nowa
 notatke z tym tytulem. Dawny tytul zostaje aliasem, wiec stare linki dzialaja
-po zmianie tytulu. W polu tekstowym linki nie sa klikalne - otwiera sie je
-z panelu kontekstu, w nowej karcie.
+po zmianie tytulu. Klikniecie linku w edytorze pokazuje na pasku stanu
+przycisk "Otworz" (albo "Utworz", gdy takiej notatki nie ma), ktory otwiera
+cel w nowej karcie; linki otwiera sie tez z panelu kontekstu.
 
 ## Wyszukiwanie
 
@@ -80,17 +85,21 @@ z panelu kontekstu, w nowej karcie.
 
 ## Dane
 
-- `notes` - notatka (markdown, pochodzenie `typed` / `dictated`), folder,
-  przypiecie, tagi jawne, kosz (`deleted_at`) i nagrobek (`purged_at`).
-  Kazde pole ma stempel ostatniego zapisu (czas + wezel), wiec wezly
-  zbiegaja sie niezaleznie od kolejnosci zapisow.
+- `notes` - wiersz notatki: wlasciciel, folder, przypiecie, tagi jawne, kosz
+  (`deleted_at`) i nagrobek (`purged_at`). Kazde pole ma stempel ostatniego
+  zapisu (czas + wezel), wiec wezly zbiegaja sie niezaleznie od kolejnosci
+  zapisow. Tytul i tresc nie leza w tym wierszu.
+- `note_updates` - dokument notatki (tytul i tresc) jako replikowane zmiany
+  wspolnego edytora; Core laczy je w jeden stan na kazdym wezle.
 - `folders`, `note_title_aliases`, `note_purges` - drzewo folderow, dawne
   tytuly, zadania trwalego usuniecia.
 - `note_shares` - zakresy dostepu: prywatna, udostepniona uzytkownikowi,
   grupie albo calej organizacji (odczyt / edycja). Kazda sciezka odczytu
   i zapisu przechodzi przez ten ACL.
 - Tabele lokalne wezla (`[[local_table]]`, nie replikowane, kazdy wezel
-  liczy je sam): indeks tagow `note_tags`, `note_wikilinks`, FTS
+  liczy je sam): `note_view` (tytul i tresc markdown, ktore wezel ostatnio
+  zbudowal z dokumentu; czytaja je lista, wyszukiwanie, analiza i narzedzia),
+  indeks tagow `note_tags`, `note_wikilinks`, FTS
   (`note_fts`, `note_fts_keys`), zegar i dziennik rozsylki zmian do list,
   szkice nowych notatek, id wezla.
 - `entities`, `note_entities`, `note_links`, `entity_merge_log` - auto-graf
@@ -120,14 +129,10 @@ typow, progu wagi i glebokosci; "Otworz notatke" otwiera ja w karcie.
 
 ## Dyktowanie
 
-Mikrofon w edytorze wlacza dyktowanie aktywnej notatki (licznik czasu,
-Pauza / Wznow, "Zakoncz i zapisz"). Kazda wypowiedz (VAD) trafia do
-`stt_transcribe` z modelem z aliasu `notes-stt` (walidacja przed kazdym
-wywolaniem). Najnowszy segment wisi jako linia "partial", poprzedni jest
-dopisywany do tresci (pochodzenie `dictated`). Komendy glosowe na koncu
-segmentu: "nowa linia", "nowy akapit", "zakoncz dyktowanie". Bez aliasu
-przycisk jest wylaczony; przejscie do innej notatki lub karty konczy
-dyktowanie jak "Zakoncz i zapisz".
+Edytor ma przycisk dyktowania, gdy alias `notes-stt` jest podpiety do
+dzialajacego modelu i notatke mozna edytowac. Nagranie i transkrypcje
+obsluguje Core (uprawnienia `audio.capture` i `stt`); tekst trafia do
+dokumentu w miejscu kursora, jak pisanie. Addon nie widzi nagran.
 
 ## Udostepnianie
 
@@ -136,7 +141,11 @@ poziom dostepu Odczyt / Edycja per wpis, przelacznik "cala organizacja -
 tylko odczyt". Podmioty sa sprawdzane w katalogu; kazdy udzial zapisuje sie
 jako stemplowany wpis, a cofniecie jako nagrobek, wiec rownolegla zmiana na
 innym wezle nie wskrzesza cofnietego dostepu. Odbiorca widzi notatke od razu,
-bez przyjmowania.
+bez przyjmowania. Komu odebrano dostep albo prawo edycji, temu otwarty edytor
+sie zamyka i po ponownym otwarciu dostaje to, co mu wolno. Notatka w koszu
+jest tylko do odczytu dla wszystkich, ktorzy mogli ja czytac, takze dla
+wlasciciela; Core pyta addon (eksport `on_collab_access`), kto moze otworzyc
+dokument, po kazdej zmianie, ktora mogla zmienic dostep.
 
 ## Bloki flow i narzedzia LLM
 
@@ -144,7 +153,7 @@ bez przyjmowania.
 i `notes.get_related` (FlowEnvelope, payload Json). Te same handlery sa
 narzedziami LLM: `search_notes` (wyniki znaczeniowe i slowne laczone RRF,
 zakresy all / mine / shared / group / org), `create_note` (tagi
-jawne, notatka w katalogu glownym), `append_note` (dopisanie do najnowszej
-tresci, nigdy nie nadpisuje cudzego zapisu), `get_related_notes`. Kazda
+jawne, notatka w katalogu glownym), `append_note` (dopisanie na koncu
+dokumentu notatki; rownolegla edycja w edytorze nie ginie), `get_related_notes`. Kazda
 sciezka dziala w kontekscie uzytkownika wykonujacego flow i przechodzi przez
 ACL.

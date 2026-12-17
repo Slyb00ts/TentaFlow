@@ -45,7 +45,20 @@ module.exports = defineConfig({
     { name: 'notes-folders-trash', testMatch: 'notes-folders-trash.spec.js' },
     { name: 'notes-wikilinks-fts', testMatch: 'notes-wikilinks-fts.spec.js' },
     { name: 'addon-ordering', testMatch: 'addon-ordering.spec.js' },
+    // N4 (plan docs/robocze/notatki-n4/plan-n4.md, section C): the collaborative
+    // editor in Chromium and WebKit. Every one of them starts its own node on
+    // port 18995 in turn, so they need one worker.
+    { name: 'notes-editor', testMatch: 'notes-editor.spec.js' },
+    { name: 'notes-editor-webkit', testMatch: 'notes-editor.spec.js', use: { browserName: 'webkit' } },
+    { name: 'notes-collab', testMatch: 'notes-collab.spec.js' },
+    { name: 'notes-collab-webkit', testMatch: 'notes-collab.spec.js', use: { browserName: 'webkit' } },
+    { name: 'notes-dictation', testMatch: 'notes-dictation.spec.js', use: { launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } } },
+    { name: 'notes-dictation-webkit', testMatch: 'notes-dictation.spec.js', use: { browserName: 'webkit' } },
+    { name: 'notes-external-images', testMatch: 'notes-external-images.spec.js' },
+    { name: 'notes-external-images-webkit', testMatch: 'notes-external-images.spec.js', use: { browserName: 'webkit' } },
     { name: 'sidebar-collapse', testMatch: 'sidebar-collapse.spec.js' },
+    // N4 (plan docs/robocze/notatki-n4/plan-n4.md A.6.4, C.7): CSP img-src.
+    { name: 'dashboard-csp-img-src', testMatch: 'dashboard-csp-img-src.spec.js' },
     // Layout of the SDK Split under the real controls.css; no node.
     { name: 'sdk-split-layout', testMatch: 'sdk-split-layout.spec.js' },
     // N2 of docs/NOTATKI_PLAN.md (plan docs/robocze/notatki-n2/plan-n2.md, section C).

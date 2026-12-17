@@ -15,20 +15,20 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { isMacPlatform } from '/js/utils.js';
+import { deepActiveElement, focusReturnOf } from './tf-menu.js';
+import { modalOpen } from './tf-modal.js';
 import { PaletteSearch, subscribePaletteProviders } from '/js/lib/palette-registry.js';
 
 // While one of these is open the keyboard belongs to it: navigating away from
 // under a dialog would leave it orphaned, so Mod+K does nothing then.
-const BLOCKING_MODALS = 'tf-modal[open], tf-window[modal], dialog[open]';
+// A tf-modal counts only while shown (`modalOpen`): one left open in a
+// hidden tab does not block.
+const BLOCKING_OVERLAYS = 'tf-window[modal], dialog[open]';
 const ANNOUNCE_DELAY_MS = 250;
 const CLOSE_ANIMATION_MS = 200;
 
 let instanceSeq = 0;
-
-function isMacPlatform() {
-  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
-  return /Mac|iPhone|iPad|iPod/i.test(p);
-}
 
 /// True for the palette chord: Mod+K with no other modifier. The letter comes
 /// from `code` (layout-independent); Ctrl+Alt (AltGr on Windows) never counts.
@@ -40,12 +40,6 @@ export function isPaletteChord(e, mac = isMacPlatform()) {
   return typeof e.key === 'string' && e.key.toLowerCase() === 'k';
 }
 
-// The focused element, looking through open shadow roots.
-function deepActiveElement() {
-  let el = document.activeElement;
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  return el;
-}
 
 function esc(s) {
   return String(s ?? '')
@@ -173,6 +167,7 @@ class TfCommandPalette extends HTMLElement {
     clearTimeout(this._closeTimer);
     this._closeTimer = null;
     this._visible = true;
+    // Resolved on close: what was focused may be hidden by then.
     this._returnFocus = deepActiveElement();
     this._applyLabels();
     this._activeKey = null;
@@ -205,7 +200,7 @@ class TfCommandPalette extends HTMLElement {
       this._backdrop.classList.remove('closing');
       this._list.innerHTML = '';
     }, CLOSE_ANIMATION_MS);
-    const target = this._returnFocus;
+    const target = this._returnFocus && focusReturnOf(this._returnFocus);
     this._returnFocus = null;
     if (restoreFocus && target && target.isConnected && typeof target.focus === 'function') target.focus();
   }
@@ -218,7 +213,7 @@ class TfCommandPalette extends HTMLElement {
       this.close();
       return;
     }
-    if (document.querySelector(BLOCKING_MODALS)) return;
+    if (modalOpen() || document.querySelector(BLOCKING_OVERLAYS)) return;
     e.preventDefault();
     e.stopPropagation();
     this.open();

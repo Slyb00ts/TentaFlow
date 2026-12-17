@@ -27,6 +27,10 @@ const LENIENT = new Set(['Divider', 'Spacer', 'Tooltip']);
 // Domain renderers outside the sdk-spec catalog: they validate keys but have no schema entry.
 const OUTSIDE_SPEC = new Set(['ZoneEditor']);
 
+// Spec components without any renderer yet; component-registry-completeness.test.js lists
+// them in KNOWN_MISSING. A renderer that starts validating keys must leave this set.
+const UNRENDERED = new Set([]);
+
 function parseSpecComponents() {
   const src = readFileSync(SCHEMA_URL, 'utf8');
   const out = new Map();
@@ -83,6 +87,10 @@ test('every strict renderer allows exactly the field keys the spec defines', () 
   for (const [name, meta] of spec) {
     const label = NAME_ALIASES.get(name) ?? name;
     const r = renderers.get(label);
+    if (UNRENDERED.has(name)) {
+      if (r) problems.push(`${name}: now validates keys in ${r.file}, remove it from UNRENDERED`);
+      continue;
+    }
     if (!r) {
       if (!LENIENT.has(name)) problems.push(`${name}: no strict key set found in any renderer`);
       continue;

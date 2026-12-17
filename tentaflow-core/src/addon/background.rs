@@ -25,15 +25,17 @@ use super::AddonManager;
 
 static MANAGER: OnceLock<Weak<AddonManager>> = OnceLock::new();
 
-fn running() -> &'static Mutex<HashSet<(String, String)>> {
-    static RUNNING: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+fn running() -> &'static Mutex<HashSet<(String, String, String)>> {
+    static RUNNING: OnceLock<Mutex<HashSet<(String, String, String)>>> = OnceLock::new();
     RUNNING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Lets addons start background runs. Called once, where the process creates its
-/// manager; a weak reference, so shutdown is not held up by it.
+/// Lets addons start background runs and Core call the collab and file store
+/// exports. Called once, where the process creates its manager; a weak
+/// reference, so shutdown is not held up by it.
 pub fn set_manager(manager: &Arc<AddonManager>) {
     let _ = MANAGER.set(Arc::downgrade(manager));
+    super::collab_exports::install(manager);
 }
 
 /// The manager registered by [`set_manager`], while it is alive.
@@ -44,14 +46,15 @@ fn manager() -> Option<Arc<AddonManager>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spawn {
     Started,
-    /// The same tool of this addon is still running from an earlier request.
+    /// The same tool of this addon is still running in this organization from
+    /// an earlier request.
     AlreadyRunning,
     /// No manager or no async runtime in this process (tests, tools).
     Unavailable,
 }
 
 /// Clears the in-flight mark when the run ends, also when the tool panics.
-struct RunMark((String, String));
+struct RunMark((String, String, String));
 
 impl Drop for RunMark {
     fn drop(&mut self) {
@@ -59,22 +62,24 @@ impl Drop for RunMark {
     }
 }
 
-/// Runs `tool` of `addon_id` as a system call on a blocking-pool thread.
-pub fn run_own_tool(addon_id: &str, tool: &str, params: serde_json::Value) -> Spawn {
+/// Runs `tool` of `addon_id` as a system call on a blocking-pool thread, in
+/// `org_id`: the organization of the worker that asked for it.
+pub fn run_own_tool(addon_id: &str, org_id: &str, tool: &str, params: serde_json::Value) -> Spawn {
     let Some(manager) = manager() else {
         return Spawn::Unavailable;
     };
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Spawn::Unavailable;
     };
-    let key = (addon_id.to_string(), tool.to_string());
+    // Per organization: one organization's run never holds back another's.
+    let key = (addon_id.to_string(), org_id.to_string(), tool.to_string());
     if !running().lock().insert(key.clone()) {
         return Spawn::AlreadyRunning;
     }
     let mark = RunMark(key);
     runtime.spawn_blocking(move || {
-        let (addon_id, tool) = &mark.0;
-        if let Err(e) = manager.call_tool_system(addon_id, tool, params) {
+        let (addon_id, org_id, tool) = &mark.0;
+        if let Err(e) = manager.call_tool_system(addon_id, tool, params, org_id) {
             warn!("[addon] background run of '{addon_id}.{tool}' failed: {e:#}");
         }
         drop(mark);
@@ -88,16 +93,22 @@ mod tests {
 
     #[test]
     fn a_tool_still_running_is_not_started_twice_and_frees_its_slot_when_done() {
-        let key = ("addon-x".to_string(), "x.slow".to_string());
+        let key = ("addon-x".to_string(), "org-default".to_string(), "x.slow".to_string());
         assert!(running().lock().insert(key.clone()));
         assert!(!running().lock().insert(key.clone()), "second run refused");
         drop(RunMark(key.clone()));
-        assert!(running().lock().insert(key.clone()), "slot free after the run ended");
+        assert!(
+            running().lock().insert(key.clone()),
+            "slot free after the run ended"
+        );
         running().lock().remove(&key);
     }
 
     #[test]
     fn without_a_registered_manager_nothing_runs() {
-        assert_eq!(run_own_tool("addon-y", "y.tool", serde_json::Value::Null), Spawn::Unavailable);
+        assert_eq!(
+            run_own_tool("addon-y", "org-default", "y.tool", serde_json::Value::Null),
+            Spawn::Unavailable
+        );
     }
 }

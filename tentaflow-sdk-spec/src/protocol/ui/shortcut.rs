@@ -148,9 +148,7 @@ impl core::fmt::Display for ChordError {
             Self::Malformed => "chord must be [Mod+][Alt+][Shift+]<key> with a known key",
             Self::NeedsModifier => "only Escape and F1-F12 may be used without a modifier",
             Self::Reserved => "chord is reserved by the dashboard",
-            Self::TypesInEditable => {
-                "in_editable needs a Mod chord or the key Escape or F1-F12"
-            }
+            Self::TypesInEditable => "in_editable needs a Mod chord or the key Escape or F1-F12",
         })
     }
 }
@@ -282,10 +280,23 @@ mod tests {
             handler: Handler::Local(LocalAction::Noop),
             in_editable,
         };
-        for ok in ["Escape", "F2", "Shift+F10", "Alt+Escape", "Mod+S", "Mod+Alt+ArrowUp"] {
+        for ok in [
+            "Escape",
+            "F2",
+            "Shift+F10",
+            "Alt+Escape",
+            "Mod+S",
+            "Mod+Alt+ArrowUp",
+        ] {
             assert_eq!(decl(ok, true).validate(), Ok(()), "{ok}");
         }
-        for typing in ["Shift+A", "Alt+ArrowUp", "Alt+Backspace", "Shift+Enter", "Alt+Shift+1"] {
+        for typing in [
+            "Shift+A",
+            "Alt+ArrowUp",
+            "Alt+Backspace",
+            "Shift+Enter",
+            "Alt+Shift+1",
+        ] {
             assert_eq!(decl(typing, false).validate(), Ok(()), "{typing}");
             assert_eq!(
                 decl(typing, true).validate(),

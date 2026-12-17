@@ -26,7 +26,7 @@ use crate::addon::errors::AbiError;
 use crate::addon::lifecycle::parse_manifest_toml;
 use crate::addon::storage_sql::{get_addon_pool, open_addon_db, AddonDbPool};
 use crate::db::{repository, DbPool};
-use crate::sync::ledger::OperationId;
+use crate::sync::ledger::{OperationId, SyncLedgerError};
 use crate::sync::runtime::{self as sync_runtime, SqlWriteAction, SqlWriteCapture};
 use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
 
@@ -85,6 +85,15 @@ pub enum StorageSqlError {
     NotReadOnly,
     #[error("internal TentaFlow table is not writable by addons")]
     InternalTableBlocked,
+    /// A table of the addon's `[[collab_store]]` (document updates,
+    /// attachments): only Core writes it, so every update passes the room's
+    /// client-id and size checks.
+    #[error("collaborative store table is written by Core only")]
+    CollabTableBlocked,
+    /// The metadata table of a `[[file_store]]`: Core writes every row and
+    /// tombstone, the addon only reads it.
+    #[error("file store table is written by Core only")]
+    FileTableBlocked,
     #[error("invalid params: {0}")]
     InvalidParams(String),
     #[error("sql syntax error")]
@@ -114,6 +123,11 @@ pub enum StorageSqlError {
     /// keeps it pending and retries it once the addon's migrations change.
     #[error("replicated write waits for the addon schema: {0}")]
     SchemaPending(String),
+    /// The write could not replicate: its sync operation would not fit one
+    /// mesh message. Refused before commit so this node does not keep a row
+    /// no peer will ever receive.
+    #[error("write too large to replicate: {0}")]
+    TooLargeToSync(String),
     #[error("operation timeout")]
     Timeout,
     #[error("internal sql error: {0}")]
@@ -129,6 +143,8 @@ impl StorageSqlError {
             StorageSqlError::DdlBlocked => AbiError::Permission,
             StorageSqlError::NotReadOnly => AbiError::Permission,
             StorageSqlError::InternalTableBlocked => AbiError::Permission,
+            StorageSqlError::CollabTableBlocked => AbiError::Permission,
+            StorageSqlError::FileTableBlocked => AbiError::Permission,
             StorageSqlError::InvalidParams(_) => AbiError::Operation,
             StorageSqlError::SqlSyntax => AbiError::SqlSyntax,
             StorageSqlError::SqlConstraint => AbiError::SqlConstraint,
@@ -136,6 +152,7 @@ impl StorageSqlError {
             StorageSqlError::MixedLocalAndReplicated(_) => AbiError::Permission,
             StorageSqlError::ReplicatedLocalTable(_) => AbiError::Operation,
             StorageSqlError::SchemaPending(_) => AbiError::Operation,
+            StorageSqlError::TooLargeToSync(_) => AbiError::Operation,
             StorageSqlError::Timeout => AbiError::Timeout,
             StorageSqlError::Internal(_) => AbiError::Operation,
         }
@@ -147,6 +164,8 @@ impl StorageSqlError {
             StorageSqlError::DdlBlocked => "ddl_blocked",
             StorageSqlError::NotReadOnly => "not_write_statement",
             StorageSqlError::InternalTableBlocked => "internal_table_blocked",
+            StorageSqlError::CollabTableBlocked => "collab_table_blocked",
+            StorageSqlError::FileTableBlocked => "file_table_blocked",
             StorageSqlError::InvalidParams(_) => "invalid_params",
             StorageSqlError::SqlSyntax => "sql_syntax",
             StorageSqlError::SqlConstraint => "sql_constraint",
@@ -154,6 +173,7 @@ impl StorageSqlError {
             StorageSqlError::MixedLocalAndReplicated(_) => "mixed_local_replicated",
             StorageSqlError::ReplicatedLocalTable(_) => "local_table_refused",
             StorageSqlError::SchemaPending(_) => "schema_pending",
+            StorageSqlError::TooLargeToSync(_) => "too_large_to_sync",
             StorageSqlError::Timeout => "timeout",
             StorageSqlError::Internal(_) => "internal",
         }
@@ -410,6 +430,16 @@ struct TableAccess {
     accessor: Option<String>,
 }
 
+/// Whether a statement's own writes may reach the Core-written tables of a
+/// `[[collab_store]]` or a `[[file_store]]`. Writes made by triggers are the
+/// addon's migrations (a purge removing a note's updates, tombstoning its
+/// attachments) and are never refused here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollabWrites {
+    Refused,
+    Allowed,
+}
+
 /// A write statement compiled once, under the classifying authorizer.
 struct ClassifiedWrite<'conn> {
     statement: rusqlite::Statement<'conn>,
@@ -437,12 +467,14 @@ struct ClassifiedWrite<'conn> {
 /// no capture carries.
 ///
 /// `on_prepare_error` maps a compile error (a replicated write naming a table
-/// this node lacks fails here, before execution).
+/// this node lacks fails here, before execution). `collab` says whether the
+/// statement may itself write a `[[collab_store]]` table (rule J21).
 fn prepare_write<'conn>(
     conn: &'conn rusqlite::Connection,
     pool: &AddonDbPool,
     query: &str,
     on_prepare_error: fn(&rusqlite::Error) -> StorageSqlError,
+    collab: CollabWrites,
 ) -> Result<ClassifiedWrite<'conn>, StorageSqlError> {
     use std::collections::BTreeSet;
     let accesses = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<TableAccess>::new()));
@@ -474,6 +506,8 @@ fn prepare_write<'conn>(
 
     let names = pool.schema_names(conn).map_err(|e| map_sqlite_error(&e))?;
     let local_tables = pool.local_tables();
+    let collab_tables = pool.collab_tables();
+    let file_stores = pool.file_stores();
     // Shadow tables of a virtual table are reported beside it; the virtual
     // table itself carries the classification.
     let is_shadow = |t: &str| names.shadow.contains(t) && !local_tables.contains(t);
@@ -509,6 +543,17 @@ fn prepare_write<'conn>(
                 trigger_replicated_writes.insert(access.key.as_str());
             }
             continue;
+        }
+        if access.write && collab == CollabWrites::Refused {
+            if collab_tables.contains(&access.key) {
+                return Err(StorageSqlError::CollabTableBlocked);
+            }
+            if file_stores
+                .iter()
+                .any(|decl| decl.table.eq_ignore_ascii_case(&access.key))
+            {
+                return Err(StorageSqlError::FileTableBlocked);
+            }
         }
         if access.write && target.is_none() {
             target = Some(access.table.as_str());
@@ -636,7 +681,7 @@ pub fn exec_for_addon(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| map_sqlite_error(&e))?;
     let (rows, scope, table_name) = {
-        let mut write = prepare_write(&tx, &pool, query, map_sqlite_error)?;
+        let mut write = prepare_write(&tx, &pool, query, map_sqlite_error, CollabWrites::Refused)?;
         let rows = write
             .statement
             .execute(rusqlite::params_from_iter(sqlite_params.iter()))
@@ -733,12 +778,102 @@ pub fn transaction_for_addon(
     statements: &[(String, Vec<JsonValue>)],
     actor_user_id: Option<String>,
 ) -> Result<i64, StorageSqlError> {
+    let statements: Vec<TxStatement<'_>> = statements
+        .iter()
+        .map(|(query, params)| TxStatement {
+            query,
+            params,
+            collab: CollabWrites::Refused,
+            insert_into: None,
+            actor: None,
+            skip_check: None,
+        })
+        .collect();
+    run_transaction(org_id, addon_id, &statements, None, actor_user_id)
+}
+
+/// One write of [`transaction_for_collab`], captured with `actor` as its
+/// author (the transaction's actor when `None`).
+pub(crate) struct CollabStatement {
+    pub query: String,
+    pub params: Vec<JsonValue>,
+    pub actor: Option<String>,
+    /// For an `INSERT OR IGNORE` keyed by a digest: a query (and its
+    /// parameters) answering whether the row that made it change nothing is
+    /// the one it would have written; otherwise the transaction fails.
+    pub skip_check: Option<(String, Vec<JsonValue>)>,
+}
+
+/// Core's write into the tables only Core writes: the updates of a
+/// `[[collab_store]]` Core accepted (and validated) for one document, or the
+/// metadata rows and tombstones of a `[[file_store]]`, captured and
+/// replicated with each statement's author as actor (several authors'
+/// updates are stored together when one builds on another). `create_row` is the addon's own statement creating
+/// the document's parent row; it runs first, with the addon's rights, and
+/// must be an `INSERT` whose target is `parent_table`. `pending_doc` is the
+/// document whose updates these are: its materialization is marked pending
+/// in the same transaction.
+pub(crate) fn transaction_for_collab(
+    org_id: &str,
+    addon_id: &str,
+    create_row: Option<(&str, &[JsonValue], &str)>,
+    statements: &[CollabStatement],
+    pending_doc: Option<&str>,
+    actor_user_id: Option<String>,
+) -> Result<i64, StorageSqlError> {
+    let mut all = Vec::with_capacity(statements.len() + 1);
+    if let Some((query, params, parent_table)) = create_row {
+        all.push(TxStatement {
+            query,
+            params,
+            collab: CollabWrites::Refused,
+            insert_into: Some(parent_table),
+            actor: None,
+            skip_check: None,
+        });
+    }
+    all.extend(statements.iter().map(|s| {
+        TxStatement {
+            query: &s.query,
+            params: &s.params,
+            collab: CollabWrites::Allowed,
+            insert_into: None,
+            actor: s.actor.as_deref(),
+            skip_check: s
+                .skip_check
+                .as_ref()
+                .map(|(q, p)| (q.as_str(), p.as_slice())),
+        }
+    }));
+    run_transaction(org_id, addon_id, &all, pending_doc, actor_user_id)
+}
+
+/// One statement of [`run_transaction`].
+struct TxStatement<'a> {
+    query: &'a str,
+    params: &'a [JsonValue],
+    collab: CollabWrites,
+    /// The statement must be an `INSERT` into this replicated table.
+    insert_into: Option<&'a str>,
+    /// Captured with this actor instead of the transaction's.
+    actor: Option<&'a str>,
+    /// See [`CollabStatement::skip_check`].
+    skip_check: Option<(&'a str, &'a [JsonValue])>,
+}
+
+fn run_transaction(
+    org_id: &str,
+    addon_id: &str,
+    statements: &[TxStatement<'_>],
+    pending_doc: Option<&str>,
+    actor_user_id: Option<String>,
+) -> Result<i64, StorageSqlError> {
     let mut actions = Vec::with_capacity(statements.len());
-    for (q, _) in statements {
-        if is_ddl(q) {
+    for statement in statements {
+        if is_ddl(statement.query) {
             return Err(StorageSqlError::DdlBlocked);
         }
-        actions.push(parse_write_action_and_table(q)?.0);
+        actions.push(parse_write_action_and_table(statement.query)?.0);
     }
     let pool = acquire_pool(org_id, addon_id)?;
     let mut conn = pool.get().map_err(abi_to_storage)?;
@@ -755,8 +890,9 @@ pub fn transaction_for_addon(
     tx.set_drop_behavior(rusqlite::DropBehavior::Rollback);
     let mut total: i64 = 0;
     let mut captures = Vec::with_capacity(statements.len());
-    for ((q, params_json_values), action) in statements.iter().zip(actions) {
-        let params: Vec<SqliteValue> = params_json_values
+    for (statement, action) in statements.iter().zip(actions) {
+        let params: Vec<SqliteValue> = statement
+            .params
             .iter()
             .map(json_to_sqlite_value)
             .collect::<Result<_, _>>()?;
@@ -764,13 +900,47 @@ pub fn transaction_for_addon(
         // replicated rows and the local data derived from them together, and
         // only the replicated statements are captured.
         let (n, scope, table_name) = {
-            let mut write = prepare_write(&tx, &pool, q, map_sqlite_error)?;
+            let mut write = prepare_write(
+                &tx,
+                &pool,
+                statement.query,
+                map_sqlite_error,
+                statement.collab,
+            )?;
+            if let Some(parent) = statement.insert_into {
+                if !matches!(action, SqlWriteAction::Insert)
+                    || write.scope != StatementScope::Replicated
+                    || !write.table.eq_ignore_ascii_case(parent)
+                {
+                    return Err(StorageSqlError::InvalidParams(format!(
+                        "create_row must insert into {parent}"
+                    )));
+                }
+            }
             let n = write
                 .statement
                 .execute(rusqlite::params_from_iter(params.iter()))
                 .map_err(|e| map_sqlite_error(&e))?;
             (n, write.scope, write.table)
         };
+        if n == 0 {
+            if let Some((query, params)) = statement.skip_check {
+                let params: Vec<SqliteValue> = params
+                    .iter()
+                    .map(json_to_sqlite_value)
+                    .collect::<Result<_, _>>()?;
+                let same: bool = tx
+                    .query_row(query, rusqlite::params_from_iter(params.iter()), |row| {
+                        row.get(0)
+                    })
+                    .map_err(|e| map_sqlite_error(&e))?;
+                if !same {
+                    return Err(StorageSqlError::InvalidParams(
+                        "row id already holds another document's update".into(),
+                    ));
+                }
+            }
+        }
         total += n as i64;
         let last_id = tx.last_insert_rowid();
         if scope == StatementScope::Local {
@@ -781,14 +951,20 @@ pub fn transaction_for_addon(
             addon_id,
             &table_name,
             action,
-            q,
-            params_json_values,
+            statement.query,
+            statement.params,
             n as u64,
             last_id,
-            actor_user_id.clone(),
+            statement
+                .actor
+                .map(str::to_string)
+                .or_else(|| actor_user_id.clone()),
         )?;
         insert_capture(&tx, &capture)?;
         captures.push(capture);
+    }
+    if let Some(doc_id) = pending_doc {
+        mark_materialization_pending(&tx, doc_id)?;
     }
     tx.commit().map_err(|e| map_sqlite_error(&e))?;
     for capture in captures {
@@ -809,6 +985,25 @@ fn apply_replicated_write_with_resolution(
     operation_id: OperationId,
     accept_remote: bool,
 ) -> Result<u64, StorageSqlError> {
+    let rows = apply_replicated_statement(capture, operation_id, accept_remote)?;
+    // A collab store learns of the write after it committed and its
+    // connection went back to the pool: a replicated update row reaches the
+    // open room of its document now, and the addon re-checks who may keep
+    // a handle.
+    if rows > 0
+        && get_addon_pool(&capture.org_id, &capture.addon_id)
+            .is_some_and(|pool| !pool.collab_tables().is_empty())
+    {
+        crate::collab::hooks::after_replicated_write(capture, rows);
+    }
+    Ok(rows)
+}
+
+fn apply_replicated_statement(
+    capture: &SqlWriteCapture,
+    operation_id: OperationId,
+    accept_remote: bool,
+) -> Result<u64, StorageSqlError> {
     if is_ddl(&capture.query) {
         return Err(StorageSqlError::DdlBlocked);
     }
@@ -820,6 +1015,15 @@ fn apply_replicated_write_with_resolution(
     }
     open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
     let pool = acquire_pool(&capture.org_id, &capture.addon_id)?;
+    // A file row changes under the file store's instance lock, as a local
+    // commit does: a commit reads back its own outcome and takes back only
+    // its own write.
+    let file_lock = pool
+        .file_stores()
+        .iter()
+        .any(|decl| decl.table.eq_ignore_ascii_case(&capture.table_name))
+        .then(|| crate::addon::files::store::instance_lock(&capture.org_id, &capture.addon_id));
+    let _file_guard = file_lock.as_ref().map(|lock| lock.lock());
     let sqlite_params: Vec<SqliteValue> = capture
         .params
         .iter()
@@ -843,8 +1047,29 @@ fn apply_replicated_write_with_resolution(
     // Refused before anything runs; the dropped transaction also takes the
     // applied marker back.
     let rows = {
-        let mut write = match prepare_write(&tx, &pool, &capture.query, map_replicated_sqlite_error)
-        {
+        // A peer's Core writes a collab store only by inserting an update
+        // row, and a file store by inserting a file row or updating it (a
+        // tombstone, a file committed again); nothing removes one except the
+        // addon's own triggers.
+        let collab = match capture.action {
+            SqlWriteAction::Insert => CollabWrites::Allowed,
+            SqlWriteAction::Update
+                if pool
+                    .file_stores()
+                    .iter()
+                    .any(|decl| decl.table.eq_ignore_ascii_case(&capture.table_name)) =>
+            {
+                CollabWrites::Allowed
+            }
+            _ => CollabWrites::Refused,
+        };
+        let mut write = match prepare_write(
+            &tx,
+            &pool,
+            &capture.query,
+            map_replicated_sqlite_error,
+            collab,
+        ) {
             Ok(write) if write.scope == StatementScope::Replicated => write,
             Ok(_) | Err(StorageSqlError::MixedLocalAndReplicated(_)) => {
                 return Err(StorageSqlError::ReplicatedLocalTable(
@@ -859,6 +1084,11 @@ fn apply_replicated_write_with_resolution(
             ));
         }
         if accept_remote && matches!(capture.action, SqlWriteAction::Insert) {
+            // The replaced row may be the parent of rows referencing it (a
+            // note with its document updates): the key is gone only between
+            // the DELETE and the INSERT, so the check waits for the commit.
+            tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+                .map_err(|e| map_sqlite_error(&e))?;
             delete_existing_primary_key(&tx, capture)?;
         }
         write
@@ -879,8 +1109,30 @@ fn apply_replicated_write_with_resolution(
             capture.table_name, capture.resource_id
         )));
     }
+    if rows > 0 && !pool.collab_tables().is_empty() {
+        if let Some(doc_id) = crate::collab::hooks::updated_doc(capture) {
+            mark_materialization_pending(&tx, &doc_id)?;
+        }
+    }
     tx.commit().map_err(|e| map_sqlite_error(&e))?;
     Ok(rows as u64)
+}
+
+/// Marks a document's materialization pending, in the transaction that
+/// wrote its update rows: a crash before the addon stored the view leaves
+/// the mark, and the next start materializes the document (a room's queue
+/// and the materializer's schedule live in memory only). Every mark raises
+/// `seq`, so clearing an older one never clears a newer.
+fn mark_materialization_pending(
+    tx: &rusqlite::Transaction<'_>,
+    doc_id: &str,
+) -> Result<(), StorageSqlError> {
+    tx.execute(
+        "INSERT INTO __tentaflow_collab_pending (doc_id, seq) VALUES (?1, 1)          ON CONFLICT(doc_id) DO UPDATE SET seq = seq + 1",
+        [doc_id],
+    )
+    .map_err(|e| map_sqlite_error(&e))?;
+    Ok(())
 }
 
 /// Removes the local row a replicated INSERT replaces under `accept_remote`.
@@ -1463,6 +1715,10 @@ fn insert_capture(
     tx: &rusqlite::Transaction<'_>,
     capture: &SqlWriteCapture,
 ) -> Result<(), StorageSqlError> {
+    sync_runtime::ensure_sql_capture_fits(capture).map_err(|e| match e {
+        SyncLedgerError::OperationTooLarge { .. } => StorageSqlError::TooLargeToSync(e.to_string()),
+        other => StorageSqlError::Internal(format!("capture size: {other}")),
+    })?;
     let params_json = serde_json::to_string(&capture.params)
         .map_err(|e| StorageSqlError::Internal(format!("capture params: {e}")))?;
     tx.execute(
@@ -1567,7 +1823,8 @@ mod tests {
         let started = Instant::now();
         for _ in 0..20 {
             let guard = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
-            conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).unwrap();
+            conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))
+                .unwrap();
             drop(guard);
         }
         let per_call = started.elapsed() / 20;
@@ -2055,6 +2312,199 @@ mod tests {
                 )
                 .expect("counts");
             assert_eq!((local, applied, captures), (0, 0, 0));
+        });
+    }
+
+    /// Rule J21: update rows of a `[[collab_store]]` are written by Core
+    /// only. Addon SQL cannot insert, rewrite or delete them on any path; a
+    /// replicated INSERT (Core's own row from a peer), Core's collab path and
+    /// the addon's own triggers still can.
+    #[test]
+    fn collab_tables_are_written_by_core_only() {
+        with_tmp_home(|| {
+            let (addon_id, pool) = n3_addon("collab-j21");
+            pool.get()
+                .expect("conn")
+                .execute_batch(
+                    "CREATE TABLE docs (id TEXT PRIMARY KEY);
+                     CREATE TABLE doc_updates (id TEXT PRIMARY KEY, doc_id TEXT NOT NULL \
+                       REFERENCES docs(id), kind INTEGER, data BLOB, author_user_id TEXT, \
+                       node_id TEXT, created_at INTEGER);
+                     CREATE TABLE doc_purge (id TEXT PRIMARY KEY);
+                     CREATE TRIGGER doc_purge_rows AFTER INSERT ON doc_purge BEGIN
+                       DELETE FROM doc_updates WHERE doc_id = new.id;
+                     END;",
+                )
+                .expect("schema");
+            pool.set_collab_tables(&["doc_updates".to_string()])
+                .expect("collab tables");
+            let row = |id: &str| {
+                vec![
+                    JsonValue::from(id),
+                    JsonValue::from("d1"),
+                    JsonValue::from(1),
+                    JsonValue::from("u1"),
+                ]
+            };
+            let insert = "INSERT INTO doc_updates (id, doc_id, kind, author_user_id) \
+                          VALUES (?1, ?2, ?3, ?4)";
+            for (query, params) in [
+                (insert, row("forged")),
+                ("UPDATE doc_updates SET data = x'00'", Vec::new()),
+                ("DELETE FROM main.\"doc_updates\"", Vec::new()),
+            ] {
+                let err = exec_for_addon("org-default", &addon_id, query, &params, None)
+                    .expect_err(query);
+                assert!(
+                    matches!(err, StorageSqlError::CollabTableBlocked),
+                    "{query}: {err:?}"
+                );
+                assert!(matches!(err.as_abi(), AbiError::Permission));
+                let err = transaction_for_addon(
+                    "org-default",
+                    &addon_id,
+                    &[(query.to_string(), params.clone())],
+                    None,
+                )
+                .expect_err(query);
+                assert!(matches!(err, StorageSqlError::CollabTableBlocked));
+                if !query.starts_with("INSERT") {
+                    let mut remote = n3_remote(&addon_id, SqlWriteAction::Update, query, params);
+                    remote.action = parse_write_action_and_table(query).expect("verb").0;
+                    let err = apply_replicated_write(&remote, OperationId::from_hash([7; 32]))
+                        .expect_err(query);
+                    assert!(matches!(err, StorageSqlError::CollabTableBlocked));
+                }
+            }
+            // A create_row must insert into the parent table, nothing else.
+            let err = transaction_for_collab(
+                "org-default",
+                &addon_id,
+                Some((
+                    "INSERT INTO doc_purge (id) VALUES (?1)",
+                    &[JsonValue::from("d1")],
+                    "docs",
+                )),
+                &[],
+                None,
+                None,
+            )
+            .expect_err("create_row into another table");
+            assert!(matches!(err, StorageSqlError::InvalidParams(_)), "{err:?}");
+
+            transaction_for_collab(
+                "org-default",
+                &addon_id,
+                Some((
+                    "INSERT INTO docs (id) VALUES (?1)",
+                    &[JsonValue::from("d1")],
+                    "docs",
+                )),
+                &[CollabStatement {
+                    query: insert.to_string(),
+                    params: row("core"),
+                    actor: None,
+                    skip_check: None,
+                }],
+                None,
+                Some("u1".to_string()),
+            )
+            .expect("core path");
+            let remote = n3_remote(&addon_id, SqlWriteAction::Insert, insert, row("peer"));
+            apply_replicated_write(&remote, OperationId::from_hash([8; 32]))
+                .expect("replicated insert");
+            let count = |pool: &AddonDbPool| -> i64 {
+                pool.get()
+                    .expect("conn")
+                    .query_row("SELECT COUNT(*) FROM doc_updates", [], |r| r.get(0))
+                    .expect("count")
+            };
+            assert_eq!(count(&pool), 2);
+            // The addon's purge trigger deletes the rows of its own document.
+            exec_for_addon(
+                "org-default",
+                &addon_id,
+                "INSERT INTO doc_purge (id) VALUES ('d1')",
+                &[],
+                None,
+            )
+            .expect("trigger write");
+            assert_eq!(count(&pool), 0);
+        });
+    }
+
+    /// The metadata table of a `[[file_store]]` takes no write of the addon
+    /// on any path; a peer's replicated INSERT and UPDATE (tombstone) apply,
+    /// its DELETE does not.
+    #[test]
+    fn addon_cannot_write_file_store_table() {
+        with_tmp_home(|| {
+            let (addon_id, pool) = n3_addon("file-j21");
+            pool.get()
+                .expect("conn")
+                .execute_batch("CREATE TABLE files (id TEXT PRIMARY KEY, deleted_at INTEGER);")
+                .expect("schema");
+            pool.set_file_stores(&[crate::addon::files::FileStoreDecl {
+                name: "files".into(),
+                table: "files".into(),
+                scope_column: "scope".into(),
+                mode: crate::addon::files::StoreMode::Auto,
+                replicate_max_bytes: 1 << 20,
+                max_file_bytes: 1 << 20,
+                mime_allow: Vec::new(),
+            }])
+            .expect("file stores");
+            let insert = "INSERT INTO files (id) VALUES (?1)";
+            let tombstone = "UPDATE files SET deleted_at = 1 WHERE id = ?1";
+            for (query, params) in [
+                (insert, vec![JsonValue::from("forged")]),
+                (tombstone, vec![JsonValue::from("f1")]),
+                ("DELETE FROM files", Vec::new()),
+            ] {
+                let err = exec_for_addon("org-default", &addon_id, query, &params, None)
+                    .expect_err(query);
+                assert!(matches!(err, StorageSqlError::FileTableBlocked), "{err:?}");
+                let err = transaction_for_addon(
+                    "org-default",
+                    &addon_id,
+                    &[(query.to_string(), params.clone())],
+                    None,
+                )
+                .expect_err(query);
+                assert!(matches!(err, StorageSqlError::FileTableBlocked), "{err:?}");
+            }
+            let remote = n3_remote(
+                &addon_id,
+                SqlWriteAction::Insert,
+                insert,
+                vec![JsonValue::from("f1")],
+            );
+            apply_replicated_write(&remote, OperationId::from_hash([9; 32])).expect("peer insert");
+            let remote = n3_remote(
+                &addon_id,
+                SqlWriteAction::Update,
+                tombstone,
+                vec![JsonValue::from("f1")],
+            );
+            apply_replicated_write(&remote, OperationId::from_hash([10; 32]))
+                .expect("peer tombstone");
+            let remote = n3_remote(
+                &addon_id,
+                SqlWriteAction::Delete,
+                "DELETE FROM files",
+                Vec::new(),
+            );
+            let err = apply_replicated_write(&remote, OperationId::from_hash([11; 32]))
+                .expect_err("peer delete");
+            assert!(matches!(err, StorageSqlError::FileTableBlocked), "{err:?}");
+            let tombstoned: i64 = pool
+                .get()
+                .expect("conn")
+                .query_row("SELECT COUNT(*) FROM files WHERE deleted_at = 1", [], |r| {
+                    r.get(0)
+                })
+                .expect("count");
+            assert_eq!(tombstoned, 1);
         });
     }
 

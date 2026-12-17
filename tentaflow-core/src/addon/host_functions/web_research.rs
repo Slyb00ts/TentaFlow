@@ -495,9 +495,23 @@ mod navigation_tests {
     #[test]
     fn a_menu_is_recognised() {
         let menu = [
-            "Apple", "Store", "Shop", "Mac", "iPad", "iPhone", "Apple Watch",
-            "AirPods", "Accessories", "Find a Store", "Order Status", "Financing",
-            "Education", "Business", "Government", "Explore Mac", "MacBook Air",
+            "Apple",
+            "Store",
+            "Shop",
+            "Mac",
+            "iPad",
+            "iPhone",
+            "Apple Watch",
+            "AirPods",
+            "Accessories",
+            "Find a Store",
+            "Order Status",
+            "Financing",
+            "Education",
+            "Business",
+            "Government",
+            "Explore Mac",
+            "MacBook Air",
         ]
         .join("\n");
 

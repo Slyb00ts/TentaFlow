@@ -723,7 +723,33 @@ pub enum MeshCommandType {
         deployment_cluster_id: String,
         cluster_id: String,
     },
+    /// Addon file store (Notes N4 P4d): ask a node that holds the bytes of an
+    /// addon file to open them for reading by the actor of the assertion.
+    /// `request_cbor` is the CBOR of `tentaflow_sdk_spec::FileFetchOpen`
+    /// (uint keys), bound by `assertion.args_digest`; the assertion's
+    /// `workspace` is `addon-file`. The holder checks the file row, the sync
+    /// policy for the asking node and the addon's `on_file_access` for the
+    /// actor, and answers every refusal with the same `NotFound`. Appended at
+    /// END.
+    AddonFileOpen {
+        assertion: SessionAssertion,
+        #[serde(with = "serde_bytes")]
+        request_cbor: Vec<u8>,
+    },
+    /// Addon file store: one piece of a file opened by `AddonFileOpen`. The
+    /// session answers only the node that opened it; `len` is at most
+    /// `ADDON_FILE_RANGE_MAX_BYTES`. Appended at END.
+    AddonFileRange {
+        #[serde(with = "serde_bytes")]
+        session_id: Vec<u8>,
+        offset: u64,
+        len: u32,
+    },
 }
+
+/// Largest piece of an addon file one `AddonFileRange` carries: with its
+/// envelope it stays far below the 16 MiB mesh message limit.
+pub const ADDON_FILE_RANGE_MAX_BYTES: u32 = 4 * 1024 * 1024;
 
 // =============================================================================
 // Code Studio - session assertion and mesh streams (§12)
@@ -1195,6 +1221,22 @@ pub enum MeshCommandResponsePayload {
     /// record of the deployment (it is not the coordinator), otherwise the
     /// per-member teardown result. Appended at END.
     ClusterDeploymentStopResult(Option<crate::ClusterDeployStopResponse>),
+    /// Outcome of `AddonFileOpen`: a 16-byte session bound to the asking node
+    /// and the file's size, or the holder's refusal (always `NotFound`).
+    /// Appended at END.
+    AddonFileOpenResult {
+        #[serde(with = "serde_bytes")]
+        session_id: Vec<u8>,
+        size: u64,
+        error: Option<crate::ProtocolError>,
+    },
+    /// Outcome of `AddonFileRange`: the bytes from the asked offset (fewer
+    /// only at the end of the file), or the refusal. Appended at END.
+    AddonFileRangeResult {
+        #[serde(with = "serde_bytes")]
+        bytes: Vec<u8>,
+        error: Option<crate::ProtocolError>,
+    },
 }
 
 impl std::fmt::Debug for MeshCommandType {
@@ -1570,6 +1612,25 @@ impl std::fmt::Debug for MeshCommandType {
                 .debug_struct("ClusterDeploymentStop")
                 .field("deployment_cluster_id", deployment_cluster_id)
                 .field("cluster_id", cluster_id)
+                .finish(),
+            Self::AddonFileOpen {
+                assertion,
+                request_cbor,
+            } => f
+                .debug_struct("AddonFileOpen")
+                .field("iss", &assertion.iss)
+                .field("sub", &assertion.sub)
+                .field("jti", &assertion.jti)
+                .field("request_bytes", &request_cbor.len())
+                .finish(),
+            Self::AddonFileRange {
+                session_id: _,
+                offset,
+                len,
+            } => f
+                .debug_struct("AddonFileRange")
+                .field("offset", offset)
+                .field("len", len)
                 .finish(),
         }
     }

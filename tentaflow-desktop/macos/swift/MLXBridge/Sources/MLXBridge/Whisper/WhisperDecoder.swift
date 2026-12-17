@@ -107,6 +107,28 @@ public enum WhisperDecoder {
         )
     }
 
+    /// Jezyk okna wedlug samego modelu: najwyzszy logit sposrod tokenow
+    /// jezykow po `<|startoftranscript|>` (whisper.py `detect_language`).
+    public static func detectLanguage(
+        model: Whisper,
+        tokenizer: WhisperTokenizer,
+        mel: MLXArray
+    ) -> String {
+        let state = prepare(model: model, mel: mel)
+        let logits = step(model: model, state: state, tokenId: tokenizer.sotToken, position: 0)
+        let values = logits.asArray(Float.self)
+        var best = "en"
+        var bestLogit = -Float.infinity
+        for (code, token) in tokenizer.languageTokens where token < values.count {
+            let value = values[token]
+            if value > bestLogit {
+                best = code
+                bestLogit = value
+            }
+        }
+        return best
+    }
+
     /// Pojedynczy krok dekodera - przyjmuje JEDEN token (`tokenId`) i pozycje
     /// (offset wzgledem poczatku sekwencji), zwraca logits dla nastepnego tokena.
     /// Aktualizuje KV-cache w `state` in-place.

@@ -133,10 +133,36 @@ impl CollectionDerive {
     }
 }
 
+/// The value of a query condition, wherever one is checked (`CollectionQuery`,
+/// derive, count, palette source): a literal, a bound path or one field of
+/// another collection's item picked by an `__ui` id (`folder_id In
+/// collection_field(folders, __ui.folder, "subtree")`). It is resolved once
+/// per evaluation, never per item, and never names a translation or nests
+/// another reference. A reader recomputes on a change of the referenced
+/// collection as well as of the `__ui` path.
+pub fn validate_condition_value(value: &BindRef) -> Result<(), &'static str> {
+    match value {
+        BindRef::Literal(_) | BindRef::Bound(_) => Ok(()),
+        BindRef::CollectionField {
+            collection_id,
+            id_path,
+            field,
+        } => {
+            if !is_valid_collection_id(collection_id) || !is_valid_item_field(field) {
+                return Err("conditions: collection_field names an invalid collection or field");
+            }
+            if id_path.root_key() != Some(super::bind::roots::UI) {
+                return Err("conditions: collection_field id_path must start with __ui");
+            }
+            Ok(())
+        }
+        _ => Err("conditions: a value must be a literal, a bound path or a collection_field"),
+    }
+}
+
 /// Rules of a condition list outside `CollectionQuery` (derive, count,
-/// palette source): at most [`QUERY_MAX_CONDITIONS`], valid field names, and
-/// values that are literals or bound paths, so evaluating a condition never
-/// resolves another collection reference or a translation.
+/// palette source): at most [`QUERY_MAX_CONDITIONS`], valid field names and
+/// values accepted by [`validate_condition_value`].
 pub fn validate_conditions(conditions: &[QueryCondition]) -> Result<(), &'static str> {
     if conditions.len() > QUERY_MAX_CONDITIONS {
         return Err("conditions: more than 16 conditions");
@@ -145,9 +171,7 @@ pub fn validate_conditions(conditions: &[QueryCondition]) -> Result<(), &'static
         if !is_valid_item_field(&c.field) {
             return Err("conditions: field must be 1..=64 bytes");
         }
-        if !matches!(c.value, BindRef::Literal(_) | BindRef::Bound(_)) {
-            return Err("conditions: a value must be a literal or a bound path");
-        }
+        validate_condition_value(&c.value)?;
     }
     Ok(())
 }
@@ -471,7 +495,10 @@ mod tests {
         assert_eq!(d.continuity(at(9)), DeltaContinuity::AlreadyHeld);
         // The reported cursor changes nothing for a non-reset delta.
         assert_eq!(d.continuity(DeltaCursor::reported(3)), DeltaContinuity::Gap);
-        assert_eq!(d.continuity(DeltaCursor::reported(5)), DeltaContinuity::AlreadyHeld);
+        assert_eq!(
+            d.continuity(DeltaCursor::reported(5)),
+            DeltaContinuity::AlreadyHeld
+        );
         let reset = CollectionDelta {
             reset: true,
             removes: vec![],
@@ -483,7 +510,10 @@ mod tests {
         assert_eq!(reset.continuity(at(5)), DeltaContinuity::AlreadyHeld);
         assert_eq!(reset.continuity(at(99)), DeltaContinuity::AlreadyHeld);
         // ... but the first answer to PanelOpen may restart lower.
-        assert_eq!(reset.continuity(DeltaCursor::reported(99)), DeltaContinuity::Apply);
+        assert_eq!(
+            reset.continuity(DeltaCursor::reported(99)),
+            DeltaContinuity::Apply
+        );
     }
 
     /// Two senders of one collection: an action delivers (5, 7] while
@@ -533,7 +563,11 @@ mod tests {
                 Some(c) => d.continuity(c),
                 None => DeltaContinuity::Apply,
             };
-            assert_eq!(got, *expected, "{}..{} reset={}", d.base_seq, d.seq, d.reset);
+            assert_eq!(
+                got, *expected,
+                "{}..{} reset={}",
+                d.base_seq, d.seq, d.reset
+            );
             if got == DeltaContinuity::Apply {
                 cursor = Some(d.cursor_after(cursor));
             }
@@ -576,23 +610,49 @@ mod tests {
             }
         );
         // Next chunk.
-        assert_eq!(chunk(349, 350, false, false).continuity(mid), DeltaContinuity::Apply);
+        assert_eq!(
+            chunk(349, 350, false, false).continuity(mid),
+            DeltaContinuity::Apply
+        );
         // A window reaching back past the cursor, or starting after it.
-        assert_eq!(chunk(300, 360, false, true).continuity(mid), DeltaContinuity::Gap);
-        assert_eq!(chunk(350, 360, false, true).continuity(mid), DeltaContinuity::Gap);
+        assert_eq!(
+            chunk(300, 360, false, true).continuity(mid),
+            DeltaContinuity::Gap
+        );
+        assert_eq!(
+            chunk(350, 360, false, true).continuity(mid),
+            DeltaContinuity::Gap
+        );
         // Already held: an older reset (another sender's copy of the same
         // version, or an older version) and an earlier chunk.
-        assert_eq!(chunk(347, 348, true, false).continuity(mid), DeltaContinuity::AlreadyHeld);
-        assert_eq!(chunk(348, 349, true, false).continuity(mid), DeltaContinuity::AlreadyHeld);
-        assert_eq!(chunk(340, 349, false, true).continuity(mid), DeltaContinuity::AlreadyHeld);
+        assert_eq!(
+            chunk(347, 348, true, false).continuity(mid),
+            DeltaContinuity::AlreadyHeld
+        );
+        assert_eq!(
+            chunk(348, 349, true, false).continuity(mid),
+            DeltaContinuity::AlreadyHeld
+        );
+        assert_eq!(
+            chunk(340, 349, false, true).continuity(mid),
+            DeltaContinuity::AlreadyHeld
+        );
         // A newer reset starts over.
         let newer = chunk(359, 360, true, false);
         assert_eq!(newer.continuity(mid), DeltaContinuity::Apply);
         assert!(newer.cursor_after(Some(mid)).resetting);
         // A single-chunk reset closes at once; a non-reset chunked update
         // never opens a transaction.
-        assert!(!chunk(359, 360, true, true).cursor_after(Some(mid)).resetting);
-        assert!(!chunk(300, 360, false, false).cursor_after(Some(at(300))).resetting);
+        assert!(
+            !chunk(359, 360, true, true)
+                .cursor_after(Some(mid))
+                .resetting
+        );
+        assert!(
+            !chunk(300, 360, false, false)
+                .cursor_after(Some(at(300)))
+                .resetting
+        );
         // A Core-side first delta of a session (no cursor) opens it too.
         assert!(chunk(1, 2, true, false).cursor_after(None).resetting);
     }

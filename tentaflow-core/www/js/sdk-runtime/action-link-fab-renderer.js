@@ -12,10 +12,9 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { DisplayError } from './ui-limits.js';
 
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
-]);
 const LINK_UNDERLINES = new Set(['always', 'hover', 'never']);
 const FAB_SIZES = new Set(['sm', 'md', 'lg']);
 const FAB_POSITIONS = new Set(['bottom_right', 'bottom_left', 'inline']);
@@ -213,7 +212,7 @@ function renderFab(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Fab.a11y.label must resolve to a non-blank string at initial render (accessible name)'
       );
     }

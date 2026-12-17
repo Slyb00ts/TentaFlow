@@ -8,11 +8,16 @@
 //              `expand`/`collapse`/`select` events (non-bubbling, detail
 //              `{ id }`, expand adds `lazy`). Draggable nodes emit controlled
 //              `move` intent `{ id, parentId }`; callers persist or reject it.
-//              Light DOM.
+//              A row with `menu` gets a "more" trigger; the trigger, a right
+//              click and Shift+F10 / the ContextMenu key emit `menu`
+//              `{ id, anchor, keyboard? }` and leave the selection alone - the caller
+//              opens its own menu at `anchor`. Light DOM.
 //
 //              Node shape: { id, label, children?, hasChildren?, disabled?,
 //                icon? (a DOM element, rendered BEFORE the label), actions?
 //                (a DOM element after the badge), draggable?, droppable?,
+//                count? (a muted number at the row's right edge, replaced by the
+//                  menu trigger while that is shown), menu? (true = row menu),
 //                badge? (a short status marker rendered AFTER the label and
 //                  pushed to the row's right edge - either a string, or
 //                  { text, tone } with tone a|m|d|c = added/modified/deleted/
@@ -22,6 +27,8 @@
 //          tree.expandedIds = ['a'];
 //          tree.addEventListener('select', e => console.log(e.detail.id));
 // =============================================================================
+
+import { I18n } from '../i18n.js';
 
 const VARIANTS = new Set(['default', 'compact', 'with_icons']);
 // Status tones for `node.badge`: added / modified / deleted / conflict.
@@ -113,6 +120,7 @@ class TfTree extends HTMLElement {
     el.setAttribute('role', 'tree');
     el.addEventListener('click', (e) => this._onClick(e));
     el.addEventListener('keydown', (e) => this._onKeydown(e));
+    el.addEventListener('contextmenu', (e) => this._onContextMenu(e));
     el.addEventListener('dragstart', (e) => this._onDragStart(e));
     el.addEventListener('dragover', (e) => this._onDragOver(e));
     el.addEventListener('dragleave', (e) => {
@@ -178,7 +186,7 @@ class TfTree extends HTMLElement {
 
     const row = document.createElement('div');
     row.classList.add('tf-tree__row');
-    row.style.paddingLeft = `${depth * 1.25}em`;
+    row.style.setProperty('--tf-tree-depth', String(depth));
     row.setAttribute('tabindex', '-1');
     if (!disabled && node.draggable === true) row.setAttribute('draggable', 'true');
 
@@ -189,8 +197,9 @@ class TfTree extends HTMLElement {
     caret.classList.add('tf-tree__caret');
     caret.setAttribute('aria-hidden', 'true');
     if (hasChildren) {
-      caret.textContent = expanded ? '▾' : '▸';
+      caret.innerHTML = '<svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron-right"/></svg>';
       caret.classList.add('tf-tree__caret--clickable');
+      if (expanded) caret.classList.add('tf-tree__caret--open');
     } else {
       caret.textContent = ' ';
       caret.classList.add('tf-tree__caret--empty');
@@ -217,6 +226,26 @@ class TfTree extends HTMLElement {
       badgeEl.textContent = badge.text;
       row.appendChild(badgeEl);
     }
+    const count = Number.isFinite(node.count) && node.count >= 0 ? node.count : null;
+    if (count != null) {
+      const countEl = document.createElement('span');
+      countEl.className = 'tf-tree__count';
+      countEl.textContent = String(count);
+      row.appendChild(countEl);
+    }
+    if (node.menu === true && !disabled) {
+      row.classList.add('tf-tree__row--menu');
+      const more = document.createElement('tf-button');
+      more.className = 'tf-tree__more';
+      more.setAttribute('variant', 'ghost');
+      more.setAttribute('size', 'sm');
+      more.setAttribute('icon', 'more');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-label', I18n.t('components.tree_row_menu', {
+        label: node.label != null ? String(node.label) : node.id,
+      }));
+      row.appendChild(more);
+    }
     if (node.actions?.nodeType === 1) {
       const actions = document.createElement('span');
       actions.className = 'tf-tree__actions';
@@ -234,7 +263,8 @@ class TfTree extends HTMLElement {
 
     li.appendChild(row);
     this._flatVisible.push({ id: node.id, depth, hasChildren, expanded, disabled,
-      draggable: node.draggable === true, droppable: node.droppable === true });
+      draggable: node.draggable === true, droppable: node.droppable === true,
+      menu: node.menu === true && !disabled });
 
     if (hasChildren && expanded && Array.isArray(node.children) && node.children.length > 0) {
       const childList = document.createElement('ul');
@@ -251,6 +281,13 @@ class TfTree extends HTMLElement {
 
   _onClick(e) {
     if (e.target.closest('.tf-tree__actions')) return;
+    const more = e.target.closest('.tf-tree__more');
+    if (more) {
+      e.stopPropagation();
+      const id = more.closest('.tf-tree__node')?.getAttribute('data-node-id');
+      if (id != null) this._emit('menu', { id, anchor: more });
+      return;
+    }
     const row = e.target.closest('.tf-tree__row');
     if (!row || !this._container.contains(row)) return;
     const li = row.parentElement;
@@ -271,8 +308,19 @@ class TfTree extends HTMLElement {
     this._emit('select', { id });
   }
 
+  // The menu opens on the row's own trigger, so it lands where the pointer
+  // would have found it; a row without a menu keeps the browser's menu.
+  _onContextMenu(e) {
+    const row = e.target.closest('.tf-tree__row');
+    if (!row || !this._container.contains(row) || e.target.closest('.tf-tree__actions')) return;
+    const id = row.parentElement.getAttribute('data-node-id');
+    if (!this._flatVisible.find((n) => n.id === id)?.menu) return;
+    e.preventDefault();
+    this._emit('menu', { id, anchor: row.querySelector('.tf-tree__more') || row });
+  }
+
   _onKeydown(e) {
-    if (e.target.closest('.tf-tree__actions')) return;
+    if (e.target.closest('.tf-tree__actions, .tf-tree__more')) return;
     const active = document.activeElement;
     const activeRow = active && active.closest ? active.closest('.tf-tree__row') : null;
     if (!activeRow || !this._container.contains(activeRow)) return;
@@ -283,6 +331,12 @@ class TfTree extends HTMLElement {
     const idx = flat.findIndex((n) => n.id === id);
     const cur = flat[idx];
     if (!cur) return;
+    if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
+      if (!cur.menu) return;
+      e.preventDefault();
+      this._emit('menu', { id: cur.id, anchor: activeRow.querySelector('.tf-tree__more') || activeRow, keyboard: true });
+      return;
+    }
     switch (e.key) {
       case 'ArrowDown': {
         e.preventDefault();

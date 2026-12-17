@@ -3168,12 +3168,6 @@ fn handle_block(block_type: &str, params: &JsonValue) -> JsonValue {
 // Entry points
 // =============================================================================
 
-/// Wire revision this addon was built against; Core refuses any other.
-#[no_mangle]
-pub extern "C" fn tentaflow_wire_rev() -> i32 {
-    tentaflow_sdk_spec::ADDON_WIRE_REV
-}
-
 #[no_mangle]
 pub extern "C" fn alloc(size: i32) -> i32 {
     let mut buf: Vec<u8> = Vec::with_capacity(size.max(0) as usize);

@@ -18,6 +18,11 @@ pub enum SyncLedgerError {
     EmptyIdentifier(&'static str),
     #[error("nie znaleziono operacji: {0}")]
     OperationNotFound(OperationId),
+    /// A local write whose operation could never fit one sync message. It is
+    /// refused before it reaches the ledger: shipped alone it would be dropped
+    /// by every receiver and hold the head of each target's queue forever.
+    #[error("sync operation too large: {bytes} bytes, limit {limit} bytes")]
+    OperationTooLarge { bytes: usize, limit: usize },
     #[error("nie znaleziono wpisu outbox: target={target}, op_id={op_id}")]
     OutboxEntryNotFound { target: String, op_id: OperationId },
     #[error("nie znaleziono wpisu inbox: peer={peer}, op_id={op_id}")]
@@ -928,6 +933,26 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> LedgerResult<Vec<u8>> {
     ciborium::ser::into_writer(value, &mut bytes)
         .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
     Ok(bytes)
+}
+
+/// Length of `encode(value)` without materializing the bytes: the size gate
+/// runs on every local write, and a large operation would otherwise be encoded
+/// twice only to be measured.
+pub(crate) fn encoded_len<T: Serialize>(value: &T) -> LedgerResult<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    ciborium::ser::into_writer(value, &mut counter)
+        .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
+    Ok(counter.0)
 }
 
 pub(crate) fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> LedgerResult<T> {

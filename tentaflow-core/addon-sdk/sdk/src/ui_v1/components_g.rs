@@ -35,10 +35,10 @@ pub use tentaflow_sdk_spec::protocol::ui::component::{
 };
 pub use tentaflow_sdk_spec::protocol::ui::data::{
     AreaChart, Avatar, AvatarGroup, Badge, BarChart, BulletList, CalendarMonth, Chip, CodeBlock,
-    DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Image, JsonViewer, KeyValue,
-    LineChart, List, LiveRegionComponent, Markdown, MonoBlock, Paragraph, PieChart, ProgressBar,
-    RatingDisplay, RichText, Sparkline, StackedBar, Stat, StatCard, Table, Tag, Text, Timeline,
-    Tree, VisuallyHidden,
+    DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Icon, Image, JsonViewer,
+    KeyValue, LineChart, List, LiveRegionComponent, Markdown, MonoBlock, Paragraph, PieChart,
+    ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat, StatCard, Table, Tag, Text,
+    Timeline, Tree, VisuallyHidden,
 };
 pub use tentaflow_sdk_spec::protocol::ui::domain::RelationGraph;
 pub use tentaflow_sdk_spec::protocol::ui::error_code::ErrorCode;
@@ -61,16 +61,17 @@ pub use tentaflow_sdk_spec::protocol::ui::handler::{
 pub use tentaflow_sdk_spec::protocol::ui::icon_name::IconName;
 pub use tentaflow_sdk_spec::protocol::ui::inline::{
     AccordionItem, AlarmItem, AspectRatio, AvatarRef, BorderEdges, BorderSide, BorderToken,
-    BoxStyle, BreadcrumbItem, ChartAxis, ChartLegend, ChartSeries, ChartTooltip, CollectionQuery,
-    ContainerWidth, CornerValues, DatePreset, DatePresetResolve, DecisionOption, DefItem,
-    DimensionToken, EdgeValues, FeatureItem, FileMeta, FilterChipDef, Footnote, GaugeThreshold,
-    GraphEdge, GraphNode, GridChild, GridCol, GridTrack, HeatmapBucket, HeatmapColumn, HeatmapRow,
-    HeatmapScale, I18nArg, IconRef, InboxItem, InlineBadge, InlineChip, KvItem, LogEvent,
-    MapMarker, MatchCase, MenuItem, NavTab, PermissionDef, QueryCondition, QuerySortKey,
-    QuerySortPreset, RadioCardOption, RadioOption, RadiusValue, RangePreset, RangePresetRange,
-    RecordField, ResponsiveRule, RoleDef, SegmentOption, SelectGroup, SelectOption, SelectValue,
-    SidebarItem, SliderMark, SpaceValue, SplitSize, StackSegment, StepDef, TabItem, TableColumn,
-    TableColumnWidth, TablePagination, TableSort, TimelineItem, Trend, TrendDirection,
+    BoxStyle, BreadcrumbItem, ChartAxis, ChartLegend, ChartSeries, ChartTooltip, ChipPrefix,
+    CollectionQuery, ContainerWidth, CornerValues, DatePreset, DatePresetResolve, DecisionOption,
+    DefItem, DimensionToken, EdgeValues, FeatureItem, FileMeta, FilterChipDef, Footnote,
+    GaugeThreshold, GraphEdge, GraphNode, GridChild, GridCol, GridTrack, HeatmapBucket,
+    HeatmapColumn, HeatmapRow, HeatmapScale, I18nArg, IconRef, InboxItem, InlineBadge, InlineChip,
+    KvItem, LogEvent, MapMarker, MatchCase, MenuItem, NavTab, PermissionDef, QueryCondition,
+    QuerySortKey, QuerySortPreset, RadioCardOption, RadioOption, RadiusValue, RangePreset,
+    RangePresetRange, RecordField, ResponsiveRule, RoleDef, SegmentOption, SelectGroup,
+    SelectOption, SelectValue, SidebarItem, SliderMark, SpaceValue, SplitSize, StackSegment,
+    StepDef, TabItem, TableColumn, TableColumnWidth, TablePagination, TableSort, TimelineItem,
+    Trend, TrendDirection,
 };
 pub use tentaflow_sdk_spec::protocol::ui::layout::{
     Accordion, Box, Breadcrumb, Card, Cluster, Collapsible, Divider, Flex, Grid, NavTabs,
@@ -85,18 +86,20 @@ pub use tentaflow_sdk_spec::protocol::ui::palette::{
     PALETTE_MAX_RESULTS, PALETTE_MAX_SOURCES, PALETTE_QUERY_PARAM,
 };
 pub use tentaflow_sdk_spec::protocol::ui::panel::{
-    CloseReason, I18nTable, PanelClose, PanelError, PanelOpen, PanelOpenContext, PanelReady,
-    PanelReset, PanelShell, TemplateDecl, TextTable, UiDecl, Viewport,
+    ClientModuleRef, ClientUnavailable, CloseReason, I18nTable, PanelClose, PanelError, PanelOpen,
+    PanelOpenContext, PanelReady, PanelReset, PanelShell, PersistField, PersistShape, ServerFnInfo,
+    TemplateDecl, TextTable, UiDecl, Viewport,
 };
 pub use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
 pub use tentaflow_sdk_spec::protocol::ui::shortcut::{validate_chord, ChordError, ShortcutDecl};
 pub use tentaflow_sdk_spec::protocol::ui::slot::{
-    CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
+    CachePolicy, SlotDecl, SlotDefault, SlotOwner, SlotSemantics, SlotVisibility, StateEntry,
 };
 pub use tentaflow_sdk_spec::protocol::ui::slot_msg::{SlotClear, SlotContent, SlotHide, SlotShow};
 pub use tentaflow_sdk_spec::protocol::ui::specialized::{
-    Audio, AudioCapture, Carousel, CodeEditor, FpsCounter, IFrame, ImageGallery, LiveCameraTile,
-    MapView, PdfViewer, StepProgress, Stopwatch, Terminal, VideoStream, VirtualizedLog,
+    Audio, AudioCapture, Carousel, CodeEditor, DocHistory, FpsCounter, IFrame, ImageGallery,
+    LiveCameraTile, MapView, PdfViewer, RichEditor, StepProgress, Stopwatch, Terminal, VideoStream,
+    VirtualizedLog,
 };
 pub use tentaflow_sdk_spec::protocol::ui::state::{
     PatchRejectReason, PatchRejected, StatePatch, StateReset, StateSnapshot,
@@ -106,13 +109,13 @@ pub use tentaflow_sdk_spec::protocol::ui::tokens::{
     AudioControls, AudioVariant, AutocompleteHint, AvatarOverlap, AvatarShape, AvatarSize,
     AvatarStatus, BackgroundToken, BadgeVariant, BannerPosition, BarStacking, BorderColor,
     BorderLineStyle, BreadcrumbSeparator, Breakpoint, BulletListVariant, ButtonGroupOrientation,
-    ButtonSize, ButtonVariant, CameraStatus, CardVariant, CarouselGestures, ChartAxisScale,
-    ChartLegendAlign, ChartLegendPosition, ChartOrientation, ChartSeriesStyle, ChartZoomMode,
-    CheckboxSize, ChipVariant, CodeEditorTheme, ColorPickerVariant, ColorToken, ColumnRender,
-    CursorToken, DayOfWeek, Density, DiffVariant, DividerOrientation, DividerVariant, DlLayout,
-    DrawerSide, DrawerSize, EmptyCellVariant, EmptyStateVariant, FabPosition, FabSize, FileCapture,
-    FileUploadStatus, FilterChipsMode, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
-    FormFieldLayout, FormLayout, FpsVariant, GateVariant, GaugeVariant, GraphLayout,
+    ButtonIconPosition, ButtonSize, ButtonVariant, CameraStatus, CardVariant, CarouselGestures,
+    ChartAxisScale, ChartLegendAlign, ChartLegendPosition, ChartOrientation, ChartSeriesStyle,
+    ChartZoomMode, CheckboxSize, ChipVariant, CodeEditorTheme, ColorPickerVariant, ColorToken,
+    ColumnRender, CursorToken, DayOfWeek, Density, DiffVariant, DividerOrientation, DividerVariant,
+    DlLayout, DrawerSide, DrawerSize, EmptyCellVariant, EmptyStateVariant, FabPosition, FabSize,
+    FileCapture, FileUploadStatus, FilterChipsMode, FlexAlign, FlexDirection, FlexJustify,
+    FlexWrap, FormFieldLayout, FormLayout, FpsVariant, GateVariant, GaugeVariant, GraphLayout,
     HeatmapLegendPosition, IFrameReferrerPolicy, IFrameSandbox, IconSize, ImageFit, InputMode,
     InputSize, InputType, InputVariant, KvLayout, LinkTarget, LinkUnderline, ListOrientation,
     LiveRegion, LogLevel, LogVariant, MarkdownBlock, MarkdownFeature, MarkdownMark, MenuPlacement,
@@ -213,6 +216,7 @@ mod catalog_conformance {
         assert_eq!(Image::TAG, 0x0224u16, "Image");
         assert_eq!(VisuallyHidden::TAG, 0x0225u16, "VisuallyHidden");
         assert_eq!(LiveRegionComponent::TAG, 0x0226u16, "LiveRegionComponent");
+        assert_eq!(Icon::TAG, 0x0227u16, "Icon");
         assert_eq!(KeyValue::TAG, 0x0207u16, "KeyValue");
         assert_eq!(StatCard::TAG, 0x0208u16, "StatCard");
         assert_eq!(Stat::TAG, 0x0209u16, "Stat");
@@ -296,6 +300,8 @@ mod catalog_conformance {
         assert_eq!(Stopwatch::TAG, 0x0610u16, "Stopwatch");
         assert_eq!(CodeEditor::TAG, 0x0607u16, "CodeEditor");
         assert_eq!(Terminal::TAG, 0x0608u16, "Terminal");
+        assert_eq!(RichEditor::TAG, 0x0613u16, "RichEditor");
+        assert_eq!(DocHistory::TAG, 0x0614u16, "DocHistory");
         assert_eq!(StepProgress::TAG, 0x060Fu16, "StepProgress");
         assert_eq!(RelationGraph::TAG, 0x0703u16, "RelationGraph");
     }
@@ -309,6 +315,7 @@ mod catalog_conformance {
         assert_eq!(enc(&Tone::Critical), uint(4), "Tone::Critical");
         assert_eq!(enc(&Tone::Info), uint(5), "Tone::Info");
         assert_eq!(enc(&Tone::Muted), uint(6), "Tone::Muted");
+        assert_eq!(enc(&Tone::Tag), uint(7), "Tone::Tag");
         assert_eq!(
             enc(&ButtonVariant::Primary),
             uint(0),
@@ -354,6 +361,7 @@ mod catalog_conformance {
             "ChipVariant::Selectable"
         );
         assert_eq!(enc(&ChipVariant::Toggle), uint(5), "ChipVariant::Toggle");
+        assert_eq!(enc(&ChipVariant::Raised), uint(6), "ChipVariant::Raised");
         assert_eq!(enc(&Density::Compact), uint(0), "Density::Compact");
         assert_eq!(enc(&Density::Default), uint(1), "Density::Default");
         assert_eq!(enc(&Density::Comfortable), uint(2), "Density::Comfortable");
@@ -388,6 +396,23 @@ mod catalog_conformance {
         assert_eq!(enc(&TextStyle::Code), uint(12), "TextStyle::Code");
         assert_eq!(enc(&TextStyle::Mono), uint(13), "TextStyle::Mono");
         assert_eq!(enc(&TextStyle::Quote), uint(14), "TextStyle::Quote");
+        assert_eq!(enc(&TextStyle::BodySm), uint(15), "TextStyle::BodySm");
+        assert_eq!(
+            enc(&TextStyle::BodySmStrong),
+            uint(16),
+            "TextStyle::BodySmStrong"
+        );
+        assert_eq!(enc(&TextStyle::BodyXs), uint(17), "TextStyle::BodyXs");
+        assert_eq!(
+            enc(&TextStyle::BodyXsStrong),
+            uint(18),
+            "TextStyle::BodyXsStrong"
+        );
+        assert_eq!(
+            enc(&TextStyle::CaptionSemibold),
+            uint(19),
+            "TextStyle::CaptionSemibold"
+        );
         assert_eq!(enc(&TextAlign::Start), uint(0), "TextAlign::Start");
         assert_eq!(enc(&TextAlign::Center), uint(1), "TextAlign::Center");
         assert_eq!(enc(&TextAlign::End), uint(2), "TextAlign::End");
@@ -624,6 +649,16 @@ mod catalog_conformance {
             enc(&BackgroundToken::Inverse),
             uint(4),
             "BackgroundToken::Inverse"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Surface),
+            uint(5),
+            "BackgroundToken::Surface"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Raised),
+            uint(6),
+            "BackgroundToken::Raised"
         );
         assert_eq!(enc(&FlexAlign::Start), uint(0), "FlexAlign::Start");
         assert_eq!(enc(&FlexAlign::End), uint(1), "FlexAlign::End");
@@ -866,6 +901,11 @@ mod catalog_conformance {
             enc(&ListOrientation::Horizontal),
             uint(1),
             "ListOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&ListOrientation::Wrap),
+            uint(2),
+            "ListOrientation::Wrap"
         );
         assert_eq!(
             enc(&SplitOrientation::Horizontal),
@@ -1542,6 +1582,16 @@ mod catalog_conformance {
         assert_eq!(enc(&ButtonSize::Md), uint(2), "ButtonSize::Md");
         assert_eq!(enc(&ButtonSize::Lg), uint(3), "ButtonSize::Lg");
         assert_eq!(
+            enc(&ButtonIconPosition::Leading),
+            uint(0),
+            "ButtonIconPosition::Leading"
+        );
+        assert_eq!(
+            enc(&ButtonIconPosition::Top),
+            uint(1),
+            "ButtonIconPosition::Top"
+        );
+        assert_eq!(
             enc(&ButtonGroupOrientation::Horizontal),
             uint(0),
             "ButtonGroupOrientation::Horizontal"
@@ -2069,6 +2119,11 @@ mod catalog_conformance {
         );
         assert_eq!(enc(&DateTimeStyle::Long), uint(2), "DateTimeStyle::Long");
         assert_eq!(enc(&DateTimeStyle::Full), uint(3), "DateTimeStyle::Full");
+        assert_eq!(
+            enc(&DateTimeStyle::Compact),
+            uint(4),
+            "DateTimeStyle::Compact"
+        );
         assert_eq!(enc(&TrendDirection::Up), uint(0), "TrendDirection::Up");
         assert_eq!(enc(&TrendDirection::Down), uint(1), "TrendDirection::Down");
         assert_eq!(enc(&TrendDirection::Flat), uint(2), "TrendDirection::Flat");
@@ -2242,6 +2297,15 @@ mod catalog_conformance {
         assert_eq!(enc(&IconName::X), uint(139), "IconName::X");
         assert_eq!(enc(&IconName::Zap), uint(140), "IconName::Zap");
         assert_eq!(enc(&IconName::Zones), uint(141), "IconName::Zones");
+        assert_eq!(enc(&IconName::PanelLeft), uint(142), "IconName::PanelLeft");
+        assert_eq!(
+            enc(&IconName::PanelRight),
+            uint(143),
+            "IconName::PanelRight"
+        );
+        assert_eq!(enc(&IconName::Sort), uint(144), "IconName::Sort");
+        assert_eq!(enc(&IconName::Hash), uint(145), "IconName::Hash");
+        assert_eq!(enc(&IconName::Focus), uint(146), "IconName::Focus");
         assert_eq!(enc(&ResumeMode::Replay), uint(0), "ResumeMode::Replay");
         assert_eq!(enc(&ResumeMode::Snapshot), uint(1), "ResumeMode::Snapshot");
         assert_eq!(

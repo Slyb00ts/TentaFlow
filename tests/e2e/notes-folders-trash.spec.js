@@ -7,7 +7,9 @@
 //              the context panel, a folder deleted to the trash by a job; tags
 //              from #tag in the body and from the tag field, the local tag
 //              filter, an unused tag disappearing, a tag renamed by a job whose
-//              progress the panel shows; the trash with
+//              progress the panel shows and that rewrites `#tag` in every
+//              body (through Core's room write, read from `note_view`); the
+//              trash with
 //              notes deleted BEFORE N3 (the addon database is rebuilt to
 //              migrations 001-005, pre-N3 rows inserted, then 006 run), their
 //              restore and purge, a move to the trash asking first, and an
@@ -21,8 +23,8 @@ const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
 const { installWireTap, wireMark, sentSince, wireForget } = require('./helpers/n2-panel');
 const {
-  SHELL, NOTES_PERMISSIONS, saveBody, text, tid, titleBox, contentBox, listRow, openNotes, listView, tabsView, editorView,
-  stopNode, addonDb, sqlite, q, userId, seedNotes, rebuildBeforeN3, waitIndexed,
+  SHELL, WWW_DIR, NOTES_PERMISSIONS, setTitle, waitSaved, trashOpenNote, ctxTab, text, tid, titleBox, contentBox, listRow, openNotes, listView, tabsView,
+  editorView, stopNode, addonDb, sqlite, q, userId, seedNotes, rebuildBeforeN3, waitIndexed,
 } = require('./helpers/notes-workspace');
 
 const BASE_PORT = 18871;
@@ -45,7 +47,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(300_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-notes-folders-trash-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB });
+  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
@@ -64,13 +66,13 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const tagged = [];
   for (let i = 0; i < TAGGED; i += 1) {
     tagged.push({
-      id: `note_tag_${String(i).padStart(4, '0')}`, owner, title: `Raport tygodniowy ${i}`, content: `Tydzien ${i}.`,
+      id: `note_tag_${String(i).padStart(4, '0')}`, owner, title: `Raport tygodniowy ${i}`, content: `Tydzien ${i}. #raport`,
       created: 1790000000 + i, updated: 1790000000 + i, tags: ['raport'],
     });
   }
   seedNotes(db, tagged);
 
-  proc = startBinary({ port: PORT, db: DB, keepDb: true });
+  proc = startBinary({ port: PORT, db: DB, keepDb: true, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   await waitIndexed(db);
 });
@@ -89,10 +91,35 @@ async function menu(page, menuId, item) {
   await entry.click();
 }
 
-// Tree row of the folder named `name` (the label carries a note count).
+// Tree row of the folder named `name`; its note count sits in its own cell.
 const folderNode = (page, name) => tid(page, 'ws-folder-tree').locator('li[role="treeitem"]').filter({
-  has: page.locator(':scope > .tf-tree__row > .tf-tree__label', { hasText: new RegExp(`^${name}( \\(\\d+\\))?$`) }),
+  has: page.locator(':scope > .tf-tree__row > .tf-tree__label', { hasText: new RegExp(`^${name}$`) }),
 });
+
+// A new top-level folder comes from the section's "+" button.
+async function newRootFolder(page) {
+  await tid(page, 'ws-folder-new').click();
+}
+
+// Every other folder action is in the row's own menu.
+async function folderMenu(page, name, item) {
+  // The trigger shows only on a hovered or selected row.
+  // A tree patch that lands while the menu is open (a count, a job's
+  // progress) re-renders the row and closes it: open it again.
+  const row = folderNode(page, name).locator(':scope > .tf-tree__row');
+  const entry = tid(page, 'ws-folder-tree').locator(`tf-menu-item[action="${item}"]`);
+  await expect(async () => {
+    await row.hover();
+    await row.locator('.tf-tree__more').click();
+    await entry.click({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
+// A chip of the tag cloud by its exact name; its count is a text of its own.
+const tagRow = (page, name) => tid(page, 'ws-tag-list').locator('[data-testid="ws-tag-row"]').filter({
+  has: page.locator('[data-testid="ws-tag-row-text"]', { hasText: new RegExp(`^${name}$`) }),
+});
+const tagCount = (page, name) => tagRow(page, name).locator('[data-testid="ws-tag-row-count"]');
 
 async function selectFolder(page, name) {
   const node = folderNode(page, name);
@@ -132,16 +159,17 @@ async function listedKeys(page) {
   return v.rows.map((r) => r.key).sort();
 }
 
+// Views are rows of the `ws-views-nav` sidebar, keyed by view name.
 async function view(page, id) {
-  await tid(page, id).click();
+  await tid(page, 'ws-views-nav').locator(`[data-item-id="${id.replace('ws-view-', '')}"]`).click();
 }
 
 async function createNote(page, title) {
   await tid(page, 'ws-new-note').click();
   await expect.poll(async () => (await editorView(page)).title).toBe('');
   const id = (await tabsView(page)).active;
-  await titleBox(page).fill(title);
-  await titleBox(page).press('Tab');
+  await setTitle(page, title);
+  await waitSaved(page);
   await expect(listRow(page, id)).toBeVisible({ timeout: 10_000 });
   return id;
 }
@@ -149,7 +177,7 @@ async function createNote(page, title) {
 async function openFromList(page, id) {
   await listRow(page, id).click();
   await expect.poll(async () => (await tabsView(page)).active).toBe(id);
-  await expect(tid(page, 'note-title')).toBeVisible();
+  await expect(titleBox(page)).toBeVisible();
 }
 
 // ----- tests --------------------------------------------------------------------
@@ -205,9 +233,7 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await filter.fill(PRE_LIVE[0].title);
     await openFromList(page, PRE_LIVE[0].id);
     await filter.fill('');
-    await tid(page, 'ws-ed-trash').click();
-    await expect(confirmModal(page), 'moving a note to the trash did not ask for confirmation').toHaveCount(1, { timeout: 5_000 });
-    await confirmModal(page).locator('tf-button[data-action="confirm"]').click();
+    await (await trashOpenNote(page)).click();
     await expect(listRow(page, PRE_LIVE[0].id)).toHaveCount(0);
     await view(page, 'ws-view-trash');
     await expect.poll(() => listedKeys(page)).toEqual([PRE_DELETED[2].id, PRE_LIVE[0].id].sort());
@@ -233,17 +259,15 @@ test.describe('Notes N3 folders, tags and trash', () => {
     const low = `Umowy ${tag}`;
     const other = `Archiwum ${tag}`;
 
-    await menu(page, 'ws-folder-menu', 'new_root');
+    await newRootFolder(page);
     await dialogText(page, top);
     await expect(folderNode(page, top)).toHaveCount(1);
-    await menu(page, 'ws-folder-menu', 'new_root');
+    await newRootFolder(page);
     await dialogText(page, other);
-    await selectFolder(page, top);
-    await menu(page, 'ws-folder-menu', 'new_child');
+    await folderMenu(page, top, 'new_child');
     await dialogText(page, mid);
     await expandFolder(page, top);
-    await selectFolder(page, mid);
-    await menu(page, 'ws-folder-menu', 'new_child');
+    await folderMenu(page, mid, 'new_child');
     await dialogText(page, low);
     await expandFolder(page, mid);
     await expect(folderNode(page, low)).toHaveAttribute('data-depth', '2');
@@ -252,8 +276,7 @@ test.describe('Notes N3 folders, tags and trash', () => {
     expect(byName(rows, low).parent_id).toBe(byName(rows, mid).id);
 
     // An empty name is refused inside the dialog.
-    await selectFolder(page, low);
-    await menu(page, 'ws-folder-menu', 'rename');
+    await folderMenu(page, low, 'rename');
     await dlg(page, 'ws-dlg-input').locator('input').fill('   ');
     await dlg(page, 'ws-dlg-submit').click();
     await expect(dlg(page, 'ws-dlg-error')).toBeVisible();
@@ -266,8 +289,7 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await expect(folderNode(page, renamed)).toHaveCount(1);
 
     // Move: the folder itself and its subtree are no target.
-    await selectFolder(page, top);
-    await menu(page, 'ws-folder-menu', 'move');
+    await folderMenu(page, top, 'move');
     await expect(dlg(page, 'ws-dlg-target')).toBeVisible();
     const targets = await dlg(page, 'ws-dlg-target').locator('option').allTextContents();
     for (const name of [top, mid, renamed]) expect(targets.map((t) => t.trim()), `${name} offered as its own parent`).not.toContain(name);
@@ -275,8 +297,7 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await dlg(page, 'ws-dlg-cancel').click();
     await expect(dlg(page, 'ws-dialog-modal')).not.toHaveAttribute('open');
     // The deepest folder moves under another root folder.
-    await selectFolder(page, renamed);
-    await menu(page, 'ws-folder-menu', 'move');
+    await folderMenu(page, renamed, 'move');
     await dlg(page, 'ws-dlg-target').locator('select').selectOption({ label: other });
     await dlg(page, 'ws-dlg-submit').click();
     await expect(dlg(page, 'ws-dialog-modal')).not.toHaveAttribute('open');
@@ -291,17 +312,21 @@ test.describe('Notes N3 folders, tags and trash', () => {
       .toBe(byName(rows, mid).id);
     await view(page, 'ws-view-all');
     const moved = await createNote(page, `Przeniesiona ${tag}`);
+    await ctxTab(page, 'info');
     await tid(page, 'ws-ctx-folder').locator('select').selectOption({ label: mid });
     await expect.poll(() => sqlite(db, `SELECT folder_id FROM notes WHERE id = ${q(moved)};`, { json: true })[0]?.folder_id)
       .toBe(byName(rows, mid).id);
     await selectFolder(page, mid);
     await expect.poll(() => listedKeys(page)).toEqual([inFolder, moved].sort());
     // The tree's count is the list's count.
-    await expect(folderNode(page, mid).locator(':scope > .tf-tree__row > .tf-tree__label')).toHaveText(`${mid} (2)`);
+    await expect(folderNode(page, mid).locator(':scope > .tf-tree__row > .tf-tree__count')).toHaveText('2');
+    // A parent lists its whole subtree, so its count is its list's too.
+    await selectFolder(page, top);
+    await expect.poll(() => listedKeys(page)).toEqual([inFolder, moved].sort());
+    await expect(folderNode(page, top).locator(':scope > .tf-tree__row > .tf-tree__count')).toHaveText('2');
 
     // Deleting the top folder (a job) takes its subtree and its notes to the trash.
-    await selectFolder(page, top);
-    await menu(page, 'ws-folder-menu', 'delete');
+    await folderMenu(page, top, 'delete');
     await expect(dlg(page, 'ws-dialog-modal')).toHaveAttribute('open');
     await dlg(page, 'ws-dlg-submit').click();
     await expect(folderNode(page, top)).toHaveCount(0, { timeout: 30_000 });
@@ -325,18 +350,22 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await page.addInitScript(installWireTap);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page, addonId);
-    const tagRow = (name) => tid(page, 'ws-tag-list').locator('[data-testid="ws-tag-row"]').filter({ hasText: `#${name} (` });
     const tag = Date.now().toString(36);
     const inBody = `pilne${tag}`;
     const explicit = `klient${tag}`;
     const a = await createNote(page, `Tag w tresci ${tag}`);
-    await saveBody(page, `Do zrobienia #${inBody} jutro.`);
-    await expect(tagRow(inBody), '#tag in the body made no tag').toHaveText(`#${inBody} (1)`, { timeout: 15_000 });
+    // Typed key by key: the editor turns `#tag` and its space into a tag
+    // (pasted text keeps a literal `#`).
+    await contentBox(page).click();
+    await page.keyboard.type(`Do zrobienia #${inBody} jutro.`, { delay: 10 });
+    await waitSaved(page);
+    await expect(tagCount(page, inBody), '#tag in the body made no tag').toHaveText(`1`, { timeout: 15_000 });
     const b = await createNote(page, `Tag jawny ${tag}`);
+    await ctxTab(page, 'info');
     const tagField = tid(page, 'ws-ctx-tags').locator('input');
     await tagField.fill(explicit);
     await tagField.press('Enter');
-    await expect(tagRow(explicit), 'the tag field made no tag').toHaveText(`#${explicit} (1)`, { timeout: 15_000 });
+    await expect(tagCount(page, explicit), 'the tag field made no tag').toHaveText(`1`, { timeout: 15_000 });
     // Leaving the tag field is its own (editor) event; only the filter clicks
     // below are measured.
     await tagField.blur();
@@ -345,9 +374,9 @@ test.describe('Notes N3 folders, tags and trash', () => {
     // Choosing a tag filters the list in the browser: no addon frame goes out.
     await wireForget(page);
     const mark = await wireMark(page);
-    await tagRow(inBody).click();
+    await tagRow(page, inBody).click();
     await expect.poll(() => listedKeys(page)).toEqual([a]);
-    await tagRow(explicit).click();
+    await tagRow(page, explicit).click();
     await expect.poll(() => listedKeys(page)).toEqual([b]);
     await page.waitForTimeout(500);
     const sent = (await sentSince(page, mark)).filter((f) => f.variant === 'UiChannelCbor');
@@ -359,7 +388,7 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await expect(tid(page, 'ws-ctx-tags').locator('tf-chip')).toHaveCount(1);
     await tagField.focus();
     await tagField.press('Backspace');
-    await expect(tagRow(explicit), 'a tag without notes stayed').toHaveCount(0, { timeout: 15_000 });
+    await expect(tagRow(page, explicit), 'a tag without notes stayed').toHaveCount(0, { timeout: 15_000 });
     expect(errors, diagnostics(errors, proc)).toEqual([]);
   });
 
@@ -369,9 +398,8 @@ test.describe('Notes N3 folders, tags and trash', () => {
     const db = addonDb(PORT, addonId);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page, addonId);
-    const tagRow = (name) => tid(page, 'ws-tag-list').locator('[data-testid="ws-tag-row"]').filter({ hasText: `#${name} (` });
-    await expect(tagRow('raport')).toHaveText(`#raport (${TAGGED})`);
-    await tagRow('raport').click();
+    await expect(tagCount(page, 'raport')).toHaveText(`${TAGGED}`);
+    await tagRow(page, 'raport').click();
     await expect.poll(async () => (await listView(page)).rowcount).toBe(TAGGED);
 
     // Every text the progress line shows, in order.
@@ -387,14 +415,19 @@ test.describe('Notes N3 folders, tags and trash', () => {
     await menu(page, 'ws-tag-menu', 'rename');
     const t0 = Date.now();
     await dialogText(page, 'sprawozdanie');
-    await expect(tagRow('sprawozdanie')).toHaveText(`#sprawozdanie (${TAGGED})`, { timeout: 120_000 });
+    await expect(tagCount(page, 'sprawozdanie')).toHaveText(`${TAGGED}`, { timeout: 120_000 });
     const tookMs = Date.now() - t0;
-    await expect(tagRow('raport')).toHaveCount(0);
+    await expect(tagRow(page, 'raport')).toHaveCount(0);
     await expect(tid(page, 'ws-job-progress')).toBeHidden();
     const progress = await page.evaluate(() => window.__progress);
     const rows = sqlite(db, "SELECT count(*) AS n FROM notes WHERE id LIKE 'note_tag_%' AND props_json LIKE '%\"sprawozdanie\"%' AND props_json NOT LIKE '%\"raport\"%';", { json: true });
     console.log(`[notes-folders-trash] tag-rename ${JSON.stringify({ took_ms: tookMs, progress })}`);
     expect(rows[0].n).toBe(TAGGED);
+    // The rename rewrites the #tag in every body: the room write reaches the
+    // materialized text of all of them.
+    await expect.poll(() => sqlite(db, "SELECT count(*) AS n FROM note_view WHERE note_id LIKE 'note_tag_%' AND content LIKE '%#sprawozdanie%' AND content NOT LIKE '%#raport%';", { json: true })[0].n, {
+      timeout: 120_000, message: 'the bodies still carry #raport',
+    }).toBe(TAGGED);
     const shape = await text(page, 'notes.jobs.progress', { done: '\u0000', total: TAGGED });
     const [head, tail] = shape.split('\u0000');
     const steps = progress.filter((p) => p.startsWith(head) && p.endsWith(tail));

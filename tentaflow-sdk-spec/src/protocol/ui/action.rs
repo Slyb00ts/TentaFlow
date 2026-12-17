@@ -6,12 +6,13 @@
 // / error / redirected outcomes.
 // =============================================================================
 
+use minicbor::bytes::ByteVec;
 use minicbor::decode::Error as DecodeError;
 use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::control::CborMap;
-use crate::protocol::ids::ClientActionId;
+use crate::protocol::ids::{ClientActionId, IdempotencyKey};
 use crate::protocol::value::Value;
 use crate::protocol::wire_union::{prealloc, UnionReader, UnionWriter};
 
@@ -290,6 +291,144 @@ pub struct ActionAck {
     pub client_action_id: ClientActionId,
     #[n(5)]
     pub status: ActionStatus,
+}
+
+/// Largest argument bytes of one `ServerCall` (the `max_arg_bytes` ceiling
+/// a server function may declare).
+pub const SERVER_CALL_MAX_ARG_BYTES: usize = 512 * 1024;
+/// Largest result bytes of one `ServerReply` (the `max_reply_bytes`
+/// ceiling).
+pub const SERVER_REPLY_MAX_RESULT_BYTES: usize = 64 * 1024;
+
+/// The one rule of a server-call result, shared by `ServerReply` and the
+/// client ABI's `ServerReplyBody`: a success carries the encoded
+/// `Result<T, E>` (at most 64 KiB), any other outcome carries none.
+pub(crate) fn check_reply_result(result: Option<&[u8]>, ok: bool) -> Result<(), &'static str> {
+    match result {
+        Some(b) if b.len() > SERVER_REPLY_MAX_RESULT_BYTES => Err("result exceeds 64 KiB"),
+        Some(_) if !ok => Err("result travels only with a success"),
+        None if ok => Err("a success carries its result"),
+        _ => Ok(()),
+    }
+}
+
+/// `ServerCall` (0x0132). Browser→Core: calls the addon's `#[server]`
+/// function `name` with `args` (its CBOR-encoded argument). The intent is
+/// the frame's `correlation_id`. `idempotency_key` is issued by the browser
+/// host for `mutates` functions only; `user_gesture` is a client claim, never
+/// an authorization input.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerCall {
+    pub addon_id: String,
+    pub panel_id: String,
+    pub panel_epoch: u64,
+    pub name: String,
+    pub args: Vec<u8>,
+    pub idempotency_key: Option<IdempotencyKey>,
+    pub user_gesture: bool,
+}
+
+/// `ServerReply` (0x0133). Core→Browser, host-only: ends the intent of one
+/// `ServerCall`. `result` is the encoded `Result<T, E>` of the function:
+/// present with `status = Ok` and only then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerReply {
+    pub addon_id: String,
+    pub panel_id: String,
+    pub panel_epoch: u64,
+    pub name: String,
+    pub status: ActionStatus,
+    pub result: Option<Vec<u8>>,
+}
+
+impl<C> Encode<C> for ServerCall {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        e.map(6 + u64::from(self.idempotency_key.is_some()))?;
+        e.u8(0)?.str(&self.addon_id)?;
+        e.u8(1)?.str(&self.panel_id)?;
+        e.u8(2)?.u64(self.panel_epoch)?;
+        e.u8(3)?.str(&self.name)?;
+        e.u8(4)?.bytes(&self.args)?;
+        if let Some(key) = &self.idempotency_key {
+            e.u8(5)?;
+            key.encode(e, ctx)?;
+        }
+        e.u8(6)?.bool(self.user_gesture)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for ServerCall {
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        let mut r = UnionReader::begin_struct(d, "ServerCall")?;
+        let addon_id = r.req(0, "addon_id", ctx)?;
+        let panel_id = r.req(1, "panel_id", ctx)?;
+        let panel_epoch = r.req(2, "panel_epoch", ctx)?;
+        let name = r.req(3, "name", ctx)?;
+        let args: Vec<u8> = r.req::<_, ByteVec>(4, "args", ctx)?.into();
+        if args.len() > SERVER_CALL_MAX_ARG_BYTES {
+            return Err(r.invalid("args exceed 512 KiB"));
+        }
+        let idempotency_key = r.opt(5, ctx)?;
+        let user_gesture = r.req(6, "user_gesture", ctx)?;
+        r.end()?;
+        Ok(Self {
+            addon_id,
+            panel_id,
+            panel_epoch,
+            name,
+            args,
+            idempotency_key,
+            user_gesture,
+        })
+    }
+}
+
+impl<C> Encode<C> for ServerReply {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        e.map(5 + u64::from(self.result.is_some()))?;
+        e.u8(0)?.str(&self.addon_id)?;
+        e.u8(1)?.str(&self.panel_id)?;
+        e.u8(2)?.u64(self.panel_epoch)?;
+        e.u8(3)?.str(&self.name)?;
+        e.u8(4)?;
+        self.status.encode(e, ctx)?;
+        if let Some(result) = &self.result {
+            e.u8(5)?.bytes(result)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for ServerReply {
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        let mut r = UnionReader::begin_struct(d, "ServerReply")?;
+        let addon_id = r.req(0, "addon_id", ctx)?;
+        let panel_id = r.req(1, "panel_id", ctx)?;
+        let panel_epoch = r.req(2, "panel_epoch", ctx)?;
+        let name = r.req(3, "name", ctx)?;
+        let status: ActionStatus = r.req(4, "status", ctx)?;
+        let result: Option<Vec<u8>> = r.opt::<_, ByteVec>(5, ctx)?.map(Into::into);
+        check_reply_result(result.as_deref(), status == ActionStatus::Ok)
+            .map_err(|e| r.invalid(e))?;
+        r.end()?;
+        Ok(Self {
+            addon_id,
+            panel_id,
+            panel_epoch,
+            name,
+            status,
+            result,
+        })
+    }
 }
 
 #[cfg(test)]

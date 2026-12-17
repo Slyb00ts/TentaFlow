@@ -15,12 +15,11 @@ use serde_json::{json, Value as JsonValue};
 use tentaflow_addon_sdk::ui_v1::{self as ui, bound, lit, state_path};
 
 use tentaflow_addon_sdk::ui_v1::{
-    Avatar, AvatarGroup, AvatarRef, AvatarShape, AvatarSize, Button, ButtonSize, Command,
-    ButtonVariant, Callout, Card, CardVariant, Chip, ChipVariant, Cluster, Component,
-    Density, EventKind, Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
-    IconButton, IconName, InputSize, LocalAction, ModalSize, PatchOp, PatchOpKind,
-    SearchBox, SearchVariant, Select, SelectOption, SelectValue, ShadowToken, StateEntry,
-    TextStyle, Toggle, TogglePosition, ToggleSize, Tone,
+    Avatar, AvatarGroup, AvatarRef, AvatarShape, AvatarSize, Button, ButtonSize, ButtonVariant,
+    Callout, Card, CardVariant, Chip, ChipVariant, Cluster, Command, Component, Density, EventKind,
+    Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap, IconButton, IconName, InputSize,
+    LocalAction, ModalSize, PatchOp, PatchOpKind, SearchBox, SearchVariant, Select, SelectOption,
+    SelectValue, ShadowToken, StateEntry, TextStyle, Toggle, TogglePosition, ToggleSize, Tone,
     Value as CborValue,
 };
 use tentaflow_addon_sdk::{
@@ -49,7 +48,7 @@ fn sug_path(i: usize, field: &str) -> String {
 // =============================================================================
 // Draft (per user+epoch, host KV) - the modal edits this, save commits it.
 //
-// The one session-KV state besides dictation and search (H15 exception):
+// The one session-KV state besides search (H15 exception):
 // the draft is seeded on the server from the note's stored shares and the
 // directory, and only the browser may write `__ui`, so it cannot start
 // there; nor can a local action change one field (the access level) of an
@@ -271,7 +270,10 @@ pub(crate) fn filter_suggestions(
 
 /// Member line of a group row, in the reader's language.
 pub(crate) fn group_member_label(count: u64) -> String {
-    tr_with("notes.share.group_members", &[("count", &count.to_string())])
+    tr_with(
+        "notes.share.group_members",
+        &[("count", &count.to_string())],
+    )
 }
 
 /// Org-share toggle label: names the organization when the directory
@@ -289,10 +291,16 @@ fn org_toggle_label(org_name: Option<&str>) -> ui::BindRef {
 pub(crate) fn summary_label(users: usize, groups: usize, org: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     if users > 0 {
-        parts.push(tr_with("notes.share.sum_people", &[("count", &users.to_string())]));
+        parts.push(tr_with(
+            "notes.share.sum_people",
+            &[("count", &users.to_string())],
+        ));
     }
     if groups > 0 {
-        parts.push(tr_with("notes.share.sum_groups", &[("count", &groups.to_string())]));
+        parts.push(tr_with(
+            "notes.share.sum_groups",
+            &[("count", &groups.to_string())],
+        ));
     }
     if org {
         parts.push(tr("notes.share.sum_org"));
@@ -330,7 +338,7 @@ pub(crate) fn draft_to_entries(draft: &ShareDraft) -> Vec<ShareEntry> {
     out
 }
 
-fn initials(display_name: &str) -> String {
+pub(crate) fn initials(display_name: &str) -> String {
     display_name
         .split_whitespace()
         .take(2)
@@ -388,8 +396,8 @@ pub(crate) fn share_button(ctx: &db::UserCtx, note_id: &str, shares: &[ShareEntr
         children.push(
             AvatarGroup {
                 avatars,
-                max_visible: 2,
-                overlap: ui::AvatarOverlap::Tight,
+                max_visible: 3,
+                overlap: ui::AvatarOverlap::Loose,
                 size: AvatarSize::Sm,
             }
             .into_component("share-avgroup")
@@ -397,6 +405,8 @@ pub(crate) fn share_button(ctx: &db::UserCtx, note_id: &str, shares: &[ShareEntr
         );
     }
 
+    // N01/N02/N10: labeled pill button ("Udostepnij") on phone & private notes;
+    // compact icon beside recipient avatars on desktop via CSS.
     let mut btn = Button {
         variant: ButtonVariant::Secondary,
         tone: Tone::Primary,
@@ -407,7 +417,8 @@ pub(crate) fn share_button(ctx: &db::UserCtx, note_id: &str, shares: &[ShareEntr
         full_width: false,
         disabled: None,
         loading: None,
-        density: Density::Compact,
+        density: Density::Default,
+        icon_position: None,
     }
     .into_component("btn-share-open")
     .expect("Button encode");
@@ -433,6 +444,7 @@ pub(crate) fn share_button(ctx: &db::UserCtx, note_id: &str, shares: &[ShareEntr
         justify: FlexJustify::End,
         children,
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("share-pill")
     .expect("Cluster encode")
@@ -504,11 +516,27 @@ fn suggestion_row(i: usize) -> Component {
         align: FlexAlign::Center,
         justify: FlexJustify::Start,
         children: vec![
-            crate::ui::text_c(&format!("sug-{i}-npre"), bound(&sug_path(i, "npre")), TextStyle::BodyStrong, None),
-            crate::ui::text_c(&format!("sug-{i}-nmark"), bound(&sug_path(i, "nmark")), TextStyle::BodyStrong, Some(Tone::Primary)),
-            crate::ui::text_c(&format!("sug-{i}-npost"), bound(&sug_path(i, "npost")), TextStyle::BodyStrong, None),
+            crate::ui::text_c(
+                &format!("sug-{i}-npre"),
+                bound(&sug_path(i, "npre")),
+                TextStyle::BodyStrong,
+                None,
+            ),
+            crate::ui::text_c(
+                &format!("sug-{i}-nmark"),
+                bound(&sug_path(i, "nmark")),
+                TextStyle::BodyStrong,
+                Some(Tone::Primary),
+            ),
+            crate::ui::text_c(
+                &format!("sug-{i}-npost"),
+                bound(&sug_path(i, "npost")),
+                TextStyle::BodyStrong,
+                None,
+            ),
         ],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(format!("sug-{i}-nameline"))
     .expect("Cluster encode");
@@ -521,7 +549,12 @@ fn suggestion_row(i: usize) -> Component {
         margin: None,
         children: vec![
             name_line,
-            crate::ui::text_c(&format!("sug-{i}-sub"), bound(&sug_path(i, "sub")), TextStyle::Caption, Some(Tone::Muted)),
+            crate::ui::text_c(
+                &format!("sug-{i}-sub"),
+                bound(&sug_path(i, "sub")),
+                TextStyle::Caption,
+                Some(Tone::Muted),
+            ),
         ],
         style: None,
         direction: Some(FlexDirection::Column),
@@ -529,6 +562,7 @@ fn suggestion_row(i: usize) -> Component {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("sug-{i}-info"))
     .expect("Box encode");
@@ -542,6 +576,7 @@ fn suggestion_row(i: usize) -> Component {
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(format!("sug-{i}-type"))
     .expect("Chip encode");
@@ -551,7 +586,11 @@ fn suggestion_row(i: usize) -> Component {
     // the shared Filled+accent-primary styling - mockup n03 first-suggestion.
     let highlight = i == 0;
     let mut card = Card {
-        variant: if highlight { CardVariant::Filled } else { CardVariant::Outlined },
+        variant: if highlight {
+            CardVariant::Filled
+        } else {
+            CardVariant::Outlined
+        },
         padding: ui::Spacing::Sm,
         gap: ui::Spacing::Xs,
         radius: ui::RadiusToken::Md,
@@ -565,6 +604,7 @@ fn suggestion_row(i: usize) -> Component {
             justify: FlexJustify::Start,
             children: vec![user_avatar, group_avatar, name_block, type_chip],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("sug-{i}-row"))
         .expect("Cluster encode")],
@@ -628,13 +668,18 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         name_row_children.push(
             Chip {
                 variant: ChipVariant::Soft,
-                tone: if e.role == "admin" { Tone::Warning } else { Tone::Neutral },
+                tone: if e.role == "admin" {
+                    Tone::Warning
+                } else {
+                    Tone::Neutral
+                },
                 label: t(role_key(&e.role)),
                 icon: None,
                 avatar: None,
                 selected: None,
                 removable: false,
                 dot: None,
+                prefix: None,
             }
             .into_component(format!("shr-{subject_type}-{idx}-role"))
             .expect("Chip encode"),
@@ -651,6 +696,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
                 selected: None,
                 removable: false,
                 dot: None,
+                prefix: None,
             }
             .into_component(format!("shr-{subject_type}-{idx}-new"))
             .expect("Chip encode"),
@@ -662,6 +708,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         justify: FlexJustify::Start,
         children: name_row_children,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-namerow"))
     .expect("Cluster encode");
@@ -690,6 +737,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-info"))
     .expect("Box encode");
@@ -749,6 +797,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("shr-{subject_type}-{idx}-accwrap"))
     .expect("Box encode");
@@ -794,6 +843,7 @@ fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Co
             justify: FlexJustify::Start,
             children: vec![avatar, info, select_wrap, remove],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("shr-{subject_type}-{idx}-row"))
         .expect("Cluster encode")],
@@ -817,6 +867,8 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
             shortcut_hint: None,
             on_search_action_id: None,
             lane: None,
+            size: None,
+            icon: None,
         }
         .into_component("share-search")
         .expect("SearchBox encode"),
@@ -849,7 +901,10 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
         "share-sec-groups",
         t_with(
             "notes.share.groups",
-            vec![("count", ui::lit_value(CborValue::U64(draft.groups.len() as u64)))],
+            vec![(
+                "count",
+                ui::lit_value(CborValue::U64(draft.groups.len() as u64)),
+            )],
         ),
     ));
     if draft.groups.is_empty() {
@@ -909,6 +964,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
             align: Some(FlexAlign::Stretch),
             justify: None,
             responsive: None,
+            collapse_priority: None,
         }
         .into_component("share-org-row")
         .expect("Box encode"),
@@ -943,6 +999,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("share-body-root")
     .expect("Box encode");
@@ -985,6 +1042,7 @@ fn footer_fragment() -> Component {
             Some(Tone::Muted),
         )],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("share-foot-summary")
     .expect("Cluster encode");
@@ -1001,6 +1059,7 @@ fn footer_fragment() -> Component {
         align: Some(FlexAlign::Start),
         justify: Some(FlexJustify::Center),
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("share-foot-summary-grow")
     .expect("Box encode");
@@ -1016,6 +1075,7 @@ fn footer_fragment() -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component("share-cancel")
     .expect("Button encode");
@@ -1038,6 +1098,7 @@ fn footer_fragment() -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component("share-save")
     .expect("Button encode");
@@ -1279,7 +1340,10 @@ pub(crate) fn action_share_suggest(ctx: &UserCtx, params: &JsonValue) -> JsonVal
                 ops.push(set(sug_path(i, "nmark"), CborValue::Text(mark)));
                 ops.push(set(sug_path(i, "npost"), CborValue::Text(post)));
                 ops.push(set(sug_path(i, "sub"), CborValue::Text(s.sub.clone())));
-                ops.push(set(sug_path(i, "key"), CborValue::Text(subject_key(s.is_group, &s.id))));
+                ops.push(set(
+                    sug_path(i, "key"),
+                    CborValue::Text(subject_key(s.is_group, &s.id)),
+                ));
                 ops.push(set(
                     sug_path(i, "type"),
                     CborValue::Text(tr(if s.is_group {
@@ -1310,13 +1374,17 @@ pub(crate) fn action_share_pick(ctx: &UserCtx, params: &JsonValue) -> JsonValue 
         return crate::ui::fail_key("notes.errors.share_expired");
     };
     let entry = if is_group {
-        directory_groups().unwrap_or_default().into_iter().find(|g| g.id == id).map(|g| DraftEntry {
-            id: g.id,
-            name: g.name,
-            sub: group_member_label(g.member_count),
-            access: "read".to_string(),
-            role: String::new(),
-        })
+        directory_groups()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| DraftEntry {
+                id: g.id,
+                name: g.name,
+                sub: group_member_label(g.member_count),
+                access: "read".to_string(),
+                role: String::new(),
+            })
     } else {
         directory_users()
             .unwrap_or_default()
@@ -1378,7 +1446,10 @@ pub(crate) fn action_share_remove(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
 pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let stype = params.get("stype").and_then(|v| v.as_str()).unwrap_or("");
     let sid = params.get("sid").and_then(|v| v.as_str()).unwrap_or("");
-    let access = params.get("value").and_then(|v| v.as_str()).unwrap_or("read");
+    let access = params
+        .get("value")
+        .and_then(|v| v.as_str())
+        .unwrap_or("read");
     if !matches!(access, "read" | "write") {
         return json!({"ok": false, "error": "unknown access level"});
     }
@@ -1398,7 +1469,10 @@ pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
 
 /// Toggles the org-wide read share in the draft.
 pub(crate) fn action_share_org(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let enabled = params.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+    let enabled = params
+        .get("value")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut draft = load_draft();
     draft.org_read = enabled;
     store_draft(&draft);
@@ -1414,15 +1488,39 @@ pub(crate) fn action_share_save(ctx: &UserCtx) -> JsonValue {
         return crate::ui::fail_key("notes.errors.share_expired");
     }
     let entries = draft_to_entries(&draft);
+    // Who could open the note before the change. Without both snapshots
+    // nobody's lost access can be told apart: every open editor closes and
+    // reopens with what its user may do now.
+    let before = crate::access::snapshot(&draft.note_id, &ctx.user_id);
     if let Err(e) = db::replace_all_shares(ctx, &draft.note_id, &entries) {
         return crate::ui::fail(&e);
     }
+    let after = crate::access::snapshot(&draft.note_id, &ctx.user_id);
+    match (before, after) {
+        (Ok(before), Ok(after)) => {
+            if let Err(e) = crate::access::revoke_lowered(&draft.note_id, &before, &after) {
+                tentaflow_addon_sdk::log::warn(&format!(
+                    "notes: lowered access not revoked, every editor closed: {}",
+                    e.log_text()
+                ));
+                crate::access::revoke_all(&draft.note_id);
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            tentaflow_addon_sdk::log::warn(&format!(
+                "notes: share access not compared, every editor closed: {}",
+                e.log_text()
+            ));
+            crate::access::revoke_all(&draft.note_id);
+        }
+    }
     hide_modal();
-    // The scope of the note changed for its readers and in the context
-    // panel; the editor is not repainted under the user's typing.
+    // The scope of the note changed for its readers, in the meta row and in
+    // the context panel; the editor is not repainted under the user's typing.
     if let Err(e) = crate::feed::send_own(ctx, std::slice::from_ref(&draft.note_id)) {
         tentaflow_addon_sdk::log::warn(&format!("notes: collection not sent: {}", e.log_text()));
     }
+    crate::ui_workspace::send_meta(ctx, &draft.note_id);
     crate::ui_links::send_ctx(ctx, &draft.note_id);
     json!({"ok": true})
 }
@@ -1484,8 +1582,14 @@ mod tests {
         let own = filter_suggestions(&users(), &groups(), "piotr", &[], &[], "u1");
         assert!(own.is_empty());
         // Already-added subjects drop out.
-        let after_add =
-            filter_suggestions(&users(), &groups(), "mar", &["u2".into()], &["g1".into()], "u1");
+        let after_add = filter_suggestions(
+            &users(),
+            &groups(),
+            "mar",
+            &["u2".into()],
+            &["g1".into()],
+            "u1",
+        );
         let names2: Vec<&str> = after_add.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names2, vec!["Marek Kowal"]);
         // Email matches too.
@@ -1533,7 +1637,10 @@ mod tests {
     #[test]
     fn subject_keys_round_trip_and_refuse_other_shapes() {
         assert_eq!(subject_key(false, "u1"), "user:u1");
-        assert_eq!(parse_subject_key(&subject_key(true, "g:7")), Some((true, "g:7")));
+        assert_eq!(
+            parse_subject_key(&subject_key(true, "g:7")),
+            Some((true, "g:7"))
+        );
         assert_eq!(parse_subject_key("user:u1"), Some((false, "u1")));
         for bad in ["", "user:", "org:x", "u1", ":u1"] {
             assert_eq!(parse_subject_key(bad), None, "{bad}");

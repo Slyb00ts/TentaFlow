@@ -6,6 +6,8 @@
 //       an app card).
 // =============================================================================
 
+import { safeIconName } from './icon-name.js';
+
 class TfEmptyState extends HTMLElement {
   static get observedAttributes() {
     return ['icon', 'title', 'message', 'badge'];
@@ -77,7 +79,7 @@ class TfEmptyState extends HTMLElement {
       this._iconEl.style.display = '';
     } else if (icon) {
       this._iconEl.innerHTML =
-        `<svg width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/img/icons.svg#icon-${icon}"/></svg>`;
+        `<svg width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${safeIconName(icon)}"/></svg>`;
       this._iconEl.style.display = '';
     } else {
       this._iconEl.style.display = 'none';

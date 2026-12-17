@@ -2,13 +2,15 @@
 // Plik: tf-button.js
 // Opis: Komponent <tf-button> - renderuje standardowy button z klasami .tf-btn.
 //       Light DOM (bez Shadow DOM) zeby controls.css obslugiwal style.
-//       Atrybuty: variant, tone, size, icon, disabled, full-width, wrap.
+//       Atrybuty: variant, tone, size, icon, icon-position (top = icon above
+//       the label, a phone's bottom bar), disabled, full-width, wrap.
 //       The host is `role="none"`, and a presentational role is dropped by browsers
 //       when the element carries a global ARIA attribute, so `aria-label`,
-//       `aria-describedby`, `aria-controls`, `aria-expanded` and `aria-haspopup` are
-//       taken in: they live on the inner <button> (the real, focusable control) and
-//       a `data-aria-label` / `data-aria-describedby` / `data-aria-controls` /
-//       `data-expanded` / `data-haspopup` mirror stays on the host for selectors
+//       `aria-describedby`, `aria-controls`, `aria-expanded`, `aria-haspopup` and
+//       `aria-pressed` are taken in: they live on the inner <button> (the real,
+//       focusable control) and a `data-aria-label` / `data-aria-describedby` /
+//       `data-aria-controls` / `data-expanded` / `data-haspopup` / `data-pressed`
+//       mirror stays on the host for selectors
 //       (change or clear a value through the data attribute). `title` is not an ARIA
 //       attribute and stays on the host and on the button. `aria-disabled` is kept
 //       on the host while `disabled` is set: ARIA 1.2 no longer treats it as global
@@ -17,6 +19,7 @@
 // =============================================================================
 
 import { Sfx } from '/js/lib/sfx.js';
+import { safeIconName } from './icon-name.js';
 
 function escapeHtml(value) {
   return String(value)
@@ -27,11 +30,6 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function safeIconName(value) {
-  const text = String(value || '').trim();
-  return /^[a-z0-9_-]{1,64}$/i.test(text) ? text : '';
-}
-
 const FORWARDED_ARIA = ['title'];
 // Global ARIA that belongs to the real control; the host keeps a data mirror.
 const CONSUMED_ARIA = {
@@ -40,6 +38,7 @@ const CONSUMED_ARIA = {
   'aria-controls': 'data-aria-controls',
   'aria-expanded': 'data-expanded',
   'aria-haspopup': 'data-haspopup',
+  'aria-pressed': 'data-pressed',
 };
 
 const VARIANT_CLASS = {
@@ -67,7 +66,7 @@ const TONE_CLASS = {
 
 class TfButton extends HTMLElement {
   static get observedAttributes() {
-    return ['variant', 'tone', 'size', 'icon', 'trailing-icon', 'disabled', 'type', 'label', 'full-width', 'wrap', ...FORWARDED_ARIA,
+    return ['variant', 'tone', 'size', 'icon', 'trailing-icon', 'disabled', 'type', 'label', 'full-width', 'wrap', 'icon-position', ...FORWARDED_ARIA,
       ...Object.keys(CONSUMED_ARIA), ...Object.values(CONSUMED_ARIA)];
   }
 
@@ -224,6 +223,7 @@ class TfButton extends HTMLElement {
     if (icon && !hasText) classes.push('tf-btn-icon');
     if (this.hasAttribute('full-width')) classes.push('tf-btn-full-width');
     if (this.hasAttribute('wrap')) classes.push('tf-btn-wrap');
+    if (icon && hasText && this.getAttribute('icon-position') === 'top') classes.push('tf-btn-icon-top');
     this._btn.className = classes.join(' ');
 
     if (this.hasAttribute('disabled')) {

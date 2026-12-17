@@ -75,7 +75,6 @@ pub fn job_start_v1(
     let request = JobRequest {
         addon_id: state.addon_id.clone(),
         user_id,
-        org_id: state.org_id.clone(),
         name: input.name,
         params: input.params,
         on_complete: input.on_complete,

@@ -77,6 +77,9 @@ const PATCH_REJECT_REASON = Object.freeze({
   StructuralLimit: 'structural_limit',
 });
 
+import { defer, inCommit, inTransaction, journal as journalCommit } from './apply-transaction.js';
+import { guarded, isPlanned } from './display-guard.js';
+
 const MAX_STATE_PATH_SEGMENTS = 32;
 
 // Limity strukturalne do obrony przed DoS przez addon. Każde naruszenie
@@ -140,6 +143,21 @@ const FORBIDDEN_MAP_KEYS = Object.freeze(
 // prove that a write costs the size of the change (cloneNodeCount()).
 let clonedNodes = 0;
 
+// A state map has no prototype, so no key an addon writes reaches
+// Object.prototype; that also leaves it without a text form, and `String(v)`
+// on a map bound to a label threw a TypeError a commit could only resync on.
+// Its text is its JSON (integers beyond 2^53 as their digits), given by a
+// non-enumerable symbol: keys, JSON and equality do not see it.
+function mapText() {
+  return JSON.stringify(this, (_k, x) => (typeof x === 'bigint' ? x.toString() : x));
+}
+
+function stateMap() {
+  const map = Object.create(null);
+  Object.defineProperty(map, Symbol.toPrimitive, { value: mapText });
+  return map;
+}
+
 function cloneStateValue(v) {
   if (v === null || v === undefined) return v;
   clonedNodes += 1;
@@ -156,7 +174,7 @@ function cloneStateValue(v) {
     return new Uint8Array(v);
   }
   if (t === 'object') {
-    const out = Object.create(null);
+    const out = stateMap();
     for (const k of Object.keys(v)) out[k] = cloneStateValue(v[k]);
     return out;
   }
@@ -166,7 +184,7 @@ function cloneStateValue(v) {
 }
 
 // Normalizuje wartość pochodzącą od addona przed zapisem do state:
-// rekursywnie tworzy mapy jako Object.create(null), kopiuje tylko own
+// rekursywnie tworzy mapy przez stateMap(), kopiuje tylko own
 // enumerable keys, odrzuca `__proto__` / `prototype` / `constructor`
 // jako string keys, kopiuje Uint8Array, oraz blokuje funkcje/symbole
 // (nie mają sensu w Value). Używana zawsze gdy addon-supplied value
@@ -212,7 +230,7 @@ function normalizeStateValue(v, ctx) {
     return new Uint8Array(v);
   }
   if (t === 'object') {
-    const out = Object.create(null);
+    const out = stateMap();
     for (const k of Object.keys(v)) {
       if (FORBIDDEN_MAP_KEYS.has(k)) {
         throw rejectError(
@@ -365,7 +383,7 @@ function pendingValue(entry) {
   const { op } = entry;
   if (op.kind === 'delete') return undefined;
   if (op.kind === 'merge_map') {
-    const base = isStateMap(entry.server) ? cloneStateValue(entry.server) : Object.create(null);
+    const base = isStateMap(entry.server) ? cloneStateValue(entry.server) : stateMap();
     for (const k of Object.keys(op.value)) base[k] = cloneStateValue(op.value[k]);
     return base;
   }
@@ -432,6 +450,99 @@ function keptReplacer(_key, v) {
   return v;
 }
 
+// Persisted values of one panel together (§4.6): the JSON written to
+// localStorage stays within this, values past it stay in memory only.
+const PERSIST_MAX_BYTES = 16384;
+
+// `PersistShape::Id` grammar (§4.6): an addon id (`note_<32 hex>`) or a
+// draft reservation id (`note_<32>_<8>_<16 hex>`); no title or sentence fits.
+const PERSIST_ID_RE = /^[a-z][a-z0-9]{0,15}_[0-9a-f]{32}(_[0-9a-f]{8}_[0-9a-f]{16})?$/;
+
+// State maps are built with a null prototype (`normalizeStateValue`), JSON
+// ones with Object.prototype: both are records, anything else (a class
+// instance, a Map) is not.
+function isPlainRecord(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || v instanceof Uint8Array) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+const utf8 = new TextEncoder();
+
+/// Size of `text` as the bytes storage and the wire hold (UTF-8), not its
+/// UTF-16 length.
+function utf8Bytes(text) {
+  return utf8.encode(text).length;
+}
+
+/// Bytes one `"key":value,` member adds to a serialized JSON object: the key
+/// as JSON writes it (quotes and escapes included), never its raw length.
+function memberBytes(key, valueJson) {
+  return utf8Bytes(JSON.stringify(key)) + utf8Bytes(valueJson) + 2;
+}
+
+function matchesFields(v, fields) {
+  if (!isPlainRecord(v) || !Array.isArray(fields)) return false;
+  const keys = Object.keys(v);
+  for (const key of keys) {
+    if (!fields.some((f) => f.key === key)) return false;
+  }
+  for (const f of fields) {
+    if (!Object.prototype.hasOwnProperty.call(v, f.key)) {
+      if (f.optional === true) continue;
+      return false;
+    }
+    if (!matchesPersistShape(v[f.key], f.shape)) return false;
+  }
+  return true;
+}
+
+/// Whether `v` has the declared `PersistShape` (the wasm projection
+/// `{kind, ...}`); only such a value may reach localStorage. A list holds
+/// no repeated value; a record has exactly its declared keys.
+export function matchesPersistShape(v, shape) {
+  if (!shape || typeof shape !== 'object') return false;
+  switch (shape.kind) {
+    case 'bool':
+      return typeof v === 'boolean';
+    case 'int': {
+      let n;
+      if (typeof v === 'bigint') {
+        if (v > BigInt(Number.MAX_SAFE_INTEGER) || v < BigInt(Number.MIN_SAFE_INTEGER)) return false;
+        n = Number(v);
+      } else if (Number.isSafeInteger(v)) {
+        n = v;
+      } else {
+        return false;
+      }
+      return n >= Number(shape.min) && n <= Number(shape.max);
+    }
+    case 'enum':
+      return typeof v === 'string' && Array.isArray(shape.values) && shape.values.includes(v);
+    case 'id':
+      return typeof v === 'string' && PERSIST_ID_RE.test(v);
+    case 'list': {
+      if (!Array.isArray(v) || v.length > Number(shape.maxLen)) return false;
+      const seen = new Set();
+      for (const item of v) {
+        if (!matchesPersistShape(item, shape.element)) return false;
+        const key = typeof item === 'bigint' ? `n${item}` : `${typeof item}:${String(item)}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+      }
+      return true;
+    }
+    case 'records':
+      return Array.isArray(v) && v.length <= Number(shape.maxLen) && v.every((r) => matchesFields(r, shape.fields));
+    case 'record':
+      return matchesFields(v, shape.fields);
+    case 'one_of':
+      return Array.isArray(shape.shapes) && shape.shapes.some((s) => matchesPersistShape(v, s));
+    default:
+      return false;
+  }
+}
+
 /// Text form of a state path: segments joined by `.`, an index as its number
 /// (`__ui.split.0`). The key of a persisted value and of an `include_state`
 /// parameter - the addon SDK's `state_path("a.b")` spells paths the same way.
@@ -457,11 +568,13 @@ export class UiState {
   /// `page` = `{ win, doc }` whose `pagehide` / `visibilitychange` (to
   /// hidden) flush pending writes; tests pass their own targets.
   constructor({ storage = defaultStorage(), page = defaultPage() } = {}) {
-    this._root = Object.create(null);
+    this._root = stateMap();
     this._listeners = new Set();
     this._storage = storage;
     this._persistKey = null;
     this._persistPaths = [];
+    // The declared shape of each persisted path, by its dotted form.
+    this._persistShapes = new Map();
     this._loadedKey = null;
     this._saveTimer = null;
     this._page = page && typeof page === 'object' ? page : { win: null, doc: null };
@@ -482,6 +595,7 @@ export class UiState {
       throw new TypeError('UiState.write: path must point inside __ui');
     }
     const safe = normalizeStateValue(value, 'UiState.write.value');
+    this._journal();
     try {
       writeAtPath(this._root, path.slice(1), safe, true);
     } catch {
@@ -497,6 +611,7 @@ export class UiState {
       throw new TypeError('UiState.delete: path must point inside __ui');
     }
     if (readAtPath(this._root, path.slice(1)) === undefined) return;
+    this._journal();
     deleteAtPath(this._root, path.slice(1));
     this._changed(path);
   }
@@ -512,23 +627,45 @@ export class UiState {
     }
   }
 
-  /// `PanelShell.ui.persist` under `storageKey` (server, user, addon, panel).
-  /// The stored values load once per key - afterwards memory is newer than
-  /// storage - and only for paths the shell declares, so a stale entry of an
-  /// older addon version cannot inject state.
-  attachPersistence(storageKey, paths) {
+  /// `PanelShell.ui.persist` under `storageKey` (server, user, addon, panel),
+  /// each path with its `persist_shapes` entry (§4.6): a path without a
+  /// shape is not persisted. The stored values load once per key -
+  /// afterwards memory is newer than storage - only for declared paths and
+  /// only when they have their shape, so a stale entry of an older addon
+  /// version, or any text written there by hand, cannot inject state. A
+  /// stored value off its shape is removed from storage.
+  attachPersistence(storageKey, paths, shapes) {
+    this._journal();
     this._persistKey = storageKey;
-    this._persistPaths = Array.isArray(paths)
-      ? paths.filter((p) => isDottableUiPath(p) && p.length >= 2)
-      : [];
+    this._persistPaths = [];
+    this._persistShapes = new Map();
+    const list = Array.isArray(paths) ? paths : [];
+    const complete = Array.isArray(shapes) && shapes.length === list.length;
+    if (list.length > 0 && !complete) {
+      console.warn('[state-store] persist paths without their shapes: nothing is persisted');
+    }
+    if (complete) {
+      list.forEach((p, i) => {
+        if (!isDottableUiPath(p) || p.length < 2) return;
+        this._persistPaths.push(p);
+        this._persistShapes.set(pathToDotted(p), shapes[i]);
+      });
+    }
     if (this._storage && this._persistPaths.length > 0) this._bindPage();
     if (this._loadedKey === storageKey) return;
     this._loadedKey = storageKey;
     const saved = this._readStorage();
     if (!saved) return;
+    let dropped = false;
     for (const path of this._persistPaths) {
       const key = pathToDotted(path);
-      if (Object.prototype.hasOwnProperty.call(saved, key)) this.write(path, saved[key]);
+      if (!Object.prototype.hasOwnProperty.call(saved, key)) continue;
+      if (matchesPersistShape(saved[key], this._persistShapes.get(key))) this.write(path, saved[key]);
+      else dropped = true;
+    }
+    if (dropped) {
+      console.warn('[state-store] stored __ui values off their shape were dropped');
+      this._writeStorage();
     }
   }
 
@@ -544,7 +681,8 @@ export class UiState {
       source = {};
       for (const path of this._persistPaths) {
         const v = this.read(path.slice(1));
-        if (v !== undefined) source[pathToDotted(path)] = v;
+        const key = pathToDotted(path);
+        if (v !== undefined && matchesPersistShape(v, this._persistShapes.get(key))) source[key] = v;
       }
     } else {
       source = this._readStorage(storageKey) ?? {};
@@ -562,7 +700,7 @@ export class UiState {
         continue;
       }
       if (text === undefined) continue;
-      const size = dotted.length + text.length + 4;
+      const size = memberBytes(dotted, text);
       if (bytes + size > UI_STATE_MAX_BYTES) continue;
       bytes += size;
       count += 1;
@@ -625,6 +763,26 @@ export class UiState {
     };
   }
 
+  // Inside an atomic Batch commit the values and the persistence a shell
+  // declared are saved once, before the commit's first change.
+  _journal() {
+    journalCommit(this, () => {
+      const root = cloneStateValue(this._root);
+      const key = this._persistKey;
+      const paths = [...this._persistPaths];
+      const shapes = new Map(this._persistShapes);
+      const loaded = this._loadedKey;
+      return () => {
+        this._root = root;
+        this._persistKey = key;
+        this._persistPaths = paths;
+        this._persistShapes = shapes;
+        this._loadedKey = loaded;
+        this._changed([{ kind: 'key', value: '__ui' }]);
+      };
+    });
+  }
+
   _changed(path) {
     if (this._persistPaths.some((p) => isPrefixOf(p, path) || isPrefixOf(path, p))) this._scheduleSave();
     for (const fn of [...this._listeners]) {
@@ -657,13 +815,31 @@ export class UiState {
     }
   }
 
+  /// Writes the persisted paths whose value has its shape, together within
+  /// `PERSIST_MAX_BYTES`; a value off its shape or past the cap stays in
+  /// memory only (logged without its content).
   _writeStorage() {
     if (!this._storage || !this._persistKey) return;
     const out = {};
+    let bytes = 2;
+    let skipped = 0;
     for (const path of this._persistPaths) {
       const v = this.read(path.slice(1));
-      if (v !== undefined) out[pathToDotted(path)] = v;
+      if (v === undefined) continue;
+      const key = pathToDotted(path);
+      if (!matchesPersistShape(v, this._persistShapes.get(key))) {
+        skipped += 1;
+        continue;
+      }
+      const size = memberBytes(key, JSON.stringify(v, persistReplacer));
+      if (bytes + size > PERSIST_MAX_BYTES) {
+        skipped += 1;
+        continue;
+      }
+      bytes += size;
+      out[key] = v;
     }
+    if (skipped > 0) console.warn(`[state-store] ${skipped} __ui value(s) not persisted: off their shape or past the size cap`);
     try {
       if (Object.keys(out).length === 0) this._storage.removeItem(this._persistKey);
       else this._storage.setItem(this._persistKey, JSON.stringify(out, persistReplacer));
@@ -708,7 +884,7 @@ export class StateStore {
     this.addon_id = addon_id;
     this.panel_id = panel_id;
     this.panel_epoch = epochIsBig ? panel_epoch : BigInt(panel_epoch);
-    this._root = Object.create(null);
+    this._root = stateMap();
     this._revision = 0n;
     // subscribers: Map<pathKey, { path: StatePath, callbacks: Set<fn> }>.
     this._subscribers = new Map();
@@ -775,11 +951,12 @@ export class StateStore {
       entry = { path, callbacks: new Set() };
       this._subscribers.set(key, entry);
     }
-    entry.callbacks.add(callback);
+    const cb = guarded(callback);
+    entry.callbacks.add(cb);
     return () => {
       const e = this._subscribers.get(key);
       if (!e) return;
-      e.callbacks.delete(callback);
+      e.callbacks.delete(cb);
       if (e.callbacks.size === 0) this._subscribers.delete(key);
     };
   }
@@ -919,6 +1096,7 @@ export class StateStore {
   /// the snapshot and keeps its values.
   applySnapshot({ entries, state_revision, truncated, panel_epoch, basis }) {
     this._assertAlive();
+    this._journal();
     if (!this._checkEpoch(panel_epoch, 'applySnapshot')) return false;
     if (!Array.isArray(entries)) {
       throw new TypeError('applySnapshot: entries must be array');
@@ -953,7 +1131,7 @@ export class StateStore {
     if (truncated) return true;
 
     // Commit: build fresh root from buffered entries, swap atomically.
-    const newRoot = Object.create(null);
+    const newRoot = stateMap();
     try {
       for (const ent of this._snapshotBuffer.entries) {
         const safeValue = normalizeStateValue(ent.value, 'applySnapshot.entry.value');
@@ -992,6 +1170,7 @@ export class StateStore {
   /// `basis` is the intent the patch is based on (see `_reconcilePending`).
   applyPatch({ base_revision, new_revision, ops, panel_epoch, msg_id, basis }) {
     this._assertAlive();
+    this._journal();
     if (!this._checkEpoch(panel_epoch, 'applyPatch')) return false;
     if (!Array.isArray(ops)) {
       throw new TypeError('applyPatch: ops must be array');
@@ -1067,7 +1246,7 @@ export class StateStore {
       for (const step of steps) {
         if (step.kind === 'reset') {
           revision = this._toRev(step.new_revision, 'canApplyAll.new_revision');
-          scratch = Object.create(null);
+          scratch = stateMap();
           buffered = null;
         } else if (step.kind === 'snapshot') {
           const rev = this._toRev(step.state_revision, 'canApplyAll.state_revision');
@@ -1080,7 +1259,7 @@ export class StateStore {
             buffered = { revision: rev, entries };
             continue;
           }
-          scratch = Object.create(null);
+          scratch = stateMap();
           for (const ent of entries) {
             writeAtPath(scratch, ent.path, normalizeStateValue(ent.value, 'canApplyAll.entry.value'), true);
           }
@@ -1129,12 +1308,13 @@ export class StateStore {
   /// dispatcher'ze, nie tryb domyślny. `__ui` is not part of it.
   applyReset({ panel_epoch, new_revision } = {}) {
     this._assertAlive();
+    this._journal();
     if (!this._checkEpoch(panel_epoch, 'applyReset')) return false;
     if (new_revision == null) {
       throw new TypeError('applyReset: new_revision is required (§6.4)');
     }
     const next = this._toRev(new_revision, 'applyReset.new_revision');
-    this._root = Object.create(null);
+    this._root = stateMap();
     this._revision = next;
     this._snapshotBuffer = null;
     // A reset starts the panel state over: edits made against the old state
@@ -1150,6 +1330,7 @@ export class StateStore {
   /// based on; absent for writes that do not come from the server.
   applyOverlay(entries, basis) {
     this._assertAlive();
+    this._journal();
     if (!Array.isArray(entries)) {
       throw new TypeError('applyOverlay: entries must be array');
     }
@@ -1174,11 +1355,30 @@ export class StateStore {
     this._pending.clear();
     this._subscribers.clear();
     this._patchRejectedListeners.clear();
-    this._root = Object.create(null);
+    this._root = stateMap();
     this._snapshotBuffer = null;
   }
 
   // ---- internals ----
+
+  // Inside an atomic Batch commit the server state is saved once, before the
+  // commit's first write, so a failed commit puts it back.
+  _journal() {
+    journalCommit(this, () => {
+      const root = cloneStateValue(this._root);
+      const revision = this._revision;
+      const buffer = this._snapshotBuffer;
+      const pending = new Map([...this._pending].map(([k, e]) => [k, { ...e }]));
+      return () => {
+        if (this._destroyed) return;
+        this._root = root;
+        this._revision = revision;
+        this._snapshotBuffer = buffer;
+        this._pending = pending;
+        this._notifyRoot();
+      };
+    });
+  }
 
   _assertAlive() {
     if (this._destroyed) {
@@ -1355,14 +1555,7 @@ export class StateStore {
         isPrefixOf(entry.path, changedPath) ||
         isPrefixOf(changedPath, entry.path)
       ) {
-        for (const cb of [...entry.callbacks]) {
-          try {
-            cb({ path: changedPath, store: this });
-          } catch (e) {
-            // eslint-disable-next-line no-console
-            console.error('[state-store] subscriber callback threw:', e);
-          }
-        }
+        for (const cb of [...entry.callbacks]) this._call(entry, cb, changedPath);
       }
     }
   }
@@ -1372,14 +1565,35 @@ export class StateStore {
   _notifyRoot() {
     for (const entry of [...this._subscribers.values()]) {
       if (isUiPath(entry.path)) continue;
-      for (const cb of [...entry.callbacks]) {
-        try {
-          cb({ path: [], store: this });
-        } catch (e) {
-          // eslint-disable-next-line no-console
-          console.error('[state-store] subscriber callback threw:', e);
-        }
-      }
+      for (const cb of [...entry.callbacks]) this._call(entry, cb, []);
+    }
+  }
+
+  // A subscriber acts on the page (DOM, devices, collab requests): inside a
+  // commit it runs as the commit's effect, at the position of the member
+  // that changed the value, and reads the committed state; a rolled-back
+  // change reaches no subscriber. One unsubscribed meanwhile is skipped.
+  // A planned subscriber (`plannedSubscriber`) runs at once instead: it
+  // builds what the change shows (a Tabs template) where the member stands,
+  // so later members of the same Batch find its slots; its own DOM writes
+  // wait for the commit and an error of it fails the commit.
+  _call(entry, cb, path) {
+    const run = () => {
+      if (entry.callbacks.has(cb)) cb({ path, store: this });
+    };
+    if (inCommit() && isPlanned(cb)) {
+      run();
+      return;
+    }
+    if (inTransaction()) {
+      defer(run);
+      return;
+    }
+    try {
+      run();
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error('[state-store] subscriber callback threw:', e);
     }
   }
 
@@ -1758,7 +1972,7 @@ function writeAtPath(root, path, value, createIntermediates) {
             'missing intermediate node'
           );
         }
-        mapSet(node, seg.value, nextSeg.kind === 'index' ? [] : Object.create(null));
+        mapSet(node, seg.value, nextSeg.kind === 'index' ? [] : stateMap());
       }
       node = node[seg.value];
     } else {
@@ -1786,7 +2000,7 @@ function writeAtPath(root, path, value, createIntermediates) {
         }
         assertArrayCanGrow(node, seg.value === node.length ? 1 : 0);
         if (seg.value === node.length) arrPush(node, null);
-        arrSet(node, seg.value, nextSeg.kind === 'index' ? [] : Object.create(null));
+        arrSet(node, seg.value, nextSeg.kind === 'index' ? [] : stateMap());
       }
       node = node[seg.value];
     }

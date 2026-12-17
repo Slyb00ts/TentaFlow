@@ -18,6 +18,7 @@ import {
   resolveBindRef,
   subscribeBindRef,
 } from './bind-resolver.js';
+import { checkLimits } from './ui-limits.js';
 
 const NAV_TABS_VARIANTS = new Set(['default', 'underlined', 'pills']);
 
@@ -101,17 +102,11 @@ function renderNavTabs(component, ctx) {
 
   // Parse and validate items, then create <tf-tab> children
   const tabIds = [];
-  const seenIds = new Set();
+  checkLimits('NavTabs', { items });
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const itemId = requireString(ctx.readField(item, 0), `NavTabs.items[${i}].id`);
-    if (itemId.length === 0) {
-      throw new TypeError(`NavTabs.items[${i}].id must be non-empty`);
-    }
-    if (seenIds.has(itemId)) {
-      throw new TypeError(`NavTabs.items: duplicate id '${itemId}'`);
-    }
-    seenIds.add(itemId);
+    checkLimits('NavTab', { id: itemId }, `NavTabs.items[${i}]`);
     const labelBind = ctx.readField(item, 1);
     if (labelBind == null) {
       throw new TypeError(`NavTabs.items[${i}].label must be BindRef`);

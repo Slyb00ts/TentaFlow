@@ -187,8 +187,8 @@ pub fn set_call_interrupt(
     interrupt: crate::addon::CallInterrupt,
     timeout_ms: Option<u64>,
 ) {
-    let until = timeout_ms
-        .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
+    let until =
+        timeout_ms.map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
     store.epoch_deadline_callback(move |_| {
         if interrupt.is_raised() || until.is_some_and(|u| std::time::Instant::now() >= u) {
             Ok(wasmtime::UpdateDeadline::Interrupt)
@@ -442,23 +442,6 @@ pub fn instantiate(
     linker
         .instantiate(store, module)
         .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć instancji WASM: {e}"))
-}
-
-/// Instantiates a module whose imports did not link, with every import this
-/// node does not define replaced by a trap, so its wire revision can still be
-/// read. An import defined here with another signature still fails.
-pub fn instantiate_with_trap_imports(
-    linker: &WasmLinker<AddonState>,
-    store: &mut WasmStore<AddonState>,
-    module: &WasmModule,
-) -> Result<WasmInstance> {
-    let mut probe = linker.clone();
-    probe
-        .define_unknown_imports_as_traps(module)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    probe
-        .instantiate(store, module)
-        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 #[cfg(test)]

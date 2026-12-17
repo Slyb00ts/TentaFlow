@@ -39,6 +39,11 @@ import {
   resolveBindRef,
   subscribeBindRef,
 } from './bind-resolver.js';
+import { parseInlineBadge } from './form-radio-groups-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
+import { defer, onRollback } from './apply-transaction.js';
+import { plannedSubscriber } from './display-guard.js';
+import { safeIconName } from '../components/icon-name.js';
 
 // =============================================================================
 // Shared validators (mirror Rust unknown_field / typed decoders)
@@ -78,13 +83,6 @@ function requireString(value, ctx) {
   return value;
 }
 
-function requireNonEmptyString(value, ctx) {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new TypeError(`${ctx}: expected non-empty string, got ${JSON.stringify(value)}`);
-  }
-  return value;
-}
-
 function requireArray(value, ctx) {
   if (!Array.isArray(value)) {
     throw new TypeError(`${ctx}: expected Array, got ${typeof value}`);
@@ -116,31 +114,33 @@ function iconRefName(iconRaw) {
   return null;
 }
 
-/// InlineBadge → bound BindRef source (count preferred, else label) or a scalar
-/// legacy value. Returns `{ bind }` when the value is reactive, `{ value }` for a
-/// plain scalar, or null when there is no badge.
-function badgeSource(badgeRaw) {
+/// InlineBadge (a FieldMap, like every inline struct) → the BindRef it shows:
+/// count, else label; null when there is no badge or it shows nothing.
+function badgeSource(badgeRaw, ctx) {
   if (badgeRaw == null) return null;
-  if (typeof badgeRaw !== 'object') return { value: String(badgeRaw) };
-  const src = badgeRaw.count != null ? badgeRaw.count
-    : (badgeRaw.label != null ? badgeRaw.label : null);
-  if (src == null) return null;
-  return { bind: src };
+  const badge = parseInlineBadge(badgeRaw, ctx);
+  const bind = badge.count ?? badge.label;
+  return bind == null ? null : { bind };
 }
 
 /// Resolve a badgeSource() result to its current display string (or null).
 function badgeDisplay(src, store) {
   if (src == null) return null;
-  if (src.value != null) return src.value;
   const v = resolveBindRef(src.bind, store);
   return v == null ? null : String(v);
 }
 
 function iconSvg(name) {
-  // Sprite reference identical to tf-tab's icon markup (#i-<name>).
+  // Sprite reference identical to tf-tab's icon markup (#i-<name>); the caller
+  // passes a sprite id from safeIconName.
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('width', '16');
   svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('tf-sidebar__icon');
   const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
@@ -163,12 +163,13 @@ function parseSidebar(component, ctx) {
   assertOnlyKnownFields(component.fields, SIDEBAR_FIELD_KEYS, 'Sidebar');
   const headerSlotRaw = ctx.readField(component.fields, 0);
   const headerSlot = headerSlotRaw == null
-    ? null : requireNonEmptyString(headerSlotRaw, 'Sidebar.header_slot');
+    ? null : requireString(headerSlotRaw, 'Sidebar.header_slot');
   const itemsRaw = ctx.readField(component.fields, 1);
   const items = itemsRaw === undefined ? [] : requireArray(itemsRaw, 'Sidebar.items');
   const footerSlotRaw = ctx.readField(component.fields, 2);
   const footerSlot = footerSlotRaw == null
-    ? null : requireNonEmptyString(footerSlotRaw, 'Sidebar.footer_slot');
+    ? null : requireString(footerSlotRaw, 'Sidebar.footer_slot');
+  checkLimits('Sidebar', { header_slot: headerSlot, footer_slot: footerSlot, items });
   const collapsedBind = ctx.readField(component.fields, 3) ?? null;
   return { headerSlot, items, footerSlot, collapsedBind };
 }
@@ -206,9 +207,8 @@ function renderSidebar(component, ctx) {
   const itemCtx = { ...ctx, registerCleanup: (fn) => itemsScope.add(fn) };
   const buildItems = () => {
     itemsScope.dispose();
-    const seenIds = new Set();
     const rows = cfg.items.map((item, i) =>
-      renderSidebarItem(item, `Sidebar.items[${i}]`, itemCtx, seenIds, false, root));
+      renderSidebarItem(item, `Sidebar.items[${i}]`, itemCtx, false, root));
     list.replaceChildren(...rows);
   };
   const collapsedScope = createCleanupScope();
@@ -249,17 +249,14 @@ function renderSidebar(component, ctx) {
   return root;
 }
 
-function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
+function renderSidebarItem(item, path, ctx, isNested, root) {
   if (!Array.isArray(item)) {
     throw new TypeError(`${path}: SidebarItem must be a FieldMap`);
   }
   assertOnlyKnownFields(item, SIDEBAR_ITEM_KEYS, `${path} (SidebarItem)`);
 
-  const id = requireNonEmptyString(ctx.readField(item, 0), `${path}.id`);
-  if (seenIds.has(id)) {
-    throw new TypeError(`Sidebar.items: duplicate id '${id}'`);
-  }
-  seenIds.add(id);
+  const id = requireString(ctx.readField(item, 0), `${path}.id`);
+  checkLimits('SidebarItem', { id }, path);
 
   const labelBind = ctx.readField(item, 2);
   if (labelBind == null) {
@@ -282,9 +279,9 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
   if (childrenRaw != null && !Array.isArray(childrenRaw)) {
     throw new TypeError(`${path}.children: expected Array<SidebarItem>`);
   }
-  // Renderer enforces a 1-level nesting limit (Krok 4 host validator mirror).
+  // The catalog allows one level of nesting; Core does not check it.
   if (isNested && childrenRaw != null && childrenRaw.length > 0) {
-    throw new TypeError(`${path}.children: nested items may not have their own children`);
+    throw new DisplayError(`${path}.children: nested items may not have their own children`);
   }
 
   const li = document.createElement('li');
@@ -295,7 +292,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
   link.classList.add('tf-sidebar__link');
   link.dataset.itemId = id;
 
-  const iconName = iconRefName(iconRaw);
+  const iconName = safeIconName(iconRefName(iconRaw));
   if (iconName) link.appendChild(iconSvg(iconName));
 
   const labelEl = document.createElement('span');
@@ -310,7 +307,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
 
   // InlineBadge count/label is a BindRef - subscribe so a store update to the
   // bound value updates the visible badge (mirrors the reactive label binding).
-  const badgeSrc = badgeSource(badgeRaw);
+  const badgeSrc = badgeSource(badgeRaw, `${path}.badge`);
   if (badgeSrc != null) {
     const badgeEl = document.createElement('span');
     badgeEl.classList.add('tf-sidebar__badge');
@@ -321,9 +318,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
     };
     applyBadge();
     link.appendChild(badgeEl);
-    if (badgeSrc.bind != null) {
-      ctx.registerCleanup(subscribeBindRef(badgeSrc.bind, ctx.store, applyBadge));
-    }
+    ctx.registerCleanup(subscribeBindRef(badgeSrc.bind, ctx.store, applyBadge));
   }
 
   // active_path → bool drives the active state (and aria-current) reactively.
@@ -364,7 +359,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
     sub.classList.add('tf-sidebar__sub');
     for (let i = 0; i < childrenRaw.length; i++) {
       sub.appendChild(
-        renderSidebarItem(childrenRaw[i], `${path}.children[${i}]`, ctx, seenIds, true, root)
+        renderSidebarItem(childrenRaw[i], `${path}.children[${i}]`, ctx, true, root)
       );
     }
     li.appendChild(sub);
@@ -393,23 +388,18 @@ function parseTabs(component, ctx) {
   if (activeIdBind == null) {
     throw new TypeError('Tabs.active_id must be BindRef');
   }
-  const contentSlot = requireNonEmptyString(
-    ctx.readField(component.fields, 3), 'Tabs.content_slot'
-  );
+  const contentSlot = requireString(ctx.readField(component.fields, 3), 'Tabs.content_slot');
   const density = requireEnum(
     ctx.readField(component.fields, 4), DENSITIES, 'Tabs.density'
   );
-  const seenIds = new Set();
+  checkLimits('Tabs', { content_slot: contentSlot, items: rawItems });
   const items = rawItems.map((item, i) => {
     if (!Array.isArray(item)) {
       throw new TypeError(`Tabs.items[${i}]: TabItem must be a FieldMap`);
     }
     assertOnlyKnownFields(item, TAB_ITEM_KEYS, `Tabs.items[${i}] (TabItem)`);
-    const id = requireNonEmptyString(ctx.readField(item, 0), `Tabs.items[${i}].id`);
-    if (seenIds.has(id)) {
-      throw new TypeError(`Tabs.items: duplicate id '${id}'`);
-    }
-    seenIds.add(id);
+    const id = requireString(ctx.readField(item, 0), `Tabs.items[${i}].id`);
+    checkLimits('TabItem', { id }, `Tabs.items[${i}]`);
     const labelBind = ctx.readField(item, 1);
     if (labelBind == null) {
       throw new TypeError(`Tabs.items[${i}].label must be BindRef`);
@@ -427,7 +417,7 @@ function parseTabs(component, ctx) {
       labelBind,
       locked: requireBool(ctx.readField(item, 4) ?? false, `Tabs.items[${i}].locked`),
       iconName: iconRefName(ctx.readField(item, 2) ?? null),
-      badgeSrc: badgeSource(ctx.readField(item, 3) ?? null),
+      badgeSrc: badgeSource(ctx.readField(item, 3) ?? null, `Tabs.items[${i}].badge`),
       templateId,
     };
   });
@@ -452,7 +442,9 @@ function renderTabs(component, ctx) {
   root.appendChild(templatePane);
 
   // Every other tab's panel content lives in a single content slot the
-  // SlotManager fills/swaps as the addon pushes SlotContent for it.
+  // SlotManager fills/swaps as the addon pushes SlotContent for it. Its
+  // `hidden` attribute is SlotShow/SlotHide's; a template tab sets it aside
+  // with a class instead.
   const content = document.createElement('div');
   content.classList.add('tf-tabs-content');
   content.setAttribute('data-slot-id', cfg.contentSlot);
@@ -460,20 +452,29 @@ function renderTabs(component, ctx) {
 
   // tab id -> { templateId, instance }
   const instances = new Map();
+  // Inside a commit the instances change at the member's place (later
+  // members find their slots) and the DOM when the commit holds.
   const dropInstance = (id) => {
     const entry = instances.get(id);
     if (!entry) return;
     instances.delete(id);
-    entry.instance.destroy();
-    entry.instance.element.remove();
+    onRollback(() => instances.set(id, entry));
+    ctx.releaseSlots(entry.instance.element);
+    defer(() => {
+      entry.instance.destroy();
+      entry.instance.element.remove();
+    });
   };
 
   const showContentFor = (activeId) => {
     const tab = cfg.items.find((t) => t.id === activeId) || null;
     if (!tab || tab.templateId == null) {
-      for (const { instance } of instances.values()) instance.element.hidden = true;
-      templatePane.hidden = true;
-      content.hidden = false;
+      const shown = [...instances.values()];
+      defer(() => {
+        for (const { instance } of shown) instance.element.hidden = true;
+        templatePane.hidden = true;
+        content.classList.remove('tf-tabs-content--off');
+      });
       return;
     }
     let entry = instances.get(tab.id);
@@ -482,66 +483,98 @@ function renderTabs(component, ctx) {
       entry = null;
     }
     if (!entry) {
-      entry = {
+      const made = {
         templateId: tab.templateId,
         instance: ctx.renderTemplate(tab.templateId, { id: tab.id, index: tab.index }),
       };
-      instances.set(tab.id, entry);
-      templatePane.appendChild(entry.instance.element);
+      instances.set(tab.id, made);
+      onRollback(() => {
+        instances.delete(tab.id);
+        made.instance.destroy();
+      });
+      ctx.adoptSlots(made.instance.element, templatePane);
+      defer(() => templatePane.appendChild(made.instance.element));
     }
-    for (const [id, other] of instances) other.instance.element.hidden = id !== tab.id;
-    templatePane.hidden = false;
-    content.hidden = true;
+    const shown = [...instances];
+    defer(() => {
+      for (const [id, other] of shown) other.instance.element.hidden = id !== tab.id;
+      templatePane.hidden = false;
+      content.classList.add('tf-tabs-content--off');
+    });
   };
 
   const tabsScope = createCleanupScope();
   const tabCtx = { ...ctx, registerCleanup: (fn) => tabsScope.add(fn) };
-  const buildTabs = () => {
+  // The items the strip shows now, and the tab it marks active ('' for
+  // none: tf-tabs would otherwise mark its first tab).
+  let builtItems = null;
+  let markedActive = null;
+  const markActive = (activeId) => {
+    markedActive = activeId;
+    tfTabs.value = activeId;
+  };
+  // Only the strip: the template instances follow the configuration where
+  // it changes (`plan`), never here.
+  const buildStrip = (c) => {
+    builtItems = c.rawItems;
     tabsScope.dispose();
-    const tabs = cfg.items.map((item) => renderTab(item, tabCtx));
+    const tabs = c.items.map((item) => renderTab(item, tabCtx));
     // Once connected, tf-tabs owns its children (viewport, scroller, chevrons):
     // only the tf-tab elements are swapped, and a tab connected onto the host
     // is adopted into the scroller in append order.
     for (const old of tfTabs.querySelectorAll('tf-tab')) old.remove();
     for (const tab of tabs) tfTabs.appendChild(tab);
-    const live = new Set(cfg.items.map((t) => t.id));
-    for (const id of [...instances.keys()]) if (!live.has(id)) dropInstance(id);
+    if (markedActive !== null) tfTabs.value = markedActive;
   };
 
   const activeScope = createCleanupScope();
   // Client view state (`__ui`) starts out empty: until something is written
   // there the first enabled tab is the active one, so the strip and the
   // content never show "nothing selected".
-  const applyActive = () => {
-    const raw = resolveBindRef(cfg.activeIdBind, ctx.store);
-    let activeId = raw == null ? null : String(raw);
-    if (localBindPath(cfg.activeIdBind) && !cfg.items.some((t) => t.id === activeId)) {
-      const first = cfg.items.find((t) => !t.locked);
-      activeId = first ? first.id : null;
+  const activeIdOf = (c) => {
+    const raw = resolveBindRef(c.activeIdBind, ctx.store);
+    const activeId = raw == null ? null : String(raw);
+    if (localBindPath(c.activeIdBind) && !c.items.some((t) => t.id === activeId)) {
+      const first = c.items.find((t) => !t.locked);
+      return first ? first.id : null;
     }
-    if (activeId != null) tfTabs.value = activeId;
+    return activeId;
+  };
+  // A tab that does not resolve to one of the items is shown as none, in
+  // the strip as in the content.
+  const applyActive = () => {
+    const activeId = activeIdOf(cfg);
+    const marked = cfg.items.some((t) => t.id === activeId) ? activeId : '';
+    defer(() => markActive(marked));
     showContentFor(activeId);
+  };
+  const subscribeActive = () => {
+    activeScope.add(subscribeBindRef(cfg.activeIdBind, ctx.store, plannedSubscriber(applyActive)));
   };
   const bindActive = () => {
     activeScope.dispose();
     applyActive();
-    activeScope.add(subscribeBindRef(cfg.activeIdBind, ctx.store, applyActive));
+    subscribeActive();
   };
 
-  const applyLook = () => {
-    tfTabs.setAttribute('variant', TABS_VARIANT_MAP[cfg.variant] || 'solid');
+  const applyLook = (c) => {
+    tfTabs.setAttribute('variant', TABS_VARIANT_MAP[c.variant] || 'solid');
     for (const d of DENSITIES) {
-      root.classList.toggle(`tf-tabs-container--density-${d}`, d === cfg.density);
+      root.classList.toggle(`tf-tabs-container--density-${d}`, d === c.density);
     }
   };
 
-  applyLook();
-  buildTabs();
+  applyLook(cfg);
+  buildStrip(cfg);
   bindActive();
   ctx.registerCleanup(() => {
     tabsScope.dispose();
     activeScope.dispose();
-    for (const id of [...instances.keys()]) dropInstance(id);
+    for (const { instance } of instances.values()) {
+      ctx.releaseSlots(instance.element);
+      instance.destroy();
+    }
+    instances.clear();
   });
 
   // tf-tabs emits `change` { value } - convert to the SDK `select` { item_id }.
@@ -571,18 +604,47 @@ function renderTabs(component, ctx) {
   tfTabs.addEventListener('change', onChange);
   ctx.registerCleanup(() => tfTabs.removeEventListener('change', onChange));
 
-  CONTROLLERS.set(root, {
-    update(next) {
+  // next component -> the configuration its plan fixed. Every update has
+  // its own: two updates of one Batch never share or overwrite a plan.
+  const plans = new WeakMap();
+  const controller = {
+    // Inside a commit, at the member that sends `next`: the configuration,
+    // the template instances and the active binding follow `next` from here
+    // on, so later members of the Batch move the Tabs and find its
+    // template's slots. A rollback puts all three back.
+    plan(next) {
       const nextCfg = parseTabs(next, ctx);
-      if (nextCfg.contentSlot !== cfg.contentSlot) return false;
+      if (nextCfg.contentSlot !== cfg.contentSlot) return;
       const prev = cfg;
       cfg = nextCfg;
-      applyLook();
-      if (jsonKey(prev.rawItems) !== jsonKey(cfg.rawItems)) buildTabs();
+      plans.set(next, nextCfg);
+      onRollback(() => {
+        cfg = prev;
+        plans.delete(next);
+        activeScope.dispose();
+        subscribeActive();
+      });
+      const live = new Map(cfg.items.map((t) => [t.id, t.templateId]));
+      // An instance a component of which degraded (its root or anything in
+      // it) is made anew where its tab shows.
+      for (const [id, entry] of [...instances]) {
+        if (live.get(id) !== entry.templateId || ctx.degradedWithin(entry.instance.element)) dropInstance(id);
+      }
       bindActive();
+    },
+    // Draws what the plan of `next` fixed: the strip and the look. An update
+    // nothing planned (a trial on a copy) plans first, where it stands.
+    update(next) {
+      if (!plans.has(next)) controller.plan(next);
+      const own = plans.get(next);
+      if (own === undefined) return false;
+      plans.delete(next);
+      applyLook(own);
+      if (jsonKey(builtItems) !== jsonKey(own.rawItems)) buildStrip(own);
       return true;
     },
-  });
+  };
+  CONTROLLERS.set(root, controller);
   return root;
 }
 
@@ -615,9 +677,7 @@ function renderTab(item, ctx) {
       else tfTab.setAttribute('count', text);
     };
     applyBadge();
-    if (item.badgeSrc.bind != null) {
-      ctx.registerCleanup(subscribeBindRef(item.badgeSrc.bind, ctx.store, applyBadge));
-    }
+    ctx.registerCleanup(subscribeBindRef(item.badgeSrc.bind, ctx.store, applyBadge));
   }
   return tfTab;
 }
@@ -626,6 +686,11 @@ function updateController(_prev, next, el) {
   const controller = CONTROLLERS.get(el);
   return controller ? controller.update(next) : false;
 }
+
+function updateTabs(prev, next, el) {
+  return updateController(prev, next, el);
+}
+updateTabs.plan = (_prev, next, el) => CONTROLLERS.get(el)?.plan(next);
 
 // =============================================================================
 // Registration
@@ -639,5 +704,5 @@ export function registerLayoutSidebarTabsRenderers() {
     registerComponentRenderer(TABS_TAG, renderTabs);
   }
   if (!lookupComponentUpdater(SIDEBAR_TAG)) registerComponentUpdater(SIDEBAR_TAG, updateController);
-  if (!lookupComponentUpdater(TABS_TAG)) registerComponentUpdater(TABS_TAG, updateController);
+  if (!lookupComponentUpdater(TABS_TAG)) registerComponentUpdater(TABS_TAG, updateTabs);
 }

@@ -7,23 +7,32 @@
 
 :root {
   /* kolory bazowe */
+  /* Same values as the shell tokens of style.css: where the two differed,
+     style.css wins (design/MIGRATION.md b), so components and the shell
+     around them render one palette. */
   --tf-bg: #050818;
-  --tf-bg-2: #0a0e22;
-  --tf-bg-3: #131736;
+  --tf-bg-2: #0a0d24;
+  --tf-bg-3: #111535;
   --tf-bg-card: #141836;
   --tf-bg-card-hover: #1a1f45;
   --tf-bg-input: #0b0e22;
   --tf-border: #1f2548;
   --tf-border-hover: #2f3668;
-  --tf-text: #f5f6ff;
-  --tf-text-2: #c1c5e0;
+  --tf-text: #e8ebf5;
+  --tf-text-2: #a0a8c8;
   --tf-text-3: #6a7196;
+  /* Row wash under the pointer, and the selection tints (N01). */
+  --tf-hover-wash: color-mix(in srgb, var(--tf-bg-3) 70%, transparent);
 
   /* akcenty i statusy */
   --tf-accent-1: #6366f1;
   --tf-accent-2: #818cf8;
   --tf-accent-3: #a78bfa;
   --tf-accent-glow: rgba(99, 102, 241, 0.18);
+  --tf-accent-tint: color-mix(in srgb, var(--tf-accent-1) 14%, transparent);
+  /* Colour of the tag kind (Notatki `--k-tag`): SDK Tone.Tag. */
+  --tf-tag: #f472b6;
+  --tf-accent-tint-strong: color-mix(in srgb, var(--tf-accent-1) 24%, transparent);
   --tf-success: #22c55e;
   --tf-warning: #f59e0b;
   --tf-danger: #ef4444;
@@ -122,7 +131,7 @@ tf-window [slot="footer"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 16px;
+  padding: 8px 16px;
   border: 1px solid transparent;
   border-radius: var(--tf-radius);
   font-family: inherit;
@@ -137,7 +146,8 @@ tf-window [slot="footer"] {
     border-color 0.15s ease,
     color 0.15s ease;
   text-decoration: none;
-  min-height: 38px;
+  /* Control heights of the design tokens: md 36, sm 28 (tokens.json `control.height`). */
+  min-height: 36px;
   user-select: none;
   white-space: nowrap;
   position: relative;
@@ -246,16 +256,16 @@ tf-window [slot="footer"] {
 }
 
 .tf-btn.tf-btn-sm {
-  padding: 6px 12px;
+  padding: 5px 12px;
   font-size: 11px;
-  min-height: 30px;
+  min-height: 28px;
 }
 .tf-btn.tf-btn-icon {
-  width: 38px;
+  width: 36px;
   padding: 0;
   justify-content: center;
 }
-.tf-btn.tf-btn-icon.tf-btn-sm { width: 30px; }
+.tf-btn.tf-btn-icon.tf-btn-sm { width: 28px; }
 .tf-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -269,6 +279,19 @@ tf-window [slot="footer"] {
 .tf-btn-full-width { width: 100%; }
 .tf-btn-wrap { white-space: normal; }
 .tf-btn-wrap > span { min-width: 0; overflow-wrap: anywhere; }
+/* Icon above the label: the items of a phone's bottom bar (Notatki N10), five
+   of which share 390 px. */
+.tf-btn.tf-btn-icon-top {
+  flex-direction: column;
+  gap: 3px;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 4px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+.tf-btn.tf-btn-icon-top > svg { width: 18px; height: 18px; }
+.tf-btn.tf-btn-icon-top > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 /* tones - tint only the text-only variants (ghost/outline/danger). Solid
    variants (primary/secondary/danger-solid/success) keep their own colour. */
@@ -284,6 +307,8 @@ tf-window [slot="footer"] {
 .tf-btn.tf-btn-outline.tf-btn--tone-primary { color: var(--tf-accent-1); }
 .tf-btn.tf-btn-ghost.tf-btn--tone-muted,
 .tf-btn.tf-btn-outline.tf-btn--tone-muted { color: var(--tf-text-3); }
+.tf-btn.tf-btn-ghost.tf-btn--tone-tag,
+.tf-btn.tf-btn-outline.tf-btn--tone-tag { color: var(--tf-tag); }
 
 /* =============================================================================
    tf-input
@@ -310,7 +335,7 @@ tf-window [slot="footer"] {
 
 .tf-input {
   width: 100%;
-  padding: 10px 14px;
+  padding: 8px 14px;
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
@@ -318,7 +343,7 @@ tf-window [slot="footer"] {
   font-size: 13px;
   font-family: inherit;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
-  min-height: 40px;
+  min-height: 36px;
   outline: none;
 }
 .tf-input::placeholder { color: var(--tf-text-3); }
@@ -341,7 +366,7 @@ tf-window [slot="footer"] {
   border-radius: 0;
   box-shadow: none;
   min-height: 0;
-  padding: 10px 0;
+  padding: 8px 0;
 }
 .tf-input-wrap .tf-input:hover,
 .tf-input-wrap .tf-input:focus,
@@ -370,7 +395,7 @@ tf-window [slot="footer"] {
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
-  min-height: 40px;
+  min-height: 36px;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
 }
 .tf-input-wrap:hover { border-color: var(--tf-border-hover); }
@@ -470,7 +495,7 @@ tf-window [slot="footer"] {
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
   padding: 0 44px 0 40px;
-  height: 40px;
+  height: 36px;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
 }
 .tf-searchbox:hover { border-color: var(--tf-border-hover); }
@@ -525,6 +550,19 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
   transition: all 0.15s;
 }
 .tf-searchbox.has-value .tf-searchbox-clear { display: flex; }
+/* The key hint holds the right edge until there is text; then the clear
+   button takes its place. */
+.tf-searchbox .tf-searchbox-kbd {
+  position: absolute;
+  right: 8px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  pointer-events: none;
+  display: none;
+}
+.tf-searchbox.has-shortcut:not(.has-value) .tf-searchbox-kbd { display: inline-flex; }
+.tf-searchbox.has-shortcut { padding-right: 60px; }
+.tf-searchbox--size-sm .tf-searchbox.has-shortcut { padding-right: 56px; }
 .tf-searchbox .tf-searchbox-clear:hover {
   background: var(--tf-bg-card-hover);
   color: var(--tf-text);
@@ -545,8 +583,20 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
 }
 .tf-searchbox--variant-prominent:focus-within {
   border-color: var(--tf-accent-1);
-  box-shadow: var(--tf-glow-accent);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
 }
+
+/* InputSize "sm" of the SDK form controls: the 28px / 12px row of dense
+   panel headers (control.height.sm). The classes come from the renderers. */
+.tf-searchbox--size-sm .tf-searchbox { height: 28px; padding: 0 32px 0 30px; border-radius: 8px; }
+.tf-searchbox--size-sm .tf-searchbox .tf-searchbox-icon { left: 9px; width: 14px; height: 14px; stroke-width: 1.75; }
+.tf-searchbox--size-sm .tf-searchbox input { font-size: 12px; font-weight: 400; }
+.tf-searchbox--size-sm .tf-searchbox .tf-searchbox-clear { right: 4px; width: 20px; height: 20px; font-size: 12px; }
+.tf-select--size-sm .tf-select,
+.tf-select--size-sm .tf-select-selected { min-height: 28px; padding: 4px 30px 4px 10px; font-size: 12px; }
+.tf-select--size-sm .tf-select-wrap::after { right: 11px; width: 6px; height: 6px; }
+.tf-combobox--size-sm .tf-combobox-input { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.tf-multiselect--size-sm .tf-multiselect-trigger { min-height: 28px; padding: 2px 30px 2px 8px; font-size: 12px; }
 
 /* =============================================================================
    tf-select
@@ -561,7 +611,7 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  padding: 10px 38px 10px 14px;
+  padding: 8px 38px 8px 14px;
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
@@ -570,7 +620,7 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
   font-family: inherit;
   cursor: pointer;
   outline: none;
-  min-height: 40px;
+  min-height: 36px;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
 }
 .tf-select:hover { border-color: var(--tf-border-hover); }
@@ -630,8 +680,8 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
 .tf-select-wrap--wrap-selected > .tf-select-selected {
   display: block;
   box-sizing: border-box;
-  min-height: 40px;
-  padding: 10px 38px 10px 14px;
+  min-height: 36px;
+  padding: 8px 38px 8px 14px;
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
@@ -888,6 +938,34 @@ tf-segmented .tf-segmented-label {
   color: #fff;
   transform: none;
 }
+/* size="xs": the 20 px switch of a status row - neutral track, the active
+   option raised on the page background instead of filled with the accent. */
+.tf-segmented.tf-segmented-xs {
+  height: 20px;
+  box-sizing: border-box;
+  padding: 1px;
+  gap: 0;
+  border-radius: 6px;
+}
+.tf-segmented.tf-segmented-xs .tf-seg-opt {
+  height: 100%;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  border-radius: 4px;
+}
+.tf-segmented.tf-segmented-xs .tf-seg-opt.active {
+  background: var(--tf-bg);
+  color: var(--tf-text);
+  transform: none;
+}
+.tf-segmented.tf-segmented-xs .tf-seg-icon {
+  width: 11px;
+  height: 11px;
+}
 .tf-segmented.tf-segmented-disabled { opacity: 0.5; pointer-events: none; }
 /* One option the context does not allow: visible, not choosable. */
 .tf-segmented .tf-seg-opt[disabled] { opacity: 0.45; cursor: not-allowed; }
@@ -1083,6 +1161,21 @@ tf-segmented .tf-segmented-label {
   pointer-events: none;
 }
 .tf-tabs-underline .tf-tab-underline-bar[data-ready] { opacity: 1; }
+/* Tabs.density = compact: the tab row of a side panel (Notatki N01 context:
+   four tabs in a third of 1440 px). */
+.tf-tabs-container--density-compact .tf-tabs-underline { gap: 0; padding: 0; }
+.tf-tabs-container--density-compact .tf-tabs-underline .tf-tab {
+  padding: 10px 8px 11px;
+  gap: 6px;
+  font-size: 12px;
+}
+/* A side panel's tab marks the active one with a plain accent line, without
+   the glow of a page's tab strip. */
+.tf-tabs-container--density-compact .tf-tabs-underline .tf-tab-underline-bar {
+  background: var(--tf-accent-1);
+  border-radius: 2px;
+  box-shadow: none;
+}
 
 /* Overflow affordances: gradient fades + chevron scroll buttons. */
 .tf-tabs-fade {
@@ -1728,7 +1821,15 @@ td:has(> .tf-table__row-select) {
   text-transform: uppercase;
   white-space: nowrap;
 }
-tf-chip[data-sdk-chip] .tf-chip { text-transform: none; letter-spacing: normal; }
+/* An addon's chip has the design system's chip metrics (11 px, 2/8 padding,
+   12 px radius), not the uppercase status pill of the dashboard. */
+tf-chip[data-sdk-chip] .tf-chip {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: normal;
+}
 /* variant="outline": sentence-case tinted pill with a 1px border - entity
    facets and status labels that must read as words, not shouting tags. */
 .tf-chip.tf-chip--outline {
@@ -1752,6 +1853,30 @@ tf-chip[data-sdk-chip] .tf-chip { text-transform: none; letter-spacing: normal; 
 tf-chip[data-sdk-chip] .tf-chip.active {
   background: var(--tf-accent-glow);
   color: var(--tf-accent-2);
+}
+/* Raised (Notatki tag chip, N01): 22 px, bordered, on the raised plane. */
+tf-chip[data-sdk-chip] .tf-chip.tf-chip--raised {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--tf-border);
+  border-radius: 11px;
+  background: var(--tf-bg-raised);
+  color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+tf-chip[data-sdk-chip][clickable] .tf-chip.tf-chip--raised { cursor: pointer; }
+tf-chip[data-sdk-chip][clickable]:hover .tf-chip.tf-chip--raised {
+  color: var(--tf-text);
+  border-color: var(--tf-border-hover);
+}
+tf-chip[data-sdk-chip] .tf-chip.tf-chip--raised.active {
+  color: var(--tf-text);
+  border-color: var(--tf-accent-1);
+  background: var(--tf-accent-tint);
 }
 .tf-chip.ok   { background: rgba(34, 197, 94, 0.15);  color: #22c55e; }
 .tf-chip.warn { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
@@ -1804,11 +1929,22 @@ tf-chip[data-sdk-chip] .tf-chip.active {
 /* Tone-colored dot independent of the chip status (dot-tone attribute). */
 .tf-chip-dot--tone-neutral  { color: var(--tf-text-3); }
 .tf-chip-dot--tone-muted    { color: var(--tf-text-3); }
+.tf-chip-dot--tone-tag    { color: var(--tf-tag); }
 .tf-chip-dot--tone-primary  { color: #a78bfa; }
 .tf-chip-dot--tone-success  { color: #22c55e; }
 .tf-chip-dot--tone-warning  { color: #f59e0b; }
 .tf-chip-dot--tone-critical { color: #ef4444; }
 .tf-chip-dot--tone-info     { color: #60a5fa; }
+/* The prefix mark (the `#` of a tag): bold, tucked against its label. */
+.tf-chip__prefix { font-weight: 800; margin-right: -4px; }
+.tf-chip__prefix--tone-neutral,
+.tf-chip__prefix--tone-muted    { color: var(--tf-text-3); }
+.tf-chip__prefix--tone-tag    { color: var(--tf-tag); }
+.tf-chip__prefix--tone-primary  { color: var(--tf-accent-2); }
+.tf-chip__prefix--tone-success  { color: var(--tf-success); }
+.tf-chip__prefix--tone-warning  { color: var(--tf-warning); }
+.tf-chip__prefix--tone-critical { color: var(--tf-danger); }
+.tf-chip__prefix--tone-info     { color: var(--tf-info); }
 .tf-chip .tf-chip-icon {
   width: 12px;
   height: 12px;
@@ -1904,6 +2040,14 @@ tf-menu[compact] .tf-menu-item {
   .tf-menu-item { min-height: 44px; box-sizing: border-box; }
   .tf-table__actions-cell .tf-btn { min-height: 44px; min-width: 44px; }
 }
+/* An anchored panel is shown in the top layer (tf-menu.js); the UA popover
+   box (inset 0, auto margin, CanvasText, scrolling) must not change it. */
+.tf-menu[popover] {
+  inset: auto;
+  margin: 0;
+  color: inherit;
+  overflow: visible;
+}
 .tf-menu[data-placement="top-start"]    { transform-origin: bottom left; }
 .tf-menu[data-placement="top-end"]      { transform-origin: bottom right; }
 .tf-menu[data-placement="bottom-end"]   { transform-origin: top right; }
@@ -1973,6 +2117,8 @@ tf-menu[compact] .tf-menu-item {
   opacity: 1;
   transform: translateY(0);
 }
+/* The part of a label that matches what was typed to find it. */
+.tf-menu-item-match { background: none; color: var(--tf-text); font-weight: 800; }
 /* Popup <tf-menu>: the `.open` class lives on the shadow-DOM panel, but the
    items are slotted light-DOM descendants, so `.tf-menu.open .tf-menu-item`
    cannot reach them (same reason as the inline workaround above) and they stay
@@ -1982,7 +2128,8 @@ tf-menu[open] .tf-menu-item {
   opacity: 1;
   transform: translateY(0);
 }
-.tf-menu-item:hover {
+.tf-menu-item:hover,
+.tf-menu-item.active {
   background: var(--tf-bg-3);
   color: var(--tf-text);
 }
@@ -2007,11 +2154,64 @@ tf-menu[open] .tf-menu-item {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Hint row of `slot="footer"` (N02 typeahead keys): stays under the items
+   while the capped panel scrolls. */
+.tf-menu-footer {
+  position: sticky;
+  bottom: -6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px -6px -6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--tf-border);
+  background: var(--tf-bg-card);
+  border-radius: 0 0 var(--tf-radius) var(--tf-radius);
+  font-size: 11px;
+  color: var(--tf-text-3);
+}
+.tf-menu-footer[hidden] { display: none; }
+.tf-menu-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.tf-menu-hint kbd {
+  min-width: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--tf-border);
+  border-radius: 4px;
+  background: var(--tf-bg-2);
+  color: var(--tf-text-2);
+  font: 500 10.5px/15px var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  text-align: center;
+}
+.tf-menu-hint kbd:last-of-type { margin-right: 2px; }
 .tf-menu-item:focus-visible {
   outline: 2px solid var(--tf-accent-2);
   outline-offset: -2px;
 }
 .tf-menu-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Keyboard hint of an item (`shortcut`), at the trailing edge as a key cap. */
+.tf-menu-item-check {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--tf-accent-1);
+}
+.tf-menu-item-shortcut + .tf-menu-item-check {
+  margin-left: 8px;
+}
+.tf-menu-item-shortcut {
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--tf-border);
+  border-radius: 4px;
+  background: var(--tf-bg-2);
+  color: var(--tf-text-3);
+  font: 500 11px/16px var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  white-space: nowrap;
+}
 .tf-menu-item-hint { font-size: 11px; color: var(--tf-text-3); line-height: 1.3; }
 .tf-menu-item.disabled,
 tf-menu[open] .tf-menu-item.disabled {
@@ -2646,6 +2846,20 @@ tf-list {
 .tf-list[role="listbox"] .tf-list-item.selected {
   border-left-color: var(--tf-accent-1);
 }
+/* Rows of an addon's vertical list (N01): a 2px selection edge, the
+   selection tint and the hover wash of the side panel, no slide under the
+   pointer. */
+tf-list:not([horizontal]):not([wrap]) > .tf-list[role="listbox"] .tf-list-item--row {
+  border-left-width: 2px;
+}
+tf-list:not([horizontal]):not([wrap]) > .tf-list[role="listbox"] .tf-list-item--row:hover {
+  background: var(--tf-hover-wash);
+  transform: none;
+  box-shadow: none;
+}
+tf-list:not([horizontal]):not([wrap]) > .tf-list[role="listbox"] .tf-list-item--row.selected {
+  background: var(--tf-accent-tint);
+}
 .tf-list[role="listbox"]:focus {
   outline: none;
 }
@@ -2663,6 +2877,15 @@ tf-list[horizontal] > .tf-list {
   overflow-x: auto;
   overflow-y: hidden;
 }
+/* A tab bar scrolls inside its row instead of pushing the row's other
+   controls (a phone's back and context buttons) onto a second line. */
+.tf-list-wrapper:has(> tf-list[horizontal]),
+tf-list[horizontal] {
+  min-width: 0;
+}
+.tf-cluster:has(> .tf-list-wrapper > tf-list[horizontal]) {
+  flex-wrap: nowrap;
+}
 tf-list[horizontal] .tf-list-item {
   flex: 0 0 auto;
   border-left: 0;
@@ -2675,6 +2898,47 @@ tf-list[horizontal] .tf-list-item:hover {
   transform: none;
   box-shadow: none;
 }
+/* A horizontal list nobody navigates (no List.selected_path) is a row of
+   pieces such as tag chips: the template carries the look, the row only
+   spaces the pieces like the meta row around them. */
+tf-list[horizontal] > .tf-list[role="list"] {
+  align-items: center;
+  gap: 7px;
+}
+tf-list[horizontal] > .tf-list[role="list"] > .tf-list-item {
+  padding: 0;
+  border-bottom: 0;
+  cursor: default;
+}
+tf-list[horizontal] > .tf-list[role="list"] > .tf-list-item:hover {
+  background: none;
+}
+/* A wrapping list (List.orientation "wrap") is a cloud of pieces such as tag
+   chips: rows from the left over as many lines as they need, the template
+   carries the look, every piece is clickable. */
+tf-list[wrap] > .tf-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+}
+tf-list[wrap] .tf-list-item {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+tf-list[wrap] .tf-list-item:hover {
+  background: none;
+  transform: none;
+  box-shadow: none;
+}
+tf-list[wrap] .tf-list-item.selected {
+  background: none;
+  box-shadow: 0 0 0 2px var(--tf-accent-1);
+  border-radius: var(--tf-radius-pill);
+}
 .tf-list[role="tablist"] .tf-list-item.selected {
   border-bottom-color: var(--tf-accent-1);
 }
@@ -2683,6 +2947,101 @@ tf-list[horizontal] .tf-list-item:hover {
 }
 .tf-list[role="tablist"]:focus-visible .tf-list-item.selected {
   box-shadow: inset 0 0 0 2px var(--tf-accent-1);
+}
+/* A horizontal tab list with dividers (List.divider) is a bar of document
+   tabs (N01): the tabs fill the bar's height, rules between them, a fixed
+   width with an ellipsis, the active one on the content's own surface under
+   a top accent line. The bar owns its tabs' type, icon and close button the
+   way tf-tabs owns its labels, so every addon's tab bar looks the same. */
+.tf-list-wrapper--divider:has(> tf-list[horizontal]) {
+  align-self: stretch;
+  flex-direction: row;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] {
+  display: flex;
+  min-width: 0;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] > .tf-list {
+  align-items: stretch;
+  max-height: none;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item {
+  position: relative;
+  flex: 0 1 216px;
+  min-width: 104px;
+  gap: 7px;
+  padding: 0 5px 0 11px;
+  border: 0;
+  border-right: 1px solid var(--tf-border);
+  border-radius: 0;
+  color: var(--tf-text-3);
+  font-size: 12px;
+  font-weight: 600;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item:first-child {
+  border-left: 1px solid var(--tf-border);
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item:hover {
+  color: var(--tf-text-2);
+  background: color-mix(in srgb, var(--tf-bg-3) 70%, transparent);
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item.selected {
+  color: var(--tf-text);
+  background: var(--tf-bg);
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item.selected::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--tf-accent-1);
+}
+/* The template fills the tab; its label takes what the icon and the close
+   button leave and ends in an ellipsis. */
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 7px;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item .tf-text {
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item .tf-icon-box > svg {
+  width: 13px;
+  height: 13px;
+}
+/* An icon's tone shows only on the active tab; the others stay muted. */
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item:not(.selected) .tf-icon-box > svg {
+  color: inherit;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item tf-button > .tf-btn.tf-btn-icon {
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: inherit;
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
+}
+/* The close X of a tab: the mockup's thin 1.75 stroke (the sprite's i-x is
+   drawn at 3 unless --tf-x-stroke says otherwise). */
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item tf-button > .tf-btn.tf-btn-icon > svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.75;
+  --tf-x-stroke: 1.75;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item:hover tf-button > .tf-btn,
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item.selected tf-button > .tf-btn {
+  opacity: 0.75;
+}
+.tf-list-wrapper--divider > tf-list[horizontal] .tf-list-item tf-button > .tf-btn:hover {
+  opacity: 1;
+  background: var(--tf-bg-3);
 }
 
 .tf-list-item.severity-danger  { border-left-color: var(--tf-danger); }
@@ -2766,7 +3125,7 @@ tf-list[virtual] .tf-list-item--row + .tf-list-item--row {
   border-top: none;
 }
 tf-list[virtual] .tf-list-item--row {
-  border-bottom: 1px solid var(--tf-border);
+  border-bottom: 1px solid color-mix(in srgb, var(--tf-border) 70%, transparent);
 }
 .tf-list-item--row > * {
   flex: 1 1 auto;
@@ -3559,6 +3918,7 @@ tf-avatar { display: inline-flex; vertical-align: middle; }
   transform: scale(1.08);
 }
 
+.tf-avatar.xs { width: 22px; height: 22px; font-size: 9px; }
 .tf-avatar.sm { width: 28px; height: 28px; font-size: 10px; }
 .tf-avatar.md { width: 36px; height: 36px; font-size: 12px; }
 .tf-avatar.lg { width: 48px; height: 48px; font-size: 16px; }
@@ -3577,6 +3937,12 @@ tf-avatar { display: inline-flex; vertical-align: middle; }
   background: rgba(239, 68, 68, 0.15);
   color: var(--tf-danger);
   border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.tf-avatar.colored {
+  background: color-mix(in srgb, var(--tf-avatar-color) 22%, var(--tf-bg-3));
+  color: var(--tf-avatar-color);
+  border: 1px solid color-mix(in srgb, var(--tf-avatar-color) 70%, transparent);
 }
 
 .tf-avatar-img {
@@ -5004,7 +5370,7 @@ tf-combobox {
 
 .tf-combobox-input {
   width: 100%;
-  padding: 10px 14px;
+  padding: 8px 14px;
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
@@ -5012,7 +5378,7 @@ tf-combobox {
   font-size: 13px;
   font-family: inherit;
   outline: none;
-  min-height: 40px;
+  min-height: 36px;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
 }
 .tf-combobox-input::placeholder { color: var(--tf-text-3); }
@@ -5146,8 +5512,8 @@ tf-multiselect {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 6px 36px 6px 10px;
+  min-height: 36px;
+  padding: 4px 36px 4px 10px;
   background: var(--tf-bg-input);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
@@ -5736,6 +6102,11 @@ tf-skeleton {
   --tf-bg-muted: rgba(255, 255, 255, 0.08);
   --tf-bg-accent: var(--tf-accent-1);
   --tf-bg-inverse: var(--tf-bg);
+  /* Opaque panel plane (the sidebar's background): flat columns must not let the
+     workspace show through, so no alpha and no blur. */
+  --tf-bg-surface: var(--bg-2);
+  /* One step above surface, e.g. a tag chip on a panel. */
+  --tf-bg-raised: var(--tf-bg-3);
 }
 
 /* ---------- tf-divider (0x0108) ---------- */
@@ -5894,6 +6265,8 @@ tf-skeleton {
 .tf-flex--bg-muted   { background: var(--tf-bg-muted); }
 .tf-flex--bg-accent  { background: var(--tf-bg-accent); }
 .tf-flex--bg-inverse { background: var(--tf-bg-inverse); }
+.tf-flex--bg-surface { background: var(--tf-bg-surface); }
+.tf-flex--bg-raised  { background: var(--tf-bg-raised); }
 .tf-flex--radius-none   { border-radius: var(--tf-radius-none); }
 .tf-flex--radius-xs     { border-radius: var(--tf-radius-xs); }
 .tf-flex--radius-sm     { border-radius: var(--tf-radius-sm); }
@@ -5921,21 +6294,35 @@ tf-skeleton {
 .tf-split--horizontal > .tf-split__divider { width: 4px; cursor: col-resize; }
 .tf-split--vertical > .tf-split__divider { height: 4px; cursor: row-resize; }
 .tf-split--resizable > .tf-split__divider { touch-action: none; }
-/* Divider variants (Split.divider): "line" keeps an 8px drag hit-area but
-   paints only a centered hairline; "none" hides the divider entirely and
-   separates the panes with a standard gap instead. */
-.tf-split--divider-line > .tf-split__divider { background: transparent; }
-.tf-split--horizontal.tf-split--divider-line > .tf-split__divider {
-  width: 8px;
-  background: linear-gradient(to right, transparent calc(50% - 0.5px), var(--tf-border) calc(50% - 0.5px), var(--tf-border) calc(50% + 0.5px), transparent calc(50% + 0.5px));
-}
-.tf-split--vertical.tf-split--divider-line > .tf-split__divider {
-  height: 8px;
-  background: linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--tf-border) calc(50% - 0.5px), var(--tf-border) calc(50% + 0.5px), transparent calc(50% + 0.5px));
-}
+/* Divider variants (Split.divider): "line" takes 1px of layout, so two flat
+   columns meet on a hairline with no strip of workspace between them; its 8px
+   drag hit-area is an overhanging pseudo-element raised above both panes.
+   "none" hides the divider entirely and separates the panes with a standard
+   gap instead. */
+.tf-split--divider-line > .tf-split__divider { position: relative; z-index: 1; }
+.tf-split--horizontal.tf-split--divider-line > .tf-split__divider { width: 1px; }
+.tf-split--vertical.tf-split--divider-line > .tf-split__divider { height: 1px; }
+.tf-split--divider-line > .tf-split__divider::before { content: ""; position: absolute; }
+.tf-split--horizontal.tf-split--divider-line > .tf-split__divider::before { inset: 0 -3.5px; }
+.tf-split--vertical.tf-split--divider-line > .tf-split__divider::before { inset: -3.5px 0; }
+.tf-split--resizable.tf-split--divider-line > .tf-split__divider:is(:hover, :active) { background: var(--tf-accent); }
 .tf-split--divider-none { gap: var(--tf-space-md); }
 .tf-split--divider-none > .tf-split__divider { display: none; }
 .tf-split__divider:focus-visible { outline: 2px solid var(--tf-accent); outline-offset: -1px; }
+/* A pane that shows nothing - hidden itself (a conditional slot) or holding
+   only a hidden root (a Show binding) - leaves the whole Split to the other
+   pane: its size, max size, the stacked 45vh share and the divider no longer
+   apply. !important beats the inline flex-basis and max size the renderer
+   writes from the declared and dragged size. */
+.tf-split__pane:has(> [hidden]:only-child) { display: none !important; }
+.tf-split:is(:has(> .tf-split__pane[hidden]), :has(> .tf-split__pane > [hidden]:only-child)) > .tf-split__pane {
+  flex: 1 1 auto !important;
+  max-width: none !important;
+  max-height: none !important;
+}
+.tf-split:is(:has(> .tf-split__pane[hidden]), :has(> .tf-split__pane > [hidden]:only-child)) > .tf-split__divider {
+  display: none !important;
+}
 
 /* Mobile: poziomy split (sidebar | workspace) nie mieści dwóch paneli na wąskim
    ekranie - panele nachodzą i ściskają się. Stackujemy w pionie, pełną szerokością;
@@ -6044,9 +6431,24 @@ tf-skeleton {
 .tf-cluster--justify-space_around  { justify-content: space-around; }
 .tf-cluster--justify-space_evenly  { justify-content: space-evenly; }
 .tf-cluster--nowrap { flex-wrap: nowrap; }
+/* A child a one-row container gave up for room (Box.collapse_priority), the
+   "+N" chip that stands for them and the panel that shows them on demand. */
+.tf-collapsed { display: none !important; }
+.tf-collapse-chip { flex: 0 0 auto; }
+.tf-collapse-chip > .tf-btn { min-height: 22px; padding: 0 7px; border-radius: var(--tf-radius-pill); font-size: 11px; font-weight: 700; color: var(--tf-text-2); background: var(--tf-bg-muted); }
+.tf-collapse-panel {
+  position: fixed; z-index: 1000; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--tf-space-xs); max-width: min(360px, calc(100vw - 16px)); padding: var(--tf-space-sm);
+  background: var(--tf-bg-card); border: 1px solid var(--tf-border); border-radius: var(--tf-radius-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
 
 /* ---------- tf-box (0x0115) ---------- */
+/* A growing box takes the room left, never its content's height, so a pane
+   inside it scrolls; any other box keeps its content (a list of views in a
+   column must not be squashed under the next section). */
 .tf-box { min-width: 0; }
+.tf-box--grow { min-height: 0; }
 .tf-box--padding-zero { padding: var(--tf-space-zero); }
 .tf-box--padding-xxs  { padding: var(--tf-space-xxs); }
 .tf-box--padding-xs   { padding: var(--tf-space-xs); }
@@ -6148,6 +6550,8 @@ tf-skeleton {
 .tf-card--bg-muted   { background: var(--tf-bg-muted); }
 .tf-card--bg-accent  { background: var(--tf-bg-accent); }
 .tf-card--bg-inverse { background: var(--tf-bg-inverse); }
+.tf-card--bg-surface { background: var(--tf-bg-surface); }
+.tf-card--bg-raised  { background: var(--tf-bg-raised); }
 .tf-card--border-none     { border: 0; }
 .tf-card--border-hairline { border: 1px solid var(--tf-border); }
 .tf-card--border-thin     { border: 1px solid var(--tf-border); }
@@ -6160,6 +6564,7 @@ tf-skeleton {
 .tf-card--border-tone-critical { border-color: var(--tf-danger); }
 .tf-card--border-tone-info     { border-color: var(--tf-info); }
 .tf-card--border-tone-muted    { border-color: var(--tf-text-3); }
+.tf-card--border-tone-tag      { border-color: var(--tf-tag); }
 .tf-card--accent-neutral  { --tf-card-accent: var(--tf-text-3); }
 .tf-card--accent-primary  { --tf-card-accent: var(--tf-accent-1); }
 .tf-card--accent-success  { --tf-card-accent: var(--tf-success); }
@@ -6193,20 +6598,28 @@ tf-skeleton {
 .tf-section-card__body    { display: flex; flex-direction: column; gap: var(--tf-space-md); }
 .tf-section-card__footer  { display: flex; gap: var(--tf-space-sm); border-top: 1px solid var(--tf-border); padding-top: var(--tf-space-md); }
 
-/* tf-collapsible */
+/* tf-collapsible: a section header like the Notatki sidebar (N01) - the
+   chevron before the title, the header's own controls pushed to the right,
+   the body flush with the header. */
 .tf-collapsible { display: flex; flex-direction: column; min-width: 0; }
 .tf-collapsible__header {
-  display: flex; align-items: center; justify-content: space-between;
-  cursor: pointer; padding: var(--tf-space-sm); border-radius: var(--tf-radius-sm);
+  display: flex; align-items: center; gap: 4px;
+  min-height: 26px; padding: 0 6px 0 4px; border-radius: 6px;
+  color: var(--tf-text-3); cursor: pointer;
+  transition: color 0.12s ease;
 }
+.tf-collapsible__header:hover { color: var(--tf-text-2); }
 .tf-collapsible__header:focus-visible {
   outline: 2px solid var(--tf-accent-1); outline-offset: 2px;
 }
-.tf-collapsible__header::after {
-  content: '▸'; transition: transform 0.2s ease; opacity: 0.7;
+.tf-collapsible__header > :not(.tf-collapsible__chevron) { flex: 1 1 auto; min-width: 0; }
+.tf-collapsible__chevron {
+  flex: 0 0 auto; width: 12px; height: 12px;
+  fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform 0.12s ease;
 }
-.tf-collapsible--expanded .tf-collapsible__header::after { transform: rotate(90deg); }
-.tf-collapsible__body { padding: var(--tf-space-sm); }
+.tf-collapsible:not(.tf-collapsible--expanded) .tf-collapsible__chevron { transform: rotate(-90deg); }
+.tf-collapsible__body { padding: 0; }
 .tf-collapsible--animated .tf-collapsible__body {
   transition: opacity 0.2s ease, max-height 0.2s ease;
 }
@@ -6236,21 +6649,21 @@ tf-skeleton {
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  background: var(--tf-bg-card);
-  border-right: 1px solid var(--tf-border);
 }
 .tf-sidebar__header,
 .tf-sidebar__footer {
   flex: 0 0 auto;
 }
+/* Rows like the Notatki views (N01): 13 px labels, a 15 px icon, the count
+   at the right end; the surface comes from the panel around the sidebar. */
 .tf-sidebar__nav {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--tf-space-xxs);
-  padding: var(--tf-space-xs);
+  gap: 0;
+  padding: 0;
   list-style: none;
   margin: 0;
 }
@@ -6262,33 +6675,57 @@ tf-skeleton {
   align-items: center;
   gap: var(--tf-space-sm);
   width: 100%;
-  padding: var(--tf-space-sm) var(--tf-space-md);
+  min-height: 26px;
+  padding: 0 var(--tf-space-sm);
   border: none;
   background: transparent;
-  border-radius: var(--tf-radius-md);
-  color: var(--tf-text);
+  border-radius: 6px;
+  color: var(--tf-text-2);
   font: inherit;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease;
 }
 .tf-sidebar__link:hover {
-  background: var(--tf-bg-card-hover);
+  background: var(--tf-hover-wash);
+  color: var(--tf-text);
 }
 .tf-sidebar__link[aria-current="page"],
 .tf-sidebar__link.is-active {
-  background: var(--tf-bg-accent);
-  color: var(--tf-accent-1);
+  background: var(--tf-accent-tint);
+  color: var(--tf-text);
   font-weight: 600;
 }
+.tf-sidebar__icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--tf-text-3);
+}
+.tf-sidebar__link.is-active .tf-sidebar__icon { color: var(--tf-accent-2); }
+.tf-sidebar__badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-text-3);
+}
+.tf-sidebar__badge[hidden] { display: none; }
+.tf-sidebar__link.is-active .tf-sidebar__badge { color: var(--tf-text-2); }
 .tf-sidebar__link[disabled] {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .tf-sidebar__label {
   flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .tf-sidebar__link { min-height: 44px; }
 }
 .tf-sidebar__sub {
   list-style: none;
@@ -6311,6 +6748,10 @@ tf-skeleton {
 .tf-tabs-content--template {
   flex: 1 1 auto;
   min-height: 0;
+}
+/* The content slot while a template tab is active. */
+.tf-tabs-content--off {
+  display: none;
 }
 
 /* =============================================================================
@@ -7200,14 +7641,36 @@ tf-skeleton {
   flex: 0 0 auto;
   width: 1.25em;
   height: 1.25em;
-  fill: currentColor;
+  /* Page sprite symbols are bare outlines: the stroke comes from here. */
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   color: currentColor;
+}
+/* Icon (0x0227): the standalone icon sits on the text line like a glyph. */
+.tf-icon-box {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 .tf-icon--size-xs { width: 0.875em; height: 0.875em; }
 .tf-icon--size-sm { width: 1em; height: 1em; }
 .tf-icon--size-md { width: 1.25em; height: 1.25em; }
 .tf-icon--size-lg { width: 1.5em; height: 1.5em; }
 .tf-icon--size-xl { width: 2em; height: 2em; }
+/* IconRef.tone. Primary is the lighter accent: a thin stroke in the base
+   accent reads too dark on the panels. Neutral keeps the text colour. */
+.tf-icon--tone-primary { color: var(--tf-accent-2); }
+.tf-icon--tone-success { color: var(--tf-success); }
+.tf-icon--tone-warning { color: var(--tf-warning); }
+.tf-icon--tone-critical { color: var(--tf-danger); }
+.tf-icon--tone-info { color: var(--tf-info); }
+.tf-icon--tone-muted { color: var(--tf-text-3); }
+.tf-icon--tone-tag { color: var(--tf-tag); }
 
 .tf-inline-badge {
   display: inline-flex;
@@ -7226,6 +7689,7 @@ tf-skeleton {
 .tf-inline-badge--tone-critical { color: var(--tf-danger); background: rgba(185, 28, 28, 0.12); }
 .tf-inline-badge--tone-info     { color: var(--tf-info); background: rgba(3, 105, 161, 0.12); }
 .tf-inline-badge--tone-muted    { color: var(--tf-text-3); background: var(--tf-bg-subtle); }
+.tf-inline-badge--tone-tag    { color: var(--tf-tag); background: color-mix(in srgb, var(--tf-tag) 12%, transparent); }
 .tf-inline-badge--variant-solid {
   background: var(--tf-accent-1);
   color: #fff;
@@ -7405,8 +7869,17 @@ tf-skeleton {
 .tf-text--style-body       { font-size: 1rem; }
 .tf-text--style-body_strong { font-size: 1rem; font-weight: 600; }
 .tf-text--style-caption    { font-size: 0.85em; color: var(--tf-text-3); }
+/* Panel text of dense screens (N01): fixed sizes, not relative to the
+   surrounding text, so a list row reads the same in any container. */
+.tf-text--style-body_sm        { font-size: 13px; }
+.tf-text--style-body_sm_strong { font-size: 13px; font-weight: 600; }
+.tf-text--style-body_xs        { font-size: 12px; }
+.tf-text--style-body_xs_strong { font-size: 12px; font-weight: 600; }
 .tf-text--style-caption_strong { font-size: 0.85em; font-weight: 700; }
-.tf-text--style-overline   { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.05em; }
+/* 11 px at 600: a chip label, the meta of a row. */
+.tf-text--style-caption_semibold { font-size: 11px; font-weight: 600; }
+/* 10 px on a 13 px panel: the section label of N01. */
+.tf-text--style-overline   { font-size: 0.77em; font-weight: 800; text-transform: uppercase; letter-spacing: 0.1em; }
 .tf-text--style-code       { font-family: var(--tf-font-mono, ui-monospace, monospace); font-size: 0.9em; }
 .tf-text--style-mono       { font-family: var(--tf-font-mono, ui-monospace, monospace); }
 .tf-text--style-quote      { font-style: italic; color: var(--tf-text-3); }
@@ -7415,6 +7888,7 @@ tf-skeleton {
 .tf-text--tone-critical    { color: var(--tf-danger); }
 .tf-text--tone-info        { color: var(--tf-info); }
 .tf-text--tone-muted       { color: var(--tf-text-3); }
+.tf-text--tone-tag        { color: var(--tf-tag); }
 .tf-text--tone-primary     { color: var(--tf-accent-1); }
 .tf-text--align-start      { text-align: start; }
 .tf-text--align-center     { text-align: center; }
@@ -7431,6 +7905,8 @@ tf-skeleton {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* Text.highlights: hits tinted with the accent, the text itself stays readable. */
+.tf-text__mark { background: color-mix(in srgb, var(--tf-accent-1) 24%, transparent); color: var(--tf-text); border-radius: 2px; }
 
 .tf-heading { font: inherit; margin: 0; }
 .tf-heading--level-1 { font-size: 1.75rem; font-weight: 700; line-height: 1.15; }
@@ -7585,6 +8061,7 @@ tf-skeleton {
 .tf-footnote--tone-critical { color: var(--tf-danger); }
 .tf-footnote--tone-info { color: var(--tf-info); }
 .tf-footnote--tone-muted { color: var(--tf-text-3); }
+.tf-footnote--tone-tag { color: var(--tf-tag); }
 
 .tf-badge__count { font-variant-numeric: tabular-nums; font-weight: 700; }
 
@@ -7603,6 +8080,7 @@ tf-skeleton {
 .tf-tag--tone-critical { background: rgba(185,28,28,0.12); color: var(--tf-danger); }
 .tf-tag--tone-info { background: rgba(30,64,175,0.12); color: var(--tf-info); }
 .tf-tag--tone-muted { background: var(--tf-bg-3); color: var(--tf-text-3); }
+.tf-tag--tone-tag { background: color-mix(in srgb, var(--tf-tag) 12%, transparent); color: var(--tf-tag); }
 
 /* ============================================================================
    tf-avatar (0x020D) + tf-avatar-group (0x020E) +
@@ -7698,6 +8176,7 @@ tf-skeleton {
 .tf-bullet-list--variant-check .tf-bullet-list__check { color: var(--tf-success); font-weight: 700; }
 .tf-bullet-list--variant-icon .tf-bullet-list__icon-mark { color: var(--tf-accent-1); }
 .tf-bullet-list--tone-muted .tf-bullet-list__text { color: var(--tf-text-3); }
+.tf-bullet-list--tone-tag .tf-bullet-list__text { color: var(--tf-tag); }
 
 .tf-timeline-track {
   list-style: none;
@@ -7754,14 +8233,17 @@ tf-skeleton {
 .tf-tree__row {
   display: flex;
   align-items: center;
-  gap: 0.4em;
-  padding: 0.25em 0.5em;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 8px 0 calc(8px + var(--tf-tree-depth, 0) * 16px);
   cursor: pointer;
-  border-radius: var(--tf-radius-sm, 0.25rem);
+  border-radius: 6px;
+  color: var(--tf-text-2);
   user-select: none;
+  transition: color 0.12s ease, background-color 0.12s ease;
 }
-.tf-tree--variant-compact .tf-tree__row { padding: 0.15em 0.5em; }
-.tf-tree__row:hover { background: var(--tf-bg-3); }
+.tf-tree--variant-compact .tf-tree__row { min-height: 22px; }
+.tf-tree__row:hover { background: var(--tf-hover-wash); color: var(--tf-text); }
 .tf-tree__row--drop-target { outline: 2px solid var(--tf-accent); outline-offset: -2px; background: var(--tf-bg-3); }
 .tf-tree__actions { flex: 0 0 auto; display: inline-flex; align-items: center; }
 .tf-tree__row:focus-visible {
@@ -7769,14 +8251,34 @@ tf-skeleton {
   outline-offset: -2px;
 }
 .tf-tree__node--selected > .tf-tree__row {
-  background: var(--tf-accent-glow);
-  color: var(--tf-accent-1);
+  background: var(--tf-accent-tint);
+  color: var(--tf-text);
+  font-weight: 600;
 }
+.tf-tree__node--selected > .tf-tree__row > .tf-tree__icon { color: var(--tf-accent-2); }
 .tf-tree__node--disabled > .tf-tree__row { opacity: 0.5; cursor: not-allowed; }
-.tf-tree__caret { flex: 0 0 auto; width: 1em; text-align: center; font-size: 0.75em; color: var(--tf-text-3); }
+.tf-tree__caret {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; margin: 0 -4px; color: var(--tf-text-3); transition: transform 0.15s ease;
+}
+.tf-tree__caret--open { transform: rotate(90deg); }
 .tf-tree__caret--clickable:hover { color: var(--tf-text); }
+/* Count and row-menu trigger share the right edge: the trigger shows on hover,
+   focus, selection and always on touch, and then takes the count's place. */
+.tf-tree__count { flex: 0 0 auto; margin-left: auto; font-size: 11px; font-weight: 500; color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
+.tf-tree__more { display: none; flex: 0 0 auto; margin-left: auto; }
+.tf-tree__count + .tf-tree__more { margin-left: 0; }
+.tf-tree__more > .tf-btn { min-height: 22px; width: 22px; padding: 0; }
+.tf-tree__row--menu:is(:hover, :focus-within, .tf-tree__row--menu-open) > .tf-tree__more,
+.tf-tree__node--selected > .tf-tree__row--menu > .tf-tree__more { display: inline-flex; }
+.tf-tree__row--menu:is(:hover, :focus-within, .tf-tree__row--menu-open) > .tf-tree__count,
+.tf-tree__node--selected > .tf-tree__row--menu > .tf-tree__count { display: none; }
+@media (hover: none) {
+  .tf-tree__row--menu > .tf-tree__more { display: inline-flex; }
+  .tf-tree__row--menu > .tf-tree__count { display: none; }
+}
 .tf-tree__icon { flex: 0 0 auto; color: var(--tf-text-3); }
-.tf-tree--variant-with_icons .tf-tree__icon { font-size: 1em; }
+.tf-tree--variant-with_icons .tf-tree__icon { width: 15px; height: 15px; }
 .tf-tree__label { flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .tf-empty-cell {
@@ -7831,8 +8333,11 @@ tf-skeleton {
 .tf-sparkline--tone-warning .tf-sparkline__bar  { fill: var(--tf-warning); }
 .tf-sparkline--tone-warning .tf-sparkline__area { fill: rgba(180, 83, 9, 0.18); }
 .tf-sparkline--tone-muted .tf-sparkline__line { stroke: var(--tf-text-3); }
+.tf-sparkline--tone-tag .tf-sparkline__line { stroke: var(--tf-tag); }
 .tf-sparkline--tone-muted .tf-sparkline__bar  { fill: var(--tf-text-3); }
+.tf-sparkline--tone-tag .tf-sparkline__bar  { fill: var(--tf-tag); }
 .tf-sparkline--tone-muted .tf-sparkline__area { fill: rgba(136, 136, 136, 0.15); }
+.tf-sparkline--tone-tag .tf-sparkline__area { fill: color-mix(in srgb, var(--tf-tag) 15%, transparent); }
 .tf-sparkline__stats {
   display: inline-flex;
   gap: 0.25em;
@@ -7890,6 +8395,7 @@ tf-skeleton {
 .tf-chart__series-line--tone-warning  { stroke: var(--tf-warning); }
 .tf-chart__series-line--tone-critical { stroke: var(--tf-danger); }
 .tf-chart__series-line--tone-muted    { stroke: var(--tf-text-3); }
+.tf-chart__series-line--tone-tag    { stroke: var(--tf-tag); }
 .tf-chart__series-point { fill: var(--tf-accent-1); }
 .tf-chart__series-point--tone-neutral  { fill: var(--tf-text); }
 .tf-chart__series-point--tone-primary  { fill: var(--tf-accent-1); }
@@ -7899,6 +8405,7 @@ tf-skeleton {
 .tf-chart__series-point--tone-warning  { fill: var(--tf-warning); }
 .tf-chart__series-point--tone-critical { fill: var(--tf-danger); }
 .tf-chart__series-point--tone-muted    { fill: var(--tf-text-3); }
+.tf-chart__series-point--tone-tag    { fill: var(--tf-tag); }
 .tf-chart__brush {
   fill: var(--tf-accent-glow);
   stroke: var(--tf-accent-1);
@@ -7947,6 +8454,7 @@ tf-skeleton {
 .tf-chart__legend-swatch--tone-warning  { background: var(--tf-warning); }
 .tf-chart__legend-swatch--tone-critical { background: var(--tf-danger); }
 .tf-chart__legend-swatch--tone-muted    { background: var(--tf-text-3); }
+.tf-chart__legend-swatch--tone-tag    { background: var(--tf-tag); }
 .tf-chart__tooltip {
   position: absolute;
   background: var(--tf-bg-2);
@@ -8021,6 +8529,7 @@ tf-skeleton {
 .tf-chart__area--tone-warning  { fill: var(--tf-warning); }
 .tf-chart__area--tone-critical { fill: var(--tf-danger); }
 .tf-chart__area--tone-muted    { fill: var(--tf-text-3); }
+.tf-chart__area--tone-tag    { fill: var(--tf-tag); }
 
 /* ============================================================================
    tf-chart--stream - sliding time window fed by push(); the series layer is
@@ -8042,6 +8551,7 @@ tf-skeleton {
 .tf-chart__bar--tone-warning  { fill: var(--tf-warning); }
 .tf-chart__bar--tone-critical { fill: var(--tf-danger); }
 .tf-chart__bar--tone-muted    { fill: var(--tf-text-3); }
+.tf-chart__bar--tone-tag    { fill: var(--tf-tag); }
 
 .tf-stacked-bar { display: flex; flex-direction: column; gap: var(--tf-space-xs); font: inherit; }
 .tf-stacked-bar__bar {
@@ -8072,6 +8582,7 @@ tf-skeleton {
 .tf-stacked-bar__segment--tone-warning  { background: var(--tf-warning); }
 .tf-stacked-bar__segment--tone-critical { background: var(--tf-danger); }
 .tf-stacked-bar__segment--tone-muted    { background: var(--tf-text-3); }
+.tf-stacked-bar__segment--tone-tag    { background: var(--tf-tag); }
 .tf-stacked-bar__segment-percent { white-space: nowrap; padding: 0 0.4em; }
 .tf-stacked-bar__legend {
   list-style: none;
@@ -8092,6 +8603,7 @@ tf-skeleton {
 .tf-stacked-bar__legend-swatch--tone-warning  { background: var(--tf-warning); }
 .tf-stacked-bar__legend-swatch--tone-critical { background: var(--tf-danger); }
 .tf-stacked-bar__legend-swatch--tone-muted    { background: var(--tf-text-3); }
+.tf-stacked-bar__legend-swatch--tone-tag    { background: var(--tf-tag); }
 .tf-stacked-bar__legend-value { color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
 
 /* ============================================================================
@@ -8111,6 +8623,7 @@ tf-skeleton {
 .tf-pie-chart__slice--tone-warning  { fill: var(--tf-warning); }
 .tf-pie-chart__slice--tone-critical { fill: var(--tf-danger); }
 .tf-pie-chart__slice--tone-muted    { fill: var(--tf-text-3); }
+.tf-pie-chart__slice--tone-tag    { fill: var(--tf-tag); }
 .tf-pie-chart__hole { fill: var(--tf-bg-input); }
 .tf-pie-chart__slice-label {
   fill: #fff;
@@ -8139,6 +8652,7 @@ tf-skeleton {
 .tf-pie-chart__legend-swatch--tone-warning  { background: var(--tf-warning); }
 .tf-pie-chart__legend-swatch--tone-critical { background: var(--tf-danger); }
 .tf-pie-chart__legend-swatch--tone-muted    { background: var(--tf-text-3); }
+.tf-pie-chart__legend-swatch--tone-tag    { background: var(--tf-tag); }
 .tf-pie-chart__legend-label { flex: 1 1 auto; }
 .tf-pie-chart__legend-value { color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
 
@@ -8226,6 +8740,7 @@ tf-relation-graph {
 .tf-gauge__value-arc--tone-warning  { stroke: var(--tf-warning); }
 .tf-gauge__value-arc--tone-critical { stroke: var(--tf-danger); }
 .tf-gauge__value-arc--tone-muted    { stroke: var(--tf-text-3); }
+.tf-gauge__value-arc--tone-tag    { stroke: var(--tf-tag); }
 .tf-gauge__threshold { stroke-width: 2; }
 .tf-gauge__threshold--tone-neutral  { stroke: var(--tf-text); }
 .tf-gauge__threshold--tone-primary  { stroke: var(--tf-accent-1); }
@@ -8234,6 +8749,7 @@ tf-relation-graph {
 .tf-gauge__threshold--tone-warning  { stroke: var(--tf-warning); }
 .tf-gauge__threshold--tone-critical { stroke: var(--tf-danger); }
 .tf-gauge__threshold--tone-muted    { stroke: var(--tf-text-3); }
+.tf-gauge__threshold--tone-tag    { stroke: var(--tf-tag); }
 .tf-gauge__value-text {
   font-size: 18px;
   font-weight: 600;
@@ -8272,6 +8788,42 @@ tf-relation-graph {
   100% { transform: translateX(285%); }
 }
 
+/* tf-grid-picker: a size picker over a grid of cells. */
+.tf-grid-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tf-space-xs);
+  padding: var(--tf-space-xs);
+  outline: none;
+}
+.tf-grid-picker__cells {
+  display: grid;
+  grid-template-columns: repeat(var(--tf-grid-picker-cols), 16px);
+  gap: 3px;
+}
+.tf-grid-picker__row {
+  display: contents;
+}
+.tf-grid-picker__cell {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--tf-border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tf-grid-picker__cell.is-on {
+  background: var(--tf-accent-glow);
+  border-color: var(--tf-accent-1);
+}
+.tf-grid-picker:focus-visible .tf-grid-picker__cells {
+  outline: 2px solid var(--tf-accent-2);
+  outline-offset: 2px;
+}
+.tf-grid-picker__caption {
+  font-size: 12px;
+  color: var(--tf-text-2);
+  text-align: center;
+}
 .tf-rating { display: inline-flex; align-items: center; gap: 6px; font: inherit; }
 .tf-rating__icons { display: inline-flex; gap: 2px; }
 .tf-rating__icon { width: 1.1em; height: 1.1em; display: block; }
@@ -8431,6 +8983,7 @@ tf-relation-graph {
 .tf-calendar__day--tone-critical::after { background: var(--tf-danger); }
 .tf-calendar__day--tone-info::after     { background: var(--tf-info); }
 .tf-calendar__day--tone-muted::after    { background: var(--tf-text-3); }
+.tf-calendar__day--tone-tag::after    { background: var(--tf-tag); }
 .tf-calendar__error { color: var(--tf-text-3); padding: 8px; }
 
 .tf-image { display: inline-block; overflow: hidden; }
@@ -8463,6 +9016,7 @@ tf-relation-graph {
 .tf-live-region--tone-primary  { color: var(--tf-accent-1); }
 .tf-live-region--tone-neutral  { color: var(--tf-text); }
 .tf-live-region--tone-muted    { color: var(--tf-text-3); }
+.tf-live-region--tone-tag    { color: var(--tf-tag); }
 
 /* =============================================================================
    tf-markdown (Markdown 0x0220) - chunk 3.3d-16
@@ -8505,6 +9059,14 @@ tf-relation-graph {
 .tf-markdown__link { color: var(--tf-accent-1); text-decoration: underline; }
 .tf-markdown__link:hover { text-decoration: none; }
 .tf-markdown__image { max-width: 100%; height: auto; border-radius: 4px; margin: 0.4em 0; display: block; }
+.tf-markdown__image-external {
+  display: inline-block;
+  padding: 0.2em 0.6em;
+  border: 1px dashed var(--tf-border);
+  border-radius: 4px;
+  color: var(--tf-text-3);
+  font-size: 0.88em;
+}
 .tf-markdown__table {
   border-collapse: collapse;
   width: 100%;
@@ -8563,6 +9125,7 @@ tf-relation-graph {
 .tf-banner--tone-warning { background: rgba(245, 158, 11, 0.1); }
 .tf-banner--tone-critical { background: rgba(239, 68, 68, 0.1); }
 .tf-banner--tone-muted { background: var(--tf-bg-3); }
+.tf-banner--tone-tag { background: color-mix(in srgb, var(--tf-tag) 12%, transparent); }
 
 /* --- Callout (0x0503) --- */
 .tf-callout {
@@ -8586,6 +9149,7 @@ tf-relation-graph {
 .tf-callout--tone-warning { background: rgba(245, 158, 11, 0.1); border-left-color: var(--tf-warning); }
 .tf-callout--tone-critical { background: rgba(239, 68, 68, 0.1); border-left-color: var(--tf-danger); }
 .tf-callout--tone-muted { background: var(--tf-bg-3); border-left-color: var(--tf-text-3); }
+.tf-callout--tone-tag { background: color-mix(in srgb, var(--tf-tag) 12%, transparent); border-left-color: var(--tf-tag); }
 
 /* --- Toast (0x0504) --- */
 .tf-toast__icon { flex-shrink: 0; margin-top: 2px; }
@@ -8624,6 +9188,7 @@ tf-relation-graph {
 .tf-hint--tone-warning { color: var(--tf-warning); }
 .tf-hint--tone-critical { color: var(--tf-danger); }
 .tf-hint--tone-muted { color: var(--tf-text-3); }
+.tf-hint--tone-tag { color: var(--tf-tag); }
 .tf-hint--tone-primary { color: var(--tf-accent-1); }
 .tf-hint--tone-neutral { color: var(--tf-text-2); }
 
@@ -8754,6 +9319,7 @@ tf-relation-graph {
 .tf-spinner--tone-warning  { --tf-spinner-color: var(--tf-warning); }
 .tf-spinner--tone-critical { --tf-spinner-color: var(--tf-danger); }
 .tf-spinner--tone-muted    { --tf-spinner-color: var(--tf-text-3); }
+.tf-spinner--tone-tag    { --tf-spinner-color: var(--tf-tag); }
 
 /* default: border spinner with colored top */
 .tf-spinner--default .tf-spinner__circle {
@@ -8842,6 +9408,7 @@ tf-relation-graph {
 .tf-loading-bar--tone-warning  .tf-loading-bar__track { background: var(--tf-color-warning, #f59e0b); }
 .tf-loading-bar--tone-critical .tf-loading-bar__track { background: var(--tf-color-critical, #ef4444); }
 .tf-loading-bar--tone-muted    .tf-loading-bar__track { background: var(--tf-color-muted, #9ca3af); }
+.tf-loading-bar--tone-tag    .tf-loading-bar__track { background: var(--tf-tag); }
 
 .tf-loading-bar__track {
   height: 100%;
@@ -9843,6 +10410,7 @@ tf-relation-graph {
 .tf-stopwatch--tone-info { color: var(--tf-color-info, #3b82f6); }
 .tf-stopwatch--tone-neutral { color: var(--tf-text); }
 .tf-stopwatch--tone-muted { color: var(--tf-text-3); }
+.tf-stopwatch--tone-tag { color: var(--tf-tag); }
 
 /* --- VirtualizedLog (0x0611) --- */
 .tf-log-viewer {
@@ -12484,3 +13052,1300 @@ tf-person-picker {
   background: rgba(99, 102, 241, 0.08);
 }
 .tf-bulkbar__count { margin-right: auto; font-size: 13px; font-weight: 600; color: var(--tf-text); }
+
+/* =============================================================================
+   tf-rich-editor - collaborative note editor (light DOM, ProseMirror + Yjs)
+   ============================================================================= */
+.tf-rich-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  color: var(--tf-text);
+}
+/* Only the editor scrolls (N02): title, slots, toolbar and text move in this
+   area; the status row stays under it and the panes around stay put. */
+.tf-rich-editor__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Positioned so the bubble and the menu anchors scroll with the text. */
+.tf-rich-editor__page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+/* The note reads in one column of at most 760 px, centred (NOTATKI_PLAN 9.1);
+   the toolbar and the status row keep the full width of the pane. */
+.tf-rich-editor__head,
+.tf-rich-editor__meta,
+.tf-rich-editor__notice,
+.tf-rich-editor__body,
+.tf-rich-editor__source {
+  box-sizing: border-box;
+  width: min(100%, 832px);
+  margin-inline: auto;
+  padding-inline: 36px;
+}
+@media (max-width: 720px) {
+  .tf-rich-editor__head,
+  .tf-rich-editor__meta,
+  .tf-rich-editor__notice,
+  .tf-rich-editor__body,
+  .tf-rich-editor__source { padding-inline: 16px; }
+}
+/* Head rhythm of N01: title row, meta row, then the toolbar. */
+.tf-rich-editor__head {
+  padding-top: 22px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tf-space-sm);
+}
+.tf-rich-editor__title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tf-rich-editor__aside {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--tf-space-xs);
+}
+.tf-rich-editor__meta { min-width: 0; padding-bottom: 14px; }
+.tf-rich-editor__aside[hidden],
+.tf-rich-editor__meta[hidden] { display: none; }
+.tf-rich-editor__title-content {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  outline: none;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  caret-color: var(--tf-accent-1);
+}
+@media (max-width: 720px) {
+  .tf-rich-editor__head {
+    padding-top: 12px;
+  }
+  .tf-rich-editor__title-content {
+    font-size: 22px;
+  }
+  .tf-rich-editor__aside tf-button > .tf-btn.tf-btn-icon {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    border-radius: 11px;
+  }
+  .tf-rich-editor__aside tf-button > .tf-btn.tf-btn-icon > svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+.tf-rich-editor__title-pending { display: block; color: var(--tf-text-2); }
+.tf-rich-editor__title-content:empty::before,
+.tf-rich-editor__title-content:has(> br:only-child)::before {
+  content: attr(data-placeholder);
+  color: var(--tf-text-3);
+  pointer-events: none;
+}
+.tf-rich-editor__notice {
+  display: flex;
+  align-items: center;
+  gap: var(--tf-space-sm);
+  width: min(100% - 72px, 760px);
+  margin-top: 16px;
+  padding: var(--tf-space-xs) var(--tf-space-sm);
+  border: 1px solid var(--tf-warning);
+  border-radius: var(--tf-radius-sm);
+  color: var(--tf-text-2);
+}
+.tf-rich-editor__notice[hidden] {
+  display: none;
+}
+/* Versions set aside of notes not shown (SPEC 2.5): one quiet row each. */
+.tf-rich-editor__shelf {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(100% - 72px, 760px);
+  margin: 12px auto 0;
+  padding: var(--tf-space-xs) var(--tf-space-sm);
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius-sm);
+  color: var(--tf-text-2);
+}
+.tf-rich-editor__shelf[hidden] { display: none; }
+.tf-rich-editor__shelf-head { font-size: 12px; color: var(--tf-text-3); }
+.tf-rich-editor__shelf-row {
+  display: flex;
+  align-items: center;
+  gap: var(--tf-space-xs);
+}
+.tf-rich-editor__shelf-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-text);
+}
+.tf-rich-editor__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.tf-rich-editor__content {
+  position: relative;
+  min-height: 8em;
+  padding-top: 18px;
+  padding-bottom: 140px;
+  outline: none;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-variant-ligatures: none;
+  font-size: 15px;
+  line-height: 1.7;
+  caret-color: var(--tf-accent-1);
+}
+.tf-rich-editor__content--empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--tf-text-3);
+  pointer-events: none;
+}
+/* Block rhythm: one gap between blocks, more above a heading, less under it. */
+.tf-rich-editor__content :where(p, h1, h2, h3, ul, ol, blockquote, pre, table, hr) { margin: 0; }
+.tf-rich-editor__content > * + * { margin-top: 12px; }
+.tf-rich-editor__content h1 { font-size: 22px; font-weight: 800; line-height: 1.3; letter-spacing: -0.01em; }
+.tf-rich-editor__content h2 { font-size: 18px; font-weight: 700; line-height: 1.35; }
+.tf-rich-editor__content h3 { font-size: 15px; font-weight: 700; line-height: 1.5; }
+.tf-rich-editor__content > h1:not(:first-child) { margin-top: 30px; }
+.tf-rich-editor__content > h2:not(:first-child) { margin-top: 28px; }
+.tf-rich-editor__content > h3:not(:first-child) { margin-top: 22px; }
+.tf-rich-editor__content > :is(h1, h2, h3) + * { margin-top: 8px; }
+.tf-rich-editor__content :is(ul, ol) { padding-left: 24px; }
+.tf-rich-editor__content li + li { margin-top: 4px; }
+.tf-rich-editor__content li > p + * { margin-top: 4px; }
+.tf-rich-editor__content li::marker { color: var(--tf-text-3); }
+.tf-rich-editor__content strong { font-weight: 700; }
+.tf-rich-editor__content s { color: var(--tf-text-3); }
+.tf-rich-editor__content u { text-underline-offset: 3px; }
+.tf-rich-editor__content a { color: var(--tf-info); text-decoration: underline; text-underline-offset: 3px; }
+.tf-rich-editor__content hr { height: 1px; margin-block: 24px; border: 0; background: var(--tf-border); }
+.tf-rich-editor__content code {
+  padding: 1px 5px;
+  border: 1px solid var(--tf-border);
+  border-radius: 5px;
+  background: var(--tf-bg-3);
+  color: var(--tf-text-2);
+  font: 500 13px var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.tf-rich-editor__content pre {
+  white-space: pre-wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  background: var(--tf-bg-input);
+  color: var(--tf-text-2);
+  font: 500 13px/1.6 var(--tf-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.tf-rich-editor__content pre code { padding: 0; border: 0; background: transparent; font: inherit; color: inherit; }
+.tf-rich-editor__content blockquote {
+  padding: 2px 0 2px var(--tf-space-md);
+  border-left: 3px solid var(--tf-border-hover);
+  color: var(--tf-text-2);
+}
+/* Rounded frame: separate borders, the header row on the darker surface. */
+.tf-rich-editor__content table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.tf-rich-editor__content td,
+.tf-rich-editor__content th {
+  min-width: 56px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tf-border);
+  vertical-align: top;
+}
+.tf-rich-editor__content :is(td, th) + :is(td, th) { border-left: 1px solid var(--tf-border); }
+.tf-rich-editor__content tr:last-child > :is(td, th) { border-bottom: 0; }
+.tf-rich-editor__content tr:first-child > :first-child { border-top-left-radius: var(--tf-radius); }
+.tf-rich-editor__content tr:first-child > :last-child { border-top-right-radius: var(--tf-radius); }
+.tf-rich-editor__content tr:last-child > :first-child { border-bottom-left-radius: var(--tf-radius); }
+.tf-rich-editor__content tr:last-child > :last-child { border-bottom-right-radius: var(--tf-radius); }
+.tf-rich-editor__content td > p,
+.tf-rich-editor__content th > p { margin: 0; }
+.tf-rich-editor__content mark {
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--tf-warning) 30%, transparent);
+  color: inherit;
+}
+.tf-rich-editor__content [data-size="s"] { font-size: 0.85em; }
+.tf-rich-editor__content [data-size="l"] { font-size: 1.25em; }
+.tf-rich-editor__content [data-size="xl"] { font-size: 1.5em; }
+.tf-rich-editor__content [data-color="accent"] { color: var(--tf-accent-1); }
+.tf-rich-editor__content [data-color="info"] { color: var(--tf-info); }
+.tf-rich-editor__content [data-color="success"] { color: var(--tf-success); }
+.tf-rich-editor__content [data-color="warning"] { color: var(--tf-warning); }
+.tf-rich-editor__content [data-color="danger"] { color: var(--tf-danger); }
+.tf-rich-editor__callout {
+  padding: var(--tf-space-xs) var(--tf-space-sm);
+  border-left: 3px solid var(--tf-info);
+  background: var(--tf-bg-muted);
+  border-radius: var(--tf-radius-sm);
+}
+.tf-rich-editor__callout[data-kind="tip"] { border-left-color: var(--tf-success); }
+.tf-rich-editor__callout[data-kind="important"] { border-left-color: var(--tf-accent-1); }
+.tf-rich-editor__callout[data-kind="warning"] { border-left-color: var(--tf-warning); }
+.tf-rich-editor__callout[data-kind="caution"] { border-left-color: var(--tf-danger); }
+.tf-rich-editor__tasks {
+  list-style: none;
+  padding-left: var(--tf-space-md);
+}
+.tf-rich-editor__tasks > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tf-space-xs);
+}
+.tf-rich-editor__task-check {
+  flex: 0 0 auto;
+  padding-top: 0.2em;
+  user-select: none;
+}
+.tf-rich-editor__task-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tf-rich-editor__task-text > p { margin: 0; }
+.tf-rich-editor__tasks > li[data-checked="true"] > .tf-rich-editor__task-text > p {
+  color: var(--tf-text-3);
+  text-decoration: line-through;
+}
+.tf-rich-editor--readonly .tf-rich-editor__task-check { pointer-events: none; }
+.tf-rich-editor__wikilink,
+.tf-rich-editor__embed {
+  padding: 1px 4px;
+  margin: 0 -1px;
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--tf-accent-1) 75%, white);
+  background: color-mix(in srgb, var(--tf-accent-1) 14%, transparent);
+  cursor: pointer;
+}
+.tf-rich-editor__wikilink:hover,
+.tf-rich-editor__embed:hover {
+  color: var(--tf-text);
+  background: color-mix(in srgb, var(--tf-accent-1) 28%, transparent);
+}
+.tf-rich-editor__tag,
+.tf-rich-editor__mention {
+  color: var(--tf-accent-2);
+}
+.tf-rich-editor__image {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.4em 0;
+  padding: 0.3em 0.7em;
+  border: 1px dashed var(--tf-border);
+  border-radius: var(--tf-radius-sm);
+  color: var(--tf-text-3);
+  font-size: 0.88em;
+}
+.tf-rich-editor__image-alt { color: var(--tf-text-2); }
+/* A loaded image (attachment or a web image loaded through Core) drops the
+   placeholder frame. */
+.tf-rich-editor__image:has(> .tf-rich-editor__image-canvas) {
+  padding: 0;
+  border: none;
+}
+.tf-rich-editor__image-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--tf-radius-sm);
+}
+/* An image with a stored width is centred (N02); its handles grow it from
+   the middle. */
+.tf-rich-editor__image[data-width] { margin-inline: auto; }
+.tf-rich-editor__image[data-width] .tf-rich-editor__image-canvas { margin-inline: auto; }
+/* The canvas hugs the image: a caption wider than a narrow image must not
+   stretch the selection outline and push the handles off the image. */
+.tf-rich-editor__image-canvas {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--tf-radius);
+  cursor: pointer;
+}
+.tf-rich-editor__image--selected .tf-rich-editor__image-canvas {
+  outline: 2px solid var(--tf-accent-1);
+  outline-offset: 1px;
+}
+.tf-rich-editor__image-handle,
+.tf-rich-editor__image-badge { display: none; }
+.tf-rich-editor__image--selected .tf-rich-editor__image-badge {
+  display: block;
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--tf-border-hover);
+  border-radius: 6px;
+  background: var(--tf-bg-card);
+  color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tf-rich-editor:not(.tf-rich-editor--readonly) .tf-rich-editor__image--selected .tf-rich-editor__image-handle {
+  display: block;
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 46px;
+  margin-top: -23px;
+  touch-action: none;
+}
+/* Inside the image: a full-width image ends at the scroller's edge, where a
+   handle hanging outside would sit under a classic scrollbar (WebKit). */
+.tf-rich-editor__image-handle--left { left: 6px; }
+.tf-rich-editor__image-handle--right { right: 6px; }
+.tf-rich-editor__image-handle > .tf-btn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--tf-bg);
+  border-radius: 6px;
+  background: var(--tf-accent-1);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.tf-rich-editor__image-handle > .tf-btn:active { transform: none; }
+.tf-rich-editor__image-handle > .tf-btn:hover,
+.tf-rich-editor__image-handle[data-active] > .tf-btn { background: var(--tf-accent-2); }
+.tf-rich-editor__image-caption {
+  min-height: 18px;
+  margin-top: 6px;
+  color: var(--tf-text-3);
+  font-size: 12.5px;
+  text-align: center;
+  outline: none;
+  cursor: text;
+}
+.tf-rich-editor__image-caption:empty:not([contenteditable="false"])::before {
+  content: attr(data-placeholder);
+  opacity: 0.7;
+}
+.tf-rich-editor__image-caption[contenteditable="false"] { cursor: default; }
+.tf-rich-editor__image-caption[contenteditable="false"]:empty { display: none; }
+.tf-rich-editor__image-error { color: var(--tf-danger); }
+.tf-rich-editor__image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tf-space-xs);
+  margin-top: 0.2em;
+}
+.tf-rich-editor--readonly .tf-rich-editor__image-save {
+  display: none;
+}
+/* Upload in place (N02): the picture dimmed under a progress card. */
+.tf-rich-editor__upload {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  margin: 0.6em 0;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  background: var(--tf-bg-2);
+  overflow: hidden;
+}
+.tf-rich-editor__upload-preview {
+  grid-area: 1 / 1;
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  opacity: 0.22;
+}
+.tf-rich-editor__upload-card {
+  grid-area: 1 / 1;
+  z-index: 1;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 10px;
+  width: min(360px, calc(100% - 28px));
+  margin: 14px 0;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--tf-border-hover);
+  border-radius: var(--tf-radius);
+  background: var(--tf-bg-card);
+  box-shadow: var(--tf-shadow-lg);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--tf-text-2);
+}
+.tf-rich-editor__upload-icon { grid-row: 1 / 3; display: grid; color: var(--tf-accent-2); }
+.tf-rich-editor__upload-name {
+  font-weight: 700;
+  color: var(--tf-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tf-rich-editor__upload-pct { font-weight: 700; color: var(--tf-text); font-variant-numeric: tabular-nums; }
+.tf-rich-editor__upload-cancel { grid-row: 1 / 3; grid-column: 4; }
+.tf-rich-editor__upload-meta {
+  grid-column: 2 / 4;
+  font-size: 11px;
+  color: var(--tf-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tf-rich-editor__upload-bar { grid-column: 1 / -1; margin-top: 6px; }
+/* Table handles (N02): a layer over the page, outside the document, so the
+   note's DOM never holds them. Bars and `+` are tf-buttons drawn as strips. */
+.tf-table-handles {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.tf-table-handles[hidden] { display: none; }
+.tf-table-handles > *,
+.tf-table-handles__strip > * { position: absolute; }
+.tf-table-handles__strip,
+.tf-table-handles__add { pointer-events: auto; }
+.tf-table-handles .tf-table-handles__bar > .tf-btn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--tf-border-hover);
+  cursor: grab;
+  transition: background-color 0.12s ease;
+}
+.tf-table-handles .tf-table-handles__bar > .tf-btn:active { transform: none; }
+.tf-table-handles .tf-table-handles__bar[data-fixed] > .tf-btn { cursor: pointer; }
+.tf-table-handles .tf-table-handles__bar > .tf-btn:hover,
+.tf-table-handles .tf-table-handles__bar[data-expanded="true"] > .tf-btn,
+.tf-table-handles .tf-table-handles__bar[data-dragging] > .tf-btn { background: var(--tf-accent-1); }
+.tf-table-handles[data-dragging] .tf-table-handles__bar > .tf-btn { cursor: grabbing; }
+.tf-table-handles .tf-table-handles__add > .tf-btn {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 1px dashed var(--tf-border-hover);
+  border-radius: 5px;
+  background: var(--tf-bg-2);
+  color: var(--tf-text-3);
+}
+.tf-table-handles .tf-table-handles__add > .tf-btn:active { transform: none; }
+.tf-table-handles .tf-table-handles__add > .tf-btn svg { width: 9px; height: 9px; stroke-width: 2.5; }
+.tf-table-handles .tf-table-handles__add > .tf-btn:hover {
+  border-color: var(--tf-accent-1);
+  background: var(--tf-accent-glow);
+  color: var(--tf-text);
+}
+.tf-table-handles__add--col { padding-left: 3px; box-sizing: border-box; }
+.tf-table-handles__add--row { padding-top: 2px; box-sizing: border-box; }
+.tf-table-handles__drop {
+  border-radius: 1px;
+  background: var(--tf-accent-1);
+  pointer-events: none;
+}
+.tf-table-handles__drop[hidden] { display: none; }
+.tf-rich-editor--reading .tf-table-handles { display: none; }
+.tf-rich-editor__source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tf-space-xs);
+  flex: 1 1 auto;
+  min-height: 16em;
+}
+.tf-rich-editor__source[hidden],
+.tf-rich-editor__body[hidden] {
+  display: none;
+}
+.tf-rich-editor__split,
+.tf-rich-editor__source-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 16em;
+}
+.tf-rich-editor__source-pane > tf-code-editor {
+  flex: 1 1 auto;
+  min-height: 16em;
+}
+.tf-rich-editor__split-label { display: none; }
+/* Source beside its preview (N02): the page holds exactly the pane, the
+   title and toolbar stay, and each side scrolls on its own. */
+.tf-rich-editor--split .tf-rich-editor__page {
+  height: 100%;
+  min-height: 0;
+}
+.tf-rich-editor--split .tf-rich-editor__source {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  padding-inline: 0;
+  border-top: 1px solid var(--tf-border);
+}
+.tf-rich-editor--split .tf-rich-editor__source-hint { padding: 6px 28px 0; }
+.tf-rich-editor--split .tf-rich-editor__split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+}
+.tf-rich-editor--split .tf-rich-editor__source-pane {
+  min-height: 0;
+  border-right: 1px solid var(--tf-border);
+}
+.tf-rich-editor--split .tf-rich-editor__source-pane > tf-code-editor {
+  min-height: 0;
+  padding-left: 16px;
+}
+.tf-rich-editor--split .tf-rich-editor__source-pane > tf-code-editor::part(editor) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.tf-rich-editor--split .tf-rich-editor__split-label {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 9px 28px;
+  border-bottom: 1px solid var(--tf-border);
+  background: var(--tf-bg);
+  color: var(--tf-text-3);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tf-rich-editor__preview {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tf-rich-editor__preview-body { padding: 14px 28px 40px; }
+.tf-rich-editor__preview-message {
+  margin: 14px 28px 0;
+  color: var(--tf-text-3);
+  font-size: 12.5px;
+}
+.tf-rich-editor__preview-message[hidden] { display: none; }
+.tf-rich-editor__preview-content { outline: none; }
+.tf-rich-editor__preview-content > * { cursor: pointer; }
+.tf-rich-editor__preview-content > .tf-rich-editor__preview-active {
+  border-radius: var(--tf-radius-sm);
+  box-shadow: -10px 0 0 -7px var(--tf-accent-1);
+}
+.tf-rich-editor__source-hint {
+  color: var(--tf-text-3);
+  font-size: 0.88em;
+}
+.tf-rich-editor__source-hint[hidden] {
+  display: none;
+}
+.tf-rich-editor__fallback {
+  white-space: pre-wrap;
+  color: var(--tf-text-2);
+}
+/* Remote cursors and selections drawn by y-prosemirror (yCursorPlugin). */
+.tf-rich-editor .ProseMirror-yjs-cursor {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+/* The name flag keeps one size in headings and body text alike. */
+.tf-rich-editor .ProseMirror-yjs-cursor > div {
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  padding: 0 6px;
+  border-radius: 4px 4px 4px 0;
+  font-size: 10px;
+  font-weight: 800;
+  font-style: normal;
+  letter-spacing: normal;
+  line-height: 16px;
+  color: var(--tf-bg);
+  white-space: nowrap;
+  user-select: none;
+}
+/* Required by prosemirror-view (its own stylesheet, prosemirror.css). */
+.tf-rich-editor .ProseMirror li { position: relative; }
+.tf-rich-editor .ProseMirror-hideselection *::selection { background: transparent; }
+.tf-rich-editor .ProseMirror-hideselection { caret-color: transparent; }
+.tf-rich-editor .ProseMirror-selectednode { outline: 2px solid var(--tf-accent-1); }
+.tf-rich-editor img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; }
+/* Tables (prosemirror-tables): selected cells and the cell under the caret. */
+.tf-rich-editor__content td,
+.tf-rich-editor__content th { position: relative; }
+.tf-rich-editor__content th {
+  background: var(--tf-bg-2);
+  color: var(--tf-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+}
+.tf-rich-editor__content .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--tf-accent-glow);
+  pointer-events: none;
+}
+.tf-rich-editor .ProseMirror-gapcursor {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+}
+.tf-rich-editor .ProseMirror-gapcursor::after {
+  content: '';
+  display: block;
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  border-top: 1px solid var(--tf-text);
+  animation: tf-rich-editor-gapcursor 1.1s steps(2, start) infinite;
+}
+.tf-rich-editor .ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+@keyframes tf-rich-editor-gapcursor { to { visibility: hidden; } }
+.tf-rich-editor__dropcursor { background: var(--tf-accent-1); }
+/* Toolbar: one short row above the text, kept in view while the note scrolls. */
+.tf-rich-editor__toolbar-host {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-top: 1px solid var(--tf-border);
+  background: var(--tf-bg);
+}
+.tf-rich-editor__toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--tf-border);
+}
+.tf-rich-editor__toolbar[hidden] { display: none; }
+.tf-rich-editor__toolbar::-webkit-scrollbar { display: none; }
+/* Source mode keeps the row in place, inactive (N01): the tools edit the
+   visual text, which source mode does not show. */
+.tf-rich-editor__toolbar--inert { opacity: .38; pointer-events: none; }
+/* The row reads from the left, "more" sits at the right edge (N02). */
+.tf-rich-editor__toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+.tf-rich-editor__toolbar-group[hidden] { display: none; }
+.tf-rich-editor__toolbar-group + .tf-rich-editor__toolbar-group::before {
+  content: '';
+  width: 1px;
+  height: 18px;
+  margin: 0 7px;
+  background: var(--tf-border);
+}
+.tf-rich-editor__toolbar-group.tf-rich-editor__toolbar-more { margin-left: auto; padding-left: 7px; }
+.tf-rich-editor__toolbar-group.tf-rich-editor__toolbar-more::before { display: none; }
+/* Tools of the design's size: 28 px squares, 15 px icons, a 108 px style
+   picker and a 50 px size picker. */
+.tf-rich-editor__toolbar tf-button > .tf-btn {
+  min-height: 28px;
+  padding: 0 6px 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--tf-text-2);
+}
+.tf-rich-editor__toolbar tf-button > .tf-btn.tf-btn-icon { width: 28px; padding: 0; }
+.tf-rich-editor__toolbar tf-button > .tf-btn > svg { width: 15px; height: 15px; }
+.tf-rich-editor__toolbar .tf-file-input-dropzone.tf-file-input-icon { width: 28px; height: 28px; border-radius: 6px; }
+.tf-rich-editor__select > .tf-btn { gap: 4px; justify-content: space-between; }
+.tf-rich-editor__toolbar .tf-rich-editor__select > .tf-btn { width: 108px; }
+.tf-rich-editor__toolbar .tf-rich-editor__size > .tf-btn { width: 50px; font-weight: 800; color: var(--tf-text); }
+.tf-rich-editor__select > .tf-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-rich-editor__toolbar .tf-rich-editor__select > .tf-btn > svg { width: 12px; height: 12px; color: var(--tf-text-3); }
+.tf-rich-editor__toolbar-host { container: tf-rich-editor-toolbar / inline-size; }
+@container tf-rich-editor-toolbar (max-width: 663px) {
+  .tf-rich-editor__toolbar { padding-inline: 8px; }
+  .tf-rich-editor__toolbar tf-button > .tf-btn.tf-btn-icon,
+  .tf-rich-editor__toolbar .tf-file-input-dropzone.tf-file-input-icon { width: 24px; }
+  .tf-rich-editor__toolbar .tf-rich-editor__select > .tf-btn { width: 88px; padding: 0 3px 0 7px; gap: 2px; }
+  .tf-rich-editor__toolbar .tf-rich-editor__size > .tf-btn { width: 42px; }
+  .tf-rich-editor__toolbar-group + .tf-rich-editor__toolbar-group::before { margin: 0 4px; }
+}
+.tf-rich-editor__toolbar tf-button[data-pressed="true"] > .tf-btn,
+.tf-rich-editor__bubble tf-button[data-pressed="true"] > .tf-btn {
+  background: var(--tf-accent-tint-strong);
+  color: var(--tf-text);
+}
+/* Floating surfaces over the text: nearly opaque with a blur (NOTATKI_PLAN §9.1). */
+.tf-rich-editor__bubble {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  background: var(--tf-bg-card);
+  box-shadow: var(--tf-shadow-lg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.tf-rich-editor__bubble[hidden] { display: none; }
+.tf-rich-editor__caret-anchor {
+  position: absolute;
+  width: 1px;
+  pointer-events: none;
+}
+tf-menu-item[data-color="accent"] .tf-menu-item svg { color: var(--tf-accent-1); }
+tf-menu-item[data-color="info"] .tf-menu-item svg { color: var(--tf-info); }
+tf-menu-item[data-color="success"] .tf-menu-item svg { color: var(--tf-success); }
+tf-menu-item[data-color="warning"] .tf-menu-item svg { color: var(--tf-warning); }
+tf-menu-item[data-color="danger"] .tf-menu-item svg { color: var(--tf-danger); }
+/* Status row: word count, save state and the document mode, outside the
+   scroll area so the mode switch stays in reach in every mode. */
+.tf-rich-editor__status {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 28px;
+  padding: 0 5px 0 14px;
+  border-top: 1px solid var(--tf-border);
+  background: var(--tf-bg-2);
+  font-size: 11px;
+  color: var(--tf-text-3);
+  white-space: nowrap;
+}
+.tf-rich-editor__status-spacer { flex: 1 1 auto; }
+/* The mode switch sheds labels before the row sheds facts (N01): inactive
+   modes go to icons first, then every mode. */
+.tf-rich-editor__status { container: tf-rich-editor-status / inline-size; }
+@container tf-rich-editor-status (max-width: 759px) {
+  .tf-rich-editor__status .tf-seg-opt:not(.active) .tf-seg-text { display: none; }
+  .tf-rich-editor__status .tf-seg-opt:not(.active) { padding: 0 7px; }
+}
+@container tf-rich-editor-status (max-width: 439px) {
+  .tf-rich-editor__status .tf-seg-text { display: none; }
+}
+/* Touch targets on a phone (N10). */
+@media (max-width: 720px) {
+  .tf-rich-editor__status .tf-segmented.tf-segmented-xs { height: 36px; }
+  .tf-rich-editor__status .tf-segmented.tf-segmented-xs .tf-seg-opt { min-width: 44px; justify-content: center; }
+  .tf-rich-editor__status .tf-segmented.tf-segmented-xs .tf-seg-icon { width: 15px; height: 15px; }
+}
+.tf-rich-editor__save-state[hidden],
+.tf-rich-editor__read-time[hidden],
+.tf-rich-editor__version[hidden] { display: none; }
+/* A phone row keeps the word count and the save state (N02 at 390). */
+@container tf-rich-editor-status (max-width: 439px) {
+  .tf-rich-editor__read-time,
+  .tf-rich-editor__version { display: none; }
+}
+.tf-rich-editor__save-state[data-state="saving"] { color: var(--tf-text-2); }
+.tf-rich-editor__save-state[data-state="offline"] { color: var(--tf-warning); }
+.tf-rich-editor__status tf-segmented[hidden] { display: none; }
+.tf-rich-editor--reading .tf-rich-editor__wikilink { text-decoration: underline; }
+/* Phone (N10): the toolbar shows only while the text has focus, docked above
+   the on-screen keyboard (`--tf-rich-editor-dock-bottom` follows
+   visualViewport), with touch-sized buttons; it takes the status row's place. */
+@media (max-width: 720px) {
+  .tf-rich-editor:not(.tf-rich-editor--docked) .tf-rich-editor__toolbar-host { display: none; }
+}
+.tf-rich-editor--docked .tf-rich-editor__toolbar-host {
+  position: fixed;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: var(--tf-rich-editor-dock-bottom, 0px);
+  z-index: 50;
+  padding: 0 var(--tf-space-xs);
+  border-top: 1px solid var(--tf-border);
+  background: var(--tf-bg-2);
+}
+.tf-rich-editor__dock-hide { display: none; }
+.tf-rich-editor--docked .tf-rich-editor__toolbar-host { display: flex; align-items: center; }
+.tf-rich-editor--docked .tf-rich-editor__toolbar { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
+.tf-rich-editor--docked .tf-rich-editor__dock-hide {
+  display: block;
+  flex: 0 0 auto;
+  padding-left: var(--tf-space-xs);
+  border-left: 1px solid var(--tf-border);
+}
+.tf-rich-editor--docked .tf-rich-editor__dock-hide > .tf-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.tf-rich-editor--docked .tf-rich-editor__toolbar tf-button > .tf-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.tf-rich-editor--docked .tf-rich-editor__status { display: none; }
+.tf-rich-editor--docked .tf-rich-editor__scroll {
+  padding-bottom: calc(var(--tf-rich-editor-dock-bottom, 0px) + 56px);
+}
+
+/* Dictation (N03): a floating dock over the bottom of the note with the
+   microphone and its level ring, state and time, the waveform, the actions,
+   and the spoken commands under them. Motion is opacity and transform only;
+   the looping animations are "in progress" indicators. */
+@keyframes tf-dictation-in { from { opacity: 0; transform: translate(-50%, 12px) scale(.98); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes tf-dictation-bar-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes tf-dictation-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@keyframes tf-dictation-fade { from { background: color-mix(in srgb, var(--tf-accent-2) 26%, transparent); } to { background: transparent; } }
+.tf-rich-editor__dictation {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(780px, calc(100% - 32px));
+  transform: translate(-50%, 0);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--tf-border-hover);
+  border-radius: var(--tf-radius-lg);
+  background: color-mix(in srgb, var(--tf-bg-card) 96%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: var(--tf-shadow-lg);
+  font-size: 12px;
+  color: var(--tf-text-2);
+  container: tf-dictation / inline-size;
+  animation: tf-dictation-in 280ms cubic-bezier(.2, .8, .2, 1) both;
+}
+.tf-rich-editor__dictation[hidden] { display: none; }
+/* The dock covers the last lines of the note: they can still scroll above it. */
+.tf-rich-editor--dictating .tf-rich-editor__scroll { padding-bottom: 150px; }
+.tf-rich-editor__dictation-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tf-rich-editor__dictation-micwrap { position: relative; flex-shrink: 0; display: grid; place-items: center; width: 40px; height: 40px; }
+.tf-rich-editor__dictation-mic > .tf-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  justify-content: center;
+}
+.tf-rich-editor__dictation-mic svg { width: 18px; height: 18px; }
+.tf-rich-editor__dictation-ring {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--tf-accent-2);
+  border-radius: 50%;
+  opacity: .25;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.tf-rich-editor__dictation-status { width: 96px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.tf-rich-editor__dictation-status b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tf-text);
+  white-space: nowrap;
+}
+.tf-rich-editor__dictation-status b::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--tf-success);
+  animation: tf-dictation-blink 1.2s ease-in-out infinite;
+}
+.tf-rich-editor__dictation-time { padding-left: 14px; font: 500 12px var(--tf-font-mono); color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
+.tf-rich-editor__dictation-wave { flex: 1 1 120px; min-width: 48px; height: 36px; display: block; color: var(--tf-accent-2); }
+.tf-rich-editor__dictation-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.tf-rich-editor__dictation-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--tf-border);
+}
+.tf-rich-editor__dictation-say {
+  margin-right: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--tf-text-3);
+  white-space: nowrap;
+}
+.tf-rich-editor__dictation-hints tf-chip { white-space: nowrap; }
+.tf-rich-editor__dictation-privacy { margin-left: auto; }
+.tf-rich-editor__dictation[data-state="recognizing"] .tf-rich-editor__dictation-status b::before { background: var(--tf-accent-2); }
+.tf-rich-editor__dictation[data-state="command"] .tf-rich-editor__dictation-status b::before { animation: none; }
+.tf-rich-editor__dictation:is([data-state="paused"], [data-state="starting"]) .tf-rich-editor__dictation-status b::before { background: var(--tf-warning); animation: none; }
+.tf-rich-editor__dictation[data-state="paused"] .tf-rich-editor__dictation-ring { display: none; }
+.tf-rich-editor__dictation[data-state="paused"] .tf-rich-editor__dictation-mic > .tf-btn {
+  background: var(--tf-bg-3);
+  color: var(--tf-text-2);
+  box-shadow: inset 0 0 0 1px var(--tf-border-hover);
+}
+.tf-rich-editor__dictation-denied { display: none; align-items: center; gap: 12px; }
+.tf-rich-editor__dictation[data-state="denied"] { border-color: color-mix(in srgb, var(--tf-danger) 42%, var(--tf-border-hover)); }
+.tf-rich-editor__dictation[data-state="denied"] :is(.tf-rich-editor__dictation-main, .tf-rich-editor__dictation-hints) { display: none; }
+.tf-rich-editor__dictation[data-state="denied"] .tf-rich-editor__dictation-denied { display: flex; }
+.tf-rich-editor__dictation-denied-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tf-danger) 15%, transparent);
+  color: var(--tf-danger);
+}
+.tf-rich-editor__dictation-denied-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.5; }
+.tf-rich-editor__dictation-denied-text b { font-size: 13px; font-weight: 700; color: var(--tf-text); }
+@container tf-dictation (max-width: 700px) {
+  .tf-rich-editor__dictation-main .tf-rich-editor__dictation-acts .tf-btn > span { display: none; }
+  .tf-rich-editor__dictation-privacy { margin-left: 0; }
+  .tf-rich-editor__dictation-denied { flex-wrap: wrap; align-items: flex-start; }
+  .tf-rich-editor__dictation-denied-text { flex: 1 1 calc(100% - 52px); }
+  .tf-rich-editor__dictation-denied .tf-rich-editor__dictation-acts { margin-left: auto; }
+}
+/* Phone: a bar across the bottom; while the text has focus it rests on the
+   docked toolbar above the on-screen keyboard. */
+@media (max-width: 720px) {
+  .tf-rich-editor__dictation {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--tf-rich-editor-dock-bottom, 0px);
+    z-index: 50;
+    width: auto;
+    transform: none;
+    gap: 8px;
+    padding: 8px 10px;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: var(--tf-bg-2);
+    box-shadow: none;
+    animation-name: tf-dictation-bar-in;
+  }
+  .tf-rich-editor--docked .tf-rich-editor__dictation { bottom: calc(var(--tf-rich-editor-dock-bottom, 0px) + 45px); }
+  .tf-rich-editor__dictation-main { gap: 9px; }
+  .tf-rich-editor__dictation-status { width: 88px; }
+  .tf-rich-editor__dictation-hints { flex-wrap: nowrap; overflow-x: auto; padding-top: 8px; scrollbar-width: none; }
+  .tf-rich-editor__dictation-hints::-webkit-scrollbar { display: none; }
+  .tf-rich-editor__dictation-privacy { order: -1; margin: 0 4px 0 0; }
+  .tf-rich-editor--dictating .tf-rich-editor__scroll { padding-bottom: 220px; }
+}
+/* In the note: the insertion mark with the hypothesis being recognized and
+   a caret, and the sentence just written, highlighted while it fades. */
+.tf-rich-editor__dictation-mark { white-space: pre-wrap; }
+.tf-rich-editor__dictation-hypo { color: var(--tf-text-3); font-style: italic; }
+.tf-rich-editor__dictation-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin: 0 1px;
+  border-radius: 1px;
+  background: var(--tf-accent-2);
+  vertical-align: text-bottom;
+  animation: tf-dictation-blink 1s ease-in-out infinite;
+}
+.tf-rich-editor__dictation-mark:is([data-state="paused"], [data-state="ended"]) .tf-rich-editor__dictation-caret { animation: none; opacity: .55; }
+.tf-rich-editor__dictated { border-radius: 3px; animation: tf-dictation-fade 1100ms ease both; }
+/* Toolbar microphone: a red dot while a session runs. */
+.tf-rich-editor__mic { position: relative; }
+.tf-rich-editor__mic[data-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tf-danger);
+  pointer-events: none;
+  animation: tf-dictation-blink 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tf-rich-editor__dictation,
+  .tf-rich-editor__dictation-status b::before,
+  .tf-rich-editor__dictation-caret,
+  .tf-rich-editor__mic[data-pressed="true"]::after { animation: none; }
+  .tf-rich-editor__dictated { animation: none; background: color-mix(in srgb, var(--tf-accent-2) 18%, transparent); }
+}
+
+/* =============================================================================
+   Version history (N08): comparison in the editor, timeline (DocHistory)
+   ============================================================================= */
+/* The comparison replaces the text; the status row stays under it. */
+.tf-rich-editor__compare { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.tf-rich-editor__compare[hidden],
+.tf-rich-editor--compare .tf-rich-editor__scroll { display: none; }
+.tf-version-avatars { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.tf-version-compare { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; container: tf-version-compare / inline-size; }
+.tf-version-compare__bar { flex: 0 0 auto; background: var(--tf-bg-2); border-bottom: 1px solid var(--tf-border); }
+.tf-version-compare__bar-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 8px 14px; }
+.tf-version-compare__step { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: 9px; background: var(--tf-bg-3); }
+.tf-version-compare__step .tf-btn { width: 26px; height: 26px; min-height: 0; padding: 0; }
+.tf-version-compare__id { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; }
+.tf-version-compare__id-title { font-size: 13px; font-weight: 700; color: var(--tf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tf-version-compare__id-meta { font-size: 11px; color: var(--tf-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tf-version-compare__sum { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 14px; min-height: 34px; padding: 6px 14px; border-top: 1px solid var(--tf-border); font-size: 12px; color: var(--tf-text-2); }
+.tf-version-compare__sum[hidden] { display: none; }
+.tf-version-compare__sum b { color: var(--tf-text); font-weight: 700; }
+.tf-version-compare__icon { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tf-version-compare__sum > .tf-version-compare__icon { color: var(--tf-accent-1); }
+.tf-version-compare__chars { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tf-version-compare__plus { color: var(--tf-success); font-weight: 700; }
+.tf-version-compare__minus { color: var(--tf-danger); font-weight: 700; }
+.tf-version-compare__legend { margin-left: auto; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; font-size: 11px; }
+.tf-version-compare__legend-label { color: var(--tf-text-3); }
+.tf-version-compare__layout { flex-shrink: 0; }
+.tf-version-compare[data-narrow] .tf-version-compare__layout { display: none; }
+.tf-version-compare__message { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 28px 16px; font-size: 13px; color: var(--tf-text-3); }
+.tf-version-compare__message[hidden] { display: none; }
+.tf-version-compare__scroll { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.tf-version-compare__page { width: min(100%, 1240px); margin-inline: auto; padding: 0 28px 96px; }
+.tf-version-compare[data-layout="inline"] .tf-version-compare__page { width: min(100%, 832px); padding-inline: 36px; }
+.tf-version-compare__title h1 { margin: 22px 0 6px; font-size: 28px; font-weight: 800; line-height: 1.2; letter-spacing: -0.015em; }
+.tf-version-compare__cols {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 40px;
+  padding: 8px 0;
+  background: var(--tf-bg);
+  border-bottom: 1px solid var(--tf-border);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tf-text);
+}
+.tf-version-compare__cols > div { display: flex; align-items: center; gap: 9px; min-width: 0; padding-left: 14px; white-space: nowrap; overflow: hidden; }
+.tf-version-compare__when { font-size: 11px; font-weight: 400; color: var(--tf-text-3); }
+.tf-version-compare[data-layout="inline"] .tf-version-compare__cols { display: none; }
+@container tf-version-compare (max-width: 759px) {
+  .tf-version-compare__mark { display: none; }
+}
+@container tf-version-compare (max-width: 639px) {
+  .tf-version-compare__page,
+  .tf-version-compare[data-layout="inline"] .tf-version-compare__page { padding: 0 16px 72px; }
+  .tf-version-compare__bar-row { padding: 8px 10px; }
+  .tf-version-compare__sum { padding: 6px 10px; }
+  .tf-version-compare__legend { margin-left: 0; }
+}
+/* Marks: colour AND underline / strikethrough, so they read without colour.
+   An addition wears its author's colour when the comparison knows it. */
+.tf-version-compare :is(ins, del) { border-radius: 3px; padding: 1px 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* A changed space is shown as it is, not collapsed into its neighbour. */
+.tf-version-compare :is(ins, del).tf-version-diff__ws { white-space: pre-wrap; }
+.tf-version-compare ins {
+  --_m: var(--tf-version-ins, var(--tf-success));
+  background: color-mix(in srgb, var(--_m) 18%, transparent);
+  color: var(--tf-text);
+  text-decoration: underline;
+  text-decoration-color: var(--_m);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+.tf-version-compare del {
+  background: color-mix(in srgb, var(--tf-danger) 15%, transparent);
+  color: var(--tf-text-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--tf-danger);
+  text-decoration-thickness: 2px;
+}
+.tf-version-diff.tf-rich-editor__content { min-height: 0; padding: 14px 0 0; white-space: normal; }
+.tf-version-compare[data-layout="split"] .tf-version-diff {
+  font-size: 14px;
+  line-height: 1.65;
+  background: linear-gradient(var(--tf-border), var(--tf-border)) center / 1px 100% no-repeat;
+}
+.tf-version-diff__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 40px; }
+.tf-version-diff__cell { position: relative; min-width: 0; padding: 2px 6px 2px 14px; border-left: 2px solid transparent; border-radius: 0 6px 6px 0; }
+.tf-version-compare[data-layout="split"] .tf-version-diff__cell--inline { display: none; }
+.tf-version-compare[data-layout="inline"] .tf-version-diff__row { grid-template-columns: minmax(0, 1fr); }
+.tf-version-compare[data-layout="inline"] :is(.tf-version-diff__cell--old, .tf-version-diff__cell--new) { display: none; }
+.tf-version-diff__row[data-type="mod"] .tf-version-diff__cell { border-left-color: var(--tf-accent-1); background: color-mix(in srgb, var(--tf-accent-1) 5%, transparent); }
+.tf-version-diff__row[data-type="add"] :is(.tf-version-diff__cell--new, .tf-version-diff__cell--inline) { border-left-color: var(--tf-success); background: color-mix(in srgb, var(--tf-success) 6%, transparent); }
+.tf-version-diff__row[data-type="del"] :is(.tf-version-diff__cell--old, .tf-version-diff__cell--inline) { border-left-color: var(--tf-danger); background: color-mix(in srgb, var(--tf-danger) 6%, transparent); }
+.tf-version-diff__cell--void { border-radius: 6px; background: repeating-linear-gradient(135deg, transparent 0 7px, var(--tf-border) 7px 8px); }
+.tf-version-diff__cell > * + * { margin-top: 8px; }
+.tf-version-diff__blk { padding: 4px 0 6px; }
+.tf-version-diff__blk > * + * { margin-top: 4px; }
+.tf-version-diff__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  line-height: 16px;
+  background: var(--tf-bg-3);
+  color: var(--tf-text-2);
+}
+.tf-version-diff__tag .tf-version-compare__icon { width: 10px; height: 10px; stroke-width: 3; }
+.tf-version-diff__row[data-type="add"] .tf-version-diff__tag { color: var(--tf-version-ins, var(--tf-success)); }
+.tf-version-diff__row[data-type="del"] .tf-version-diff__tag { color: var(--tf-danger); }
+/* A nested item or row added or removed whole. */
+.tf-version-diff :is(li, tr).tf-version-diff__add > * { background: color-mix(in srgb, var(--tf-version-ins, var(--tf-success)) 10%, transparent); }
+.tf-version-diff :is(li, tr).tf-version-diff__del > * { background: color-mix(in srgb, var(--tf-danger) 10%, transparent); text-decoration: line-through; text-decoration-color: var(--tf-danger); }
+.tf-version-diff li.tf-version-diff__add::marker { color: var(--tf-success); }
+.tf-version-diff li.tf-version-diff__del::marker { color: var(--tf-danger); }
+.tf-version-diff :is(p, h1, h2, h3, h4, h5, h6, blockquote, div).tf-version-diff__del { text-decoration: line-through; text-decoration-color: var(--tf-danger); color: var(--tf-text-2); }
+/* An image is shown by its description: the comparison loads no picture. */
+.tf-version-diff figure.tf-rich-editor__image { margin: 0; padding: 10px 12px; border: 1px dashed var(--tf-border-hover); border-radius: var(--tf-radius-sm); color: var(--tf-text-2); font-size: 13px; }
+.tf-version-diff figure.tf-rich-editor__image figcaption { margin-top: 4px; font-size: 12px; color: var(--tf-text-3); }
+.tf-version-diff figure.tf-rich-editor__image:has(> .tf-rich-editor__image-canvas) { padding: 0; border: 0; }
+/* An opaque pill, so the split view's centre line does not run through the text. */
+.tf-version-diff__same {
+  display: block;
+  width: fit-content;
+  margin: 10px auto 24px;
+  padding: 6px 14px;
+  border: 1px solid var(--tf-border);
+  border-radius: 999px;
+  background: var(--tf-bg-card);
+  font-size: 12px;
+  color: var(--tf-text-3);
+}
+
+.tf-doc-history { display: flex; flex-direction: column; gap: 10px; }
+.tf-doc-history__tools { display: flex; align-items: center; gap: 8px; }
+.tf-doc-history__keys { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--tf-text-3); white-space: nowrap; }
+.tf-doc-history__keys kbd {
+  min-width: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--tf-border-hover);
+  border-radius: 4px;
+  background: var(--tf-bg-3);
+  font: 600 10px/16px var(--tf-font-mono);
+  text-align: center;
+  color: var(--tf-text-2);
+}
+.tf-doc-history__list { display: flex; flex-direction: column; outline: none; border-radius: 8px; }
+.tf-doc-history__list:focus-visible [aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--tf-accent-1); }
+.tf-doc-history__day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding-left: 34px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--tf-text-3);
+  white-space: nowrap;
+}
+/* The rail: one line through the days and the versions, a dot per version. */
+.tf-doc-history__day:not(:first-child)::before,
+.tf-doc-history__ver::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--tf-border-hover);
+}
+.tf-doc-history__ver--last::before { bottom: calc(100% - 20px); }
+.tf-doc-history__ver {
+  --_k: var(--tf-accent-1);
+  position: relative;
+  min-height: 66px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 8px 6px 34px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tf-doc-history__ver[data-kind="named"] { --_k: var(--tf-warning); }
+.tf-doc-history__ver[data-kind="restore"] { --_k: var(--tf-info); }
+.tf-doc-history__ver[data-kind="write"] { --_k: var(--tf-text-3); }
+.tf-doc-history__ver:hover { background: var(--tf-bg-card-hover); }
+.tf-doc-history__ver[aria-selected="true"] { background: color-mix(in srgb, var(--tf-accent-1) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tf-accent-1) 55%, transparent); }
+.tf-doc-history__dot {
+  position: absolute;
+  left: 12px;
+  top: 15px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--_k);
+  border-radius: 50%;
+  background: var(--tf-bg-2);
+}
+.tf-doc-history__ver[aria-selected="true"] .tf-doc-history__dot { background: var(--_k); }
+.tf-doc-history__main { flex: 1; min-width: 0; }
+.tf-doc-history__top { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.tf-doc-history__top b { font-size: 13px; font-weight: 700; color: var(--tf-text); white-space: nowrap; }
+.tf-doc-history__top time { margin-left: auto; font-size: 11px; color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
+.tf-doc-history__sub,
+.tf-doc-history__meta { font-size: 11px; line-height: 16px; color: var(--tf-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tf-doc-history__sub { color: var(--tf-text-2); }
+.tf-doc-history__kind { font-weight: 700; color: var(--_k); }
+.tf-doc-history__note,
+.tf-doc-history__empty,
+.tf-doc-history__readonly {
+  padding: 8px 10px;
+  border: 1px dashed var(--tf-border-hover);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--tf-text-3);
+}

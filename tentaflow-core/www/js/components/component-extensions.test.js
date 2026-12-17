@@ -36,7 +36,7 @@ register(
 // Environment gaps the shared happy-dom harness does not export. tf-tabs feature
 // -detects via `'ResizeObserver' in window` and then constructs it off the global
 // scope, and shared-styles.js probes `Document.prototype`.
-const { window } = await import('../sdk-runtime/_dom-test-harness.js');
+const { window, topLayer } = await import('../sdk-runtime/_dom-test-harness.js');
 if (typeof globalThis.ResizeObserver !== 'function') {
   globalThis.ResizeObserver = window.ResizeObserver
     || class { observe() {} unobserve() {} disconnect() {} };
@@ -201,6 +201,49 @@ test('tf-menu: an inline menu stays open on an outside click and after a pick', 
   assert.equal(floating.hasAttribute('open'), false);
   menu.remove();
   floating.remove();
+});
+
+// Regression: setting the heading of a closed menu before opening it fired
+// `close`, whose listener in the table handles dropped the cell the menu was
+// being opened for, so every item of that menu did nothing.
+test('tf-menu: only an open menu reports close, and a pick reaches its listener before it', async () => {
+  await import('./tf-menu.js');
+  const menu = mount(document.createElement('tf-menu'));
+  const seen = [];
+  menu.addEventListener('close', () => seen.push('close'));
+  menu.addEventListener('action', () => seen.push('action'));
+  menu.setAttribute('heading', 'Column');
+  menu.setAttribute('open', '');
+  menu.dispatchEvent(new CustomEvent('tf-menu-select', { detail: { action: 'col-delete' } }));
+  assert.deepEqual(seen, ['action', 'close']);
+  assert.equal(menu.hasAttribute('open'), false);
+  menu.remove();
+});
+
+// Regression: a folder row's menu in the Notes tree opened under the editor pane
+// beside the tree, and its items' clicks landed in the editor. An anchored panel
+// is drawn in the top layer while it shows and leaves it once the fade ends.
+test('tf-menu: an anchored panel is in the top layer while it shows', async () => {
+  await import('./tf-menu.js');
+  const anchor = mount(document.createElement('div'));
+  const menu = mount(document.createElement('tf-menu'));
+  menu.anchor = anchor;
+  const box = menu.shadowRoot.querySelector('.tf-menu');
+  menu.open();
+  assert.equal(topLayer.has(box), true);
+  menu.close();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(topLayer.has(box), false);
+  assert.equal(box.hasAttribute('popover'), false);
+  // A browser hides a removed popover; an open menu moved elsewhere must show
+  // in the top layer again where it lands.
+  menu.open();
+  menu.remove();
+  topLayer.delete(box);
+  document.body.appendChild(menu);
+  assert.equal(topLayer.has(box), true);
+  menu.remove();
+  anchor.remove();
 });
 
 // ---------------------------------------------------------------------------

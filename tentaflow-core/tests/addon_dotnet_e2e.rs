@@ -23,14 +23,18 @@ use tentaflow_core::addon::{AddonCallProvenance, AddonManifest, AddonState};
 use tentaflow_core::crypto::SettingsCipher;
 use tentaflow_core::db;
 
-/// Sciezka do WASM zbudowanego przez dotnet publish (build.rs core buduje go
-/// automatycznie gdy dotnet SDK + WASI SDK sa dostepne).
-const DOTNET_ADDON_WASM: &str =
-    "addons/hello-dotnet/bin/Release/net10.0/wasi-wasm/publish/HelloDotnet.wasm";
-
-/// Sciezka do WASM addonu Tłumacz (.NET) - buduje go ta sama sciezka build.rs.
-const TRANSLATOR_ADDON_WASM: &str =
-    "addons/translator/bin/Release/net10.0/wasi-wasm/publish/Translator.wasm";
+fn bundled_wasm(id: &str) -> &'static [u8] {
+    let bytes = tentaflow_core::addon::bundled::BUNDLED_ADDONS
+        .iter()
+        .find(|a| a.id == id)
+        .unwrap_or_else(|| panic!("missing bundled .NET addon {id}"))
+        .wasm_bytes;
+    assert_eq!(
+        tentaflow_addon_wasm_check::wire_rev(bytes).unwrap(),
+        tentaflow_addon_wasm_check::WIRE_REV
+    );
+    bytes
+}
 
 fn create_test_db() -> db::DbPool {
     let conn = rusqlite::Connection::open_in_memory().expect("in-memory DB");
@@ -41,19 +45,6 @@ fn create_test_db() -> db::DbPool {
     .expect("pragmas");
     db::migrations::run(&conn).expect("migrations");
     Arc::new(db::Db::from_connection(conn))
-}
-
-fn load_dotnet_wasm() -> Vec<u8> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(DOTNET_ADDON_WASM);
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Nie udalo sie wczytac WASM z {:?}: {}. Zbuduj addon: \
-             cd addons/hello-dotnet && WASI_SDK_PATH=<wasi-sdk> \
-             dotnet publish -c Release -r wasi-wasm",
-            wasm_path, e
-        )
-    })
 }
 
 fn create_addon_state(db: db::DbPool, permissions: Vec<String>) -> AddonState {
@@ -86,9 +77,9 @@ fn boot_dotnet_instance(
     db: db::DbPool,
     permissions: Vec<String>,
 ) -> (wasmtime::Store<AddonState>, wasmtime::Instance) {
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let state = create_addon_state(db, permissions);
     let mut store = wasmtime::Store::new(&engine, state);
@@ -201,9 +192,9 @@ fn call_on_request(
 
 #[test]
 fn dotnet_addon_exports_match_adapter_contract() {
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let exports: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
     for name in [
@@ -280,21 +271,16 @@ fn dotnet_addon_storage_roundtrip() {
     assert_eq!(response["data"]["read"], "dotnet_value");
 }
 
-/// Laduje dowolny zbudowany addon .NET po sciezce wzglednej i bootuje instancje
-/// z podanym addon_id (kontrakt DotnetAdapter: _initialize + on_start).
+/// Exercise the same stamped bytes that Core boots.
 fn boot_named_instance(
     db: db::DbPool,
     addon_id: &str,
-    wasm_rel_path: &str,
+    package: &str,
     permissions: Vec<String>,
 ) -> (wasmtime::Store<AddonState>, wasmtime::Instance) {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(wasm_rel_path);
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .unwrap_or_else(|e| panic!("Nie udalo sie wczytac WASM z {:?}: {}", wasm_path, e));
-
+    let wasm_bytes = bundled_wasm(package);
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
 
     let mut state = create_addon_state(db, permissions);
     state.addon_id = addon_id.to_string();
@@ -348,12 +334,9 @@ fn call_on_panel_open(
 
 #[test]
 fn translator_addon_exports_match_adapter_contract() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(TRANSLATOR_ADDON_WASM);
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .unwrap_or_else(|e| panic!("Zbuduj addon translator (dotnet publish): {e}"));
+    let wasm_bytes = bundled_wasm("translator");
     let engine = create_engine().expect("engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile");
+    let module = compile_module(&engine, wasm_bytes).expect("compile");
     let exports: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
     for name in [
         "_initialize",
@@ -376,12 +359,8 @@ fn translator_addon_exports_match_adapter_contract() {
 #[test]
 fn translator_addon_panel_open_renders() {
     let db = create_test_db();
-    let (mut store, instance) = boot_named_instance(
-        db,
-        "translator",
-        TRANSLATOR_ADDON_WASM,
-        vec!["ui".to_string()],
-    );
+    let (mut store, instance) =
+        boot_named_instance(db, "translator", "translator", vec!["ui".to_string()]);
 
     // on_panel_open renderuje PanelShell + SlotContent + StatePatch przez
     // ui_render_cbor - musi przejsc bez trapa/bledu (kanoniczny CBOR).
@@ -427,6 +406,7 @@ fn stamp_ui_call(
             lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
             action_id: None,
             ticket: LaneTicket::new(),
+            org_id: tentaflow_core::services::org::DEFAULT_ORG_ID.into(),
         });
 }
 
@@ -445,7 +425,7 @@ fn translator_capture_payloads() {
     let (mut store, instance) = boot_named_instance(
         db,
         "translator",
-        TRANSLATOR_ADDON_WASM,
+        "translator",
         vec!["ui".to_string(), "storage".to_string()],
     );
 
@@ -455,7 +435,12 @@ fn translator_capture_payloads() {
     ui_session::init_global_registry(std::sync::Arc::new(SessionRegistry::new()));
     let registry = ui_session::global_registry().expect("global registry");
     const CONN: u64 = 9_201;
-    let outbox = registry.register(CONN, "capture-user", false);
+    let outbox = registry.register(
+        CONN,
+        "capture-user",
+        false,
+        Arc::new(Some("org-default".into()).into()),
+    );
     let epoch = registry
         .open_panel(CONN, "translator", "main")
         .expect("open panel");
@@ -517,9 +502,9 @@ fn dotnet_addon_instantiates_under_wasmi_mobile_shim() {
     use tentaflow_core::addon::runtime::runtime_wasmi;
     use tentaflow_core::addon::AddonState;
 
-    let wasm_bytes = load_dotnet_wasm();
+    let wasm_bytes = bundled_wasm("hello-dotnet");
     let engine = runtime_wasmi::create_engine().expect("wasmi engine");
-    let module = runtime_wasmi::compile_module(&engine, &wasm_bytes).expect("wasmi compile");
+    let module = runtime_wasmi::compile_module(&engine, wasm_bytes).expect("wasmi compile");
 
     // Real production WASI shim (wire_wasi_preview1) under test.
     let mut linker = runtime_wasmi::create_linker(&engine);

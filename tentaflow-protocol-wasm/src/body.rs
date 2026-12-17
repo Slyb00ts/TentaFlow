@@ -67,5 +67,41 @@ impl Sink for JsSink {
 pub fn decode_message_body(bytes: &[u8]) -> Result<JsValue, JsError> {
     let value: Value = ciborium::de::from_reader(bytes)
         .map_err(|e| JsError::new(&format!("body decode failed: {e}")))?;
+    check_client_module_frame(&value).map_err(|e| JsError::new(&format!("body shape: {e}")))?;
     decode_body(&value, &mut JsSink).map_err(|e| JsError::new(&format!("body shape: {e}")))
+}
+
+/// The byte bounds the typed decoder puts on a client-module frame
+/// (`tentaflow_protocol::message_body`), applied to the schema-decoded body
+/// too, so the browser never takes a module named by a short hash or a chunk
+/// past the limit.
+fn check_client_module_frame(body: &Value) -> Result<(), &'static str> {
+    use tentaflow_protocol::message_body::{
+        check_client_module_chunk_data, check_client_module_sha256,
+    };
+    let Value::Map(outer) = body else {
+        return Ok(());
+    };
+    let [(Value::Text(variant), Value::Map(fields))] = outer.as_slice() else {
+        return Ok(());
+    };
+    if variant != "AddonClientModuleRequest" && variant != "AddonClientModuleChunk" {
+        return Ok(());
+    }
+    // Each byte field must be present and a byte string (§4.1); null, text
+    // or a missing key is refused, never read as an empty buffer.
+    let bytes = |name: &str| -> Result<&[u8], &'static str> {
+        match fields
+            .iter()
+            .find(|(k, _)| matches!(k, Value::Text(k) if k == name))
+        {
+            Some((_, Value::Bytes(b))) => Ok(b.as_slice()),
+            _ => Err("a client module frame field must be a byte string"),
+        }
+    };
+    check_client_module_sha256(bytes("sha256")?)?;
+    if variant == "AddonClientModuleChunk" {
+        check_client_module_chunk_data(bytes("data")?)?;
+    }
+    Ok(())
 }

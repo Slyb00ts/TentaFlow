@@ -6,7 +6,8 @@
 // =============================================================================
 
 wire_enum! {
-    /// Semantic tone applied to a component or token.
+    /// Semantic tone applied to a component or token. `tag` is the colour
+    /// of the tag kind (`--k-tag`), e.g. the "#" before a tag's name.
     pub enum Tone {
         Neutral = 0 => "neutral",
         Primary = 1 => "primary",
@@ -15,6 +16,7 @@ wire_enum! {
         Critical = 4 => "critical",
         Info = 5 => "info",
         Muted = 6 => "muted",
+        Tag = 7 => "tag",
     }
 }
 
@@ -42,7 +44,8 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Visual variant for chips.
+    /// Visual variant for chips. `raised`: the `raised` background
+    /// (`--tf-bg-3`) with a 1 px border, text in the default colour.
     pub enum ChipVariant {
         Solid = 0 => "solid",
         Soft = 1 => "soft",
@@ -50,6 +53,7 @@ wire_enum! {
         Removable = 3 => "removable",
         Selectable = 4 => "selectable",
         Toggle = 5 => "toggle",
+        Raised = 6 => "raised",
     }
 }
 
@@ -78,6 +82,11 @@ wire_enum! {
 
 wire_enum! {
     /// Typographic style token (maps to type-scale rule in theme CSS).
+    /// `body_sm` / `body_sm_strong` are 13 px (a list row's title, a
+    /// navigation item / a panel title), `body_xs` / `body_xs_strong` 12 px
+    /// (a row's preview line / a list's title), regular / semibold.
+    /// `caption_semibold` is the caption size at 600 (`caption_strong` is
+    /// 700).
     pub enum TextStyle {
         Display = 0 => "display",
         Title = 1 => "title",
@@ -94,6 +103,11 @@ wire_enum! {
         Code = 12 => "code",
         Mono = 13 => "mono",
         Quote = 14 => "quote",
+        BodySm = 15 => "body_sm",
+        BodySmStrong = 16 => "body_sm_strong",
+        BodyXs = 17 => "body_xs",
+        BodyXsStrong = 18 => "body_xs_strong",
+        CaptionSemibold = 19 => "caption_semibold",
     }
 }
 
@@ -335,13 +349,18 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Background fill token (catalog §1.5).
+    /// Background fill token (catalog §1.5). `surface` is the opaque panel
+    /// plane, flat and solid (no blur or translucency), for sidebars and
+    /// columns. `raised` (`--tf-bg-3`) is one step above `surface`, e.g. a
+    /// tag chip on a panel.
     pub enum BackgroundToken {
         None = 0 => "none",
         Subtle = 1 => "subtle",
         Muted = 2 => "muted",
         Accent = 3 => "accent",
         Inverse = 4 => "inverse",
+        Surface = 5 => "surface",
+        Raised = 6 => "raised",
     }
 }
 
@@ -530,10 +549,14 @@ wire_enum! {
     /// Direction a `List` lays its rows out in (catalog §4 0x0212). A
     /// horizontal list is a row of items, e.g. a tab bar; with
     /// `selected_path` it is a tab list for assistive technology and the
-    /// left / right arrows move the selection.
+    /// left / right arrows move the selection. `wrap` lays the items out
+    /// left to right and breaks them across lines (a tag cloud); each item
+    /// still fires `item_click` and carries what its template shows (a
+    /// count), and the arrows move as in a horizontal list.
     pub enum ListOrientation {
         Vertical = 0 => "vertical",
         Horizontal = 1 => "horizontal",
+        Wrap = 2 => "wrap",
     }
 }
 
@@ -1122,6 +1145,15 @@ wire_enum! {
         Sm = 1 => "sm",
         Md = 2 => "md",
         Lg = 3 => "lg",
+    }
+}
+
+wire_enum! {
+    /// `Button.icon_position` (catalog §6 0x0401): the icon before the label
+    /// or above it (a phone's bottom bar).
+    pub enum ButtonIconPosition {
+        Leading = 0 => "leading",
+        Top = 1 => "top",
     }
 }
 

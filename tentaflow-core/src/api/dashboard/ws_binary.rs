@@ -273,6 +273,8 @@ pub async fn handle_ws_connection<S>(
     // Org context jest staly dla sesji (zalezy tylko od user_id) - rozwiazywany
     // raz per polaczenie i cache'owany. Zewnetrzny Option = "czy juz rozwiazano".
     let mut cached_org_context: Option<Option<crate::services::rbac::OrgContext>> = None;
+    // The same org, once resolved, for the collab gate of browser opens.
+    let session_org: Arc<std::sync::OnceLock<Option<String>>> = Arc::default();
 
     // Writer-task: jedyny wlasciciel sinka. Kanal control ma bezwzgledny
     // priorytet nad kolejka media; shutdown przychodzi z petli odczytu.
@@ -468,8 +470,13 @@ pub async fn handle_ws_connection<S>(
     // this socket goes through its ordered outbox, drained here as unsolicited
     // `UiChannelEnvelope` frames (correlation 0 - the envelope carries its own).
     let ui_user = user_id.clone().filter(|_| is_authenticated);
+    // An outbox that must end the socket (a reserve or ledger overflow)
+    // closes and names its code; the drain then closes the WebSocket with it
+    // and the browser reconnects and resyncs.
     if let Some(uid) = ui_user.as_deref() {
-        let outbox = app_state.ui_sessions.register(connection_id, uid, is_admin);
+        let outbox = app_state
+            .ui_sessions
+            .register(connection_id, uid, is_admin, Arc::clone(&session_org));
         let tx_ui = control_tx.clone();
         tokio::spawn(async move {
             while let Some(bytes) = outbox.next_encoded().await {
@@ -483,8 +490,65 @@ pub async fn handle_ws_connection<S>(
                 .await
                 .is_err()
                 {
-                    break;
+                    return;
                 }
+            }
+            if let Some((code, reason)) = outbox.close_code() {
+                let _ = tx_ui
+                    .send(ControlFrame::Raw(Message::Close(Some(close_frame(code, reason)))))
+                    .await;
+            }
+        });
+    }
+
+    // Collab rooms of the same connection: frames of the rooms it joined,
+    // drained from its own bounded outbox as `CollabEnvelope`. Browser opens
+    // go through the UI session's registry and the addon gate.
+    if let Some(uid) = ui_user.as_deref() {
+        let outbox = crate::collab::global().register_connection(connection_id, uid);
+        if let Some(opens) = app_state.ui_sessions.opens(connection_id) {
+            let gate_state = Arc::clone(&app_state);
+            let gate_user = uid.to_owned();
+            let gate_org = Arc::clone(&session_org);
+            let gate: crate::collab::handles::OpenGate = Arc::new(move |addon_id: &str| {
+                // The org of this session, as its UI calls carry it: not
+                // resolved (yet, or by an error) or none refuses. The
+                // addon's pool serves this org with workers of its own.
+                let org = gate_org.get().cloned().flatten()?;
+                crate::addon::host_functions::collab::browser_open_gate(
+                    &gate_state.db,
+                    Some(&gate_state.router),
+                    &gate_user,
+                    is_admin,
+                    &org,
+                    addon_id,
+                )
+            });
+            let org_of_session = Arc::clone(&session_org);
+            let org: crate::collab::handles::SessionOrg =
+                Arc::new(move || org_of_session.get().cloned().flatten());
+            crate::collab::global().attach_browser(connection_id, opens, gate, org);
+        }
+        let tx_collab = control_tx.clone();
+        tokio::spawn(async move {
+            while let Some(bytes) = outbox.next().await {
+                if send_body(
+                    &tx_collab,
+                    0,
+                    tentaflow_protocol::envelope::message_kind::META_HEARTBEAT,
+                    &Mb::CollabEnvelope(bytes),
+                    EnvelopeFlags::empty(),
+                )
+                .await
+                .is_err()
+                {
+                    return;
+                }
+            }
+            if let Some((code, reason)) = outbox.close_code() {
+                let _ = tx_collab
+                    .send(ControlFrame::Raw(Message::Close(Some(close_frame(code, reason)))))
+                    .await;
             }
         });
     }
@@ -663,6 +727,7 @@ pub async fn handle_ws_connection<S>(
                             .await;
                             match resolved {
                                 Ok(Ok(ctx)) => {
+                                    let _ = session_org.set(Some(ctx.org_id.clone()));
                                     cached_org_context = Some(Some(ctx.clone()));
                                     Some(ctx)
                                 }
@@ -679,6 +744,7 @@ pub async fn handle_ws_connection<S>(
                                         "binary-WS: user '{}' has no org membership - org_context=None",
                                         uid
                                     );
+                                    let _ = session_org.set(None);
                                     cached_org_context = Some(None);
                                     None
                                 }
@@ -699,6 +765,7 @@ pub async fn handle_ws_connection<S>(
                             }
                         }
                         _ => {
+                            let _ = session_org.set(None);
                             cached_org_context = Some(None);
                             None
                         }
@@ -773,6 +840,28 @@ pub async fn handle_ws_connection<S>(
                         None => Err(tentaflow_protocol::ProtocolError::new(
                             ProtocolErrorCode::AuthRequired,
                             "UI channel requires a user session",
+                        )),
+                    };
+                    if let Err(error) = result {
+                        let _ = send_protocol_error(
+                            &control_tx,
+                            envelope.correlation_id,
+                            error.code,
+                            &error.message,
+                        )
+                        .await;
+                    }
+                    continue;
+                }
+
+                // Collab room frames take the same path: no dispatch slot, no
+                // transport response, applied and fanned out within the frame.
+                if let MessageBody::CollabCbor(cbor) = &body {
+                    let result = match ui_user.as_deref() {
+                        Some(_) => dispatch::collab::handle_collab_frame(connection_id, cbor),
+                        None => Err(tentaflow_protocol::ProtocolError::new(
+                            ProtocolErrorCode::AuthRequired,
+                            "collab channel requires a user session",
                         )),
                     };
                     if let Err(error) = result {
@@ -1089,6 +1178,9 @@ pub async fn handle_ws_connection<S>(
     // calls told to stop before the session (and its outbox) goes away.
     dispatch::ui_lanes::global().drop_connection(connection_id);
     app_state.ui_sessions.remove(connection_id);
+    crate::collab::global().drop_connection(connection_id);
+    // Chunks of its unfinished uploads can no longer arrive.
+    crate::addon::files::store::release_connection(connection_id);
 
     debug!("binary-WS: polaczenie zamkniete");
 }

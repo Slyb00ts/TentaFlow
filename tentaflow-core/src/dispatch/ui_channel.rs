@@ -30,7 +30,7 @@ use crate::addon::ui_session::{
     SessionError, SessionRegistry, UiCallKind, UiCallStamp, HOST_COMPLETION_PARAM,
 };
 use crate::addon::ui_stream::StreamCompletion;
-use crate::addon::CallDeadlineExceeded;
+use crate::addon::{AddonUnloaded, CallDeadlineExceeded, RuntimeState, PANEL_OPEN_SWAP_WAIT};
 
 /// Runs a blocking section (synchronous WASM addon call) without starving the
 /// async runtime. On a multi-threaded tokio worker it yields via
@@ -93,12 +93,22 @@ pub(crate) fn handle_ui_frame(
         UiPayload::PanelClose(close) => {
             // A close for a panel or epoch this connection no longer has is
             // a page catching up with a reset or reconnect: nothing to do.
-            state.ui_sessions.close_panel(
-                caller.connection_id,
-                &close.addon_id,
-                &close.panel_id,
-                close.panel_epoch,
-            );
+            // A page that gave up an open before it learned the epoch names
+            // the open by its intent instead.
+            match close.open_intent {
+                Some(open_intent) => state.ui_sessions.close_panel_by_intent(
+                    caller.connection_id,
+                    &close.addon_id,
+                    &close.panel_id,
+                    open_intent,
+                ),
+                None => state.ui_sessions.close_panel(
+                    caller.connection_id,
+                    &close.addon_id,
+                    &close.panel_id,
+                    close.panel_epoch,
+                ),
+            };
             Ok(())
         }
         UiPayload::PanelReady(ready) => {
@@ -106,6 +116,12 @@ pub(crate) fn handle_ui_frame(
             Ok(())
         }
         UiPayload::Action(action) => submit_action(state, lanes, caller, intent, action),
+        // No addon has a client module before Core serves them, so no page
+        // has a server function to call.
+        UiPayload::ServerCall(call) => Err(ProtocolError::bad_request(format!(
+            "ServerCall {} refused: addon {} declares no server functions",
+            call.name, call.addon_id
+        ))),
         other => Err(ProtocolError::bad_request(format!(
             "tag 0x{:04X} is addon->frontend only and cannot be sent from the browser",
             other.tag().as_u16()
@@ -138,7 +154,7 @@ fn push(registry: &SessionRegistry, connection_id: u64, item: OutboxItem, comple
 /// and enabled, and visible to the user the same way the launcher filters its
 /// tiles (admins see every addon). Actions need a panel open under its
 /// current epoch, so this gate covers them as well.
-fn may_open_addon(state: &AppState, caller: &UiCaller, addon_id: &str) -> bool {
+pub(super) fn may_open_addon(state: &AppState, caller: &UiCaller, addon_id: &str) -> bool {
     match crate::db::repository::get_addon(&state.db, addon_id) {
         Ok(Some(addon)) if addon.is_enabled => {}
         Ok(_) => return false,
@@ -183,25 +199,82 @@ fn submit_panel_open(
     intent: u64,
     open: PanelOpen,
 ) -> Result<(), ProtocolError> {
+    match admit_panel_open(state, caller, intent, &open)? {
+        Some(admitted) => open_admitted_panel(state, lanes, caller, intent, open, admitted),
+        None => Ok(()),
+    }
+}
+
+/// What the admission of a `PanelOpen` read: where the addon's runtime was
+/// and the session's organization, which the open runs in.
+struct AdmittedOpen {
+    runtime: Option<RuntimeState>,
+    org_id: String,
+}
+
+/// The checks a `PanelOpen` passes before its epoch exists; a refusal is
+/// answered here and gives `None`.
+fn admit_panel_open(
+    state: &AppState,
+    caller: &UiCaller,
+    intent: u64,
+    open: &PanelOpen,
+) -> Result<Option<AdmittedOpen>, ProtocolError> {
     if state.ui_sessions.get(caller.connection_id).is_none() {
         return Err(ProtocolError::bad_request(
             "no UI session on this connection",
         ));
     }
     // A missing, disabled and hidden addon get the same answer, so the page
-    // learns nothing about addons it may not see.
-    if !may_open_addon(state, caller, &open.addon_id) {
+    // learns nothing about addons it may not see; so does a session without
+    // an organization, which no executor serves.
+    let org_id = caller.org_id.clone();
+    if org_id.is_none() || !may_open_addon(state, caller, &open.addon_id) {
         tracing::debug!(addon = %open.addon_id, conn_id = caller.connection_id, "PanelOpen refused");
         refuse_panel_open(
             &state.ui_sessions,
             caller.connection_id,
-            &open,
+            open,
             intent,
             ErrorCode::UnknownPanel,
             "panel not available",
         );
-        return Ok(());
+        return Ok(None);
     }
+    // A runtime that failed to come back after a swap opens no panel until
+    // a registration succeeds; one being removed opens none at all.
+    let runtime = state
+        .addon_manager
+        .as_ref()
+        .and_then(|mgr| mgr.runtime_state(&open.addon_id));
+    if matches!(runtime, Some(RuntimeState::Failed | RuntimeState::Removed)) {
+        refuse_panel_open(
+            &state.ui_sessions,
+            caller.connection_id,
+            open,
+            intent,
+            ErrorCode::AddonUnloaded,
+            "addon unloaded",
+        );
+        return Ok(None);
+    }
+    Ok(org_id.map(|org_id| AdmittedOpen { runtime, org_id }))
+}
+
+/// Registers the epoch of an admitted `PanelOpen` and queues it on its
+/// panel's lane, unless the addon was disabled since its admission.
+fn open_admitted_panel(
+    state: &Arc<AppState>,
+    lanes: &Arc<UiLanes>,
+    caller: &UiCaller,
+    intent: u64,
+    open: PanelOpen,
+    admitted: AdmittedOpen,
+) -> Result<(), ProtocolError> {
+    let AdmittedOpen {
+        runtime,
+        org_id: caller_org,
+    } = admitted;
     // The session and epoch exist from this moment, so a close or a second
     // open sent before the addon answered already refers to them.
     let epoch =
@@ -223,15 +296,51 @@ fn submit_panel_open(
             }
             Err(e) => return Err(ProtocolError::bad_request(e.to_string())),
         };
+    // A disable or removal that ran since the check above closed the panels
+    // it found; this epoch registered after it, so it is read again now (both
+    // mark the runtime before they close them).
+    let now = state
+        .addon_manager
+        .as_ref()
+        .and_then(|mgr| mgr.runtime_state(&open.addon_id));
+    if matches!(now, Some(RuntimeState::Failed | RuntimeState::Removed)) {
+        fail_panel_open(
+            &state.ui_sessions,
+            caller.connection_id,
+            &open.addon_id,
+            &open.panel_id,
+            epoch,
+            intent,
+            ErrorCode::AddonUnloaded,
+            "addon unloaded",
+        );
+        return Ok(());
+    }
+    if now == Some(RuntimeState::Disabled) || !may_open_addon(state, caller, &open.addon_id) {
+        fail_panel_open(
+            &state.ui_sessions,
+            caller.connection_id,
+            &open.addon_id,
+            &open.panel_id,
+            epoch,
+            intent,
+            ErrorCode::UnknownPanel,
+            "panel not available",
+        );
+        return Ok(());
+    }
     // Recorded before the addon runs, so the shell it renders gets the texts
-    // of the page's language. The i18n loader validates the tag and falls
+    // of the page's language and its collections start from what the page
+    // holds. The i18n loader validates the tag and falls
     // back to English for anything it does not know.
-    state.ui_sessions.set_panel_locale(
+    state.ui_sessions.set_panel_context(
         caller.connection_id,
         &open.addon_id,
         &open.panel_id,
         epoch,
+        intent,
         &open.ctx.locale,
+        &open.ctx.collection_cursors,
     );
     tracing::debug!(
         addon = %open.addon_id,
@@ -242,8 +351,14 @@ fn submit_panel_open(
     );
 
     let ticket = LaneTicket::new();
+    // Pinned to the code it was admitted under; an open admitted while the
+    // runtime is being swapped is pinned once the swap ended.
+    if let (Some(mgr), None) = (state.addon_manager.as_ref(), runtime) {
+        ticket.pin(mgr.code_generation(&open.addon_id));
+    }
     let stamp = UiCallStamp {
         connection_id: caller.connection_id,
+        org_id: caller_org.clone(),
         panel_id: open.panel_id.clone(),
         panel_epoch: epoch,
         intent,
@@ -273,6 +388,9 @@ fn submit_panel_open(
             reject: Box::new(move |why| {
                 let (code, message) = match why {
                     Rejection::RateLimited => (ErrorCode::RateLimited, "panel lane is full"),
+                    Rejection::Expired => {
+                        (ErrorCode::QueueWaitExpired, "panel open waited too long to start")
+                    }
                     Rejection::Superseded | Rejection::Unavailable => {
                         (ErrorCode::InternalError, "panel open could not run")
                     }
@@ -337,6 +455,55 @@ fn fail_panel_open(
 /// panel for this connection.
 fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: UiCallStamp) {
     let (epoch, intent) = (stamp.panel_epoch, stamp.intent);
+    let fail = |code: ErrorCode, message: &str| {
+        fail_panel_open(
+            &state.ui_sessions,
+            caller.connection_id,
+            &open.addon_id,
+            &open.panel_id,
+            epoch,
+            intent,
+            code,
+            message,
+        )
+    };
+    // A panel closed while the job waited (`PanelClose`, a newer open, an
+    // update of its addon) is not opened; checked again after a swap wait.
+    let still_open = || {
+        state.ui_sessions.get(caller.connection_id).is_some_and(|c| {
+            c.lock()
+                .panel_at_epoch(&open.addon_id, &open.panel_id, epoch)
+                .is_ok()
+        })
+    };
+    // An open pinned to the code it was admitted under hears that the code
+    // went away before it hears of its panel: a swap closes the panel when
+    // it begins (the runtime is then `updating`) and moves the code later.
+    let pinned = stamp.ticket.pinned().is_some();
+    if code_moved(state, &open.addon_id, &stamp.ticket)
+        || (pinned && runtime_gone(state, &open.addon_id))
+    {
+        fail(ErrorCode::AddonUnloaded, "addon unloaded");
+        return;
+    }
+    if !still_open() {
+        fail(ErrorCode::StalePanelEpoch, "panel closed before it opened");
+        return;
+    }
+    if let (Some(mgr), false) = (state.addon_manager.as_ref(), pinned) {
+        // Admitted during a swap: waits for it, then runs the code it left.
+        match mgr.wait_runtime(&open.addon_id, PANEL_OPEN_SWAP_WAIT) {
+            None => stamp.ticket.pin(mgr.code_generation(&open.addon_id)),
+            Some(_) => {
+                fail(ErrorCode::AddonUnloaded, "addon unloaded");
+                return;
+            }
+        }
+        if !still_open() {
+            fail(ErrorCode::StalePanelEpoch, "panel closed before it opened");
+            return;
+        }
+    }
     let started = Instant::now();
     let outcome = open_in_addon(state, caller, open, stamp.clone());
     ui_lanes::record_handler_duration(
@@ -350,34 +517,43 @@ fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: 
         return;
     }
     let failure = match outcome {
-        Err(message) => Some(message),
+        Err(failure) => Some(failure),
         Ok(()) => {
-            let shell = state
-                .ui_sessions
-                .get(caller.connection_id)
-                .is_some_and(|c| c.lock().is_shell_registered(&open.addon_id, &open.panel_id));
-            // An addon that rendered no shell would leave a blank panel.
-            (!shell).then(|| {
-                format!(
-                    "addon '{}' opened panel '{}' but rendered no shell",
-                    open.addon_id, open.panel_id
-                )
-            })
+            // The open counts only when its own epoch committed a shell: a
+            // panel closed or reopened meanwhile is stale, and one still
+            // opening was left without a shell (a blank panel).
+            let (ready, open_now) = state.ui_sessions.get(caller.connection_id).map_or(
+                (false, false),
+                |c| {
+                    let session = c.lock();
+                    (
+                        session.is_ready_at(&open.addon_id, &open.panel_id, epoch),
+                        session
+                            .panel_at_epoch(&open.addon_id, &open.panel_id, epoch)
+                            .is_ok(),
+                    )
+                },
+            );
+            match (ready, open_now) {
+                (true, _) => None,
+                (false, true) => Some((
+                    ErrorCode::InternalError,
+                    format!(
+                        "addon '{}' opened panel '{}' but rendered no shell",
+                        open.addon_id, open.panel_id
+                    ),
+                )),
+                (false, false) => Some((
+                    ErrorCode::StalePanelEpoch,
+                    "panel closed while it opened".to_owned(),
+                )),
+            }
         }
     };
     match failure {
-        Some(message) => {
+        Some((code, message)) => {
             tracing::warn!(addon = %open.addon_id, panel = %open.panel_id, "panel open failed: {message}");
-            fail_panel_open(
-                &state.ui_sessions,
-                caller.connection_id,
-                &open.addon_id,
-                &open.panel_id,
-                epoch,
-                intent,
-                ErrorCode::InternalError,
-                &message,
-            );
+            fail(code, &message);
         }
         None => {
             if let Some(connection) = state.ui_sessions.get(caller.connection_id) {
@@ -387,60 +563,43 @@ fn run_panel_open(state: &AppState, caller: &UiCaller, open: &PanelOpen, stamp: 
     }
 }
 
+/// Why an open failed, for the page's `PanelError`.
+type OpenFailure = (ErrorCode, String);
+
 fn open_in_addon(
     state: &AppState,
     caller: &UiCaller,
     open: &PanelOpen,
     stamp: UiCallStamp,
-) -> Result<(), String> {
+) -> Result<(), OpenFailure> {
     let addon_mgr = state
         .addon_manager
         .as_ref()
-        .ok_or_else(|| "addon manager not configured".to_owned())?;
+        .ok_or_else(|| (ErrorCode::InternalError, "addon manager not configured".to_owned()))?;
     let user_id = Some(caller.user_id.clone());
     let epoch = stamp.panel_epoch;
-    let start = || {
-        addon_mgr
-            .start_addon(&open.addon_id, user_id.clone(), caller.org_id.clone())
-            .map_err(|e| match e.downcast_ref::<crate::addon::AddonWireRevRefused>() {
-                // The page localizes this one by its stable prefix.
-                Some(refused) => refused.to_string(),
-                None => format!("failed to start addon '{}': {e}", open.addon_id),
-            })
-    };
-
-    if addon_mgr.has_running_instance(&open.addon_id) {
-        let opened = addon_mgr.call_panel_open(
+    // The organization the open was admitted in: only a worker of it renders
+    // the panel, built for it when it has none idle (the pool's lazy start).
+    let org_id = stamp.org_id.clone();
+    let open_once = |stamp: UiCallStamp| {
+        addon_mgr.call_panel_open(
             &open.addon_id,
             &open.panel_id,
             epoch,
             user_id.clone(),
-            Some(stamp),
-            Some(&open.ctx),
-        );
-        if needs_restart(&open.addon_id, opened)? {
-            addon_mgr
-                .stop_addon_instances(&open.addon_id)
-                .map_err(|e| format!("failed to restart addon '{}': {e}", open.addon_id))?;
-            start()?;
-        }
-        return Ok(());
-    }
-
-    start()?;
-    // on_start never receives the host-assigned epoch; on_panel_open is the
-    // render entry that does, so a cold start still paints this panel.
-    addon_mgr
-        .call_panel_open(
-            &open.addon_id,
-            &open.panel_id,
-            epoch,
-            user_id,
+            &org_id,
             Some(stamp),
             Some(&open.ctx),
         )
-        .map(|_| ())
-        .map_err(|e| panel_open_failure(&open.addon_id, &e))
+    };
+    let opened = open_once(stamp.clone());
+    if needs_restart(&open.addon_id, opened)? {
+        // An addon without `on_panel_open` paints from `on_start`: the
+        // organization's idle workers go, so a fresh one renders this panel.
+        addon_mgr.retire_idle_workers(&open.addon_id, &org_id);
+        open_once(stamp).map_err(|e| panel_open_failure(&open.addon_id, &e))?;
+    }
+    Ok(())
 }
 
 /// Whether a running addon must be restarted to paint the panel. Only an
@@ -448,7 +607,7 @@ fn open_in_addon(
 /// alone. A handler that failed is not that case: restarting would take the
 /// addon from every other panel and job for one connection's error, so the
 /// failure goes to the page as `PanelError`.
-fn needs_restart(addon_id: &str, opened: anyhow::Result<bool>) -> Result<bool, String> {
+fn needs_restart(addon_id: &str, opened: anyhow::Result<bool>) -> Result<bool, OpenFailure> {
     opened
         .map(|has_handler| !has_handler)
         .map_err(|e| panel_open_failure(addon_id, &e))
@@ -459,11 +618,20 @@ fn needs_restart(addon_id: &str, opened: anyhow::Result<bool>) -> Result<bool, S
 /// guest trap's top context is only "error while executing at wasm
 /// backtrace", and the cause (fuel exhausted, out of memory, `unreachable`
 /// after a guest panic) sits below it.
-fn panel_open_failure(addon_id: &str, error: &anyhow::Error) -> String {
-    match error.downcast_ref::<crate::addon::PanelOpenSignatureUnsupported>() {
+fn panel_open_failure(addon_id: &str, error: &anyhow::Error) -> OpenFailure {
+    if error.downcast_ref::<AddonUnloaded>().is_some() {
+        return (ErrorCode::AddonUnloaded, error.to_string());
+    }
+    // The worker the open needed was refused at its start: the page
+    // localizes this one by its stable prefix.
+    if let Some(refused) = error.downcast_ref::<crate::addon::AddonWireRevRefused>() {
+        return (ErrorCode::InternalError, refused.to_string());
+    }
+    let message = match error.downcast_ref::<crate::addon::PanelOpenSignatureUnsupported>() {
         Some(unsupported) => unsupported.to_string(),
         None => format!("on_panel_open failed for addon '{addon_id}': {error:#}"),
-    }
+    };
+    (ErrorCode::InternalError, message)
 }
 
 fn note_panel_ready(registry: &SessionRegistry, caller: &UiCaller, ready: &PanelReady) {
@@ -566,6 +734,29 @@ fn submit_action(
         .ui_sessions
         .get(caller.connection_id)
         .ok_or_else(|| ProtocolError::bad_request("no UI session on this connection"))?;
+    // A swap in progress or a failed one closed the panel; the page hears
+    // why, not that the panel is unknown.
+    if runtime_gone(state, &action.addon_id) {
+        push_ack(
+            &state.ui_sessions,
+            caller.connection_id,
+            intent,
+            &action,
+            rejected(ErrorCode::AddonUnloaded, "addon unloaded"),
+        );
+        return Ok(());
+    }
+    // No executor serves a session without an organization.
+    let Some(caller_org) = caller.org_id.clone() else {
+        push_ack(
+            &state.ui_sessions,
+            caller.connection_id,
+            intent,
+            &action,
+            rejected(ErrorCode::UnknownPanel, "panel not available"),
+        );
+        return Ok(());
+    };
     let lane = {
         let session = connection.lock();
         session
@@ -599,10 +790,14 @@ fn submit_action(
         );
         return Ok(());
     }
-
+    // An action runs on the code its panel was opened with.
     let ticket = LaneTicket::new();
+    if let Some(mgr) = state.addon_manager.as_ref() {
+        ticket.pin(mgr.code_generation(&action.addon_id));
+    }
     let stamp = UiCallStamp {
         connection_id: caller.connection_id,
+        org_id: caller_org.clone(),
         panel_id: action.panel_id.clone(),
         panel_epoch: action.panel_epoch,
         intent,
@@ -638,6 +833,9 @@ fn submit_action(
                     Rejection::RateLimited => ActionStatus::RateLimited {
                         retry_after_ms: RATE_LIMIT_RETRY_MS,
                     },
+                    Rejection::Expired => {
+                        rejected(ErrorCode::QueueWaitExpired, "action waited too long to start")
+                    }
                     Rejection::Unavailable => ActionStatus::Error {
                         error_code: ErrorCode::InternalError.as_u16(),
                         message: "action could not run".to_owned(),
@@ -654,6 +852,24 @@ fn submit_action(
         },
     );
     Ok(())
+}
+
+/// Whether the addon's runtime is being swapped or failed to come back.
+fn runtime_gone(state: &AppState, addon_id: &str) -> bool {
+    state
+        .addon_manager
+        .as_ref()
+        .is_some_and(|mgr| mgr.runtime_state(addon_id).is_some())
+}
+
+/// Whether the addon's code changed since the call was pinned at
+/// admission. Read before the panel: a swap also closes the panel, and the
+/// page must hear that its call met unloaded code, not a missing panel.
+fn code_moved(state: &AppState, addon_id: &str, ticket: &LaneTicket) -> bool {
+    match (state.addon_manager.as_ref(), ticket.pinned()) {
+        (Some(mgr), Some(pin)) => mgr.code_generation(addon_id) != pin,
+        _ => false,
+    }
 }
 
 fn lane_metric(lane: ActionLane) -> &'static str {
@@ -675,6 +891,17 @@ fn run_action(state: &AppState, user_id: &str, action: &Action, stamp: UiCallSta
             intent,
             action,
             rejected(ErrorCode::ActionSuperseded, "superseded by a newer call"),
+        );
+        return;
+    }
+    if runtime_gone(state, &action.addon_id) || code_moved(state, &action.addon_id, &stamp.ticket)
+    {
+        push_ack(
+            registry,
+            connection_id,
+            intent,
+            action,
+            rejected(ErrorCode::AddonUnloaded, "addon unloaded"),
         );
         return;
     }
@@ -734,6 +961,9 @@ fn run_action(state: &AppState, user_id: &str, action: &Action, stamp: UiCallSta
     } else {
         match result {
             Ok(_) => ActionStatus::Ok,
+            Err(e) if e.downcast_ref::<AddonUnloaded>().is_some() => {
+                rejected(ErrorCode::AddonUnloaded, "addon unloaded")
+            }
             Err(e) if e.downcast_ref::<CallDeadlineExceeded>().is_some() => {
                 // The page shows a toast for this code; the lane moves on only
                 // now that the call has returned.
@@ -858,6 +1088,7 @@ fn completion_stamp(
         .ok()?;
     let stamp = UiCallStamp {
         connection_id: done.connection_id,
+        org_id: done.org_id.clone(),
         panel_id: done.panel_id.clone(),
         panel_epoch: done.panel_epoch,
         intent: done.binding_intent.max(session.last_completed_intent()),
@@ -977,11 +1208,13 @@ mod tests {
     fn setup() -> (Arc<AppState>, Arc<UiLanes>, UiCaller, Arc<UiOutbox>) {
         let state = AppState::for_test();
         install(&state, "contacts", true, false);
-        let outbox = state.ui_sessions.register(CONN, "user-1", false);
+        let outbox = state
+            .ui_sessions
+            .register(CONN, "user-1", false, SessionRegistry::test_org());
         let caller = UiCaller {
             connection_id: CONN,
             user_id: "user-1".into(),
-            org_id: None,
+            org_id: Some(crate::services::org::DEFAULT_ORG_ID.into()),
             is_admin: false,
         };
         (state, Arc::new(UiLanes::default()), caller, outbox)
@@ -1050,6 +1283,7 @@ mod tests {
             panel_id: "main".into(),
             panel_epoch: epoch,
             reason: CloseReason::UserNavigated,
+            open_intent: None,
         }))
     }
 
@@ -1402,6 +1636,7 @@ mod tests {
         let epoch = open_with_actions(&state, &[("save", ActionLane::Serial)]);
         let stamp = UiCallStamp {
             connection_id: CONN,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             panel_id: "main".into(),
             panel_epoch: epoch,
             intent: 31,
@@ -1464,6 +1699,7 @@ mod tests {
         StreamCompletion {
             addon_id: "contacts".into(),
             connection_id: CONN,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             panel_id: "main".into(),
             panel_epoch: epoch,
             binding_intent: 40,
@@ -1587,11 +1823,14 @@ mod tests {
             Arc::get_mut(&mut state)
                 .expect("test state is not shared yet")
                 .addon_manager = Some(Arc::clone(&manager));
-            let outbox = state.ui_sessions.register(CONN, "user-1", false);
+            let outbox =
+                state
+                    .ui_sessions
+                    .register(CONN, "user-1", false, SessionRegistry::test_org());
             let caller = UiCaller {
                 connection_id: CONN,
                 user_id: "user-1".into(),
-                org_id: None,
+                org_id: Some(crate::services::org::DEFAULT_ORG_ID.into()),
                 is_admin: false,
             };
             let lanes = Arc::new(UiLanes::default());
@@ -1662,7 +1901,7 @@ mod tests {
             let caller = UiCaller {
                 connection_id: CONN,
                 user_id: "user-1".into(),
-                org_id: None,
+                org_id: Some(crate::services::org::DEFAULT_ORG_ID.into()),
                 is_admin: false,
             };
             let open = match minicbor::decode::<UiPayload>(&panel_open("contacts", "main")) {
@@ -1671,6 +1910,7 @@ mod tests {
             };
             let stamp = UiCallStamp {
                 connection_id: CONN,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
                 panel_id: "main".into(),
                 panel_epoch: 1,
                 intent: 1,
@@ -1689,6 +1929,118 @@ mod tests {
         });
     }
 
+    /// Regression (round 5): with `max_concurrency = 1` and the only worker
+    /// lent out, a second `PanelOpen` of the same organization pre-started
+    /// the addon, hit the cap and answered `InternalError`. It waits for the
+    /// worker like any call and opens.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_panel_open_at_the_cap_waits_for_the_busy_worker() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (state, manager, caller, _outbox) = live_addon_state();
+            crate::addon::deadline_fixture::set_cap(&state.db, "contacts", 1);
+            let org = crate::services::org::DEFAULT_ORG_ID;
+            let busy = crate::addon::deadline_fixture::lend(&manager, "contacts", org);
+            assert!(!busy.1, "the only counted worker");
+            let returner = {
+                let manager = Arc::clone(&manager);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    crate::addon::deadline_fixture::give_back(&manager, "contacts", busy);
+                })
+            };
+            let stamp = UiCallStamp {
+                connection_id: caller.connection_id,
+                org_id: org.into(),
+                panel_id: "main".into(),
+                panel_epoch: 1,
+                intent: 1,
+                kind: UiCallKind::PanelOpen,
+                lane: ActionLane::Serial,
+                action_id: None,
+                ticket: LaneTicket::new(),
+            };
+
+            let opened = open_in_addon(&state, &caller, &decoded_open("contacts", "main"), stamp);
+            returner.join().unwrap();
+            assert_eq!(opened, Ok(()));
+            state.ui_sessions.remove(caller.connection_id);
+        });
+    }
+
+    /// An action admitted before its addon's code was swapped never runs
+    /// on the new code, not even its `on_start`: the cold start refuses it
+    /// `AddonUnloaded` before building a worker (the new `on_start` traps,
+    /// which would answer an internal error instead).
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_action_admitted_before_a_code_swap_is_refused_addon_unloaded() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let mut state = AppState::for_test();
+            crate::addon::deadline_fixture::install(&state.db, "contacts");
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = Arc::new(
+                crate::addon::AddonManager::new(state.db.clone(), cipher).expect("addon manager"),
+            );
+            Arc::get_mut(&mut state)
+                .expect("test state is not shared yet")
+                .addon_manager = Some(Arc::clone(&manager));
+            let outbox =
+                state
+                    .ui_sessions
+                    .register(CONN, "user-1", false, SessionRegistry::test_org());
+            manager.start_addon("contacts", None, None).expect("running addon");
+            let epoch = open_with_actions(&state, &[("quick", ActionLane::Serial)]);
+            let ticket = LaneTicket::new();
+            ticket.pin(manager.code_generation("contacts"));
+            let stamp = UiCallStamp {
+                connection_id: CONN,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+                panel_id: "main".into(),
+                panel_epoch: epoch,
+                intent: 1,
+                kind: UiCallKind::Action,
+                lane: ActionLane::Serial,
+                action_id: Some("quick".into()),
+                ticket,
+            };
+            let quick = match minicbor::decode::<UiPayload>(&action(epoch, "quick")) {
+                Ok(UiPayload::Action(action)) => action,
+                other => panic!("expected Action, got {other:?}"),
+            };
+
+            crate::addon::deadline_fixture::replace_code(
+                "contacts",
+                &crate::addon::deadline_fixture::slow_addon_wat().replace(
+                    "(func (export \"dealloc\") (param i32 i32))",
+                    "(func (export \"dealloc\") (param i32 i32))\n  \
+                     (func (export \"on_start\") (result i32) unreachable)",
+                ),
+            );
+            crate::addon::deadline_fixture::swap_code(&manager, "contacts");
+            run_action(&state, "user-1", &quick, stamp);
+            assert!(crate::addon::deadline_fixture::pooled(&manager, "contacts").is_empty());
+
+            assert!(matches!(
+                ack_status(&drain(&outbox).pop().unwrap()),
+                ActionStatus::Rejected { error_code, .. }
+                    if *error_code == ErrorCode::AddonUnloaded.as_u16()
+            ));
+        });
+    }
+
     /// A failed `on_panel_open` becomes the page's `PanelError` and never a
     /// restart; only an addon without the export is restarted.
     #[test]
@@ -1698,12 +2050,15 @@ mod tests {
         let trap = needs_restart("notes", Err(anyhow::anyhow!("wasm trap: unreachable")));
         assert_eq!(
             trap,
-            Err("on_panel_open failed for addon 'notes': wasm trap: unreachable".into())
+            Err((
+                ErrorCode::InternalError,
+                "on_panel_open failed for addon 'notes': wasm trap: unreachable".into()
+            ))
         );
         let unsupported = crate::addon::PanelOpenSignatureUnsupported {
             addon_id: "notes".into(),
         };
-        let shape = needs_restart("notes", Err(unsupported.clone().into())).unwrap_err();
+        let (_, shape) = needs_restart("notes", Err(unsupported.clone().into())).unwrap_err();
         assert_eq!(shape, unsupported.to_string());
         assert!(
             shape.starts_with("panel_open_signature_unsupported:"),
@@ -1778,5 +2133,270 @@ mod tests {
             "{:?}",
             ack_status(&env)
         );
+    }
+
+    /// The slow test addon installed as `contacts` with a live manager, on
+    /// the process-wide session registry an update and a disable close
+    /// panels in; `conn` is a connection id no other test uses.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn live_addon_state() -> (Arc<AppState>, Arc<crate::addon::AddonManager>, UiCaller, Arc<UiOutbox>) {
+        let mut state = AppState::for_test();
+        crate::addon::deadline_fixture::install(&state.db, "contacts");
+        let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+        let manager = Arc::new(
+            crate::addon::AddonManager::new(state.db.clone(), cipher).expect("addon manager"),
+        );
+        {
+            let shared = Arc::get_mut(&mut state).expect("test state is not shared yet");
+            shared.addon_manager = Some(Arc::clone(&manager));
+            shared.ui_sessions = Arc::clone(
+                crate::addon::ui_session::global_registry().expect("global registry"),
+            );
+        }
+        let conn = uuid::Uuid::new_v4().as_u64_pair().0 | 1 << 63;
+        let outbox = state
+            .ui_sessions
+            .register(conn, "user-1", false, SessionRegistry::test_org());
+        let caller = UiCaller {
+            connection_id: conn,
+            user_id: "user-1".into(),
+            org_id: Some(crate::services::org::DEFAULT_ORG_ID.into()),
+            is_admin: false,
+        };
+        (state, manager, caller, outbox)
+    }
+
+    fn decoded_open(addon_id: &str, panel_id: &str) -> PanelOpen {
+        match minicbor::decode::<UiPayload>(&panel_open(addon_id, panel_id)) {
+            Ok(UiPayload::PanelOpen(open)) => open,
+            other => panic!("expected PanelOpen, got {other:?}"),
+        }
+    }
+
+    /// A disable that runs between a `PanelOpen`'s admission and its epoch
+    /// leaves no live panel: the open is refused, never rendered.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_disable_racing_a_panel_open_leaves_no_live_panel() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (state, manager, caller, outbox) = live_addon_state();
+            let lanes = Arc::new(UiLanes::default());
+            let open = decoded_open("contacts", "main");
+
+            let admitted = admit_panel_open(&state, &caller, 1, &open)
+                .unwrap()
+                .expect("admitted while enabled");
+            assert!(manager.write_enabled("contacts", false).unwrap());
+            open_admitted_panel(&state, &lanes, &caller, 1, open, admitted).unwrap();
+
+            rt.block_on(async {
+                let env = next(&outbox).await;
+                assert_eq!(env.correlation_id, Some(1));
+                assert!(matches!(
+                    panel_error(&env).code,
+                    ErrorCode::UnknownPanel | ErrorCode::AddonUnloaded
+                ));
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            });
+            let connection = state.ui_sessions.get(caller.connection_id).unwrap();
+            assert!(connection.lock().get_panel("contacts", "main").is_none());
+            assert!(!manager.has_running_instance("contacts"));
+            state.ui_sessions.remove(caller.connection_id);
+        });
+    }
+
+    /// Regression (round 4): an uninstall closed the panels before anything
+    /// marked the runtime, so a `PanelOpen` admitted before it and registered
+    /// after its panel close passed the recheck, borrowed a worker and
+    /// rendered a panel of an addon being removed. The removal marks the
+    /// runtime first: the open hears `AddonUnloaded` and leaves nothing live.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_panel_open_racing_an_uninstall_hears_addon_unloaded() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (state, manager, caller, outbox) = live_addon_state();
+            let lanes = Arc::new(UiLanes::default());
+            let open = decoded_open("contacts", "main");
+            let admitted = admit_panel_open(&state, &caller, 1, &open)
+                .unwrap()
+                .expect("admitted before the uninstall");
+
+            // The uninstall stops at its first database write, after it took
+            // the runtime down and before the row is gone.
+            let code = manager.code_generation("contacts");
+            let writer = state.db.write().unwrap();
+            let uninstall = std::thread::spawn({
+                let manager = Arc::clone(&manager);
+                move || manager.uninstall_instance("contacts")
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while manager.code_generation("contacts") == code {
+                assert!(Instant::now() < deadline, "the uninstall never began");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            open_admitted_panel(&state, &lanes, &caller, 1, open, admitted).unwrap();
+            let env = rt.block_on(async {
+                let env = tokio::time::timeout(Duration::from_secs(10), next(&outbox)).await;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                env
+            });
+            drop(writer);
+            let env = env.expect("the open is answered");
+            uninstall.join().unwrap().expect("uninstall");
+
+            assert_eq!(env.correlation_id, Some(1));
+            assert_eq!(panel_error(&env).code, ErrorCode::AddonUnloaded);
+            let connection = state.ui_sessions.get(caller.connection_id).unwrap();
+            assert!(connection.lock().get_panel("contacts", "main").is_none());
+            assert!(crate::addon::deadline_fixture::pooled(&manager, "contacts").is_empty());
+            state.ui_sessions.remove(caller.connection_id);
+        });
+    }
+
+    /// Calls admitted before a real update ran hear `AddonUnloaded`, though
+    /// the update also closed their panel: the pin is read before the panel.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn calls_queued_across_a_real_update_hear_addon_unloaded() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (state, manager, caller, outbox) = live_addon_state();
+            let conn = caller.connection_id;
+            manager.start_addon("contacts", None, None).expect("running addon");
+            let epoch = state.ui_sessions.open_panel(conn, "contacts", "main").unwrap();
+            state
+                .ui_sessions
+                .get(conn)
+                .unwrap()
+                .lock()
+                .register_shell(
+                    "contacts",
+                    "main",
+                    epoch,
+                    HashSet::new(),
+                    HashMap::from([("quick".to_string(), ActionLane::Serial)]),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .unwrap();
+            let side = state.ui_sessions.open_panel(conn, "contacts", "side").unwrap();
+            let pinned = |panel: &str, epoch: u64, intent: u64, kind: UiCallKind| {
+                let ticket = LaneTicket::new();
+                ticket.pin(manager.code_generation("contacts"));
+                UiCallStamp {
+                    connection_id: conn,
+                    org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+                    panel_id: panel.into(),
+                    panel_epoch: epoch,
+                    intent,
+                    kind,
+                    lane: ActionLane::Serial,
+                    action_id: (kind == UiCallKind::Action).then(|| "quick".into()),
+                    ticket,
+                }
+            };
+            let action_stamp = pinned("main", epoch, 1, UiCallKind::Action);
+            let open_stamp = pinned("side", side, 2, UiCallKind::PanelOpen);
+            let quick = match minicbor::decode::<UiPayload>(&action(epoch, "quick")) {
+                Ok(UiPayload::Action(action)) => action,
+                other => panic!("expected Action, got {other:?}"),
+            };
+
+            crate::addon::deadline_fixture::catalog_version(&state.db, "contacts", "2.0.0", "", true);
+            manager.update_instance("contacts", "2.0.0").expect("update");
+            assert_eq!(manager.runtime_state("contacts"), None);
+            drain(&outbox);
+
+            run_action(&state, "user-1", &quick, action_stamp);
+            assert!(matches!(
+                ack_status(&drain(&outbox).pop().unwrap()),
+                ActionStatus::Rejected { error_code, .. }
+                    if *error_code == ErrorCode::AddonUnloaded.as_u16()
+            ));
+            run_panel_open(&state, &caller, &decoded_open("contacts", "side"), open_stamp);
+            let env = drain(&outbox).pop().unwrap();
+            assert_eq!(env.correlation_id, Some(2));
+            assert_eq!(panel_error(&env).code, ErrorCode::AddonUnloaded);
+            state.ui_sessions.remove(conn);
+        });
+    }
+    /// Regression (round 3): an open pinned at admission that ran after an
+    /// update began (the runtime `updating`, its panel closed) but before
+    /// the code moved heard `StalePanelEpoch`. The runtime is read before
+    /// the panel, so it hears `AddonUnloaded`.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_pinned_open_inside_an_update_window_hears_addon_unloaded() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let (state, manager, caller, outbox) = live_addon_state();
+            let conn = caller.connection_id;
+            manager.start_addon("contacts", None, None).expect("running addon");
+            let epoch = state.ui_sessions.open_panel(conn, "contacts", "side").unwrap();
+            let pin = manager.code_generation("contacts");
+            let ticket = LaneTicket::new();
+            ticket.pin(pin);
+            let stamp = UiCallStamp {
+                connection_id: conn,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+                panel_id: "side".into(),
+                panel_epoch: epoch,
+                intent: 2,
+                kind: UiCallKind::PanelOpen,
+                lane: ActionLane::Serial,
+                action_id: None,
+                ticket,
+            };
+            crate::addon::deadline_fixture::catalog_version(&state.db, "contacts", "2.0.0", "", true);
+            drain(&outbox);
+
+            // The update stops at its first database write, after it closed
+            // the panels and before the code moves.
+            let writer = state.db.write().unwrap();
+            let update = std::thread::spawn({
+                let manager = Arc::clone(&manager);
+                move || manager.update_instance("contacts", "2.0.0")
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while manager.runtime_state("contacts") != Some(RuntimeState::Updating)
+                || state.ui_sessions.get(conn).unwrap().lock().get_panel("contacts", "side").is_some()
+            {
+                assert!(Instant::now() < deadline, "the update never began");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            run_panel_open(&state, &caller, &decoded_open("contacts", "side"), stamp);
+            assert_eq!(manager.code_generation("contacts"), pin, "ran inside the window");
+            drop(writer);
+            update.join().unwrap().expect("update");
+
+            let env = drain(&outbox)
+                .into_iter()
+                .find(|e| e.correlation_id == Some(2))
+                .expect("the open is answered");
+            assert_eq!(panel_error(&env).code, ErrorCode::AddonUnloaded);
+            state.ui_sessions.remove(conn);
+        });
     }
 }

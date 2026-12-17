@@ -211,6 +211,21 @@ pub enum LocalAction {
     /// instead of after its delay (a save shortcut saving the pending edit).
     /// A debounce that is not waiting is untouched.
     FlushDebounce,
+    /// Puts the resolved `value` in the place of the resolved `old` in the
+    /// array at `path` (open in the current tab). Sameness and the selection
+    /// id are those of `ListAdd`. When `value` is already in the array,
+    /// nothing moves; otherwise the first element that is the same as `old`
+    /// is replaced at its position; when `old` is absent or null, `value` is
+    /// added exactly as by `ListAdd` with `max_len`. With `select_path`,
+    /// `value`'s selection id is written there in every case. A null
+    /// `value` does nothing.
+    ListReplace {
+        path: StatePath,
+        old: BindRef,
+        value: BindRef,
+        max_len: u32,
+        select_path: Option<StatePath>,
+    },
 }
 
 wire_union_meta! {
@@ -265,6 +280,13 @@ wire_union_meta! {
             delta = 3: "i64",
         },
         FlushDebounce = 20 => "flush_debounce",
+        ListReplace = 21 => "list_replace" {
+            path = 1: "StatePath",
+            old = 2: "BindRef",
+            value = 3: "BindRef",
+            max_len = 4: "u32",
+            select_path = 5: "Option<StatePath>",
+        },
     }
 }
 
@@ -420,6 +442,22 @@ impl<C> Encode<C> for LocalAction {
                 w.end()
             }
             Self::FlushDebounce => UnionWriter::new(e, k::FlushDebounce, 0)?.end(),
+            Self::ListReplace {
+                path,
+                old,
+                value,
+                max_len,
+                select_path,
+            } => {
+                let mut w =
+                    UnionWriter::new(e, k::ListReplace, count(4, &[select_path.is_some()]))?;
+                w.field(k::ListReplace::path, path, ctx)?
+                    .field(k::ListReplace::old, old, ctx)?
+                    .field(k::ListReplace::value, value, ctx)?
+                    .field(k::ListReplace::max_len, max_len, ctx)?
+                    .opt(k::ListReplace::select_path, select_path, ctx)?;
+                w.end()
+            }
         }
     }
 }
@@ -510,6 +548,13 @@ impl<'b, C> Decode<'b, C> for LocalAction {
                 delta: r.req(k::ListMove::delta, "delta", ctx)?,
             },
             k::FlushDebounce => Self::FlushDebounce,
+            k::ListReplace => Self::ListReplace {
+                path: r.req(k::ListReplace::path, "path", ctx)?,
+                old: r.req(k::ListReplace::old, "old", ctx)?,
+                value: r.req(k::ListReplace::value, "value", ctx)?,
+                max_len: r.req(k::ListReplace::max_len, "max_len", ctx)?,
+                select_path: r.opt(k::ListReplace::select_path, ctx)?,
+            },
             other => return Err(r.unknown_variant(other)),
         };
         r.end()?;
@@ -542,6 +587,27 @@ pub enum Handler {
         lane: ActionLane,
         include_state: Vec<StatePath>,
     },
+    /// Runs the addon's `#[client]` handler `handler` (export
+    /// `tf_cli__<handler>`) in the browser. `include_state` values are taken
+    /// at the moment of the event, as for `Backend`.
+    Client {
+        handler: String,
+        params: CborMap,
+        include_state: Vec<StatePath>,
+    },
+}
+
+/// Longest `Handler::Client` handler name (`[a-z0-9_]{1,64}`).
+pub const CLIENT_HANDLER_NAME_MAX: usize = 64;
+
+/// True for a name of the `[a-z0-9_]{1,64}` grammar client handlers and
+/// server functions share.
+pub fn is_client_fn_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= CLIENT_HANDLER_NAME_MAX
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 wire_union_meta! {
@@ -562,6 +628,11 @@ wire_union_meta! {
             on_failure = 4: "Inline<FailurePolicy>",
             lane = 5: "Option<Enum<ActionLane>>" => "ActionLane::Serial",
             include_state = 6: "Option<Array<StatePath>>" => "[]",
+        },
+        Client = 3 => "client" {
+            handler = 1: "tstr",
+            params = 2: "CborMap",
+            include_state = 3: "Option<Array<StatePath>>" => "[]",
         },
     }
 }
@@ -632,6 +703,21 @@ impl<C> Encode<C> for Handler {
                 }
                 w.end()
             }
+            Self::Client {
+                handler,
+                params,
+                include_state,
+            } => {
+                use k::Client as f;
+                let n = count(2, &[!include_state.is_empty()]);
+                let mut w = UnionWriter::new(e, k::Client, n)?;
+                w.field(f::handler, handler, ctx)?
+                    .field(f::params, params, ctx)?;
+                if !include_state.is_empty() {
+                    w.field(f::include_state, include_state, ctx)?;
+                }
+                w.end()
+            }
         }
     }
 }
@@ -674,6 +760,19 @@ impl<'b, C> Decode<'b, C> for Handler {
                     )?,
                 }
             }
+            k::Client => {
+                use k::Client as f;
+                Self::Client {
+                    handler: r.req(f::handler, "handler", ctx)?,
+                    params: r.req(f::params, "params", ctx)?,
+                    include_state: r.list_or_empty(
+                        f::include_state,
+                        INCLUDE_STATE_MAX_PATHS,
+                        "include_state",
+                        ctx,
+                    )?,
+                }
+            }
             other => return Err(r.unknown_variant(other)),
         };
         r.end()?;
@@ -690,10 +789,13 @@ pub enum HandlerValidationError {
     NestedSequence,
     DebounceMsTooLarge,
     DebounceMsZero,
-    /// `ListAdd.max_len` outside `1..=LIST_MAX_LEN`.
+    /// `ListAdd.max_len` or `ListReplace.max_len` outside `1..=LIST_MAX_LEN`.
     ListMaxLen,
-    /// A list op whose `value` is not a literal, a bound path or a record.
+    /// A list op whose `value` (or `old`) is not a literal, a bound path or a
+    /// record.
     ListValue,
+    /// A `Handler::Client` name outside `[a-z0-9_]{1,64}`.
+    ClientHandlerName,
 }
 
 impl core::fmt::Display for HandlerValidationError {
@@ -720,9 +822,12 @@ impl core::fmt::Display for HandlerValidationError {
                 "Debounce.ms exceeds DEBOUNCE_MAX_MS ({DEBOUNCE_MAX_MS})"
             ),
             Self::DebounceMsZero => write!(f, "Debounce.ms must be > 0"),
-            Self::ListMaxLen => write!(f, "ListAdd.max_len must be 1..=LIST_MAX_LEN ({LIST_MAX_LEN})"),
+            Self::ListMaxLen => write!(f, "list max_len must be 1..=LIST_MAX_LEN ({LIST_MAX_LEN})"),
             Self::ListValue => {
                 write!(f, "a list op value must be a literal, a bound path or a record")
+            }
+            Self::ClientHandlerName => {
+                write!(f, "a client handler name must match [a-z0-9_]{{1,64}}")
             }
         }
     }
@@ -827,6 +932,7 @@ impl Handler {
                 check_optimistic(optimistic)?;
                 check_failure_policy(on_failure)
             }
+            Handler::Client { include_state, .. } => check_include_state(include_state),
         }
     }
 }
@@ -858,6 +964,7 @@ impl LocalAction {
             LocalAction::ListRemove { .. } => k::ListRemove,
             LocalAction::ListMove { .. } => k::ListMove,
             LocalAction::FlushDebounce => k::FlushDebounce,
+            LocalAction::ListReplace { .. } => k::ListReplace,
         }
     }
 
@@ -879,6 +986,9 @@ impl LocalAction {
                 path, select_path, ..
             }
             | LocalAction::ListRemove {
+                path, select_path, ..
+            }
+            | LocalAction::ListReplace {
                 path, select_path, ..
             } => {
                 let writable = path.is_locally_writable()
@@ -987,6 +1097,16 @@ fn validate_handler(
             }
             Ok(())
         }
+        Handler::Client { handler, .. } => {
+            *steps += 1;
+            if *steps > HANDLER_MAX_TOTAL_STEPS {
+                return Err(HandlerValidationError::StepsExceeded);
+            }
+            if !is_client_fn_name(handler) {
+                return Err(HandlerValidationError::ClientHandlerName);
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1028,6 +1148,18 @@ fn validate_local(
             if *max_len == 0 || *max_len > LIST_MAX_LEN {
                 return Err(HandlerValidationError::ListMaxLen);
             }
+            check_list_value(value)
+        }
+        LocalAction::ListReplace {
+            old,
+            value,
+            max_len,
+            ..
+        } => {
+            if *max_len == 0 || *max_len > LIST_MAX_LEN {
+                return Err(HandlerValidationError::ListMaxLen);
+            }
+            check_list_value(old)?;
             check_list_value(value)
         }
         LocalAction::ListRemove { value, .. } | LocalAction::ListMove { value, .. } => {

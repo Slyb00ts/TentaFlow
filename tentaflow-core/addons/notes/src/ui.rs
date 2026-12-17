@@ -4,12 +4,13 @@
 //          user and locale of the call in progress, i18n helpers (BindRef
 //          keys for the browser, resolved text where the wire takes a plain
 //          string), handler builders (lanes, open-in-tab sequences), the tab
-//          record (locale, editor base stamps, conflict stash), the dictation
-//          and graph-selection session, the status line, panel open and the
+//          record (locale, reservation and eviction order), the search
+//          and graph-selection session, the
+//          status line, panel open and the
 //          dispatcher of every `ui.main.<action>`. The shell and the editor
 //          live in ui_workspace.rs, the context panel in ui_links.rs.
 // Example: ui::open_panel(epoch, ctx.as_ref());
-//          ui::handle_ui_action("save_note", &params);
+//          ui::handle_ui_action("note_ctx", &params);
 // =============================================================================
 
 use std::cell::RefCell;
@@ -23,9 +24,8 @@ use tentaflow_addon_sdk::ui_v1::{
     Accessibility, ActionLane, BindRef, Button, ButtonSize, ButtonVariant, Callout, CborMap,
     Command, Component, Density, EventKind, FailurePolicy, FlexAlign, FlexDirection, Handler,
     HandlerMap, I18nArg, IconName, IconRef, LocalAction, PanelOpenContext, PatchOp, PatchOpKind,
-    SlotContent, StateEntry, StatePatch, TestId, Text, TextStyle, Tone, UiPayload,
-    Value as CborValue,
-    Visibility,
+    SlotContent, StateCondition, StateEntry, StatePatch, TestId, Text, TextStyle, Tone, UiPayload,
+    Value as CborValue, Visibility,
 };
 use tentaflow_addon_sdk::{state_get, state_set, AbiError, StateError, StateTier};
 
@@ -55,11 +55,26 @@ pub(crate) const TAB_GRAPH: &str = "graph";
 /// Scratch list the "set a path from a bound value" step writes through
 /// (`list_add` with `select_path`): SetState only takes literals.
 pub(crate) const UI_SCRATCH: &str = "__ui.scratch";
+/// Row of the note list shown selected: the clicked row, then the active
+/// tab after every step that changes it (a search, graph or draft tab
+/// matches no row). Kept apart from the active tab: a list click writes it
+/// before its handler runs, and the tab steps must still see which tab was
+/// active.
+pub(crate) const UI_LIST_SELECTED: &str = "__ui.list_selected";
 
 /// Open note tabs kept by the browser.
 pub(crate) const MAX_TABS: u32 = 20;
 
 pub(crate) const SLOT_STATUS: &str = "ws-status";
+/// The status line's slot is shown while this is true.
+pub(crate) const SP_STATUS_ON: &str = "status.on";
+
+/// Zone of the phone layout (below [`PHONE_MAX_PX`] one zone shows at a
+/// time): a map whose truthy keys (`side`, `main`, `editor`, `ctx`) are what
+/// each zone's `hidden_unless` reads. Ignored on wider panels.
+pub(crate) const UI_PH: &str = "__ui.ph";
+/// Widest panel laid out as a phone.
+pub(crate) const PHONE_MAX_PX: u16 = 720;
 
 /// State path of the next draft id: "Nowa notatka" opens a tab under it and
 /// the first save creates the note with exactly this id.
@@ -261,8 +276,8 @@ pub(crate) fn error_text_plain(e: &NotesError) -> String {
 
 pub(crate) fn action_lane(action_id: &str) -> ActionLane {
     match action_id {
-        "open_note" | "fts_search" | "palette_fts" | "graph_refresh" | "graph_select"
-        | "links_refresh" => ActionLane::Latest,
+        "note_ctx" | "fts_search" | "palette_fts" | "graph_refresh" | "graph_select"
+        | "ctx_graph_pick" | "links_refresh" => ActionLane::Latest,
         // Every action that re-runs the semantic search binds the answer
         // stream, and Core lets only a `Stream` action bind one.
         "run_search"
@@ -347,6 +362,21 @@ pub(crate) fn set_from(target: &str, value: BindRef) -> Handler {
     })
 }
 
+/// Moves the list selection to the active tab, or clears it when no tab is
+/// open. No Sequence inside, so it can be a step of one.
+pub(crate) fn follow_active() -> Handler {
+    local(LocalAction::Conditional {
+        when: StateCondition::IsFalsy {
+            path: state_path(UI_ACTIVE_TAB),
+        },
+        then: Box::new(delete_state(UI_LIST_SELECTED)),
+        else_branch: Some(Box::new(set_from(
+            UI_LIST_SELECTED,
+            bound(UI_ACTIVE_TAB),
+        ))),
+    })
+}
+
 /// The tab element `{id, kind}` with the id `id` resolves to.
 pub(crate) fn tab_element(id: BindRef, kind: &str) -> BindRef {
     record(vec![("id", id), ("kind", lit(kind))])
@@ -375,25 +405,136 @@ pub(crate) fn pane_visible(kind: &str) -> BindRef {
     )
 }
 
-fn lit_bool(b: bool) -> BindRef {
+pub(crate) fn lit_bool(b: bool) -> BindRef {
     ui::lit_value(CborValue::Bool(b))
 }
 
-/// Sends the edit still waiting in the editor's debounce now. Every switch
-/// of the editor starts with it: the save then reaches the panel's lane
-/// before the switch does, so it lands in the note it was typed into and
-/// the new editor is never overwritten by its reply.
-pub(crate) fn flush_edits() -> Handler {
-    local(LocalAction::FlushDebounce)
+/// The one zone a phone shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhoneZone {
+    /// Navigation and the note list.
+    List,
+    /// Search or graph pane of the work area.
+    Work,
+    /// The note editor.
+    Editor,
+    /// The context panel of the note.
+    Context,
+}
+
+impl PhoneZone {
+    /// The `__ui.ph` map of the zone: one step writes every flag at once.
+    pub(crate) fn value(self) -> CborValue {
+        let keys: &[&str] = match self {
+            PhoneZone::List => &["side"],
+            PhoneZone::Work => &["main"],
+            PhoneZone::Editor => &["main", "editor"],
+            // The context is a sheet over the lower half: the note stays
+            // visible above it.
+            PhoneZone::Context => &["main", "editor", "ctx"],
+        };
+        CborValue::Map(
+            keys.iter()
+                .map(|k| (CborValue::Text((*k).into()), CborValue::Bool(true)))
+                .collect(),
+        )
+    }
+}
+
+/// Step switching a phone to `z`; a no-op on wider panels.
+pub(crate) fn zone(z: PhoneZone) -> Handler {
+    set_state(UI_PH, z.value())
+}
+
+/// Below the phone width the box shows only in the zone flagged `key`.
+pub(crate) fn in_zone(key: &str) -> Vec<ui::ResponsiveRule> {
+    let mut rule = ui::ResponsiveRule::at(ui::ContainerWidth::Px(PHONE_MAX_PX));
+    rule.hidden_unless = Some(state_path(&format!("{UI_PH}.{key}")));
+    vec![rule]
+}
+
+/// The box shows on wider panels only.
+pub(crate) fn desktop_only() -> Vec<ui::ResponsiveRule> {
+    let mut rule = ui::ResponsiveRule::at(ui::ContainerWidth::Px(PHONE_MAX_PX));
+    rule.hidden = Some(true);
+    vec![rule]
+}
+
+/// The box shows on a phone only: hidden at every width, shown again below
+/// the phone width (the narrower rule wins).
+pub(crate) fn phone_only() -> Vec<ui::ResponsiveRule> {
+    let mut everywhere = ui::ResponsiveRule::at(ui::ContainerWidth::Px(u16::MAX));
+    everywhere.hidden = Some(true);
+    let mut phone = ui::ResponsiveRule::at(ui::ContainerWidth::Px(PHONE_MAX_PX));
+    phone.hidden = Some(false);
+    vec![everywhere, phone]
+}
+
+/// `children` in a row box that follows `responsive`.
+pub(crate) fn responsive_row(
+    id: &str,
+    children: Vec<Component>,
+    responsive: Vec<ui::ResponsiveRule>,
+) -> Component {
+    ui::Box {
+        width: None,
+        grow: None,
+        align_self: None,
+        padding: None,
+        margin: None,
+        children,
+        style: None,
+        direction: Some(FlexDirection::Row),
+        gap: Some(ui::Spacing::Xs),
+        align: Some(FlexAlign::Center),
+        justify: None,
+        responsive: Some(responsive),
+        collapse_priority: None,
+    }
+    .into_component(id)
+    .expect("Box encode")
 }
 
 /// Opens the note whose id `value` resolves to in a tab (or activates its
-/// tab) and loads it.
+/// tab) and loads it; a phone switches to the editor.
 pub(crate) fn open_note_handler(value: BindRef) -> Handler {
     sequence(vec![
-        flush_edits(),
         add_tab(value, TAB_NOTE),
-        backend_handler("open_note", Vec::new(), &[UI_ACTIVE_TAB]),
+        follow_active(),
+        zone(PhoneZone::Editor),
+        backend_handler("note_ctx", Vec::new(), &[UI_ACTIVE_TAB]),
+    ])
+}
+
+/// A click in the note list (NOTATKI_PLAN: "kliknięcie na liście otwiera w
+/// bieżącej karcie"): the note whose id `value` resolves to takes the place
+/// of the active note tab, or is only activated when it is open already.
+/// The search and the graph keep their tabs; the note opens beside them.
+pub(crate) fn open_note_here_handler(value: BindRef) -> Handler {
+    let is = |tab: &str| StateCondition::Equals {
+        path: state_path(UI_ACTIVE_TAB),
+        value: CborValue::Text(tab.into()),
+    };
+    let replace = local(LocalAction::ListReplace {
+        path: state_path(UI_TABS),
+        old: tab_element(bound(UI_ACTIVE_TAB), TAB_NOTE),
+        value: tab_element(value.clone(), TAB_NOTE),
+        max_len: MAX_TABS,
+        select_path: Some(state_path(UI_ACTIVE_TAB)),
+    });
+    sequence(vec![
+        local(LocalAction::Conditional {
+            when: is(TAB_SEARCH),
+            then: Box::new(add_tab(value.clone(), TAB_NOTE)),
+            else_branch: Some(Box::new(local(LocalAction::Conditional {
+                when: is(TAB_GRAPH),
+                then: Box::new(add_tab(value, TAB_NOTE)),
+                else_branch: Some(Box::new(replace)),
+            }))),
+        }),
+        follow_active(),
+        zone(PhoneZone::Editor),
+        backend_handler("note_ctx", Vec::new(), &[UI_ACTIVE_TAB]),
     ])
 }
 
@@ -412,6 +553,27 @@ pub(crate) fn icon(name: IconName) -> IconRef {
         size: None,
         tone: None,
     }
+}
+
+/// A standalone icon (a row mark, a card's or heading's glyph); with
+/// `label` it is announced, without it it is decorative.
+pub(crate) fn glyph(
+    id: &str,
+    name: IconName,
+    size: ui::IconSize,
+    tone: Option<ui::Tone>,
+    label: Option<BindRef>,
+) -> Component {
+    ui::Icon {
+        glyph: IconRef::Named {
+            name,
+            size: Some(size),
+            tone,
+        },
+        label,
+    }
+    .into_component(id)
+    .expect("Icon encode")
 }
 
 /// Sets `test_id` (rendered as `data-testid`) for browser tests.
@@ -460,6 +622,7 @@ pub(crate) fn text_c(
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")
@@ -485,6 +648,7 @@ pub(crate) fn button(
         disabled: None,
         loading: None,
         density: Density::Compact,
+        icon_position: None,
     }
     .into_component(id)
     .expect("Button encode");
@@ -507,6 +671,7 @@ pub(crate) fn column(id: &str, children: Vec<Component>, gap: ui::Spacing) -> Co
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(id)
     .expect("Box encode")
@@ -520,22 +685,17 @@ pub(crate) fn row(id: &str, children: Vec<Component>) -> Component {
         justify: ui::FlexJustify::Start,
         children,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("Cluster encode")
 }
 
-/// Framed panel style: subtle background, hairline border, rounded corners.
+/// A side column (N01): a flat surface filling the height. The columns meet
+/// at the 1 px line of their Split, so the column draws no frame of its own.
 pub(crate) fn panel_style() -> ui::BoxStyle {
     ui::BoxStyle {
-        background: Some(ui::BackgroundToken::Subtle),
-        border: Some(ui::BorderEdges::all(ui::BorderSide::new(
-            1,
-            ui::BorderColor::Default,
-        ))),
-        radius: Some(ui::CornerValues::all(ui::RadiusValue::Token {
-            value: ui::RadiusToken::Lg,
-        })),
+        background: Some(ui::BackgroundToken::Surface),
         height: Some(ui::DimensionToken::Full),
         ..Default::default()
     }
@@ -643,21 +803,7 @@ pub(crate) fn send(payload: UiPayload) {
     }
 }
 
-/// Sends one message on its own, after what the frame in progress holds:
-/// Core applies a batch whole or not at all, so a message whose refusal must
-/// not take the call's repaints with it (a collection delta, which Core may
-/// find out of sequence) never joins one.
-pub(crate) fn send_alone(payload: UiPayload) {
-    flush_frame();
-    emit(&payload);
-}
-
-/// Runs `f` and delivers every UI message it sends as one message: a Batch
-/// when there are several, since each message costs the browser its own
-/// style and layout pass. [`flush_frame`] cuts the frame where a result the
-/// user waits for must not wait for the rest. Nested calls join the outer
-/// frame. Meant for work whose messages are bounded (an editor holds at most
-/// `MAX_CONTENT_BYTES`), so a frame stays far below the host's message limit.
+/// Keep the action's state, slots and commands in one browser commit.
 pub(crate) fn one_message<T>(f: impl FnOnce() -> T) -> T {
     let outer = FRAME.with(|frame| {
         let mut frame = frame.borrow_mut();
@@ -678,37 +824,23 @@ pub(crate) fn one_message<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-/// Delivers what the frame in progress holds now and keeps the frame open:
-/// a result the user waits for (the "saved" mark, an opened note) must not
-/// wait behind the reads that follow it.
-pub(crate) fn flush_frame() {
-    let held = FRAME.with(|frame| frame.borrow_mut().as_mut().map(std::mem::take));
-    deliver(held.unwrap_or_default());
-}
-
-/// Core prepares a batch whole: one refused member refuses all of them, so a
-/// frame holds only the call's own repaints, which share its epoch and fail
-/// together anyway. `atomic` stays false because it asks the BROWSER to
-/// dry-run the batch against its state first, which these repaints do not
-/// need.
-fn deliver(mut messages: Vec<UiPayload>) {
-    if messages.len() == 1 {
-        emit(&messages[0]);
-        return;
-    }
-    while !messages.is_empty() {
-        let rest = messages.split_off(messages.len().min(ui::BATCH_MAX_MEMBERS));
-        let members = std::mem::replace(&mut messages, rest)
-            .into_iter()
-            .map(|body| ui::BatchMember {
-                tag: body.tag(),
-                body,
-            })
-            .collect();
-        emit(&UiPayload::Batch(ui::Batch {
-            atomic: false,
-            members,
-        }));
+fn deliver(messages: Vec<UiPayload>) {
+    match messages.as_slice() {
+        [] => (),
+        [only] => emit(only),
+        _ => {
+            let members = messages
+                .into_iter()
+                .map(|body| ui::BatchMember {
+                    tag: body.tag(),
+                    body,
+                })
+                .collect();
+            emit(&UiPayload::Batch(ui::Batch {
+                atomic: true,
+                members,
+            }));
+        }
     }
 }
 
@@ -819,36 +951,34 @@ pub(crate) fn show_error(e: &NotesError) {
     show_error_text(error_text(e));
 }
 
-/// Shows an error text in the status line.
-pub(crate) fn show_error_text(text: BindRef) {
+/// The status line takes room only while it says something: its slot is
+/// shown by the flag the message itself raises and hidden when cleared.
+fn show_status(fragment: Component) {
     send_slot(
         SLOT_STATUS,
-        status_fragment(Tone::Critical, text, None),
-        None,
+        fragment,
+        Some(vec![entry(SP_STATUS_ON, CborValue::Bool(true))]),
     );
+}
+
+/// Shows an error text in the status line.
+pub(crate) fn show_error_text(text: BindRef) {
+    show_status(status_fragment(Tone::Critical, text, None));
 }
 
 /// Shows an information text in the status line.
 pub(crate) fn show_info(text: BindRef) {
-    send_slot(SLOT_STATUS, status_fragment(Tone::Info, text, None), None);
+    show_status(status_fragment(Tone::Info, text, None));
 }
 
 /// Shows an information text with one action button in the status line.
 pub(crate) fn show_info_with_action(text: BindRef, action: Component) {
-    send_slot(
-        SLOT_STATUS,
-        status_fragment(Tone::Info, text, Some(action)),
-        None,
-    );
+    show_status(status_fragment(Tone::Info, text, Some(action)));
 }
 
-/// Empties the status line.
+/// Hides the status line.
 pub(crate) fn clear_status() {
-    send_slot(SLOT_STATUS, empty_box("ws-status-empty"), None);
-}
-
-pub(crate) fn empty_box(id: &str) -> Component {
-    column(id, Vec::new(), ui::Spacing::Xs)
+    send_state_patch(vec![set_op(SP_STATUS_ON, CborValue::Bool(false))]);
 }
 
 /// Reply of an action refused for a reason the panel names by key.
@@ -866,143 +996,43 @@ pub(crate) fn fail(e: &NotesError) -> JsonValue {
 
 // =============================================================================
 // Tab record (host KV, Ephemeral): what one open tab needs that Core cannot
-// carry back in an action - its locale, the stored versions its editors
-// started from (stale-write detection, rule R3) and the text of a refused
-// save until the user picks overwrite / reload / copy. Keyed by user + epoch,
-// so pooled instances never mix tabs.
+// carry back in an action. Only ids and the eviction order are kept here,
+// never a connection's room handles.
 // =============================================================================
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TabRecord {
     pub locale: String,
-    /// note id -> (title_ms, content_ms) the editor of this tab started from.
-    pub stamps: HashMap<String, (i64, i64)>,
-    /// note id -> (field, value) of a save refused as a conflict.
-    pub stash: HashMap<String, (String, String)>,
-    /// Note the tab's editor was last rendered for. A placeholder leaves it
-    /// set: its overlay binds no note field, and the next editor resets them.
-    pub editor: String,
+    pub new_id: String,
+    pub entries: Vec<(String, bool)>,
 }
-
-/// Editors one tab keeps base stamps for.
-const MAX_STAMPED_NOTES: usize = 64;
 
 fn tab_key(epoch: u64) -> String {
     format!("tab:{}:{}", session_user(), epoch)
 }
 
-pub(crate) fn tab_record_json(r: &TabRecord) -> JsonValue {
-    let stamps: serde_json::Map<String, JsonValue> = r
-        .stamps
-        .iter()
-        .map(|(k, (t, c))| (k.clone(), json!([t, c])))
-        .collect();
-    let stash: serde_json::Map<String, JsonValue> = r
-        .stash
-        .iter()
-        .map(|(k, (f, v))| (k.clone(), json!([f, v])))
-        .collect();
-    json!({"locale": r.locale, "stamps": stamps, "stash": stash, "editor": r.editor})
+pub(crate) fn load_tab() -> Result<Option<TabRecord>, NotesError> {
+    state_get(&tab_key(panel_epoch()))
+        .map_err(|e| NotesError::internal("tab read", format!("{e:?}")))?
+        .map(|b| serde_json::from_slice(&b).map_err(|e| NotesError::internal("tab record", e)))
+        .transpose()
 }
 
-pub(crate) fn tab_record_from_json(v: &JsonValue) -> TabRecord {
-    let pairs = |key: &str| -> Vec<(String, Vec<JsonValue>)> {
-        v.get(key)
-            .and_then(|m| m.as_object())
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(k, x)| Some((k.clone(), x.as_array()?.clone())))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    TabRecord {
-        locale: v
-            .get("locale")
-            .and_then(|l| l.as_str())
-            .unwrap_or(FALLBACK_LOCALE)
-            .to_string(),
-        stamps: pairs("stamps")
-            .into_iter()
-            .filter_map(|(k, a)| Some((k, (a.first()?.as_i64()?, a.get(1)?.as_i64()?))))
-            .collect(),
-        stash: pairs("stash")
-            .into_iter()
-            .filter_map(|(k, a)| {
-                Some((
-                    k,
-                    (
-                        a.first()?.as_str()?.to_string(),
-                        a.get(1)?.as_str()?.to_string(),
-                    ),
-                ))
-            })
-            .collect(),
-        editor: v
-            .get("editor")
-            .and_then(|e| e.as_str())
-            .unwrap_or_default()
-            .to_string(),
-    }
-}
-
-pub(crate) fn load_tab() -> TabRecord {
-    load_tab_at(panel_epoch())
-}
-
-/// The record of the tab that rendered under `epoch`, which may be an
-/// earlier epoch of this connection than the call's.
-pub(crate) fn load_tab_at(epoch: u64) -> TabRecord {
-    state_get(&tab_key(epoch))
-        .ok()
-        .flatten()
-        .and_then(|b| serde_json::from_slice::<JsonValue>(&b).ok())
-        .map(|v| tab_record_from_json(&v))
-        .unwrap_or_else(|| TabRecord {
-            locale: FALLBACK_LOCALE.to_string(),
-            ..TabRecord::default()
-        })
-}
-
-pub(crate) fn store_tab(r: &mut TabRecord) {
-    store_tab_at(panel_epoch(), r);
-}
-
-pub(crate) fn store_tab_at(epoch: u64, r: &mut TabRecord) {
-    if r.stamps.len() > MAX_STAMPED_NOTES {
-        let mut keys: Vec<String> = r.stamps.keys().cloned().collect();
-        keys.sort();
-        let excess = r.stamps.len() - MAX_STAMPED_NOTES;
-        for k in keys.into_iter().take(excess) {
-            r.stamps.remove(&k);
-        }
-    }
-    let _ = state_set(
-        &tab_key(epoch),
-        tab_record_json(r).to_string().as_bytes(),
-        StateTier::Ephemeral,
-    );
+pub(crate) fn store_tab(r: &TabRecord) -> Result<(), NotesError> {
+    let bytes = serde_json::to_vec(r).map_err(|e| NotesError::internal("tab record", e))?;
+    state_set(&tab_key(panel_epoch()), &bytes, StateTier::Ephemeral)
+        .map_err(|e| NotesError::internal("tab write", format!("{e:?}")))
 }
 
 // =============================================================================
-// Session (host KV, Ephemeral): dictation (until N4), the meaning search of
-// the tab (query, scope, narrowing; its stream is Core's) and the selected
+
+// Session (host KV, Ephemeral): the meaning search of the tab (query, scope, narrowing; its stream is Core's) and the selected
 // node of the graph, which anchors its depth filter and cannot live in
 // `__ui` because only the browser writes there.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Session {
-    /// Note being dictated into.
-    pub active: String,
-    pub dictating: bool,
-    pub d_partial: String,
-    pub d_paused: bool,
-    pub d_started_ms: i64,
-    pub d_elapsed_ms: i64,
-    /// Highest utterance seq already applied - an out-of-order or duplicate
-    /// delivery (seq <= d_seq) is dropped instead of committing stale speech.
-    pub d_seq: i64,
     /// Selected graph node ("n:<id>" / "e:<id>").
     pub g_selected: String,
     pub s_query: String,
@@ -1018,13 +1048,6 @@ pub(crate) struct Session {
 impl Default for Session {
     fn default() -> Self {
         Session {
-            active: String::new(),
-            dictating: false,
-            d_partial: String::new(),
-            d_paused: false,
-            d_started_ms: 0,
-            d_elapsed_ms: 0,
-            d_seq: -1,
             g_selected: String::new(),
             s_query: String::new(),
             s_scope: "all".to_string(),
@@ -1041,13 +1064,6 @@ fn session_key() -> String {
 
 pub(crate) fn session_json(s: &Session) -> JsonValue {
     json!({
-        "active": s.active,
-        "dictating": s.dictating,
-        "d_partial": s.d_partial,
-        "d_paused": s.d_paused,
-        "d_started_ms": s.d_started_ms,
-        "d_elapsed_ms": s.d_elapsed_ms,
-        "d_seq": s.d_seq,
         "g_selected": s.g_selected,
         "s_query": s.s_query,
         "s_scope": s.s_scope,
@@ -1060,13 +1076,6 @@ pub(crate) fn session_json(s: &Session) -> JsonValue {
 pub(crate) fn session_from_json(v: &JsonValue) -> Session {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     Session {
-        active: s("active"),
-        dictating: v["dictating"].as_bool().unwrap_or(false),
-        d_partial: s("d_partial"),
-        d_paused: v["d_paused"].as_bool().unwrap_or(false),
-        d_started_ms: v["d_started_ms"].as_i64().unwrap_or(0),
-        d_elapsed_ms: v["d_elapsed_ms"].as_i64().unwrap_or(0),
-        d_seq: v["d_seq"].as_i64().unwrap_or(-1),
         g_selected: s("g_selected"),
         s_query: s("s_query"),
         s_scope: match v["s_scope"].as_str() {
@@ -1128,8 +1137,8 @@ pub(crate) fn active_tab(params: &JsonValue) -> Option<&str> {
     param_str(params, UI_ACTIVE_TAB)
 }
 
-/// Shape of a note id: `note_<hex>_<hex>` as `db::new_id` makes it. A draft
-/// id comes from the browser, so it is checked before it names a row.
+/// A browser id must be safe as a single state path segment. Claiming a
+/// reservation additionally requires its exact signed format.
 pub(crate) fn valid_note_id(id: &str) -> bool {
     id.len() <= 64
         && id.starts_with("note_")
@@ -1151,11 +1160,6 @@ pub fn open_panel(epoch: u64, open_ctx: Option<&PanelOpenContext>) {
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| FALLBACK_LOCALE.to_string());
     set_call_locale(&locale);
-    let mut record = TabRecord {
-        locale,
-        ..TabRecord::default()
-    };
-    store_tab(&mut record);
     store_session(&Session::default());
 
     let ctx = match db::resolve_user_ctx(&session_user()) {
@@ -1166,15 +1170,22 @@ pub fn open_panel(epoch: u64, open_ctx: Option<&PanelOpenContext>) {
             return;
         }
     };
-    let new_id = match crate::drafts::issue(&ctx) {
-        Ok(id) => id,
+    let reservation = crate::drafts::reserve(&ctx).and_then(|new_id| {
+        let tab = TabRecord {
+            locale,
+            new_id,
+            entries: Vec::new(),
+        };
+        store_tab(&tab)?;
+        Ok(tab.new_id)
+    });
+    match reservation {
+        Ok(id) => crate::ui_workspace::send_shell(&id),
         Err(e) => {
             crate::ui_workspace::send_shell("");
             show_error(&e);
-            return;
         }
-    };
-    crate::ui_workspace::send_shell(&new_id);
+    }
     let cursor = open_ctx.and_then(|c| {
         c.collection_cursors
             .iter()
@@ -1191,11 +1202,8 @@ pub fn open_panel(epoch: u64, open_ctx: Option<&PanelOpenContext>) {
     restore_active_tab(&ctx, open_ctx);
 }
 
-/// Renders the tab the page kept active (its `__ui.active_tab`, sent with
-/// the open), so a reload shows that note or the graph in this same reply
-/// instead of an empty editor. The id is browser input: only a well-formed
-/// note id the user can read is rendered; anything else leaves the empty
-/// editor.
+/// The shell restores the document binding. Only the graph and context
+/// need additional data on reload.
 fn restore_active_tab(ctx: &db::UserCtx, open_ctx: Option<&PanelOpenContext>) {
     let active = open_ctx
         .and_then(|c| ui::panel_ui_value(c, UI_ACTIVE_TAB))
@@ -1208,21 +1216,29 @@ fn restore_active_tab(ctx: &db::UserCtx, open_ctx: Option<&PanelOpenContext>) {
         // defaults, which an empty parameter set means too.
         crate::ui_graph::action_graph_refresh(ctx, &json!({}));
     }
-    let shown = match active {
-        Some(id) if valid_note_id(id) => {
-            crate::ui_workspace::render_note(ctx, id, None)["ok"] == JsonValue::Bool(true)
-        }
-        _ => false,
-    };
-    if !shown {
-        crate::ui_workspace::send_editor_placeholder();
-        crate::ui_links::send_ctx_placeholder();
-    }
+    one_message(|| crate::ui_workspace::render_context(ctx, active));
 }
 
 pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
-    set_call_locale(&load_tab().locale);
-    let ctx = match db::resolve_user_ctx(&session_user()) {
+    one_message(|| dispatch(action_id, params))
+}
+
+fn dispatch(action_id: &str, params: &JsonValue) -> JsonValue {
+    let tab = load_tab();
+    if let Ok(Some(record)) = &tab {
+        set_call_locale(&record.locale);
+    } else {
+        set_call_locale(FALLBACK_LOCALE);
+    }
+    if action_id == "tab_close" {
+        return crate::ui_workspace::action_tab_close(params, tab);
+    }
+    let ctx = db::resolve_user_ctx(&session_user());
+    // Even a directory failure must answer each id under the request nonce.
+    if action_id == "note_reissue" {
+        return crate::ui_workspace::action_reissue(ctx, params, tab);
+    }
+    let ctx = match ctx {
         Ok(c) => c,
         Err(e) => return fail(&e),
     };
@@ -1233,16 +1249,17 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
             clear_status();
             json!({"ok": true})
         }
-        "open_note" => crate::ui_workspace::action_open_note(&ctx, params),
-        "new_note" => crate::ui_workspace::action_new_note(&ctx, params),
-        "save_note" => crate::ui_workspace::action_save_note(&ctx, params),
+        "note_ctx" => {
+            crate::ui_search::leave_answer();
+            crate::ui_workspace::render_context(&ctx, active_tab(params))
+        }
+        "new_id_refresh" => crate::ui_workspace::action_refresh(&ctx, params, tab),
+        "new_note" => crate::ui_workspace::action_new_note(&ctx, params, tab),
         "save_tags" => crate::ui_workspace::action_save_tags(&ctx, params),
-        "conflict_overwrite" => crate::ui_workspace::action_conflict_overwrite(&ctx, params),
-        "conflict_reload" => crate::ui_workspace::action_conflict_reload(&ctx, params),
-        "conflict_copy" => crate::ui_workspace::action_conflict_copy(&ctx, params),
+        "open_link" => crate::ui_workspace::action_open_link(&ctx, params),
         "set_pinned" => crate::ui_workspace::action_set_pinned(&ctx, params),
         "move_note" => crate::ui_workspace::action_move_note(&ctx, params),
-        "trash_note" => crate::ui_workspace::action_trash_note(&ctx, params),
+        "note_menu" => crate::ui_workspace::action_note_menu(&ctx, params),
         "restore_note" => crate::ui_workspace::action_restore_note(&ctx, params),
         "purge_note" => crate::ui_workspace::action_purge_note(&ctx, params),
         "empty_trash" => crate::ui_workspace::action_empty_trash(),
@@ -1256,10 +1273,6 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
         "merge_accept" => crate::ui_links::action_merge_decision(&ctx, params, true),
         "merge_reject" => crate::ui_links::action_merge_decision(&ctx, params, false),
         "merge_undo" => crate::ui_links::action_merge_undo(&ctx, params),
-        "dictation_start" => crate::ui_dictate::action_dictation_start(&ctx, params),
-        "dictation_pause" => crate::ui_dictate::action_dictation_pause(&ctx),
-        "dictation_finish" => crate::ui_dictate::action_dictation_finish(&ctx),
-        "dictation_utterance" => crate::ui_dictate::action_dictation_utterance(&ctx, params),
         "run_search" => crate::ui_search::action_run_search(&ctx, params),
         "search_scope" => crate::ui_search::action_search_scope(&ctx, params),
         "search_narrow" => crate::ui_search::action_search_narrow(&ctx, params),
@@ -1275,6 +1288,7 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
         "graph_refresh" => crate::ui_graph::action_graph_refresh(&ctx, params),
         "graph_select" => crate::ui_graph::action_graph_select(&ctx, params),
         "graph_deselect" => crate::ui_graph::action_graph_deselect(&ctx, params),
+        "ctx_graph_pick" => crate::ui_graph::action_ctx_graph_pick(&ctx, params),
         other => json!({"ok": false, "error": format!("unknown action: {other}")}),
     }
 }
@@ -1287,9 +1301,6 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use tentaflow_sdk_spec::protocol::ui::walk::{
-        walk_component, walk_handler, walk_shell, Site, SiteField, TreeVisitor, WalkContext,
-    };
 
     /// Regression (review CR-001): a call trapped inside `one_message` left
     /// its frame open in a pooled instance, and the next call joined it, so
@@ -1350,7 +1361,6 @@ mod tests {
             include_str!("ui_graph.rs"),
             include_str!("ui_search.rs"),
             include_str!("ui_share.rs"),
-            include_str!("ui_dictate.rs"),
         ];
         for src in sources {
             for call in ["t(\"", "t_with(\"", "tr(\"", "tr_with(\"", "tr_in(&l, \""] {
@@ -1373,13 +1383,44 @@ mod tests {
     fn every_error() -> Vec<NotesError> {
         use NotesError::*;
         vec![
-            NotFound, EmptyNote, NoWrite, NoIdentity, UnknownDraft, TitleTooLong { max_chars: 1 },
-            ContentTooLong { max_kb: 1 }, OwnerPin, OwnerTrash, OwnerRestore, OwnerPurge,
-            OwnerMove, OwnerShare, PurgeNotTrashed, LinkSelf, LinkTargetMissing, JobStopped,
-            JobQuota, TagInvalid, TagSame, FolderNameEmpty, FolderNameLong { max_chars: 1 },
-            FolderMissing, FolderCycle, ShareOwner, ShareGroup, ShareUser, ShareOrgRead, ShareOrgSubject,
-            ShareDuplicate, ShareAccessUnknown, ShareSubjectUnknown, SuggestionGone,
-            SuggestionNoAccess, MergeGone, MergeNoAccess, MergeEntityMissing, MergeChanged,
+            NotFound,
+            EmptyNote,
+            NoWrite,
+            NoIdentity,
+            UnknownDraft,
+            TitleTooLong { max_chars: 1 },
+            ContentTooLong { max_kb: 1 },
+            OwnerPin,
+            OwnerTrash,
+            OwnerRestore,
+            OwnerPurge,
+            OwnerMove,
+            OwnerShare,
+            PurgeNotTrashed,
+            LinkSelf,
+            LinkTargetMissing,
+            JobStopped,
+            JobQuota,
+            TagInvalid,
+            TagSame,
+            FolderNameEmpty,
+            FolderNameLong { max_chars: 1 },
+            FolderMissing,
+            FolderCycle,
+            ShareOwner,
+            ShareGroup,
+            ShareUser,
+            ShareOrgRead,
+            ShareOrgSubject,
+            ShareDuplicate,
+            ShareAccessUnknown,
+            ShareSubjectUnknown,
+            SuggestionGone,
+            SuggestionNoAccess,
+            MergeGone,
+            MergeNoAccess,
+            MergeEntityMissing,
+            MergeChanged,
             NotesError::internal("x", "y"),
         ]
     }
@@ -1409,15 +1450,17 @@ mod tests {
     #[test]
     fn writes_are_serial_and_reads_supersede() {
         for a in [
-            "save_note",
-            "trash_note",
             "dialog_submit",
             "set_pinned",
             "empty_trash",
+            "new_note",
+            "note_reissue",
+            "new_id_refresh",
+            "tab_close",
         ] {
             assert_eq!(action_lane(a), ActionLane::Serial, "{a}");
         }
-        for a in ["open_note", "fts_search", "palette_fts", "graph_refresh"] {
+        for a in ["note_ctx", "fts_search", "palette_fts", "graph_refresh"] {
             assert_eq!(action_lane(a), ActionLane::Latest, "{a}");
         }
         assert_eq!(action_lane("run_search"), ActionLane::Stream);
@@ -1430,14 +1473,12 @@ mod tests {
         };
         assert!(steps.len() <= 8);
         assert!(matches!(steps.last(), Some(Handler::Backend { .. })));
-        // A pending edit is sent before the switch (B1).
-        assert_eq!(steps[0], flush_edits());
         // The tab element is `{id, kind: "note"}`; the selection takes its id.
         let Handler::Local(LocalAction::ListAdd {
             value: BindRef::Record { fields },
             select_path: Some(select),
             ..
-        }) = &steps[1]
+        }) = &steps[0]
         else {
             panic!("a list_add of a record");
         };
@@ -1446,93 +1487,4 @@ mod tests {
         assert_eq!(names, ["id", "kind"]);
         assert_eq!(fields[1].value, lit(TAB_NOTE));
     }
-
-    /// Whether a handler adds, closes or activates a tab, or loads a note
-    /// into the editor: anything after which the editor shows another note.
-    #[derive(Default)]
-    struct SwitchesTab(bool);
-
-    impl TreeVisitor for SwitchesTab {
-        fn handler(&mut self, h: &Handler, _site: &Site<'_>, _nested: bool, _ctx: &WalkContext) {
-            if let Handler::Backend { action_id, .. } | Handler::Both { action_id, .. } = h {
-                self.0 |= action_id == "open_note" || action_id == "new_note";
-            }
-        }
-
-        fn local_action(&mut self, a: &LocalAction, _site: &Site<'_>, _ctx: &WalkContext) {
-            let active = state_path(UI_ACTIVE_TAB);
-            self.0 |= match a {
-                LocalAction::ListAdd {
-                    path, select_path, ..
-                }
-                | LocalAction::ListRemove {
-                    path, select_path, ..
-                } => *path == state_path(UI_TABS) || select_path.as_ref() == Some(&active),
-                LocalAction::SetState { path, .. } | LocalAction::DeleteState { path } => {
-                    *path == active
-                }
-                _ => false,
-            };
-        }
-    }
-
-    /// Every top-level handler that switches the editor, and those of them
-    /// that do not start with the flush.
-    #[derive(Default)]
-    struct UnflushedSwitches {
-        switches: usize,
-        unflushed: Vec<String>,
-    }
-
-    impl TreeVisitor for UnflushedSwitches {
-        fn handler(&mut self, h: &Handler, site: &Site<'_>, nested: bool, _ctx: &WalkContext) {
-            if nested {
-                return;
-            }
-            let mut probe = SwitchesTab::default();
-            walk_handler(h, site, &mut probe);
-            if !probe.0 {
-                return;
-            }
-            self.switches += 1;
-            let flushed = matches!(
-                h,
-                Handler::Local(LocalAction::Sequence { steps }) if steps.first() == Some(&flush_edits())
-            );
-            if !flushed {
-                self.unflushed.push(format!(
-                    "{:?} {:?}",
-                    site.component.map(|c| c.id.as_str()),
-                    site.field
-                ));
-            }
-        }
-    }
-
-    /// B1: a debounced save that lands after a switch is bound to the old
-    /// note's editor and wins over the new one. Every handler of the shell
-    /// (layout, templates, shortcuts, palette) and of the fragments that
-    /// switch the editor is found by walking them, so a new one is checked
-    /// without being listed here; only handlers built from database rows
-    /// (wiki-links, search hits, graph nodes) are taken from their builders.
-    #[test]
-    fn every_editor_switch_starts_with_the_flush() {
-        let mut v = UnflushedSwitches::default();
-        walk_shell(&crate::ui_workspace::shell("note_1_a"), &mut v).expect("walk");
-        walk_component(&crate::ui_workspace::gone_fragment("note_1_a"), false, &mut v)
-            .expect("walk");
-        let site = Site {
-            component: None,
-            field: SiteField::Field("builder"),
-        };
-        for h in [
-            open_note_literal("note_1_2"),
-            crate::ui_links::create_from_link("Title"),
-        ] {
-            walk_handler(&h, &site, &mut v);
-        }
-        assert!(v.switches >= 8, "found only {} switches", v.switches);
-        assert!(v.unflushed.is_empty(), "no flush first: {:?}", v.unflushed);
-    }
-
 }

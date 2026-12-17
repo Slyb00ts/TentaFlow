@@ -14,11 +14,13 @@ pub mod camera;
 #[cfg(feature = "camera")]
 pub mod camera_metadata;
 pub mod cbor_io;
+pub mod collab;
 pub mod config;
 pub mod directory;
 pub mod doc_parse;
 pub mod document;
 pub mod events;
+pub mod files;
 pub mod flow;
 pub mod gate;
 pub mod http;
@@ -52,8 +54,8 @@ pub mod webrtc;
 
 use anyhow::Result;
 
-use super::runtime::{AsContext, AsContextMut, WasmCaller, WasmLinker, WasmMemory};
 use super::errors::AbiError;
+use super::runtime::{AsContext, AsContextMut, WasmCaller, WasmLinker, WasmMemory};
 use super::AddonState;
 
 // =============================================================================
@@ -210,7 +212,11 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .map_err(|e| anyhow::anyhow!("Rejestracja event_publish: {e}"))?;
 
     linker
-        .func_wrap("tentaflow", "tool_run_in_background_v1", background::tool_run_in_background_v1)
+        .func_wrap(
+            "tentaflow",
+            "tool_run_in_background_v1",
+            background::tool_run_in_background_v1,
+        )
         .map_err(|e| anyhow::anyhow!("register tool_run_in_background_v1: {e}"))?;
 
     // --- User-scoped background jobs ---
@@ -224,13 +230,48 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "job_state_v1", jobs::job_state_v1)
         .map_err(|e| anyhow::anyhow!("register job_state_v1: {e}"))?;
 
+    // --- Collaborative documents ([[collab_store]]) ---
+    linker
+        .func_wrap("tentaflow", "collab_open_v1", collab::collab_open_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_open_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "collab_apply_v1", collab::collab_apply_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_apply_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "collab_revoke_v1", collab::collab_revoke_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_revoke_v1: {e}"))?;
+
+    // --- Addon files ([[file_store]]) ---
+    linker
+        .func_wrap("tentaflow", "file_put_v1", files::file_put_v1)
+        .map_err(|e| anyhow::anyhow!("register file_put_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_commit_v1", files::file_commit_v1)
+        .map_err(|e| anyhow::anyhow!("register file_commit_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_read_v1", files::file_read_v1)
+        .map_err(|e| anyhow::anyhow!("register file_read_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_stat_v1", files::file_stat_v1)
+        .map_err(|e| anyhow::anyhow!("register file_stat_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_grant_v1", files::file_grant_v1)
+        .map_err(|e| anyhow::anyhow!("register file_grant_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_delete_v1", files::file_delete_v1)
+        .map_err(|e| anyhow::anyhow!("register file_delete_v1: {e}"))?;
+
     // --- UI API ---
     linker
         .func_wrap("tentaflow", "ui_render_cbor", ui::ui_render_cbor)
         .map_err(|e| anyhow::anyhow!("Rejestracja ui_render_cbor: {e}"))?;
 
     linker
-        .func_wrap("tentaflow", "ui_render_cbor_to_v1", ui::ui_render_cbor_to_v1)
+        .func_wrap(
+            "tentaflow",
+            "ui_render_cbor_to_v1",
+            ui::ui_render_cbor_to_v1,
+        )
         .map_err(|e| anyhow::anyhow!("register ui_render_cbor_to_v1: {e}"))?;
 
     linker
@@ -628,18 +669,10 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .func_wrap("tentaflow", "bus_publish_v1", bus::bus_publish_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_publish_v1: {e}"))?;
         linker
-            .func_wrap(
-                "tentaflow",
-                "bus_consume_open_v1",
-                bus::bus_consume_open_v1,
-            )
+            .func_wrap("tentaflow", "bus_consume_open_v1", bus::bus_consume_open_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_consume_open_v1: {e}"))?;
         linker
-            .func_wrap(
-                "tentaflow",
-                "bus_consume_next_v1",
-                bus::bus_consume_next_v1,
-            )
+            .func_wrap("tentaflow", "bus_consume_next_v1", bus::bus_consume_next_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_consume_next_v1: {e}"))?;
         linker
             .func_wrap(
@@ -778,7 +811,11 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .func_wrap("tentaflow", "lidar_publish_v1", lidar::lidar_publish_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja lidar_publish_v1: {e}"))?;
         linker
-            .func_wrap("tentaflow", "robot_pose_publish_v1", sensors::robot_pose_publish_v1)
+            .func_wrap(
+                "tentaflow",
+                "robot_pose_publish_v1",
+                sensors::robot_pose_publish_v1,
+            )
             .map_err(|e| anyhow::anyhow!("Rejestracja robot_pose_publish_v1: {e}"))?;
     }
 
@@ -1160,7 +1197,14 @@ fn tool_register(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i3
         Some(_) => ("ok", None),
         None => ("error", Some("db_write")),
     };
-    audit_log(state, "tool.register", Some("tool"), Some(&row.name), result, reason);
+    audit_log(
+        state,
+        "tool.register",
+        Some("tool"),
+        Some(&row.name),
+        result,
+        reason,
+    );
     if written.is_some() {
         AbiError::Ok.as_i32()
     } else {

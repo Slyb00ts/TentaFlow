@@ -166,6 +166,7 @@ wire_enum! {
         ScrollTop = 77 => "scroll_top",
         FilterChange = 78 => "filter_change",
         Retry = 79 => "retry",
+        ItemAuxClick = 80 => "item_aux_click",
     }
 }
 

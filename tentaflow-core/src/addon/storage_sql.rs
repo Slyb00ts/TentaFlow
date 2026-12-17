@@ -26,7 +26,7 @@ use super::fs_sandbox::addon_db_path;
 /// Liczba polaczen w pool per addon. Wartosc dobrana empirycznie: F1a addony
 /// rzadko maja wiecej niz 2-3 rownoleglosci (service tick + ui_render +
 /// sporadyczny event handler). 5 daje zapas bez nadmiernej rezerwacji RAM.
-const POOL_MAX_SIZE: u32 = 5;
+pub(crate) const POOL_MAX_SIZE: u32 = 5;
 
 /// Timeout pobierania polaczenia z pool - guard przed deadlock-iem.
 const POOL_GET_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,6 +51,15 @@ pub struct AddonDbPool {
     /// mirrored from `__tentaflow_local_tables` so the write paths classify a
     /// statement without a query. Shared by every clone of the pool.
     local_tables: Arc<parking_lot::RwLock<Arc<HashSet<String>>>>,
+    /// Lowercased tables of the addon's `[[collab_store]]` that only Core
+    /// writes (updates, attachments), mirrored from `__tentaflow_collab_tables`
+    /// like `local_tables`.
+    collab_tables: Arc<parking_lot::RwLock<Arc<HashSet<String>>>>,
+    /// The addon's `[[file_store]]` declarations, mirrored from
+    /// `__tentaflow_file_stores`: the write paths refuse addon writes to
+    /// their tables, and replicated file bytes, the sweep and the browser
+    /// read the declaration without the manifest.
+    file_stores: Arc<parking_lot::RwLock<Arc<Vec<crate::addon::files::FileStoreDecl>>>>,
     /// Shadow tables and triggers of the schema, keyed by `PRAGMA schema_version`.
     /// Classifying a write needs them; reading them per write cost two extra
     /// queries on every statement.
@@ -68,9 +77,9 @@ pub(crate) struct SchemaNames {
 }
 
 impl AddonDbPool {
-    /// Pobiera polaczenie z pool. Zwraca `AbiError::Operation` na timeout
-    /// lub blad otwarcia. Caller dostaje `PooledConnection` ktore wraca do
-    /// pool po dropie.
+    /// Pobiera polaczenie z pool. Zwraca `AbiError::Timeout`, gdy pool nie
+    /// wyda polaczenia w czasie. Caller dostaje `PooledConnection` ktore
+    /// wraca do pool po dropie.
     pub fn get(&self) -> Result<r2d2::PooledConnection<SqliteConnectionManager>, AbiError> {
         // r2d2::Error z `get_timeout` reprezentuje wylacznie wait timeout
         // (jedyna gałąź errora w bibliotece - patrz lib.rs r2d2 0.8.10).
@@ -89,6 +98,25 @@ impl AddonDbPool {
     /// case-insensitive).
     pub fn local_tables(&self) -> Arc<HashSet<String>> {
         self.local_tables.read().clone()
+    }
+
+    /// Core-written tables of the addon's `[[collab_store]]`, lowercased.
+    pub fn collab_tables(&self) -> Arc<HashSet<String>> {
+        self.collab_tables.read().clone()
+    }
+
+    /// The addon's `[[file_store]]` declarations.
+    pub fn file_stores(&self) -> Arc<Vec<crate::addon::files::FileStoreDecl>> {
+        self.file_stores.read().clone()
+    }
+
+    /// The declaration of the store named `name`.
+    pub fn file_store(&self, name: &str) -> Option<crate::addon::files::FileStoreDecl> {
+        self.file_stores
+            .read()
+            .iter()
+            .find(|d| d.name == name)
+            .cloned()
     }
 
     /// Shadow tables and triggers for the schema version `conn` sees, read from
@@ -139,6 +167,50 @@ impl AddonDbPool {
         *self.local_tables.write() = Arc::new(normalized);
         Ok(())
     }
+
+    /// Replaces the tables only Core writes. Stored in the database for the
+    /// same reason as the local tables: a replicated write may arrive before
+    /// the addon runtime starts.
+    pub fn set_collab_tables(&self, names: &[String]) -> Result<(), AbiError> {
+        let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut conn = self.get()?;
+        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        tx.execute("DELETE FROM __tentaflow_collab_tables", [])
+            .map_err(|_| AbiError::Operation)?;
+        for name in &normalized {
+            tx.execute(
+                "INSERT INTO __tentaflow_collab_tables (name) VALUES (?1)",
+                [name],
+            )
+            .map_err(|_| AbiError::Operation)?;
+        }
+        tx.commit().map_err(|_| AbiError::Operation)?;
+        *self.collab_tables.write() = Arc::new(normalized);
+        Ok(())
+    }
+
+    /// Replaces the `[[file_store]]` declarations, kept in the database for
+    /// the same reason as the local tables.
+    pub fn set_file_stores(
+        &self,
+        decls: &[crate::addon::files::FileStoreDecl],
+    ) -> Result<(), AbiError> {
+        let mut conn = self.get()?;
+        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        tx.execute("DELETE FROM __tentaflow_file_stores", [])
+            .map_err(|_| AbiError::Operation)?;
+        for decl in decls {
+            let json = serde_json::to_string(decl).map_err(|_| AbiError::Operation)?;
+            tx.execute(
+                "INSERT INTO __tentaflow_file_stores (name, decl_json) VALUES (?1, ?2)",
+                rusqlite::params![decl.name, json],
+            )
+            .map_err(|_| AbiError::Operation)?;
+        }
+        tx.commit().map_err(|_| AbiError::Operation)?;
+        *self.file_stores.write() = Arc::new(decls.to_vec());
+        Ok(())
+    }
 }
 
 // =============================================================================
@@ -147,7 +219,7 @@ impl AddonDbPool {
 
 /// Mapa (org_id, addon_id) -> pool. DashMap zapewnia per-shard lock - open
 /// i close dla roznych addonow nie konkuruja. Lifecycle: install_addon woła
-/// `open_addon_db`, uninstall_addon → `close_addon_db`.
+/// `open_addon_db`, an uninstall → `close_addon_db`.
 ///
 /// F2 P1.b - the key gained `org_id` so two tenants installing the same
 /// addon_id keep isolated SQLite files (each lives under
@@ -186,7 +258,8 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
     // exclusive lock, and SQLite answers that kind of contention with an immediate
     // "database is locked" that the busy handler never sees. The file-level setup
     // therefore runs once on a single connection before the pool exists.
-    let local_tables = bootstrap_addon_db(&db_path).map_err(|_| AbiError::Operation)?;
+    let (local_tables, collab_tables, file_stores) =
+        bootstrap_addon_db(&db_path).map_err(|_| AbiError::Operation)?;
 
     let manager = SqliteConnectionManager::file(&db_path)
         .with_flags(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)
@@ -200,25 +273,63 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
             Ok(())
         });
 
+    #[cfg(test)]
+    open_hooks::before_pool_build(&db_path);
+    // r2d2 0.8's `build` fails only in `wait_for_initialization`: no
+    // connection came up within the timeout. That is the node's database
+    // not answering, not the package's fault.
     let inner = r2d2::Pool::builder()
         .max_size(POOL_MAX_SIZE)
         .connection_timeout(POOL_GET_TIMEOUT)
         .build(manager)
-        .map_err(|_| AbiError::Operation)?;
+        .map_err(|_| AbiError::Timeout)?;
 
     let pool = AddonDbPool {
         inner,
         local_tables: Arc::new(parking_lot::RwLock::new(Arc::new(local_tables))),
+        collab_tables: Arc::new(parking_lot::RwLock::new(Arc::new(collab_tables))),
+        file_stores: Arc::new(parking_lot::RwLock::new(Arc::new(file_stores))),
         schema_names: Arc::new(parking_lot::RwLock::new(None)),
     };
     registry().insert(key, pool.clone());
     Ok(pool)
 }
 
+/// A point where a test breaks an addon database between its file-level
+/// setup and the pool's first connections.
+#[cfg(test)]
+pub(crate) mod open_hooks {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    thread_local! {
+        static BEFORE_POOL_BUILD: RefCell<Option<Box<dyn FnOnce(&Path)>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right before the pool of the next new addon database on
+    /// this thread is built, with the database path.
+    pub(crate) fn set_before_pool_build(hook: impl FnOnce(&Path) + 'static) {
+        BEFORE_POOL_BUILD.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn before_pool_build(path: &Path) {
+        if let Some(hook) = BEFORE_POOL_BUILD.with(|h| h.borrow_mut().take()) {
+            hook(path);
+        }
+    }
+}
+
 /// One-time, file-level setup of an addon database: WAL (a property of the file,
-/// not of a connection) and the sync bookkeeping tables. Returns the declared
-/// node-local tables.
-fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<HashSet<String>> {
+/// not of a connection), the sync bookkeeping tables, the collaborative
+/// editing state and the file store declarations. Returns the declared
+/// node-local tables, the collab tables Core writes and the file stores.
+fn bootstrap_addon_db(
+    db_path: &std::path::Path,
+) -> rusqlite::Result<(
+    HashSet<String>,
+    HashSet<String>,
+    Vec<crate::addon::files::FileStoreDecl>,
+)> {
     let conn = rusqlite::Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -274,6 +385,41 @@ fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<HashSet<Str
             ON __tentaflow_sync_conflicts(resource_type, resource_id);
         CREATE TABLE IF NOT EXISTS __tentaflow_local_tables (
             name TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_tables (
+            name TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_state (
+            doc_id TEXT PRIMARY KEY,
+            state BLOB NOT NULL,
+            upto_rowid INTEGER NOT NULL,
+            schema INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_pending (
+            doc_id TEXT PRIMARY KEY,
+            seq INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_clients (
+            doc_id TEXT NOT NULL,
+            client_id INTEGER NOT NULL,
+            user_id TEXT NOT NULL,
+            issued_ms INTEGER NOT NULL,
+            PRIMARY KEY (doc_id, client_id)
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_epochs (
+            doc_id TEXT PRIMARY KEY,
+            epoch INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_running (
+            id INTEGER PRIMARY KEY CHECK (id = 1)
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_collab_crashes (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            crash_gen INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS __tentaflow_file_stores (
+            name TEXT PRIMARY KEY,
+            decl_json TEXT NOT NULL
         );",
     )?;
     let has_operation_id = conn
@@ -288,11 +434,27 @@ fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<HashSet<Str
             [],
         )?;
     }
-    let local_tables = conn
-        .prepare("SELECT name FROM __tentaflow_local_tables")?
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<Result<HashSet<_>, _>>()?;
-    Ok(local_tables)
+    let names = |sql: &str| -> rusqlite::Result<HashSet<String>> {
+        conn.prepare(sql)?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect()
+    };
+    // An unreadable declaration fails the open: treating its table as an
+    // ordinary one would let the addon write rows only Core may write.
+    let file_stores = conn
+        .prepare("SELECT decl_json FROM __tentaflow_file_stores ORDER BY name")?
+        .query_map([], |row| {
+            let json = row.get::<_, String>(0)?;
+            serde_json::from_str(&json).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((
+        names("SELECT name FROM __tentaflow_local_tables")?,
+        names("SELECT name FROM __tentaflow_collab_tables")?,
+        file_stores,
+    ))
 }
 
 /// Records the addon's node-local tables (`[[local_table]]`) in its database.
@@ -306,11 +468,37 @@ pub fn set_addon_local_tables(
     open_addon_db(org_id, addon_id)?.set_local_tables(names)
 }
 
+/// Records the tables of the addon's `[[collab_store]]` that only Core
+/// writes. Called before the migrations, like `set_addon_local_tables`.
+pub fn set_addon_collab_tables(
+    org_id: &str,
+    addon_id: &str,
+    names: &[String],
+) -> Result<(), AbiError> {
+    open_addon_db(org_id, addon_id)?.set_collab_tables(names)
+}
+
+/// Records the addon's `[[file_store]]` declarations. Called before the
+/// migrations, like `set_addon_collab_tables`.
+pub fn set_addon_file_stores(
+    org_id: &str,
+    addon_id: &str,
+    decls: &[crate::addon::files::FileStoreDecl],
+) -> Result<(), AbiError> {
+    open_addon_db(org_id, addon_id)?.set_file_stores(decls)
+}
+
 /// Usuwa pool z rejestru dla pary (org, addon). Wszystkie polaczenia zostana
 /// zamkniete gdy ich uchwyty zostana zwolnione (Arc drop). Plik `data.db`
 /// NIE jest usuwany (user moze chciec backup). Czyszczenie pliku manualne.
 pub fn close_addon_db(org_id: &str, addon_id: &str) {
     registry().remove(&(org_id.to_string(), addon_id.to_string()));
+}
+
+/// Drops the pools of `addon_id` in every organization, before an uninstall
+/// removes their files.
+pub fn close_addon_dbs(addon_id: &str) {
+    registry().retain(|(_, addon), _| addon != addon_id);
 }
 
 /// Pobiera pool dla addona jezeli istnieje w rejestrze. Uzywane przez
@@ -474,10 +662,8 @@ mod tests {
                     std::thread::spawn(move || {
                         let pool = open_addon_db("org-default", &id).expect("open");
                         let conn = pool.get().expect("connection");
-                        conn.execute_batch(
-                            "CREATE TABLE IF NOT EXISTS t (n INTEGER, v INTEGER)",
-                        )
-                        .expect("create");
+                        conn.execute_batch("CREATE TABLE IF NOT EXISTS t (n INTEGER, v INTEGER)")
+                            .expect("create");
                         for v in 0..50 {
                             conn.execute("INSERT INTO t (n, v) VALUES (?1, ?2)", [n, v])
                                 .expect("write must wait for the lock, not fail");

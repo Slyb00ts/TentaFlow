@@ -16,6 +16,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CollectionRegistry, CollectionPartitions, deltaContinuity, deltaCursorAfter } from './collection-store.js';
+import { runCommit } from './apply-transaction.js';
 import { installFoldTable, compileQuery, foldText } from './collection-query.js';
 
 // The fold table the wasm codec serves, for the letters these tests use.
@@ -586,6 +587,13 @@ test('canApplyAll: held deltas are skipped, overlapping windows fit, a gap rejec
     delta('notes', 6, 7, { upserts: [{ id: 'c' }] }),
   ]), true);
   assert.equal(reg.canApplyAll([delta('notes', 5, 6, {}), delta('notes', 8, 9, {})]), false);
+  // max_items counts distinct ids: an upsert of a held id adds none, a
+  // remove of an unknown one frees none.
+  reg.declare([{ id: 'notes', maxItems: 2 }]);
+  reg.applyDelta(delta('notes', 5, 6, { upserts: [{ id: 'b' }] }));
+  assert.equal(reg.canApplyAll([delta('notes', 6, 7, { upserts: [{ id: 'a' }, { id: 'b' }] })]), true);
+  assert.equal(reg.canApplyAll([delta('notes', 6, 7, { removes: ['x'], upserts: [{ id: 'c' }] })]), false);
+  assert.equal(reg.canApplyAll([delta('notes', 6, 7, { removes: ['a'], upserts: [{ id: 'c' }] }), delta('notes', 7, 8, { upserts: [{ id: 'a' }] })]), false);
 });
 
 // ----- N3 S2: counts -----
@@ -735,6 +743,131 @@ test('derived: distinct array values with counts, following the source delta by 
     ['dom', 'pilne', 'pojedynczy', 'ą'.repeat(64)]);
 });
 
+// Round 11 B7: a rolled-back commit put the derived items back but kept the
+// counts it had built (and the conditions it had compiled): the same delta
+// applied again counted the rolled-back row twice.
+test('derived: a rolled-back commit puts its counts and conditions back with its items', () => {
+  const ui = new Map([['folder', 'f1']]);
+  const subs = new Map();
+  const values = {
+    read: (path) => ui.get(path.at(-1).value),
+    subscribe: (path, fn) => {
+      subs.set(path.at(-1).value, fn);
+      return () => subs.delete(path.at(-1).value);
+    },
+  };
+  const { reg, tags } = tagsRegistry([cond('folder_id', 'eq', bound('__ui', 'folder'))]);
+  reg.bindValues(values);
+  reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [
+    { id: 'a', folder_id: 'f1', tags: ['t1'] }, { id: 'b', folder_id: 'f2', tags: ['t2'] },
+  ] }));
+  const counts = () => Object.fromEntries(tags.query({}, null).ids.map((id) => [id, tags.item(id).count]));
+  const rolledBack = (fn) => {
+    const tx = runCommit(fn);
+    assert.equal(tx.error, null);
+    tx.rollback();
+  };
+  const second = delta('notes', 1, 2, { upserts: [{ id: 'c', folder_id: 'f1', tags: ['t1'] }] });
+  rolledBack(() => reg.applyDelta(second));
+  assert.deepEqual(counts(), { t1: 1 });
+  reg.applyDelta(second);
+  assert.deepEqual(counts(), { t1: 2 }, 'the delta applied again counts its row once');
+  rolledBack(() => {
+    ui.set('folder', 'f2');
+    subs.get('folder')();
+  });
+  ui.set('folder', 'f1');
+  assert.deepEqual(counts(), { t1: 2 });
+  reg.applyDelta(delta('notes', 2, 3, { upserts: [{ id: 'd', folder_id: 'f1', tags: ['t1'] }, { id: 'e', folder_id: 'f2', tags: ['t2'] }] }));
+  assert.deepEqual(counts(), { t1: 3 }, 'a delta after it counts with the conditions in force');
+  ui.set('folder', 'f2');
+  subs.get('folder')();
+  assert.deepEqual(counts(), { t2: 2 }, 'the condition the rolled-back commit compiled is not taken for the current one');
+});
+
+// A commit saves what it changes, not the collections it changes, and the
+// Batch check before it simulates the delta over the ids held: a one-row
+// delta costs the same whatever the source and its derived collection hold,
+// and its rollback still puts all of it back.
+test('derived: a delta in a commit costs its own size, and its rollback restores it', () => {
+  const work = (rows) => {
+    const { reg, tags, notes } = tagsRegistry([], 10000);
+    reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: Array.from({ length: rows }, (_, i) => ({ id: `n${i}`, tags: [`t${i}`] })) }));
+    const realSet = Map.prototype.set;
+    const realAdd = Set.prototype.add;
+    let sets = 0;
+    Map.prototype.set = function counted(...args) {
+      sets += 1;
+      return realSet.apply(this, args);
+    };
+    Set.prototype.add = function counted(...args) {
+      sets += 1;
+      return realAdd.apply(this, args);
+    };
+    const change = delta('notes', 1, 2, { upserts: [{ id: 'n0', tags: ['t1', 'new'] }], removes: ['n2'] });
+    let tx;
+    try {
+      // The Batch check first, then the commit: both cost the delta's size.
+      assert.equal(reg.canApplyAll([change]), true);
+      tx = runCommit(() => reg.applyDelta(change));
+    } finally {
+      Map.prototype.set = realSet;
+      Set.prototype.add = realAdd;
+    }
+    assert.equal(tx.error, null);
+    tx.rollback();
+    assert.equal(tags.item('new') ?? null, null, 'the rollback removes the value the delta made');
+    assert.deepEqual([tags.item('t0')?.count, tags.item('t1')?.count, tags.item('t2')?.count], [1, 1, 1]);
+    assert.equal(tags.query({}, null).ids.length, rows);
+    // A reset rolled back leaves every row it replaced.
+    const reset = runCommit(() => reg.applyDelta(delta('notes', 1, 2, { reset: true, upserts: [{ id: 'x', tags: ['t0'] }] })));
+    assert.equal(reset.error, null);
+    reset.rollback();
+    assert.deepEqual([notes.query({}, null).ids.length, tags.query({}, null).ids.length], [rows, rows]);
+    // The counts came back too: one more t0 makes two.
+    reg.applyDelta(delta('notes', 1, 2, { upserts: [{ id: 'y', tags: ['t0'] }] }));
+    assert.equal(tags.item('t0').count, 2);
+    return sets;
+  };
+  const small = work(500);
+  const large = work(4000);
+  assert.ok(large <= small + 8, `map and set writes ${small} at 500 rows, ${large} at 4000`);
+});
+
+// Round 12 B4: a rolled-back final chunk left the derived collection
+// believing it had told the end of loading, so the real final chunk after it
+// told nothing and a view kept showing the loading state.
+test('derived: the final chunk applied after a rolled-back one tells its subscribers', () => {
+  const { reg, tags } = tagsRegistry();
+  const seen = [];
+  tags.subscribe(() => seen.push(tags.loading ? null : tags.item('t1')?.count));
+  reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [{ id: 'a', tags: ['t1'] }] }));
+  reg.applyDelta(delta('notes', 1, 2, { finalChunk: false, upserts: [{ id: 'b', tags: ['t1'] }] }));
+  assert.equal(tags.loading, true);
+  const last = delta('notes', 2, 3, { finalChunk: true });
+  const tx = runCommit(() => reg.applyDelta(last));
+  assert.equal(tx.error, null);
+  tx.rollback();
+  assert.equal(tags.loading, true, 'the source loads again');
+  seen.length = 0;
+  assert.equal(reg.applyDelta(last), 'applied');
+  assert.deepEqual(seen.at(-1), 2, 'the subscriber shows the count, not the loading state');
+});
+
+test('derived: a rolled-back commit keeps the cut of a collection over its max_items', () => {
+  const { reg, tags } = tagsRegistry([], 1);
+  reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [
+    { id: 'a', tags: ['t1'] }, { id: 'b', tags: ['t2'] }, { id: 'c', tags: ['t2'] },
+  ] }));
+  const counts = () => Object.fromEntries(tags.query({}, null).ids.map((id) => [id, tags.item(id).count]));
+  assert.deepEqual(counts(), { t2: 2 }, 'cut to the highest count');
+  const both = delta('notes', 1, 2, { removes: ['b', 'c'] });
+  const tx = runCommit(() => reg.applyDelta(both));
+  tx.rollback();
+  reg.applyDelta(both);
+  assert.deepEqual(counts(), { t1: 1 }, 'the value the cut left out shows once it fits');
+});
+
 test('derived: never takes deltas, never reports a cursor', () => {
   const { reg, tags } = tagsRegistry();
   reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [{ id: 'a', tags: ['x'] }] }));
@@ -786,6 +919,32 @@ test('derived: bound conditions read the bound values and recompute when they ch
   reg.detachListeners();
   assert.equal(subs.size, 0, 'the session ended: no subscription to its store remains');
   assert.deepEqual(tags.query({}, null).ids, ['y'], 'rows stay for the next session');
+});
+
+test('derived: In collection_field follows the referenced collection; ids match across BigInt, over 2048 match nothing', () => {
+  const values = {
+    read: () => 'f1',
+    subscribe: () => () => {},
+  };
+  const { reg } = registry();
+  const subtree = { kind: 'collection_field', collection_id: 'folders', id_path: bound('__ui', 'folder').path, field: 'subtree' };
+  reg.declare([
+    { id: 'folders', maxItems: 100 },
+    { id: 'notes', maxItems: 100 },
+    { id: 'tags', maxItems: 100, derive: { source: 'notes', field: 'tags', conditions: [cond('folder_id', 'in', subtree)] } },
+  ]);
+  const tags = reg.get('tags');
+  reg.bindValues(values);
+  reg.applyDelta(delta('notes', 0, 1, { reset: true, upserts: [
+    { id: 'a', folder_id: 'f1', tags: ['x'] }, { id: 'b', folder_id: 'f2', tags: ['y'] }, { id: 'c', folder_id: 7, tags: ['z'] },
+  ] }));
+  reg.applyDelta(delta('folders', 0, 1, { reset: true, upserts: [{ id: 'f1', subtree: ['f1', 7n] }] }));
+  assert.deepEqual(tags.query({}, null).ids, ['x', 'z'], 'a folders delta recounts with __ui.folder unchanged; 7n matches 7');
+  reg.applyDelta(delta('folders', 1, 2, { upserts: [{ id: 'f1', subtree: ['f1', 'f2'] }] }));
+  assert.deepEqual(tags.query({}, null).ids, ['x', 'y']);
+  const huge = Array.from({ length: 2049 }, (_, i) => `f${i}`);
+  reg.applyDelta(delta('folders', 2, 3, { upserts: [{ id: 'f1', subtree: huge }] }));
+  assert.deepEqual(tags.query({}, null).ids, [], 'an In list over QUERY_MAX_IN_VALUES matches nothing');
 });
 
 test('derived: a changed declaration computes again; the source keeps its rows', () => {

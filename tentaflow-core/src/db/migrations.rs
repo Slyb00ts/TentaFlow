@@ -1388,8 +1388,165 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "tentagraf_saved_rag_flows",
             MigrationStep::Rust(rewire_saved_rag_flows),
         ),
+        (
+            222,
+            "addon_migrations_applied_per_org",
+            MigrationStep::Sql(ADDON_MIGRATIONS_APPLIED_PER_ORG),
+        ),
+        (
+            223,
+            "addon_state_per_org",
+            MigrationStep::Sql(ADDON_STATE_PER_ORG),
+        ),
+        (
+            224,
+            "addon_service_orgs",
+            MigrationStep::Sql(ADDON_SERVICE_ORGS),
+        ),
+        (
+            225,
+            "bundled_addon_names",
+            MigrationStep::Rust(restore_bundled_names),
+        ),
     ]
 }
+
+// The package retains its original TOML even when the instance's copy had its
+// name replaced at install time. Use the pinned version, including old bundles
+// that are no longer shipped. Spans let us preserve the rest of the instance.
+fn manifest_addon_name(raw: &str) -> Option<toml::Spanned<String>> {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        addon: Addon,
+    }
+    #[derive(serde::Deserialize)]
+    struct Addon {
+        name: toml::Spanned<String>,
+    }
+    let name = toml::from_str::<Manifest>(raw).ok()?.addon.name;
+    (!name.get_ref().trim().is_empty()).then_some(name)
+}
+
+// Each node repairs its own rows without minting competing full-row ledger
+// writes. The materializer applies the same rule to pre-upgrade captures.
+fn restore_bundled_names(conn: &Connection) -> Result<()> {
+    let packages: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT package_id, version, manifest_json FROM addon_packages \
+             WHERE source = 'bundled' AND name = package_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, version, manifest) in packages {
+        if let Some(name) = manifest_addon_name(&manifest) {
+            conn.execute(
+                "UPDATE addon_packages SET name = ?3 WHERE package_id = ?1 AND version = ?2",
+                rusqlite::params![id, version, name.get_ref()],
+            )?;
+        }
+    }
+    let instances = conn
+        .prepare("SELECT addon_id FROM addons WHERE display_name = package_id")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in instances {
+        restore_bundled_instance_name(conn, &id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn restore_bundled_instance_name(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    use rusqlite::OptionalExtension;
+
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT a.package_id, p.manifest_json, a.manifest_json FROM addons a \
+             JOIN addon_packages p ON p.package_id = a.package_id AND p.version = a.package_version \
+             WHERE a.addon_id = ?1 AND a.display_name = a.package_id AND p.source = 'bundled'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((package_id, package, mut instance)) = row else {
+        return Ok(());
+    };
+    let Some(name) = manifest_addon_name(&package) else {
+        return Ok(());
+    };
+    if let Some(old) = manifest_addon_name(&instance).filter(|n| n.get_ref() == &package_id) {
+        let literal = toml::Value::String(name.get_ref().clone()).to_string();
+        instance.replace_range(old.span(), &literal);
+    }
+    conn.execute(
+        "UPDATE addons SET display_name = ?2, \
+         name = CASE WHEN name = package_id THEN ?2 ELSE name END, manifest_json = ?3 \
+         WHERE addon_id = ?1",
+        rusqlite::params![id, name.get_ref(), instance],
+    )?;
+    Ok(())
+}
+
+// Before the service registry, durable state and applied SQL migrations
+// already recorded organizations that had used an addon on this node.
+const ADDON_SERVICE_ORGS: &str = r#"
+CREATE TABLE addon_service_orgs (
+    addon_id TEXT NOT NULL REFERENCES addons(addon_id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL,
+    PRIMARY KEY (addon_id, org_id)
+);
+INSERT INTO addon_service_orgs (addon_id, org_id)
+SELECT active.addon_id, active.org_id FROM (
+    SELECT addon_id, org_id FROM addon_migrations_applied WHERE status = 'success'
+    UNION SELECT addon_id, org_id FROM addon_state
+) AS active JOIN addons USING (addon_id);
+"#;
+
+// The old shard had no ownership column. Move it once to the installation's
+// default organization. Published model names now come from the manifest.
+const ADDON_STATE_PER_ORG: &str = r#"
+CREATE TABLE addon_state_new (
+    addon_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    state_key TEXT NOT NULL,
+    value BLOB NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (addon_id, org_id, state_key)
+);
+INSERT INTO addon_state_new (addon_id, org_id, state_key, value, updated_at)
+SELECT addon_id, 'org-default', state_key, value, updated_at
+FROM addon_state
+WHERE state_key <> 'engine_flow_model' AND state_key NOT GLOB 'engine_flow_model:*';
+DROP TABLE addon_state;
+ALTER TABLE addon_state_new RENAME TO addon_state;
+"#;
+
+/// An addon's SQL storage is one database per organization, so a migration
+/// applied in one organization says nothing about another: the registry is
+/// keyed by organization too. Rows written before belong to the default
+/// organization, the only one installs prepared.
+const ADDON_MIGRATIONS_APPLIED_PER_ORG: &str = r#"
+CREATE TABLE addon_migrations_applied_new (
+    addon_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    migration_name TEXT NOT NULL,
+    migration_hash TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+    applied_in_addon_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'partial')),
+    error_message TEXT,
+    duration_ms INTEGER,
+    PRIMARY KEY (addon_id, org_id, migration_name)
+);
+INSERT INTO addon_migrations_applied_new
+    (addon_id, org_id, migration_name, migration_hash, applied_at, applied_in_addon_version,
+     status, error_message, duration_ms)
+SELECT addon_id, 'org-default', migration_name, migration_hash, applied_at,
+       applied_in_addon_version, status, error_message, duration_ms
+FROM addon_migrations_applied;
+DROP TABLE addon_migrations_applied;
+ALTER TABLE addon_migrations_applied_new RENAME TO addon_migrations_applied;
+CREATE INDEX idx_addon_migrations_status ON addon_migrations_applied(addon_id, status);
+"#;
 
 /// The search flow without an agent (`core:rag-query`).
 const RETIRED_RAG_QUERY_FLOW_ID: &str = "00000000-0000-4000-8000-000000000051";

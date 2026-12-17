@@ -64,6 +64,7 @@ mod tests {
             disabled: None,
             loading: None,
             density: Density::Comfortable,
+            icon_position: None,
         }
         .into_component("b")
         .unwrap()

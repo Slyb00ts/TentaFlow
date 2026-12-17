@@ -1,10 +1,11 @@
 // =============================================================================
 // File: addons/notes/src/migration_tests.rs
-// Purpose: migration 006 on realistic data. Two replicas holding the same
-//          2000 notes, written in different physical order, must end with
-//          byte-identical notes, tags and word-search index (FTS shadow
+// Purpose: migrations 006 and 007 on realistic data. Two replicas holding
+//          the same 2000 notes, written in different physical order, must end
+//          with byte-identical notes, tags and word-search index (FTS shadow
 //          tables included): the backfill uses no clock, no randomness and
-//          orders by note id. Plus an ignored timing probe for 10 000 notes.
+//          orders by note id. 007 fills the node-local note_view from the
+//          notes without moving the clock or rewriting the index.
 // Example: cargo test -p tentaflow-addon-notes --release migration_tests -- --ignored --nocapture
 // =============================================================================
 
@@ -14,16 +15,38 @@ use rusqlite::Connection;
 use crate::testdb;
 
 const WORDS: &[&str] = &[
-    "umowa", "umowy", "Łódź", "łączność", "żółw", "źdźbło", "spotkanie", "budżet", "projekt",
-    "Kraków", "faktura", "termin", "#praca", "#dom/remont", "[[Plan 2027]]", "kod", "Straße",
-    "Øresund", "wniosek", "zażółć", "gęślą", "jaźń",
+    "umowa",
+    "umowy",
+    "Łódź",
+    "łączność",
+    "żółw",
+    "źdźbło",
+    "spotkanie",
+    "budżet",
+    "projekt",
+    "Kraków",
+    "faktura",
+    "termin",
+    "#praca",
+    "#dom/remont",
+    "[[Plan 2027]]",
+    "kod",
+    "Straße",
+    "Øresund",
+    "wniosek",
+    "zażółć",
+    "gęślą",
+    "jaźń",
 ];
 
 struct Lcg(u64);
 
 impl Lcg {
     fn next(&mut self) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (self.0 >> 33) as usize
     }
 }
@@ -62,7 +85,10 @@ fn corpus(n: usize, words_per_note: usize) -> Vec<Seed> {
                 updated_at: 1_700_000_000 + (rng.next() % 1_000_000) as i64,
                 deleted_at: rng.next().is_multiple_of(10).then_some(1_700_500_000),
                 tags,
-                share: rng.next().is_multiple_of(5).then(|| ("user".to_string(), "u9".to_string())),
+                share: rng
+                    .next()
+                    .is_multiple_of(5)
+                    .then(|| ("user".to_string(), "u9".to_string())),
             }
         })
         .collect()
@@ -118,13 +144,28 @@ const COMPARED: &[(&str, &str)] = &[
     ("note_tags", "SELECT * FROM note_tags ORDER BY note_id, tag"),
     ("note_fts", "SELECT rowid, * FROM note_fts ORDER BY rowid"),
     ("note_fts_data", "SELECT * FROM note_fts_data ORDER BY id"),
-    ("note_fts_idx", "SELECT * FROM note_fts_idx ORDER BY segid, term"),
-    ("note_fts_content", "SELECT * FROM note_fts_content ORDER BY id"),
-    ("note_fts_docsize", "SELECT * FROM note_fts_docsize ORDER BY id"),
-    ("note_fts_config", "SELECT * FROM note_fts_config ORDER BY k"),
+    (
+        "note_fts_idx",
+        "SELECT * FROM note_fts_idx ORDER BY segid, term",
+    ),
+    (
+        "note_fts_content",
+        "SELECT * FROM note_fts_content ORDER BY id",
+    ),
+    (
+        "note_fts_docsize",
+        "SELECT * FROM note_fts_docsize ORDER BY id",
+    ),
+    (
+        "note_fts_config",
+        "SELECT * FROM note_fts_config ORDER BY k",
+    ),
     ("note_fts_keys", "SELECT * FROM note_fts_keys ORDER BY id"),
     ("note_feed_clock", "SELECT * FROM note_feed_clock"),
-    ("note_feed_marks", "SELECT * FROM note_feed_marks ORDER BY name"),
+    (
+        "note_feed_marks",
+        "SELECT * FROM note_feed_marks ORDER BY name",
+    ),
 ];
 
 /// Two replicas with the same notes in opposite physical order migrate to
@@ -151,8 +192,14 @@ fn migration_006_is_deterministic_across_replicas() {
     }
     let alive = seeds.iter().filter(|s| s.deleted_at.is_none()).count() as i64;
     let conn = &dbs[0];
-    assert_eq!(testdb::scalar_i64(conn, "SELECT COUNT(*) FROM note_fts"), alive);
-    assert_eq!(testdb::scalar_i64(conn, "SELECT seq FROM note_feed_clock"), 2000);
+    assert_eq!(
+        testdb::scalar_i64(conn, "SELECT COUNT(*) FROM note_fts"),
+        alive
+    );
+    assert_eq!(
+        testdb::scalar_i64(conn, "SELECT seq FROM note_feed_clock"),
+        2000
+    );
     // Old tags moved into props_json; trashed notes kept their place.
     let props = testdb::strings(conn, "SELECT props_json FROM notes WHERE id = 'note_00003'");
     let seed = &seeds[3];
@@ -172,17 +219,100 @@ fn migration_006_is_deterministic_across_replicas() {
     );
     let expected_hits = seeds
         .iter()
-        .filter(|s| s.deleted_at.is_none() && (s.title.contains("Łódź") || s.content.contains("Łódź")))
+        .filter(|s| {
+            s.deleted_at.is_none() && (s.title.contains("Łódź") || s.content.contains("Łódź"))
+        })
         .count() as i64;
     assert_eq!(hits, expected_hits);
     // After the migration the tick indexes every note once: tags of the
     // text join the explicit ones.
     let rows = testdb::rows(conn, &crate::index::pending_stmt(0, 5000));
-    let (stmts, reached) = crate::index::batch_stmts(&rows, 5000);
+    let (stmts, reached, _) = crate::index::batch_stmts(&rows, 5000);
     testdb::exec_all(conn, &stmts);
     assert_eq!(reached, Some(2000));
-    assert!(testdb::scalar_i64(conn, "SELECT COUNT(*) FROM note_tags WHERE tag = 'dom/remont'") > 0);
-    assert!(testdb::scalar_i64(conn, "SELECT COUNT(*) FROM note_tags WHERE tag = 'dom-rodzina'") > 0);
+    assert!(
+        testdb::scalar_i64(
+            conn,
+            "SELECT COUNT(*) FROM note_tags WHERE tag = 'dom/remont'"
+        ) > 0
+    );
+    assert!(
+        testdb::scalar_i64(
+            conn,
+            "SELECT COUNT(*) FROM note_tags WHERE tag = 'dom-rodzina'"
+        ) > 0
+    );
+}
+
+/// 007 on a database 006 left: every live and trashed note gets its view
+/// with the text it holds, a purged one none; the clock, the marks and the
+/// word-search index stay byte-identical, so nothing is re-sent or
+/// re-indexed. The view then keeps the index and its own clock.
+#[test]
+fn migration_007_fills_note_view_without_moving_the_clock() {
+    let seeds = corpus(300, 20);
+    let order: Vec<&Seed> = seeds.iter().collect();
+    let conn = Connection::open_in_memory().unwrap();
+    seed_db(&conn, &order);
+    testdb::migrate(&conn, Some("006"), Some("007"));
+    conn.execute_batch(
+        "INSERT INTO note_purges (note_id, deleted_at, purged_at) VALUES ('note_00001', 1, 2);",
+    )
+    .unwrap();
+    let kept: Vec<(&str, &str)> = COMPARED
+        .iter()
+        .copied()
+        .filter(|(t, _)| *t != "notes")
+        .collect();
+    let before: Vec<Vec<String>> = kept.iter().map(|(_, sql)| dump(&conn, sql)).collect();
+    testdb::migrate(&conn, Some("007"), None);
+    for ((table, sql), old) in kept.iter().zip(&before) {
+        assert_eq!(&dump(&conn, sql), old, "{table} changed");
+    }
+    assert_eq!(
+        dump(
+            &conn,
+            "SELECT note_id, title, content, feed_seq FROM note_view ORDER BY note_id"
+        ),
+        dump(
+            &conn,
+            "SELECT id, title, content, 0 FROM notes WHERE purged_at IS NULL ORDER BY id"
+        )
+    );
+    assert_eq!(
+        testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_view"),
+        299
+    );
+
+    // From now on the view drives the index and has its own clock.
+    let clock = testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock");
+    let live = testdb::strings(
+        &conn,
+        "SELECT id FROM notes WHERE deleted_at IS NULL AND purged_at IS NULL ORDER BY id LIMIT 1",
+    )
+    .remove(0);
+    conn.execute(
+        "UPDATE note_view SET content = 'kwiatostan' WHERE note_id = ?1",
+        [&live],
+    )
+    .unwrap();
+    assert_eq!(
+        testdb::strings(
+            &conn,
+            "SELECT note_id FROM note_fts WHERE note_fts MATCH '\"kwiatostan\"*'"
+        ),
+        vec![live.clone()]
+    );
+    assert_eq!(
+        testdb::scalar_i64(
+            &conn,
+            &format!("SELECT feed_seq FROM note_view WHERE note_id = '{live}'")
+        ),
+        clock + 1
+    );
+    let rows = testdb::rows(&conn, &crate::index::pending_stmt(clock, 10));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][1], tentaflow_addon_sdk::SqlValue::String(live));
 }
 
 // =============================================================================
@@ -200,7 +330,10 @@ fn manifest_local_tables() -> Vec<String> {
             continue;
         }
         if in_local {
-            if let Some(name) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
+            if let Some(name) = line
+                .strip_prefix("name = \"")
+                .and_then(|r| r.strip_suffix('"'))
+            {
                 out.push(name.to_string());
             }
         }
@@ -238,10 +371,16 @@ fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, Str
     }))
     .unwrap();
     let prepared = conn.prepare(sql).map(drop);
-    conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>).unwrap();
+    conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
     prepared.map_err(|e| format!("{sql}: {e}"))?;
-    let shadow: Vec<String> = testdb::strings(conn, "SELECT name FROM pragma_table_list WHERE type = 'shadow'");
-    let ignored = |t: &str| t.starts_with("sqlite_") || (shadow.iter().any(|s| s == t) && !local.iter().any(|l| l == t));
+    let shadow: Vec<String> = testdb::strings(
+        conn,
+        "SELECT name FROM pragma_table_list WHERE type = 'shadow'",
+    );
+    let ignored = |t: &str| {
+        t.starts_with("sqlite_") || (shadow.iter().any(|s| s == t) && !local.iter().any(|l| l == t))
+    };
     let is_local = |t: &str| local.iter().any(|l| l == t);
     let (mut own_local, mut own_repl, mut trig_repl) = (Vec::new(), Vec::new(), Vec::new());
     for (table, write, from_trigger) in seen.lock().unwrap().iter() {
@@ -262,10 +401,14 @@ fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, Str
         return Ok(Scope::Replicated);
     }
     if !own_repl.is_empty() {
-        return Err(format!("mixes local {own_local:?} and replicated {own_repl:?}: {sql}"));
+        return Err(format!(
+            "mixes local {own_local:?} and replicated {own_repl:?}: {sql}"
+        ));
     }
     if !trig_repl.is_empty() {
-        return Err(format!("local write fires replicated writes {trig_repl:?}: {sql}"));
+        return Err(format!(
+            "local write fires replicated writes {trig_repl:?}: {sql}"
+        ));
     }
     Ok(Scope::Local)
 }
@@ -276,61 +419,92 @@ fn classify(conn: &Connection, sql: &str, local: &[String]) -> Result<Scope, Str
 fn every_write_statement_respects_the_local_table_split() {
     use crate::{db, feed, folders, index, trash};
     let local = manifest_local_tables();
-    assert_eq!(local.len(), 11, "{local:?}");
+    assert_eq!(local.len(), 14, "{local:?}");
     let conn = testdb::migrated();
     for table in &local {
         assert_eq!(
-            testdb::scalar_i64(&conn, &format!("SELECT COUNT(*) FROM sqlite_schema WHERE name = '{table}'")),
+            testdb::scalar_i64(
+                &conn,
+                &format!("SELECT COUNT(*) FROM sqlite_schema WHERE name = '{table}'")
+            ),
             1,
             "{table} is not in the schema"
         );
     }
     let derived = index::derive("Tytuł", "#tag [[Cel]]", &["x".into()]);
-    let mut expect_local: Vec<(String, Vec<tentaflow_addon_sdk::SqlValue>)> = index::index_stmts("n", &derived);
+    let mut expect_local: Vec<(String, Vec<tentaflow_addon_sdk::SqlValue>)> =
+        index::index_stmts("n", &derived);
     expect_local.push(feed::mark_stmt(feed::MARK_FANOUT, 1));
     expect_local.extend(feed::prune_removals_stmts(1));
     for (sql, p) in [
-        crate::drafts::issue_stmt("d", "u1", 1),
-        crate::drafts::expire_stmt(1),
+        crate::drafts::claim_stmt("d", "u1", 1, 1, None),
+        (crate::drafts::INSERT_KEY, vec![]),
+        (crate::drafts::TOUCH, vec![]),
+        crate::drafts::expire_stmt("d", "u1", 1),
     ] {
         expect_local.push((sql.to_string(), p));
     }
-    expect_local.push(crate::drafts::close_stmt("d"));
     let m = feed::Member {
         user_id: "u".into(),
         groups: vec!["g".into()],
         active: true,
     };
-    expect_local.extend(feed::members_stmts(std::slice::from_ref(&m), &[], &["u".to_string()], 1));
+    expect_local.extend(feed::members_stmts(
+        std::slice::from_ref(&m),
+        &[],
+        &["u".to_string()],
+        1,
+    ));
     expect_local.extend(feed::members_stmts(&[], &[m], &[], 1));
-    expect_local.push(("INSERT OR IGNORE INTO note_node (id, node_id) VALUES (1, ?)".into(), vec![]));
+    expect_local.push((
+        "INSERT OR IGNORE INTO note_node (id, node_id) VALUES (1, ?)".into(),
+        vec![],
+    ));
+    let doc = tentaflow_addon_sdk::CollabMaterialized {
+        doc_id: "n".into(),
+        title: "t".into(),
+        markdown: "m".into(),
+        state_vector: vec![0],
+        content_sha256: tentaflow_addon_sdk::Hash32([0; 32]),
+        word_count: 1,
+        schema: 1,
+        materialized_ms: 1,
+        authored_here: true,
+        edited: true,
+    };
+    let (sql, p) = index::view_stmt(&doc, 1);
+    expect_local.push((sql.to_string(), p));
+    expect_local.push(index::provisional_view_stmt("n", "t", "m"));
     for (sql, _) in &expect_local {
         assert_eq!(classify(&conn, sql, &local), Ok(Scope::Local), "{sql}");
     }
 
-    let note = db::NewNote::default();
-    let stamp = db::Stamp { ms: 1, node: "a".into() };
+    let stamp = db::Stamp {
+        ms: 1,
+        node: "a".into(),
+    };
     let e = |a: &str| db::ShareEntry {
         subject_type: "user".into(),
         subject_id: "u2".into(),
         access: a.into(),
     };
     let mut expect_replicated: Vec<(String, Vec<tentaflow_addon_sdk::SqlValue>)> = vec![
-        db::insert_note_stmt("n", "o", "u1", &note, &[], &stamp),
+        db::insert_note_stmt("n", "o", "u1", None, &[], &stamp),
         db::lww_update_stmt(
             "n",
             &[
-                db::Field::Title("t"),
-                db::Field::Content("c"),
                 db::Field::Props("{}"),
                 db::Field::Pinned(true),
                 db::Field::Folder(Some("f")),
                 db::Field::Trash(None),
             ],
-            Some("dictated"),
             &stamp,
             1,
         ),
+        {
+            let (s, p) = crate::analysis::enqueue_stmt("n", 1, "", "j");
+            (s.to_string(), p)
+        },
         {
             let (s, p) = folders::insert_stmt("f", "o", "u1", None, "F", "i", &stamp);
             (s.to_string(), p)
@@ -346,7 +520,13 @@ fn every_write_statement_respects_the_local_table_split() {
         ),
         ("INSERT OR IGNORE INTO note_title_aliases (note_id, title_norm, created_at) VALUES (?, ?, ?)".into(), vec![]),
     ];
-    expect_replicated.extend(db::share_diff_stmts("n", &[e("read")], &[e("write")], "u1", &stamp));
+    expect_replicated.extend(db::share_diff_stmts(
+        "n",
+        &[e("read")],
+        &[e("write")],
+        "u1",
+        &stamp,
+    ));
     expect_replicated.extend(db::share_diff_stmts("n", &[], &[e("read")], "u1", &stamp));
     expect_replicated.extend(db::share_diff_stmts("n", &[e("read")], &[], "u1", &stamp));
     expect_replicated.extend(trash::trash_stmts("n", 1, &stamp));

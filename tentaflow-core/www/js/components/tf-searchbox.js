@@ -3,14 +3,19 @@
 // Opis: Komponent <tf-searchbox> - input typu search z lupką i clearem.
 //       Debounce configurowalne (domyslnie 200ms). Emituje event "search"
 //       z detail.value. ESC i klik x czysci pole.
+//       `icon` (SDK IconName, e.g. "filter") replaces the magnifier.
+//       `shortcut` shows a key hint at the right edge; a leading "Mod+" reads
+//       as the platform's own modifier (⌘ on Apple, Ctrl+ elsewhere).
 // Przyklad: <tf-searchbox placeholder="Szukaj..." debounce="300"></tf-searchbox>
 // =============================================================================
 
+import { safeIconName } from './icon-name.js';
 import { I18n } from '/js/i18n.js';
+import { isMacPlatform } from '/js/utils.js';
 
 class TfSearchbox extends HTMLElement {
   static get observedAttributes() {
-    return ['placeholder', 'value', 'debounce'];
+    return ['placeholder', 'value', 'debounce', 'icon', 'shortcut'];
   }
 
   constructor() {
@@ -18,6 +23,8 @@ class TfSearchbox extends HTMLElement {
     this._root = null;
     this._input = null;
     this._clear = null;
+    this._iconUse = null;
+    this._kbd = null;
     this._debounceId = 0;
     this._onInput = this._onInput.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
@@ -61,8 +68,8 @@ class TfSearchbox extends HTMLElement {
     const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     iconSvg.classList.add('tf-searchbox-icon');
     const useEl = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    useEl.setAttribute('href', '#i-search');
     iconSvg.appendChild(useEl);
+    this._iconUse = useEl;
 
     const input = document.createElement('input');
     input.type = 'search';
@@ -80,20 +87,34 @@ class TfSearchbox extends HTMLElement {
     clearBtn.textContent = '×';
     clearBtn.addEventListener('click', this._onClear);
 
+    const kbd = document.createElement('span');
+    kbd.className = 'tf-kbd tf-searchbox-kbd';
+    kbd.setAttribute('aria-hidden', 'true');
+
     label.appendChild(iconSvg);
     label.appendChild(input);
+    label.appendChild(kbd);
     label.appendChild(clearBtn);
     this.appendChild(label);
 
     this._root = label;
     this._input = input;
     this._clear = clearBtn;
+    this._kbd = kbd;
   }
 
   _update() {
     const placeholder = this.getAttribute('placeholder') || '';
     const value = this.getAttribute('value') || '';
     this._input.placeholder = placeholder;
+    const icon = this.getAttribute('icon');
+    const href = `#i-${safeIconName(icon) || 'search'}`;
+    if (this._iconUse.getAttribute('href') !== href) this._iconUse.setAttribute('href', href);
+    const shortcut = this.getAttribute('shortcut') || '';
+    this._kbd.textContent = shortcut.startsWith('Mod+')
+      ? (isMacPlatform() ? '⌘' : 'Ctrl+') + shortcut.slice(4)
+      : shortcut;
+    this._root.classList.toggle('has-shortcut', shortcut.length > 0);
     if (document.activeElement !== this._input) {
       this._input.value = value;
     }

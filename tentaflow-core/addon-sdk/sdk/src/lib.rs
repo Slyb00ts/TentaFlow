@@ -13,6 +13,26 @@ use serde::Deserialize;
 /// slot / state message client and handler builders.
 pub mod ui_v1;
 
+/// `#[client]` handlers: `ClientHandlerRef` in both builds, the browser
+/// runtime of `client.wasm` with feature `client`.
+pub mod client;
+/// `#[server]` functions: the result wire form, and the export wrappers and
+/// `ServerCx` of the server build.
+pub mod server_fn;
+
+pub use client::ClientHandlerRef;
+#[cfg(feature = "client")]
+pub use client::prelude;
+pub use tentaflow_addon_macros::{client, server};
+
+// One SDK, two modules: `addon.wasm` (wasm32-wasip1, default features) and
+// `client.wasm` (wasm32-unknown-unknown, feature `client`). A mixed pair links
+// imports the other side does not provide.
+#[cfg(all(feature = "client", not(all(target_arch = "wasm32", target_os = "unknown"))))]
+compile_error!("feature `client` builds client.wasm for wasm32-unknown-unknown only");
+#[cfg(all(not(feature = "client"), target_arch = "wasm32", target_os = "unknown"))]
+compile_error!("wasm32-unknown-unknown is the client.wasm target: enable feature `client`");
+
 // =============================================================================
 // AbiError - kanoniczne kody bledow ABI dla F1a host functions
 // =============================================================================
@@ -136,6 +156,10 @@ pub const ABI_OUTPUT_BUFFER_TOO_SMALL: i32 = 3;
 // Bindingi do host functions (importowane z Core przez WASM)
 // =============================================================================
 
+// client.wasm may import only `tentaflow_client` (SPEC §3.3): this block and
+// every wrapper over it exist in the server build only; the shared types and
+// guest-memory helpers stay in both.
+#[cfg(not(feature = "client"))]
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
     /// LLM generation: CBOR `LlmGenerateInput` -> `LlmGenerateOutput`.
@@ -621,6 +645,74 @@ extern "C" {
         out_len_ptr: i32,
     ) -> i32;
 
+    /// Collab API (permission "collab") - CBOR `CollabOpenInput` ->
+    /// `CollabOpenOutput`, `CollabApplyInput` -> `CollabApplyOutput`,
+    /// `CollabRevokeInput` -> `CollabRevokeOutput`.
+    /// Matches host_functions/collab.rs.
+    fn collab_open_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn collab_apply_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn collab_revoke_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+
+    /// File store API (`[[file_store]]`, permissions "file.read" /
+    /// "file.write"). Matches host_functions/files.rs: `file_put_v1` takes
+    /// the chunk by a separate ptr/len, `file_read_v1` writes the bytes to
+    /// the first buffer and `FileReadOutput` to the second.
+    fn file_put_v1(
+        in_ptr: i32,
+        in_len: i32,
+        chunk_ptr: i32,
+        chunk_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn file_commit_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn file_read_v1(
+        in_ptr: i32,
+        in_len: i32,
+        bytes_ptr: i32,
+        bytes_cap: i32,
+        bytes_len_ptr: i32,
+        meta_ptr: i32,
+        meta_cap: i32,
+        meta_len_ptr: i32,
+    ) -> i32;
+    fn file_stat_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
+    fn file_grant_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32)
+        -> i32;
+    fn file_delete_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+
     /// Directory API - read-only CBOR views of the caller org's users,
     /// groups, RBAC roles and the org itself (`tentaflow-sdk-spec::directory`
     /// shapes). Output-only ABI; requires the "directory.read" permission.
@@ -853,6 +945,7 @@ extern "C" {
 
 /// Odczytuje string z pamieci guest WASM pod podanym adresem i dlugosci.
 /// Uzywane do dekodowania danych przekazanych z hosta.
+#[cfg(not(feature = "client"))]
 pub fn read_string(ptr: i32, len: i32) -> String {
     if len <= 0 {
         return String::new();
@@ -878,11 +971,13 @@ fn guest_input<'a>(ptr: i32, len: i32) -> &'a [u8] {
 
 /// The `ToolRequest` Core passed to `on_request` (a tool call, a panel action
 /// `ui.<panel>.<action>` or a flow block `block.<type>`).
+#[cfg(not(feature = "client"))]
 pub fn read_tool_request(ptr: i32, len: i32) -> Result<ToolRequest, String> {
     decode_export_input(guest_input(ptr, len))
 }
 
 /// A [`ToolRequest`] whose params an addon reads as JSON.
+#[cfg(not(feature = "client"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct JsonToolRequest {
     pub tool: String,
@@ -894,6 +989,7 @@ pub struct JsonToolRequest {
 
 /// [`read_tool_request`] for an addon that works with `serde_json`: params
 /// that have no JSON form are refused.
+#[cfg(not(feature = "client"))]
 pub fn read_json_tool_request(ptr: i32, len: i32) -> Result<JsonToolRequest, String> {
     let request = read_tool_request(ptr, len)?;
     let params = cbor_to_json(&request.params).map_err(|e| format!("tool params: {e}"))?;
@@ -906,10 +1002,12 @@ pub fn read_json_tool_request(ptr: i32, len: i32) -> Result<JsonToolRequest, Str
 }
 
 /// The `EventDelivery` Core passed to `on_event`.
+#[cfg(not(feature = "client"))]
 pub fn read_event_delivery(ptr: i32, len: i32) -> Result<EventDelivery, String> {
     decode_export_input(guest_input(ptr, len))
 }
 
+#[cfg(not(feature = "client"))]
 fn decode_export_input<T: for<'b> minicbor::Decode<'b, ()>>(bytes: &[u8]) -> Result<T, String> {
     let mut decoder = minicbor::Decoder::new(bytes);
     let value = decoder.decode::<T>().map_err(|e| e.to_string())?;
@@ -930,6 +1028,7 @@ pub fn cbor_to_json(map: &CborMap) -> Result<serde_json::Value, JsonError> {
 /// Writes the `on_request` reply and returns the export's result code: 0, or
 /// [`ABI_OUTPUT_BUFFER_TOO_SMALL`] with the required length (u32 LE) at
 /// `out_len_ptr`, after which Core retries with a buffer of that size.
+#[cfg(not(feature = "client"))]
 pub fn write_response(
     out_ptr: i32,
     out_cap: i32,
@@ -948,6 +1047,7 @@ pub fn write_response(
 }
 
 /// [`write_response`] for a reply an addon built as JSON.
+#[cfg(not(feature = "client"))]
 pub fn write_json_response(
     out_ptr: i32,
     out_cap: i32,
@@ -962,14 +1062,16 @@ pub fn write_json_response(
 
 /// Core of [`write_response`] on raw pointers: a 64-bit host pointer does not
 /// survive the round trip through the `i32` ABI, so tests call this one.
+/// The buffers come from `alloc` and may be uninitialized, so no reference
+/// is formed over them: only raw writes of the bytes that exist.
+#[cfg(not(feature = "client"))]
 fn write_response_raw(buf: *mut u8, cap: usize, out_len_ptr: *mut u8, bytes: &[u8]) -> i32 {
-    let len_slot = unsafe { std::slice::from_raw_parts_mut(out_len_ptr, 4) };
-    len_slot.copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    let len = (bytes.len() as u32).to_le_bytes();
+    unsafe { std::ptr::copy_nonoverlapping(len.as_ptr(), out_len_ptr, len.len()) };
     if bytes.len() > cap {
         return ABI_OUTPUT_BUFFER_TOO_SMALL;
     }
-    let dest = unsafe { std::slice::from_raw_parts_mut(buf, cap) };
-    dest[..bytes.len()].copy_from_slice(bytes);
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len()) };
     0
 }
 
@@ -978,9 +1080,11 @@ fn write_response_raw(buf: *mut u8, cap: usize, out_len_ptr: *mut u8, bytes: &[u
 // =============================================================================
 
 /// Bufor roboczy na odpowiedzi z hosta (64KB)
+#[cfg(not(feature = "client"))]
 const RESPONSE_BUFFER_SIZE: usize = 65536;
 
 /// Wywoluje host function ktora przyjmuje dwa pary (ptr, len) (klucz + wartosc).
+#[cfg(not(feature = "client"))]
 fn call_host_kv_set(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32) -> i32,
     key: &str,
@@ -1005,6 +1109,7 @@ fn call_host_kv_set(
     Ok(())
 }
 
+#[cfg(not(feature = "client"))]
 fn call_host_binary_status(
     host_fn: unsafe extern "C" fn(i32, i32) -> i32,
     payload: &[u8],
@@ -1021,6 +1126,7 @@ fn call_host_binary_status(
 /// ABI 5-param: (key_ptr, key_len, out_ptr, out_cap, out_len_ptr) -> i32
 /// Host zapisuje dane do out_ptr i dlugosc do out_len_ptr (4 bajty LE).
 /// Zwraca ABI_OK (0), ABI_ERR_NOT_FOUND (-5) lub inny kod bledu.
+#[cfg(not(feature = "client"))]
 fn call_host_kv_get_5(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32) -> i32,
     key: &str,
@@ -1058,6 +1164,7 @@ fn call_host_kv_get_5(
 }
 
 /// Wywoluje host function do logowania (ptr, len).
+#[cfg(not(feature = "client"))]
 fn call_host_log(host_fn: unsafe extern "C" fn(i32, i32) -> i32, message: &str) {
     let bytes = message.as_bytes();
     unsafe {
@@ -1073,6 +1180,7 @@ pub use tentaflow_sdk_spec::{LlmFinishReason, LlmGenerateInput, LlmOptions, LlmT
 
 /// Generates text with Core's default model and no options. Needs the "llm"
 /// permission.
+#[cfg(not(feature = "client"))]
 pub fn generate(prompt: &str) -> Result<String, AbiError> {
     generate_with_options(prompt, None, LlmOptions::default())
 }
@@ -1080,6 +1188,7 @@ pub fn generate(prompt: &str) -> Result<String, AbiError> {
 /// Generates text with an explicit model (an alias, or a raw model name with
 /// the "llm_model" permission) and options. A non-empty `options.system`
 /// makes the request `[system, user]`. Needs the "llm" permission.
+#[cfg(not(feature = "client"))]
 pub fn generate_with_options(
     prompt: &str,
     model: Option<&str>,
@@ -1098,6 +1207,7 @@ pub fn generate_with_options(
 
 /// Embeds `text` with `model` (or the default embedding route). Needs the
 /// "llm" permission.
+#[cfg(not(feature = "client"))]
 pub fn embed(
     text: &str,
     model: Option<&str>,
@@ -1117,6 +1227,7 @@ pub fn embed(
 
 /// One `llm_generate` call. Called once with the full cap: a retry would run
 /// the generation again and answer differently.
+#[cfg(not(feature = "client"))]
 fn llm_call(input: &LlmGenerateInput) -> Result<tentaflow_sdk_spec::LlmGenerateOutput, AbiError> {
     let payload = encode_cbor_input(input)?;
     let bytes = call_once_with_cap(llm_generate, &payload, MAX_OUT_CAP_LLM)?;
@@ -1130,6 +1241,7 @@ fn llm_call(input: &LlmGenerateInput) -> Result<tentaflow_sdk_spec::LlmGenerateO
 /// Uchwyt aktywnego strumienia LLM. Drop bez `cancel()` zostawia strumien
 /// hostowi - zostanie zreapowany po 60 s bezczynnosci, ale jawny `cancel()`
 /// zwalnia zasoby natychmiast.
+#[cfg(not(feature = "client"))]
 #[derive(Debug)]
 pub struct LlmStream {
     callback_id: i32,
@@ -1153,6 +1265,7 @@ pub struct LlmStreamBatch {
 /// Starts a streamed generation. Needs the "llm" permission (and
 /// "llm_model" for a raw model override). At most 4 concurrent streams per
 /// addon.
+#[cfg(not(feature = "client"))]
 pub fn generate_stream_start(
     prompt: &str,
     model: Option<&str>,
@@ -1177,6 +1290,7 @@ pub fn generate_stream_start(
     })
 }
 
+#[cfg(not(feature = "client"))]
 impl LlmStream {
     /// Pobiera kolejna partie fragmentow. `timeout_ms` dotyczy PIERWSZEGO
     /// fragmentu partii (host clampuje do 30 s); wszystko co juz czeka w
@@ -1267,6 +1381,7 @@ impl LlmStream {
     }
 }
 
+#[cfg(not(feature = "client"))]
 impl Drop for LlmStream {
     fn drop(&mut self) {
         // Best-effort: porzucony `LlmStream` (bez `cancel()`) zwalnia slot hosta
@@ -1282,6 +1397,7 @@ impl Drop for LlmStream {
 /// Ends the stream Core writes into `text_path` of the calling panel (see
 /// [`LlmStream::bind_to_panel`]). Core sends nothing more for it; the caller
 /// sets the panel state it wants. `StreamNotFound` when no binding writes there.
+#[cfg(not(feature = "client"))]
 pub fn ui_stream_cancel(text_path: ui_v1::StatePath) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::UiStreamCancelInput { text_path })?;
     call_host_binary_status(ui_stream_cancel_v1, &payload)
@@ -1318,8 +1434,10 @@ pub struct SttTranscription {
 /// Twardy limit rozmiaru audio (25 MiB) - lustro `PayloadKind::AudioInline` w
 /// hoscie. Sprawdzany PRZED alokacja/serializacja, zeby wielki bufor nie byl
 /// kopiowany tylko po to, by host go odrzucil.
+#[cfg(not(feature = "client"))]
 const MAX_STT_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 
+#[cfg(not(feature = "client"))]
 pub fn stt_transcribe(
     audio: &[u8],
     mime: &str,
@@ -1346,6 +1464,325 @@ pub fn stt_transcribe(
         detected_language: out.detected_language,
         duration_ms: out.duration_ms,
     })
+}
+
+// =============================================================================
+// High-level wrappers - Collab (collaborative documents, `[[collab_store]]`)
+// =============================================================================
+
+pub use tentaflow_sdk_spec::{
+    CollabAccess, CollabAccessAnswer, CollabAccessInput, CollabAccessOutput, CollabAccessQuery,
+    CollabApplyMode, CollabApplyOutput, CollabApplyStatus, CollabContent, CollabCreatedEvent,
+    CollabDictatedEvent, CollabMaterializeInput, CollabMaterialized, CollabOpenOutput,
+    COLLAB_CREATED_EVENT, COLLAB_DICTATED_EVENT,
+};
+
+/// The document a `collab.created` delivery to `on_event` names: Core sends
+/// it to the owning addon only, when the first edit of a draft created its
+/// parent row (`source_user` = the author). `None` for any other event.
+pub fn collab_created(delivery: &EventDelivery) -> Option<CollabCreatedEvent> {
+    collab_event(delivery, COLLAB_CREATED_EVENT)
+}
+
+/// The document a `collab.dictated` delivery names: a dictation transcript
+/// was written into it (`source_user` = the speaker). `None` for any other
+/// event.
+pub fn collab_dictated(delivery: &EventDelivery) -> Option<CollabDictatedEvent> {
+    collab_event(delivery, COLLAB_DICTATED_EVENT)
+}
+
+fn collab_event<T: for<'b> minicbor::Decode<'b, ()>>(
+    delivery: &EventDelivery,
+    event_type: &str,
+) -> Option<T> {
+    if delivery.event_type != event_type {
+        return None;
+    }
+    let bytes = minicbor::to_vec(&delivery.payload).ok()?;
+    minicbor::decode(&bytes).ok()
+}
+pub use tentaflow_sdk_spec::protocol::ids::Hash32;
+pub use tentaflow_sdk_spec::protocol::sql::SqlStatement;
+
+/// Replies of the collab host functions are a few numbers and one digest.
+#[cfg(not(feature = "client"))]
+const MAX_OUT_CAP_COLLAB: usize = 256;
+
+/// Opens a handle on a document of the addon's `[[collab_store]]` for the
+/// user and browser connection of the calling UI action; put
+/// `{note_id, handle}` at the `RichEditor`'s `doc_path`. Only a UI action may
+/// call it (a tick, job or background call gets `Permission`). `create_row`
+/// is the `INSERT` of the parent row of a draft, run with its first update.
+#[cfg(not(feature = "client"))]
+pub fn collab_open(
+    doc_id: &str,
+    access: CollabAccess,
+    create_row: Option<SqlStatement>,
+) -> Result<CollabOpenOutput, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::CollabOpenInput {
+        doc_id: doc_id.to_owned(),
+        access,
+        create_row,
+    })?;
+    // Not retried: a second call would open a second handle.
+    let bytes = call_once_with_cap(collab_open_v1, &payload, MAX_OUT_CAP_COLLAB)?;
+    decode_cbor(&bytes)
+}
+
+/// Writes content into a document without a client (flow blocks, tools,
+/// jobs, import). `Replace` needs `base_sha256`, the digest of the
+/// materialized markdown the new text was derived from; a different current
+/// digest answers `Stale` and nothing is written. `title` sets the
+/// document's title in the same update (a `Create` without it is untitled).
+#[cfg(not(feature = "client"))]
+pub fn collab_apply(
+    doc_id: &str,
+    content: CollabContent,
+    mode: CollabApplyMode,
+    base_sha256: Option<Hash32>,
+    create_row: Option<SqlStatement>,
+    title: Option<&str>,
+) -> Result<CollabApplyOutput, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::CollabApplyInput {
+        doc_id: doc_id.to_owned(),
+        content,
+        mode,
+        base_sha256,
+        create_row,
+        title: title.map(str::to_owned),
+    })?;
+    // Not retried: an append would be written twice.
+    let bytes = call_once_with_cap(collab_apply_v1, &payload, MAX_OUT_CAP_COLLAB)?;
+    decode_cbor(&bytes)
+}
+
+/// Closes the open handles of a document at once, of one user or (`None`)
+/// of everyone; each gets `Closed { reason: revoked }`. Returns how many.
+#[cfg(not(feature = "client"))]
+pub fn collab_revoke(doc_id: &str, user_id: Option<&str>) -> Result<u32, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::CollabRevokeInput {
+        doc_id: doc_id.to_owned(),
+        user_id: user_id.map(str::to_owned),
+    })?;
+    let bytes = call_once_with_cap(collab_revoke_v1, &payload, MAX_OUT_CAP_COLLAB)?;
+    let out: tentaflow_sdk_spec::CollabRevokeOutput = decode_cbor(&bytes)?;
+    Ok(out.closed)
+}
+
+/// The input Core passed to the export `on_collab_materialize(ptr, len)`.
+#[cfg(not(feature = "client"))]
+pub fn read_collab_materialize(ptr: i32, len: i32) -> Result<CollabMaterializeInput, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+/// The input Core passed to the export
+/// `on_collab_access(ptr, len, out_ptr, out_cap, out_len_ptr)`.
+#[cfg(not(feature = "client"))]
+pub fn read_collab_access(ptr: i32, len: i32) -> Result<CollabAccessInput, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+/// Writes the `on_collab_access` reply and returns the export's result code
+/// (as [`write_response`]). A queried pair left out counts as no access.
+#[cfg(not(feature = "client"))]
+pub fn write_collab_access(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &CollabAccessOutput,
+) -> i32 {
+    let Ok(bytes) = minicbor::to_vec(reply) else {
+        return 2;
+    };
+    write_response_raw(
+        out_ptr as *mut u8,
+        out_cap.max(0) as usize,
+        out_len_ptr as *mut u8,
+        &bytes,
+    )
+}
+
+// =============================================================================
+// High-level wrappers - Files (`[[file_store]]`)
+// =============================================================================
+
+pub use tentaflow_sdk_spec::{
+    FileAccess, FileAccessAnswer, FileAccessInput, FileAccessOutput, FileAccessQuery,
+    FileAvailability, FileCommitOutput, FileDeleteTarget, FileGrantOutput, FileMode,
+    FileReadOutput, FileStatEntry,
+};
+
+/// Chunk size of [`file_put`].
+pub const FILE_PUT_CHUNK_BYTES: usize = 1024 * 1024;
+/// Replies of the file host functions other than stat are a few fields.
+#[cfg(not(feature = "client"))]
+const MAX_OUT_CAP_FILE: usize = 512;
+
+/// Stages bytes the addon produced (an export, a thumbnail) in `store` and
+/// returns the staged reference [`file_commit`] turns into a file.
+/// `upload_id` names this upload among the instance's unfinished ones.
+#[cfg(not(feature = "client"))]
+pub fn file_put(store: &str, upload_id: &str, mime: &str, data: &[u8]) -> Result<String, AbiError> {
+    let total = data.len().div_ceil(FILE_PUT_CHUNK_BYTES).max(1) as u32;
+    for seq in 0..total {
+        let start = seq as usize * FILE_PUT_CHUNK_BYTES;
+        let chunk = &data[start..(start + FILE_PUT_CHUNK_BYTES).min(data.len())];
+        let payload = encode_cbor_input(&tentaflow_sdk_spec::FilePutInput {
+            store: store.to_owned(),
+            upload_id: upload_id.to_owned(),
+            seq,
+            total,
+            mime: mime.to_owned(),
+        })?;
+        let mut buffer = vec![0u8; MAX_OUT_CAP_FILE];
+        let mut out_len: u32 = 0;
+        // Not retried: a chunk taken twice is out of order.
+        let rc = unsafe {
+            file_put_v1(
+                payload.as_ptr() as i32,
+                payload.len() as i32,
+                chunk.as_ptr() as i32,
+                chunk.len() as i32,
+                buffer.as_mut_ptr() as i32,
+                buffer.len() as i32,
+                &mut out_len as *mut u32 as i32,
+            )
+        };
+        if rc != 0 {
+            return Err(AbiError::from_i32(rc));
+        }
+        buffer.truncate(out_len as usize);
+        let out: tentaflow_sdk_spec::FilePutOutput = decode_cbor(&buffer)?;
+        if let Some(staged_ref) = out.staged_ref {
+            return Ok(staged_ref);
+        }
+    }
+    Err(AbiError::Operation)
+}
+
+/// Turns a staged upload (from [`file_put`], or the `doc_ref` of a browser
+/// upload into `store`) into a file of `scope_id`, after the addon's own
+/// access check of that scope. `mode = None` lets the store decide.
+#[cfg(not(feature = "client"))]
+pub fn file_commit(
+    store: &str,
+    staged_ref: &str,
+    scope_id: &str,
+    name: &str,
+    mode: Option<FileMode>,
+) -> Result<FileCommitOutput, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileCommitInput {
+        store: store.to_owned(),
+        staged_ref: staged_ref.to_owned(),
+        scope_id: scope_id.to_owned(),
+        name: name.to_owned(),
+        mode,
+    })?;
+    let bytes = call_once_with_cap(file_commit_v1, &payload, MAX_OUT_CAP_FILE)?;
+    decode_cbor(&bytes)
+}
+
+/// Reads up to `max_len` bytes of a file from `offset`. Never waits: a file
+/// whose bytes are not on this node answers its availability and no bytes.
+#[cfg(not(feature = "client"))]
+pub fn file_read(
+    store: &str,
+    file_id: &str,
+    offset: u64,
+    max_len: u32,
+) -> Result<(FileReadOutput, Vec<u8>), AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileReadInput {
+        store: store.to_owned(),
+        file_id: file_id.to_owned(),
+        offset,
+        max_len,
+    })?;
+    let mut bytes = vec![0u8; max_len as usize];
+    let mut meta = vec![0u8; MAX_OUT_CAP_FILE];
+    let mut bytes_len: u32 = 0;
+    let mut meta_len: u32 = 0;
+    let rc = unsafe {
+        file_read_v1(
+            payload.as_ptr() as i32,
+            payload.len() as i32,
+            bytes.as_mut_ptr() as i32,
+            bytes.len() as i32,
+            &mut bytes_len as *mut u32 as i32,
+            meta.as_mut_ptr() as i32,
+            meta.len() as i32,
+            &mut meta_len as *mut u32 as i32,
+        )
+    };
+    if rc != 0 {
+        return Err(AbiError::from_i32(rc));
+    }
+    bytes.truncate(bytes_len as usize);
+    meta.truncate(meta_len as usize);
+    Ok((decode_cbor(&meta)?, bytes))
+}
+
+/// Availability of up to 256 files of `store`, one entry per id in order.
+#[cfg(not(feature = "client"))]
+pub fn file_stat(store: &str, file_ids: &[String]) -> Result<Vec<FileStatEntry>, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileStatInput {
+        store: store.to_owned(),
+        file_ids: file_ids.to_vec(),
+    })?;
+    let bytes = call_sql_with_one_input(file_stat_v1, &payload)?;
+    let out: tentaflow_sdk_spec::FileStatOutput = decode_cbor(&bytes)?;
+    Ok(out.entries)
+}
+
+/// A 10-minute read grant of a file for the user and connection of the
+/// calling UI action or panel open, for a file the addon's access check lets
+/// that user see. Any other call gets `Permission`.
+#[cfg(not(feature = "client"))]
+pub fn file_grant(store: &str, file_id: &str) -> Result<FileGrantOutput, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileGrantInput {
+        store: store.to_owned(),
+        file_id: file_id.to_owned(),
+    })?;
+    let bytes = call_once_with_cap(file_grant_v1, &payload, MAX_OUT_CAP_FILE)?;
+    decode_cbor(&bytes)
+}
+
+/// Tombstones a file or every file of a scope; returns how many were live.
+#[cfg(not(feature = "client"))]
+pub fn file_delete(store: &str, target: FileDeleteTarget) -> Result<u32, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileDeleteInput {
+        store: store.to_owned(),
+        target,
+    })?;
+    let bytes = call_once_with_cap(file_delete_v1, &payload, MAX_OUT_CAP_FILE)?;
+    let out: tentaflow_sdk_spec::FileDeleteOutput = decode_cbor(&bytes)?;
+    Ok(out.deleted)
+}
+
+/// The input Core passed to the export
+/// `on_file_access(ptr, len, out_ptr, out_cap, out_len_ptr)`.
+#[cfg(not(feature = "client"))]
+pub fn read_file_access(ptr: i32, len: i32) -> Result<FileAccessInput, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+/// Writes the `on_file_access` reply and returns the export's result code
+/// (as [`write_response`]). A queried pair left out counts as no access.
+#[cfg(not(feature = "client"))]
+pub fn write_file_access(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &FileAccessOutput,
+) -> i32 {
+    let Ok(bytes) = minicbor::to_vec(reply) else {
+        return 2;
+    };
+    write_response_raw(
+        out_ptr as *mut u8,
+        out_cap.max(0) as usize,
+        out_len_ptr as *mut u8,
+        &bytes,
+    )
 }
 
 // =============================================================================
@@ -1391,6 +1828,7 @@ pub struct DirectoryOrg {
 
 /// Lists the active users of the caller's organization (id, username,
 /// display name, e-mail, group IDs). Requires the "directory.read" permission.
+#[cfg(not(feature = "client"))]
 pub fn directory_users() -> Result<Vec<DirectoryUser>, AbiError> {
     let bytes = call_host_no_input(directory_users_v1)?;
     let out: tentaflow_sdk_spec::DirectoryUsersOutput = decode_cbor(&bytes)?;
@@ -1413,6 +1851,7 @@ pub fn directory_users() -> Result<Vec<DirectoryUser>, AbiError> {
 /// the host instead of the whole catalog, for per-action identity (display
 /// name, group ids for ACL) and author names. `Ok(None)` when the id is not an
 /// active member of the caller's org. Requires the "directory.read" permission.
+#[cfg(not(feature = "client"))]
 pub fn directory_user(user_id: &str) -> Result<Option<DirectoryUser>, AbiError> {
     let bytes = match call_sql_with_one_input(directory_user_v1, user_id.as_bytes()) {
         Ok(bytes) => bytes,
@@ -1433,6 +1872,7 @@ pub fn directory_user(user_id: &str) -> Result<Option<DirectoryUser>, AbiError> 
 
 /// Lists user groups with member counts scoped to the caller's organization.
 /// Requires the "directory.read" permission.
+#[cfg(not(feature = "client"))]
 pub fn directory_groups() -> Result<Vec<DirectoryGroup>, AbiError> {
     let bytes = call_host_no_input(directory_groups_v1)?;
     let out: tentaflow_sdk_spec::DirectoryGroupsOutput = decode_cbor(&bytes)?;
@@ -1449,6 +1889,7 @@ pub fn directory_groups() -> Result<Vec<DirectoryGroup>, AbiError> {
 }
 
 /// Lists RBAC roles (role_id + name). Requires the "directory.read" permission.
+#[cfg(not(feature = "client"))]
 pub fn directory_roles() -> Result<Vec<DirectoryRole>, AbiError> {
     let bytes = call_host_no_input(directory_roles_v1)?;
     let out: tentaflow_sdk_spec::DirectoryRolesOutput = decode_cbor(&bytes)?;
@@ -1464,6 +1905,7 @@ pub fn directory_roles() -> Result<Vec<DirectoryRole>, AbiError> {
 
 /// Returns the caller's organization (org_id, name, slug). Requires the
 /// "directory.read" permission. `NotFound` when the org row does not exist.
+#[cfg(not(feature = "client"))]
 pub fn directory_org() -> Result<DirectoryOrg, AbiError> {
     let bytes = call_host_no_input(directory_org_v1)?;
     let out: tentaflow_sdk_spec::DirectoryOrgOutput = decode_cbor(&bytes)?;
@@ -1481,12 +1923,14 @@ pub fn directory_org() -> Result<DirectoryOrg, AbiError> {
 /// Odczytuje wartosc z storage addonu.
 /// Zwraca None jesli klucz nie istnieje.
 /// Wymaga uprawnienia "storage" w manifescie addonu.
+#[cfg(not(feature = "client"))]
 pub fn store_get(key: &str) -> Result<Option<String>, String> {
     call_host_kv_get_5(storage_get, key)
 }
 
 /// Zapisuje wartosc do storage addonu.
 /// Wymaga uprawnienia "storage" z access_level "rw".
+#[cfg(not(feature = "client"))]
 pub fn store_set(key: &str, value: &str) -> Result<(), String> {
     call_host_kv_set(storage_set, key, value)
 }
@@ -1506,6 +1950,7 @@ pub enum StateTier {
 }
 
 impl StateTier {
+    #[cfg(not(feature = "client"))]
     fn to_wire(self) -> u8 {
         match self {
             StateTier::Ephemeral => tentaflow_sdk_spec::STATE_TIER_EPHEMERAL,
@@ -1513,6 +1958,7 @@ impl StateTier {
         }
     }
 
+    #[cfg(not(feature = "client"))]
     fn from_wire(raw: u8) -> StateTier {
         // Unknown wire values fall back to Ephemeral (the safe, RAM-only intent);
         // a host that returns an unknown tier is a version skew, not a hard error
@@ -1571,6 +2017,7 @@ pub struct StateListResult {
 /// the key is absent (a normal outcome); a permission or host error is returned
 /// as `Err` so the addon never confuses "denied" with "missing". Requires
 /// `state.read`.
+#[cfg(not(feature = "client"))]
 pub fn state_get(key: &str) -> Result<Option<Vec<u8>>, StateError> {
     match call_sql_with_one_input(state_get_v1, key.as_bytes()) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -1581,6 +2028,7 @@ pub fn state_get(key: &str) -> Result<Option<Vec<u8>>, StateError> {
 
 /// Writes a value into the calling addon's shared state under `tier`. Requires
 /// `state.write`.
+#[cfg(not(feature = "client"))]
 pub fn state_set(key: &str, value: &[u8], tier: StateTier) -> Result<(), StateError> {
     let input = tentaflow_sdk_spec::StateSetInput {
         key: key.to_string(),
@@ -1594,6 +2042,7 @@ pub fn state_set(key: &str, value: &[u8], tier: StateTier) -> Result<(), StateEr
 /// Removes a key from the calling addon's shared state. Returns `Ok(true)` if the
 /// key existed, `Ok(false)` if it was absent, and `Err` on a permission/host
 /// failure (never silently swallowed). Requires `state.write`.
+#[cfg(not(feature = "client"))]
 pub fn state_delete(key: &str) -> Result<bool, StateError> {
     let key_bytes = key.as_bytes();
     let rc = unsafe { state_delete_v1(key_bytes.as_ptr() as i32, key_bytes.len() as i32) };
@@ -1611,6 +2060,7 @@ pub fn state_delete(key: &str) -> Result<bool, StateError> {
 ///
 /// Uses the 8 MiB output cap so a host-legal response (the host budgets the list
 /// well under that) is never silently dropped as an over-cap empty.
+#[cfg(not(feature = "client"))]
 pub fn state_list(prefix: Option<&str>) -> Result<StateListResult, StateError> {
     let prefix_bytes = prefix.unwrap_or("").as_bytes();
     let bytes = call_sql_with_one_input_capped(state_list_v1, prefix_bytes, MAX_OUT_CAP_STATE_LIST)
@@ -1641,21 +2091,25 @@ pub use tentaflow_sdk_spec::{
 };
 
 /// Sets who may receive one of the addon's synced resources. Needs `sync.acl`.
+#[cfg(not(feature = "client"))]
 pub fn sync_acl_upsert(request: &SyncAclUpsertInput) -> Result<(), AbiError> {
     let payload = encode_cbor_input(request)?;
     call_host_binary_status(sync_acl_upsert_v1, &payload)
 }
 
+#[cfg(not(feature = "client"))]
 pub fn sync_acl_delete(request: &SyncAclDeleteInput) -> Result<(), AbiError> {
     let payload = encode_cbor_input(request)?;
     call_host_binary_status(sync_acl_delete_v1, &payload)
 }
 
+#[cfg(not(feature = "client"))]
 pub fn sync_share_grant(request: &SyncShareInput) -> Result<(), AbiError> {
     let payload = encode_cbor_input(request)?;
     call_host_binary_status(sync_share_grant_v1, &payload)
 }
 
+#[cfg(not(feature = "client"))]
 pub fn sync_share_revoke(request: &SyncShareInput) -> Result<(), AbiError> {
     let payload = encode_cbor_input(request)?;
     call_host_binary_status(sync_share_revoke_v1, &payload)
@@ -1669,6 +2123,7 @@ pub use tentaflow_sdk_spec::{HttpHeader, HttpMethod, HttpRequestInput, HttpRespo
 
 /// HTTP GET; the body of any HTTP status. Needs the "http.request"
 /// permission and an approved network rule for the destination.
+#[cfg(not(feature = "client"))]
 pub fn http_get(url: &str) -> Result<HttpResponseOutput, AbiError> {
     http_send(&HttpRequestInput {
         method: HttpMethod::Get,
@@ -1680,6 +2135,7 @@ pub fn http_get(url: &str) -> Result<HttpResponseOutput, AbiError> {
 }
 
 /// HTTP POST of `body` as `content_type`.
+#[cfg(not(feature = "client"))]
 pub fn http_post(
     url: &str,
     body: &[u8],
@@ -1700,6 +2156,7 @@ pub fn http_post(
 /// Any HTTP request. A transport failure is `Ok` with `status == 0` and
 /// `error` set; a refused destination or permission is `Err`. Called once:
 /// a retry would send the request again.
+#[cfg(not(feature = "client"))]
 pub fn http_send(request: &HttpRequestInput) -> Result<HttpResponseOutput, AbiError> {
     let payload = encode_cbor_input(request)?;
     let bytes = call_once_with_cap(http_request, &payload, MAX_OUT_CAP_HTTP)?;
@@ -1723,6 +2180,7 @@ pub use tentaflow_sdk_spec::protocol::value_json::value_to_json;
 /// have a JSON form (no byte strings, text map keys only), because Core hands
 /// events to subscribers and its history as JSON. Needs the "events"
 /// permission with resource = event_type.
+#[cfg(not(feature = "client"))]
 pub fn publish_event(event_type: &str, payload: tentaflow_sdk_spec::Value) -> Result<(), String> {
     let input = encode_cbor_input(&tentaflow_sdk_spec::EventPublishInput {
         event_type: event_type.to_string(),
@@ -1739,6 +2197,7 @@ pub fn publish_event(event_type: &str, payload: tentaflow_sdk_spec::Value) -> Re
 /// Starts one of this addon's own tools on a host worker and returns at once -
 /// for work too slow for a service tick (a network handshake that may time out).
 /// `Ok(true)`: started; `Ok(false)`: that tool is still running from an earlier call.
+#[cfg(not(feature = "client"))]
 pub fn run_own_tool_in_background(tool: &str, params: &serde_json::Value) -> Result<bool, String> {
     let input = tentaflow_sdk_spec::ToolRunInBackgroundInput {
         tool: tool.to_owned(),
@@ -1784,6 +2243,7 @@ pub fn is_host_completion(params: &serde_json::Value) -> bool {
 }
 
 /// Most bytes a `job_start_v1` answer takes (one job id).
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_JOB: usize = 1024;
 
 /// Id of a background job, as [`job_start`] returns it. Keep it in panel state
@@ -1848,6 +2308,7 @@ pub enum JobState {
 /// A node restart loses queued and running jobs. Caps: 1 running job per
 /// user and 2 per addon, 8 queued per user and 32 per addon - beyond them
 /// `QuotaExceeded`.
+#[cfg(not(feature = "client"))]
 pub fn job_start(
     name: &str,
     params: &serde_json::Value,
@@ -1868,6 +2329,7 @@ pub fn job_start(
 /// running one sees [`JobState::Cancelled`] from [`job_state`], its UI
 /// messages are refused and its completion is not run. `NotFound` for an
 /// unknown or ended job and for a job of another user or addon.
+#[cfg(not(feature = "client"))]
 pub fn job_cancel(id: &JobId) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::JobCancelInput {
         job_id: id.0.clone(),
@@ -1878,6 +2340,7 @@ pub fn job_cancel(id: &JobId) -> Result<(), AbiError> {
 /// State of the job the calling handler runs. A long handler checks it
 /// between steps and stops on `Cancelled` / `TimedOut`. `Operation` outside
 /// a job handler.
+#[cfg(not(feature = "client"))]
 pub fn job_state() -> Result<JobState, AbiError> {
     match AbiError::from_i32(unsafe { job_state_v1() }) {
         AbiError::Ok => Ok(JobState::Running),
@@ -1891,6 +2354,7 @@ pub fn job_state() -> Result<JobState, AbiError> {
 /// `on_event(ptr, len)` on delivery. `filter` is stored with the subscription.
 /// Needs the "events" permission with resource = event_type. Returns the
 /// subscription id Core assigned.
+#[cfg(not(feature = "client"))]
 pub fn subscribe_event(
     event_type: &str,
     filter: Option<tentaflow_sdk_spec::Value>,
@@ -1919,12 +2383,14 @@ pub fn subscribe_event(
 pub use tentaflow_sdk_spec::NotifyLevel;
 
 /// Shows the user an "info" notification. Needs the "notifications" permission.
+#[cfg(not(feature = "client"))]
 pub fn notify(title: &str, body: &str) -> Result<(), AbiError> {
     notify_with_level(title, body, NotifyLevel::Info)
 }
 
 /// Shows the user a notification of the given level. Needs the
 /// "notifications" permission.
+#[cfg(not(feature = "client"))]
 pub fn notify_with_level(title: &str, body: &str, level: NotifyLevel) -> Result<(), AbiError> {
     let rc = unsafe {
         ui_notify(
@@ -1947,12 +2413,14 @@ pub fn notify_with_level(title: &str, body: &str, level: NotifyLevel) -> Result<
 
 /// Odczytuje sekret z zaszyfrowanego storage Core.
 /// Wymaga uprawnienia "secrets" w manifescie addonu.
+#[cfg(not(feature = "client"))]
 pub fn secret_get_value(key: &str) -> Result<Option<String>, String> {
     call_host_kv_get_5(secret_get, key)
 }
 
 /// Zapisuje sekret do zaszyfrowanego storage Core.
 /// Wymaga uprawnienia "secrets" z access_level "rw".
+#[cfg(not(feature = "client"))]
 pub fn secret_set_value(key: &str, value: &str) -> Result<(), String> {
     call_host_kv_set(secret_set, key, value)
 }
@@ -1962,6 +2430,7 @@ pub fn secret_set_value(key: &str, value: &str) -> Result<(), String> {
 // =============================================================================
 
 /// Modul logowania - wygodne wrappery do host functions log_*
+#[cfg(not(feature = "client"))]
 pub mod log {
     /// Loguje wiadomosc na poziomie INFO
     pub fn info(message: &str) {
@@ -1988,6 +2457,7 @@ pub use tentaflow_sdk_spec::UserInfoOutput;
 
 /// Returns who the call acts for. A system call (no user) has `id = None`.
 /// Needs the "user_info" permission.
+#[cfg(not(feature = "client"))]
 pub fn get_current_user() -> Result<UserInfoOutput, AbiError> {
     let bytes = call_host_no_input(user_get_current)?;
     decode_cbor(&bytes)
@@ -2000,6 +2470,7 @@ pub fn get_current_user() -> Result<UserInfoOutput, AbiError> {
 /// Registers one of this addon's tools for LLM tool calling. `params_schema`
 /// is the JSON Schema of its params. A refusal (empty name, a failed write) is
 /// logged: registration runs at start-up, where nothing could act on it.
+#[cfg(not(feature = "client"))]
 pub fn register_tool(name: &str, description: &str, params_schema: serde_json::Value) {
     let rc = json_to_value(&params_schema)
         .map_err(|_| AbiError::Operation)
@@ -2030,6 +2501,7 @@ pub fn register_tool(name: &str, description: &str, params_schema: serde_json::V
 /// Nawiazuje polaczenie sieciowe TCP/UDP wedlug reguly z manifestu.
 /// Wymaga uprawnienia "network" w manifescie i zatwierdzenia reguly przez admina.
 /// Zwraca conn_id (u32) do uzytku z network_send/network_recv/network_close.
+#[cfg(not(feature = "client"))]
 pub fn network_connect(rule_id: &str) -> Result<u32, i32> {
     let bytes = rule_id.as_bytes();
     let result = unsafe { net_connect(bytes.as_ptr() as i32, bytes.len() as i32) };
@@ -2042,6 +2514,7 @@ pub fn network_connect(rule_id: &str) -> Result<u32, i32> {
 
 /// Wysyla dane przez aktywne polaczenie sieciowe.
 /// Zwraca liczbe wyslanych bajtow.
+#[cfg(not(feature = "client"))]
 pub fn network_send(conn_id: u32, data: &[u8]) -> Result<usize, i32> {
     let result = unsafe { net_send(conn_id as i32, data.as_ptr() as i32, data.len() as i32) };
     if result < 0 {
@@ -2053,6 +2526,7 @@ pub fn network_send(conn_id: u32, data: &[u8]) -> Result<usize, i32> {
 
 /// Odbiera dane z aktywnego polaczenia sieciowego.
 /// Dane sa zapisywane do podanego bufora. Zwraca liczbe odebranych bajtow.
+#[cfg(not(feature = "client"))]
 pub fn network_recv(conn_id: u32, buf: &mut [u8]) -> Result<usize, i32> {
     let packed = unsafe { net_recv(conn_id as i32, buf.as_mut_ptr() as i32, buf.len() as i32) };
     // Rozpakuj: status = gorne 32 bity, bytes_read = dolne 32 bity
@@ -2066,6 +2540,7 @@ pub fn network_recv(conn_id: u32, buf: &mut [u8]) -> Result<usize, i32> {
 }
 
 /// Zamyka aktywne polaczenie sieciowe.
+#[cfg(not(feature = "client"))]
 pub fn network_close(conn_id: u32) -> Result<(), i32> {
     let result = unsafe { net_close(conn_id as i32) };
     if result != 0 {
@@ -2083,6 +2558,7 @@ pub fn network_close(conn_id: u32) -> Result<(), i32> {
 pub use tentaflow_sdk_spec::ServiceRequestInput;
 
 /// Most bytes a `service_request` reply takes.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_SERVICE: usize = 4 * 1024 * 1024;
 
 /// Sends one request to a registered service or alias (e.g. "teams-bot") and
@@ -2091,6 +2567,7 @@ const MAX_OUT_CAP_SERVICE: usize = 4 * 1024 * 1024;
 /// `ServiceRequestInput::Body` is a structured request with a JSON form.
 /// Needs the "service" permission. Called once with room for the largest
 /// reply: a retry would send the request again.
+#[cfg(not(feature = "client"))]
 pub fn service_request_call(
     service_name: &str,
     request: &ServiceRequestInput,
@@ -2141,12 +2618,14 @@ pub struct SqlExecResult {
 
 /// Initial buffer for SQL/Alias response (1 KiB - kept small because most
 /// responses fit and a retry pulls the actual required size from out_len).
+#[cfg(not(feature = "client"))]
 const INITIAL_CAP: usize = 1024;
 
 /// Hard cap on the output buffer for SQL/Alias responses. Matches
 /// `PayloadKind::SqlCombined` on the host side. If the response would not
 /// fit in this size, the host has misbehaved and we surface PayloadTooLarge
 /// rather than allocating unboundedly inside the guest.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP: usize = 4 * 1024 * 1024;
 
 /// Hard cap for camera_snapshot responses (RGB24 + base64 expansion). Matches
@@ -2154,62 +2633,79 @@ const MAX_OUT_CAP: usize = 4 * 1024 * 1024;
 /// is ~3.7 MiB raw → ~4.9 MiB base64-encoded, which would overshoot
 /// `MAX_OUT_CAP`; the per-API cap allows the snapshot wrapper to land legit
 /// payloads without raising the cap for every other call.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_SNAPSHOT: usize = 8 * 1024 * 1024;
 
 /// Hard cap for `state_list` responses. Matches the host's
 /// `PayloadKind::ServiceCall` (8 MiB) ceiling so a host-legal list (which the
 /// host budgets well under that) is never silently dropped as over-cap. The
 /// generic `MAX_OUT_CAP` (4 MiB) would hide 4-8 MiB legal responses.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_STATE_LIST: usize = 8 * 1024 * 1024;
 
 /// Hard cap for webrtc_drain. The host caps the drained batch at MAX_DRAIN_BYTES
 /// (3 MiB raw), which base64-encodes to ~4 MiB plus CBOR overhead - above the
 /// generic `MAX_OUT_CAP`. Match the host's `PayloadKind::ServiceCall` (8 MiB) so
 /// a legal large drain is never rejected (which would strand the staged batch).
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_WEBRTC_DRAIN: usize = 8 * 1024 * 1024;
 
 /// Hard cap dla wyniku resize obrazu (RGB24). Host jest zrodlem prawdy:
 /// `image_resize_rgb_v1` odrzuca > `MAX_PIXELS` (64 MP), wiec maks. wynik to
 /// 64 MP * 3 bajty/px = 192 MiB. Snapshot kamery (`MAX_OUT_CAP_SNAPSHOT`) to
 /// odrebny limit i nie ma zastosowania do resize.
+#[cfg(not(feature = "client"))]
 const MAX_IMAGE_OUT_CAP: usize = 64 * 1024 * 1024 * 3;
 
 /// Stream subscribe/next/close responses carry only small metadata payloads
 /// (stream_id, frame_ref + a few numeric fields, never frame bytes). 4 KiB is
 /// well above the realistic ceiling and keeps the guest from following a
 /// misbehaving host into a multi-megabyte allocation.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_STREAM: usize = 4 * 1024;
 
 /// `bus_publish`/`bus_consume_open`/`commit`/`close` responses carry only
 /// small control payloads (a count, a consumer_id, a bool) - same reasoning
 /// as `MAX_OUT_CAP_STREAM`.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_BUS_CONTROL: usize = 4 * 1024;
 
 /// `bus_consume_next` responses carry the actual record batch (payload
 /// bytes inlined, unlike streaming's `frame_ref`-only frames) - capped at
 /// the host's `PayloadKind::BusBatch` ceiling (PLAN §6.4: up to 1000
 /// records / 8 MiB per call).
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_BUS_BATCH: usize = 8 * 1024 * 1024;
 
 /// `web_research` responses carry the text of every page read (up to
 /// `read_limit` pages of `max_chars_per_page` each).
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_WEB_RESEARCH: usize = 8 * 1024 * 1024;
 
 /// `http_request` responses carry the whole body; the host caps them at
 /// `PayloadKind::ServiceCall` (8 MiB).
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_HTTP: usize = 8 * 1024 * 1024;
 
 /// `llm_generate` responses: one answer or one embedding vector.
+#[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_LLM: usize = 1024 * 1024;
+
+/// `sql_*` responses: rows holding a note at its 20 MB limit, with their
+/// framing. Matches the host's `PayloadKind::SqlCombined` (24 MiB).
+#[cfg(not(feature = "client"))]
+const MAX_OUT_CAP_SQL: usize = 24 * 1024 * 1024;
 
 /// Maksymalna liczba prob retry (bez bedu) na pojedynczym callu.
 /// W praktyce 1 attempt = sukces, 2 attempt = sukces po znalezieniu rozmiaru.
 /// Trzecia proba sugeruje host bug - zwracamy OutputBufferTooSmall.
+#[cfg(not(feature = "client"))]
 const MAX_RETRY_ATTEMPTS: u32 = 2;
 
 /// Wykonuje host function SQL/Alias z retry semantics (out_cap → re-alloc).
-/// Retry jest ograniczony przez `MAX_RETRY_ATTEMPTS` i hard-cap `MAX_OUT_CAP`,
+/// Retry jest ograniczony przez `MAX_RETRY_ATTEMPTS` i hard-cap `MAX_OUT_CAP_SQL`,
 /// chroniac guest przed nieograniczonymi alokacjami w przypadku bledu host.
+#[cfg(not(feature = "client"))]
 fn call_sql_with_two_inputs(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32) -> i32,
     a: &[u8],
@@ -2249,7 +2745,7 @@ fn call_sql_with_two_inputs(
                 // protocol violation.
                 return Err(AbiError::OutputBufferTooSmall);
             }
-            if required > MAX_OUT_CAP {
+            if required > MAX_OUT_CAP_SQL {
                 // Response would exceed the per-API payload limit. Surface
                 // PayloadTooLarge so callers can distinguish from a real
                 // out_cap negotiation failure.
@@ -2262,6 +2758,7 @@ fn call_sql_with_two_inputs(
     }
 }
 
+#[cfg(not(feature = "client"))]
 fn call_sql_with_one_input(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32) -> i32,
     a: &[u8],
@@ -2285,6 +2782,7 @@ fn call_sql_with_one_input(
 ///   the size the first attempt reported no longer fits and the call fails.
 /// - `stt_transcribe_v1` runs a whole transcription per call; a retry would
 ///   run the model again for the same audio.
+#[cfg(not(feature = "client"))]
 fn call_once_with_cap(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32) -> i32,
     a: &[u8],
@@ -2308,6 +2806,7 @@ fn call_once_with_cap(
     Err(AbiError::from_i32(rc))
 }
 
+#[cfg(not(feature = "client"))]
 fn call_sql_with_one_input_capped(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32) -> i32,
     a: &[u8],
@@ -2350,6 +2849,7 @@ fn call_sql_with_one_input_capped(
     }
 }
 
+#[cfg(not(feature = "client"))]
 fn encode_params(params: &[SqlValue]) -> Vec<u8> {
     if params.is_empty() {
         return Vec::new();
@@ -2358,6 +2858,7 @@ fn encode_params(params: &[SqlValue]) -> Vec<u8> {
     minicbor::to_vec(params).unwrap_or_default()
 }
 
+#[cfg(not(feature = "client"))]
 fn decode_reply<T: for<'b> minicbor::Decode<'b, ()>>(bytes: &[u8]) -> Result<T, AbiError> {
     minicbor::decode(bytes).map_err(|_| AbiError::Operation)
 }
@@ -2367,6 +2868,7 @@ fn decode_reply<T: for<'b> minicbor::Decode<'b, ()>>(bytes: &[u8]) -> Result<T, 
 /// Needs the `sql.write` permission and `[storage] sql = true`. Errors are
 /// `AbiError`s (Permission, SqlSyntax, SqlConstraint, Timeout,
 /// PayloadTooLarge, ...).
+#[cfg(not(feature = "client"))]
 pub fn sql_exec(query: &str, params: &[SqlValue]) -> Result<SqlExecResult, AbiError> {
     let params = encode_params(params);
     let bytes = call_sql_with_two_inputs(sql_exec_v1, query.as_bytes(), &params)?;
@@ -2380,6 +2882,7 @@ pub fn sql_exec(query: &str, params: &[SqlValue]) -> Result<SqlExecResult, AbiEr
 /// Runs a SELECT (or WITH/EXPLAIN) and returns every row.
 ///
 /// Needs the `sql.read` permission and `[storage] sql = true`.
+#[cfg(not(feature = "client"))]
 pub fn sql_query(query: &str, params: &[SqlValue]) -> Result<Vec<SqlRow>, AbiError> {
     let params = encode_params(params);
     let bytes = call_sql_with_two_inputs(sql_query_v1, query.as_bytes(), &params)?;
@@ -2388,6 +2891,7 @@ pub fn sql_query(query: &str, params: &[SqlValue]) -> Result<Vec<SqlRow>, AbiErr
 }
 
 /// Runs a SELECT and returns its first row, or `None`.
+#[cfg(not(feature = "client"))]
 pub fn sql_query_one(query: &str, params: &[SqlValue]) -> Result<Option<SqlRow>, AbiError> {
     let params = encode_params(params);
     let bytes = call_sql_with_two_inputs(sql_query_one_v1, query.as_bytes(), &params)?;
@@ -2397,6 +2901,7 @@ pub fn sql_query_one(query: &str, params: &[SqlValue]) -> Result<Option<SqlRow>,
 
 /// Runs the statements atomically: all commit or all roll back. Returns the
 /// sum of their `rows_affected`.
+#[cfg(not(feature = "client"))]
 pub fn sql_transaction(statements: &[(&str, &[SqlValue])]) -> Result<u64, AbiError> {
     use tentaflow_sdk_spec::protocol::sql::{
         SqlStatement, SqlTransactionInput, SqlTransactionOutput,
@@ -2411,7 +2916,7 @@ pub fn sql_transaction(statements: &[(&str, &[SqlValue])]) -> Result<u64, AbiErr
             .collect(),
     };
     let payload = minicbor::to_vec(&input).map_err(|_| AbiError::Operation)?;
-    let bytes = call_sql_with_one_input(sql_transaction_v1, &payload)?;
+    let bytes = call_sql_with_one_input_capped(sql_transaction_v1, &payload, MAX_OUT_CAP_SQL)?;
     let out: SqlTransactionOutput = decode_reply(&bytes)?;
     Ok(out.rows_affected_total)
 }
@@ -2428,6 +2933,7 @@ pub use tentaflow_sdk_spec::{
 /// Runs one web research operation. A failed search or read is `Ok` with
 /// `error` set (text for a person); a refused permission is `Err`. Needs the
 /// "web.research" permission.
+#[cfg(not(feature = "client"))]
 pub fn web_research(request: &WebResearchInput) -> Result<WebResearchOutput, AbiError> {
     let payload = encode_cbor_input(request)?;
     let bytes = call_once_with_cap(web_research_v1, &payload, MAX_OUT_CAP_WEB_RESEARCH)?;
@@ -2503,11 +3009,13 @@ pub struct WebRtcDrained {
     pub closed: bool,
 }
 
+#[cfg(not(feature = "client"))]
 fn b64_encode(d: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(d)
 }
 
+#[cfg(not(feature = "client"))]
 fn b64_decode(s: &str) -> Result<Vec<u8>, AbiError> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
@@ -2518,6 +3026,7 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, AbiError> {
 /// Open a channel. Returns `(channel_id, offer_sdp)`. The addon ferries
 /// `offer_sdp` to the peer via its own signaling and feeds the answer back to
 /// `webrtc_set_answer`.
+#[cfg(not(feature = "client"))]
 pub fn webrtc_connect(cfg: &WebRtcChannelConfig) -> Result<(String, String), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcConnectInput {
         data_channel_label: cfg.data_channel_label.clone(),
@@ -2535,6 +3044,7 @@ pub fn webrtc_connect(cfg: &WebRtcChannelConfig) -> Result<(String, String), Abi
     Ok((out.channel_id, out.offer_sdp))
 }
 
+#[cfg(not(feature = "client"))]
 pub fn webrtc_set_answer(channel_id: &str, answer_sdp: &str) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcSetAnswerInput {
         channel_id: channel_id.to_string(),
@@ -2545,6 +3055,7 @@ pub fn webrtc_set_answer(channel_id: &str, answer_sdp: &str) -> Result<(), AbiEr
     Ok(())
 }
 
+#[cfg(not(feature = "client"))]
 pub fn webrtc_state(channel_id: &str) -> Result<WebRtcChannelState, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcStateInput {
         channel_id: channel_id.to_string(),
@@ -2560,14 +3071,17 @@ pub fn webrtc_state(channel_id: &str) -> Result<WebRtcChannelState, AbiError> {
     })
 }
 
+#[cfg(not(feature = "client"))]
 pub fn webrtc_send_text(channel_id: &str, text: &str) -> Result<(), AbiError> {
     webrtc_send_inner(channel_id, true, text.as_bytes())
 }
 
+#[cfg(not(feature = "client"))]
 pub fn webrtc_send_binary(channel_id: &str, data: &[u8]) -> Result<(), AbiError> {
     webrtc_send_inner(channel_id, false, data)
 }
 
+#[cfg(not(feature = "client"))]
 fn webrtc_send_inner(channel_id: &str, is_text: bool, data: &[u8]) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcSendInput {
         channel_id: channel_id.to_string(),
@@ -2580,6 +3094,7 @@ fn webrtc_send_inner(channel_id: &str, is_text: bool, data: &[u8]) -> Result<(),
 }
 
 /// Poll up to `max_messages` inbound data-channel messages.
+#[cfg(not(feature = "client"))]
 pub fn webrtc_drain(channel_id: &str, max_messages: u32) -> Result<WebRtcDrained, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcDrainInput {
         channel_id: channel_id.to_string(),
@@ -2608,6 +3123,7 @@ pub fn webrtc_drain(channel_id: &str, max_messages: u32) -> Result<WebRtcDrained
     })
 }
 
+#[cfg(not(feature = "client"))]
 pub fn webrtc_close(channel_id: &str) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::WebRtcCloseInput {
         channel_id: channel_id.to_string(),
@@ -2619,6 +3135,7 @@ pub fn webrtc_close(channel_id: &str) -> Result<(), AbiError> {
 
 /// Bind a channel's inbound video track to a camera (consumable by the camera /
 /// streaming host functions). Returns the new camera_id.
+#[cfg(not(feature = "client"))]
 pub fn webrtc_register_camera(
     channel_id: &str,
     display_name: &str,
@@ -2642,7 +3159,11 @@ pub fn webrtc_register_camera(
     Ok(out.camera_id)
 }
 
+/// The server-build prelude; the client build has `client::prelude`.
+#[cfg(not(feature = "client"))]
 pub mod prelude {
+    pub use crate::server_fn::ServerCx;
+    pub use crate::{client, server, ClientHandlerRef};
     pub use crate::json_to_value;
     pub use crate::value_to_json;
     pub use crate::{
@@ -2698,6 +3219,7 @@ pub use tentaflow_sdk_spec::{
 /// `fallback_calls_24h`). Any addon with `alias.read` may read any alias;
 /// the stats are visible only to the owning addon and for manual aliases,
 /// other callers get zeros and no `last_used_*`.
+#[cfg(not(feature = "client"))]
 pub fn alias_get(alias_id: &str) -> Result<AliasInfo, AbiError> {
     let bytes = call_sql_with_one_input(alias_get_v1, alias_id.as_bytes())?;
     decode_cbor(&bytes)
@@ -2705,6 +3227,7 @@ pub fn alias_get(alias_id: &str) -> Result<AliasInfo, AbiError> {
 
 /// The aliases this addon owns. Manual aliases and those of other addons are
 /// left out.
+#[cfg(not(feature = "client"))]
 pub fn alias_list_owned() -> Result<Vec<AliasInfo>, AbiError> {
     let bytes = call_host_no_input(alias_list_owned_v1)?;
     let out: tentaflow_sdk_spec::AliasListOutput = decode_cbor(&bytes)?;
@@ -2716,6 +3239,7 @@ pub fn alias_list_owned() -> Result<Vec<AliasInfo>, AbiError> {
 /// status is listed so a UI can show the honest state; the grant is still
 /// enforced when the alias is called, so a `Pending` / `Denied` entry grants
 /// nothing.
+#[cfg(not(feature = "client"))]
 pub fn alias_list_available() -> Result<Vec<AvailableAlias>, AbiError> {
     let bytes = call_host_no_input(alias_list_available_v1)?;
     let out: tentaflow_sdk_spec::AvailableAliasListOutput = decode_cbor(&bytes)?;
@@ -2923,6 +3447,7 @@ pub struct CameraTestResult {
 /// `minicbor::decode` stops at the first complete value, so a valid prefix
 /// followed by trailing bytes would otherwise be accepted; this requires the
 /// whole response to be consumed.
+#[cfg(not(feature = "client"))]
 fn decode_cbor<T>(bytes: &[u8]) -> Result<T, AbiError>
 where
     T: for<'b> minicbor::Decode<'b, ()>,
@@ -2935,6 +3460,7 @@ where
     Ok(value)
 }
 
+#[cfg(not(feature = "client"))]
 fn call_host_no_input(
     host_fn: unsafe extern "C" fn(i32, i32, i32) -> i32,
 ) -> Result<Vec<u8>, AbiError> {
@@ -2975,12 +3501,14 @@ fn call_host_no_input(
 
 /// Encodes a shared `tentaflow-sdk-spec` ABI input struct to CBOR for the
 /// host call.
+#[cfg(not(feature = "client"))]
 fn encode_cbor_input<T: minicbor::Encode<()>>(value: &T) -> Result<Vec<u8>, AbiError> {
     let mut buf = Vec::new();
     minicbor::encode(value, &mut buf).map_err(|_| AbiError::Operation)?;
     Ok(buf)
 }
 
+#[cfg(not(feature = "client"))]
 fn camera_add_payload(spec: &CameraAddSpec) -> tentaflow_sdk_spec::CameraAddInput {
     let (resolution_width, resolution_height) = match spec.resolution {
         Some((w, h)) => (Some(w), Some(h)),
@@ -3002,6 +3530,7 @@ fn camera_add_payload(spec: &CameraAddSpec) -> tentaflow_sdk_spec::CameraAddInpu
 }
 
 /// Rejestruje nowa kamere w supervisor + DB. F1a vendor whitelist: `fake_file`.
+#[cfg(not(feature = "client"))]
 pub fn camera_add(spec: &CameraAddSpec) -> Result<CameraAddResult, AbiError> {
     let payload = encode_cbor_input(&camera_add_payload(spec))?;
     let bytes = call_sql_with_one_input(camera_add_v1, &payload)?;
@@ -3015,6 +3544,7 @@ pub fn camera_add(spec: &CameraAddSpec) -> Result<CameraAddResult, AbiError> {
 /// Zwraca wszystkie kamery nalezace do wywolujacego addona. Kazdy wpis zawiera
 /// runtime metryki (`fps_actual`, `status`) z supervisora gdy session jest
 /// aktywna; w przeciwnym razie wartosci z DB (po restarcie hosta).
+#[cfg(not(feature = "client"))]
 pub fn camera_list() -> Result<Vec<CameraInfo>, AbiError> {
     let bytes = call_host_no_input(camera_list_v1)?;
     let resp: tentaflow_sdk_spec::CameraListOut = decode_cbor(&bytes)?;
@@ -3023,6 +3553,7 @@ pub fn camera_list() -> Result<Vec<CameraInfo>, AbiError> {
 
 /// Lists the flows assignable as a camera's analysis flow (`(id, name)`), for
 /// the per-camera flow selector. Read-only; needs `cameras.read`.
+#[cfg(not(feature = "client"))]
 pub fn camera_analysis_flows() -> Result<Vec<CameraAnalysisFlow>, AbiError> {
     let bytes = call_host_no_input(camera_analysis_flows_list_v1)?;
     let resp: tentaflow_sdk_spec::CameraAnalysisFlowsOut = decode_cbor(&bytes)?;
@@ -3038,6 +3569,7 @@ pub fn camera_analysis_flows() -> Result<Vec<CameraAnalysisFlow>, AbiError> {
 
 /// Lists every camera CV pipeline (summaries only - the JSON body is fetched
 /// per-pipeline via [`camera_cv_pipeline_get`]). Read-only; needs `cameras.read`.
+#[cfg(not(feature = "client"))]
 pub fn camera_cv_pipelines_list() -> Result<Vec<CameraCvPipelineSummary>, AbiError> {
     let bytes = call_host_no_input(camera_cv_pipelines_list_v1)?;
     let resp: tentaflow_sdk_spec::CameraCvPipelinesOut = decode_cbor(&bytes)?;
@@ -3054,6 +3586,7 @@ pub fn camera_cv_pipelines_list() -> Result<Vec<CameraCvPipelineSummary>, AbiErr
 }
 
 /// Fetches one pipeline with its full JSON body. Needs `cameras.read`.
+#[cfg(not(feature = "client"))]
 pub fn camera_cv_pipeline_get(id: &str) -> Result<CameraCvPipeline, AbiError> {
     let payload =
         encode_cbor_input(&tentaflow_sdk_spec::CameraCvPipelineIdInput { id: id.to_string() })?;
@@ -3069,6 +3602,7 @@ pub fn camera_cv_pipeline_get(id: &str) -> Result<CameraCvPipeline, AbiError> {
 /// Creates (`id = None` → host mints a fresh uuid) or updates a pipeline.
 /// The host validates structure + model-alias existence; a rejected pipeline
 /// returns `Ok` with the readable error in the result. Needs `cameras.write`.
+#[cfg(not(feature = "client"))]
 pub fn camera_cv_pipeline_save(
     id: Option<&str>,
     name: &str,
@@ -3090,6 +3624,7 @@ pub fn camera_cv_pipeline_save(
 /// Deletes a pipeline. Refusals (default pipeline, still assigned to a
 /// camera) return `Ok` with `deleted = false` + the readable reason.
 /// Needs `cameras.write`.
+#[cfg(not(feature = "client"))]
 pub fn camera_cv_pipeline_delete(id: &str) -> Result<CameraCvPipelineDeleteResult, AbiError> {
     let payload =
         encode_cbor_input(&tentaflow_sdk_spec::CameraCvPipelineIdInput { id: id.to_string() })?;
@@ -3104,6 +3639,7 @@ pub fn camera_cv_pipeline_delete(id: &str) -> Result<CameraCvPipelineDeleteResul
 /// Pobiera pojedynczy `CameraInfo`. Zwraca `NotFound` gdy kamera nie istnieje
 /// lub nalezy do innego addona (kanalu bocznego nie ma - nie da sie wnioskowac
 /// o istnieniu cudzych camera_id).
+#[cfg(not(feature = "client"))]
 pub fn camera_get(camera_id: &str) -> Result<CameraInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.to_string(),
@@ -3116,6 +3652,7 @@ pub fn camera_get(camera_id: &str) -> Result<CameraInfo, AbiError> {
 /// Detection zones: an array of polygons, each an array of `[x, y]` points
 /// normalized to 0..1. An empty array means the whole frame is analysed.
 /// Needs `cameras.read`.
+#[cfg(not(feature = "client"))]
 pub fn camera_zones_get(camera_id: &str) -> Result<tentaflow_sdk_spec::Value, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.to_string(),
@@ -3128,6 +3665,7 @@ pub fn camera_zones_get(camera_id: &str) -> Result<tentaflow_sdk_spec::Value, Ab
 /// Replaces the whole polygon set. The host rejects a polygon with fewer than
 /// 3 points and out-of-range coordinates. Needs `cameras.write` and camera
 /// ownership.
+#[cfg(not(feature = "client"))]
 pub fn camera_zones_set(
     camera_id: &str,
     zones: &tentaflow_sdk_spec::Value,
@@ -3142,6 +3680,7 @@ pub fn camera_zones_set(
 }
 
 /// Patch on-the-fly. Vendor + URL sa niezmienne - change them by remove + add.
+#[cfg(not(feature = "client"))]
 pub fn camera_update(spec: &CameraUpdateSpec) -> Result<CameraInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraUpdateInput {
         camera_id: spec.camera_id.clone(),
@@ -3162,6 +3701,7 @@ pub fn camera_update(spec: &CameraUpdateSpec) -> Result<CameraInfo, AbiError> {
 
 /// Soft-delete (stamps `removed_at`). Idempotent w sensie ABI: druga proba na
 /// tym samym camera_id zwraca `NotFound`.
+#[cfg(not(feature = "client"))]
 pub fn camera_remove(camera_id: &str) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.to_string(),
@@ -3177,6 +3717,7 @@ pub fn camera_remove(camera_id: &str) -> Result<(), AbiError> {
 ///
 /// Requires TentaFlow core built with `--features camera`. Without it
 /// addon instantiation fails at module-link time with "missing import".
+#[cfg(not(feature = "client"))]
 pub fn camera_snapshot(camera_id: &str) -> Result<SnapshotInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.to_string(),
@@ -3205,6 +3746,7 @@ pub fn camera_snapshot(camera_id: &str) -> Result<SnapshotInfo, AbiError> {
 /// z rozmiarem zwroconym przez host (defensywnie).
 ///
 /// Wymaga uprawnienia "image.resize" w manifescie addonu.
+#[cfg(not(feature = "client"))]
 pub fn image_resize_rgb(
     src: &[u8],
     src_w: u32,
@@ -3268,6 +3810,7 @@ pub fn image_resize_rgb(
 /// Health + runtime metryki z supervisora. Gdy session zniknal (np. restart
 /// hosta przed Issue #8 fix), zwraca `status_message = "session missing"` +
 /// metryki = 0.
+#[cfg(not(feature = "client"))]
 pub fn camera_health(camera_id: &str) -> Result<CameraHealthInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.to_string(),
@@ -3287,6 +3830,7 @@ pub fn camera_health(camera_id: &str) -> Result<CameraHealthInfo, AbiError> {
 
 /// WS-Discovery on the local network: the ONVIF devices found, not yet
 /// registered (no `camera_id`). Register one with [`camera_add`].
+#[cfg(not(feature = "client"))]
 pub fn camera_discover() -> Result<Vec<tentaflow_sdk_spec::DiscoveredCameraOut>, AbiError> {
     let bytes = call_host_no_input(camera_discover_v1)?;
     let resp: tentaflow_sdk_spec::CameraDiscoverOut = decode_cbor(&bytes)?;
@@ -3296,6 +3840,7 @@ pub fn camera_discover() -> Result<Vec<tentaflow_sdk_spec::DiscoveredCameraOut>,
 /// Lightweight probe - sprawdza czy URL kamery jest osiagalny dla danego
 /// vendora. Dla `fake_file` sprawdza ze plik istnieje, jest plikiem regularnym
 /// i nie zawiera symlinkow w sciezce.
+#[cfg(not(feature = "client"))]
 pub fn camera_test_connection(
     vendor: tentaflow_sdk_spec::CameraVendor,
     url: &str,
@@ -3314,6 +3859,7 @@ pub fn camera_test_connection(
 
 /// Rotacja credentiali dla vendorow wymagajacych auth (RTSP/ONVIF).
 /// `new_credentials_b64 = None` czysci credential. Zwraca `(rotated, reason)`.
+#[cfg(not(feature = "client"))]
 pub fn camera_credentials_rotate(
     camera_id: &str,
     new_credentials_b64: Option<&str>,
@@ -3361,6 +3907,7 @@ pub enum StreamNextMessage {
 /// Subscribe to a camera's frame bus. F1a target format: `camera:<camera_id>`.
 /// Ownership is enforced - addons cannot subscribe to cameras owned by other
 /// addons (returns `NotFound`).
+#[cfg(not(feature = "client"))]
 pub fn stream_subscribe(target: &str, max_fps: Option<u32>) -> Result<String, AbiError> {
     let input = tentaflow_sdk_spec::StreamSubscribeInput {
         target: target.to_string(),
@@ -3377,6 +3924,7 @@ pub fn stream_subscribe(target: &str, max_fps: Option<u32>) -> Result<String, Ab
 
 /// Bounded-await poll for the next stream message. `timeout_ms` is clamped to
 /// 5000 ms by the host.
+#[cfg(not(feature = "client"))]
 pub fn stream_next(stream_id: &str, timeout_ms: u64) -> Result<StreamNextMessage, AbiError> {
     let input = tentaflow_sdk_spec::StreamNextInput {
         stream_id: stream_id.to_string(),
@@ -3411,6 +3959,7 @@ pub fn stream_next(stream_id: &str, timeout_ms: u64) -> Result<StreamNextMessage
 
 /// Drop the subscription. Subsequent `stream_next` calls for the same id
 /// return `StreamNotFound`.
+#[cfg(not(feature = "client"))]
 pub fn stream_close(stream_id: &str) -> Result<(), AbiError> {
     let input = tentaflow_sdk_spec::StreamCloseInput {
         stream_id: stream_id.to_string(),
@@ -3460,6 +4009,7 @@ pub struct BusPublishOutcome {
     pub schema_dropped: u32,
 }
 
+#[cfg(not(feature = "client"))]
 fn bus_publish_input(
     topic: &str,
     records: &[BusRecord],
@@ -3501,6 +4051,7 @@ fn bus_publish_input(
 /// narrow `u32` return for existing callers; use [`bus_publish_ex`] for the
 /// full outcome including how many records a `dlq`-mode schema violation
 /// diverted.
+#[cfg(not(feature = "client"))]
 pub fn bus_publish(
     topic: &str,
     records: &[BusRecord],
@@ -3512,6 +4063,7 @@ pub fn bus_publish(
 /// Same as [`bus_publish`], but returns the full [`BusPublishOutcome`]
 /// (published, schema-rejected and schema-dropped counts) instead of just
 /// the published count.
+#[cfg(not(feature = "client"))]
 pub fn bus_publish_ex(
     topic: &str,
     records: &[BusRecord],
@@ -3525,6 +4077,7 @@ pub fn bus_publish_ex(
 /// than one enabled TentaBus instance - the host answers `AbiError::Operation`
 /// if `instance_id` is ambiguous or if none is enabled and `instance_id` is
 /// left unnamed elsewhere.
+#[cfg(not(feature = "client"))]
 pub fn bus_publish_on(
     instance_id: &str,
     topic: &str,
@@ -3534,6 +4087,7 @@ pub fn bus_publish_on(
     bus_publish_on_inner(Some(instance_id), topic, records, create_if_missing)
 }
 
+#[cfg(not(feature = "client"))]
 fn bus_publish_on_inner(
     instance_id: Option<&str>,
     topic: &str,
@@ -3556,6 +4110,7 @@ fn bus_publish_on_inner(
 /// `"at_most_once"` - same values the `bus_consume` flow node accepts.
 /// Returns a `consumer_id` to pass to [`bus_consume_next`]/[`bus_consume_commit`]/
 /// [`bus_consume_close`].
+#[cfg(not(feature = "client"))]
 pub fn bus_consume_open(
     topics: &[&str],
     group: &str,
@@ -3567,6 +4122,7 @@ pub fn bus_consume_open(
 /// Same as [`bus_consume_open`], but names the TentaBus instance to open the
 /// consumer against (plan-app-platform §3.4). Required whenever an
 /// organization has more than one enabled TentaBus instance.
+#[cfg(not(feature = "client"))]
 pub fn bus_consume_open_on(
     instance_id: &str,
     topics: &[&str],
@@ -3576,6 +4132,7 @@ pub fn bus_consume_open_on(
     bus_consume_open_on_inner(Some(instance_id), topics, group, commit_mode)
 }
 
+#[cfg(not(feature = "client"))]
 fn bus_consume_open_on_inner(
     instance_id: Option<&str>,
     topics: &[&str],
@@ -3614,6 +4171,7 @@ pub struct BusConsumedRecord {
 /// internally, so the returned count can run over or under `max_records` -
 /// never assume an exact match. An empty result means the long-poll window
 /// elapsed with nothing new, not an error; call again.
+#[cfg(not(feature = "client"))]
 pub fn bus_consume_next(
     consumer_id: &str,
     max_records: u32,
@@ -3646,6 +4204,7 @@ pub fn bus_consume_next(
 /// triple. Required before `close` under `commit_mode = "explicit"` - an
 /// unfetched-past offset is silently ignored, never rewound (only
 /// `bus.admin`'s `reset_offset` can move a committed offset backward).
+#[cfg(not(feature = "client"))]
 pub fn bus_consume_commit(
     consumer_id: &str,
     offsets: &[(String, u32, u64)],
@@ -3674,6 +4233,7 @@ pub fn bus_consume_commit(
 /// for the same id return `NotFound`. The host also force-closes an idle
 /// handle after 300s of inactivity - call this explicitly when done rather
 /// than relying on the reaper, which exists only to catch a crashed addon.
+#[cfg(not(feature = "client"))]
 pub fn bus_consume_close(consumer_id: &str) -> Result<(), AbiError> {
     let input = tentaflow_sdk_spec::BusConsumeCloseInput {
         consumer_id: consumer_id.to_string(),
@@ -3749,6 +4309,7 @@ pub struct MetadataPollResult {
 ///                    (`metadata_supported = false`), or ONVIF credentials
 ///                    are missing.
 ///   * `CameraUnreachable` - transport error talking to the events service.
+#[cfg(not(feature = "client"))]
 pub fn camera_metadata_subscribe(camera_id: &str) -> Result<String, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::MetadataSubscribeInput {
         camera_id: camera_id.to_string(),
@@ -3761,6 +4322,7 @@ pub fn camera_metadata_subscribe(camera_id: &str) -> Result<String, AbiError> {
 
 /// Bounded-await poll for the next batch of analytics frames. `timeout_ms`
 /// is clamped to 30 000 ms host-side; `max_items` is clamped to 100.
+#[cfg(not(feature = "client"))]
 pub fn camera_metadata_poll(
     subscription_id: &str,
     max_items: u32,
@@ -3801,6 +4363,7 @@ pub fn camera_metadata_poll(
 /// Drop the subscription. Idempotent: a second call for the same id
 /// (or one for an unknown id) returns `Ok(false)`. The supervisor pull
 /// task is cancelled when the last addon unsubscribes from the camera.
+#[cfg(not(feature = "client"))]
 pub fn camera_metadata_unsubscribe(subscription_id: &str) -> Result<bool, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::MetadataUnsubscribeInput {
         subscription_id: subscription_id.to_string(),
@@ -3876,6 +4439,7 @@ pub struct RecordingStream {
     pub hash_sha256: String,
 }
 
+#[cfg(not(feature = "client"))]
 fn save_recording_info_from(out: tentaflow_sdk_spec::SaveRecordingOut) -> SavedRecordingInfo {
     SavedRecordingInfo {
         recording_ref: out.recording_ref,
@@ -3891,6 +4455,7 @@ fn save_recording_info_from(out: tentaflow_sdk_spec::SaveRecordingOut) -> SavedR
 
 /// Persist a PNG snapshot for a frame already living in the host's LRU.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_save_snapshot(
     camera_id: &str,
     frame_ref: &str,
@@ -3911,6 +4476,7 @@ pub fn recording_save_snapshot(
 /// cannot supply an arbitrary `source_url`. F1a accepts only cameras with
 /// `vendor='fake_file'`.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_save_segment(
     camera_id: &str,
     duration_secs: u32,
@@ -3929,6 +4495,7 @@ pub fn recording_save_segment(
 /// Issue a multi-use signed URL for a stored recording. TTL must be in
 /// `60..=3600` seconds.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_get_url(recording_ref: &str, ttl_secs: u64) -> Result<RecordingUrl, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::RecordingGetUrlInput {
         recording_ref: recording_ref.to_string(),
@@ -3947,6 +4514,7 @@ pub fn recording_get_url(recording_ref: &str, ttl_secs: u64) -> Result<Recording
 /// at 8 MiB; after base64 expansion this admits files up to ~6 MiB raw. Larger
 /// artifacts must be fetched via the signed URL + HTTP handler.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_get_stream(recording_ref: &str) -> Result<RecordingStream, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::RecordingRefInput {
         recording_ref: recording_ref.to_string(),
@@ -3967,6 +4535,7 @@ pub fn recording_get_stream(recording_ref: &str) -> Result<RecordingStream, AbiE
 /// Soft-delete + filesystem purge. Idempotent: a second call on the same ref
 /// returns `NotFound`.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_purge(recording_ref: &str) -> Result<(), AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::RecordingRefInput {
         recording_ref: recording_ref.to_string(),
@@ -3979,6 +4548,7 @@ pub fn recording_purge(recording_ref: &str) -> Result<(), AbiError> {
 /// Aggregate recording counts + size per addon (optionally narrowed to a
 /// single camera).
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn recording_stats(camera_id: Option<&str>) -> Result<RecordingStats, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::RecordingStatsInput {
         camera_id: camera_id.map(|s| s.to_string()),
@@ -4006,6 +4576,7 @@ pub fn recording_stats(camera_id: Option<&str>) -> Result<RecordingStats, AbiErr
 /// in `60..=600` seconds. Frame must belong to a camera owned by the calling
 /// addon.
 /// Requires TentaFlow core built with `--features camera`.
+#[cfg(not(feature = "client"))]
 pub fn frame_url(frame_ref: &str, ttl_secs: u64) -> Result<FrameUrl, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::FrameUrlInput {
         frame_ref: frame_ref.to_string(),
@@ -4059,6 +4630,7 @@ pub fn encode_vector_b64(vector: &[f32]) -> String {
 /// Requires `vector.write` permission and the namespace must be declared in the
 /// addon manifest under `[[vector_namespace]]`; every field's name + type must
 /// match that namespace's declared `fields` schema. Pass `&[]` for no metadata.
+#[cfg(not(feature = "client"))]
 pub fn vector_upsert(
     namespace: &str,
     ref_id: u64,
@@ -4070,6 +4642,7 @@ pub fn vector_upsert(
 
 /// Like [`vector_upsert`] but also stores a sparse vector for hybrid search.
 /// Only valid when the namespace declares `sparse = true` in the manifest.
+#[cfg(not(feature = "client"))]
 pub fn vector_upsert_sparse(
     namespace: &str,
     ref_id: u64,
@@ -4093,6 +4666,7 @@ pub fn vector_upsert_sparse(
 /// `fusion = None` uses RRF (rank constant 60), the robust default for RAG.
 /// `filter` and `output_fields` behave as in [`vector_search`].
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "client"))]
 pub fn vector_hybrid_search(
     namespace: &str,
     dense: &[f32],
@@ -4133,6 +4707,7 @@ pub fn vector_hybrid_search(
 /// by metadata using the backend-agnostic [`tentaflow_sdk_spec::Filter`] AST
 /// (the core translates it to the selected backend); `output_fields` lists the
 /// declared metadata fields to return on each hit (empty = ref_id + score only).
+#[cfg(not(feature = "client"))]
 pub fn vector_search(
     namespace: &str,
     query: &[f32],
@@ -4164,6 +4739,7 @@ pub fn vector_search(
 }
 
 /// Remove the vector under `ref_id`. Returns `true` if the key existed.
+#[cfg(not(feature = "client"))]
 pub fn vector_delete(namespace: &str, ref_id: u64) -> Result<bool, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::VectorDeleteInput {
         namespace: namespace.to_string(),
@@ -4185,6 +4761,7 @@ pub use tentaflow_sdk_spec::{DocBlock, DocParseOutput};
 /// = `None` → domyślny alias `rag-parse` (alias-aware failover jak reranker).
 /// Wymaga `document.parse`. Zwraca pełny markdown strony, bloki ([`DocBlock`])
 /// i `page_count` (zawsze 1 dla pojedynczego obrazu).
+#[cfg(not(feature = "client"))]
 pub fn doc_parse(
     image: &[u8],
     mime: &str,
@@ -4216,6 +4793,7 @@ pub use tentaflow_sdk_spec::IngestInvokeOutput;
 ///
 /// To JEDYNA ścieżka wywołania flow-ingestu z surowym dokumentem - `llm_generate`
 /// buduje wyłącznie tekstową wiadomość.
+#[cfg(not(feature = "client"))]
 pub fn ingest_invoke(
     doc_id_blob: &str,
     mime: &str,
@@ -4251,6 +4829,7 @@ pub const DOCUMENT_PUT_CHUNK_BYTES: usize = 256 * 1024;
 /// Zwraca finalny [`DocumentPutOutput`] (`finalized = true`, `sha256`, rozmiar).
 /// Wymaga `document.write`. Plik > limitu KV 1 MB jest tu legalny - to właśnie
 /// powód istnienia tego store'u.
+#[cfg(not(feature = "client"))]
 pub fn document_put(
     doc_id: Option<&str>,
     mime: &str,
@@ -4285,6 +4864,7 @@ pub fn document_put(
 /// Pobiera kompletny plik z document store, czytając kolejne kawałki przez
 /// `document_get_v1` aż do `total_chunks`. Zwraca `(bajty, mime)`. Wymaga
 /// `document.read`. Obcy/nieistniejący `doc_id` → `AbiError::NotFound`.
+#[cfg(not(feature = "client"))]
 pub fn document_get(doc_id: &str) -> Result<(Vec<u8>, String), AbiError> {
     let mut assembled = Vec::new();
     let mut chunk_index: u32 = 0;
@@ -4305,6 +4885,7 @@ pub fn document_get(doc_id: &str) -> Result<(Vec<u8>, String), AbiError> {
 
 /// Kasuje dokument (plik + wpis rejestru) po `doc_id`. Idempotentny -
 /// nieistniejący `doc_id` zwraca `removed = false`. Wymaga `document.write`.
+#[cfg(not(feature = "client"))]
 pub fn document_delete(doc_id: &str) -> Result<DocumentDeleteOutput, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::DocumentDeleteInput {
         doc_id: doc_id.to_string(),
@@ -4314,6 +4895,7 @@ pub fn document_delete(doc_id: &str) -> Result<DocumentDeleteOutput, AbiError> {
 }
 
 /// Listuje metadane wszystkich dokumentów tej instancji. Wymaga `document.read`.
+#[cfg(not(feature = "client"))]
 pub fn document_list() -> Result<Vec<DocumentMeta>, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::DocumentListInput {})?;
     let bytes = call_sql_with_one_input(document_list_v1, &payload)?;
@@ -4323,6 +4905,7 @@ pub fn document_list() -> Result<Vec<DocumentMeta>, AbiError> {
 
 /// Woła `document_put_v1` (metadane CBOR + osobny bufor bajtów kawałka) z retry
 /// na za mały bufor wyjścia metadanych.
+#[cfg(not(feature = "client"))]
 fn call_document_put(meta: &[u8], chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
     let mut cap = INITIAL_CAP;
     let mut attempts: u32 = 0;
@@ -4364,6 +4947,7 @@ fn call_document_put(meta: &[u8], chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
 /// drugim. Gdy bufor bajtów za mały, host zwraca wymagany rozmiar w
 /// `meta_out_len_ptr` (retry semantics) i NIE pisze metadanych - realokujemy
 /// bufor bajtów i ponawiamy. Zwraca `(bajty_kawałka, metadane)`.
+#[cfg(not(feature = "client"))]
 fn call_document_get(meta_in: &[u8]) -> Result<(Vec<u8>, DocumentGetMeta), AbiError> {
     let mut blob_cap = DOCUMENT_PUT_CHUNK_BYTES;
     let mut attempts: u32 = 0;
@@ -4441,6 +5025,7 @@ pub struct GateCheckResult {
 /// Requires `policy.read` permission. A `valid=false` result is NOT an
 /// AbiError - it is a soft decision the addon can react to. Hard errors
 /// (no permission, gate id unknown, malformed payload) return AbiError.
+#[cfg(not(feature = "client"))]
 pub fn gate_check(gate_id: &str, claim_id: &str) -> Result<GateCheckResult, AbiError> {
     gate_check_scoped(gate_id, claim_id, None)
 }
@@ -4448,6 +5033,7 @@ pub fn gate_check(gate_id: &str, claim_id: &str) -> Result<GateCheckResult, AbiE
 /// Like `gate_check` but with an optional resource scope hint - required
 /// when the claim was issued for a specific resource (vector namespace,
 /// alias id) and the gate enforces namespace-level narrowing.
+#[cfg(not(feature = "client"))]
 pub fn gate_check_scoped(
     gate_id: &str,
     claim_id: &str,
@@ -4491,6 +5077,7 @@ pub use tentaflow_sdk_spec::{FlowInvocationOutput as FlowInvocation, FlowInvocat
 /// clamped by the host). `input` reaches every operator; `None` is an empty
 /// table. TOML has no null, byte string or integer above `i64::MAX`, so the
 /// host refuses an input holding one.
+#[cfg(not(feature = "client"))]
 pub fn flow_invoke(
     flow_id: &str,
     input: Option<tentaflow_sdk_spec::Value>,
@@ -4508,6 +5095,7 @@ pub fn flow_invoke(
 /// Read the authoritative DB row for an invocation. The host filters by
 /// the calling addon id, so an invocation owned by a different addon is
 /// reported as `AbiError::NotFound`.
+#[cfg(not(feature = "client"))]
 pub fn flow_status(invocation_id: &str) -> Result<FlowInvocation, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::FlowInvocationIdInput {
         invocation_id: invocation_id.to_string(),
@@ -4519,6 +5107,7 @@ pub fn flow_status(invocation_id: &str) -> Result<FlowInvocation, AbiError> {
 /// Request cooperative cancellation of a running invocation. Idempotent:
 /// cancelling a finished invocation returns `cancelled = true` as long as
 /// the invocation belongs to the calling addon.
+#[cfg(not(feature = "client"))]
 pub fn flow_cancel(invocation_id: &str) -> Result<bool, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::FlowInvocationIdInput {
         invocation_id: invocation_id.to_string(),
@@ -4550,6 +5139,7 @@ pub struct ServiceInfo {
 /// Filtered view of every service visible in the mesh (local node + every
 /// reachable peer). Pass `None` for any filter to include everything.
 /// Requires the `service.read` permission.
+#[cfg(not(feature = "client"))]
 pub fn service_list(
     kind: Option<tentaflow_sdk_spec::ServiceKind>,
     status: Option<tentaflow_sdk_spec::ServiceStatus>,
@@ -4601,6 +5191,7 @@ pub struct NodeGpu {
     pub utilization_pct: f64,
 }
 
+#[cfg(not(feature = "client"))]
 pub fn node_resources_get(node_id: &str) -> Result<NodeResources, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::NodeResourcesInput {
         node_id: node_id.to_string(),
@@ -4624,22 +5215,13 @@ pub fn node_resources_get(node_id: &str) -> Result<NodeResources, AbiError> {
 }
 
 // =============================================================================
-// Wire revision - checked by Core before the addon runs
-// =============================================================================
-
-/// The wire revision this SDK encodes. Core calls it right after
-/// instantiation and refuses to start a module that returns another value.
-#[no_mangle]
-pub extern "C" fn tentaflow_wire_rev() -> i32 {
-    tentaflow_sdk_spec::ADDON_WIRE_REV
-}
-
-// =============================================================================
 // Alokator pamieci WASM - eksportowany dla hosta
 // =============================================================================
 
 /// Alokuje bufor w pamieci guest WASM.
-/// Eksportowane jako funkcja WASM "alloc" dla hosta.
+/// Eksportowane jako funkcja WASM "alloc" dla hosta. The client build has
+/// `tentaflow_client_alloc` / `tentaflow_client_free` instead.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn alloc(size: i32) -> i32 {
     let layout =
@@ -4653,6 +5235,7 @@ pub extern "C" fn alloc(size: i32) -> i32 {
 
 /// Zwalnia bufor w pamieci guest WASM.
 /// Eksportowane jako funkcja WASM "dealloc" dla hosta.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn dealloc(ptr: i32, size: i32) {
     if ptr == 0 || size <= 0 {

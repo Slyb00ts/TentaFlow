@@ -15,10 +15,9 @@ import {
   registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { TONES } from './data-chart-shared.js';
+import { DisplayError } from './ui-limits.js';
 
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
-]);
 const TOGGLE_SIZES = new Set(['sm', 'md', 'lg']);
 const TOGGLE_POSITIONS = new Set(['leading', 'trailing']);
 const CHECKBOX_SIZES = new Set(['sm', 'md', 'lg']);
@@ -195,7 +194,7 @@ function renderToggle(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Toggle.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -291,7 +290,7 @@ function renderCheckbox(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Checkbox.a11y.label must resolve to non-blank string at initial render'
       );
     }

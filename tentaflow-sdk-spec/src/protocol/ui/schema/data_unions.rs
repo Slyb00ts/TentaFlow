@@ -4,10 +4,13 @@
 // union. `ALL_TAGGED_UNIONS` are the unions catalog fields name (walker,
 // generated SDKs); `ALL_WIRE_UNIONS` adds the message-level ones, so the
 // numbers of every union on the wire are pinned by `wire-numbers.lock`.
+// `ALL_MESSAGE_STRUCTS` are the key-mapped structs a message-level union
+// names (`Inline<X>`) that are no catalog type: the browser projection and
+// the registry checks resolve them, the generated addon SDKs never see them.
 // =============================================================================
 
-use super::types::UnionMeta;
-use crate::protocol::{control, services, ui, web_research};
+use super::types::{InlineMeta, UnionMeta};
+use crate::protocol::{collab, control, file_store, services, ui, web_research};
 
 pub const ALL_TAGGED_UNIONS: &[&UnionMeta] = &[
     &control::ResumeStatus::META,
@@ -76,7 +79,18 @@ pub const ALL_WIRE_UNIONS: &[&UnionMeta] = &[
     &ui::slot::SlotDefault::META,
     &ui::slot::CachePolicy::META,
     &ui::slot::SlotVisibility::META,
+    &ui::panel::PersistShape::META,
     &web_research::WebSearchProvider::META,
     &web_research::WebResearchInput::META,
     &services::ServiceRequestInput::META,
+    &collab::CollabContent::META,
+    &collab::CollabFrame::META,
+    &file_store::FileDeleteTarget::META,
+    &<ui::client_module::ServerFnResult>::META,
+];
+
+pub const ALL_MESSAGE_STRUCTS: &[&InlineMeta] = &[
+    &collab::VersionEntry::META,
+    &collab::VersionAuthor::META,
+    &ui::panel::PersistField::META,
 ];

@@ -358,7 +358,11 @@ async function renderApp() {
     });
   }
 
-  function logout() {
+  // A deliberate logout first asks about notes not saved yet; the session
+  // ends (and the document store is wiped) only after that decision.
+  async function logout() {
+    const { confirmLogout } = await import('/js/lib/collab/logout-guard.js');
+    if (!(await confirmLogout())) return;
     clearPaletteScope(PLATFORM_SCOPE);
     ApiBinary.clearSession();
     renderLogin();
@@ -510,18 +514,7 @@ async function renderApp() {
   // with no highlighted entry.
   function highlightCurrentAppItem() {
     const id = Router.current();
-    const instance = Router.currentParams()?.instance;
-    document.querySelectorAll('.sidebar .addon-app-nav-item').forEach((el) => {
-      const match = instance
-        ? el.dataset.view === id && el.dataset.instance === instance
-        : el.dataset.view === id;
-      el.classList.toggle('active', !!match);
-      if (match) {
-        document
-          .querySelectorAll('.sidebar .nav-item.active:not(.addon-app-nav-item)')
-          .forEach((other) => other.classList.remove('active'));
-      }
-    });
+    if (id) Router.highlightNav(id, Router.currentParams());
   }
 
   async function injectAddonAppsIntoSidebar() {
@@ -605,17 +598,13 @@ async function renderApp() {
         item.setAttribute('aria-disabled', 'true');
       }
       const openApp = async () => {
-        // The highlight moves only AFTER the router says the navigation
-        // happened: a screen may refuse to be left (unsaved work), and the
-        // sidebar then has to keep naming the view the user is on. A WASM app
-        // needs this pass of its own - its `data-view` (`addon-app:<id>`) is no
-        // Router screen id, so the router's own sidebar sweep never matches it.
+        // The router moves the highlight once the navigation happened: a
+        // screen may refuse to be left (unsaved work), and the sidebar then
+        // has to keep naming the view the user is on.
         const moved = kind === 'native'
           ? await Router.navigate(target, { instance: addonId })
           : await Router.navigate('addon-app', { addonId, panelId: target, layout });
         if (!moved) return;
-        document.querySelectorAll('.sidebar .nav-item.active').forEach((a) => a.classList.remove('active'));
-        item.classList.add('active');
         closeDrawer();
       };
       item.addEventListener('click', (ev) => {
@@ -766,8 +755,6 @@ async function renderApp() {
   });
 
   Router.init('apps-home');
-  const initial = document.querySelector('[data-view="apps-home"]');
-  if (initial) initial.classList.add('active');
 
   // Liczniki w sidebar menu - pobieramy po zamontowaniu shellu i odswiezamy
   // co 30s. Gdy jakis endpoint nie odpowie, silently pomijamy (dedupe toastow

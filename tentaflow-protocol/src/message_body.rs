@@ -8109,6 +8109,19 @@ pub struct AddonDocumentUploadChunkRequest {
     /// przy LIDAR. Dla uploadu plików (do setek MiB) to różnica krytyczna.
     #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
+    /// Name of the addon's `[[file_store]]` the upload goes to instead of its
+    /// document store. The last chunk then answers a `doc_ref` that is the
+    /// staged reference the addon commits with `file_commit_v1`.
+    #[serde(default)]
+    pub file_store: Option<String>,
+    /// An open collab handle of this connection the upload belongs to: it
+    /// authorizes the upload instead of an open panel. A dictation recording
+    /// (`source = "audio_capture"`) goes to the document store for one
+    /// `Transcribe`; any other file needs a Write handle and becomes an
+    /// attachment of the handle's document in the collab store's
+    /// `file_store`, its last chunk answering the attachment's file id.
+    #[serde(default)]
+    pub collab_handle: Option<u64>,
 }
 
 /// Marker `AddonDocumentUploadChunkRequest.source` dla przechwytu mikrofonu
@@ -8136,6 +8149,74 @@ pub struct AddonDocumentUploadChunkResponse {
 pub enum AddonDocumentPayload {
     UploadChunkRequest(AddonDocumentUploadChunkRequest),
     UploadChunkResponse(AddonDocumentUploadChunkResponse),
+    FileReadRequest(AddonFileReadRequest),
+    FileReadResponse(AddonFileReadResponse),
+    UploadAbortRequest(AddonDocumentUploadAbortRequest),
+    UploadAbortResponse(AddonDocumentUploadAbortResponse),
+}
+
+/// Cancels an unfinished file-store upload (`file_store` or a collab
+/// attachment) of this connection and user, freeing its slot at once. Org,
+/// user and connection come from the session, so only the uploader's own
+/// upload is reachable.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonDocumentUploadAbortRequest {
+    pub addon_id: String,
+    pub upload_id: String,
+}
+
+/// `released = false`: no such upload was held (finished, expired, never
+/// started or already cancelled).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonDocumentUploadAbortResponse {
+    pub upload_id: String,
+    pub released: bool,
+}
+
+/// Largest piece of an addon file one `AddonFileReadRequest` returns: a
+/// binary WebSocket frame holds 1 MiB with its envelope.
+pub const ADDON_FILE_READ_MAX_BYTES: u32 = 512 * 1024;
+
+/// Reads a piece of an addon file with a grant the addon minted for this
+/// user and connection (`file_grant_v1`). Only the grant names the file; a
+/// grant from another connection or user reads nothing.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonFileReadRequest {
+    pub grant: String,
+    pub offset: u64,
+    /// At most [`ADDON_FILE_READ_MAX_BYTES`].
+    pub len: u32,
+}
+
+/// Whether this node can serve an addon file's bytes now (the browser view
+/// of `FileAvailability`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum AddonFileAvailability {
+    Local,
+    Fetching,
+    Remote,
+    Offline,
+    Deleted,
+    NotFound,
+}
+
+/// A piece of an addon file. `bytes` is empty unless `availability` is
+/// `Local`; `size` is the whole file. When this node does not hold the bytes,
+/// `holder_*` name the node that does (for `Offline`: since when it has not
+/// been seen) and `bytes_done` is the progress of the running fetch.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonFileReadResponse {
+    pub availability: AddonFileAvailability,
+    pub size: u64,
+    pub mime: String,
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub holder_node_id: Option<String>,
+    #[serde(default)]
+    pub holder_last_seen_ms: Option<i64>,
+    #[serde(default)]
+    pub bytes_done: Option<u64>,
 }
 
 /// policy table (`#[policy]` proc-macro z #26).
@@ -8956,6 +9037,83 @@ pub enum MessageBody {
     // it answers and the `basis_seq` freshness stamp. `serde_bytes` keeps it a
     // CBOR byte string rather than an array of integers.
     UiChannelEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- Collab room channel (Notes N4) -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). The
+    // bytes are one canonical `tentaflow_sdk_spec` `CollabFrame`: browser to
+    // Core in `CollabCbor`, Core to browser in `CollabEnvelope`, through the
+    // connection's own bounded collab outbox, never the UI outbox. Browser
+    // only, never between nodes, so `SCHEMA_VERSION` is unchanged.
+    CollabCbor(#[serde(with = "serde_bytes")] Vec<u8>),
+    CollabEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- Addon client module download -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). The
+    // browser asks for the client module a `PanelShell.client` named by its
+    // SHA-256; Core answers with chunks of at most
+    // `ADDON_CLIENT_MODULE_CHUNK_MAX` bytes only when `sha256` is the approved
+    // module of the current generation of an addon the session may see.
+    // Browser only, never between nodes, so `SCHEMA_VERSION` is unchanged.
+    AddonClientModuleRequest {
+        addon_id: String,
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_sha256"
+        )]
+        sha256: Vec<u8>,
+    },
+    AddonClientModuleChunk {
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_sha256"
+        )]
+        sha256: Vec<u8>,
+        offset: u32,
+        total: u32,
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_chunk_data"
+        )]
+        data: Vec<u8>,
+        last: bool,
+    },
+}
+
+/// Most bytes one `MessageBody::AddonClientModuleChunk` carries.
+pub const ADDON_CLIENT_MODULE_CHUNK_MAX: usize = 512 * 1024;
+
+/// A client module is named by its SHA-256: exactly 32 bytes. One rule for
+/// the typed decoder and the browser's schema decoder.
+pub fn check_client_module_sha256(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() == 32 {
+        Ok(())
+    } else {
+        Err("a client module SHA-256 must be 32 bytes")
+    }
+}
+
+/// One chunk of a client module: at most `ADDON_CLIENT_MODULE_CHUNK_MAX`.
+pub fn check_client_module_chunk_data(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() <= ADDON_CLIENT_MODULE_CHUNK_MAX {
+        Ok(())
+    } else {
+        Err("a client module chunk exceeds ADDON_CLIENT_MODULE_CHUNK_MAX (512 KiB)")
+    }
+}
+
+fn checked_bytes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+    check: fn(&[u8]) -> Result<(), &'static str>,
+) -> Result<Vec<u8>, D::Error> {
+    let bytes = serde_bytes::ByteBuf::deserialize(d)?.into_vec();
+    check(&bytes).map_err(serde::de::Error::custom)?;
+    Ok(bytes)
+}
+
+fn client_module_sha256<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    checked_bytes(d, check_client_module_sha256)
+}
+
+fn client_module_chunk_data<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    checked_bytes(d, check_client_module_chunk_data)
 }
 
 // =============================================================================
@@ -9234,6 +9392,8 @@ mod tests {
             total_chunks: 1,
             source: String::new(),
             bytes: vec![0xABu8; 1000],
+            file_store: None,
+            collab_handle: None,
         };
         // Kodujemy SAMĄ strukturę (bez owijki MessageBody), żeby zmierzyć narzut pola.
         let mut buf = Vec::new();
@@ -9254,12 +9414,39 @@ mod tests {
             "brak prefiksu CBOR byte-string dla 1000 bajtów"
         );
 
-        // Rozmiar całości: 1000 bajtów ładunku + drobny narzut pól/prefiksów,
-        // znacznie poniżej 2000 (array dałby ~2000+ przez kodowanie 0xAB per-bajt).
+        // Rozmiar całości: 1000 bajtów ładunku + narzut nazw pól (struktura jest
+        // kodowana mapą z nazwami, ~105 B przy dzisiejszych polach), znacznie
+        // poniżej 2000 (array dałby ~2000+ przez kodowanie 0xAB per-bajt).
         assert!(
-            buf.len() < 1100,
+            buf.len() < 1200,
             "zakodowany rozmiar {} B sugeruje array-of-ints zamiast byte-string",
             buf.len()
         );
+    }
+
+    /// The browser names a client module by its SHA-256 and takes chunks of
+    /// at most 512 KiB: other sizes are refused when the frame is read.
+    #[test]
+    fn client_module_frames_refuse_bad_sizes() {
+        let decode = |body: &MessageBody| {
+            let mut buf = Vec::new();
+            ciborium::ser::into_writer(body, &mut buf).expect("encode");
+            ciborium::de::from_reader::<MessageBody, _>(buf.as_slice())
+        };
+        let request = |len| MessageBody::AddonClientModuleRequest {
+            addon_id: "notes".into(),
+            sha256: vec![7; len],
+        };
+        assert!(decode(&request(32)).is_ok());
+        assert!(decode(&request(31)).is_err());
+        let chunk = |len| MessageBody::AddonClientModuleChunk {
+            sha256: vec![7; 32],
+            offset: 0,
+            total: len as u32,
+            data: vec![0; len],
+            last: true,
+        };
+        assert!(decode(&chunk(ADDON_CLIENT_MODULE_CHUNK_MAX)).is_ok());
+        assert!(decode(&chunk(ADDON_CLIENT_MODULE_CHUNK_MAX + 1)).is_err());
     }
 }

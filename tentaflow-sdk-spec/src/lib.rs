@@ -20,15 +20,10 @@
 pub mod fold;
 pub mod protocol;
 
-/// Name of the export every addon wasm module must carry: `() -> i32`,
-/// returning the [`ADDON_WIRE_REV`] its SDK was built against.
-pub const ADDON_WIRE_REV_EXPORT: &str = "tentaflow_wire_rev";
-
 /// Revision of the wire an addon and Core exchange: UI catalog field keys,
 /// enum numbers and union discriminants (`wire-numbers.lock`), UI message
 /// shapes and the CBOR forms of host functions. Core refuses to start an addon
-/// whose `tentaflow_wire_rev()` returns another value or that lacks the
-/// export; there is no compatibility mode.
+/// without exactly one matching four-byte little-endian tentaflow.wire_rev section.
 ///
 /// Bump rule: raise by one, and rebuild every SDK and bundled addon with it,
 /// in the same change that
@@ -42,8 +37,12 @@ pub const ADDON_WIRE_REV_EXPORT: &str = "tentaflow_wire_rev";
 /// Only an addition in the addon-to-Core direction, which old addons never
 /// send, and a new host function do not bump it.
 /// Revision 1 is the integer-key wire (numeric enums and union discriminants);
-/// revision 2 types the host-function payloads (LLM, HTTP, web research, ...).
-pub const ADDON_WIRE_REV: i32 = 2;
+/// revision 2 types the host-function payloads (LLM, HTTP, web research, ...);
+/// revision 3 adds client-module items Core sends (`Handler::Client`,
+/// `StateCondition::EqualsPath`/`NotEqualsPath`, `PanelShell.client`,
+/// `SlotDecl.owner`, `UiDecl.persist_shapes`, `RichEditor`/`DocHistory`
+/// document keys, collab open frames, `ServerReply`).
+pub const ADDON_WIRE_REV: i32 = 3;
 
 pub use protocol::{
     alias::{
@@ -73,6 +72,15 @@ pub use protocol::{
         MetadataUnsubscribeOutput,
     },
     canonical::{validate_canonical, CanonicalError, CanonicalErrorKind},
+    collab::{
+        CollabAccess, CollabAccessAnswer, CollabAccessInput, CollabAccessOutput, CollabAccessQuery,
+        CollabApplyInput, CollabApplyMode, CollabApplyOutput, CollabApplyStatus, CollabCloseReason,
+        CollabContent, CollabCreatedEvent, CollabDictatedEvent, CollabFrame,
+        CollabMaterializeInput, CollabMaterialized, CollabOpenInput, CollabOpenOutput,
+        CollabOpenRefusal, CollabRevokeInput, CollabRevokeOutput, CollabTaskError, VersionAuthor,
+        VersionEntry, VersionKind, COLLAB_ACCESS_EXPORT, COLLAB_CREATED_EVENT,
+        COLLAB_DICTATED_EVENT, COLLAB_EXTERNAL_IMAGE_MAX_BYTES, COLLAB_MATERIALIZE_EXPORT,
+    },
     control::{
         AuthContext, Backpressure, BackpressureSeverity, Capability, CapabilityRejection,
         CapabilityRevoked, CborMap, ControlPayload, ControlTag, CreditBudget, CreditGrant,
@@ -92,6 +100,13 @@ pub use protocol::{
     envelope::{Channel, Envelope, Flags, Priority, ProtocolVersion, PROTOCOL_VERSION},
     events::{EventPublishInput, EventSubscribeInput, NotifyLevel},
     export::{EventDelivery, ToolRequest},
+    file_store::{
+        FileAccess, FileAccessAnswer, FileAccessInput, FileAccessOutput, FileAccessQuery,
+        FileAvailability, FileCommitInput, FileCommitOutput, FileDeleteInput, FileDeleteOutput,
+        FileDeleteTarget, FileFetchOpen, FileGrantInput, FileGrantOutput, FileMode, FilePutInput,
+        FilePutOutput, FileReadInput, FileReadOutput, FileStatEntry, FileStatInput, FileStatOutput,
+        FILE_ACCESS_EXPORT, FILE_STAT_MAX_IDS,
+    },
     flow::{
         FlowCancelOutput, FlowInvocationIdInput, FlowInvocationOutput, FlowInvocationStatus,
         FlowInvokeInput,
@@ -179,7 +194,7 @@ pub use protocol::{
         component::{Component, FieldMap, HandlerMap, TestId, TestIdError, TEST_ID_MAX_LEN},
         data::{
             AreaChart, Avatar, AvatarGroup, Badge, BarChart, BulletList, CalendarMonth, Chip,
-            CodeBlock, DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Image,
+            CodeBlock, DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Icon, Image,
             JsonViewer, KeyValue, LineChart, List, LiveRegionComponent, Markdown, MonoBlock,
             Paragraph, PieChart, ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat,
             StatCard, Table, Tag, Text, Timeline, Tree, VisuallyHidden,
@@ -242,36 +257,37 @@ pub use protocol::{
         slot::{CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry},
         slot_msg::{SlotClear, SlotContent, SlotHide, SlotShow},
         specialized::{
-            Audio, AudioCapture, Carousel, CodeEditor, FpsCounter, IFrame, ImageGallery,
-            LiveCameraTile, MapView, PdfViewer, StepProgress, Stopwatch, Terminal, VideoStream,
-            VirtualizedLog,
+            Audio, AudioCapture, Carousel, CodeEditor, DocHistory, FpsCounter, IFrame,
+            ImageGallery, LiveCameraTile, MapView, PdfViewer, RichEditor, StepProgress, Stopwatch,
+            Terminal, VideoStream, VirtualizedLog,
         },
         state::{PatchRejectReason, PatchRejected, StatePatch, StateReset, StateSnapshot},
         tokens::{
             AccordionMode, AlertVariant, AreaStacking, AudioCaptureMode, AudioCaptureVariant,
             AudioControls, AudioVariant, AutocompleteHint, AvatarOverlap, AvatarShape, AvatarSize,
             AvatarStatus, BackgroundToken, BadgeVariant, BannerPosition, BarStacking,
-            BreadcrumbSeparator, Breakpoint, BulletListVariant, ButtonGroupOrientation, ButtonSize,
-            ButtonVariant, CameraStatus, CardVariant, CarouselGestures, ChartAxisScale,
-            ChartLegendAlign, ChartLegendPosition, ChartOrientation, ChartSeriesStyle,
-            ChartZoomMode, CheckboxSize, ChipVariant, CodeEditorTheme, ColorPickerVariant,
-            ColorToken, ColumnRender, CursorToken, DayOfWeek, Density, DiffVariant,
-            DividerOrientation, DividerVariant, DlLayout, DrawerSide, DrawerSize, EmptyCellVariant,
-            EmptyStateVariant, FabPosition, FabSize, FileCapture, FileUploadStatus,
-            FilterChipsMode, FlexAlign, FlexDirection, FlexJustify, FlexWrap, FormFieldLayout,
-            FormLayout, FpsVariant, GateVariant, GaugeVariant, GraphLayout, HeatmapLegendPosition,
-            IFrameReferrerPolicy, IFrameSandbox, IconSize, ImageFit, InputMode, InputSize,
-            InputType, KvLayout, LinkTarget, LinkUnderline, ListOrientation, LiveRegion, LogLevel,
-            LogVariant, MarkdownBlock, MarkdownFeature, MarkdownMark, MenuPlacement, ModalSize,
-            NavTabsVariant, NavigateTarget, PaginationVariant, PdfZoomMode, PieVariant,
-            PopoverPlacement, ProgressSize, ProgressVariant, QueryOp, RadioCardVariant,
-            RadioGroupOrientation, RadiusToken, RatingPrecision, RatingVariant, ScrollBehavior,
-            ScrollOrientation, SearchVariant, SegmentSize, ShadowToken, SheetDetent,
-            SkeletonVariant, SliderRowLayout, SortDirection, SpacerAxis, Spacing, SparklineVariant,
-            SpinnerSize, SpinnerVariant, SplitOrientation, StatSize, StepProgressVariant,
-            StepStatus, StopwatchVariant, TableSelectMode, TableVariant, TabsVariant, TagSize,
-            TerminalTheme, TextAlign, TextStyle, TextWrap, TileProvider, TimePrecision,
-            TimelineOrientation, TogglePosition, ToggleSize, Tone, TreeVariant, VideoControls,
+            BreadcrumbSeparator, Breakpoint, BulletListVariant, ButtonGroupOrientation,
+            ButtonIconPosition, ButtonSize, ButtonVariant, CameraStatus, CardVariant,
+            CarouselGestures, ChartAxisScale, ChartLegendAlign, ChartLegendPosition,
+            ChartOrientation, ChartSeriesStyle, ChartZoomMode, CheckboxSize, ChipVariant,
+            CodeEditorTheme, ColorPickerVariant, ColorToken, ColumnRender, CursorToken, DayOfWeek,
+            Density, DiffVariant, DividerOrientation, DividerVariant, DlLayout, DrawerSide,
+            DrawerSize, EmptyCellVariant, EmptyStateVariant, FabPosition, FabSize, FileCapture,
+            FileUploadStatus, FilterChipsMode, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
+            FormFieldLayout, FormLayout, FpsVariant, GateVariant, GaugeVariant, GraphLayout,
+            HeatmapLegendPosition, IFrameReferrerPolicy, IFrameSandbox, IconSize, ImageFit,
+            InputMode, InputSize, InputType, KvLayout, LinkTarget, LinkUnderline, ListOrientation,
+            LiveRegion, LogLevel, LogVariant, MarkdownBlock, MarkdownFeature, MarkdownMark,
+            MenuPlacement, ModalSize, NavTabsVariant, NavigateTarget, PaginationVariant,
+            PdfZoomMode, PieVariant, PopoverPlacement, ProgressSize, ProgressVariant, QueryOp,
+            RadioCardVariant, RadioGroupOrientation, RadiusToken, RatingPrecision, RatingVariant,
+            ScrollBehavior, ScrollOrientation, SearchVariant, SegmentSize, ShadowToken,
+            SheetDetent, SkeletonVariant, SliderRowLayout, SortDirection, SpacerAxis, Spacing,
+            SparklineVariant, SpinnerSize, SpinnerVariant, SplitOrientation, StatSize,
+            StepProgressVariant, StepStatus, StopwatchVariant, TableSelectMode, TableVariant,
+            TabsVariant, TagSize, TerminalTheme, TextAlign, TextStyle, TextWrap, TileProvider,
+            TimePrecision, TimelineOrientation, TogglePosition, ToggleSize, Tone, TreeVariant,
+            VideoControls,
         },
         typed_field::{decode_from_value, encode_to_value},
         ui_payload::{Batch, BatchMember, UiPayload, UiTag, BATCH_MAX_MEMBERS},

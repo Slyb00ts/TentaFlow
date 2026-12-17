@@ -227,6 +227,7 @@ fn send_panel_shell(epoch: u64) {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
+            owner: None,
         }],
         initial_state: vec![
             StateEntry {
@@ -253,6 +254,8 @@ fn send_panel_shell(epoch: u64) {
         i18n: None,
         shortcuts: Vec::new(),
         palette: None,
+        client: None,
+        client_unavailable: None,
     };
 
     send_ui(&UiPayload::PanelShell(shell));
@@ -384,6 +387,7 @@ fn text_component(id: &str, content: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")
@@ -424,6 +428,7 @@ fn empty_state_component(id: &str, title: &str, message: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")

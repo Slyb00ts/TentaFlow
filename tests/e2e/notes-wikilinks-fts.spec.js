@@ -18,7 +18,7 @@ const { startBinary, stopBinary, waitForServer, binaryExists } = require('./help
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
 const {
-  SHELL, NOTES_PERMISSIONS, saveBody, text, tid, cid, titleBox, contentBox, listRow, openNotes, tabsView, editorView,
+  SHELL, WWW_DIR, NOTES_PERMISSIONS, writeMarkdown, setTitle, waitSaved, trashOpenNote, text, tid, cid, listRow, openNotes, tabsView, editorView,
 } = require('./helpers/notes-workspace');
 
 const BASE_PORT = 18881;
@@ -34,7 +34,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-notes-wikilinks-fts-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB });
+  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
@@ -55,11 +55,11 @@ async function createNote(page, title, content) {
   await tid(page, 'ws-new-note').click();
   await expect.poll(async () => (await editorView(page)).title).toBe('');
   const id = (await tabsView(page)).active;
-  await titleBox(page).fill(title);
-  await titleBox(page).press('Tab');
-  if (content != null) {
-    await saveBody(page, content);
-  }
+  await setTitle(page, title);
+  // The body is markdown (wiki-links, inline code): written in the source
+  // mode, as a user pastes a prepared text.
+  if (content != null) await writeMarkdown(page, content);
+  else await waitSaved(page);
   await expect(listRow(page, id)).toBeVisible({ timeout: 10_000 });
   return id;
 }
@@ -70,6 +70,8 @@ async function openFromList(page, id, title) {
 }
 
 async function shareWithB(page) {
+  // The share button sits in the meta row under the title.
+  await expect(tid(page, 'btn-share-open'), 'the meta row of the open note (with "Udostepnij") is missing').toBeVisible({ timeout: 15_000 });
   await tid(page, 'btn-share-open').click();
   await expect(tid(page, 'share-modal')).toHaveAttribute('open');
   // A user is found by the name the directory shows.
@@ -84,12 +86,18 @@ async function shareWithB(page) {
 
 // The context panel, opened when the layout hides it.
 async function ctxPanel(page) {
-  if (!(await tid(page, 'ws-ctx-panel').isVisible())) await tid(page, 'ws-toggle-ctx').click();
-  await expect(tid(page, 'ws-ctx-panel')).toBeVisible();
+  // The frame (tab strip) is there with no note open; the panel body only
+  // with a note.
+  if (!(await tid(page, 'ws-ctx-frame').isVisible())) await tid(page, 'ws-toggle-ctx').click();
+  await expect(tid(page, 'ws-ctx-frame')).toBeVisible();
 }
 
-const outgoing = (page) => tid(page, 'ws-ctx-out').locator('tf-button');
-const incoming = (page) => tid(page, 'ws-ctx-in').locator('tf-button');
+// A linked note is a card (its title), a missing one a "create" button;
+// each row of the list holds both and shows one.
+const outgoing = (page) => tid(page, 'ws-ctx-out').locator('[data-testid="ws-ctx-card-title"]:visible, tf-button:visible');
+// Row `key` of the outgoing list: `o<link>-<target>` a note, `m<link>` a missing one.
+const outRow = (page, key) => tid(page, 'ws-ctx-out').locator(`.tf-list-item[data-key="${key}"]`);
+const incoming = (page) => tid(page, 'ws-ctx-in').locator('[data-testid="ws-ctx-card-title"]');
 const labels = async (loc) => (await loc.allTextContents()).map((t) => t.trim());
 
 test.describe('Notes N3 wiki-links and word search', () => {
@@ -119,7 +127,7 @@ test.describe('Notes N3 wiki-links and word search', () => {
 
     // A click opens the target in a NEW tab, the source tab stays.
     const tabsBefore = (await tabsView(page)).keys;
-    await cid(page, 'ws-ctx-out-0-0').click();
+    await outRow(page, 'o0-0').locator('[data-testid="ws-out-card"]').click();
     await expect.poll(async () => (await editorView(page)).title).toBe(target.title);
     const tabsAfter = await tabsView(page);
     expect(tabsAfter.active).toBe(target.id);
@@ -144,11 +152,11 @@ test.describe('Notes N3 wiki-links and word search', () => {
     await expect.poll(() => labels(outgoing(pageB)), { timeout: 15_000 })
       .toEqual([target.title, createLabel(priv.title), createLabel(missing)]);
     const bothMissing = await pageB.evaluate(() => {
-      const one = (id) => {
-        const el = document.querySelector(`.addon-app-shell [data-component-id="${id}"]`);
+      const one = (key) => {
+        const el = document.querySelector(`.addon-app-shell [data-testid="ws-ctx-out"] .tf-list-item[data-key="${key}"] tf-button`);
         return el ? { variant: el.getAttribute('variant'), tone: el.getAttribute('tone'), icon: el.getAttribute('icon') } : null;
       };
-      return [one('ws-ctx-out-missing-1'), one('ws-ctx-out-missing-2')];
+      return [one('m1'), one('m2')];
     });
     expect(bothMissing[0], 'the unreadable note is not shown as missing').not.toBeNull();
     expect(bothMissing[0], 'an unreadable note looks different from a missing one').toEqual(bothMissing[1]);
@@ -157,8 +165,7 @@ test.describe('Notes N3 wiki-links and word search', () => {
     // author and for B, under the new title.
     const renamed = `Cel po zmianie ${tag}`;
     await openFromList(page, target.id, target.title);
-    await titleBox(page).fill(renamed);
-    await titleBox(page).press('Tab');
+    await setTitle(page, renamed);
     await expect(listRow(page, target.id).locator('[data-testid="ws-row-title"]')).toHaveText(renamed);
     await openFromList(page, source.id, source.title);
     await expect.poll(() => labels(outgoing(page)), { timeout: 15_000 })
@@ -170,7 +177,7 @@ test.describe('Notes N3 wiki-links and word search', () => {
       .toEqual([renamed, createLabel(priv.title), createLabel(missing)]);
 
     // "Utwórz" opens a new tab with the note made under the link's title.
-    await cid(page, 'ws-ctx-out-missing-2').click();
+    await outRow(page, 'm2').locator('tf-button').click();
     await expect.poll(async () => (await editorView(page)).title, { timeout: 10_000 }).toBe(missing);
     const made = (await tabsView(page)).active;
     expect(made).not.toBe(source.id);
@@ -204,11 +211,7 @@ test.describe('Notes N3 wiki-links and word search', () => {
     await createNote(page, many, `Dwie umowy do przejrzenia, kod ${tag}.`);
     const trashedId = await createNote(page, trashed, `Ta umowa jest nieaktualna, kod ${tag}.`);
     await openFromList(page, trashedId, trashed);
-    await tid(page, 'ws-ed-trash').click();
-    // C.5 asks for a confirmation (checked in notes-folders-trash); here only
-    // the result matters.
-    const confirm = page.locator('tf-modal[data-sdk-confirm] tf-button[data-action="confirm"]');
-    if (await confirm.count()) await confirm.click();
+    await (await trashOpenNote(page)).click();
     await expect(listRow(page, trashedId)).toHaveCount(0, { timeout: 10_000 });
 
     await tid(page, 'ws-tab-search').click();

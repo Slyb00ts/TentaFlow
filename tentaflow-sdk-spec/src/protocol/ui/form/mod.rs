@@ -140,6 +140,8 @@ mod tests {
             shortcut_hint: Some("Ctrl+K".into()),
             on_search_action_id: Some("doSearch".into()),
             lane: Some(ActionLane::Latest),
+            size: None,
+            icon: None,
         };
         rt(
             v,

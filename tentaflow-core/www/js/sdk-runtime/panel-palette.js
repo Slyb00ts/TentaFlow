@@ -94,7 +94,15 @@ export function bindPanelPalette(scope, decl, env, { schedule = requestAnimation
       paletteProvidersChanged();
     });
   };
-  const ids = new Set((decl && Array.isArray(decl.sources) ? decl.sources : []).map((s) => s.collectionId));
+  // Sources and the collections their `collection_field` conditions read.
+  const ids = new Set();
+  for (const source of decl && Array.isArray(decl.sources) ? decl.sources : []) {
+    ids.add(source.collectionId);
+    for (const c of Array.isArray(source.conditions) ? source.conditions : []) {
+      const value = c && (Array.isArray(c) ? c.find((e) => e[0] === 2)?.[1] : c.value);
+      if (value && value.kind === 'collection_field') ids.add(value.collection_id);
+    }
+  }
   for (const id of ids) {
     const collection = env.collections.get(id);
     if (collection) offs.push(collection.subscribe(changed));

@@ -16,7 +16,12 @@
 //   write of that author to the table whose rows its text does not name lies
 //   between them; acknowledged by every target, past the compaction age. It
 //   keeps its signed chain position. INSERTs and DELETEs are never compacted:
-//   a late joiner replaying INSERT, (DELETE), INSERT would hit the key.
+//   a late joiner replaying INSERT, (DELETE), INSERT would hit the key;
+// - chunks and manifests of addon files (`[[file_store]]`): at once when the
+//   file's row is a tombstone, otherwise once every target has the bytes and
+//   the operation is past the compaction age. A node that never got them
+//   (late, joined by baseline) reads the file by a mesh fetch from a holder.
+//   `core.blob` chunks stay: nothing could repair them.
 //
 // Each step does bounded work per pass, so the scheduler can call it often.
 
@@ -140,7 +145,8 @@ impl SyncRuntime {
         let result = self
             .prune_settled_inbox(config, now_ms, &mut report)
             .and_then(|()| self.index_superseded_operations(config, &mut report))
-            .and_then(|()| self.compact_superseded_operations(config, now_ms, &mut report));
+            .and_then(|()| self.compact_superseded_operations(config, now_ms, &mut report))
+            .and_then(|()| self.compact_file_operations(config, now_ms, &mut report));
         // Whatever the pass got through is handed to the OS once.
         self.ledger.persist_retention()?;
         result.map(|()| report)
@@ -372,6 +378,11 @@ impl SyncRuntime {
                 if operation.body.epoch != current_epoch {
                     continue;
                 }
+                if is_addon_file_operation(&operation) {
+                    self.ledger.add_file_compaction_candidate(op_id)?;
+                    report.candidates_queued += 1;
+                    continue;
+                }
                 match self.row_write(&operation, pk_cache) {
                     None => {}
                     Some(RowWrite::Unkeyed { table_key }) => {
@@ -516,43 +527,118 @@ impl SyncRuntime {
             if floor == Some(body.node_seq) {
                 continue;
             }
-            let outbox = self.ledger.list_outbox_for_operation(op_id)?;
-            if outbox.iter().any(|entry| !entry.acknowledged) {
+            if !self.settled_everywhere(&operation)? {
                 continue;
-            }
-            if body.actor_node_id == self.local_node_id {
-                let targets = self.cached_sync_targets_for_resource(
-                    &body.org_id,
-                    &body.addon_id,
-                    &body.resource_type,
-                    &body.resource_id,
-                )?;
-                let acknowledged: HashSet<&str> =
-                    outbox.iter().map(|entry| entry.target.as_str()).collect();
-                if targets.iter().any(|target| {
-                    *target != self.local_node_id && !acknowledged.contains(target.as_str())
-                }) {
-                    continue;
-                }
-            } else {
-                // Only this node's copy can be checked. A peer that later pulls
-                // the author's chain from here gets the placeholder and the
-                // superseding write, and refuses a full copy the author sends
-                // it afterwards (`overtaken_on_this_node`).
-                let unsettled = self
-                    .ledger
-                    .inbox_entries_for_operation(op_id)?
-                    .iter()
-                    .any(|entry| !entry.applied && (!entry.conflicted || entry.ordering_exhausted));
-                if unsettled {
-                    continue;
-                }
             }
             if !self.backfill_settled(&body.org_id)? {
                 break;
             }
             self.ledger.compact_operation(&operation)?;
             self.ledger.remove_compaction_candidate(op_id)?;
+            report.operations_compacted += 1;
+        }
+        Ok(())
+    }
+
+    /// Whether every node that should have `operation` has it: its outbox
+    /// rows acknowledged and, for this node's own write, every current target
+    /// among them; for a write of another author, this node's copy applied.
+    fn settled_everywhere(&self, operation: &SyncOperation) -> LedgerResult<bool> {
+        let body = &operation.body;
+        let outbox = self.ledger.list_outbox_for_operation(operation.op_id)?;
+        if outbox.iter().any(|entry| !entry.acknowledged) {
+            return Ok(false);
+        }
+        if body.actor_node_id == self.local_node_id {
+            let targets = self.cached_sync_targets_for_resource(
+                &body.org_id,
+                &body.addon_id,
+                &body.resource_type,
+                &body.resource_id,
+            )?;
+            let acknowledged: HashSet<&str> =
+                outbox.iter().map(|entry| entry.target.as_str()).collect();
+            return Ok(!targets.iter().any(|target| {
+                *target != self.local_node_id && !acknowledged.contains(target.as_str())
+            }));
+        }
+        // Only this node's copy can be checked. A peer that later pulls the
+        // author's chain from here gets the placeholder (and, for a
+        // superseded write, the superseding one, refusing a full copy the
+        // author sends it afterwards: `overtaken_on_this_node`).
+        Ok(!self
+            .ledger
+            .inbox_entries_for_operation(operation.op_id)?
+            .iter()
+            .any(|entry| !entry.applied && (!entry.conflicted || entry.ordering_exhausted)))
+    }
+
+    /// Compacts queued chunks and manifests of addon files. A deleted file's
+    /// bytes go at once: no node may read them any more. A live file's go
+    /// when every node that should have them does and the operation is past
+    /// the compaction age. A file whose row has not reached this node yet
+    /// waits; an operation of a store this node does not have leaves the
+    /// queue and stays in full.
+    fn compact_file_operations(
+        &self,
+        config: &RetentionConfig,
+        now_ms: i64,
+        report: &mut RetentionReport,
+    ) -> LedgerResult<()> {
+        use crate::addon::files::replicate::{file_state, FileState};
+        let current_epoch = self.ledger.current_epoch()?;
+        let mut floors: HashMap<String, Option<u64>> = HashMap::new();
+        let _backfill = self.push_state.backfill_lock.lock();
+        for op_id in self.ledger.file_compaction_candidates(config.batch)? {
+            let operation = match self.ledger.get_operation(op_id) {
+                Ok(operation) => operation,
+                Err(SyncLedgerError::OperationNotFound(_)) => {
+                    self.ledger.remove_file_compaction_candidate(op_id)?;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let body = &operation.body;
+            if body.epoch != current_epoch {
+                self.ledger.remove_file_compaction_candidate(op_id)?;
+                continue;
+            }
+            let deleted = match file_state(
+                &body.org_id,
+                &body.addon_id,
+                &body.resource_type,
+                &body.resource_id,
+            ) {
+                FileState::Deleted => true,
+                FileState::Live => false,
+                FileState::Missing => continue,
+                FileState::NoStore => {
+                    self.ledger.remove_file_compaction_candidate(op_id)?;
+                    continue;
+                }
+            };
+            if !deleted
+                && (now_ms - body.hlc_timestamp.wall_time_ms < config.compaction_age_ms
+                    || !self.settled_everywhere(&operation)?)
+            {
+                continue;
+            }
+            let floor = match floors.get(&body.actor_node_id) {
+                Some(floor) => *floor,
+                None => {
+                    let floor = self.ledger.earliest_live_node_seq(&body.actor_node_id)?;
+                    floors.insert(body.actor_node_id.clone(), floor);
+                    floor
+                }
+            };
+            if floor == Some(body.node_seq) {
+                continue;
+            }
+            if !self.backfill_settled(&body.org_id)? {
+                break;
+            }
+            self.ledger.compact_operation(&operation)?;
+            self.ledger.remove_file_compaction_candidate(op_id)?;
             report.operations_compacted += 1;
         }
         Ok(())

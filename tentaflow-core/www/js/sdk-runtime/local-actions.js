@@ -1,8 +1,8 @@
 // =============================================================================
 // File: sdk-runtime/local-actions.js
 // Purpose: Executes handlers in the browser (ADDON_BINARY_PROTOCOL §10.3):
-// all 21 LocalAction variants (with the list operations list_add /
-// list_remove / list_move on client arrays, e.g. tabs in `__ui`, and
+// all 22 LocalAction variants (with the list operations list_add /
+// list_remove / list_move / list_replace on client arrays, e.g. tabs in `__ui`, and
 // flush_debounce firing every waiting Debounce at once), the
 // optimistic part and the FailurePolicy of
 // Backend/Both handlers, and the server's `Command` messages (§6.6) that act
@@ -35,7 +35,9 @@
 //                                  Debounce was triggered (sent instead of
 //                                  the values at send time)
 //   captureIncludeState(handler)   the handler's `include_state` values now
-//   showSlot(id) / hideSlot(id) / isSlotShown(id)
+//   showSlot(id, target?) / hideSlot(id, target?) / isSlotShown(id)
+//                                  target: a queued command's binding
+//                                  `{ el }` (default: the slot looked up now)
 //   navigate(panelId)              another panel of the same addon
 //   findComponent(id)              element rendered for Component.id or null
 //   copy(text)                     Promise; clipboard write
@@ -71,7 +73,7 @@ export const LOCAL_ACTION_KINDS = Object.freeze([
   'set_state', 'delete_state', 'toggle', 'increment',
   'navigate', 'focus', 'scroll', 'copy',
   'confirm', 'validate', 'debounce', 'sequence', 'conditional', 'noop',
-  'list_add', 'list_remove', 'list_move', 'flush_debounce',
+  'list_add', 'list_remove', 'list_move', 'flush_debounce', 'list_replace',
 ]);
 
 // Command kinds this runtime executes; the rest of §6.6 is ignored.
@@ -114,7 +116,9 @@ function isTruthy(v) {
   return true;
 }
 
-/// Evaluates a StateCondition (§10.3) against `read(path)`.
+/// Evaluates a StateCondition (§10.3) against `read(path)`. The path pair
+/// conditions compare two state values (the Notes create gate compares the
+/// spent id with the reserved one); still O(1) reads.
 function evaluateCondition(when, read) {
   if (!when || typeof when !== 'object') return false;
   const v = read(when.path);
@@ -123,6 +127,8 @@ function evaluateCondition(when, read) {
     case 'is_falsy': return !isTruthy(v);
     case 'equals': return stateValuesEqual(v ?? null, when.value ?? null);
     case 'not_equals': return !stateValuesEqual(v ?? null, when.value ?? null);
+    case 'equals_path': return stateValuesEqual(v ?? null, read(when.other) ?? null);
+    case 'not_equals_path': return !stateValuesEqual(v ?? null, read(when.other) ?? null);
     default: return false;
   }
 }
@@ -198,6 +204,19 @@ export function listAdd(current, value, maxLen) {
   list.push(value);
   const max = Math.max(1, Number(maxLen) || 1);
   while (list.length > max) list.shift();
+  return list;
+}
+
+/// `list_replace`: `value` already there moves nothing; otherwise it takes
+/// the place of the first element the same as `old`; with no such element
+/// (or a null `old`) it is `list_add`. Returns the new array, or null when
+/// nothing changed.
+export function listReplace(current, old, value, maxLen) {
+  const list = asList(current);
+  if (indexOfEqual(list, value) >= 0) return null;
+  const at = old === null ? -1 : indexOfEqual(list, old);
+  if (at < 0) return listAdd(current, value, maxLen);
+  list[at] = value;
   return list;
 }
 
@@ -421,8 +440,14 @@ export class LocalActionExecutor {
   /// bound-control edits tagged on the DOM event. Resolves when every step,
   /// including dialogs and debounce waits, is done; backend sends do not wait
   /// for their ack.
+  ///
+  /// The one entry for what the user does on the panel (component events,
+  /// shortcuts, the palette): nothing starts while the host reports the
+  /// panel inert (`host.inert()`). A Debounce started earlier still fires
+  /// through `_runHandler`, so its edit is held, not lost.
   async run(handler, detail = null, opts = {}) {
     if (this._disposed || !handler || typeof handler !== 'object') return;
+    if (this._host.inert?.()) return;
     const timing = { start: now(), kind: timingKind(handler) };
     const ctx = {
       detail,
@@ -464,13 +489,15 @@ export class LocalActionExecutor {
 
   /// Executes a server `Command` (§6.6). Not gated by freshness (they arrive
   /// in lane order) and takes no intent: it is the server's own message.
-  async runCommand(command) {
+  /// `target` is the binding of a queued visibility command (`{ el }`, el null
+  /// when no container existed then).
+  async runCommand(command, target = null) {
     if (this._disposed || !command || typeof command !== 'object') return;
     const h = this._host;
     try {
       switch (command.kind) {
-        case 'show_modal': h.showSlot(command.slot_id); break;
-        case 'hide_modal': h.hideSlot(command.slot_id); break;
+        case 'show_modal': h.showSlot(command.slot_id, target); break;
+        case 'hide_modal': h.hideSlot(command.slot_id, target); break;
         case 'focus': this._focus(command.component_id); break;
         case 'scroll': this._scroll(command.component_id, command.behavior); break;
         case 'copy': await this._copy(String(command.value ?? '')); break;
@@ -626,6 +653,7 @@ export class LocalActionExecutor {
       case 'noop': return undefined;
       case 'flush_debounce': this._flushDebounces(); return undefined;
       case 'list_add':
+      case 'list_replace':
       case 'list_remove':
       case 'list_move':
         this._listOp(a, ctx);
@@ -686,8 +714,10 @@ export class LocalActionExecutor {
     const value = this._listValue(a.value, ctx);
     if (value === null) return;
     const current = h.store.read(a.path);
-    if (a.kind === 'list_add') {
-      const list = listAdd(current, value, a.max_len);
+    if (a.kind === 'list_add' || a.kind === 'list_replace') {
+      const list = a.kind === 'list_add'
+        ? listAdd(current, value, a.max_len)
+        : listReplace(current, this._listValue(a.old, ctx), value, a.max_len);
       if (list) this._write(a.path, { kind: 'set', value: list });
       if (a.select_path) this._write(a.select_path, { kind: 'set', value: selectionIdOf(value) });
       return;

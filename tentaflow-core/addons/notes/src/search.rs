@@ -178,7 +178,10 @@ pub fn extract_snippet(content: &str, terms: &[String], max_words: usize) -> Vec
 pub fn text_match_score(title: &str, content: &str, terms: &[String]) -> f64 {
     let count = |hay: &str| -> usize {
         let lower = hay.to_lowercase();
-        terms.iter().map(|t| lower.matches(t.as_str()).count()).sum()
+        terms
+            .iter()
+            .map(|t| lower.matches(t.as_str()).count())
+            .sum()
     };
     (3 * count(title) + count(content)) as f64
 }
@@ -269,7 +272,9 @@ pub fn run_hybrid(
         SearchTier::TextOnly => return text_search(ctx, query, scope, &terms, cutoff),
         // Tier 2 missing → graph + text hybrid (still an answer card, just no
         // vector similarity / "wektorowo" badge).
-        SearchTier::GraphText => return graph_text_search(ctx, query, scope, &terms, narrow, cutoff),
+        SearchTier::GraphText => {
+            return graph_text_search(ctx, query, scope, &terms, narrow, cutoff)
+        }
         SearchTier::VectorGraph => {}
     }
 
@@ -286,7 +291,8 @@ pub fn run_hybrid(
     let graph_candidates = graph_walk(ctx, &terms)?;
 
     // --- ACL BEFORE ranking -------------------------------------------------
-    let mut candidate_ids: Vec<String> = vector_ranked_raw.iter().map(|(id, _)| id.clone()).collect();
+    let mut candidate_ids: Vec<String> =
+        vector_ranked_raw.iter().map(|(id, _)| id.clone()).collect();
     for c in &graph_candidates {
         if !candidate_ids.iter().any(|id| id == &c.note_id) {
             candidate_ids.push(c.note_id.clone());
@@ -321,7 +327,9 @@ pub fn run_hybrid(
 
     let mut hits: Vec<SearchHit> = Vec::new();
     for (note_id, _) in fused.into_iter().take(MAX_RESULTS) {
-        let Some(m) = meta.get(&note_id) else { continue };
+        let Some(m) = meta.get(&note_id) else {
+            continue;
+        };
         let vec_rank = vector_ranked.iter().position(|id| id == &note_id);
         let graph_hit = graph_candidates.iter().find(|c| c.note_id == note_id);
         // The badge shows the engine that ranked the note better; a note found
@@ -446,7 +454,12 @@ fn graph_text_search(
     let mut text_scored: Vec<(String, f64)> = text_rows
         .iter()
         .filter(|m| meta.contains_key(&m.id))
-        .map(|m| (m.id.clone(), text_match_score(&m.title, &m.content, terms).max(1.0)))
+        .map(|m| {
+            (
+                m.id.clone(),
+                text_match_score(&m.title, &m.content, terms).max(1.0),
+            )
+        })
         .collect();
     text_scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let text_max = text_scored.first().map(|(_, s)| *s).unwrap_or(1.0);
@@ -462,7 +475,9 @@ fn graph_text_search(
 
     let mut hits: Vec<SearchHit> = Vec::new();
     for (note_id, _) in fused.into_iter().take(MAX_RESULTS) {
-        let Some(m) = meta.get(&note_id) else { continue };
+        let Some(m) = meta.get(&note_id) else {
+            continue;
+        };
         let graph_hit = graph_candidates.iter().find(|c| c.note_id == note_id);
         let (method, score) = match graph_hit {
             Some(g) => (
@@ -658,7 +673,9 @@ mod tests {
                        od lipca i wszystko będzie dobrze w każdym calu projektu.";
         let terms = vec!["pipeline".to_string()];
         let snippet = extract_snippet(content, &terms, 8);
-        assert!(snippet.iter().any(|(w, b)| *b && w.to_lowercase().contains("pipeline")));
+        assert!(snippet
+            .iter()
+            .any(|(w, b)| *b && w.to_lowercase().contains("pipeline")));
         // Non-matching words are unmarked.
         assert!(snippet.iter().any(|(w, b)| !*b && w == "migracja"));
         // Window is capped (plus ellipsis markers).

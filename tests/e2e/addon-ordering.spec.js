@@ -5,11 +5,13 @@
 //              (docs/robocze/notatki-n3/plan-n3.md). Drives the bundled Notes
 //              addon on a real node as a user would: rapid clicking between
 //              list rows, tabs and panes with no rollback, two tabs of one
-//              user whose lists follow each other while neither editor is
-//              touched (a stale save asks, R3), a node restart with the panel
-//              resyncing (a held edit over a version stored meanwhile asks,
-//              CR-002), and a long streamed search answer that never freezes
-//              the panel and ends when the search tab is left (C.8).
+//              user whose lists follow each other, whose tabs and panes stay
+//              put while the other tab works, and whose editors show one room
+//              (N4: concurrent edits of both tabs merge, nothing asks), a
+//              node restart with the panel resyncing and a title typed while
+//              the node was down kept and stored once, and a long streamed
+//              search answer that never freezes the panel and ends when the
+//              search tab is left (C.8).
 //              The model behind notes-llm is the scripted endpoint
 //              (helpers/scripted-model.js), so the stream is deterministic.
 // Example: npx playwright test --project=addon-ordering
@@ -25,9 +27,8 @@ const {
   startScriptedModel, streamSay, longAnswerChunks, say,
 } = require('./helpers/scripted-model');
 const {
-  text, saveBody, addonDb, sqlite, q,
+  text, saveBody, setTitle, replaceText, saveState, waitSaved, noteView, titleBox, contentBox, addonDb, WWW_DIR,
 } = require('./helpers/notes-workspace');
-const { installWireTap, wireMark, sentSince } = require('./helpers/n2-panel');
 
 // Same cap as addon-action-budget.spec.js: section 3 of the plan, "Handler na
 // torze szeregowym - twardy limit 2 s". A round over it is a broken panel.
@@ -40,7 +41,7 @@ const SETTLE_WATCH_MS = 3000;
 const BASE_PORT = 18611;
 const PERMISSIONS = [
   'ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info',
-  'llm.generate', 'alias.read',
+  'llm.generate', 'alias.read', 'collab', 'file.read', 'file.write',
 ];
 const SHELL = '.addon-app-shell';
 // Marker of the answer prompt (addons/notes/src/search.rs, build_answer_prompt).
@@ -140,7 +141,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       { match: null, repeat: true, steps: [say('{"entities": [], "relations": []}')] },
     ],
   });
-  proc = startBinary({ port: PORT, db: DB });
+  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attachOutput(proc);
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
@@ -164,8 +165,6 @@ test.afterAll(async () => {
 // -----------------------------------------------------------------------------
 
 const tid = (page, id) => page.locator(`${SHELL} [data-testid="${id}"]`).first();
-const titleBox = (page) => page.locator(`${SHELL} [data-testid="note-title"] textarea`);
-const contentBox = (page) => page.locator(`${SHELL} [data-testid="note-content"] textarea`);
 // The chips that open (or activate) the search and graph tabs.
 const PANE_CHIP = { search: 'ws-tab-search', graph: 'ws-tab-graph' };
 
@@ -186,7 +185,21 @@ async function installProbe(page) {
     const byTid = (id) => shell()?.querySelector(`[data-testid="${id}"]`) ?? null;
     const byCid = (id) => shell()?.querySelector(`[data-component-id="${id}"]`) ?? null;
     const visible = (el) => !!el && el.isConnected && el.getClientRects().length > 0;
-    const field = (id) => byTid(id)?.querySelector('textarea')?.value ?? null;
+    // The editor (tf-rich-editor): title and body as their text.
+    const box = (part) => shell()?.querySelector(`tf-rich-editor .tf-rich-editor__${part}`) ?? null;
+    const field = (part) => {
+      const el = box(part);
+      if (!el) return null;
+      if (part !== 'content') return el.textContent;
+      // Another tab's caret (y-prosemirror widget with the user's name) is
+      // not text of the note.
+      const textOf = (b) => {
+        const copy = b.cloneNode(true);
+        for (const c of copy.querySelectorAll('.ProseMirror-yjs-cursor')) c.remove();
+        return copy.textContent;
+      };
+      return [...el.children].map(textOf).join('\n').trim();
+    };
     const rows = () => {
       const list = byTid('ws-note-list');
       return list ? [...list.querySelectorAll('.tf-list-item[data-key]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index)) : [];
@@ -207,13 +220,13 @@ async function installProbe(page) {
     const read = () => ({
       seg: activeTab(),
       view: view(),
-      title: field('note-title'),
-      content: field('note-content'),
+      title: field('title-content'),
+      content: field('content'),
       cards: cardTitles().join('\u0001'),
       answer: byCid('ans-body')?.textContent ?? null,
     });
     const predicates = {
-      titleIs: (t) => visible(byTid('note-title')) && field('note-title') === t,
+      titleIs: (t) => visible(box('title-content')) && field('title-content') === t,
       viewIs: (v) => view() === v,
       anyCardTitle: (t) => cardTitles().includes(t),
     };
@@ -326,17 +339,18 @@ async function measure(page, { kind, arg, eventType = 'click', action }) {
 const previewShows = (page, text) => page.evaluate(({ shellSel, t }) => [...document.querySelectorAll(`${shellSel} [data-component-id="ws-row-preview"]`)]
   .some((el) => el.textContent.includes(t)), { shellSel: SHELL, t: text.slice(0, 20) });
 
-// Creates a note through the UI and saves its title (and content) the way a
-// user does: typing, then leaving the field. Returns when the list shows it.
+// Creates a note through the UI, typing its title (and content); the room
+// keeps every keystroke. Returns when the list shows it.
 async function createNote(page, title, content) {
   await tid(page, 'ws-new-note').click();
   await page.waitForFunction(() => window.__ord.predicates.titleIs(''));
-  await titleBox(page).fill(title);
-  await titleBox(page).press('Tab');
-  await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), title)).toBe(true);
+  await setTitle(page, title);
+  await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), title), { timeout: 15_000 }).toBe(true);
   if (content != null) {
     await saveBody(page, content);
-    await expect.poll(() => previewShows(page, content)).toBe(true);
+    await expect.poll(() => previewShows(page, content), { timeout: 15_000 }).toBe(true);
+  } else {
+    await waitSaved(page);
   }
 }
 
@@ -569,7 +583,7 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     // The note chosen before the last pane burst is the one its tab shows.
     await (await tabByTitle(page, titles[2])).click();
     await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), titles[2]);
-    await expect(titleBox(page)).toHaveValue(titles[2]);
+    await expect(titleBox(page)).toHaveText(titles[2]);
 
     // Typing in the body and moving on at once - to another note, or to a
     // new one - while the body's save is still pending: the edited note never
@@ -577,7 +591,7 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     for (const next of ['row', 'new']) {
       await (await cardByTitle(page, titles[0])).click();
       await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), titles[0]);
-      await contentBox(page).fill(`Szybka zmiana ${next} ${tag}.`);
+      await replaceText(page, contentBox(page), `Szybka zmiana ${next} ${tag}.`);
       await page.evaluate(() => window.__ord.startSampling(['title', 'seg']));
       if (next === 'row') await (await cardByTitle(page, titles[1])).click();
       else await tid(page, 'ws-new-note').click();
@@ -595,11 +609,11 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
       expect(seen[seen.length - 1], `body then ${next}: the editor does not show the chosen note`).toBe(want);
       expect(findRollback(seen, [want], titles[0]), `body then ${next}: the edited note came back into the editor`).toBeNull();
       // The switch flushed the pending body: the edit is stored, not lost.
-      await expect.poll(() => previewShows(page, `Szybka zmiana ${next} ${tag}.`), { message: `body then ${next}: the pending edit was lost` }).toBe(true);
+      await expect.poll(() => previewShows(page, `Szybka zmiana ${next} ${tag}.`), { timeout: 15_000, message: `body then ${next}: the pending edit was lost` }).toBe(true);
     }
   });
 
-  test('two tabs of one user: the list follows, the other tab\'s editor and draft are untouched, a stale save asks', async ({ page, context }) => {
+  test('two tabs of one user: the list follows, the other tab stays put, one room merges both tabs\' edits', async ({ page, context }) => {
     test.setTimeout(180_000);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page);
@@ -613,16 +627,15 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     await openNotes(pageB);
     await (await cardByTitle(pageB, y)).click();
     await pageB.waitForFunction((t) => window.__ord.predicates.titleIs(t), y);
-    // A saved title of its own; tab A's list shows it.
+    // A title of its own; tab A's list shows it.
     const yTitleB = `${y} od B`;
-    await titleBox(pageB).fill(yTitleB);
-    await titleBox(pageB).press('Tab');
-    await expect.poll(() => pageB.evaluate((t) => window.__ord.cardTitles().includes(t), yTitleB)).toBe(true);
+    await setTitle(pageB, yTitleB);
+    await expect.poll(() => pageB.evaluate((t) => window.__ord.cardTitles().includes(t), yTitleB), { timeout: 15_000 }).toBe(true);
     await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), yTitleB), {
-      message: 'tab A list did not follow the rename made in tab B',
+      timeout: 15_000, message: 'tab A list did not follow the rename made in tab B',
     }).toBe(true);
     const before = await read(pageB);
-    await pageB.evaluate(() => window.__ord.startSampling(['seg', 'view', 'title', 'content']));
+    await pageB.evaluate(() => window.__ord.startSampling(['seg', 'view']));
 
     // Tab A works: navigates, switches panes, creates a note and edits the
     // very note B has open.
@@ -641,43 +654,50 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     await (await cardByTitle(page, yTitleB)).click();
     await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), yTitleB);
     const yTitleA = `${y} od A`;
-    await titleBox(page).fill(yTitleA);
-    await titleBox(page).press('Tab');
-    await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), yTitleA)).toBe(true);
+    await setTitle(page, yTitleA);
     const contentA = `Tresc ${y} poprawiona w karcie A.`;
     await saveBody(page, contentA);
-    await expect.poll(() => previewShows(page, contentA)).toBe(true);
 
-    // B's list follows A (same user, plan C.2); its editor does not move.
+    // B's list follows A (same user, plan C.2); its tab and pane do not
+    // move, and its editor shows the room A writes to.
     await expect.poll(() => pageB.evaluate(({ f, t }) => {
       const c = window.__ord.cardTitles();
       return c.includes(f) && c.includes(t);
-    }, { f: fresh, t: yTitleA }), { message: 'tab B list did not follow tab A' }).toBe(true);
-    await pageB.waitForTimeout(1500);
+    }, { f: fresh, t: yTitleA }), { timeout: 15_000, message: 'tab B list did not follow tab A' }).toBe(true);
+    await expect.poll(async () => { const r = await read(pageB); return [r.title, r.content]; }, {
+      timeout: 10_000, message: 'tab B editor does not show the room tab A wrote',
+    }).toEqual([yTitleA, contentA]);
     const { log: logB } = await pageB.evaluate(() => {
       window.__ord.sampler.stop();
       return { log: window.__ord.sampler.log };
     });
     const after = await read(pageB);
-    expect(after.title, 'B editor title was overwritten by A').toBe(yTitleB);
     expect(after.seg).toBe(before.seg);
     expect(after.view).toBe(before.view);
-    expect(logB.length, `B editor or tab changed while A worked: ${JSON.stringify(logB.slice(1, 4))}`).toBe(1);
+    expect(logB.length, `B tab or pane changed while A worked: ${JSON.stringify(logB.slice(1, 4))}`).toBe(1);
 
-    // B writes a draft over content A changed after B opened the note: the
-    // save is refused with the choice (plan R3), and "overwrite" stores B's.
-    const draftB = `Szkic karty B ${tag}.`;
-    await saveBody(pageB, draftB);
-    await expect(tid(pageB, 'ws-conflict'), 'a save over a newer change did not ask').toBeVisible({ timeout: 10_000 });
-    expect(await previewShows(page, draftB), 'the stale save went through').toBe(false);
-    await tid(pageB, 'ws-conflict-overwrite').click();
-    await expect(tid(pageB, 'ws-conflict')).toBeHidden({ timeout: 10_000 });
-    await expect.poll(() => previewShows(page, draftB)).toBe(true);
-    await (await cardByTitle(page, x)).click();
-    await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), x);
-    await (await cardByTitle(page, yTitleA)).click();
-    await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), yTitleA);
-    await expect(contentBox(page)).toHaveValue(draftB);
+    // Both tabs type at once into the same paragraph (A at its end, B at its
+    // start): nothing asks (no stale save in N4), both edits stay.
+    const yId = (await page.evaluate(() => window.__ord.cardIds()))[yTitleA];
+    const endKey = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+    await contentBox(page).click();
+    await page.keyboard.press(endKey);
+    // B's caret: a click at the very start of the paragraph.
+    await contentBox(pageB).locator('p').first().click({ position: { x: 1, y: 4 } });
+    expect(await pageB.evaluate(() => getSelection().anchorOffset), 'B caret is not at the start').toBe(0);
+    await Promise.all([
+      page.keyboard.type(' Dopisek A.', { delay: 15 }),
+      pageB.keyboard.type('Wstep B. ', { delay: 15 }),
+    ]);
+    await waitSaved(page);
+    await waitSaved(pageB);
+    const merged = `Wstep B. ${contentA} Dopisek A.`;
+    await expect.poll(async () => [(await read(page)).content, (await read(pageB)).content], {
+      timeout: 15_000, message: 'the two tabs did not converge',
+    }).toEqual([merged, merged]);
+    await expect.poll(() => noteView(addonDb(PORT, addonId), yId)?.content?.trim(), {
+      timeout: 15_000, message: 'the merged text never reached the materialization',
+    }).toBe(merged);
     await pageB.close();
   });
 
@@ -850,9 +870,8 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     }
   });
 
-  test('node restart: the panel resyncs, an edit typed while the node is down is held, reported and saved once', async ({ page }) => {
+  test('node restart: the panel resyncs, a title typed while the node is down is kept and stored once', async ({ page }) => {
     test.setTimeout(240_000);
-    await page.addInitScript(installWireTap);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page);
     const tag = Date.now().toString(36);
@@ -862,12 +881,12 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), titles[1]);
     const cardsBefore = await page.evaluate(() => window.__ord.cardTitles());
     const activeBefore = (await read(page)).seg;
+    const noteId = activeBefore;
     expect(new Set(cardsBefore).size, 'duplicate rows before the restart').toBe(cardsBefore.length);
 
-    // The user is in the title field when the node goes away and types the
-    // whole new title while it is down, so no keystroke reached the node.
+    // The user is in the title when the node goes away and types the whole
+    // new title while it is down, so no keystroke reached the node.
     const db = addonDb(PORT, addonId);
-    const savedRows = (title) => sqlite(db, `SELECT id FROM notes WHERE title = ${q(title)};`, { json: true });
     const unsent = `Niewyslany tytul ${tag}`;
     await titleBox(page).click();
     const exited = new Promise((resolve) => proc.once('exit', resolve));
@@ -877,69 +896,35 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
       return !ApiBinary.isConnected();
     }, null, { timeout: 15_000 });
-    const noteId = savedRows(titles[1])[0]?.id;
-    expect(noteId, 'the edited note is not in the addon db').toBeTruthy();
-    // The platform overlay now covers the app, so the mouse cannot reach the
-    // panel; the keyboard still can.
-    const heldText = await page.evaluate(async () => {
-      const { I18n } = await import('/js/i18n.js');
-      return I18n.t('addon.edit_held');
-    });
-    expect(heldText).not.toBe('addon.edit_held');
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type(unsent, { delay: 20 });
-    // Held the moment the debounce fired, before the field is left: one toast
-    // for the whole edit, not one per keystroke.
-    const heldToast = page.locator('.toast').filter({ hasText: heldText });
-    await expect(heldToast).toBeVisible({ timeout: 5_000 });
-    await page.keyboard.press('Tab');
-    await expect(heldToast).toHaveCount(1);
-    await expect(heldToast, 'the hold was reported more than once').not.toContainText('×');
     // Nothing claims the edit is saved while the node is down.
-    await expect(tid(page, 'ws-ed-saved')).toBeHidden();
-    expect(await page.evaluate((t) => window.__ord.cardTitles().includes(t), unsent), 'the held title shows as saved').toBe(false);
-    expect(savedRows(unsent), 'the held title reached the db while the node was down').toEqual([]);
-    // CR-002: another writer moves the stored title on while the node is
-    // down (as a replicated change would), so the held save is based on an
-    // older version than the one stored and must ask, not overwrite.
-    const foreign = `Obcy tytul ${tag}`;
-    sqlite(db, `UPDATE notes SET title = ${q(foreign)}, title_ms = ${Date.now()} WHERE id = ${q(noteId)};`);
-    const resendMark = await wireMark(page);
+    await expect.poll(() => saveState(page), { timeout: 10_000 }).not.toBe('saved');
+    expect(await page.evaluate((t) => window.__ord.cardTitles().includes(t), unsent), 'the unsent title shows as stored').toBe(false);
+    expect(noteView(db, noteId)?.title, 'the unsent title reached the db while the node was down').toBe(titles[1]);
 
-    // Same data dir, same port: the node comes back, the socket reconnects
-    // and the panel rebuilds itself.
-    proc = startBinary({ port: PORT, db: DB, keepDb: true });
+    // Same data dir, same port: the node comes back, the socket reconnects,
+    // the panel rebuilds itself and the room takes the offline edit.
+    proc = startBinary({ port: PORT, db: DB, keepDb: true, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
     attachOutput(proc);
     await waitForServer(PORT);
     await page.waitForFunction(async () => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
       return ApiBinary.isConnected();
     }, null, { timeout: 60_000 });
-    await expect(page.locator('.conn-overlay.visible')).toHaveCount(0, { timeout: 15_000 });
-    // A fresh shell: the probe lives on window, the shell element is new.
+    await expect(page.locator('.conn-bar')).toBeHidden({ timeout: 15_000 });
     await expect.poll(() => page.evaluate(() => window.__ord.cardTitles().length), {
       timeout: 20_000, message: `panel did not resync\n${serverTail()}`,
     }).toBe(cardsBefore.length);
-    // The held edit leaves under the new panel epoch and meets the newer
-    // title: the conflict callout asks, the stored title stays the other
-    // writer's until the user overwrites it.
-    await expect(tid(page, 'ws-conflict'), `the held save over a newer version did not ask\n${serverTail()}`)
-      .toBeVisible({ timeout: 20_000 });
-    expect(savedRows(foreign).map((r) => r.id), 'the held save overwrote the newer title silently').toEqual([noteId]);
-    await tid(page, 'ws-conflict-overwrite').click();
-    await expect(tid(page, 'ws-conflict')).toBeHidden({ timeout: 10_000 });
+    await waitSaved(page, 30_000);
     await page.waitForFunction((t) => window.__ord.predicates.titleIs(t), unsent, { timeout: 20_000 });
     const expected = cardsBefore.map((t) => (t === titles[1] ? unsent : t));
     await expect.poll(async () => [...(await page.evaluate(() => window.__ord.cardTitles()))].sort(), {
-      timeout: 20_000, message: `the held title never reached the list\n${serverTail()}`,
+      timeout: 20_000, message: `the offline title never reached the list\n${serverTail()}`,
     }).toEqual([...expected].sort());
     const cardsAfter = await page.evaluate(() => window.__ord.cardTitles());
-    expect(savedRows(unsent).map((r) => r.id), 'the held title is saved, on its own note').toEqual([noteId]);
-    // Exactly once: one save_note left after the reconnect, none before it.
-    await page.waitForTimeout(800);
-    const saves = (await sentSince(page, resendMark))
-      .filter((f) => f.variant === 'UiChannelCbor' && f.ui?.actionId === 'save_note');
-    expect(saves.length, 'the held edit was not sent exactly once').toBe(1);
+    // Stored once: a replayed update would leave the text twice.
+    await expect.poll(() => noteView(db, noteId)?.title, { timeout: 15_000 }).toBe(unsent);
     const shellCounts = await page.evaluate((sel) => ({
       shells: document.querySelectorAll(sel).length,
       roots: document.querySelectorAll(`${sel} [data-component-id="ws-root"]`).length,
@@ -955,11 +940,10 @@ test.describe('Addon UI ordering (N1) - Notes workspace', () => {
     const row = await cardByTitle(page, titles[2]);
     const opened = await measure(page, { kind: 'titleIs', arg: titles[2], action: () => row.click() });
     expect(opened).toBeLessThan(SANITY_MAX_MS);
-    await expect(contentBox(page)).toHaveValue(`Tresc ${titles[2]}.`);
+    await expect(contentBox(page)).toHaveText(`Tresc ${titles[2]}.`);
     const renamed = `${titles[2]} po restarcie`;
-    await titleBox(page).fill(renamed);
-    await titleBox(page).press('Tab');
-    await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), renamed)).toBe(true);
+    await setTitle(page, renamed);
+    await expect.poll(() => page.evaluate((t) => window.__ord.cardTitles().includes(t), renamed), { timeout: 15_000 }).toBe(true);
     console.log(`[addon-ordering] restart ${JSON.stringify({ cards: cardsAfter.length, reopen_ms: Math.round(opened) })}`);
   });
 });

@@ -67,17 +67,22 @@ BindRef { kind: "bound", path: ["ed", 0] }
 ### 1.1 Semantic tokens
 
 ```
-Tone (enum, uint):                             // 0..6 w kolejności poniżej
+Tone (enum, uint):                             // 0..7 w kolejności poniżej
   "neutral" | "primary" | "success" | "warning" | "critical" | "info" | "muted"
+  | "tag"                                        // kolor rodzaju "tag" (--k-tag), np. "#" przed nazwą tagu
 
 ButtonVariant (enum, uint):
   "primary" | "secondary" | "tertiary" | "ghost" | "destructive" | "link"
+
+ButtonIconPosition (enum, uint):
+  "leading" | "top"
 
 BadgeVariant (enum, uint):
   "solid" | "soft" | "outline" | "pulse" | "dot"
 
 ChipVariant (enum, uint):
   "solid" | "soft" | "outline" | "removable" | "selectable" | "toggle"
+  | "raised"                                     // tło "raised" (--tf-bg-3) z obramowaniem 1 px, tekst w kolorze domyślnym
 
 Density (enum, uint):
   "compact" | "default" | "comfortable"
@@ -89,6 +94,9 @@ TextStyle (enum, uint):
   "display" | "title" | "h1" | "h2" | "h3" | "h4"
   | "body_lg" | "body" | "body_strong" | "caption" | "overline"
   | "code" | "mono" | "quote"
+  | "body_sm" | "body_sm_strong"                     // 13 px, 400 / 600: tytuł wiersza listy, pozycja nawigacji / tytuł panelu
+  | "body_xs" | "body_xs_strong"                     // 12 px, 400 / 600: podgląd wiersza / tytuł listy
+  | "caption_semibold"                                // rozmiar caption, 600 (caption_strong = 700)
 
 TextAlign (enum, uint):
   "start" | "center" | "end" | "justify"
@@ -129,9 +137,9 @@ CursorToken (enum, uint):
   | "not_allowed" | "crosshair" | "col_resize" | "row_resize"
 ```
 
-### 1.2 IconName (142 named SVG sprites)
+### 1.2 IconName (147 named SVG sprites)
 
-Enum uint (`IconName.ArrowDown = n` w `wire-numbers.lock`; numery od 24 zajmują 2 B). Nazwa **snake_case** (np. `"arrow_down"`) to postać po rzutowaniu w przeglądarce. Renderer mapuje do kebab-prefixed SVG symbol id (`icon-arrow-down`) w `tentaflow-core/www/img/icons.svg`. **Lista autorytatywna** żyje w `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` (142 wariantów); `icons.svg` MUSI być w sync.
+Enum uint (`IconName.ArrowDown = n` w `wire-numbers.lock`; numery od 24 zajmują 2 B). Nazwa **snake_case** (np. `"arrow_down"`) to postać po rzutowaniu w przeglądarce. Renderer mapuje ją na symbol sprite'a strony w `index.html` (`i-arrow-down`). **Lista autorytatywna** żyje w `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` (147 wariantów); sprite strony MUSI mieć symbol dla każdej nazwy (`www/js/components/icon-sprite.test.js`).
 
 Reprezentatywne (wszystkie obecne w enum):
 
@@ -147,7 +155,8 @@ Reprezentatywne (wszystkie obecne w enum):
 "question" | "refresh" | "rules" | "save" | "search" | "send" | "settings" | "share"
 "shield" | "sparkle" | "speaker" | "star" | "stop" | "success" | "trash" | "trend"
 "unlock" | "user" | "users" | "video" | "volume" | "warning" | "x" | "zap"
-// pełna lista 142 nazw w tentaflow-sdk-spec/src/protocol/ui/icon_name.rs
+"panel_left" | "panel_right" | "sort" | "hash" | "focus"
+// pełna lista 147 nazw w tentaflow-sdk-spec/src/protocol/ui/icon_name.rs
 ```
 
 Nieznany numer ikony jest odrzucany przy dekodzie.
@@ -164,7 +173,7 @@ ValueFormat (discriminated union; dyskryminatory 0..9 w kolejności poniżej,
   - { kind: "duration", style: DurationStyle }                      // "short" | "long" | "stopwatch"
   - { kind: "date", style: DateStyle }                              // "short" | "medium" | "long" | "full"
   - { kind: "time", style: TimeStyle }                              // "short" | "medium" | "long"
-  - { kind: "datetime", style: DateTimeStyle }
+  - { kind: "datetime", style: DateTimeStyle }                      // "short" | "medium" | "long" | "full" | "compact" (dziś godzina, inaczej data)
   - { kind: "relative" }                                            // "2 minutes ago"
   - { kind: "plain" }                                               // no format
 ```
@@ -270,7 +279,12 @@ ColorToken (enum, uint):
   | "tone_neutral" | "tone_success" | "tone_warning" | "tone_critical" | "tone_info"
 
 BackgroundToken (enum, uint):
-  "none" | "subtle" | "muted" | "accent" | "inverse"
+  "none" | "subtle" | "muted" | "accent" | "inverse" | "surface"
+  | "raised"                                     // --tf-bg-3, stopień nad "surface" (np. chip tagu na panelu)
+  // surface = nieprzezroczysta płaszczyzna panelu (jak tło paska bocznego
+  // dashboardu): płaska i pełna, bez blur/półprzezroczystości. Płaska kolumna
+  // = BoxStyle { background: "surface", radius: "none", border: tylko jedna
+  // krawędź }.
 
 DimensionToken (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "auto" } | { kind: "full" } | { kind: "fit_content" }
@@ -343,6 +357,21 @@ BoxStyle:                                                                   // w
   12: overflow_y     Overflow or null
   // Renderer aplikuje BoxStyle PO tokenowych polach kontenera (inline style
   // nadpisuje klasy tokenowe). Px → inline style; tokeny → var(--tf-*).
+
+ResponsiveRule:                                                             // Flex/Grid/Stack `responsive`: nadpisania, gdy szerokość KONTENERA <= max_width
+  0: max_width       ContainerWidth                                         // {0: 0 token, 1: Breakpoint} | {0: 1 px, 1: u16}
+  1: direction       FlexDirection or null
+  2: gap             Spacing or null
+  3: align           FlexAlign or null
+  4: justify         FlexJustify or null
+  5: padding         EdgeValues or null
+  6: min_height      DimensionToken or null
+  7: order           i32 or null
+  8: hidden          bool or null
+  9: width           DimensionToken or null
+  10: hidden_unless  StatePath or null                                      // poniżej progu kontener widoczny tylko, gdy wartość stanu pod ścieżką jest prawdziwa (jedna strefa naraz)
+  11: sheet          SheetDetent or null                                    // poniżej progu kontener wychodzi z przepływu i jest arkuszem u dołu tej wysokości
+  12: wrap           bool or null                                           // poniżej progu dzieci zawijają się do kolejnych linii (flex-wrap: wrap); rząd chowający dzieci przez Box.collapse_priority na szerokim ekranie pokazuje je wszystkie na telefonie
 
 Trend:
   direction: TrendDirection                                                 // "up" | "down" | "flat"
@@ -817,6 +846,7 @@ EventPayload (per EventKind):
 "cell_hover":          { row_id: tstr, column_id: tstr }
 
 "item_click":          { id: tstr, index: u32 or null }
+"item_aux_click":      { id: tstr, index: u32 or null }     // Ctrl/Cmd+klik lub środkowy przycisk
 "marker_click":        { id: tstr, lat: f64, lng: f64 }
 "node_click":          { id: tstr }
 "edge_click":          { id: tstr }
@@ -920,7 +950,7 @@ EventKind (canonical enum, uint - definicja używana przez protokół i katalog;
   | "stream_chunk"
   # custom data display
   | "row_click" | "row_double_click" | "selection_change" | "cell_click" | "cell_hover"
-  | "item_click" | "marker_click" | "node_click" | "edge_click"
+  | "item_click" | "item_aux_click" | "marker_click" | "node_click" | "edge_click"
   | "zoom_end" | "pan_end" | "point_hover" | "range_select"
   # form file upload lifecycle
   | "files_selected" | "upload_progress" | "upload_complete" | "upload_error"
@@ -1100,7 +1130,7 @@ Grid 2-6 StatCard'ów z synced spacing.
 ```
 Fields:
   0: stats           array<StatCard>                // min 2, max 6
-  1: columns         u8                             // 2 | 3 | 4 | 6; default = stats.len()
+  1: columns         u8                             // 2 | 3 | 4 | 5 | 6; default = stats.len()
   2: density         Density
 Handlers: none
 ```
@@ -1208,7 +1238,19 @@ Fields:
   1: align           FlexAlign
   2: justify         FlexJustify
   3: children        array<Component>
+  4: wrap            bool or null                   // brak/true = zawijanie; false = jeden rząd
+  5: overflow_indicator bool or null                // true = chip "+N" przy schowanych dzieciach
 ```
+
+W jednym rzędzie (`wrap = false`) dzieci, które się nie mieszczą, chowa
+`Box.collapse_priority` (najpierw najwyższy numer). Z `overflow_indicator =
+true` renderer pokazuje wtedy na końcu rzędu chip `+N` (N = liczba schowanych
+dzieci; chip sam nigdy nie jest chowany, a jego szerokość wlicza się do
+miejsca). Aktywacja chipu (klik, Enter, Spacja) otwiera popover z tymi
+dziećmi w kolejności rzędu, zawijanymi, z działającymi handlerami; Escape i
+klik poza nim zamykają. Wszystko po stronie klienta, bez handlera i bez ramki
+do addonu. Gdy nic nie jest schowane, chipu nie ma. Bez `wrap = false` pole
+nie działa.
 
 ### 0x0105 - `Split`
 
@@ -1454,8 +1496,17 @@ Fields:
   8: gap             Spacing or null
   9: align           FlexAlign or null
   10: justify        FlexJustify or null
+  11: responsive     array<ResponsiveRule> or null  // §1.5
+  12: collapse_priority u8 or null                  // chowanie przy braku miejsca, patrz niżej
 Handlers: none
 ```
+
+`collapse_priority` działa, gdy rodzic układa dzieci w jednym niezawijanym
+rzędzie (`Cluster` z `wrap = false`, `Flex` w rzędzie z `nowrap`, `Box` z
+`direction = "row"`). Gdy dzieci się nie mieszczą, renderer chowa je po
+kolei od najwyższego numeru, aż reszta się zmieści, i pokazuje z powrotem,
+gdy miejsca przybędzie. Brak lub 0 = nigdy nie chowany. Dzieci o tym samym
+numerze znikają razem. Poza takim rodzicem pole nie działa.
 
 ---
 
@@ -1474,8 +1525,17 @@ Fields:
   4: wrap            TextWrap or null
   5: max_lines       u8 or null                     // truncate z ellipsis
   6: format          ValueFormat or null            // jeśli content jest non-string (number/date)
+  7: streaming       BindRef or null                // content jest strumieniem; renderer pokazuje kursor
+  8: highlights      BindRef<array<[u32, u32]>> or null // zakresy [start, len] do wyróżnienia
 Handlers: none
 ```
+
+`highlights` wskazuje fragmenty wyświetlanego tekstu oznaczone jako trafienia
+(`<mark>` w kolorze akcentu). Pozycje liczy się w znakach Unicode (scalar
+values, jak `str::chars()`), nie w bajtach ani jednostkach UTF-16. Zakresy
+wychodzące poza tekst są przycinane, nakładające się łączone, a niepoprawny
+wpis pomijany. To bind, więc szablon listy może wziąć zakresy z `__item`.
+Działa razem z `max_lines` i `format` (zakresy dotyczą tekstu po formatowaniu).
 
 ### 0x0202 - `Heading`
 
@@ -1615,6 +1675,11 @@ Fields:
   6: removable       bool                             // adds X button
   7: dot             Tone or null                     // leading status dot colored by
                                                       // this tone, independent of chip tone
+  8: prefix          ChipPrefix or null               // krótki tekst przed etykietą we własnym tonie
+                                                      // (np. "#" tagu w tonie "tag")
+ChipPrefix:
+  0: text            tstr                             // 1..=8 bajtów
+  1: tone            Tone or null
 Handlers:
   "click":           Handler (jeśli selectable/toggle)
   "remove":          Handler (jeśli removable)
@@ -1746,15 +1811,23 @@ Fields:
   9: row_height_px   u32 or null                      // stała wysokość wiersza dla wirtualizacji (> 0)
  10: selected_path   StatePath or null                // ścieżka __ui z id zaznaczonego elementu; podświetlenie,
                                                       // ArrowUp/ArrowDown przesuwają, Enter = item_click
- 11: orientation     ListOrientation or null          // "vertical" (domyślnie) | "horizontal"; pozioma z
+ 11: orientation     ListOrientation or null          // "vertical" (domyślnie) | "horizontal" | "wrap"; pozioma z
                                                       // selected_path = pasek kart (tablist/tab,
                                                       // ArrowLeft/ArrowRight, Home/End; aktywacja przy
                                                       // zaznaczeniu = item_click po każdym ruchu;
-                                                      // Delete klika jedyną kontrolkę karty); bez virtualize
+                                                      // Delete klika jedyną kontrolkę karty); "wrap" =
+                                                      // elementy od lewej, łamane na kolejne linie (chmura
+                                                      // tagów), każdy klikalny (item_click {id, index}),
+                                                      // licznik z szablonu elementu (np. __item.count),
+                                                      // strzałki jak w poziomej; pozioma i wrap bez virtualize
 Handlers:
   "item_click":      Handler                           // params { id, index }; klik najpierw zapisuje selected_path;
                                                       // klik kontrolki w wierszu (np. przycisk zamknięcia)
                                                       // wywołuje tylko jej handler, bez item_click i zaznaczenia
+  "item_aux_click":  Handler                           // params { id, index }; Ctrl+klik (Cmd+klik na macOS)
+                                                      // albo środkowy przycisk (auxclick, button 1); też
+                                                      // najpierw zapisuje selected_path; bez tego handlera
+                                                      // taki klik działa jak item_click
 
 CollectionQuery:
   0: conditions      array<QueryCondition>            // ≤ 16
@@ -1768,7 +1841,12 @@ QueryCondition:
   0: field           tstr                             // klucz najwyższego poziomu elementu
   1: op              QueryOp                          // "eq" | "ne" | "lt" | "lte" | "gt" | "gte"
                                                       // | "in" | "contains" | "prefix"
-  2: value           BindRef                          // literal albo bound; null wyłącza warunek
+  2: value           BindRef                          // literal, bound albo collection_field (id_path pod __ui);
+                                                      // null wyłącza warunek. Rozwiązywana raz na ewaluację,
+                                                      // nie per element. Lista "in" ≤ 2048 wartości
+                                                      // (QUERY_MAX_IN_VALUES), dopasowywana przez zbiór
+                                                      // haszujący; dłuższa nie dopasowuje niczego.
+                                                      // Np. folder_id in collection_field(folders, __ui.folder, "subtree")
 QuerySortKey:
   0: field           tstr
   1: direction       SortDirection                    // "asc" | "desc"
@@ -1791,11 +1869,28 @@ Fields:
   2: selected_id     BindRef<tstr> or null
   3: variant         TreeVariant                      // "default" | "compact" | "with_icons"
   4: lazy_load       bool                             // node may be loaded on expand
+  5: row_menu        array<MenuItem> or null          // menu wiersza (MenuItem jak w MenuButton)
 Handlers:
   "expand":          Handler
   "collapse":        Handler
   "select":          Handler
+  "context_menu":    Handler                          // params { node_id, id }
 ```
+
+Węzeł w `nodes_path` to wolna mapa: `id`, `label`, `children?`, `disabled?`,
+`has_children?`, `icon?` (wariant `with_icons`) oraz:
+
+- `count` (liczba ≥ 0 lub null) - licznik przy prawej krawędzi wiersza,
+  wyciszony; brak = brak licznika.
+- `menu` (array<tstr> lub null) - id pozycji `row_menu` dostępnych dla tego
+  węzła, w kolejności `row_menu`; pusta tablica chowa wyzwalacz; brak = całe
+  menu.
+
+Z `row_menu` każdy wiersz dostaje wyzwalacz „⋯" (widoczny przy hover, focus i
+zaznaczeniu, zawsze na dotyku), a prawy klik i Shift+F10 otwierają to samo
+menu. Licznik i wyzwalacz dzielą miejsce: wyzwalacz zastępuje licznik, gdy
+jest widoczny. Wybór pozycji wywołuje `context_menu` z `{ node_id, id }`
+(`id` = `MenuItem.id`); otwarcie menu nie zmienia zaznaczenia.
 
 ### 0x0214 - `EmptyCell`
 
@@ -2054,6 +2149,20 @@ Handlers: none
 
 Use case: addon chce announce'ować "Zapisano kamerę C-25" do screen readerów po backend action - bez tworzenia visible toast.
 
+### 0x0227 - `Icon`
+
+Samodzielna ikona: nazwana ikona sprite'a z rozmiarem i tonem albo zasób addonu.
+Wiersze listy, karty i karty zakładek składają ją w swoich szablonach
+(`TabItem` ma już własne pole `icon`).
+
+```
+Fields:
+  0: glyph           IconRef                          // named {name, size?, tone?} | asset {ref, size_px?, alt?}
+  1: label           BindRef<tstr> or null            // brak = dekoracyjna (aria-hidden); jest = role="img"
+                                                      // z tą nazwą
+Handlers: none
+```
+
 ### 0x0224 - `Image`
 
 Inline image z signed_url_ref.
@@ -2102,6 +2211,9 @@ Fields:
   16: readonly       BindRef<bool> or null
   17: error          BindRef<tstr> or null            // shown when not null
   18: size           InputSize                        // "sm" | "md" | "lg"
+                                                     // sm = kontrolka 28 px wysokości (font 12 px),
+                                                     // md = domyślna; ta sama skala dla
+                                                     // Select/MultiSelect/Combobox/SearchBox
   19: variant        InputVariant or null             // "outlined" (default) | "ghost"
                                                       // ghost = borderless/transparent field
                                                       // blending into content (inline titles)
@@ -2247,6 +2359,9 @@ Fields:
   3: variant         SearchVariant                    // "default" | "subtle" | "prominent"
   4: shortcut_hint   tstr or null                    // "Ctrl+K" display
   5: on_search_action_id tstr or null                // backend action
+  6: lane            ActionLane or null               // lane akcji on_search; brak = serial
+  7: size            InputSize or null                // "sm" (28 px) | "md" (domyślny) | "lg"
+  8: icon            IconName or null                 // ikona na początku pola, np. "filter" (lejek) dla filtra listy; brak = lupa
 ```
 
 ### 0x0308 - `TagInput`
@@ -2641,9 +2756,13 @@ Fields:
   7: disabled        BindRef<bool> or null
   8: loading         BindRef<bool> or null
   9: density         Density
+  10: icon_position  ButtonIconPosition or null       // absent = "leading"
 Handlers:
   "click":           Handler                          // typically Backend or Both
 ```
+
+`icon_position` "top" stawia ikonę nad etykietą (dolny pasek trybów na telefonie);
+"leading" i brak klucza oznaczają ikonę przed etykietą.
 
 ### 0x0402 - `IconButton`
 
@@ -2716,6 +2835,10 @@ Fields:
   2: trigger_variant ButtonVariant
   3: items           array<MenuItem>                  // { id, label, icon?, badge?, danger?, disabled?, divider? }
   4: placement       MenuPlacement                    // "bottom_start" | "bottom_end" | ...
+  5: selected_path   StatePath or null                // __ui: przeglądarka zapisuje tu id wybranej pozycji
+                                                      // przed "select"; pozycja o id równym wartości ma
+                                                      // znacznik wyboru (menu wyboru jednej opcji, np.
+                                                      // sortowania); ścieżka spoza __ui = odmowa drzewa
 Handlers:
   "select":          Handler                          // params { id }
 ```
@@ -3408,6 +3531,68 @@ Fields:
   4: language_hint   tstr or null                     // ISO-639-1, przekazywane w params
   5: recording_path  StatePath or null                // renderer zapisuje tu bool `recording`
   6: disabled        BindRef or null
+```
+
+### 0x0613 - `RichEditor`
+
+Edytor tekstu sformatowanego ze współedycją (ProseMirror + Yjs). Dokument
+nie jedzie w stanie panelu: addon otwiera uchwyt `collab_open_v1` i kładzie
+`{note_id, handle}` pod `doc_path`, a porcje Yjs, obecność i dyktowanie idą
+kanałem pokoju (`CollabFrame`, ADDON_BINARY_PROTOCOL_v1 §20). Nowy uchwyt pod
+`doc_path` otwiera dokument od nowa. Renderer pisze wyłącznie ścieżki `__ui`
+(`mode_path`, `status_path`) i renderuje do light DOM (y-prosemirror w shadow
+DOM gubi zmiany zdalne).
+
+```
+Fields:
+  0: doc_path            StatePath                    // {note_id, handle}
+  1: read_only           BindRef or null              // uchwyt Read jest tylko do odczytu niezależnie od pola
+  2: placeholder         BindRef or null              // i18n
+  3: toolbar             bool                         // default true
+  4: mode_path           StatePath or null            // __ui: "visual" | "source" | "reading"
+  5: status_path         StatePath or null            // __ui: stan zapisu dla paska stanu
+  6: dictation           bool                         // default false; addon włącza, gdy alias STT jest podpięty
+  7: link_action_id      tstr or null                 // akcja otwarcia nierozwiązanego wiki-linku, params {title}
+  8: link_collection_id  tstr or null                 // kolekcja panelu dla podpowiedzi `[[` liczonych lokalnie
+  9: link_title_field    tstr or null                 // pole tytułu rekordu tej kolekcji
+  10: link_target_path   StatePath or null            // __ui: id notatki klikniętego wiki-linku, przed `item_click`
+  11: aside_slot         tstr or null                 // slot po prawej od tytułu (np. przypięcie)
+  12: meta_slot          tstr or null                 // slot wiersza meta pod tytułem
+  13: version_path       StatePath or null            // __ui: id wersji, z którą edytor porównuje dokument; null = bez porównania
+  14: dictation_disabled_reason BindRef or null       // powód, dla którego dyktowanie nie ruszy (brak aliasu STT,
+                                                      // brak uprawnienia): przycisk mikrofonu wyłączony z tym
+                                                      // tekstem jako podpowiedzią; brak = przycisk działa
+  15: focus_path         StatePath or null            // __ui: przeglądarka zapisuje true, gdy treść edytora ma fokus,
+                                                      // i false po jego utracie; ścieżka spoza __ui = odmowa drzewa
+Handlers:
+  "item_click":          Handler                      // lokalne otwarcie wiki-linku, detail {id}
+```
+
+Kliknięty wiki-link, którego tytuł (bez wielkości liter, po przycięciu)
+wskazuje dokładnie jeden rekord kolekcji `link_collection_id`, otwiera się
+w karcie bez wywołania addonu: renderer zapisuje id rekordu pod
+`link_target_path` i uruchamia handler `item_click` (zwykle sekwencja lokalna
+czytająca tę ścieżkę). Brak rekordu albo kilka o tym samym tytule kieruje
+kliknięcie do `link_action_id` z `{title}`; addon rozstrzyga wtedy link sam.
+
+Sloty `aside_slot` i `meta_slot` są zwykłymi slotami panelu (treść przez
+`SlotContent`), osadzonymi przez renderer przy tytule dokumentu, który sam
+rysuje.
+
+### 0x0614 - `DocHistory`
+
+Historia wersji dokumentu współedytowanego. Lista wersji przychodzi kanałem
+pokoju (`ListVersions` / `Versions`, ADDON_BINARY_PROTOCOL_v1 §20), nie w
+stanie panelu; `doc_path` wskazuje ten sam `{note_id, handle}` co `doc_path`
+edytora. Renderer zapisuje id wybranej wersji pod `version_path` (ścieżka
+`__ui`), którą `RichEditor` dokumentu czyta jako swoje `version_path`. Lista,
+podgląd, oznaczanie i przywracanie wymagają uchwytu `Write`; uchwyt `Read`
+dostaje tylko numer najnowszej wersji.
+
+```
+Fields:
+  0: doc_path            StatePath                    // {note_id, handle}
+  1: version_path        StatePath                    // __ui: id wybranej wersji
 ```
 
 ---

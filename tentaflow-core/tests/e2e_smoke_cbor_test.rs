@@ -10,7 +10,6 @@
 // tests never see each other's messages.
 // =============================================================================
 
-use std::path::Path;
 use std::sync::Arc;
 
 use parking_lot::Mutex as ParkingMutex;
@@ -38,9 +37,6 @@ use tentaflow_sdk_spec::protocol::value::Value as CborValue;
 use tentaflow_sdk_spec::validate_canonical;
 use tentaflow_sdk_spec::Envelope;
 
-const E2E_SMOKE_WASM: &str =
-    "../target-addon-wasm/wasm32-wasip1/release-wasm/tentaflow_addon_sdk_showcase.wasm";
-
 // =============================================================================
 // Fixtures
 // =============================================================================
@@ -51,18 +47,6 @@ fn create_test_db() -> db::DbPool {
         .expect("pragmas");
     db::migrations::run(&conn).expect("migrations");
     Arc::new(tentaflow_core::db::Db::from_connection(conn))
-}
-
-fn load_e2e_smoke_wasm() -> Vec<u8> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let wasm_path = Path::new(manifest_dir).join(E2E_SMOKE_WASM);
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Cannot read WASM at {:?}: {}. Build addon first: \
-             build tentaflow-core (its build.rs compiles bundled addons with --profile release-wasm)",
-            wasm_path, e
-        )
-    })
 }
 
 fn create_addon_state(db: db::DbPool, addon_id: &str, user_id: Option<&str>) -> AddonState {
@@ -96,9 +80,13 @@ fn create_instance(
     addon_id: &str,
     user_id: Option<&str>,
 ) -> (wasmtime::Store<AddonState>, wasmtime::Instance) {
-    let wasm_bytes = load_e2e_smoke_wasm();
+    let wasm_bytes = tentaflow_core::addon::bundled::BUNDLED_ADDONS
+        .iter()
+        .find(|b| b.id == "sdk-showcase")
+        .expect("bundled sdk-showcase")
+        .wasm_bytes;
     let engine = create_engine().expect("create engine");
-    let module = compile_module(&engine, &wasm_bytes).expect("compile WASM");
+    let module = compile_module(&engine, wasm_bytes).expect("compile WASM");
 
     let state = create_addon_state(db, addon_id, user_id);
 
@@ -133,7 +121,12 @@ struct UiConnection {
 
 impl UiConnection {
     fn new(connection_id: u64, addon_id: &str) -> Self {
-        let outbox = registry().register(connection_id, "smoke-user", false);
+        let outbox = registry().register(
+            connection_id,
+            "smoke-user",
+            false,
+            Arc::new(Some("org-default".into()).into()),
+        );
         Self {
             connection_id,
             addon_id: addon_id.to_owned(),
@@ -155,6 +148,7 @@ impl UiConnection {
             lane: ActionLane::Serial,
             action_id: None,
             ticket: LaneTicket::new(),
+            org_id: tentaflow_core::services::org::DEFAULT_ORG_ID.into(),
         });
     }
 

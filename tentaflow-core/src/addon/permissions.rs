@@ -61,9 +61,7 @@ pub const LOCAL_CAPABILITY_PERMISSION_PREFIX: &str = "ui.local.";
 /// Kind of a client-side `LocalAction`, as the manifest declares it and the
 /// admin approves it. The manifest and the permission id spell it by name;
 /// a UI tree names it by its wire discriminant.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalActionKind {
     ShowModal,
@@ -87,10 +85,11 @@ pub enum LocalActionKind {
     ListRemove,
     ListMove,
     FlushDebounce,
+    ListReplace,
 }
 
 impl LocalActionKind {
-    pub const ALL: [LocalActionKind; 21] = [
+    pub const ALL: [LocalActionKind; 22] = [
         Self::ShowModal,
         Self::HideModal,
         Self::ToggleSlot,
@@ -112,6 +111,7 @@ impl LocalActionKind {
         Self::ListRemove,
         Self::ListMove,
         Self::FlushDebounce,
+        Self::ListReplace,
     ];
 
     /// Manifest and permission-id spelling (`"set_state"`).
@@ -138,6 +138,7 @@ impl LocalActionKind {
             Self::ListRemove => "list_remove",
             Self::ListMove => "list_move",
             Self::FlushDebounce => "flush_debounce",
+            Self::ListReplace => "list_replace",
         }
     }
 
@@ -182,6 +183,7 @@ impl LocalActionKind {
             LocalAction::ListRemove { .. } => Self::ListRemove,
             LocalAction::ListMove { .. } => Self::ListMove,
             LocalAction::FlushDebounce => Self::FlushDebounce,
+            LocalAction::ListReplace { .. } => Self::ListReplace,
         }
     }
 
@@ -658,9 +660,9 @@ impl PermissionChecker {
         only: Option<&str>,
     ) -> HashMap<String, Option<Vec<LocalActionKind>>> {
         let mut map = HashMap::new();
-        let rows: Vec<(String, String)> = match conn.prepare(
-            "SELECT addon_id, manifest_json FROM addons WHERE ?1 IS NULL OR addon_id = ?1",
-        ) {
+        let rows: Vec<(String, String)> = match conn
+            .prepare("SELECT addon_id, manifest_json FROM addons WHERE ?1 IS NULL OR addon_id = ?1")
+        {
             Ok(mut stmt) => match stmt.query_map(rusqlite::params![only], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             }) {
@@ -671,19 +673,22 @@ impl PermissionChecker {
                 }
             },
             Err(e) => {
-                warn!("load_local_declarations: blad przygotowania zapytania: {}", e);
+                warn!(
+                    "load_local_declarations: blad przygotowania zapytania: {}",
+                    e
+                );
                 return map;
             }
         };
         for (addon_id, manifest) in rows {
-            let declared =
-                match crate::addon::lifecycle::local_capabilities_of_manifest(&manifest) {
-                    Ok(declared) => declared,
-                    Err(e) => {
-                        warn!(addon = %addon_id, "local capabilities unreadable: {e}");
-                        Some(Vec::new())
-                    }
-                };
+            let declared = match crate::addon::lifecycle::local_capabilities_of_manifest(&manifest)
+            {
+                Ok(declared) => declared,
+                Err(e) => {
+                    warn!(addon = %addon_id, "local capabilities unreadable: {e}");
+                    Some(Vec::new())
+                }
+            };
             map.insert(addon_id, declared);
         }
         map

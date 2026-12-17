@@ -593,7 +593,8 @@ function onKey(e) {
 // "/" reaches the search box from anywhere on the screen while the Drzewo tab is showing.
 function onDocumentKey(e) {
   if (!state) return;
-  if (e.key === 'Escape' && state.presenting && !isFullscreen()) {
+  // An Escape an open menu (or a field) already took does not end presenting.
+  if (e.key === 'Escape' && !e.defaultPrevented && state.presenting && !isFullscreen()) {
     setPresenting(false);
   } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey
     && !byId('org-panel-tree')?.hidden && !e.target.closest?.('input, textarea, select, [contenteditable], tf-searchbox, tf-input')) {

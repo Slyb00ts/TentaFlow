@@ -516,35 +516,3 @@ pub fn instantiate(
         .instantiate_and_start(&mut *store, module)
         .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć instancji WASM: {}", e))
 }
-
-/// Instantiates a module whose imports did not link, with every function
-/// import this node does not define replaced by a trap, so its wire revision
-/// can still be read. An import defined here with another signature still
-/// fails.
-pub fn instantiate_with_trap_imports(
-    linker: &WasmLinker<AddonState>,
-    store: &mut WasmStore<AddonState>,
-    module: &WasmModule,
-) -> Result<WasmInstance> {
-    let mut probe = linker.clone();
-    for import in module.imports() {
-        if let wasmi::ExternType::Func(ty) = import.ty() {
-            let name = format!("{}::{}", import.module(), import.name());
-            // `func_new` refuses a name the linker already defines, which
-            // keeps every real host function in place.
-            let _ = probe.func_new(
-                import.module(),
-                import.name(),
-                ty.clone(),
-                move |_, _, _| {
-                    Err(wasmi::Error::new(format!(
-                        "host function {name} is not provided by this node"
-                    )))
-                },
-            );
-        }
-    }
-    probe
-        .instantiate_and_start(&mut *store, module)
-        .map_err(|e| anyhow::anyhow!("{e}"))
-}

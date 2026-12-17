@@ -297,19 +297,26 @@ pub struct Cluster {
     /// Zawijanie do nowej linii. `None`/`Some(true)` = domyślne `flex-wrap:wrap`
     /// (zgodność wsteczna); `Some(false)` wymusza jeden rząd (badge bez zawijania).
     pub wrap: Option<bool>,
+    /// With `wrap = false`: when `Box.collapse_priority` hid children, show a
+    /// `+N` chip at the row's end; activating it lists the hidden children in
+    /// a popover. Client-side only, no handler. Absent/false = no chip.
+    pub overflow_indicator: Option<bool>,
 }
 
 impl Cluster {
     pub const TAG: u16 = 0x0104;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(5);
+        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(6);
         entries.push((0, encode_to_value(&self.gap)?));
         entries.push((1, encode_to_value(&self.align)?));
         entries.push((2, encode_to_value(&self.justify)?));
         entries.push((3, encode_to_value(&self.children)?));
         if let Some(w) = &self.wrap {
             entries.push((4, encode_to_value(w)?));
+        }
+        if let Some(o) = &self.overflow_indicator {
+            entries.push((5, encode_to_value(o)?));
         }
         Ok(component(Self::TAG, id, entries))
     }
@@ -322,6 +329,7 @@ impl Cluster {
         let mut justify = None;
         let mut children = None;
         let mut wrap = None;
+        let mut overflow_indicator = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => gap = Some(decode_from_value(v)?),
@@ -329,6 +337,7 @@ impl Cluster {
                 2 => justify = Some(decode_from_value(v)?),
                 3 => children = Some(decode_from_value(v)?),
                 4 => wrap = Some(decode_from_value(v)?),
+                5 => overflow_indicator = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Cluster", *other)),
             }
         }
@@ -338,6 +347,7 @@ impl Cluster {
             justify: justify.ok_or_else(|| missing_field("Cluster", "justify"))?,
             children: children.unwrap_or_default(),
             wrap,
+            overflow_indicator,
         })
     }
 }
@@ -545,13 +555,18 @@ pub struct Box {
     pub align: Option<FlexAlign>,
     pub justify: Option<FlexJustify>,
     pub responsive: Option<Vec<ResponsiveRule>>,
+    /// Order in which a parent laid out as one non-wrapping row (`Cluster`
+    /// with `wrap = false`, a row `Flex` with `nowrap`, a row `Box`) hides
+    /// this child when its children do not fit: the highest number goes
+    /// first. Absent or 0 = never hidden. Elsewhere it has no effect.
+    pub collapse_priority: Option<u8>,
 }
 
 impl Box {
     pub const TAG: u16 = 0x0115;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(12);
+        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(13);
         if let Some(w) = &self.width {
             entries.push((0, encode_to_value(w)?));
         }
@@ -586,6 +601,9 @@ impl Box {
         if let Some(rr) = &self.responsive {
             entries.push((11, encode_to_value(rr)?));
         }
+        if let Some(p) = &self.collapse_priority {
+            entries.push((12, encode_to_value(p)?));
+        }
         Ok(component(Self::TAG, id, entries))
     }
 
@@ -604,6 +622,7 @@ impl Box {
         let mut align = None;
         let mut justify = None;
         let mut responsive = None;
+        let mut collapse_priority = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => width = Some(decode_from_value(v)?),
@@ -618,6 +637,7 @@ impl Box {
                 9 => align = Some(decode_from_value(v)?),
                 10 => justify = Some(decode_from_value(v)?),
                 11 => responsive = Some(decode_from_value(v)?),
+                12 => collapse_priority = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Box", *other)),
             }
         }
@@ -634,6 +654,7 @@ impl Box {
             align,
             justify,
             responsive,
+            collapse_priority,
         })
     }
 }

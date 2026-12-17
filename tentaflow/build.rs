@@ -282,6 +282,16 @@ fn copy_runtime_entry(src: &std::path::Path, dst: &std::path::Path) -> std::io::
 }
 
 // ----- MLX Swift bridge (macOS only) -----------------------------------------
+/// Deployment target of the Swift bridges (MLXBridge, KokoroBridge). The
+/// pinned mlx-swift fork's `Logging.swift` calls `Logger.isEnabled(type:)`
+/// without an availability guard, and SDKs from 26.4 on mark it macOS 26.4+,
+/// so any lower target fails to compile the `MLX` package target. A package's
+/// own `platforms` cannot raise a dependency's target; only this build
+/// setting reaches every target. Lowering it needs an mlx-swift pin carrying
+/// the upstream logging fix (#493). Must match the bridges' `platforms` and
+/// the Swift step of `release.yml`.
+const SWIFT_BRIDGE_DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET=26.4";
+
 fn build_mlx_bridge() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "macos" {
@@ -355,6 +365,7 @@ fn build_mlx_bridge() {
             "-derivedDataPath",
         ])
         .arg(&xcode_build_dir)
+        .arg(SWIFT_BRIDGE_DEPLOYMENT_TARGET)
         .arg("build")
         .current_dir(&package_dir)
         .output();
@@ -491,6 +502,7 @@ fn build_kokoro_bridge() {
             "-derivedDataPath",
         ])
         .arg(&xcode_build_dir)
+        .arg(SWIFT_BRIDGE_DEPLOYMENT_TARGET)
         .arg("build")
         .current_dir(&package_dir)
         .output();

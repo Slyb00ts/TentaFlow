@@ -19,7 +19,7 @@ use crate::protocol::ui::inline::{
     I18nArg, MatchCase, QueryCondition, RecordField, QUERY_MAX_CONDITIONS,
 };
 use crate::protocol::value::Value;
-use crate::protocol::wire_union::{prealloc, count, UnionReader, UnionWriter};
+use crate::protocol::wire_union::{count, prealloc, UnionReader, UnionWriter};
 
 /// Maximum number of segments per StatePath (matches ServerLimits.max_state_path_segments).
 pub const MAX_STATE_PATH_SEGMENTS: usize = 32;

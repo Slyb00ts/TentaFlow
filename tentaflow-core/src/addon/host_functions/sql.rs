@@ -668,43 +668,81 @@ pub(crate) fn central_storage_target(
     String,
     std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
 )> {
-    let policy = crate::db::repository::get_effective_sync_policy(
+    // SQL host functions keep their rule: an unreadable policy or a node
+    // without mesh is served locally.
+    match storage_authority(
         &state.db,
+        state.router.as_ref(),
         org_id,
         addon_id,
         resource_type,
         resource_id,
-    )
-    .ok()
-    .flatten()?;
-    if !policy.is_enabled {
-        return None;
+    ) {
+        StorageAuthority::Remote(node, iroh) => Some((node, iroh)),
+        StorageAuthority::Local | StorageAuthority::Unknown => None,
     }
-    if !policy.mode.is_authority_backed() {
-        return None;
+}
+
+/// Where a resource's SQL is held for this node.
+pub(crate) enum StorageAuthority {
+    /// On this node.
+    Local,
+    /// On another node, reached through the mesh.
+    Remote(
+        String,
+        std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
+    ),
+    /// The sync policy could not be read, or names another node this one
+    /// cannot reach (no mesh): neither local nor reachable.
+    Unknown,
+}
+
+pub(crate) fn storage_authority(
+    db: &crate::db::DbPool,
+    router: Option<&std::sync::Arc<crate::routing::router::Router>>,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+    resource_id: &str,
+) -> StorageAuthority {
+    let policy = match crate::db::repository::get_effective_sync_policy(
+        db,
+        org_id,
+        addon_id,
+        resource_type,
+        resource_id,
+    ) {
+        Ok(Some(policy)) => policy,
+        Ok(None) => return StorageAuthority::Local,
+        Err(_) => return StorageAuthority::Unknown,
+    };
+    if !policy.is_enabled || !policy.mode.is_authority_backed() {
+        return StorageAuthority::Local;
     }
-    let authority_node_id = policy.authority_node_id?;
-    let router = state.router.as_ref()?;
-    let iroh = router.mesh_manager()?;
+    let Some(authority_node_id) = policy.authority_node_id else {
+        return StorageAuthority::Local;
+    };
+    let Some(iroh) = router.and_then(|r| r.mesh_manager()) else {
+        return StorageAuthority::Unknown;
+    };
     if authority_node_id == iroh.node_id() {
-        return None;
+        return StorageAuthority::Local;
     }
-    if policy.mode.materializes_by_permission()
-        && crate::db::repository::can_node_receive_sync_resource(
-            &state.db,
+    if policy.mode.materializes_by_permission() {
+        match crate::db::repository::can_node_receive_sync_resource(
+            db,
             &iroh.node_id(),
             org_id,
             addon_id,
             resource_type,
             resource_id,
-        )
-        .ok()
-        .map(|decision| decision.allowed)
-        .unwrap_or(false)
-    {
-        return None;
+        ) {
+            Ok(decision) if decision.allowed => return StorageAuthority::Local,
+            // Not received here (or not known to be): the authority holds it.
+            _ => {}
+        }
     }
-    Some((authority_node_id, iroh))
+    StorageAuthority::Remote(authority_node_id, iroh)
 }
 
 pub(crate) fn run_async<F, T>(fut: F) -> T

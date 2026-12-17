@@ -20,6 +20,7 @@ const {
   listAdd,
   listRemove,
   listMove,
+  listReplace,
 } = await import('./local-actions.js');
 
 const k = (value) => ({ kind: 'key', value });
@@ -74,9 +75,9 @@ function makeHost({ confirmAnswer = true } = {}) {
   return host;
 }
 
-test('the executor knows exactly the 21 LocalAction variants', () => {
-  assert.equal(LOCAL_ACTION_KINDS.length, 21);
-  assert.equal(new Set(LOCAL_ACTION_KINDS).size, 21);
+test('the executor knows exactly the 22 LocalAction variants', () => {
+  assert.equal(LOCAL_ACTION_KINDS.length, 22);
+  assert.equal(new Set(LOCAL_ACTION_KINDS).size, 22);
 });
 
 test('set_state / delete_state write __draft and record a local touch each', async () => {
@@ -397,7 +398,7 @@ const LIT = (value) => ({ kind: 'literal', value });
 const BOUND = (...keys) => ({ kind: 'bound', path: P(...keys) });
 const tab = (id) => ({ id, kind: 'note' });
 
-test('listAdd / listRemove / listMove follow §10.3', () => {
+test('listAdd / listReplace / listRemove / listMove follow §10.3', () => {
   assert.deepEqual(listAdd(undefined, 'a', 3), ['a'], 'no array counts as empty');
   assert.equal(listAdd(['a', 'b'], 'a', 3), null, 'already there');
   assert.deepEqual(listAdd(['a', 'b', 'c'], 'd', 3), ['b', 'c', 'd'], 'the oldest goes');
@@ -419,6 +420,9 @@ test('listAdd / listRemove / listMove follow §10.3', () => {
   assert.deepEqual(listMove(['a', 'b', 'c'], 'b', 9n), ['a', 'c', 'b'], 'i64 from the wire, clamped to the end');
   assert.equal(listMove(['a', 'b'], 'z', 1), null);
   assert.equal(listMove(['a', 'b'], 'b', 1), null);
+  assert.deepEqual(listReplace(['a', 'b', 'c'], 'b', 'x', 3), ['a', 'x', 'c'], 'replaced in place');
+  assert.equal(listReplace(['a', 'x'], 'a', 'x', 3), null, 'value already there: positions stay');
+  assert.deepEqual(listReplace(['a', 'b', 'c'], null, 'd', 3), ['b', 'c', 'd'], 'no old: list_add with max_len');
 });
 
 test('tabs as {id, kind}: a record builds the element, the selection holds its id', async () => {

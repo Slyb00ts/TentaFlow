@@ -1,20 +1,21 @@
 // =============================================================================
 // File: tests/e2e/addon-action-budget.spec.js
-// Description: Switching and saving budgets of the Notes N3 workspace (plan
-//              docs/robocze/notatki-n3/plan-n3.md, A.11 and C.1) and the log
-//              privacy check of N0. 2 000 synthetic notes of the admin and
+// Description: Switching, typing and saving budgets of the Notes workspace
+//              on the N4 editor (plan docs/robocze/notatki-n4/plan-n4.md C.8,
+//              N3 plan A.11) and the log privacy check of N0 (C.9). 2 000 synthetic notes of the admin and
 //              10 000 of a second user are written into the addon database of
 //              the stopped node, then the workspace is driven as a user and
 //              timed from OUTSIDE the app: opening the app, a note from the
-//              list, a tab, saving the body, the local filter, the word search,
-//              and the purely local interactions (Event Timing against a no-op
+//              list, a tab, a character in the editor (key to screen), saving
+//              the body, the local filter, the word search, and the purely
+//              local interactions (Event Timing against a no-op
 //              click, with zero addon frames and zero HTTP requests). A unique
 //              marker typed into a note must reach neither the browser console
 //              nor the server output. Results go to a JSON file
 //              (ADDON_BUDGET_OUT, label ADDON_BUDGET_LABEL) BEFORE any
 //              assertion, so a failing run still leaves its numbers.
 // Example: ADDON_BUDGET_LABEL=run1 \
-//          ADDON_BUDGET_OUT=docs/robocze/notatki-n3/budzety-run1.json \
+//          ADDON_BUDGET_OUT=docs/robocze/notatki-n4/budzety-p9-run1.json \
 //          npx playwright test --project=addon-action-budget
 // =============================================================================
 
@@ -26,32 +27,44 @@ const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance } = require('./helpers/addon-setup');
 const { installWireTap, wireMark, sentSince, wireForget } = require('./helpers/n2-panel');
 const {
-  SHELL, NOTES_PERMISSIONS, saveBody, TOKENS, tid, contentBox, titleBox, stopNode, addonDb, sqlite, q, userId, seedNotes,
-  waitIndexed, syntheticNotes, percentile,
+  SHELL, EDITOR, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, noteView, TOKENS, tid, contentBox, stopNode, addonDb,
+  userId, seedNotes, waitIndexed, syntheticNotes, percentile,
+  DOC_END,
 } = require('./helpers/notes-workspace');
 
 // -----------------------------------------------------------------------------
-// Budgets - plan A.11, tightened by N3a (p95 20 ms for a switch and the word
-// search, 16 ms for a save's round trip). `ENFORCED` are the kinds C.1
-// enforces; the others are recorded. A single round over SANITY_MAX_MS is a
-// broken run.
+// Budgets - N3 plan A.11 tightened by N3a, and N4 plan C.8: a note switch
+// p95 <= 20 ms for a typical note (click -> its title and text shown),
+// "Zapisano" p95 < 600 ms after the last key, a character in the editor
+// on screen under 16 ms (key -> DOM, `char_on_screen`), the word search without a
+// regression against N3a. `ENFORCED` are the kinds C.8 enforces; the others
+// are recorded. A single round over SANITY_MAX_MS is a broken run.
 // -----------------------------------------------------------------------------
 const BUDGETS = {
   switch_tab_warm: 20,
   switch_tab_cold: 150,
   open_from_list: 20,
   save_content: 600,
-  // The debounced save_note frame leaving the page -> "Zapisano" visible.
-  save_roundtrip: 16,
+  // The last room update leaving the page -> the editor says "saved" (the
+  // room's acknowledgement; recorded).
+  save_roundtrip: 50,
   quick_filter: 30,
   fts_search: 20,
+  // C.8: a key -> its character in the editor DOM.
+  char_on_screen: 16,
   fts_search_10k: 200,
   open_app_warm: 300,
   open_app_cold: 800,
   open_app_10k_warm: 300,
   open_app_10k_cold: 800,
 };
-const ENFORCED = ['switch_tab_warm', 'switch_tab_cold', 'open_from_list', 'save_content', 'save_roundtrip', 'quick_filter', 'fts_search', 'fts_search_10k'];
+const ENFORCED = ['switch_tab_warm', 'switch_tab_cold', 'open_from_list', 'save_content', 'quick_filter', 'fts_search', 'fts_search_10k', 'char_on_screen'];
+// The Event Timing of a key is recorded, not enforced: it includes the
+// browser's own input-to-next-frame time, and in this launcher (GPU, Metal
+// ANGLE) an empty textarea already reports 24-40 ms per key - as does the N3a
+// textarea editor (2026-12-15). The C.8 goal is the app's own work,
+// `char_on_screen`.
+const CHAR_ROUNDS = 60;
 const SANITY_MAX_MS = 2000;
 const HISTOGRAM_EDGES_MS = [16, 30, 50, 100, 150, 200, 400, 800];
 // `local_ui`: no frame over a no-op click. Event Timing rounds durations to
@@ -95,7 +108,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-addon-budget-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB, rustLog: SERVER_LOG_LEVEL });
+  proc = startBinary({ port: PORT, db: DB, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attach(proc);
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
@@ -123,7 +136,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   seedNotes(db, notesB);
   const seedMs = Date.now() - t0;
 
-  proc = startBinary({ port: PORT, db: DB, keepDb: true, rustLog: SERVER_LOG_LEVEL });
+  proc = startBinary({ port: PORT, db: DB, keepDb: true, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attach(proc);
   await waitForServer(PORT);
   const indexed = await waitIndexed(db, { timeoutMs: 480_000 });
@@ -163,11 +176,18 @@ function summarize(samples) {
 // -----------------------------------------------------------------------------
 
 async function installProbe(page) {
-  await page.evaluate((shellSel) => {
+  await page.evaluate(({ shellSel, editorSel }) => {
     const shell = () => document.querySelector(shellSel);
     const byTid = (id) => shell()?.querySelector(`[data-testid="${id}"]`) ?? null;
     const visible = (el) => !!el && el.isConnected && el.getClientRects().length > 0;
-    const field = (id) => byTid(id)?.querySelector('textarea')?.value ?? null;
+    const editor = () => document.querySelector(editorSel);
+    const shown = () => {
+      const el = editor();
+      const title = el?.querySelector('.tf-rich-editor__title-content');
+      const body = el?.querySelector('.tf-rich-editor__content');
+      if (!visible(title) || !body) return null;
+      return { title: title.textContent, content: [...body.children].map((b) => b.textContent).join('\n').trim() };
+    };
     const listItems = (id) => {
       const list = byTid(id);
       return list ? [...list.querySelectorAll('.tf-list-item[data-key]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index)) : [];
@@ -176,8 +196,13 @@ async function installProbe(page) {
     const predicates = {
       // The list counts `n` rows and shows the first of them.
       rowcount: (n) => rowcount() === n && listItems('ws-note-list').length > 0,
-      // The editor shows this note.
-      editorShows: ({ title, content }) => visible(byTid('note-title')) && field('note-title') === title && field('note-content') === content,
+      // The editor shows this note: its title and its text.
+      editorShows: ({ title, content }) => {
+        const s = shown();
+        return !!s && s.title === title && s.content === content.trim();
+      },
+      // The body holds `n` characters (a typed one is on screen).
+      bodyLength: (n) => (shown()?.content.length ?? -1) >= n,
       // Filter result: `count` rows, every rendered one carrying token `k`
       // (note i of the seed carries TOKENS[i % 12]).
       filterShows: ({ count, k }) => {
@@ -190,10 +215,29 @@ async function installProbe(page) {
         const first = listItems('ws-fts-list')[0];
         return !!first && visible(first) && first.querySelector('[data-component-id="ws-fts-title"]')?.textContent.trim() === title;
       },
-      savedShown: () => visible(byTid('ws-ed-saved')),
+      // The room acknowledged every local update made after `seq`.
+      savedAfter: (seq) => {
+        const el = editor();
+        return !!el?.entry && el.entry.seq > seq && el.entry.pending.length === 0
+          && el.querySelector('.tf-rich-editor__save-state')?.dataset.state === 'saved';
+      },
     };
     window.__ab = {
       predicates,
+      entrySeq: () => editor()?.entry?.seq ?? null,
+      // What the predicates read, for a measurement that never ended.
+      state: () => ({
+        shown: shown(),
+        seq: editor()?.entry?.seq ?? null,
+        pending: editor()?.entry?.pending?.length ?? null,
+        save: editor()?.querySelector('.tf-rich-editor__save-state')?.dataset.state ?? null,
+        rowcount: rowcount(),
+        editors: document.querySelectorAll('tf-rich-editor').length,
+        editorDoc: editor()?.entry?.docId ?? null,
+        entry: (({ ready, joined, handle, claimedHandle, awaitingHello, closedReason, status } = editor()?.entry ?? {}) => ({ ready, joined, handle, claimedHandle, awaitingHello, closedReason, status }))(),
+        activeTab: byTid('ws-tab-strip')?.querySelector('.tf-list-item[aria-selected="true"]')?.dataset.key ?? null,
+        stage: [...(shell()?.querySelectorAll('[data-testid^="ws-"]') ?? [])].filter(visible).map((el) => el.dataset.testid).filter((t) => /stage|empty|pane|editor|note/.test(t)),
+      }),
       rowcount,
       // Rows of the note list fully inside the viewport, in list order.
       visibleRows: () => listItems('ws-note-list').filter((el) => {
@@ -251,20 +295,39 @@ async function installProbe(page) {
         return p && p.t0 != null && p.t1 != null ? p.t1 - p.t0 : null;
       },
     };
-  }, SHELL);
+  }, { shellSel: SHELL, editorSel: EDITOR });
 }
+
+// The measurement loop running now, named in a failure.
+let phase = 'setup';
 
 async function measure(page, { kind, arg, eventType = 'click', last = false, action }) {
   await page.evaluate(({ kind, arg, eventType, last }) => window.__ab.arm(kind, arg, eventType, last), { kind, arg, eventType, last });
   await action();
   try {
     await page.waitForFunction(() => window.__ab.result() != null, null, { timeout: SANITY_MAX_MS * 5 });
+  } catch (e) {
+    const state = await page.evaluate(() => window.__ab.state()).catch(() => null);
+    const collabLog = serverOutput.join('').split('\n').filter((l) => /collab/i.test(l)).slice(-15).join('\n');
+    throw new Error(`[${phase}] ${kind}(${JSON.stringify(arg)}) never held: ${JSON.stringify(state)} (${e.message.split('\n')[0]})\n${collabLog}`);
   } finally {
     await page.evaluate(() => window.__ab.current?.stop());
   }
   const { ms, early } = await page.evaluate(() => ({ ms: window.__ab.result(), early: window.__ab.current.early }));
   if (early) throw new Error(`${kind}: the result showed before the last ${eventType}`);
   return ms;
+}
+
+// Waits for the editor to show `note` (its title and text); a failure names
+// what the editor holds and the last collab lines of the server.
+async function waitShows(page, note) {
+  try {
+    await page.waitForFunction((arg) => window.__ab.predicates.editorShows(arg), note, { timeout: 20_000 });
+  } catch (e) {
+    const state = await page.evaluate(() => window.__ab.state()).catch(() => null);
+    const collabLog = serverOutput.join('').split('\n').filter((l) => /collab/i.test(l)).slice(-15).join('\n');
+    throw new Error(`[${phase}] the editor never showed "${note.title}": ${JSON.stringify(state)}\n${collabLog}`);
+  }
 }
 
 const navItem = (page) => page.locator(`.addon-app-nav-item[data-addon-id="${addonId}"]`);
@@ -330,6 +393,7 @@ async function openAppSamples(page, count) {
 
 // Word search: Enter in the box -> the expected note first among the hits.
 async function ftsSamples(page, prefix, range) {
+  phase = `fts_${prefix}`;
   await tid(page, 'ws-tab-search').click();
   await expect(tid(page, 'ws-search-pane')).toBeVisible();
   await tid(page, 'ws-search-words').click();
@@ -389,6 +453,40 @@ function eventTimingP95(interactions, durations) {
   return all.length ? all[Math.max(1, Math.ceil(0.95 * all.length)) - 1] : null;
 }
 
+// Runs in the page before any script, after installWireTap: marks the frames
+// that the y-protocols Awareness check timer sends. Every 15 s it renews the
+// local presence (the room drops a participant after 30 s), so a keepalive
+// can land in any window of the local_ui round without an interaction causing
+// it. A timer whose callback renews the local state is tagged, the tag follows
+// the timeouts scheduled from inside it (PresenceBridge coalesces through
+// setTimeout), and a frame sent while it holds gets its wire number recorded.
+// Presence an interaction triggers carries no tag and still counts.
+function tagAwarenessKeepalive() {
+  if (window.__awarenessKeepalive) return;
+  const tagged = new Set();
+  window.__awarenessKeepalive = tagged;
+  let driven = false;
+  const carry = (fn) => function carried(...args) {
+    const prev = driven;
+    driven = true;
+    try { return fn.apply(this, args); } finally { driven = prev; }
+  };
+  const origInterval = window.setInterval;
+  window.setInterval = function setInterval(fn, ...rest) {
+    const renews = typeof fn === 'function' && /getLocalState\(\)/.test(String(fn)) && /setLocalState\(/.test(String(fn));
+    return origInterval.call(this, renews ? carry(fn) : fn, ...rest);
+  };
+  const origTimeout = window.setTimeout;
+  window.setTimeout = function setTimeout(fn, ...rest) {
+    return origTimeout.call(this, driven && typeof fn === 'function' ? carry(fn) : fn, ...rest);
+  };
+  const tappedSend = window.WebSocket.prototype.send;
+  window.WebSocket.prototype.send = function send(data) {
+    if (driven && window.__wire) tagged.add(window.__wire.seq);
+    return tappedSend.call(this, data);
+  };
+}
+
 const NAV_COUNT_VARIANTS = new Set([
   'ServiceBody.ReqList', 'MeshNodeListRequest', 'ClusterListRequest', 'AddonsListRequest', 'IamBody.ReqListUsers',
 ]);
@@ -433,7 +531,7 @@ function excerpt(raw, marker) {
 // The run
 // -----------------------------------------------------------------------------
 
-test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
+test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy (C.9)', () => {
   test.use({ viewport: { width: 1440, height: 1000 } });
 
   test('2 000 / 10 000 notes: switching, saving, filtering and searching within budget; no note text in logs', async ({ page, browser }) => {
@@ -454,6 +552,9 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
       })());
     });
     await page.addInitScript(installWireTap);
+    await page.addInitScript(tagAwarenessKeepalive);
+    // A control that is missing fails in seconds, not at the test timeout.
+    page.setDefaultTimeout(15_000);
     const db = addonDb(PORT, addonId);
     const samples = {};
     const notes = {};
@@ -466,6 +567,7 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
 
     // ----- open_from_list: a row in view -> its note in the editor -----
     samples.open_from_list = [];
+    phase = 'open_from_list';
     for (let k = 0; k < ITER.open_from_list; k += 1) {
       const rows = await page.evaluate(() => window.__ab.visibleRows());
       const active = await page.evaluate(() => window.__ab.activeTab());
@@ -475,10 +577,23 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
       }));
     }
 
+    // A row click replaces the active note tab; a middle click opens the
+    // note in a tab of its own, which the tab switches below need.
+    phase = 'open_tabs';
+    {
+      const active = await page.evaluate(() => window.__ab.activeTab());
+      const rows = (await page.evaluate(() => window.__ab.visibleRows())).filter((id) => id !== active);
+      for (const id of rows.slice(0, 4)) {
+        await listRowLoc(page, id).click({ button: 'middle' });
+        await waitShows(page, seeded.get(id));
+      }
+    }
+
     // ----- switch_tab, warm: tabs opened in this page -----
     samples.switch_tab_warm = [];
+    phase = 'switch_tab_warm';
     const tabs = await page.evaluate(() => window.__ab.visibleTabs());
-    expect(tabs.length, 'too few tabs in view').toBeGreaterThan(3);
+    expect(tabs.length, 'too few tabs in view').toBeGreaterThan(2);
     for (let k = 0; k < ITER.switch_tab_warm; k += 1) {
       const active = await page.evaluate(() => window.__ab.activeTab());
       const pick = tabs.filter((id) => id !== active)[k % (tabs.length - 1)];
@@ -492,9 +607,11 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
     await page.reload();
     await expect(tid(page, 'ws-new-note')).toBeVisible({ timeout: 20_000 });
     await installProbe(page);
+    phase = 'reload';
     const restored = await page.evaluate(() => window.__ab.activeTab());
-    await page.waitForFunction((arg) => window.__ab.predicates.editorShows(arg), seeded.get(restored), { timeout: 20_000 });
+    await waitShows(page, seeded.get(restored));
     samples.switch_tab_cold = [];
+    phase = 'switch_tab_cold';
     for (const pick of (await page.evaluate(() => window.__ab.visibleTabs())).filter((id) => id !== restored)) {
       samples.switch_tab_cold.push(await measure(page, {
         kind: 'editorShows', arg: seeded.get(pick), action: () => tabLabel(page, pick).click(),
@@ -503,6 +620,7 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
 
     // ----- quick_filter: one keystroke in the list filter -> the list -----
     samples.quick_filter = [];
+    phase = 'quick_filter';
     const filter = page.locator(`${SHELL} [data-testid="ws-filter"] input`);
     await filter.fill('kwa');
     await page.waitForFunction((n) => window.__ab.predicates.rowcount(n), NOTES_ADMIN);
@@ -521,7 +639,19 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
     // ----- fts_search (2 000) -----
     samples.fts_search = await ftsSamples(page, 'a', [1000, 2000]);
 
-    // ----- save_content: last keystroke -> "Zapisano", then the stored row -----
+    // Every room update the page sends, with its page time (save_roundtrip).
+    await page.evaluate(async () => {
+      const store = await (await import('/js/lib/collab/doc-store.js')).docStore();
+      const send = store.client.send.bind(store.client);
+      window.__updates = [];
+      store.client.send = (f) => {
+        if (f.kind === 'update') window.__updates.push(performance.now());
+        return send(f);
+      };
+    });
+
+    // ----- save_content: last keystroke -> "saved", then the materialized row -----
+    phase = 'save_content';
     samples.save_content = [];
     samples.save_roundtrip = [];
     const saveChecks = [];
@@ -532,28 +662,51 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
       const pick = (await page.evaluate(() => window.__ab.visibleRows())).find((id) => id !== active);
       expect(pick, `no list row in view: ${JSON.stringify(await page.evaluate(() => window.__ab.listGeometry()))}`).toBeDefined();
       await listRowLoc(page, pick).click();
-      await page.waitForFunction((arg) => window.__ab.predicates.editorShows(arg), seeded.get(pick));
-      await expect(tid(page, 'ws-ed-saved'), 'a freshly opened note already says saved').toBeHidden();
+      await waitShows(page, seeded.get(pick));
+      await waitSaved(page);
       await contentBox(page).click();
-      await page.keyboard.press('ControlOrMeta+End');
-      const added = ` z${k}`;
-      const sendMark = await wireMark(page);
+      await page.keyboard.press(DOC_END);
+      const added = `z${k}`;
+      const seq = await page.evaluate(() => window.__ab.entrySeq());
       samples.save_content.push(await measure(page, {
-        kind: 'savedShown', arg: null, eventType: 'input', last: true,
+        kind: 'savedAfter', arg: seq, eventType: 'input', last: true,
         action: () => page.keyboard.type(added, { delay: 25 }),
       }));
-      // Round trip without the debounce: the save_note frame the debounce
-      // released, to the badge (both page clocks). Typing is local, so the
-      // debounced save is the only addon call in this window.
-      const shownAt = await page.evaluate(() => window.__ab.current.t1);
-      const saves = (await sentSince(page, sendMark))
-        .filter((f) => f.variant === 'UiChannelCbor' && f.t <= shownAt);
-      expect(saves.length, 'typing sent other than one debounced save before "Zapisano"').toBe(1);
-      samples.save_roundtrip.push(shownAt - saves[0].t);
-      const stored = sqlite(db, `SELECT content FROM notes WHERE id = ${q(pick)};`, { json: true })[0]?.content;
-      saveChecks.push(stored === seeded.get(pick).content + added);
-      seeded.set(pick, { ...seeded.get(pick), content: seeded.get(pick).content + added });
+      // Round trip without the typing: the last room update the page sent
+      // before "saved", to "saved" (both page clocks).
+      const { shownAt, updates } = await page.evaluate(() => ({ shownAt: window.__ab.current.t1, updates: window.__updates.splice(0) }));
+      const sentBefore = updates.filter((t) => t <= shownAt);
+      expect(sentBefore.length, 'typing sent no room update before "saved"').toBeGreaterThan(0);
+      samples.save_roundtrip.push(shownAt - sentBefore[sentBefore.length - 1]);
+      saveChecks.push({ pick });
+      seeded.set(pick, { ...seeded.get(pick), content: `${seeded.get(pick).content.trim()}${added}` });
     }
+    // The materialization follows the room after 2 s of quiet; checked
+    // without throwing, the report is written first. Picks alternate between
+    // the notes at the top of the list, so a note saved again holds its
+    // later body: each save is checked against its note's final body.
+    const stored = () => saveChecks.map((c) => noteView(db, c.pick)?.content.trim() === seeded.get(c.pick).content);
+    for (let waited = 0; waited < 30_000 && !stored().every(Boolean); waited += 500) await page.waitForTimeout(500);
+    const saveStored = stored();
+
+    // ----- char_input: one character in the editor, Event Timing -----
+    phase = 'char_input';
+    await contentBox(page).click();
+    await page.keyboard.press(DOC_END);
+    await startEventTiming(page);
+    const charFrames = [];
+    for (let k = 0; k < CHAR_ROUNDS; k += 1) {
+      const before = await page.evaluate((sel) => [...document.querySelector(`${sel} .tf-rich-editor__content`).children].map((b) => b.textContent).join('\n').trim().length, EDITOR);
+      charFrames.push(await measure(page, { kind: 'bodyLength', arg: before + 1, eventType: 'keydown', action: () => page.keyboard.press('abcde'[k % 5]) }));
+      await page.waitForTimeout(60);
+    }
+    const charEt = await readEventTiming(page);
+    const charP95 = eventTimingP95(charEt.interactions, charEt.slow.map((e) => e.duration));
+    samples.char_on_screen = charFrames;
+    await waitSaved(page);
+    // The typed letters are part of that note now.
+    const typedIn = await page.evaluate(() => window.__ab.activeTab());
+    seeded.set(typedIn, { ...seeded.get(typedIn), content: (await page.evaluate(() => window.__ab.state().shown.content)) });
 
     // ----- local_ui: Event Timing, 0 addon frames, 0 HTTP requests -----
     await wireForget(page);
@@ -576,20 +729,31 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
       () => tid(page, 'ws-toggle-ctx').click(), () => tid(page, 'ws-toggle-ctx').click(),
       () => tid(page, 'ws-toggle-side').click(), () => tid(page, 'ws-toggle-side').click(),
       () => folderRow(FOLDERS[0].name).click(), () => folderRow(FOLDERS[1].name).click(),
-      () => tid(page, 'ws-view-pinned').click(), () => tid(page, 'ws-view-all').click(),
+      () => tid(page, 'ws-views-nav').locator('[data-item-id="pinned"]').click(),
+      () => tid(page, 'ws-views-nav').locator('[data-item-id="all"]').click(),
       () => tid(page, 'ws-tab-search').click(),
     ];
-    for (let c = 0; c < ITER.local_cycles; c += 1) {
-      for (const step of steps) {
-        await step();
-        await page.waitForTimeout(PACE_MS);
+    // A step that cannot run (a control the layout no longer shows) ends the
+    // local round; the error goes into the report instead of losing it.
+    let localError = null;
+    try {
+      for (let c = 0; c < ITER.local_cycles; c += 1) {
+        for (const step of steps) {
+          await step();
+          await page.waitForTimeout(PACE_MS);
+        }
       }
+    } catch (e) {
+      localError = e.message.split('\n').slice(0, 3).join(' ');
     }
     const et = await readEventTiming(page);
     await page.waitForTimeout(500);
     const sent = await sentSince(page, mark);
     const addonFrames = sent.filter((f) => f.variant === 'UiChannelCbor');
-    const otherFrames = sent.filter((f) => !/heartbeat/i.test(f.variant) && !NAV_COUNT_VARIANTS.has(f.variant) && f.variant !== 'UiChannelCbor');
+    const keepalive = new Set(await page.evaluate(() => [...window.__awarenessKeepalive]));
+    const keepaliveFrames = sent.filter((f) => f.variant === 'CollabCbor' && keepalive.has(f.n));
+    const otherFrames = sent.filter((f) => !/heartbeat/i.test(f.variant) && !NAV_COUNT_VARIANTS.has(f.variant)
+      && f.variant !== 'UiChannelCbor' && !keepaliveFrames.includes(f));
     const ownRequests = requests.filter((r) => r.includes(`127.0.0.1:${PORT}`));
     const localP95 = eventTimingP95(et.interactions, et.slow.map((e) => e.duration));
     const baseP95 = eventTimingP95(baseline.interactions, baseline.slow.map((e) => e.duration));
@@ -602,11 +766,10 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
     // ----- privacy: the marker in a title and a body, saved as a user saves -----
     const privacyNote = (await page.evaluate(() => window.__ab.visibleRows()))[0];
     await listRowLoc(page, privacyNote).click();
-    await page.waitForFunction((arg) => window.__ab.predicates.editorShows(arg), seeded.get(privacyNote));
-    await titleBox(page).fill(`${marker} tytul`);
-    await titleBox(page).press('Tab');
+    await waitShows(page, seeded.get(privacyNote));
+    await setTitle(page, `${marker} tytul`);
     await saveBody(page, `${marker} tresc notatki, ktora nie moze trafic do logow.`);
-    await expect.poll(() => sqlite(db, `SELECT title, content FROM notes WHERE id = ${q(privacyNote)};`, { json: true })[0])
+    await expect.poll(() => { const v = noteView(db, privacyNote); return v && { title: v.title, content: v.content.trim() }; }, { timeout: 30_000 })
       .toEqual({ title: `${marker} tytul`, content: `${marker} tresc notatki, ktora nie moze trafic do logow.` });
 
     // ----- 10 000 notes of the second user -----
@@ -636,14 +799,17 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
       binary: { path: path.relative(path.join(__dirname, '../..'), BINARY), mtime: binaryMtime },
       seed: seedInfo,
       method: 'Playwright, Chromium (channel chromium, GPU). t0 = user event in capture phase on window '
-        + '(click; keydown Enter for fts; input for the filter; the LAST input for save_content; the sent save_note frame for '
-        + 'save_roundtrip); t1 = first moment the '
-        + 'DOM shows the result (MutationObserver + 4 ms poll). save_content additionally reads the stored row. '
+        + '(click; keydown Enter for fts; input for the filter; the LAST input for save_content; the last room update sent for '
+        + 'save_roundtrip; keydown for char_on_screen); t1 = first moment the '
+        + 'DOM shows the result (MutationObserver + 4 ms poll): open/switch = title and text of the note in the editor, '
+        + 'save = the room acknowledged every update ("saved"). save_content additionally reads note_view. '
+        + 'char_input = Event Timing p95 of single keys typed into the body (recorded, not enforced). '
         + 'Server RUST_LOG=' + SERVER_LOG_LEVEL + '.',
       budgets_ref: 'docs/robocze/notatki-n3/plan-n3.md A.11',
       actions: summary,
       samples_ms: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, v.map((x) => Math.round(x * 10) / 10)])),
-      save_content_rows_stored: saveChecks,
+      save_content_rows_stored: saveStored,
+      char_input: { event_timing_p95_ms: charP95, interactions: charEt.interactions, over_16ms: charEt.slow.map((e) => Math.round(e.duration)), enforced: false },
       local_ui: {
         renderer,
         interactions: et.interactions,
@@ -654,7 +820,9 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
         baseline_over_16ms: baseline.slow.map((e) => Math.round(e.duration)),
         addon_frames: addonFrames.length,
         other_frames: otherFrames.map((f) => f.variant),
+        awareness_keepalive_frames: keepaliveFrames.length,
         http_requests: ownRequests,
+        error: localError,
       },
       privacy: {
         console: { pass: uniqueConsoleHits.length === 0, hits: uniqueConsoleHits.length, evidence: uniqueConsoleHits.slice(0, 5) },
@@ -663,12 +831,13 @@ test.describe('Notes N3 workspace - budgets (A.11) and log privacy', () => {
     };
     fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
     fs.writeFileSync(OUT_PATH, JSON.stringify(report, null, 2) + '\n');
-    console.log(`[addon-action-budget] ${LABEL}: wrote ${OUT_PATH}\n${JSON.stringify(report.actions, null, 2)}\n${JSON.stringify(report.local_ui)}`);
+    console.log(`[addon-action-budget] ${LABEL}: wrote ${OUT_PATH}\n${JSON.stringify(report.actions, null, 2)}\n${JSON.stringify(report.local_ui)}\n${JSON.stringify({ char_input: report.char_input, privacy: report.privacy, save_not_materialized: saveChecks.filter((c, i) => !saveStored[i]).slice(0, 3).map((c) => ({ pick: c.pick, expected_tail: seeded.get(c.pick).content.slice(-30), stored_tail: (noteView(db, c.pick)?.content ?? '').trim().slice(-30) })) })}`);
 
     // Assertions come only after the report is on disk.
     expect.soft(uniqueConsoleHits, 'note text reached the browser console').toEqual([]);
     expect.soft(serverHits, 'note text reached the server output').toEqual([]);
-    expect.soft(saveChecks.every(Boolean), `a saved body is not what the database holds: ${JSON.stringify(saveChecks)}`).toBe(true);
+    expect.soft(saveStored.every(Boolean), `a saved body is not what the materialization holds: ${JSON.stringify(saveStored)}`).toBe(true);
+    expect.soft(localError, 'the local interactions could not run').toBeNull();
     expect.soft(addonFrames.length, 'local interactions sent addon frames').toBe(0);
     expect.soft(otherFrames.map((f) => f.variant), 'local interactions sent other frames').toEqual([]);
     expect.soft(ownRequests, 'local interactions made HTTP requests').toEqual([]);

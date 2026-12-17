@@ -8,9 +8,9 @@ namespace TentaFlow.Sdk.Components;
 
 using TfValue = TentaFlow.Sdk.Components.Value;
 
-/// <summary>Addon wire revision this SDK encodes (`tentaflow_wire_rev`); Core refuses another.</summary>
+/// <summary>Addon wire revision this SDK encodes (`tentaflow.wire_rev`); Core refuses another.</summary>
 public static class AddonWire {
-    public const int Rev = 2;
+    public const int Rev = 3;
 }
 
 /// <summary>Enum: Tone</summary>
@@ -21,7 +21,8 @@ public enum Tone : ushort {
     Warning = 3,
     Critical = 4,
     Info = 5,
-    Muted = 6
+    Muted = 6,
+    Tag = 7
 }
 
 public static class ToneWireExtensions {
@@ -62,7 +63,8 @@ public enum ChipVariant : ushort {
     Outline = 2,
     Removable = 3,
     Selectable = 4,
-    Toggle = 5
+    Toggle = 5,
+    Raised = 6
 }
 
 public static class ChipVariantWireExtensions {
@@ -112,7 +114,12 @@ public enum TextStyle : ushort {
     Overline = 11,
     Code = 12,
     Mono = 13,
-    Quote = 14
+    Quote = 14,
+    BodySm = 15,
+    BodySmStrong = 16,
+    BodyXs = 17,
+    BodyXsStrong = 18,
+    CaptionSemibold = 19
 }
 
 public static class TextStyleWireExtensions {
@@ -317,7 +324,9 @@ public enum BackgroundToken : ushort {
     Subtle = 1,
     Muted = 2,
     Accent = 3,
-    Inverse = 4
+    Inverse = 4,
+    Surface = 5,
+    Raised = 6
 }
 
 public static class BackgroundTokenWireExtensions {
@@ -531,7 +540,8 @@ public static class FlexWrapWireExtensions {
 /// <summary>Enum: ListOrientation</summary>
 public enum ListOrientation : ushort {
     Vertical = 0,
-    Horizontal = 1
+    Horizontal = 1,
+    Wrap = 2
 }
 
 public static class ListOrientationWireExtensions {
@@ -1248,6 +1258,16 @@ public static class ButtonSizeWireExtensions {
     public static TfValue ToWire(this ButtonSize v) => TfValue.UInt((ushort)v);
 }
 
+/// <summary>Enum: ButtonIconPosition</summary>
+public enum ButtonIconPosition : ushort {
+    Leading = 0,
+    Top = 1
+}
+
+public static class ButtonIconPositionWireExtensions {
+    public static TfValue ToWire(this ButtonIconPosition v) => TfValue.UInt((ushort)v);
+}
+
 /// <summary>Enum: ButtonGroupOrientation</summary>
 public enum ButtonGroupOrientation : ushort {
     Horizontal = 0,
@@ -1753,7 +1773,8 @@ public enum DateTimeStyle : ushort {
     Short = 0,
     Medium = 1,
     Long = 2,
-    Full = 3
+    Full = 3,
+    Compact = 4
 }
 
 public static class DateTimeStyleWireExtensions {
@@ -1914,7 +1935,12 @@ public enum IconName : ushort {
     WorkflowApp = 138,
     X = 139,
     Zap = 140,
-    Zones = 141
+    Zones = 141,
+    PanelLeft = 142,
+    PanelRight = 143,
+    Sort = 144,
+    Hash = 145,
+    Focus = 146
 }
 
 public static class IconNameWireExtensions {
@@ -3333,6 +3359,21 @@ public sealed class BoxStyle {
     }
 }
 
+/// <summary>Inline struct: ChipPrefix</summary>
+public sealed class ChipPrefix {
+    /// <summary>Field 0: text (tstr)</summary>
+    public string Text { get; set; } = "";
+    /// <summary>Field 1: tone (Option<Enum<Tone>>)</summary>
+    public Tone? Tone { get; set; }
+
+    public TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.Text(Text)));
+        if (Tone != null) entries.Add(new(TfValue.UInt(1), Tone.Value.ToWire()));
+        return TfValue.Map(entries);
+    }
+}
+
 /// <summary>Inline struct: ResponsiveRule</summary>
 public sealed class ResponsiveRule {
     /// <summary>Field 0: max_width (Inline<ContainerWidth>)</summary>
@@ -3355,6 +3396,12 @@ public sealed class ResponsiveRule {
     public bool? Hidden { get; set; }
     /// <summary>Field 9: width (Option<Inline<DimensionToken>>)</summary>
     public DimensionToken? Width { get; set; }
+    /// <summary>Field 10: hidden_unless (Option<StatePath>)</summary>
+    public StatePath? HiddenUnless { get; set; }
+    /// <summary>Field 11: sheet (Option<Enum<SheetDetent>>)</summary>
+    public SheetDetent? Sheet { get; set; }
+    /// <summary>Field 12: wrap (Option<bool>)</summary>
+    public bool? Wrap { get; set; }
 
     public TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
@@ -3368,6 +3415,9 @@ public sealed class ResponsiveRule {
         if (Order != null) entries.Add(new(TfValue.UInt(7), TfValue.Int(Order.Value)));
         if (Hidden != null) entries.Add(new(TfValue.UInt(8), TfValue.Bool(Hidden.Value)));
         if (Width != null) entries.Add(new(TfValue.UInt(9), Width.ToValue()));
+        if (HiddenUnless != null) entries.Add(new(TfValue.UInt(10), HiddenUnless.ToValue()));
+        if (Sheet != null) entries.Add(new(TfValue.UInt(11), Sheet.Value.ToWire()));
+        if (Wrap != null) entries.Add(new(TfValue.UInt(12), TfValue.Bool(Wrap.Value)));
         return TfValue.Map(entries);
     }
 }
@@ -4526,6 +4576,33 @@ public sealed class LocalActionFlushDebounce : LocalAction {
     }
 }
 
+/// <summary>LocalAction variant: ListReplace ("list_replace", discriminant 21)</summary>
+public sealed class LocalActionListReplace : LocalAction {
+    public override ushort LocalActionDiscriminant => 21;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: old (BindRef)</summary>
+    public BindRef Old { get; set; } = null!;
+    /// <summary>Field 3: value (BindRef)</summary>
+    public BindRef Value { get; set; } = null!;
+    /// <summary>Field 4: max_len (u32)</summary>
+    public uint MaxLen { get; set; } = 0;
+    /// <summary>Field 5: select_path (Option<StatePath>)</summary>
+    public StatePath? SelectPath { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(21)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Old.ToValue()));
+        entries.Add(new(TfValue.UInt(3), Value.ToValue()));
+        entries.Add(new(TfValue.UInt(4), TfValue.UInt(MaxLen)));
+        if (SelectPath != null) entries.Add(new(TfValue.UInt(5), SelectPath.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
 /// <summary>Tagged union: Handler</summary>
 public abstract class Handler {
     public abstract ushort HandlerDiscriminant { get; }
@@ -4603,6 +4680,27 @@ public sealed class HandlerBoth : Handler {
         entries.Add(new(TfValue.UInt(4), OnFailure.ToValue()));
         if (Lane != null && Lane != ActionLane.Serial) entries.Add(new(TfValue.UInt(5), Lane.Value.ToWire()));
         if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(6), TfValue.Array(IncludeState.ConvertAll(x => x.ToValue()))));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>Handler variant: Client ("client", discriminant 3)</summary>
+public sealed class HandlerClient : Handler {
+    public override ushort HandlerDiscriminant => 3;
+
+    /// <summary>Field 1: handler (tstr)</summary>
+    public string Handler { get; set; } = "";
+    /// <summary>Field 2: params (CborMap)</summary>
+    public Value Params { get; set; } = TfValue.Map(new List<KeyValuePair<TfValue, TfValue>>());
+    /// <summary>Field 3: include_state (Option<Array<StatePath>>)</summary>
+    public List<StatePath>? IncludeState { get; set; }
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(3)));
+        entries.Add(new(TfValue.UInt(1), TfValue.Text(Handler)));
+        entries.Add(new(TfValue.UInt(2), Params));
+        if (IncludeState != null && IncludeState.Count > 0) entries.Add(new(TfValue.UInt(3), TfValue.Array(IncludeState.ConvertAll(x => x.ToValue()))));
         return TfValue.Map(entries);
     }
 }
@@ -5956,6 +6054,42 @@ public sealed class StateConditionNotEquals : StateCondition {
     }
 }
 
+/// <summary>StateCondition variant: EqualsPath ("equals_path", discriminant 4)</summary>
+public sealed class StateConditionEqualsPath : StateCondition {
+    public override ushort StateConditionDiscriminant => 4;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: other (StatePath)</summary>
+    public StatePath Other { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(4)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Other.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
+/// <summary>StateCondition variant: NotEqualsPath ("not_equals_path", discriminant 5)</summary>
+public sealed class StateConditionNotEqualsPath : StateCondition {
+    public override ushort StateConditionDiscriminant => 5;
+
+    /// <summary>Field 1: path (StatePath)</summary>
+    public StatePath Path { get; set; } = null!;
+    /// <summary>Field 2: other (StatePath)</summary>
+    public StatePath Other { get; set; } = null!;
+
+    public override TfValue ToValue() {
+        var entries = new List<KeyValuePair<TfValue, TfValue>>();
+        entries.Add(new(TfValue.UInt(0), TfValue.UInt(5)));
+        entries.Add(new(TfValue.UInt(1), Path.ToValue()));
+        entries.Add(new(TfValue.UInt(2), Other.ToValue()));
+        return TfValue.Map(entries);
+    }
+}
+
 /// <summary>Tagged union: ValueFormat</summary>
 public abstract class ValueFormat {
     public abstract ushort ValueFormatDiscriminant { get; }
@@ -6787,6 +6921,8 @@ public sealed class Cluster : Component {
     public List<Component> Children { get; set; } = new List<Component>();
     /// <summary>Field 4: wrap (Option<bool>)</summary>
     public bool? Wrap { get; set; }
+    /// <summary>Field 5: overflow_indicator (Option<bool>)</summary>
+    public bool? OverflowIndicator { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -6795,6 +6931,7 @@ public sealed class Cluster : Component {
         map.Set(2, Justify.ToWire());
         map.Set(3, TfValue.Array(Children.ConvertAll(x => x.ToValue())));
         if (Wrap != null) map.Set(4, TfValue.Bool(Wrap.Value));
+        if (OverflowIndicator != null) map.Set(5, TfValue.Bool(OverflowIndicator.Value));
         return map;
     }
 }
@@ -6906,6 +7043,8 @@ public sealed class Box : Component {
     public FlexJustify? Justify { get; set; }
     /// <summary>Field 11: responsive (Option<Array<Inline<ResponsiveRule>>>)</summary>
     public List<ResponsiveRule>? Responsive { get; set; }
+    /// <summary>Field 12: collapse_priority (Option<u8>)</summary>
+    public byte? CollapsePriority { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -6921,6 +7060,7 @@ public sealed class Box : Component {
         if (Align != null) map.Set(9, Align.Value.ToWire());
         if (Justify != null) map.Set(10, Justify.Value.ToWire());
         if (Responsive != null) map.Set(11, TfValue.Array(Responsive.ConvertAll(x => x.ToValue())));
+        if (CollapsePriority != null) map.Set(12, TfValue.UInt(CollapsePriority.Value));
         return map;
     }
 }
@@ -7438,6 +7578,8 @@ public sealed class Chip : Component {
     public bool Removable { get; set; } = false;
     /// <summary>Field 7: dot (Option<Enum<Tone>>)</summary>
     public Tone? Dot { get; set; }
+    /// <summary>Field 8: prefix (Option<Inline<ChipPrefix>>)</summary>
+    public ChipPrefix? Prefix { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -7449,6 +7591,7 @@ public sealed class Chip : Component {
         if (Selected != null) map.Set(5, Selected.ToValue());
         map.Set(6, TfValue.Bool(Removable));
         if (Dot != null) map.Set(7, Dot.Value.ToWire());
+        if (Prefix != null) map.Set(8, Prefix.ToValue());
         return map;
     }
 }
@@ -7797,6 +7940,24 @@ public sealed class LiveRegionComponent : Component {
     }
 }
 
+/// <summary>Icon component (tag 0x0227, §§4 Data Display)</summary>
+public sealed class Icon : Component {
+    public const ushort Tag = 0x0227;
+    public override ushort ComponentTag => Tag;
+
+    /// <summary>Field 0: glyph (Inline<IconRef>)</summary>
+    public IconRef Glyph { get; set; } = null!;
+    /// <summary>Field 1: label (Option<BindRef>)</summary>
+    public BindRef? Label { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, Glyph.ToValue());
+        if (Label != null) map.Set(1, Label.ToValue());
+        return map;
+    }
+}
+
 /// <summary>KeyValue component (tag 0x0207, §§4 Data Display)</summary>
 public sealed class KeyValue : Component {
     public const ushort Tag = 0x0207;
@@ -7963,6 +8124,7 @@ public sealed class List : Component {
     public override ushort ComponentTag => Tag;
 
     public const string HandlerItemClick = "item_click";
+    public const string HandlerItemAuxClick = "item_aux_click";
 
     /// <summary>Field 0: items_path (StatePath)</summary>
     public StatePath ItemsPath { get; set; } = null!;
@@ -8015,6 +8177,7 @@ public sealed class Tree : Component {
     public const string HandlerExpand = "expand";
     public const string HandlerCollapse = "collapse";
     public const string HandlerSelect = "select";
+    public const string HandlerContextMenu = "context_menu";
 
     /// <summary>Field 0: nodes_path (StatePath)</summary>
     public StatePath NodesPath { get; set; } = null!;
@@ -8026,6 +8189,8 @@ public sealed class Tree : Component {
     public TreeVariant Variant { get; set; }
     /// <summary>Field 4: lazy_load (bool)</summary>
     public bool LazyLoad { get; set; } = false;
+    /// <summary>Field 5: row_menu (Option<Array<Inline<MenuItem>>>)</summary>
+    public List<MenuItem>? RowMenu { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8034,6 +8199,7 @@ public sealed class Tree : Component {
         if (SelectedId != null) map.Set(2, SelectedId.ToValue());
         map.Set(3, Variant.ToWire());
         map.Set(4, TfValue.Bool(LazyLoad));
+        if (RowMenu != null) map.Set(5, TfValue.Array(RowMenu.ConvertAll(x => x.ToValue())));
         return map;
     }
 }
@@ -8074,6 +8240,8 @@ public sealed class Text : Component {
     public ValueFormat? Format { get; set; }
     /// <summary>Field 7: streaming (Option<BindRef>)</summary>
     public BindRef? Streaming { get; set; }
+    /// <summary>Field 8: highlights (Option<BindRef>)</summary>
+    public BindRef? Highlights { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8085,6 +8253,7 @@ public sealed class Text : Component {
         if (MaxLines != null) map.Set(5, TfValue.UInt(MaxLines.Value));
         if (Format != null) map.Set(6, Format.ToValue());
         if (Streaming != null) map.Set(7, Streaming.ToValue());
+        if (Highlights != null) map.Set(8, Highlights.ToValue());
         return map;
     }
 }
@@ -8784,6 +8953,10 @@ public sealed class SearchBox : Component {
     public string? OnSearchActionId { get; set; }
     /// <summary>Field 6: lane (Option<Enum<ActionLane>>)</summary>
     public ActionLane? Lane { get; set; }
+    /// <summary>Field 7: size (Option<Enum<InputSize>>)</summary>
+    public InputSize? Size { get; set; }
+    /// <summary>Field 8: icon (Option<Enum<IconName>>)</summary>
+    public IconName? Icon { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8794,6 +8967,8 @@ public sealed class SearchBox : Component {
         if (ShortcutHint != null) map.Set(4, TfValue.Text(ShortcutHint));
         if (OnSearchActionId != null) map.Set(5, TfValue.Text(OnSearchActionId));
         if (Lane != null) map.Set(6, Lane.Value.ToWire());
+        if (Size != null) map.Set(7, Size.Value.ToWire());
+        if (Icon != null) map.Set(8, Icon.Value.ToWire());
         return map;
     }
 }
@@ -9520,6 +9695,8 @@ public sealed class Button : Component {
     public BindRef? Loading { get; set; }
     /// <summary>Field 9: density (Enum<Density>)</summary>
     public Density Density { get; set; }
+    /// <summary>Field 10: icon_position (Option<Enum<ButtonIconPosition>>)</summary>
+    public ButtonIconPosition? IconPosition { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -9533,6 +9710,7 @@ public sealed class Button : Component {
         if (Disabled != null) map.Set(7, Disabled.ToValue());
         if (Loading != null) map.Set(8, Loading.ToValue());
         map.Set(9, Density.ToWire());
+        if (IconPosition != null) map.Set(10, IconPosition.Value.ToWire());
         return map;
     }
 }
@@ -9697,6 +9875,8 @@ public sealed class MenuButton : Component {
     public List<MenuItem> Items { get; set; } = new List<MenuItem>();
     /// <summary>Field 4: placement (Enum<MenuPlacement>)</summary>
     public MenuPlacement Placement { get; set; }
+    /// <summary>Field 5: selected_path (Option<StatePath>)</summary>
+    public StatePath? SelectedPath { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -9705,6 +9885,7 @@ public sealed class MenuButton : Component {
         map.Set(2, TriggerVariant.ToWire());
         map.Set(3, TfValue.Array(Items.ConvertAll(x => x.ToValue())));
         map.Set(4, Placement.ToWire());
+        if (SelectedPath != null) map.Set(5, SelectedPath.ToValue());
         return map;
     }
 }
@@ -10666,6 +10847,122 @@ public sealed class Terminal : Component {
         map.Set(4, TfValue.Bool(Searchable));
         map.Set(5, TfValue.Bool(Copyable));
         map.Set(6, TfValue.UInt(MaxBufferLines));
+        return map;
+    }
+}
+
+/// <summary>RichEditor component (tag 0x0613, §§8 Specialized)</summary>
+public sealed class RichEditor : Component {
+    public const ushort Tag = 0x0613;
+    public override ushort ComponentTag => Tag;
+
+    public const string HandlerItemClick = "item_click";
+
+    /// <summary>Field 0: doc_path (StatePath)</summary>
+    public StatePath DocPath { get; set; } = null!;
+    /// <summary>Field 1: read_only (Option<BindRef>)</summary>
+    public BindRef? ReadOnly { get; set; }
+    /// <summary>Field 2: placeholder (Option<BindRef>)</summary>
+    public BindRef? Placeholder { get; set; }
+    /// <summary>Field 3: toolbar (bool)</summary>
+    public bool Toolbar { get; set; } = true;
+    /// <summary>Field 4: mode_path (Option<StatePath>)</summary>
+    public StatePath? ModePath { get; set; }
+    /// <summary>Field 5: status_path (Option<StatePath>)</summary>
+    public StatePath? StatusPath { get; set; }
+    /// <summary>Field 6: dictation (bool)</summary>
+    public bool Dictation { get; set; } = false;
+    /// <summary>Field 7: link_action_id (Option<tstr>)</summary>
+    public string? LinkActionId { get; set; }
+    /// <summary>Field 8: link_collection_id (Option<tstr>)</summary>
+    public string? LinkCollectionId { get; set; }
+    /// <summary>Field 9: link_title_field (Option<tstr>)</summary>
+    public string? LinkTitleField { get; set; }
+    /// <summary>Field 10: link_target_path (Option<StatePath>)</summary>
+    public StatePath? LinkTargetPath { get; set; }
+    /// <summary>Field 11: aside_slot (Option<tstr>)</summary>
+    public string? AsideSlot { get; set; }
+    /// <summary>Field 12: meta_slot (Option<tstr>)</summary>
+    public string? MetaSlot { get; set; }
+    /// <summary>Field 13: version_path (Option<StatePath>)</summary>
+    public StatePath? VersionPath { get; set; }
+    /// <summary>Field 14: dictation_disabled_reason (Option<BindRef>)</summary>
+    public BindRef? DictationDisabledReason { get; set; }
+    /// <summary>Field 15: focus_path (Option<StatePath>)</summary>
+    public StatePath? FocusPath { get; set; }
+    /// <summary>Field 16: doc_id (Option<BindRef>)</summary>
+    public BindRef? DocId { get; set; }
+    /// <summary>Field 17: writable (Option<BindRef>)</summary>
+    public BindRef? Writable { get; set; }
+    /// <summary>Field 18: handles_path (Option<StatePath>)</summary>
+    public StatePath? HandlesPath { get; set; }
+    /// <summary>Field 19: version_map_path (Option<StatePath>)</summary>
+    public StatePath? VersionMapPath { get; set; }
+    /// <summary>Field 20: pending_title (Option<BindRef>)</summary>
+    public BindRef? PendingTitle { get; set; }
+    /// <summary>Field 21: access_path (Option<StatePath>)</summary>
+    public StatePath? AccessPath { get; set; }
+    /// <summary>Field 22: reissue_action_id (Option<tstr>)</summary>
+    public string? ReissueActionId { get; set; }
+    /// <summary>Field 23: creating_path (Option<StatePath>)</summary>
+    public StatePath? CreatingPath { get; set; }
+    /// <summary>Field 24: create_action_id (Option<tstr>)</summary>
+    public string? CreateActionId { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, DocPath.ToValue());
+        if (ReadOnly != null) map.Set(1, ReadOnly.ToValue());
+        if (Placeholder != null) map.Set(2, Placeholder.ToValue());
+        map.Set(3, TfValue.Bool(Toolbar));
+        if (ModePath != null) map.Set(4, ModePath.ToValue());
+        if (StatusPath != null) map.Set(5, StatusPath.ToValue());
+        map.Set(6, TfValue.Bool(Dictation));
+        if (LinkActionId != null) map.Set(7, TfValue.Text(LinkActionId));
+        if (LinkCollectionId != null) map.Set(8, TfValue.Text(LinkCollectionId));
+        if (LinkTitleField != null) map.Set(9, TfValue.Text(LinkTitleField));
+        if (LinkTargetPath != null) map.Set(10, LinkTargetPath.ToValue());
+        if (AsideSlot != null) map.Set(11, TfValue.Text(AsideSlot));
+        if (MetaSlot != null) map.Set(12, TfValue.Text(MetaSlot));
+        if (VersionPath != null) map.Set(13, VersionPath.ToValue());
+        if (DictationDisabledReason != null) map.Set(14, DictationDisabledReason.ToValue());
+        if (FocusPath != null) map.Set(15, FocusPath.ToValue());
+        if (DocId != null) map.Set(16, DocId.ToValue());
+        if (Writable != null) map.Set(17, Writable.ToValue());
+        if (HandlesPath != null) map.Set(18, HandlesPath.ToValue());
+        if (VersionMapPath != null) map.Set(19, VersionMapPath.ToValue());
+        if (PendingTitle != null) map.Set(20, PendingTitle.ToValue());
+        if (AccessPath != null) map.Set(21, AccessPath.ToValue());
+        if (ReissueActionId != null) map.Set(22, TfValue.Text(ReissueActionId));
+        if (CreatingPath != null) map.Set(23, CreatingPath.ToValue());
+        if (CreateActionId != null) map.Set(24, TfValue.Text(CreateActionId));
+        return map;
+    }
+}
+
+/// <summary>DocHistory component (tag 0x0614, §§8 Specialized)</summary>
+public sealed class DocHistory : Component {
+    public const ushort Tag = 0x0614;
+    public override ushort ComponentTag => Tag;
+
+    /// <summary>Field 0: doc_path (StatePath)</summary>
+    public StatePath DocPath { get; set; } = null!;
+    /// <summary>Field 1: version_path (StatePath)</summary>
+    public StatePath VersionPath { get; set; } = null!;
+    /// <summary>Field 2: doc_id (Option<BindRef>)</summary>
+    public BindRef? DocId { get; set; }
+    /// <summary>Field 3: handles_path (Option<StatePath>)</summary>
+    public StatePath? HandlesPath { get; set; }
+    /// <summary>Field 4: version_map_path (Option<StatePath>)</summary>
+    public StatePath? VersionMapPath { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, DocPath.ToValue());
+        map.Set(1, VersionPath.ToValue());
+        if (DocId != null) map.Set(2, DocId.ToValue());
+        if (HandlesPath != null) map.Set(3, HandlesPath.ToValue());
+        if (VersionMapPath != null) map.Set(4, VersionMapPath.ToValue());
         return map;
     }
 }

@@ -28,10 +28,14 @@
 //   kept.release(reg);   // panel closed: rows and cursors stay
 // =============================================================================
 
+import { commitScope, defer, inCommit, inTransaction, journal } from './apply-transaction.js';
+import { guarded, isPlanned, plannedSubscriber } from './display-guard.js';
 import {
   compileQuery, compileConditions, queryKey, sortIds, filterIds, foldText, foldField, matchesAll,
 } from './collection-query.js';
 
+// What a commit's undo log records for a key the map did not hold.
+const ABSENT = Symbol('absent');
 // §6.9: CollectionDecl.max_items is 1..=10000.
 const MAX_ITEMS_LIMIT = 10000;
 // Query results kept per collection version (several lists may show one
@@ -157,9 +161,36 @@ function toSeqNumber(v) {
 function toResolver(uiValues) {
   if (typeof uiValues === 'function') return uiValues;
   if (uiValues && typeof uiValues.read === 'function') {
-    return (ref) => (ref.kind === 'literal' ? ref.value : uiValues.read(ref.path));
+    return (ref) => {
+      if (ref.kind === 'literal') return ref.value;
+      return ref.kind === 'bound' ? uiValues.read(ref.path) : undefined;
+    };
   }
   return null;
+}
+
+// The ids of `base` (a Map, or null for none) with the changes of the
+// deltas checked so far on top: a check costs the deltas' size, not a copy
+// of every id the collection holds.
+function idOverlay(base) {
+  const added = new Set();
+  const removed = new Set();
+  const has = (id) => added.has(id) || (!removed.has(id) && base !== null && base.has(id));
+  return {
+    size: base ? base.size : 0,
+    add(id) {
+      if (has(id)) return;
+      if (removed.has(id)) removed.delete(id);
+      else added.add(id);
+      this.size += 1;
+    },
+    remove(id) {
+      if (!has(id)) return;
+      if (added.has(id)) added.delete(id);
+      else removed.add(id);
+      this.size -= 1;
+    },
+  };
 }
 
 class Collection {
@@ -230,8 +261,9 @@ class Collection {
 
   /// `fn(collection)` after every applied delta; returns the unsubscribe.
   subscribe(fn) {
-    this._listeners.add(fn);
-    return () => this._listeners.delete(fn);
+    const cb = guarded(fn);
+    this._listeners.add(cb);
+    return () => this._listeners.delete(cb);
   }
 
   /// `{ ids, total }`: ids matching the List query in its order, and the
@@ -341,7 +373,7 @@ class Collection {
     let entry = this._folded.get(item.id);
     if (entry === undefined) {
       entry = Object.create(null);
-      this._folded.set(item.id, entry);
+      this._put(this._folded, item.id, entry);
     }
     let f = entry[name];
     if (f === undefined) {
@@ -406,37 +438,41 @@ class Collection {
   }
 
   _apply(delta, seq) {
+    this._journal();
     if (delta.reset) {
       this._staged = delta.finalChunk ? null : { items: new Map(), folded: new Map(), seq: null };
     }
     const staged = this._staged;
-    const items = staged ? staged.items : this._items;
-    const folded = staged ? staged.folded : this._folded;
+    let items = staged ? staged.items : this._items;
+    let folded = staged ? staged.folded : this._folded;
     let structural = false;
     // Every committed row replaced: counts and observers start over.
     let replaced = !!(delta.reset && !staged);
     if (replaced) {
-      items.clear();
-      folded.clear();
+      // New maps, not cleared ones: a rollback keeps the old ones whole.
+      this._items = new Map();
+      this._folded = new Map();
+      items = this._items;
+      folded = this._folded;
       structural = true;
     }
     // [{ prev, next }] of the committed rows this delta changed.
     const changes = staged || replaced ? null : [];
     for (const id of delta.removes) {
       const prev = items.get(id);
-      if (items.delete(id)) {
+      if (this._drop(items, id)) {
         structural = true;
         if (changes) changes.push({ prev, next: undefined });
       }
-      folded.delete(id);
+      this._drop(folded, id);
     }
     for (const item of delta.upserts) {
       const id = itemId(item);
       if (id === null) continue;
       const prev = items.get(id);
       if (prev === undefined) structural = true;
-      items.set(id, item);
-      folded.set(id, this._foldItem(item));
+      this._put(items, id, item);
+      this._put(folded, id, this._foldItem(item));
       if (changes) changes.push({ prev, next: item });
     }
     this.stalled = false;
@@ -454,6 +490,85 @@ class Collection {
     }
     if (structural) this._structural += 1;
     this.seq = seq;
+    this._committed(replaced, changes);
+  }
+
+  // Inside an atomic Batch commit the rows, cursor and flags are saved once,
+  // before the commit's first change; putting them back is a reset for the
+  // views and the derived collections.
+  _journal() {
+    journal(this, () => this._saveState());
+  }
+
+  // What `_journal` saves, as the function that puts it back.
+  _saveState() {
+    // The maps are kept by reference: what the commit changes in them is
+    // logged key by key (`_put`, `_drop`), so a delta costs its own size.
+    const undo = this._undoLog();
+    const saved = {
+      items: this._items,
+      folded: this._folded,
+      staged: this._staged,
+      stagedSeq: this._staged && this._staged.seq,
+      seq: this.seq,
+      maxItems: this.maxItems,
+      reported: this._reported,
+      loading: this._loading,
+      stalled: this.stalled,
+      version: this._version,
+    };
+    return () => {
+      const changed = this._version !== saved.version;
+      for (const [map, prevs] of undo) {
+        for (const [key, prev] of prevs) {
+          if (prev === ABSENT) map.delete(key);
+          else map.set(key, prev);
+        }
+      }
+      this._items = saved.items;
+      this._folded = saved.folded;
+      this._staged = saved.staged;
+      if (saved.staged) saved.staged.seq = saved.stagedSeq;
+      this.seq = saved.seq;
+      this.maxItems = saved.maxItems;
+      this._reported = saved.reported;
+      this._loading = saved.loading;
+      this.stalled = saved.stalled;
+      if (!changed) return;
+      this._structural += 1;
+      this._orders.clear();
+      this._committed(true, null);
+    };
+  }
+
+  // map -> (key -> the value it had before the commit, or ABSENT); one per
+  // collection per commit, null outside a commit.
+  _undoLog() {
+    return commitScope(this, () => new Map());
+  }
+
+  _logged(map, key) {
+    const undo = this._undoLog();
+    if (undo === null) return;
+    let prevs = undo.get(map);
+    if (prevs === undefined) {
+      prevs = new Map();
+      undo.set(map, prevs);
+    }
+    if (!prevs.has(key)) prevs.set(key, map.has(key) ? map.get(key) : ABSENT);
+  }
+
+  _put(map, key, value) {
+    this._logged(map, key);
+    map.set(key, value);
+  }
+
+  _drop(map, key) {
+    this._logged(map, key);
+    return map.delete(key);
+  }
+
+  _committed(replaced, changes) {
     this._version += 1;
     this._queryCache.clear();
     if (replaced) {
@@ -462,21 +577,37 @@ class Collection {
     }
     else this._moveCounts(changes);
     const change = { reset: replaced, changes: changes ?? [] };
+    // Views act on the page: inside a commit they hear of the change as the
+    // commit's effect, in member order, and a rolled-back one never reaches
+    // them; a planned listener runs at the member's position (see
+    // StateStore._call).
     for (const fn of [...this._observers]) {
-      try {
-        fn(change);
-      } catch (e) {
-        console.error('[collection-store] observer threw:', e && e.message);
-      }
+      this._tell(this._observers, fn, () => fn(change), 'observer');
     }
     for (const fn of [...this._listeners]) {
-      try {
-        fn(this);
-      } catch (e) {
-        console.error('[collection-store] listener threw:', e && e.message);
-      }
+      this._tell(this._listeners, fn, () => fn(this), 'listener');
     }
   }
+
+  _tell(set, fn, call, what) {
+    const run = () => {
+      if (set.has(fn)) call();
+    };
+    if (inCommit() && isPlanned(fn)) {
+      run();
+      return;
+    }
+    if (inTransaction()) {
+      defer(run);
+      return;
+    }
+    try {
+      run();
+    } catch (e) {
+      console.error(`[collection-store] ${what} threw:`, e && e.message);
+    }
+  }
+
 }
 
 /// A collection the client computes from another one (`CollectionDecl.
@@ -487,9 +618,13 @@ class Collection {
 /// only the values of changed source items are recounted, so a tag list
 /// costs a few map updates per note change, not a pass over 10 000 notes.
 class DerivedCollection extends Collection {
-  constructor(id, maxItems, derive) {
+  constructor(id, maxItems, derive, registry) {
     super(id, maxItems);
     this.derive = derive;
+    // Resolves `collection_field` condition values (another collection's item).
+    this._registry = registry;
+    // queryKey of the conditions the counts were built with.
+    this._conditionsKey = null;
     this._source = null;
     this._unobserve = null;
     // value -> number of matching source items holding it (> 0 only).
@@ -516,25 +651,62 @@ class DerivedCollection extends Collection {
     return this._source !== null && this.seq !== null && this._source._countable();
   }
 
+  // A rollback puts the counts and the compiled conditions back with the
+  // items: its restore of the source tells no observer (whatever it would
+  // queue belongs to the dropped commit), so nothing recounts after it.
+  _saveState() {
+    const restoreItems = super._saveState();
+    const saved = {
+      // Logged by key like the items (`_add`); a rebuild makes a new map.
+      counts: this._valueCounts,
+      conditions: this._conditions,
+      conditionsKey: this._conditionsKey,
+      cut: this._cut,
+      // What `_publish` last told of the source's loading: a rolled-back
+      // final chunk leaves the source loading again, and the next one must
+      // tell it once more.
+      sourceLoading: this._sourceLoading,
+    };
+    return () => {
+      this._valueCounts = saved.counts;
+      this._conditions = saved.conditions;
+      this._conditionsKey = saved.conditionsKey;
+      this._cut = saved.cut;
+      this._sourceLoading = saved.sourceLoading;
+      restoreItems();
+    };
+  }
+
   /// Follows `source` (a non-derived collection of the same registry).
+  /// Inside a commit it recounts at the member that changed the source or a
+  /// bound condition, journaled like a delta: a later member reading it
+  /// (a Tabs on one of its items) sees the commit's rows, and a rollback
+  /// puts its items back with the source's.
   attach(source, values) {
     if (this._unobserve) this._unobserve();
     this._source = source;
-    this._unobserve = source._observe((change) => this._onSourceChange(change));
+    this._unobserve = source._observe(plannedSubscriber((change) => this._onSourceChange(change)));
     this.bindValues(values);
   }
 
   /// Bound condition values come from `values`; null drops them (each
-  /// bound condition is then off) without recomputing.
+  /// bound condition is then off) without recomputing. A `collection_field`
+  /// value follows its `__ui` id and the collection it reads, so a changed
+  /// folder subtree recounts even when the selected folder stays.
   bindValues(values, { rebuild = true } = {}) {
     for (const off of this._valueOffs) off();
     this._valueOffs = [];
     this._values = values ?? null;
     if (this._values) {
+      const refresh = plannedSubscriber(() => this._refresh());
       for (const c of Array.isArray(this.derive.conditions) ? this.derive.conditions : []) {
         const v = c && c.value;
         if (v && v.kind === 'bound' && Array.isArray(v.path)) {
-          this._valueOffs.push(this._values.subscribe(v.path, () => this._rebuild()));
+          this._valueOffs.push(this._values.subscribe(v.path, refresh));
+        } else if (v && v.kind === 'collection_field' && Array.isArray(v.id_path)) {
+          this._valueOffs.push(this._values.subscribe(v.id_path, refresh));
+          const referenced = this._registry._collections.get(v.collection_id);
+          if (referenced && referenced !== this) this._valueOffs.push(referenced._observe(refresh));
         }
       }
     }
@@ -551,7 +723,23 @@ class DerivedCollection extends Collection {
 
   _resolve(ref) {
     if (ref.kind === 'literal') return ref.value;
-    return this._values ? this._values.read(ref.path) : undefined;
+    if (!this._values) return undefined;
+    if (ref.kind === 'bound') return this._values.read(ref.path);
+    const id = this._values.read(ref.id_path);
+    const referenced = this._registry._collections.get(ref.collection_id);
+    if (!referenced || typeof id !== 'string') return null;
+    const item = referenced.item(id);
+    return item && Object.prototype.hasOwnProperty.call(item, ref.field) ? item[ref.field] ?? null : null;
+  }
+
+  // A value the conditions read changed: recount only when the resolved
+  // conditions differ (a folder delta that leaves the subtree as it was
+  // costs one compile, not a pass over the source).
+  _refresh() {
+    if (!this._source) return;
+    const compiled = compileConditions(this.derive.conditions, (ref) => this._resolve(ref));
+    if (queryKey(compiled.conditions) === this._conditionsKey) return;
+    this._rebuild();
   }
 
   // Distinct valid values of the derive field of one source item.
@@ -569,8 +757,8 @@ class DerivedCollection extends Collection {
   _add(item, by, touched) {
     for (const v of this._valuesOf(item)) {
       const next = (this._valueCounts.get(v) ?? 0) + by;
-      if (next > 0) this._valueCounts.set(v, next);
-      else this._valueCounts.delete(v);
+      if (next > 0) this._put(this._valueCounts, v, next);
+      else this._drop(this._valueCounts, v);
       if (touched) touched.add(v);
     }
   }
@@ -578,8 +766,10 @@ class DerivedCollection extends Collection {
   _rebuild() {
     const source = this._source;
     if (!source) return;
+    this._journal();
     const compiled = compileConditions(this.derive.conditions, (ref) => this._resolve(ref));
     this._conditions = compiled.conditions;
+    this._conditionsKey = queryKey(compiled.conditions);
     for (const name of compiled.fields) source._foldFields.add(name);
     this._valueCounts = new Map();
     const folded = (item, name) => source._foldedField(item, name);
@@ -594,6 +784,7 @@ class DerivedCollection extends Collection {
       this._rebuild();
       return;
     }
+    this._journal();
     const source = this._source;
     const folded = (item, name) => source._foldedField(item, name);
     const touched = new Set();
@@ -645,6 +836,20 @@ function sameDerive(a, b) {
   return queryKey(a) === queryKey(b);
 }
 
+// What `declare(decls)` leaves per collection id: its limit and whether it
+// is derived. The two read the declarations the same way.
+function declarePlan(decls) {
+  const plan = new Map();
+  if (!Array.isArray(decls)) return plan;
+  for (const decl of decls) {
+    const id = decl && typeof decl.id === 'string' ? decl.id : null;
+    if (!id) continue;
+    const max = Math.min(MAX_ITEMS_LIMIT, Math.max(1, Number(decl.maxItems) || MAX_ITEMS_LIMIT));
+    plan.set(id, { max, derived: !!(decl.derive && typeof decl.derive === 'object') });
+  }
+  return plan;
+}
+
 export class CollectionRegistry {
   /// `onGap(collectionId)` runs when a delta does not continue the cursor:
   /// the panel resyncs, sending `cursors()` with its PanelOpen.
@@ -671,20 +876,25 @@ export class CollectionRegistry {
   /// declaration computes it again.
   declare(decls) {
     if (!Array.isArray(decls)) return;
+    this._journal();
     const declared = new Set();
     const derivedDecls = [];
+    const plan = declarePlan(decls);
     for (const decl of decls) {
       const id = decl && typeof decl.id === 'string' ? decl.id : null;
       if (!id) continue;
       declared.add(id);
-      const max = Math.min(MAX_ITEMS_LIMIT, Math.max(1, Number(decl.maxItems) || MAX_ITEMS_LIMIT));
+      const { max } = plan.get(id);
       const derive = decl.derive && typeof decl.derive === 'object' ? decl.derive : null;
       if (derive) {
         derivedDecls.push({ id, max, derive });
         continue;
       }
       const existing = this._collections.get(id);
-      if (existing && !existing.derived) existing.maxItems = max;
+      if (existing && !existing.derived) {
+        if (existing.maxItems !== max) existing._journal();
+        existing.maxItems = max;
+      }
       else this._replace(id, new Collection(id, max));
     }
     for (const id of [...this._collections.keys()]) {
@@ -694,13 +904,37 @@ export class CollectionRegistry {
       let c = this._collections.get(id);
       const changed = !c || !c.derived || !sameDerive(c.derive, derive) || c.maxItems !== max;
       if (changed) {
-        c = new DerivedCollection(id, max, derive);
+        c = new DerivedCollection(id, max, derive, this);
         this._replace(id, c);
       }
       const source = this._collections.get(derive.source);
       if (!source || source.derived) continue;
       if (c._source !== source) c.attach(source, this._values);
     }
+  }
+
+  // Inside an atomic Batch commit the declared set and the bound values are
+  // saved once; putting them back reattaches the derived collections the
+  // commit replaced or rebound.
+  _journal() {
+    journal(this, () => {
+      const map = new Map(this._collections);
+      const values = this._values;
+      return () => {
+        for (const [id, c] of this._collections) {
+          if (c.derived && map.get(id) !== c) c.detach();
+        }
+        this._collections = new Map(map);
+        this._values = values;
+        for (const c of this._collections.values()) {
+          if (!c.derived) continue;
+          const source = this._collections.get(c.derive.source);
+          if (!source || source.derived) continue;
+          if (c._source !== source) c.attach(source, values);
+          else if (c._values !== values) c.bindValues(values);
+        }
+      };
+    });
   }
 
   _replace(id, next) {
@@ -713,6 +947,7 @@ export class CollectionRegistry {
   /// The values bound conditions of derived collections read (the state
   /// store of the panel's current shell); null when the session ends.
   bindValues(values) {
+    this._journal();
     this._values = values ?? null;
     for (const c of this._collections.values()) {
       if (c.derived && c._source) c.bindValues(this._values, { rebuild: this._values !== null });
@@ -738,6 +973,7 @@ export class CollectionRegistry {
   get(id) {
     let c = this._collections.get(id);
     if (!c) {
+      this._journal();
       c = new Collection(id, MAX_ITEMS_LIMIT);
       this._collections.set(id, c);
     }
@@ -747,7 +983,11 @@ export class CollectionRegistry {
   /// A new shell answered a resync: a collection that is still stalled gets
   /// one more gap report if the next delta does not fit.
   clearStalls() {
-    for (const c of this._collections.values()) c.stalled = false;
+    for (const c of this._collections.values()) {
+      if (!c.stalled) continue;
+      c._journal();
+      c.stalled = false;
+    }
   }
 
   /// Applies a decoded CollectionDelta (`{ collectionId, baseSeq, seq,
@@ -765,6 +1005,7 @@ export class CollectionRegistry {
     const removes = Array.isArray(delta.removes) ? delta.removes.filter((r) => typeof r === 'string') : [];
     const c = this.get(id);
     if (c.derived) return 'ignored';
+    c._journal();
     const reset = delta.reset === true;
     const finalChunk = delta.finalChunk === true;
     const continuity = deltaContinuity({ reset, baseSeq, seq }, c.deltaCursor);
@@ -796,15 +1037,26 @@ export class CollectionRegistry {
 
   /// Whether every delta of an atomic Batch, in order, would be applied or
   /// skipped as already held: none is a gap and none breaks max_items.
-  /// Changes nothing and reports no gap.
-  canApplyAll(deltas) {
+  /// Changes nothing and reports no gap. With `decls` (the collections of a
+  /// PanelShell checked with it in one Batch) the deltas are judged as
+  /// `declare(decls)` would leave the collections: kept cursors of those it
+  /// keeps, new limits, nothing of those it drops or replaces.
+  canApplyAll(deltas, decls = null) {
+    const plan = decls ? declarePlan(decls) : null;
     const sim = new Map();
     for (const delta of deltas) {
       const id = delta && typeof delta.collectionId === 'string' ? delta.collectionId : null;
       const seq = toSeqNumber(delta?.seq);
       const baseSeq = toSeqNumber(delta?.baseSeq);
       if (!id || seq === null || baseSeq === null || seq <= baseSeq) return false;
-      const held = this._collections.get(id);
+      let held = this._collections.get(id);
+      let maxItems = held ? held.maxItems : MAX_ITEMS_LIMIT;
+      if (plan) {
+        const declared = plan.get(id);
+        if (declared?.derived) continue;
+        if (held && (held.derived || !declared)) held = undefined;
+        maxItems = declared ? declared.max : MAX_ITEMS_LIMIT;
+      }
       // applyDelta ignores it; Core never routes one (§6.9).
       if (held && held.derived) continue;
       let state = sim.get(id);
@@ -813,7 +1065,7 @@ export class CollectionRegistry {
           cursor: held ? held.deltaCursor : null,
           ids: null,
           held,
-          maxItems: held ? held.maxItems : MAX_ITEMS_LIMIT,
+          maxItems,
         };
         sim.set(id, state);
       }
@@ -821,9 +1073,9 @@ export class CollectionRegistry {
       const continuity = deltaContinuity({ reset, baseSeq, seq }, state.cursor);
       if (continuity === 'gap') return false;
       if (continuity === 'held') continue;
-      if (reset) state.ids = new Set();
-      else if (!state.ids) state.ids = new Set(state.held ? state.held._baseItems.keys() : []);
-      for (const r of Array.isArray(delta.removes) ? delta.removes : []) state.ids.delete(r);
+      if (reset) state.ids = idOverlay(null);
+      else if (!state.ids) state.ids = idOverlay(state.held ? state.held._baseItems : null);
+      for (const r of Array.isArray(delta.removes) ? delta.removes : []) state.ids.remove(r);
       for (const item of Array.isArray(delta.upserts) ? delta.upserts : []) {
         const itemKey = itemId(item);
         if (itemKey !== null) state.ids.add(itemKey);

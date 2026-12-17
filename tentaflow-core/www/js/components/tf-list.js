@@ -24,12 +24,17 @@
 //              tab bar); navigable, it is a `tablist` of `tab` rows and
 //              ArrowLeft / ArrowRight (mirrored right-to-left) move the
 //              selection instead of ArrowUp / ArrowDown. A horizontal list is
-//              never virtual. A tab must not hold another focusable control,
-//              so the controls inside a tab (its close button) leave the tab
+//              never virtual. `orientation = 'wrap'` lays the rows out from
+//              the left and breaks them onto further lines (a tag cloud);
+//              navigable, it is a listbox moved through with ArrowLeft /
+//              ArrowRight, never virtual. A tab must not hold another
+//              focusable control, so the controls inside a tab (its close button) leave the tab
 //              order and the accessibility tree; the mouse still reaches them
 //              and Delete on the selected tab clicks its single control.
 //              A click on a control inside a row (a close button) belongs to
 //              that control: it emits no `item-click` and moves no selection.
+//              Mod+click (Cmd on Apple, Ctrl elsewhere) and a middle click
+//              emit `item-click` with `aux: true`.
 // Example: const list = document.querySelector('tf-list');
 //          list.items = [{id:'1', title:'Server A', sub:'Online', severity:'success'}];
 //          list.rowSource = {
@@ -45,6 +50,8 @@
 //          list.orientation = 'horizontal'; // a tab bar
 // =============================================================================
 
+import { isMacPlatform } from '/js/utils.js';
+
 // Upper bound on rows held in the DOM by a virtual list. The overscan shrinks
 // so the viewport plus both margins never exceeds it, and a viewport taller
 // than the budget shows only its first MAX_VIRTUAL_ROWS rows.
@@ -59,7 +66,7 @@ let rowIdSeq = 0;
 const INTERACTIVE = 'a[href], button, input, select, textarea, [contenteditable], [tabindex], '
   + 'tf-button, tf-input, tf-select, tf-checkbox, tf-toggle, tf-textarea, tf-combobox';
 
-const ORIENTATIONS = new Set(['vertical', 'horizontal']);
+const ORIENTATIONS = new Set(['vertical', 'horizontal', 'wrap']);
 
 // Natively focusable elements inside a tab (tf-* controls render one of these).
 const TAB_FOCUSABLE = 'a[href], button, input, select, textarea, [contenteditable], [tabindex]';
@@ -103,6 +110,10 @@ class TfList extends HTMLElement {
     // just selected), until the next scroll recomputes the window.
     this._pinned = -1;
     this._orientation = 'vertical';
+    // A tab bar brings the newly selected tab into its scrolled row once the
+    // row exists and is laid out (a new tab arrives after its selection).
+    this._revealAlong = false;
+    this._revealFrame = 0;
   }
 
   connectedCallback() {
@@ -120,6 +131,10 @@ class TfList extends HTMLElement {
     if (this._frame) {
       cancelAnimationFrame(this._frame);
       this._frame = 0;
+    }
+    if (this._revealFrame) {
+      cancelAnimationFrame(this._revealFrame);
+      this._revealFrame = 0;
     }
   }
 
@@ -173,6 +188,32 @@ class TfList extends HTMLElement {
     this._selectedKey = next;
     for (const [k, entry] of this._rows) this._markSelected(entry.row, k);
     this._syncActiveDescendant();
+    this._revealAlong = next !== null && this._horizontal;
+    this._scheduleRevealAlong();
+  }
+
+  _scheduleRevealAlong() {
+    if (!this._revealAlong || this._revealFrame || !this.isConnected) return;
+    this._revealFrame = requestAnimationFrame(() => {
+      this._revealFrame = 0;
+      this._revealSelectedAlong();
+    });
+  }
+
+  // Scrolls the row just enough to show the selected tab whole, at once:
+  // a smooth scroll would still be moving while the tab's content renders.
+  _revealSelectedAlong() {
+    const c = this._container;
+    const entry = this._selectedKey === null ? null : this._rows.get(this._selectedKey);
+    if (!this._revealAlong || !this._horizontal || !c) return;
+    if (!entry || c.clientWidth === 0) return; // the next render tries again
+    this._revealAlong = false;
+    const box = c.getBoundingClientRect();
+    const row = entry.row.getBoundingClientRect();
+    let left = c.scrollLeft;
+    if (row.left < box.left) left += row.left - box.left;
+    else if (row.right > box.right) left += Math.min(row.right - box.right, row.left - box.left);
+    if (left !== c.scrollLeft) c.scrollTo({ left, behavior: 'instant' });
   }
 
   get selectedKey() {
@@ -189,14 +230,17 @@ class TfList extends HTMLElement {
     return this._navigable;
   }
 
-  /// `'vertical'` (default) or `'horizontal'`: rows side by side, a
-  /// `tablist` when navigable, moved through with ArrowLeft / ArrowRight.
+  /// `'vertical'` (default), `'horizontal'`: rows side by side, a `tablist`
+  /// when navigable, moved through with ArrowLeft / ArrowRight, or `'wrap'`:
+  /// rows from the left broken onto further lines (a tag cloud), a listbox
+  /// moved through with the same arrows.
   set orientation(value) {
     const next = value == null ? 'vertical' : String(value);
     if (!ORIENTATIONS.has(next)) throw new TypeError(`tf-list.orientation: unknown '${next}'`);
     if (next === this._orientation) return;
     this._orientation = next;
     this.toggleAttribute('horizontal', next === 'horizontal');
+    this.toggleAttribute('wrap', next === 'wrap');
     if (this._container) this._applyNavigable();
   }
 
@@ -206,6 +250,12 @@ class TfList extends HTMLElement {
 
   get _horizontal() {
     return this._orientation === 'horizontal';
+  }
+
+  // Rows that run along a line (a tab bar or a wrapping cloud): never
+  // virtual, moved through with ArrowLeft / ArrowRight.
+  get _alongLine() {
+    return this._orientation !== 'vertical';
   }
 
   // Row role for the current mode.
@@ -232,8 +282,8 @@ class TfList extends HTMLElement {
     if (source.rowHeight != null && !(Number.isFinite(source.rowHeight) && source.rowHeight > 0)) {
       throw new TypeError('tf-list.rowSource.rowHeight must be a positive number');
     }
-    if (source.rowHeight != null && this._horizontal) {
-      throw new TypeError('tf-list: a horizontal list cannot be virtual');
+    if (source.rowHeight != null && this._alongLine) {
+      throw new TypeError(`tf-list: a ${this._orientation} list cannot be virtual`);
     }
     return source;
   }
@@ -243,7 +293,8 @@ class TfList extends HTMLElement {
     const el = document.createElement('div');
     el.className = 'tf-list tf-scroll';
     el.setAttribute('role', 'list');
-    el.addEventListener('click', (e) => this._onClick(e));
+    el.addEventListener('click', (e) => this._onClick(e, isMacPlatform() ? e.metaKey : e.ctrlKey));
+    el.addEventListener('auxclick', (e) => { if (e.button === 1) this._onClick(e, true); });
     el.addEventListener('keydown', (e) => this._onKeyDown(e));
     el.addEventListener('scroll', this._onScroll, { passive: true });
     this.appendChild(el);
@@ -255,7 +306,7 @@ class TfList extends HTMLElement {
     const c = this._container;
     const on = this._navigable && !!this._source;
     c.setAttribute('role', on ? (this._horizontal ? 'tablist' : 'listbox') : 'list');
-    if (on && this._horizontal) c.setAttribute('aria-orientation', 'horizontal');
+    if (on && this._alongLine) c.setAttribute('aria-orientation', 'horizontal');
     else c.removeAttribute('aria-orientation');
     if (on) c.setAttribute('tabindex', '0');
     else c.removeAttribute('tabindex');
@@ -348,9 +399,9 @@ class TfList extends HTMLElement {
     if (count === 0) return;
     const current = this._indexOf(this._selectedKey);
     // In a row of tabs the arrows follow the reading direction.
-    const rtl = this._horizontal && getComputedStyle(this._container).direction === 'rtl';
-    const forwardKey = this._horizontal ? (rtl ? 'ArrowLeft' : 'ArrowRight') : 'ArrowDown';
-    const backwardKey = this._horizontal ? (rtl ? 'ArrowRight' : 'ArrowLeft') : 'ArrowUp';
+    const rtl = this._alongLine && getComputedStyle(this._container).direction === 'rtl';
+    const forwardKey = this._alongLine ? (rtl ? 'ArrowLeft' : 'ArrowRight') : 'ArrowDown';
+    const backwardKey = this._alongLine ? (rtl ? 'ArrowRight' : 'ArrowLeft') : 'ArrowUp';
     let next;
     switch (e.key) {
       case forwardKey: next = current < 0 ? 0 : Math.min(count - 1, current + 1); break;
@@ -556,6 +607,7 @@ class TfList extends HTMLElement {
       }
     }
     this._syncActiveDescendant();
+    this._scheduleRevealAlong();
   }
 
   /// `{ top, height }`: the part of the rows (in list pixels) on screen. A
@@ -602,7 +654,9 @@ class TfList extends HTMLElement {
     });
   }
 
-  _onClick(e) {
+  // `aux` marks a Mod+click or a middle click ("open aside"); it travels in
+  // the detail and otherwise behaves as a click.
+  _onClick(e, aux) {
     const row = e.target.closest('.tf-list-item');
     if (!row || !this._container.contains(row)) return;
     const index = parseInt(row.dataset.index, 10);
@@ -619,7 +673,7 @@ class TfList extends HTMLElement {
       }
       this.dispatchEvent(new CustomEvent('item-click', {
         bubbles: true,
-        detail: { key: row.dataset.key, index },
+        detail: { key: row.dataset.key, index, aux },
       }));
       return;
     }
@@ -636,7 +690,7 @@ class TfList extends HTMLElement {
 
     this.dispatchEvent(new CustomEvent('item-click', {
       bubbles: true,
-      detail: { item, index },
+      detail: { item, index, aux },
     }));
   }
 }

@@ -5,8 +5,8 @@
 //          with word search by rank), note creation, append and
 //          graph-related lookup - every path goes through the acting user's
 //          UserCtx and the ACL predicates in db.rs / search.rs / fts.rs, and
-//          every write follows the N3 write rules (ACL read, then a write by
-//          key with last-writer-wins stamps). Blocks receive a FlowEnvelope-shaped JSON as params and
+//          every write of a note's text goes through its collaborative
+//          document (collab_apply_v1). Blocks receive a FlowEnvelope-shaped JSON as params and
 //          MUST return one: the input envelope is echoed with its payload
 //          replaced by a Json FlowValue (context/artifacts travel through).
 // =============================================================================
@@ -15,6 +15,8 @@ use crate::errors::NotesError;
 use std::collections::HashMap;
 
 use serde_json::{json, Value as JsonValue};
+
+use tentaflow_addon_sdk::{collab_apply, CollabApplyMode, CollabContent};
 
 use crate::analysis;
 use crate::db::{self, UserCtx};
@@ -30,9 +32,6 @@ const MAX_SEARCH_LIMIT: u64 = 12;
 const SEARCH_RRF_K: f64 = 60.0;
 /// Explicit tags a create call passes on at most.
 const MAX_TOOL_TAGS: usize = 32;
-/// Reads and saves of one append before it gives up on a note that keeps
-/// changing under it.
-const APPEND_ATTEMPTS: usize = 3;
 
 // =============================================================================
 // Pure envelope helpers (unit-tested natively)
@@ -63,7 +62,10 @@ pub fn block_response(params: &JsonValue, result: JsonValue) -> JsonValue {
     }
     let mut response = params.clone();
     if let Some(obj) = response.as_object_mut() {
-        obj.insert("payload".to_string(), json!({"kind": "json", "data": result}));
+        obj.insert(
+            "payload".to_string(),
+            json!({"kind": "json", "data": result}),
+        );
     }
     response
 }
@@ -143,7 +145,9 @@ fn scoped_word_hits<'a>(
     hits: &'a [fts::Hit],
     meta: &HashMap<String, db::SearchNoteMeta>,
 ) -> Vec<&'a fts::Hit> {
-    hits.iter().filter(|h| meta.contains_key(&h.note_id)).collect()
+    hits.iter()
+        .filter(|h| meta.contains_key(&h.note_id))
+        .collect()
 }
 
 /// Result entries of one fused page. Pure - unit-tested.
@@ -307,16 +311,6 @@ fn handle_create(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     json!({"ok": true, "note_id": note_id, "tags": tags})
 }
 
-/// Content after appending `addition`: one blank line between the stored
-/// text and the new part. Pure - unit-tested.
-pub fn appended_content(existing: &str, addition: &str) -> String {
-    if existing.trim().is_empty() {
-        addition.to_string()
-    } else {
-        format!("{}\n\n{addition}", existing.trim_end())
-    }
-}
-
 fn handle_append(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     let note_id = input.get("note_id").and_then(|v| v.as_str()).unwrap_or("");
     let content = input
@@ -333,44 +327,40 @@ fn handle_append(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     if let Err(e) = db::check_size(None, Some(content)) {
         return tool_error(&e);
     }
-    // Rule R3: read the note with the acting user's access, then write by
-    // key with a last-writer-wins stamp. The read stamp makes a save that
-    // raced another edit a conflict; the append is then rebuilt on the
-    // newer text instead of overwriting it.
-    for _ in 0..APPEND_ATTEMPTS {
-        let target = match db::write_target(ctx, note_id) {
-            Ok(t) => t,
-            Err(e) => return tool_error(&e),
-        };
-        if !target.can_write || target.trashed || target.purged {
-            return json!({"ok": false, "error": "Brak uprawnień do edycji tej notatki."});
-        }
-        let combined = appended_content(&target.content, content);
-        if let Err(e) = db::check_size(None, Some(&combined)) {
-            return json!({"ok": false, "error": format!("Po dopisaniu: {e}")});
-        }
-        let edit = db::NoteEdit {
-            content: Some(combined.clone()),
-            seen_content_ms: Some(target.content_ms),
-            ..db::NoteEdit::default()
-        };
-        match db::save_note(ctx, note_id, edit, |_, _| {}) {
-            Ok(db::SaveOutcome::Conflict(_)) => continue,
-            Ok(db::SaveOutcome::Saved) => {
-                analysis::enqueue(note_id);
-                return json!({
-                    "ok": true,
-                    "note_id": note_id,
-                    "length": combined.chars().count(),
-                });
-            }
-            Err(e) => return tool_error(&e),
-        }
+    // Read with the acting user's access, then append through the note's
+    // room: Core merges the new blocks after whatever the document holds
+    // by then, so a concurrent edit is neither lost nor a conflict.
+    let target = match db::write_target(ctx, note_id) {
+        Ok(t) => t,
+        Err(e) => return tool_error(&e),
+    };
+    if !target.can_write || target.trashed {
+        return json!({"ok": false, "error": "Brak uprawnień do edycji tej notatki."});
     }
-    json!({
-        "ok": false,
-        "error": "Notatka zmienia się w trakcie dopisywania - spróbuj ponownie."
-    })
+    if let Err(e) = db::check_size(None, Some(&format!("{}\n\n{content}", target.content))) {
+        return json!({"ok": false, "error": format!("Po dopisaniu: {e}")});
+    }
+    let applied = collab_apply(
+        note_id,
+        CollabContent::Markdown {
+            text: db::clean_text(content),
+        },
+        CollabApplyMode::Append,
+        None,
+        None,
+        None,
+    );
+    match applied {
+        Ok(_) => {
+            analysis::enqueue(note_id);
+            json!({
+                "ok": true,
+                "note_id": note_id,
+                "appended": content.chars().count(),
+            })
+        }
+        Err(e) => tool_error(&NotesError::internal("note append", format!("{e:?}"))),
+    }
 }
 
 fn handle_get_related(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
@@ -610,14 +600,22 @@ mod tests {
 
     #[test]
     fn search_results_merge_engines_and_drop_out_of_scope_word_hits() {
-        let semantic = vec![semantic_hit("a", Method::Vector), semantic_hit("b", Method::Text)];
+        let semantic = vec![
+            semantic_hit("a", Method::Vector),
+            semantic_hit("b", Method::Text),
+        ];
         let words = vec![word_hit("b"), word_hit("w"), word_hit("out")];
         // "out" is absent from the scope filter (another scope, no access,
         // or trashed): it must not surface.
-        let meta: HashMap<_, _> = [meta("b", "private"), meta("w", "group")].into_iter().collect();
+        let meta: HashMap<_, _> = [meta("b", "private"), meta("w", "group")]
+            .into_iter()
+            .collect();
         let scoped = scoped_word_hits(&words, &meta);
         let results = search_results(&semantic, &scoped, &meta, 10);
-        let ids: Vec<&str> = results.iter().map(|r| r["note_id"].as_str().unwrap()).collect();
+        let ids: Vec<&str> = results
+            .iter()
+            .map(|r| r["note_id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, vec!["b", "a", "w"]);
         // Found by both: the semantic method, the word snippet.
         assert_eq!(results[0]["method"]["kind"], "text");
@@ -652,12 +650,18 @@ mod tests {
         let conn = testdb::migrated();
         let u1 = ctx("u1");
         for (id, owner, title, content, tags) in [
-            ("n1", "u1", "Umowa najmu", "Termin do piątku", vec!["Projekt X"]),
+            (
+                "n1",
+                "u1",
+                "Umowa najmu",
+                "Termin do piątku",
+                vec!["Projekt X"],
+            ),
             ("n2", "u1", "Kosz", "umowa w koszu", vec![]),
             ("n3", "u2", "Cudza", "umowa prywatna", vec![]),
         ] {
-            let new = parse_new_note(&json!({"title": title, "content": content, "tags": tags}))
-                .unwrap();
+            let new =
+                parse_new_note(&json!({"title": title, "content": content, "tags": tags})).unwrap();
             create(&conn, id, owner, &new);
         }
         testdb::exec_all(&conn, &crate::trash::trash_stmts("n2", 5, &stamp(5_000)));
@@ -691,10 +695,14 @@ mod tests {
         }
     }
 
-    /// The statements `db::create_note` runs for a tool call.
+    /// What `db::create_note` writes for a tool call: Core's row insert,
+    /// then the provisional view and the index.
     fn create(conn: &rusqlite::Connection, id: &str, owner: &str, new: &db::NewNote) {
         let tags = db::normalize_tags(&new.tags);
-        let mut stmts = vec![db::insert_note_stmt(id, "org", owner, new, &tags, &stamp(1_000_000))];
+        let mut stmts = vec![
+            db::insert_note_stmt(id, "org", owner, None, &tags, &stamp(1_000_000)),
+            crate::index::provisional_view_stmt(id, &new.title, &new.content),
+        ];
         stmts.extend(crate::index::index_stmts(
             id,
             &crate::index::derive(&new.title, &new.content, &tags),
@@ -723,15 +731,6 @@ mod tests {
         assert!(parse_new_note(&json!({"content": "a".repeat(db::MAX_CONTENT_BYTES)})).is_ok());
     }
 
-    /// An append is refused when the stored text plus the addition passes
-    /// the cap, even though each part alone fits.
-    #[test]
-    fn combined_append_is_capped() {
-        let half = "a".repeat(db::MAX_CONTENT_BYTES / 2 + 1);
-        assert!(db::check_size(None, Some(&half)).is_ok());
-        assert!(db::check_size(None, Some(&appended_content(&half, &half))).is_err());
-    }
-
     /// Explicit tags land normalized in props_json; the derived index holds
     /// them together with #tags and wiki-links of the content.
     #[test]
@@ -748,85 +747,27 @@ mod tests {
         let props = testdb::strings(&conn, "SELECT props_json FROM notes WHERE id = 'n1'");
         assert_eq!(crate::index::explicit_tags(&props[0]), vec!["projekt-x"]);
         assert_eq!(
-            testdb::strings(&conn, "SELECT tag FROM note_tags WHERE note_id = 'n1' ORDER BY tag"),
+            testdb::strings(
+                &conn,
+                "SELECT tag FROM note_tags WHERE note_id = 'n1' ORDER BY tag"
+            ),
             vec!["projekt-x", "spotkanie"]
         );
         assert_eq!(
-            testdb::strings(&conn, "SELECT target_title FROM note_wikilinks WHERE src_note_id = 'n1'"),
+            testdb::strings(
+                &conn,
+                "SELECT target_title FROM note_wikilinks WHERE src_note_id = 'n1'"
+            ),
             vec!["Budżet 2027"]
         );
         let t = target(&conn, "u1", "n1");
         assert!(t.is_owner && t.can_write);
-        assert!(t.content_ms > 0 && t.title_ms > 0);
-    }
-
-    /// Append through the save path: the write is by key with a newer
-    /// content stamp, the index follows the new text, explicit tags stay,
-    /// a concurrent save since the read is a conflict (the handler then
-    /// re-reads), and an older replicated write cannot undo the append.
-    #[test]
-    fn append_saves_by_key_with_lww_stamp_and_reindexes() {
-        let conn = testdb::migrated();
-        let new = parse_new_note(&json!({"title": "Dziennik", "content": "start", "tags": ["praca"]}))
-            .unwrap();
-        create(&conn, "n1", "u1", &new);
-        conn.execute_batch(
-            "INSERT INTO note_shares (note_id, subject_type, subject_id, access, created_by, created_at)
-               VALUES ('n1', 'user', 'u2', 'write', 'u1', 1);",
-        )
-        .unwrap();
-
-        // u2 holds write access through a share.
-        let t = target(&conn, "u2", "n1");
-        assert!(t.can_write && !t.is_owner);
-        let edit = db::NoteEdit {
-            content: Some(appended_content(&t.content, "dopisek #wazne")),
-            seen_content_ms: Some(t.content_ms),
-            ..db::NoteEdit::default()
-        };
-        assert_eq!(db::find_conflict(&t, &edit), None);
-        let stmts = db::save_stmts(&t, &edit, &stamp(2_000_000), false);
-        // The note row is written by key only (rule R1/R3, no ACL in WHERE).
-        assert!(stmts[0].0.starts_with("UPDATE notes SET") && stmts[0].0.ends_with("WHERE id = ?"));
-        testdb::exec_all(&conn, &stmts);
-        let content_ms = 2_000_000;
-        // The index follows what is stored, as `db::reindex_stored` does.
-        let after = target(&conn, "u2", "n1");
-        testdb::exec_all(
-            &conn,
-            &crate::index::index_stmts(
-                "n1",
-                &crate::index::derive(&after.title, &after.content, &crate::index::explicit_tags(&after.props_json)),
-            ),
-        );
-
-        let after = target(&conn, "u2", "n1");
-        assert_eq!(after.content, "start\n\ndopisek #wazne");
-        assert_eq!(after.content_ms, content_ms);
-        assert!(content_ms > t.content_ms);
+        assert_eq!(t.content, "Ustalenia #spotkanie, patrz [[Budżet 2027]].");
+        // The text lives in the document; the legacy columns stay empty.
         assert_eq!(
-            testdb::strings(&conn, "SELECT tag FROM note_tags WHERE note_id = 'n1' ORDER BY tag"),
-            vec!["praca", "wazne"]
+            testdb::strings(&conn, "SELECT title || content FROM notes WHERE id = 'n1'"),
+            vec![""]
         );
-        let expr = fts::match_expression("dopisek").unwrap();
-        assert_eq!(testdb::rows(&conn, &fts::rank_stmt(&ctx("u1"), &expr, 10)).len(), 1);
-
-        // The same read stamp after someone else saved: conflict, nothing
-        // written; the handler retries on the newer text.
-        assert!(db::find_conflict(&after, &edit).is_none(), "own result is not a conflict");
-        let stale = db::NoteEdit {
-            content: Some(appended_content(&t.content, "drugi")),
-            seen_content_ms: Some(t.content_ms),
-            ..db::NoteEdit::default()
-        };
-        assert_eq!(db::find_conflict(&after, &stale).map(|c| c.field), Some("content"));
-
-        // An older write replicated late matches the row but loses.
-        testdb::exec(
-            &conn,
-            &db::lww_update_stmt("n1", &[db::Field::Content("stara wersja")], None, &stamp(t.content_ms), 1),
-        );
-        assert_eq!(target(&conn, "u1", "n1").content, "start\n\ndopisek #wazne");
     }
 
     /// A reader without write access is refused before any statement runs,

@@ -19,6 +19,10 @@
 
 const QUERY_OPS = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in', 'contains', 'prefix']);
 
+/// Longest `In` list a condition takes (spec `QUERY_MAX_IN_VALUES`); a
+/// longer one matches nothing.
+export const QUERY_MAX_IN_VALUES = 2048;
+
 // char -> folded text, from the spec table; null until installed.
 let foldMap = null;
 
@@ -85,11 +89,11 @@ function field(source, key, name) {
 
 function isBindRef(v) {
   return v != null && typeof v === 'object' && !Array.isArray(v)
-    && (v.kind === 'literal' || v.kind === 'bound');
+    && (v.kind === 'literal' || v.kind === 'bound' || v.kind === 'collection_field');
 }
 
-// A condition value: a BindRef resolved through `resolve`, or a plain value
-// a caller already resolved.
+// A condition value: a BindRef resolved through `resolve` (once per
+// compile, never per item), or a plain value a caller already resolved.
 function resolveValue(v, resolve) {
   if (!isBindRef(v)) return v;
   if (v.kind === 'literal') return v.value;
@@ -116,7 +120,7 @@ export function compileConditions(list, resolve) {
       op,
       value: prepared,
       folded: typeof prepared === 'string' ? foldText(prepared) : null,
-      foldedIn: op === 'in' ? prepared.map((x) => (typeof x === 'string' ? foldText(x) : null)) : null,
+      inKeys: op === 'in' ? inKeySet(prepared) : null,
     });
   }
   return { conditions, fields };
@@ -183,6 +187,32 @@ function prepareConditionValue(op, value) {
   return value;
 }
 
+// The `In` list as a set of `inKey`s, built once per compile so a 10k-item
+// filter does one lookup per item. Null (matches nothing) past the limit.
+function inKeySet(list) {
+  if (list.length > QUERY_MAX_IN_VALUES) return null;
+  const keys = new Set();
+  for (const x of list) {
+    const k = inKey(x);
+    if (k !== null) keys.add(k);
+  }
+  return keys;
+}
+
+// Equality key of a scalar under `equalValues`: text by its fold, numbers by
+// value whatever their type (a u64 decodes as BigInt, the same id from
+// local state may be a Number), booleans by value. Other kinds never match.
+function inKey(v) {
+  if (typeof v === 'string') return `s${foldText(v)}`;
+  if (typeof v === 'bigint') return `n${v}`;
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return null;
+    return Number.isInteger(v) ? `n${BigInt(v)}` : `n${v}`;
+  }
+  if (typeof v === 'boolean') return v ? 'b1' : 'b0';
+  return null;
+}
+
 // ----- comparison -----
 
 function isNumeric(v) {
@@ -238,11 +268,9 @@ function matchCondition(item, cond, folded) {
     case 'gt': { const c = compareField(item, cond, folded); return c !== null && c > 0; }
     case 'gte': { const c = compareField(item, cond, folded); return c !== null && c >= 0; }
     case 'in':
-      if (typeof v === 'string') {
-        const f = folded(item, cond.field);
-        return cond.foldedIn.some((x) => x !== null && x === f);
-      }
-      return cond.value.some((x) => equalValues(v, x));
+      if (cond.inKeys === null) return false;
+      if (typeof v === 'string') return cond.inKeys.has(`s${folded(item, cond.field)}`);
+      return v != null && cond.inKeys.has(inKey(v));
     case 'contains':
       if (Array.isArray(v)) return v.some((x) => equalValues(x, cond.value));
       return typeof v === 'string' && cond.folded !== null

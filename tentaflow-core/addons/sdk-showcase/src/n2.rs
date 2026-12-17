@@ -27,7 +27,8 @@ use ui::{
     ButtonSize, ButtonVariant, CborMap, CollectionDecl, CollectionDelta, CollectionQuery, Command,
     Component, Density, DimensionToken, EventKind, FailurePolicy, FlexAlign, FlexDirection,
     Handler, HandlerMap, Heading, I18nArg, Input, InputSize, InputType, IntoComponentError, List,
-    LocalAction, Modal, ModalSize, Overflow, PanelShell, PatchOp, PatchOpKind, QueryCondition,
+    LocalAction, Modal, ModalSize, Overflow, PanelShell, PatchOp, PatchOpKind, PersistField,
+    PersistShape, QueryCondition,
     QueryOp, SearchBox, SearchVariant, ShortcutDecl, SlotContent, SlotDecl, SlotDefault,
     SlotSemantics, SlotVisibility, Spacing, Split, SplitDivider, SplitOrientation, SplitSize,
     StateEntry, StatePath, TabItem, Tabs, TabsVariant, TemplateDecl, TestId, Text, TextStyle, Tone,
@@ -840,6 +841,7 @@ fn text(id: &str, content: BindRef, style: TextStyle) -> Built<Component> {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
 }
@@ -856,6 +858,7 @@ fn button(id: &str, key: &str, variant: ButtonVariant, on_click: Handler) -> Bui
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(id)?;
     c.handlers = Some(HandlerMap(vec![(EventKind::Click, on_click)]));
@@ -904,6 +907,7 @@ fn flex(
         }),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(id)
 }
@@ -968,6 +972,60 @@ fn tree_nodes() -> CborValue {
     )])
 }
 
+/// Every node id of [`tree_nodes`], in tree order.
+fn tree_node_ids() -> Vec<String> {
+    fn walk(nodes: &CborValue, out: &mut Vec<String>) {
+        let CborValue::Array(nodes) = nodes else { return };
+        for node in nodes {
+            let CborValue::Map(entries) = node else { continue };
+            for (key, value) in entries {
+                match (key, value) {
+                    (CborValue::Text(k), CborValue::Text(id)) if k == "id" => out.push(id.clone()),
+                    (CborValue::Text(k), children) if k == "children" => walk(children, out),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    walk(&tree_nodes(), &mut ids);
+    ids
+}
+
+/// Shapes of the persisted `__ui` paths, in the order of `UiDecl.persist`:
+/// the tab and the tree hold only their fixed ids, the split its pixel size.
+fn persist_shapes() -> Vec<PersistShape> {
+    let tree_id = || PersistShape::Enum {
+        values: tree_node_ids(),
+    };
+    vec![
+        PersistShape::Enum {
+            values: vec![TAB_LAYOUT.into(), TAB_ROWS.into(), TAB_LIMITS.into()],
+        },
+        PersistShape::Record {
+            fields: vec![
+                PersistField {
+                    key: "kind".into(),
+                    shape: PersistShape::Enum {
+                        values: vec!["px".into()],
+                    },
+                    optional: false,
+                },
+                PersistField {
+                    key: "value".into(),
+                    shape: PersistShape::Int { min: 0, max: 10_000 },
+                    optional: false,
+                },
+            ],
+        },
+        PersistShape::List {
+            max_len: 64,
+            element: std::boxed::Box::new(tree_id()),
+        },
+        tree_id(),
+    ]
+}
+
 fn header() -> Built<Component> {
     flex(
         "n2-header",
@@ -1011,6 +1069,7 @@ fn side_pane() -> Built<Component> {
         selected_id: Some(ui::bound(UI_TREE_SELECTED)),
         variant: TreeVariant::Default,
         lazy_load: false,
+        row_menu: None,
     }
     .into_component("n2-tree")?;
     tree.a11y = Some(Accessibility {
@@ -1081,6 +1140,8 @@ fn rows_toolbar() -> Built<Component> {
         shortcut_hint: None,
         on_search_action_id: None,
         lane: None,
+        size: None,
+        icon: None,
     }
     .into_component("n2-search")?;
     search.bind = Some(BindSpec::TwoWay {
@@ -1474,6 +1535,7 @@ fn static_slot(id: &str, fragment: Component) -> SlotDecl {
         cache_policy: CachePolicy::None,
         visibility: SlotVisibility::Always,
         max_payload_bytes: None,
+        owner: None,
     }
 }
 
@@ -1538,6 +1600,7 @@ pub fn build_shell(
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Hidden,
                 max_payload_bytes: None,
+                owner: None,
             },
         ],
         initial_state: vec![
@@ -1570,6 +1633,7 @@ pub fn build_shell(
                 path(UI_TREE_EXPANDED),
                 path(UI_TREE_SELECTED),
             ],
+            persist_shapes: persist_shapes(),
         }),
         templates: vec![
             TemplateDecl {
@@ -1612,6 +1676,8 @@ pub fn build_shell(
             },
         ],
         palette: None,
+        client: None,
+        client_unavailable: None,
     })
 }
 

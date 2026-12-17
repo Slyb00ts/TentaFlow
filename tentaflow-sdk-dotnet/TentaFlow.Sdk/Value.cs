@@ -222,7 +222,25 @@ public sealed class Value
 
     // -- Decoding ------------------------------------------------------------
 
-    public static Value Decode(CborReader r)
+    /// <summary>
+    /// Containers nested deeper than this are refused, the same bound as
+    /// MAX_NESTING_DEPTH of tentaflow-sdk-spec, so a payload Rust refuses is
+    /// refused here too and cannot exhaust the guest stack.
+    /// </summary>
+    public const int MaxNestingDepth = 64;
+
+    public static Value Decode(CborReader r) => Decode(r, 0);
+
+    private static int Enter(int depth)
+    {
+        if (depth >= MaxNestingDepth)
+        {
+            throw new FormatException("CBOR: nesting exceeds MaxNestingDepth");
+        }
+        return depth + 1;
+    }
+
+    private static Value Decode(CborReader r, int depth)
     {
         byte ib = r.PeekInitialByte();
         int major = ib >> 5;
@@ -239,6 +257,7 @@ public sealed class Value
             case 4:
                 {
                     int n = r.ReadArrayHeader();
+                    int inner = Enter(depth);
                     // Each element is at least one byte, so the declared count
                     // cannot legitimately exceed the bytes left. Cap the initial
                     // capacity accordingly; the List grows if the payload really
@@ -247,20 +266,21 @@ public sealed class Value
                     var items = new List<Value>(Math.Min(n, r.RemainingBytes));
                     for (int i = 0; i < n; i++)
                     {
-                        items.Add(Decode(r));
+                        items.Add(Decode(r, inner));
                     }
                     return Array(items);
                 }
             case 5:
                 {
                     int n = r.ReadMapHeader();
+                    int inner = Enter(depth);
                     // Each pair is at least two bytes; cap at RemainingBytes / 2.
                     var entries = new List<KeyValuePair<Value, Value>>(
                         Math.Min(n, r.RemainingBytes / 2));
                     for (int i = 0; i < n; i++)
                     {
-                        var k = Decode(r);
-                        var v = Decode(r);
+                        var k = Decode(r, inner);
+                        var v = Decode(r, inner);
                         entries.Add(new KeyValuePair<Value, Value>(k, v));
                     }
                     return Map(entries);

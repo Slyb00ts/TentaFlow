@@ -16,6 +16,7 @@
 // Footer action buttons in the static .open() API are tf-button elements.
 import { I18n } from '/js/i18n.js';
 import './tf-button.js';
+import { raiseOverlay, dropOverlay, shownOverlay, topOverlay, topBlocker, reachable } from './overlay-stack.js';
 
 const MODAL_SIZES = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl', 'fullscreen'];
 const MODAL_VARIANTS = ['modal', 'drawer-right', 'drawer-left', 'drawer-bottom', 'drawer-top'];
@@ -24,9 +25,90 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
   + 'select:not([disabled]), textarea:not([disabled]), [contenteditable]:not([contenteditable="false"]), '
   + '[tabindex]:not([tabindex="-1"])';
 
-// Open modals, the topmost last: only it takes Escape and keeps Tab inside.
+// Open modals in the order they opened (`_openedAt`). A modal moved to another
+// parent within one task keeps its entry; one still out of the page when the
+// task's microtask runs (`settleLeaving`) loses it, and connecting it later
+// opens it afresh.
 const openStack = [];
+// Modals closed by their attribute or taken out of the page in this task.
+// Their focus return is settled once, in one microtask, so the result does
+// not depend on the order they left in or on how each one left.
+const leaving = new Set();
+let openSeq = 0;
 let titleSeq = 0;
+// The stylesheet's layer of a dialog's backdrop, the lowest a dialog takes on
+// the overlay stack.
+const MODAL_LAYER = 9990;
+
+/** Whether a dialog is shown: nothing under it should act on a key. A dialog
+ *  of a hidden tab stays open, but takes neither keys nor focus while nobody
+ *  sees it. */
+export function modalOpen() {
+  return openStack.some(shownOverlay);
+}
+
+function lastOpened(modals) {
+  return modals.reduce((a, b) => (!a || b._openedAt > a._openedAt ? b : a), null);
+}
+
+// Modals that left in this task and have not come back.
+function leftModals() {
+  return [...leaving].filter((m) => !m.isConnected || !m.hasAttribute('open'));
+}
+
+// The return lists of `modals`, the last opened first, each element once.
+// Without the dedup a list built from lists that share entries would double
+// with every replacement.
+function chainOf(modals, head = []) {
+  const lists = [...modals].sort((a, b) => b._openedAt - a._openedAt).map((m) => m._returnList);
+  return [...new Set([...head, ...lists.flat()])];
+}
+
+// Where a modal opening now returns focus, in order of preference: the
+// element focused at the opening, then the return list of the dialog that
+// element lies in. Captured at the opening, so removing controls or dialogs
+// later, in any order, only skips entries. With focus fallen to the body,
+// the dialogs closed in this task are being replaced and the one shown under
+// it still knows its opener: their lists carry over, the last opened first.
+function returnListFor(modal, active) {
+  if (active && active !== document.body && active.isConnected && !modal.contains(active)) {
+    const holder = lastOpened([...openStack, ...leaving].filter((m) => m !== modal && m.contains(active)));
+    return chainOf(holder ? [holder] : [], [active]);
+  }
+  const under = openStack.findLast((m) => m !== modal && shownOverlay(m));
+  return chainOf([...leftModals(), under].filter((m) => m && m !== modal));
+}
+
+// Focus is restored once for the group that left in one task, from their
+// lists, the last opened first (one opened while focus was on nothing has an
+// empty list, and the one under it still knows its opener), and only where
+// no dialog or modal window still shown covers it.
+function settleLeaving() {
+  // One moved to another parent, or opened again, is not leaving.
+  const group = leftModals();
+  leaving.clear();
+  // A removed one kept its stack entry for a move that did not happen.
+  for (const m of group) {
+    const i = openStack.indexOf(m);
+    if (i >= 0) openStack.splice(i, 1);
+    dropOverlay(m);
+  }
+  if (group.length === 0) return;
+  const list = chainOf(group);
+  const active = document.activeElement;
+  const inside = !!active && group.some((m) => m.contains(active));
+  // Focus that moved elsewhere on purpose while they left stays.
+  if (active && active !== document.body && !inside) return;
+  const target = list.find(reachable);
+  if (target) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  // Nothing to return to, or it lies under a dialog still shown: focus must
+  // not stay on a control of a dialog that left.
+  if (inside && typeof active.blur === 'function') active.blur();
+  topBlocker()?._focusInto();
+}
 
 class TfModal extends HTMLElement {
   static get observedAttributes() {
@@ -43,8 +125,9 @@ class TfModal extends HTMLElement {
     this._titleEl = null;
     this._closeBtn = null;
     this._blurFrame = 0;
-    // The element focused when the modal opened; focus goes back to it.
-    this._returnFocus = null;
+    // Where focus goes back when the modal closes (`returnListFor`).
+    this._returnList = [];
+    this._openedAt = 0;
     this._onKeyDown = this._onKeyDown.bind(this);
     this._onBackdropClick = this._onBackdropClick.bind(this);
   }
@@ -56,14 +139,15 @@ class TfModal extends HTMLElement {
 
   disconnectedCallback() {
     document.removeEventListener('keydown', this._onKeyDown);
-    this._leaveStack();
     this._cancelBlur();
-    if (!this.hasAttribute('open')) return;
-    // Removed while open: focus would fall to the body. A move to another
-    // parent reconnects before the microtask and keeps it.
-    queueMicrotask(() => {
-      if (!this.isConnected) this._restoreFocus();
-    });
+    // Removed while open: its stack entry waits for the task's end, so a move
+    // to another parent keeps its place in the open order.
+    if (openStack.includes(this)) this._leave();
+  }
+
+  _leave() {
+    if (leaving.size === 0) queueMicrotask(settleLeaving);
+    leaving.add(this);
   }
 
   attributeChangedCallback(name, oldVal, newVal) {
@@ -178,36 +262,50 @@ class TfModal extends HTMLElement {
     for (const s of MODAL_SIZES) card.toggle(`tf-modal--size-${s}`, s === size);
 
     const backdrop = this._backdrop.classList;
-    const opening = isOpen && !backdrop.contains('tf-modal-backdrop--open');
-    const closing = !isOpen && backdrop.contains('tf-modal-backdrop--open');
     backdrop.toggle('tf-modal-backdrop--open', isOpen);
+    // A closed dialog is only transparent: its controls must leave the tab
+    // order and the accessibility tree, through the fade-out too.
+    this._backdrop.inert = !isOpen;
     card.toggle('tf-modal-card--open', isOpen);
     if (isOpen) {
-      document.addEventListener('keydown', this._onKeyDown);
-      if (!openStack.includes(this)) openStack.push(this);
-      if (opening) {
-        backdrop.remove('tf-modal-backdrop--blur');
-        const active = document.activeElement;
-        this._returnFocus = active && active !== document.body && !this.contains(active) ? active : null;
-        // After the task that opened it, so content added with the `open`
-        // attribute (an SDK modal's slot) is there to take focus.
-        queueMicrotask(() => this._focusInto());
+      // A detached modal (an attribute changed after its removal) never takes
+      // keys or a place on the stack; connecting it again runs this anew.
+      if (this.isConnected) {
+        document.addEventListener('keydown', this._onKeyDown);
+        if (!openStack.includes(this)) this._open();
       }
       // Also covers an open modal moved to another parent, whose pending
       // frame the disconnect cancelled.
       if (!backdrop.contains('tf-modal-backdrop--blur') && !this._blurFrame) this._deferBlur();
     } else {
       document.removeEventListener('keydown', this._onKeyDown);
-      this._leaveStack();
       // The blur stays through the fade-out; a closed backdrop is not drawn.
       this._cancelBlur();
-      if (closing) this._restoreFocus();
+      const i = openStack.indexOf(this);
+      if (i >= 0) {
+        openStack.splice(i, 1);
+        dropOverlay(this);
+        this._leave();
+      }
     }
   }
 
-  _leaveStack() {
-    const i = openStack.indexOf(this);
-    if (i >= 0) openStack.splice(i, 1);
+  // A fresh entry on the stack: opened by its attribute, or connected again
+  // after the task it was removed in.
+  _open() {
+    const active = document.activeElement;
+    // Closed and opened again in one task: the close never settled, and focus
+    // still inside (or fallen to the body) is no place to return to, so the
+    // list stays. Focus moved elsewhere on purpose makes a new one.
+    const reopened = leaving.has(this) && (!active || active === document.body || this.contains(active));
+    if (!reopened) this._returnList = returnListFor(this, active);
+    this._openedAt = ++openSeq;
+    openStack.push(this);
+    raiseOverlay(this);
+    this._backdrop.classList.remove('tf-modal-backdrop--blur');
+    // After the task that opened it, so content added with the `open`
+    // attribute (an SDK modal's slot) is there to take focus.
+    queueMicrotask(() => this._focusInto());
   }
 
   // Focusable elements of the card in document order, skipping hidden ones.
@@ -232,16 +330,6 @@ class TfModal extends HTMLElement {
     this._card.focus({ preventScroll: true });
   }
 
-  _restoreFocus() {
-    const back = this._returnFocus;
-    this._returnFocus = null;
-    if (!back || !back.isConnected || typeof back.focus !== 'function') return;
-    const active = document.activeElement;
-    // Focus that moved elsewhere on purpose while the modal closed stays.
-    if (active && active !== document.body && !this.contains(active)) return;
-    back.focus({ preventScroll: true });
-  }
-
   // The backdrop blur is a full-viewport backdrop-filter pass, which takes
   // the GPU compositor off its per-tile CoreAnimation overlays. Started in
   // the frame that answers the click, it pushes that frame past its vsync, so
@@ -264,13 +352,19 @@ class TfModal extends HTMLElement {
     this._blurFrame = 0;
   }
 
+  // Its place on the overlay stack (overlay-stack.js): the card paints
+  // inside the backdrop's layer.
+  get _layerFloor() { return MODAL_LAYER; }
+  _applyLayer(z) { this._backdrop.style.zIndex = String(z); }
+  _blocksPage() { return true; }
+
   _dismiss() {
     this.removeAttribute('open');
     this.dispatchEvent(new CustomEvent('close', { bubbles: true }));
   }
 
   _onKeyDown(e) {
-    if (openStack[openStack.length - 1] !== this) return;
+    if (topOverlay() !== this) return;
     if (e.key === 'Escape') {
       if (this.hasAttribute('no-dismiss') || e.defaultPrevented) return;
       e.preventDefault();

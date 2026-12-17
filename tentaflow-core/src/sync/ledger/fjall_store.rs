@@ -47,6 +47,7 @@ const RETENTION_ROW: u8 = b'r';
 const RETENTION_UNKEYED: u8 = b'u';
 const RETENTION_CANDIDATE: u8 = b'p';
 const RETENTION_INBOX_CURSOR: u8 = b'i';
+const RETENTION_FILE_CANDIDATE: u8 = b'f';
 const META_EPOCH_KEY: &[u8] = b"baseline_epoch";
 const META_ENVIRONMENT_KEY: &[u8] = b"node_environment";
 const META_HLC_KEY: &[u8] = b"hlc_state";
@@ -942,6 +943,36 @@ impl FjallSyncLedgerStore {
     pub fn remove_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
         self.retention
             .remove(retention_key(RETENTION_CANDIDATE, op_id.as_bytes()))?;
+        Ok(())
+    }
+
+    /// Queues a chunk or manifest of an addon file; it is compacted once its
+    /// file is deleted, or settled everywhere and old enough.
+    pub fn add_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()),
+            Vec::<u8>::new(),
+        )?;
+        Ok(())
+    }
+
+    /// Queued addon file operations, oldest key first.
+    pub fn file_compaction_candidates(&self, limit: usize) -> LedgerResult<Vec<OperationId>> {
+        let mut out = Vec::new();
+        for item in self
+            .retention
+            .prefix(retention_key(RETENTION_FILE_CANDIDATE, &[]))
+            .take(limit)
+        {
+            let key = item.key()?;
+            out.push(operation_id_from_bytes(&key[2..])?);
+        }
+        Ok(out)
+    }
+
+    pub fn remove_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention
+            .remove(retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()))?;
         Ok(())
     }
 

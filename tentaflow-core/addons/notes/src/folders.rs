@@ -138,7 +138,11 @@ pub fn subtree(parents: &[(String, Option<String>)], root: &str) -> Vec<String> 
 
 /// Whether making `new_parent` the parent of `id` would put `id` under
 /// itself. Pure - unit-tested.
-pub fn would_cycle(parents: &[(String, Option<String>)], id: &str, new_parent: Option<&str>) -> bool {
+pub fn would_cycle(
+    parents: &[(String, Option<String>)],
+    id: &str,
+    new_parent: Option<&str>,
+) -> bool {
     match new_parent {
         None => false,
         Some(p) => subtree(parents, id).iter().any(|s| s == p),
@@ -163,8 +167,8 @@ pub fn ancestors(parents: &[(String, Option<String>)], id: &str) -> Vec<String> 
     out
 }
 
-/// Nested tree value: `[{id, name, count, children: [...]}]`, siblings by
-/// position then id. Pure - unit-tested.
+/// Nested tree value: `[{id, name, count, icon, children: [...]}]`, siblings
+/// by position then id; `count` covers the folder's whole subtree. Pure - unit-tested.
 pub fn tree_value(folders: &[Folder]) -> CborValue {
     let mut children: BTreeMap<Option<&str>, Vec<&Folder>> = BTreeMap::new();
     for f in folders {
@@ -181,47 +185,133 @@ pub fn tree_value(folders: &[Folder]) -> CborValue {
         .filter(|f| f.parent_id.as_deref().is_none_or(|p| !known.contains(p)))
         .collect();
     roots.sort_by(|a, b| (&a.position, &a.id).cmp(&(&b.position, &b.id)));
-    fn node(f: &Folder, children: &BTreeMap<Option<&str>, Vec<&Folder>>, depth: usize) -> CborValue {
+    // The count of a folder is its own notes plus its whole subtree's (N01
+    // "Praca 1 580"), summed on the way back up: no query per node.
+    fn node(
+        f: &Folder,
+        children: &BTreeMap<Option<&str>, Vec<&Folder>>,
+        depth: usize,
+    ) -> (CborValue, u64) {
         let text = |s: &str| CborValue::Text(s.into());
-        let kids = if depth > 64 {
-            Vec::new()
+        let (kids, below): (Vec<CborValue>, u64) = if depth > 64 {
+            (Vec::new(), 0)
         } else {
             children
                 .get(&Some(f.id.as_str()))
-                .map(|l| l.iter().map(|c| node(c, children, depth + 1)).collect())
+                .map(|l| {
+                    l.iter().map(|c| node(c, children, depth + 1)).fold(
+                        (Vec::new(), 0),
+                        |(mut v, sum), (n, c)| {
+                            v.push(n);
+                            (v, sum + c)
+                        },
+                    )
+                })
                 .unwrap_or_default()
         };
-        // The tree renderer shows `label` only, so the count rides in it.
-        let count = f.note_count.max(0);
-        let label = if count > 0 {
-            format!("{} ({count})", f.name)
-        } else {
-            f.name.clone()
-        };
-        CborValue::Map(vec![
+        let total = f.note_count.max(0) as u64 + below;
+        let value = CborValue::Map(vec![
             (text("id"), text(&f.id)),
-            (text("label"), text(&label)),
+            (text("label"), text(&f.name)),
             (text("name"), text(&f.name)),
-            (text("count"), CborValue::U64(f.note_count.max(0) as u64)),
+            (text("count"), CborValue::U64(total)),
+            // The icon set has no open-folder glyph, so an expanded node
+            // keeps the same one.
+            (
+                text("icon"),
+                CborValue::Map(vec![
+                    (text("kind"), text("named")),
+                    (text("name"), text("folder")),
+                ]),
+            ),
             (text("children"), CborValue::Array(kids)),
-        ])
+        ]);
+        (value, total)
     }
-    CborValue::Array(roots.iter().map(|f| node(f, &children, 0)).collect())
+    CborValue::Array(roots.iter().map(|f| node(f, &children, 0).0).collect())
 }
 
 /// Items of the folders collection in tree order, at most
-/// [`COLLECTION_MAX`]: `{id, title, count}` with `title` = "A / B / C".
+/// [`COLLECTION_MAX`]: `{id, title, name, count, subtree}` with `title` =
+/// "A / B / C", `name` = "C" and `subtree` = the folder's id and every
+/// descendant's, which the note list matches `folder_id` against (a folder
+/// lists its whole subtree, N01).
 /// Pure - unit-tested.
 pub fn collection_items(folders: &[Folder]) -> Vec<CborValue> {
-    let parents: Vec<(String, Option<String>)> = folders
+    let paths = paths(folders);
+    let subtrees = subtrees(folders);
+    let direct: HashMap<&str, u64> = folders
         .iter()
-        .map(|f| (f.id.clone(), f.parent_id.clone()))
+        .map(|f| (f.id.as_str(), f.note_count.max(0) as u64))
         .collect();
-    let names: HashMap<&str, &str> = folders.iter().map(|f| (f.id.as_str(), f.name.as_str())).collect();
     let text = |s: &str| CborValue::Text(s.into());
     folders
         .iter()
         .take(COLLECTION_MAX as usize)
+        .map(|f| {
+            let subtree_ids = subtrees.get(f.id.as_str());
+            let total: u64 = subtree_ids
+                .map(|ids| ids.iter().filter_map(|id| direct.get(id)).sum())
+                .unwrap_or_else(|| f.note_count.max(0) as u64);
+            CborValue::Map(vec![
+                (text("id"), text(&f.id)),
+                (
+                    text("title"),
+                    text(paths.get(&f.id).map_or(f.name.as_str(), String::as_str)),
+                ),
+                (text("name"), text(&f.name)),
+                (text("count"), CborValue::U64(total)),
+                (
+                    text("subtree"),
+                    CborValue::Array(
+                        subtree_ids
+                            .map(|ids| ids.iter().map(|id| text(id)).collect())
+                            .unwrap_or_default(),
+                    ),
+                ),
+            ])
+        })
+        .collect()
+}
+
+/// Every folder's id with the ids of its whole subtree (itself first),
+/// from the parent links alone: each folder is added to itself and to every
+/// ancestor on its way up. A cycle cannot loop: the walk stops at depth 64,
+/// like the tree.
+fn subtrees(folders: &[Folder]) -> HashMap<&str, Vec<&str>> {
+    let parent: HashMap<&str, Option<&str>> = folders
+        .iter()
+        .map(|f| (f.id.as_str(), f.parent_id.as_deref()))
+        .collect();
+    let mut out: HashMap<&str, Vec<&str>> = folders
+        .iter()
+        .map(|f| (f.id.as_str(), vec![f.id.as_str()]))
+        .collect();
+    for f in folders {
+        let mut at = f.parent_id.as_deref();
+        let mut depth = 0;
+        while let Some(p) = at.filter(|p| *p != f.id && depth < 64) {
+            let Some(ids) = out.get_mut(p) else { break };
+            ids.push(&f.id);
+            at = parent.get(p).copied().flatten();
+            depth += 1;
+        }
+    }
+    out
+}
+
+/// Every folder's path from the root, "A / B / C", by id.
+pub fn paths(folders: &[Folder]) -> HashMap<String, String> {
+    let parents: Vec<(String, Option<String>)> = folders
+        .iter()
+        .map(|f| (f.id.clone(), f.parent_id.clone()))
+        .collect();
+    let names: HashMap<&str, &str> = folders
+        .iter()
+        .map(|f| (f.id.as_str(), f.name.as_str()))
+        .collect();
+    folders
+        .iter()
         .map(|f| {
             let mut path: Vec<&str> = ancestors(&parents, &f.id)
                 .iter()
@@ -229,11 +319,7 @@ pub fn collection_items(folders: &[Folder]) -> Vec<CborValue> {
                 .collect();
             path.reverse();
             path.push(&f.name);
-            CborValue::Map(vec![
-                (text("id"), text(&f.id)),
-                (text("title"), text(&path.join(" / "))),
-                (text("count"), CborValue::U64(f.note_count.max(0) as u64)),
-            ])
+            (f.id.clone(), path.join(" / "))
         })
         .collect()
 }
@@ -324,7 +410,10 @@ pub fn send_tree_to(owner: &str) {
     let (clock, folders) = match clock_and_tree(owner) {
         Ok(f) => f,
         Err(e) => {
-            log::warn(&format!("notes: folder tree of '{owner}' not read: {}", e.log_text()));
+            log::warn(&format!(
+                "notes: folder tree of '{owner}' not read: {}",
+                e.log_text()
+            ));
             return;
         }
     };
@@ -386,6 +475,19 @@ pub fn check_destination(ctx: &UserCtx, folder: Option<&str>) -> Result<(), Note
     match folder {
         None => Ok(()),
         Some(id) => owned_live(ctx, id),
+    }
+}
+
+/// A draft can outlive its destination. A storage error must not silently
+/// move it to the root.
+pub fn draft_destination<'a>(
+    ctx: &UserCtx,
+    folder: Option<&'a str>,
+) -> Result<Option<&'a str>, NotesError> {
+    match check_destination(ctx, folder) {
+        Ok(()) => Ok(folder),
+        Err(NotesError::FolderMissing) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -509,7 +611,8 @@ pub fn create(ctx: &UserCtx, parent: Option<&str>, name: &str) -> Result<String,
     let org = crate::db::org_id()?;
     let stamp = owner_stamp(&ctx.user_id)?;
     let (sql, params) = insert_stmt(&id, &org, &ctx.user_id, parent, &name, &position, &stamp);
-    run_transaction(&[(sql.to_string(), params)]).map_err(|e| NotesError::internal("folder write", e))?;
+    run_transaction(&[(sql.to_string(), params)])
+        .map_err(|e| NotesError::internal("folder write", e))?;
     Ok(id)
 }
 
@@ -535,8 +638,12 @@ pub fn move_folder(ctx: &UserCtx, id: &str, new_parent: Option<&str>) -> Result<
     }
     let position = append_position(ctx, new_parent)?;
     let stamp = owner_stamp(&ctx.user_id)?;
-    run_transaction(&[update_stmt(id, &[FolderField::Place(new_parent, &position)], &stamp)])
-        .map_err(|e| NotesError::internal("folder write", e))
+    run_transaction(&[update_stmt(
+        id,
+        &[FolderField::Place(new_parent, &position)],
+        &stamp,
+    )])
+    .map_err(|e| NotesError::internal("folder write", e))
 }
 
 /// Moves the acting user's note into `folder` (`None` = root).
@@ -553,11 +660,56 @@ pub fn move_note(ctx: &UserCtx, note_id: &str, folder: Option<&str>) -> Result<(
     run_transaction(&[crate::db::lww_update_stmt(
         note_id,
         &[crate::db::Field::Folder(folder)],
-        None,
         &stamp,
         stamp.ms / 1000,
     )])
     .map_err(|e| NotesError::internal("note write", e))
+}
+
+/// A second panel may win the first edit before the creating panel supplies
+/// its folder. Guard the write itself against a concurrent manual move.
+fn initial_folder_stmt(
+    ctx: &UserCtx,
+    id: &str,
+    folder: &str,
+    stamp: &Stamp,
+) -> (String, Vec<SqlValue>) {
+    let (mut sql, mut params) = crate::db::lww_update_stmt(
+        id,
+        &[crate::db::Field::Folder(Some(folder))],
+        stamp,
+        stamp.ms / 1000,
+    );
+    sql.push_str(" AND owner_user_id = ? AND deleted_at IS NULL AND purged_at IS NULL \
+                  AND folder_id IS NULL AND folder_ms = content_ms AND folder_by = content_by \
+                  AND EXISTS (SELECT 1 FROM folders WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL)");
+    params.extend([
+        SqlValue::String(ctx.user_id.clone()),
+        SqlValue::String(folder.into()),
+        SqlValue::String(ctx.user_id.clone()),
+    ]);
+    (sql, params)
+}
+
+pub fn place_draft(ctx: &UserCtx, id: &str, folder: &str) -> Result<(), NotesError> {
+    let Some(row) = sql_query_one(
+        "SELECT folder_ms FROM notes WHERE id = ? AND owner_user_id = ? AND folder_id IS NULL \
+         AND deleted_at IS NULL AND purged_at IS NULL \
+         AND folder_ms = content_ms AND folder_by = content_by",
+        &[
+            SqlValue::String(id.into()),
+            SqlValue::String(ctx.user_id.clone()),
+        ],
+    )
+    .map_err(|e| NotesError::internal("draft folder read", e))?
+    else {
+        return Ok(());
+    };
+    let stamp = crate::db::next_stamp(
+        crate::db::now_unix_ms() as i64,
+        &[row[0].as_i64().unwrap_or_default()],
+    )?;
+    run_transaction(&[initial_folder_stmt(ctx, id, folder, &stamp)])
 }
 
 /// What a folder delete trashed.
@@ -719,10 +871,29 @@ mod tests {
     #[test]
     fn tree_counts_live_notes_and_nests_children() {
         let conn = testdb::migrated();
-        for (id, parent, pos) in [("a", None, "i"), ("b", Some("a"), "i"), ("z", None, "r"), ("t", None, "a")] {
-            testdb::exec(&conn, &insert_stmt(id, "o", "u1", parent, &id.to_uppercase(), pos, &st(1_000, "a")));
+        for (id, parent, pos) in [
+            ("a", None, "i"),
+            ("b", Some("a"), "i"),
+            ("z", None, "r"),
+            ("t", None, "a"),
+        ] {
+            testdb::exec(
+                &conn,
+                &insert_stmt(
+                    id,
+                    "o",
+                    "u1",
+                    parent,
+                    &id.to_uppercase(),
+                    pos,
+                    &st(1_000, "a"),
+                ),
+            );
         }
-        testdb::exec(&conn, &insert_stmt("x", "o", "u2", None, "Cudzy", "i", &st(1_000, "a")));
+        testdb::exec(
+            &conn,
+            &insert_stmt("x", "o", "u2", None, "Cudzy", "i", &st(1_000, "a")),
+        );
         conn.execute_batch(
             "UPDATE folders SET deleted_at = 1 WHERE id = 't';
              INSERT INTO notes (id, org_id, owner_user_id, created_at, updated_at, folder_id) VALUES
@@ -732,25 +903,46 @@ mod tests {
         .unwrap();
         let tree = parse_tree(&testdb::list_rows(&conn, &tree_list("u1")));
         assert_eq!(
-            tree.iter().map(|f| (f.id.as_str(), f.note_count)).collect::<Vec<_>>(),
+            tree.iter()
+                .map(|f| (f.id.as_str(), f.note_count))
+                .collect::<Vec<_>>(),
             vec![("a", 1), ("b", 1), ("z", 0)]
         );
         let value = tree_value(&tree);
-        let CborValue::Array(roots) = value else { panic!() };
+        let CborValue::Array(roots) = value else {
+            panic!()
+        };
         assert_eq!(roots.len(), 2);
-        let CborValue::Map(a) = &roots[0] else { panic!() };
+        let CborValue::Map(a) = &roots[0] else {
+            panic!()
+        };
         let field = |m: &[(CborValue, CborValue)], k: &str| {
             m.iter()
                 .find(|(key, _)| *key == CborValue::Text(k.into()))
                 .map(|(_, v)| v.clone())
                 .unwrap()
         };
-        let CborValue::Array(kids) = field(a, "children") else { panic!() };
+        let CborValue::Array(kids) = field(a, "children") else {
+            panic!()
+        };
         assert_eq!(kids.len(), 1);
-        // The renderer shows the label: the count only when there is one.
-        assert_eq!(field(a, "label"), CborValue::Text("A (1)".into()));
-        let CborValue::Map(z) = &roots[1] else { panic!() };
-        assert_eq!(field(z, "label"), CborValue::Text("Z".into()));
+        assert_eq!(field(a, "label"), CborValue::Text("A".into()));
+        // Its own note plus the one in its subfolder `b`.
+        assert_eq!(field(a, "count"), CborValue::U64(2));
+        // The list of `a` matches the notes of `a` and `b` (one condition).
+        let items = collection_items(&tree);
+        let CborValue::Map(item) = &items[0] else {
+            panic!()
+        };
+        assert_eq!(field(item, "id"), CborValue::Text("a".into()));
+        assert_eq!(field(item, "count"), CborValue::U64(2));
+        assert_eq!(
+            field(item, "subtree"),
+            CborValue::Array(vec![
+                CborValue::Text("a".into()),
+                CborValue::Text("b".into())
+            ])
+        );
     }
 
     /// Folder writes move the change clock, so the tick sends the owner the
@@ -759,11 +951,22 @@ mod tests {
     fn folder_writes_move_the_clock() {
         let conn = testdb::migrated();
         let before = testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock");
-        testdb::exec(&conn, &insert_stmt("a", "o", "u1", None, "A", "i", &st(1_000, "a")));
-        conn.execute("UPDATE folders SET name = 'A' WHERE id = 'a'", []).unwrap();
-        assert_eq!(testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock"), before + 1);
-        conn.execute("UPDATE folders SET name = 'B' WHERE id = 'a'", []).unwrap();
-        assert_eq!(testdb::scalar_i64(&conn, "SELECT feed_seq FROM folders"), before + 2);
+        testdb::exec(
+            &conn,
+            &insert_stmt("a", "o", "u1", None, "A", "i", &st(1_000, "a")),
+        );
+        conn.execute("UPDATE folders SET name = 'A' WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(
+            testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_clock"),
+            before + 1
+        );
+        conn.execute("UPDATE folders SET name = 'B' WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(
+            testdb::scalar_i64(&conn, "SELECT feed_seq FROM folders"),
+            before + 2
+        );
     }
 
     #[test]
@@ -780,6 +983,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn late_creation_places_only_an_untouched_root_note() {
+        let conn = testdb::migrated();
+        let ctx = UserCtx {
+            user_id: "u1".into(),
+            display_name: String::new(),
+            group_ids: vec![],
+        };
+        testdb::exec(
+            &conn,
+            &insert_stmt("f", "o", "u1", None, "F", "i", &st(100, "a")),
+        );
+        testdb::exec(
+            &conn,
+            &crate::db::insert_note_stmt("n", "o", "u1", None, &[], &st(100, "a")),
+        );
+        let delayed = initial_folder_stmt(&ctx, "n", "f", &st(500, "b"));
+        assert_eq!(testdb::exec(&conn, &delayed), 1);
+        assert_eq!(
+            testdb::strings(&conn, "SELECT folder_id FROM notes"),
+            vec!["f"]
+        );
+        testdb::exec(
+            &conn,
+            &crate::db::lww_update_stmt("n", &[crate::db::Field::Folder(None)], &st(600, "a"), 1),
+        );
+        assert_eq!(
+            testdb::exec(&conn, &initial_folder_stmt(&ctx, "n", "f", &st(700, "b"))),
+            0
+        );
+    }
+
     /// Rename, move and trash of one folder made on two nodes - also in the
     /// same millisecond - end the same in either order, per part, and a
     /// losing write still matches its row.
@@ -787,7 +1022,11 @@ mod tests {
     fn folder_writes_converge_in_any_order() {
         let a = vec![
             update_stmt("f", &[FolderField::Name("Z węzła A")], &st(5_000, "node-a")),
-            update_stmt("f", &[FolderField::Place(Some("p1"), "k")], &st(6_000, "node-a")),
+            update_stmt(
+                "f",
+                &[FolderField::Place(Some("p1"), "k")],
+                &st(6_000, "node-a"),
+            ),
             update_stmt("f", &[FolderField::Trash(Some(5))], &st(5_000, "node-a")),
         ];
         let b = vec![
@@ -798,7 +1037,10 @@ mod tests {
         let mut ends = Vec::new();
         for order in [[&a, &b], [&b, &a]] {
             let conn = testdb::migrated();
-            testdb::exec(&conn, &insert_stmt("f", "o", "u1", None, "F", "i", &st(1_000, "c")));
+            testdb::exec(
+                &conn,
+                &insert_stmt("f", "o", "u1", None, "F", "i", &st(1_000, "c")),
+            );
             for stmts in order {
                 for stmt in stmts.iter() {
                     assert_eq!(testdb::exec(&conn, stmt), 1, "no ordering gap");

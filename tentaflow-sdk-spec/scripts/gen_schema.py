@@ -43,8 +43,8 @@ HANDLERS_OVERRIDES = {
     "Pagination": ("change",),
     # §4 Data
     "Table": ("row_click", "row_double_click", "selection_change"),
-    "List": ("item_click",),
-    "Tree": ("expand", "collapse", "select"),
+    "List": ("item_click", "item_aux_click"),
+    "Tree": ("expand", "collapse", "select", "context_menu"),
     "Chip": ("click", "remove"),
     "Tag": ("click",),
     "LineChart": ("point_hover", "range_select"),
@@ -93,6 +93,7 @@ HANDLERS_OVERRIDES = {
     "LiveCameraTile": ("click", "fullscreen"),
     "MapView": ("click", "marker_click", "zoom_end", "pan_end"),
     "CodeEditor": ("change", "blur", "save_shortcut"),
+    "RichEditor": ("item_click",),
     "Audio": ("play", "pause", "ended"),
     "ImageGallery": ("image_click",),
     "StepProgress": ("step_click",),

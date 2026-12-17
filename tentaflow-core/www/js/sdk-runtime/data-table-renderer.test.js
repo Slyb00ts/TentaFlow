@@ -702,14 +702,6 @@ test('Table row_expandable=true bez expanded_row_template_id throws', () => {
   }))));
 });
 
-test('Table column invalid grammar id throws', () => {
-  setup();
-  const engine = makeEngine();
-  assertThrows(() => engine.render(comp(TABLE_TAG, tableFields({
-    columns: [col({ id: 'Bad ID!' })],
-  }))));
-});
-
 test('Table column invalid width.kind throws', () => {
   setup();
   const engine = makeEngine();

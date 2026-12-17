@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | Tier | 0 (MVP) |
-| HTML | `.icon` (element utility, nie custom element) - bazowa reguła w `tentaflow-core/www/css/style.css:210-221`, zdublowana w `controls.css:2835-2844` (potrzebna wewnątrz shadow DOM - zobacz „Zachowanie”). Sprite źródłowy: `<svg data-role="sprite">` w `index.html`, 130 symboli `<symbol id="i-*">`. |
+| HTML | `.icon` (element utility, nie custom element) - bazowa reguła w `tentaflow-core/www/css/style.css:210-221`, zdublowana w `controls.css:2835-2844` (potrzebna wewnątrz shadow DOM - zobacz „Zachowanie”). Sprite źródłowy: `<svg data-role="sprite">` w `index.html`, 221 symboli `<symbol id="i-*">`, wspólny z protokołem addonów. |
 | Protokół addonów | `IconRef` (inline struct, nie ma własnego tagu) - `docs/ADDON_UI_COMPONENT_CATALOG_v1.md` §217-219. `IconButton` `0x0402` - §2569-2584. |
 | Natywny (TentaEngine) | `tenta_ui_widgets::Icon` / `tenta_ui_widgets::IconButton` - status: planowany |
 | Status dokumentu | draft |
 
-Ikona to `<svg class="icon"><use href="#i-nazwa"/></svg>` odwołujący się do sprite'a - nigdy plik SVG osobno, nigdy font ikon, nigdy emoji. Zobacz [foundations/iconography.md](../foundations/iconography.md) po pełną listę 130 symboli i zasady dodawania nowych. Ten dokument opisuje tylko wymiary/stroke i wzorzec „icon button”.
+Ikona to `<svg class="icon"><use href="#i-nazwa"/></svg>` odwołujący się do sprite'a - nigdy plik SVG osobno, nigdy font ikon, nigdy emoji. Zobacz [foundations/iconography.md](../foundations/iconography.md) po listę symboli i zasady dodawania nowych. Ten dokument opisuje tylko wymiary/stroke i wzorzec „icon button”.
 
 ## Anatomia
 
@@ -41,7 +41,7 @@ Icon button (przycisk tylko-ikona, wzorzec `.btn-icon` / protokół `IconButton`
 | `.icon-lg` | 20×20 | nagłówki sekcji, karty statystyk |
 | `.icon-xl` | 24×24 | puste stany, duże akcje, nagłówki modali |
 | `IconRef { kind: "named" }` | odwołanie po nazwie z `IconName` + `IconSize` + `Tone` | addon renderujący ikonę z tokenami zamiast surowego SVG |
-| `IconRef { kind: "asset" }` | zewnętrzny obraz (`signed_url_ref`) zamiast symbolu ze sprite'a | ikony dostawców/integracji spoza zestawu 130 symboli |
+| `IconRef { kind: "asset" }` | zewnętrzny obraz (`signed_url_ref`) zamiast symbolu ze sprite'a | ikony dostawców/integracji spoza sprite'a |
 
 ## Rozmiary
 

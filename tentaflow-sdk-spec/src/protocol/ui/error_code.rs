@@ -49,6 +49,14 @@ pub enum ErrorCode {
     /// A newer call of the same action on the same connection replaced this
     /// one on a `latest` or `stream` lane; its messages were not applied.
     ActionSuperseded = 0x1207,
+    /// A server-function call with an idempotency key whose first execution
+    /// is still running.
+    CallInProgress = 0x1208,
+    /// An idempotency key outside the window Core still accepts keys from.
+    StaleIdempotencyKey = 0x1209,
+    /// The call waited in its lane queue past `LANE_QUEUE_WAIT_MAX` and was
+    /// dropped without running.
+    QueueWaitExpired = 0x120A,
 
     // Sandbox (0x1300–0x13FF)
     SlotOwnershipViolation = 0x1301,
@@ -133,6 +141,9 @@ impl ErrorCode {
             0x1205 => Self::RevisionMismatch,
             0x1206 => Self::SnapshotRequired,
             0x1207 => Self::ActionSuperseded,
+            0x1208 => Self::CallInProgress,
+            0x1209 => Self::StaleIdempotencyKey,
+            0x120A => Self::QueueWaitExpired,
             0x1301 => Self::SlotOwnershipViolation,
             0x1302 => Self::PathOwnershipViolation,
             0x1303 => Self::ReservedNamespace,

@@ -13,6 +13,8 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -26,7 +28,6 @@ const RADIO_ORIENTATIONS = new Set(['horizontal', 'vertical']);
 const RADIO_CARD_VARIANTS = new Set(['default', 'compact', 'feature']);
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
 const BADGE_VARIANTS = new Set(['solid', 'soft', 'outline', 'pulse', 'dot']);
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 const INLINE_BADGE_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
 function requireEnum(v, set, ctx) {
@@ -132,7 +133,7 @@ function parseRadioOption(raw, ctx) {
   return { value, label, hint, disabled };
 }
 
-function parseInlineBadge(raw, ctx) {
+export function parseInlineBadge(raw, ctx) {
   if (!Array.isArray(raw)) throw new TypeError(`${ctx}: InlineBadge must be FieldMap`);
   const seen = new Set();
   let variant, tone, label = null, count = null, icon = null, pulse;
@@ -247,18 +248,8 @@ function renderRadioGroup(component, ctx) {
   if (!Array.isArray(optionsRaw)) {
     throw new TypeError('RadioGroup.options: expected Array<RadioOption>');
   }
-  if (optionsRaw.length === 0) {
-    throw new TypeError('RadioGroup.options must be non-empty');
-  }
+  checkLimits('RadioGroup', { options: optionsRaw });
   const options = optionsRaw.map((o, i) => parseRadioOption(o, `RadioGroup.options[${i}]`));
-  const seenVals = new Set();
-  for (const opt of options) {
-    const key = `${opt.value.tag}:${opt.value.value}`;
-    if (seenVals.has(key)) {
-      throw new TypeError(`RadioGroup.options contains duplicate value ${key}`);
-    }
-    seenVals.add(key);
-  }
   const orientation = requireEnum(ctx.readField(component.fields, 2), RADIO_ORIENTATIONS, 'RadioGroup.orientation');
   const labelBind = ctx.readField(component.fields, 3);
   const density = requireEnum(ctx.readField(component.fields, 4), DENSITIES, 'RadioGroup.density');
@@ -286,7 +277,7 @@ function renderRadioGroup(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('RadioGroup.a11y.label must resolve to non-blank string');
+      throw new DisplayError('RadioGroup.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -346,20 +337,9 @@ function renderRadioCardGroup(component, ctx) {
   if (!Array.isArray(optionsRaw)) {
     throw new TypeError('RadioCardGroup.options: expected Array<RadioCardOption>');
   }
-  if (optionsRaw.length === 0) {
-    throw new TypeError('RadioCardGroup.options must be non-empty');
-  }
   const options = optionsRaw.map((o, i) => parseRadioCardOption(o, `RadioCardGroup.options[${i}]`));
-  const seenVals = new Set();
-  for (const opt of options) {
-    const key = `${opt.value.tag}:${opt.value.value}`;
-    if (seenVals.has(key)) {
-      throw new TypeError(`RadioCardGroup.options contains duplicate value ${key}`);
-    }
-    seenVals.add(key);
-  }
   const columns = requireU8(ctx.readField(component.fields, 2), 'RadioCardGroup.columns');
-  if (columns === 0) throw new TypeError('RadioCardGroup.columns must be > 0');
+  checkLimits('RadioCardGroup', { options: optionsRaw, columns });
   const variant = requireEnum(ctx.readField(component.fields, 3), RADIO_CARD_VARIANTS, 'RadioCardGroup.variant');
 
   const group = document.createElement('tf-radio-group');
@@ -373,7 +353,7 @@ function renderRadioCardGroup(component, ctx) {
   }
   const initial = resolveBindRef(component.a11y.label, ctx.store);
   if (typeof initial !== 'string' || initial.trim().length === 0) {
-    throw new TypeError('RadioCardGroup.a11y.label must resolve to non-blank string');
+    throw new DisplayError('RadioCardGroup.a11y.label must resolve to non-blank string');
   }
   const applyAria = () => {
     const v = resolveBindRef(component.a11y.label, ctx.store);

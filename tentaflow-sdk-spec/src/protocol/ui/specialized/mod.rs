@@ -22,7 +22,7 @@ pub use log::VirtualizedLog;
 pub use map::MapView;
 pub use media::{Audio, AudioCapture, LiveCameraTile, VideoStream};
 pub use telemetry::{FpsCounter, Stopwatch};
-pub use text_io::{CodeEditor, Terminal};
+pub use text_io::{CodeEditor, DocHistory, RichEditor, Terminal};
 pub use wizard::StepProgress;
 
 #[cfg(test)]

@@ -5379,6 +5379,9 @@ name = "fastrand"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
+dependencies = [
+ "getrandom 0.2.17",
+]
 
 [[package]]
 name = "fax"
@@ -11774,6 +11777,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.11.0",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "pulley-interpreter"
 version = "46.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13627,10 +13641,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "smallvec"
-version = "1.15.2"
+name = "smallstr"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
+checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
+dependencies = [
+ "smallvec",
+]
+
+[[package]]
+name = "smallvec"
+version = "1.16.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 dependencies = [
  "serde",
 ]
@@ -14533,6 +14556,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-addon-macros"
+version = "0.1.0"
+dependencies = [
+ "minicbor",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+ "tentaflow-sdk-spec",
+]
+
+[[package]]
 name = "tentaflow-addon-malicious"
 version = "1.0.0"
 dependencies = [
@@ -14561,9 +14595,13 @@ dependencies = [
 name = "tentaflow-addon-notes"
 version = "0.4.0"
 dependencies = [
+ "hex",
+ "hmac 0.13.0",
  "minicbor",
  "rusqlite",
+ "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tentaflow-addon-sdk",
  "tentaflow-sdk-spec",
 ]
@@ -14601,10 +14639,16 @@ name = "tentaflow-addon-sdk"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.4.3",
  "minicbor",
  "serde",
  "serde_json",
+ "tentaflow-addon-macros",
+ "tentaflow-addon-wasm-check",
  "tentaflow-sdk-spec",
+ "wasm-encoder 0.251.0",
+ "wasmi",
+ "wasmparser 0.251.0",
 ]
 
 [[package]]
@@ -14637,6 +14681,7 @@ dependencies = [
 name = "tentaflow-addon-template"
 version = "0.1.1"
 dependencies = [
+ "minicbor",
  "serde",
  "serde_json",
  "tentaflow-addon-sdk",
@@ -14653,6 +14698,19 @@ dependencies = [
  "serde_json",
  "tentaflow-addon-sdk",
  "tentaflow-sdk-spec",
+]
+
+[[package]]
+name = "tentaflow-addon-wasm-check"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tentaflow-sdk-spec",
+ "toml 1.1.2+spec-1.1.0",
+ "wasm-encoder 0.251.0",
+ "wasmi",
+ "wasmparser 0.251.0",
+ "wat",
 ]
 
 [[package]]
@@ -14853,11 +14911,13 @@ dependencies = [
  "sysinfo 0.39.5",
  "tar",
  "tempfile",
+ "tentaflow-addon-wasm-check",
  "tentaflow-bus",
  "tentaflow-hardware",
  "tentaflow-macros",
  "tentaflow-protocol",
  "tentaflow-quantum",
+ "tentaflow-richdoc",
  "tentaflow-sdk-spec",
  "tentaflow-slam",
  "tentaflow-transport",
@@ -14880,9 +14940,12 @@ dependencies = [
  "urlencoding",
  "uuid",
  "walkdir",
+ "wasm-encoder 0.251.0",
  "wasmi",
+ "wasmparser 0.251.0",
  "wasmtime",
  "wasmtime-wasi",
+ "wat",
  "wgpu",
  "which 8.0.4",
  "windows",
@@ -14891,6 +14954,7 @@ dependencies = [
  "wiremock",
  "x25519-dalek",
  "x509-parser 0.18.1",
+ "yrs",
  "zeroize",
  "zip 8.6.0",
  "zstd 0.13.3",
@@ -15054,6 +15118,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "wgpu",
+]
+
+[[package]]
+name = "tentaflow-richdoc"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.18",
+ "yrs",
 ]
 
 [[package]]
@@ -18921,6 +18997,24 @@ dependencies = [
  "quote",
  "syn 2.0.118",
  "synstructure",
+]
+
+[[package]]
+name = "yrs"
+version = "0.28.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
+dependencies = [
+ "arc-swap",
+ "async-lock",
+ "async-trait",
+ "dashmap 6.2.1",
+ "fastrand",
+ "serde",
+ "serde_json",
+ "smallstr",
+ "smallvec",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

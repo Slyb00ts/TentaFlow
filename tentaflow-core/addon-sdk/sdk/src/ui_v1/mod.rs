@@ -14,6 +14,9 @@ pub mod components_g;
 
 pub use components_g::*;
 
+// The client build imports only `tentaflow_client`: a browser module renders
+// through `ClientCx::render`, never through these host functions.
+#[cfg(not(feature = "client"))]
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
     /// ABI: (cbor_ptr, cbor_len) -> 0 on success, negative AbiError code
@@ -64,6 +67,7 @@ impl std::error::Error for UiRenderError {}
 /// `ui_state` holds the `__ui` values the page kept for the panel (its
 /// persisted paths, read with [`panel_ui_value`]): render the restored view
 /// - the active tab's content - in this same open reply.
+#[cfg(not(feature = "client"))]
 pub fn panel_open_context(ctx_ptr: i32, ctx_len: i32) -> Option<PanelOpenContext> {
     if ctx_ptr <= 0 || ctx_len <= 0 {
         return None;
@@ -93,6 +97,7 @@ pub fn panel_ui_value<'a>(ctx: &'a PanelOpenContext, dotted: &str) -> Option<&'a
 /// Sends one UI-channel payload to the host, which validates the canonical
 /// CBOR and forwards it to connected sessions. Requires the `ui` permission
 /// in the addon manifest.
+#[cfg(not(feature = "client"))]
 pub fn render(payload: &UiPayload) -> Result<(), UiRenderError> {
     let bytes = minicbor::to_vec(payload).map_err(|e| UiRenderError::Encode(e.to_string()))?;
     let rc = unsafe { ui_render_cbor(bytes.as_ptr() as i32, bytes.len() as i32) };
@@ -109,6 +114,7 @@ pub fn render(payload: &UiPayload) -> Result<(), UiRenderError> {
 /// whose user may see the addon; anyone else gets nothing. A call made on
 /// behalf of a browser action or panel open must use [`render`] instead -
 /// the host refuses an audience there.
+#[cfg(not(feature = "client"))]
 pub fn render_to(payload: &UiPayload, user_ids: &[&str]) -> Result<(), UiRenderError> {
     let audience = encode_audience(user_ids)?;
     let bytes = minicbor::to_vec(payload).map_err(|e| UiRenderError::Encode(e.to_string()))?;
@@ -148,6 +154,7 @@ pub fn encode_audience(user_ids: &[&str]) -> Result<Vec<u8>, UiRenderError> {
 /// Sends a state patch for a panel. Revisions are the host's to assign - it
 /// chains them per browser tab - so the patch carries none; the addon names
 /// only the panel, its epoch and the operations.
+#[cfg(not(feature = "client"))]
 pub fn render_state_patch(
     addon_id: &str,
     panel_id: &str,

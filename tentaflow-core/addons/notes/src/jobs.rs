@@ -61,7 +61,9 @@ impl Job {
         let s = |k: &str| params.get(k).and_then(|v| v.as_str()).map(str::to_string);
         match name {
             JOB_EMPTY_TRASH => Some(Job::EmptyTrash),
-            JOB_DELETE_FOLDER => Some(Job::DeleteFolder { folder_id: s("folder_id")? }),
+            JOB_DELETE_FOLDER => Some(Job::DeleteFolder {
+                folder_id: s("folder_id")?,
+            }),
             JOB_RENAME_TAG => Some(Job::RenameTag {
                 from: s("from")?,
                 to: s("to")?,
@@ -76,18 +78,25 @@ impl Job {
 /// host-only action Core runs on that tab when the job ends. Returns the job
 /// id.
 pub fn start(job: &Job, on_complete: Option<&str>) -> Result<String, NotesError> {
-    job_start(job.name(), &job.params(crate::ui::panel_epoch()), on_complete)
-        .map(|id| id.as_str().to_string())
-        .map_err(|e| match e {
-            AbiError::QuotaExceeded => NotesError::JobQuota,
-            other => NotesError::internal("job start", format!("{other:?}")),
-        })
+    job_start(
+        job.name(),
+        &job.params(crate::ui::panel_epoch()),
+        on_complete,
+    )
+    .map(|id| id.as_str().to_string())
+    .map_err(|e| match e {
+        AbiError::QuotaExceeded => NotesError::JobQuota,
+        other => NotesError::internal("job start", format!("{other:?}")),
+    })
 }
 
 /// Whether the running job was cancelled or ran out of time. Outside a job
 /// (the same body called directly) never.
 pub fn stopped() -> bool {
-    matches!(job_state(), Ok(JobState::Cancelled) | Ok(JobState::TimedOut))
+    matches!(
+        job_state(),
+        Ok(JobState::Cancelled) | Ok(JobState::TimedOut)
+    )
 }
 
 fn progress_op(job: &str, done: usize, total: usize) -> PatchOp {
@@ -119,13 +128,19 @@ pub fn handle(name: &str, params: &JsonValue, user_id: &str) -> JsonValue {
         crate::ui::send_state_patch(vec![progress_op(job_name, done, total)]);
     };
     let result = match &job {
-        Job::EmptyTrash => crate::trash::empty_trash(&ctx, &mut progress).map(|n| json!({"purged": n})),
-        Job::DeleteFolder { folder_id } => crate::folders::delete_tree(&ctx, folder_id, &mut progress)
-            .map(|s| json!({"folders": s.folders, "notes": s.notes})),
+        Job::EmptyTrash => {
+            crate::trash::empty_trash(&ctx, &mut progress).map(|n| json!({"purged": n}))
+        }
+        Job::DeleteFolder { folder_id } => {
+            crate::folders::delete_tree(&ctx, folder_id, &mut progress)
+                .map(|s| json!({"folders": s.folders, "notes": s.notes}))
+        }
         Job::RenameTag { from, to } => {
             crate::tags::rename(&ctx, from, to, &mut progress).map(|n| json!({"notes": n}))
         }
-        Job::DeleteTag { tag } => crate::tags::delete(&ctx, tag, &mut progress).map(|n| json!({"notes": n})),
+        Job::DeleteTag { tag } => {
+            crate::tags::delete(&ctx, tag, &mut progress).map(|n| json!({"notes": n}))
+        }
     };
     match result {
         Ok(mut v) => {

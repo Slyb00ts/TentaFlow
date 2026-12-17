@@ -32,7 +32,7 @@ use tentaflow_addon_sdk::ui_v1::{
 };
 use tentaflow_addon_sdk::{directory_users, log, sql_query, SqlRow, SqlValue};
 
-use crate::db::{acl_params, acl_read_clause, acl_write_clause, UserCtx};
+use crate::db::{acl_params, acl_read_clause, acl_write_clause, UserCtx, UPDATED_SQL};
 use crate::links::{readers_of, Reader};
 
 /// Collection id the workspace panel declares.
@@ -129,13 +129,34 @@ const SCOPE_SQL: &str = "CASE \
     WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.revoked = 0 AND x.subject_type = 'user') THEN 'user' \
     ELSE 'private' END";
 
-/// Columns of one note as the collection needs them ([`FeedRow::parse`]).
+/// Clock value of note `n`'s last visible change: the later of its row's
+/// (`notes.feed_seq`) and its materialized text's (`note_view.feed_seq`,
+/// the view joined as `v`). The text has its own column because a write to
+/// the node-local view may not fire a write to the replicated notes.
+const SEQ_SQL: &str = "MAX(n.feed_seq, COALESCE(v.feed_seq, 0))";
+
+/// Join of note `n`'s materialized text, which [`row_cols`] reads.
+const VIEW_JOIN: &str = "LEFT JOIN note_view v ON v.note_id = n.id";
+
+/// Condition on `n`: the row or the text changed after `bound` (an SQL
+/// expression, evaluated twice). Each clock column is found through its own
+/// index.
+fn changed_after(bound: &str) -> String {
+    format!(
+        "n.id IN (SELECT id FROM notes WHERE feed_seq > {bound} \
+                  UNION SELECT note_id FROM note_view WHERE feed_seq > {bound})"
+    )
+}
+
+/// Columns of one note as the collection needs them ([`FeedRow::parse`]),
+/// title, text and last edit from the view joined by [`VIEW_JOIN`].
 fn row_cols() -> String {
     format!(
-        "n.id, n.title, substr(n.content, 1, {PREVIEW_INPUT_CHARS}), n.created_at, n.updated_at, \
-         n.owner_user_id, n.folder_id, n.pinned, n.deleted_at, n.purged_at, n.feed_seq, \
+        "n.id, v.title, substr(v.content, 1, {PREVIEW_INPUT_CHARS}), n.created_at, \
+         {UPDATED_SQL}, \
+         n.owner_user_id, n.folder_id, n.pinned, n.deleted_at, n.purged_at, {SEQ_SQL}, \
          (SELECT group_concat(t.tag, char(31) ORDER BY t.tag) FROM note_tags t WHERE t.note_id = n.id), \
-         {SCOPE_SQL}, length(n.content) > {PREVIEW_INPUT_CHARS}"
+         {SCOPE_SQL}, length(v.content) > {PREVIEW_INPUT_CHARS}"
     )
 }
 const ROW_COL_COUNT: usize = 14;
@@ -199,7 +220,8 @@ pub struct ItemAccess {
 /// only the owner sees `folder_id`; a trashed note is never writable.
 pub fn item(row: &FeedRow, access: ItemAccess, owner_name: &str) -> CborValue {
     let text = |s: &str| CborValue::Text(s.into());
-    let time = |t: i64| CborValue::U64(t.max(0) as u64);
+    // Milliseconds: the date formats of the renderer read epoch ms.
+    let time = |t: i64| CborValue::U64((t.max(0) as u64) * 1000);
     let title: String = row.title.chars().take(TITLE_MAX_CHARS).collect();
     let folder = match (&row.folder_id, access.is_owner) {
         (Some(f), true) => text(f),
@@ -280,9 +302,9 @@ pub fn reader_stmt(ctx: &UserCtx, filter: ReaderFilter, limit: usize) -> (String
             (visible.clone(), "n.updated_at DESC, n.id")
         }
         ReaderFilter::After(clock) => {
-            params.push(SqlValue::I64(clock));
+            params.extend([SqlValue::I64(clock), SqlValue::I64(clock)]);
             params.extend(visible_params);
-            (format!("n.feed_seq > ? AND {visible}"), "n.feed_seq")
+            (format!("{} AND {visible}", changed_after("?")), SEQ_SQL)
         }
         ReaderFilter::Own(ids) => {
             params.extend(visible_params);
@@ -292,8 +314,11 @@ pub fn reader_stmt(ctx: &UserCtx, filter: ReaderFilter, limit: usize) -> (String
                 params.push(SqlValue::Null);
             }
             (
-                format!("(n.feed_seq > m.seq AND {visible}) OR n.id IN ({ph})"),
-                "n.feed_seq",
+                format!(
+                    "({} AND {visible}) OR n.id IN ({ph})",
+                    changed_after("m.seq")
+                ),
+                SEQ_SQL,
             )
         }
     };
@@ -303,7 +328,7 @@ pub fn reader_stmt(ctx: &UserCtx, filter: ReaderFilter, limit: usize) -> (String
             "SELECT c.seq, m.seq, {}, \
              CASE WHEN {} THEN 1 ELSE 0 END, CASE WHEN {visible} THEN 1 ELSE 0 END \
              FROM note_feed_clock c JOIN note_feed_marks m ON m.name = '{MARK_FANOUT}' \
-             LEFT JOIN notes n ON {cond} \
+             LEFT JOIN notes n ON {cond} {VIEW_JOIN} \
              WHERE c.id = 1 ORDER BY {order} LIMIT ?",
             row_cols(),
             acl_write_clause(ctx.group_ids.len()),
@@ -331,14 +356,19 @@ pub fn parse_reader_rows(rows: &[SqlRow]) -> Option<ReaderRows> {
             .iter()
             .filter_map(|r| {
                 let row = FeedRow::parse(r, 2)?;
-                let flag = |i: usize| r.get(2 + ROW_COL_COUNT + i).and_then(|v| v.as_i64()) == Some(1);
+                let flag =
+                    |i: usize| r.get(2 + ROW_COL_COUNT + i).and_then(|v| v.as_i64()) == Some(1);
                 Some((row, flag(0), flag(1)))
             })
             .collect(),
     })
 }
 
-fn query_reader(ctx: &UserCtx, filter: ReaderFilter, limit: usize) -> Result<ReaderRows, NotesError> {
+fn query_reader(
+    ctx: &UserCtx,
+    filter: ReaderFilter,
+    limit: usize,
+) -> Result<ReaderRows, NotesError> {
     let (sql, params) = reader_stmt(ctx, filter, limit);
     let rows = sql_query(&sql, &params).map_err(|e| NotesError::internal("feed read", e))?;
     parse_reader_rows(&rows).ok_or(NotesError::internal("feed read", "clock missing"))
@@ -414,7 +444,11 @@ fn query_lost(ctx: &UserCtx, from: i64, to: i64) -> Result<Lost, NotesError> {
 /// delta. A note still visible came back through a change after the
 /// removal (every removal moves its note), so it is among `notes`.
 fn removes_of(lost: &Lost, notes: &[(FeedRow, bool, bool)]) -> Vec<String> {
-    let shown: BTreeSet<&str> = notes.iter().filter(|n| n.2).map(|n| n.0.id.as_str()).collect();
+    let shown: BTreeSet<&str> = notes
+        .iter()
+        .filter(|n| n.2)
+        .map(|n| n.0.id.as_str())
+        .collect();
     lost.notes
         .iter()
         .filter(|id| !shown.contains(id.as_str()))
@@ -428,7 +462,9 @@ pub enum CatchUp {
     /// Nothing changed for the tab.
     UpToDate,
     /// A delta from this clock value to the snapshot clock.
-    Delta { from: i64 },
+    Delta {
+        from: i64,
+    },
     Reset,
 }
 
@@ -437,7 +473,12 @@ pub enum CatchUp {
 /// removal log says about this reader after the cursor. Only a loss the log
 /// cannot name note by note (pruned rows, lost membership, more notes than
 /// one delta carries) resets. Pure - unit-tested.
-pub fn plan_catch_up(cursor: Option<u64>, clock: i64, lost: &Lost, changed: Option<usize>) -> CatchUp {
+pub fn plan_catch_up(
+    cursor: Option<u64>,
+    clock: i64,
+    lost: &Lost,
+    changed: Option<usize>,
+) -> CatchUp {
     let Some(from) = cursor.and_then(clock_of) else {
         return CatchUp::Reset;
     };
@@ -474,7 +515,10 @@ fn reader_items(
                 is_owner: row.owner_id == ctx.user_id,
                 can_write: *can_write,
             };
-            let name = names.get(&row.owner_id).map(String::as_str).unwrap_or(&row.owner_id);
+            let name = names
+                .get(&row.owner_id)
+                .map(String::as_str)
+                .unwrap_or(&row.owner_id);
             item(row, access, name)
         })
         .collect()
@@ -486,7 +530,11 @@ fn reader_items(
 pub fn catch_up(ctx: &UserCtx, cursor: Option<u64>) -> Result<(), NotesError> {
     let epoch = crate::ui::panel_epoch();
     if let Some(from) = cursor.and_then(clock_of) {
-        let rows = query_reader(ctx, ReaderFilter::After(from), COLLECTION_DELTA_MAX_ITEMS + 1)?;
+        let rows = query_reader(
+            ctx,
+            ReaderFilter::After(from),
+            COLLECTION_DELTA_MAX_ITEMS + 1,
+        )?;
         // Read after the notes: every removal at or below their clock is
         // already committed, so none in the window is missed.
         let lost = query_lost(ctx, from, rows.clock)?;
@@ -541,7 +589,11 @@ pub fn plan_own(clock: i64, fanout: i64, lost: &Lost, rows: usize) -> OwnSend {
 /// user's other tabs get the same from the next fan-out. When the backlog
 /// exceeds one delta, the fan-out alone delivers it.
 pub fn send_own(ctx: &UserCtx, note_ids: &[String]) -> Result<(), NotesError> {
-    let rows = query_reader(ctx, ReaderFilter::Own(note_ids), COLLECTION_DELTA_MAX_ITEMS + 1)?;
+    let rows = query_reader(
+        ctx,
+        ReaderFilter::Own(note_ids),
+        COLLECTION_DELTA_MAX_ITEMS + 1,
+    )?;
     let mut lost = query_lost(ctx, rows.fanout, rows.clock)?;
     let epoch = crate::ui::panel_epoch();
     match plan_own(rows.clock, rows.fanout, &lost, rows.notes.len()) {
@@ -549,25 +601,30 @@ pub fn send_own(ctx: &UserCtx, note_ids: &[String]) -> Result<(), NotesError> {
         OwnSend::Reset => {
             let rows = query_reader(ctx, ReaderFilter::All, COLLECTION_MAX_ITEMS as usize)?;
             let items = reader_items(ctx, &rows.notes, &owner_names(ctx, &rows.notes));
-            send_all(reset_deltas(epoch, rows.clock, items)?);
+            let deltas = reset_deltas(epoch, rows.clock, items)?;
+            if deltas.len() == 1 {
+                send_all(deltas);
+            }
             Ok(())
         }
         OwnSend::Delta => {
             let upserts = reader_items(ctx, &rows.notes, &owner_names(ctx, &rows.notes));
             lost.notes.extend(note_ids.iter().cloned());
             let removes = removes_of(&lost, &rows.notes);
-            send_all(change_deltas(epoch, rows.fanout, rows.clock, upserts, removes)?);
+            let deltas = change_deltas(epoch, rows.fanout, rows.clock, upserts, removes)?;
+            if deltas.len() == 1 {
+                send_all(deltas);
+            }
             Ok(())
         }
     }
 }
 
-/// Each delta alone, after the call's repaints: in a batch a delta Core
-/// refuses (out of sequence) would take the repaints with it, and the chunks
-/// of a reset, up to a message each, would not fit one batch.
+/// A reset may contain several full frames. During an action the next fan-out
+/// delivers that backlog, keeping the response within one frame.
 fn send_all(deltas: Vec<CollectionDelta>) {
     for delta in deltas {
-        crate::ui::send_alone(UiPayload::CollectionDelta(delta));
+        crate::ui::send(UiPayload::CollectionDelta(delta));
     }
 }
 
@@ -577,7 +634,10 @@ fn send_all(deltas: Vec<CollectionDelta>) {
 
 /// Splits upserts (then removes) into pieces that each fit one delta by
 /// count and by encoded size. Always at least one piece. Pure - unit-tested.
-pub fn split_pieces(upserts: Vec<CborValue>, removes: Vec<String>) -> Vec<(Vec<CborValue>, Vec<String>)> {
+pub fn split_pieces(
+    upserts: Vec<CborValue>,
+    removes: Vec<String>,
+) -> Vec<(Vec<CborValue>, Vec<String>)> {
     let budget = COLLECTION_CHUNK_TARGET_BYTES - CHUNK_ENVELOPE_BYTES;
     let mut pieces: Vec<(Vec<CborValue>, Vec<String>)> = vec![(Vec::new(), Vec::new())];
     let mut bytes = 0usize;
@@ -602,7 +662,15 @@ pub fn split_pieces(upserts: Vec<CborValue>, removes: Vec<String>) -> Vec<(Vec<C
     pieces
 }
 
-fn delta(epoch: u64, base_seq: u64, seq: u64, upserts: Vec<CborValue>, removes: Vec<String>, reset: bool, final_chunk: bool) -> CollectionDelta {
+fn delta(
+    epoch: u64,
+    base_seq: u64,
+    seq: u64,
+    upserts: Vec<CborValue>,
+    removes: Vec<String>,
+    reset: bool,
+    final_chunk: bool,
+) -> CollectionDelta {
     CollectionDelta {
         addon_id: crate::ui::ADDON_ID.into(),
         panel_id: crate::ui::PANEL_ID.into(),
@@ -620,7 +688,11 @@ fn delta(epoch: u64, base_seq: u64, seq: u64, upserts: Vec<CborValue>, removes: 
 /// Deltas replacing a tab's copy with `items` at clock `clock`. The chunks
 /// take the wire seqs just below the version's own; only the last ends on
 /// it. Pure - unit-tested.
-pub fn reset_deltas(epoch: u64, clock: i64, items: Vec<CborValue>) -> Result<Vec<CollectionDelta>, NotesError> {
+pub fn reset_deltas(
+    epoch: u64,
+    clock: i64,
+    items: Vec<CborValue>,
+) -> Result<Vec<CollectionDelta>, NotesError> {
     let pieces = split_pieces(items, Vec::new());
     let k = pieces.len() as u64;
     if k > SEQ_STRIDE {
@@ -635,7 +707,15 @@ pub fn reset_deltas(epoch: u64, clock: i64, items: Vec<CborValue>) -> Result<Vec
         .enumerate()
         .map(|(i, (upserts, _))| {
             let seq = target - (k - 1 - i as u64);
-            delta(epoch, seq - 1, seq, upserts, Vec::new(), i == 0, seq == target)
+            delta(
+                epoch,
+                seq - 1,
+                seq,
+                upserts,
+                Vec::new(),
+                i == 0,
+                seq == target,
+            )
         })
         .collect())
 }
@@ -697,8 +777,13 @@ pub struct Removal {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Entry {
     /// Index into the batch rows.
-    Upsert { row: usize, access: ItemAccess },
-    Remove { note_id: String },
+    Upsert {
+        row: usize,
+        access: ItemAccess,
+    },
+    Remove {
+        note_id: String,
+    },
 }
 
 impl Entry {
@@ -719,7 +804,11 @@ pub struct Group {
 
 /// Users who see a note now: none when purged, the owner when trashed,
 /// else the readers by the ACL rule.
-fn current_viewers(row: Option<&FeedRow>, shares: &[Share], directory: &[Reader]) -> BTreeSet<String> {
+fn current_viewers(
+    row: Option<&FeedRow>,
+    shares: &[Share],
+    directory: &[Reader],
+) -> BTreeSet<String> {
     let Some(row) = row else {
         return BTreeSet::new();
     };
@@ -734,7 +823,9 @@ fn current_viewers(row: Option<&FeedRow>, shares: &[Share], directory: &[Reader]
         .filter(|s| s.note_id == row.id)
         .map(|s| (s.subject_type.clone(), s.subject_id.clone()))
         .collect();
-    readers_of(&row.owner_id, &pairs, directory).into_iter().collect()
+    readers_of(&row.owner_id, &pairs, directory)
+        .into_iter()
+        .collect()
 }
 
 fn writes(user: &Reader, row: &FeedRow, shares: &[Share]) -> bool {
@@ -783,7 +874,13 @@ pub fn plan_fan_out(
     for (i, row) in batch.iter().enumerate() {
         let viewers = current_viewers(Some(row), shares, directory);
         if row.purged {
-            add(&row.owner_id, Entry::Remove { note_id: row.id.clone() }, &mut per_user);
+            add(
+                &row.owner_id,
+                Entry::Remove {
+                    note_id: row.id.clone(),
+                },
+                &mut per_user,
+            );
             continue;
         }
         if row.trashed_at.is_some() {
@@ -794,7 +891,13 @@ pub fn plan_fan_out(
                 .collect();
             for user in readers_of(&row.owner_id, &pairs, directory) {
                 if user != row.owner_id {
-                    add(&user, Entry::Remove { note_id: row.id.clone() }, &mut per_user);
+                    add(
+                        &user,
+                        Entry::Remove {
+                            note_id: row.id.clone(),
+                        },
+                        &mut per_user,
+                    );
                 }
             }
         }
@@ -825,7 +928,13 @@ pub fn plan_fan_out(
         };
         for user in subjects {
             if !viewers.contains(&user) {
-                add(&user, Entry::Remove { note_id: removal.note_id.clone() }, &mut per_user);
+                add(
+                    &user,
+                    Entry::Remove {
+                        note_id: removal.note_id.clone(),
+                    },
+                    &mut per_user,
+                );
             }
         }
     }
@@ -849,18 +958,26 @@ pub fn plan_fan_out(
     )
 }
 
-/// Batch of notes changed in `(mark, upto]`, with the clock in the same
-/// snapshot: (clock, [`row_cols`]). Pure - tested on SQLite.
+/// Batch of notes whose last change ([`SEQ_SQL`]) is in `(mark, upto]`,
+/// with the clock in the same snapshot: (clock, [`row_cols`]). A note whose
+/// text changed past `upto` waits for a later batch, so a batch never runs
+/// ahead of the index mark. Pure - tested on SQLite.
 pub fn fanout_stmt(mark: i64, upto: i64, limit: usize) -> (String, Vec<SqlValue>) {
     (
         format!(
             "SELECT c.seq, {} FROM note_feed_clock c \
-             LEFT JOIN notes n ON n.feed_seq > ? AND n.feed_seq <= ? \
-             WHERE c.id = 1 ORDER BY n.feed_seq LIMIT ?",
+             LEFT JOIN notes n ON n.id IN (SELECT id FROM notes WHERE feed_seq > ? AND feed_seq <= ? \
+                 UNION SELECT note_id FROM note_view WHERE feed_seq > ? AND feed_seq <= ?) \
+               AND MAX(n.feed_seq, COALESCE((SELECT x.feed_seq FROM note_view x WHERE x.note_id = n.id), 0)) <= ? \
+             {VIEW_JOIN} \
+             WHERE c.id = 1 ORDER BY {SEQ_SQL} LIMIT ?",
             row_cols()
         ),
         vec![
             SqlValue::I64(mark),
+            SqlValue::I64(upto),
+            SqlValue::I64(mark),
+            SqlValue::I64(upto),
             SqlValue::I64(upto),
             SqlValue::I64(limit as i64),
         ],
@@ -900,7 +1017,10 @@ pub fn fan_out() {
     let marks = match read_marks() {
         Ok(m) => m,
         Err(e) => {
-            log::warn(&format!("notes: fan-out marks read failed: {}", e.log_text()));
+            log::warn(&format!(
+                "notes: fan-out marks read failed: {}",
+                e.log_text()
+            ));
             return;
         }
     };
@@ -951,10 +1071,16 @@ fn fan_out_batch(marks: Marks) -> Result<(), NotesError> {
         Vec::new()
     } else {
         let (ph, params) = ids_in(&others);
-        read_strings(&format!("SELECT {} FROM notes n WHERE n.id IN ({ph})", row_cols()), &params)?
-            .iter()
-            .filter_map(|r| FeedRow::parse(r, 0))
-            .collect()
+        read_strings(
+            &format!(
+                "SELECT {} FROM notes n {VIEW_JOIN} WHERE n.id IN ({ph})",
+                row_cols()
+            ),
+            &params,
+        )?
+        .iter()
+        .filter_map(|r| FeedRow::parse(r, 0))
+        .collect()
     };
     let all_ids: Vec<String> = batch
         .iter()
@@ -983,7 +1109,8 @@ fn fan_out_batch(marks: Marks) -> Result<(), NotesError> {
         })
         .collect()
     };
-    let users = directory_users().map_err(|e| NotesError::internal("directory", format!("{e:?}")))?;
+    let users =
+        directory_users().map_err(|e| NotesError::internal("directory", format!("{e:?}")))?;
     let names: HashMap<String, String> = users
         .iter()
         .map(|u| (u.id.clone(), crate::db::shown_name(u)))
@@ -1001,17 +1128,34 @@ fn fan_out_batch(marks: Marks) -> Result<(), NotesError> {
     for group in &groups {
         let mut upserts = Vec::new();
         let mut removes = Vec::new();
+        let mut tags: Vec<(&str, &[String])> = Vec::new();
         for entry in &group.entries {
             match entry {
                 Entry::Upsert { row, access } => {
                     let row = &batch[*row];
-                    let name = names.get(&row.owner_id).map(String::as_str).unwrap_or(&row.owner_id);
+                    let name = names
+                        .get(&row.owner_id)
+                        .map(String::as_str)
+                        .unwrap_or(&row.owner_id);
                     upserts.push(item(row, *access, name));
+                    tags.push((&row.id, &row.tags));
                 }
                 Entry::Remove { note_id } => removes.push(note_id.clone()),
             }
         }
-        deliver(change_deltas(0, marks.fanout, reached, upserts, removes)?, &group.users);
+        deliver(
+            change_deltas(0, marks.fanout, reached, upserts, removes)?,
+            &group.users,
+        );
+        // The meta row of an open note lists its tags outside the list item;
+        // the index re-derived them with this change.
+        if !tags.is_empty() {
+            let patch = crate::ui_workspace::note_tags_patch(&tags);
+            for chunk in group.users.chunks(ui::RENDER_AUDIENCE_MAX) {
+                let ids: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                let _ = ui::render_to(&patch, &ids);
+            }
+        }
     }
     deliver(
         change_deltas(0, marks.fanout, reached, Vec::new(), Vec::new())?,
@@ -1107,7 +1251,12 @@ fn parse_members(rows: &[SqlRow]) -> Vec<Member> {
 /// and, for every user in `lost`, moving the clock with a lost-everything
 /// removal row, so a catch-up of that user from an older cursor resets
 /// (nobody else's). Pure - tested on SQLite.
-pub fn members_stmts(before: &[Member], now: &[Member], lost: &[String], at: i64) -> Vec<(String, Vec<SqlValue>)> {
+pub fn members_stmts(
+    before: &[Member],
+    now: &[Member],
+    lost: &[String],
+    at: i64,
+) -> Vec<(String, Vec<SqlValue>)> {
     let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
     for old in before {
         if !now.iter().any(|m| m.user_id == old.user_id) {
@@ -1122,7 +1271,8 @@ pub fn members_stmts(before: &[Member], now: &[Member], lost: &[String], at: i64
             continue;
         }
         stmts.push((
-            "INSERT OR REPLACE INTO note_feed_members (user_id, groups, active) VALUES (?, ?, ?)".into(),
+            "INSERT OR REPLACE INTO note_feed_members (user_id, groups, active) VALUES (?, ?, ?)"
+                .into(),
             vec![
                 SqlValue::String(m.user_id.clone()),
                 SqlValue::String(serde_json::json!(m.groups).to_string()),
@@ -1131,14 +1281,20 @@ pub fn members_stmts(before: &[Member], now: &[Member], lost: &[String], at: i64
         ));
     }
     if !lost.is_empty() {
-        stmts.push(("UPDATE note_feed_clock SET seq = seq + 1 WHERE id = 1".into(), vec![]));
+        stmts.push((
+            "UPDATE note_feed_clock SET seq = seq + 1 WHERE id = 1".into(),
+            vec![],
+        ));
     }
     for user in lost {
         stmts.push((
             "INSERT OR IGNORE INTO note_feed_removals (seq, note_id, subject_type, subject_id) \
              SELECT seq, ?, 'user', ? FROM note_feed_clock WHERE id = 1"
                 .into(),
-            vec![SqlValue::String(LOST_ALL.into()), SqlValue::String(user.clone())],
+            vec![
+                SqlValue::String(LOST_ALL.into()),
+                SqlValue::String(user.clone()),
+            ],
         ));
     }
     stmts.push((
@@ -1167,7 +1323,8 @@ fn watch_members_inner() -> Result<(), NotesError> {
     if last.is_some_and(|t| now_s - t < MEMBERS_EVERY_SECS && t <= now_s) {
         return Ok(());
     }
-    let users = directory_users().map_err(|e| NotesError::internal("directory", format!("{e:?}")))?;
+    let users =
+        directory_users().map_err(|e| NotesError::internal("directory", format!("{e:?}")))?;
     let names: HashMap<String, String> = users
         .iter()
         .map(|u| (u.id.clone(), crate::db::shown_name(u)))
@@ -1190,6 +1347,17 @@ fn watch_members_inner() -> Result<(), NotesError> {
         &[],
     )?);
     let lost = lost_access(&before, &now);
+    // Handles first, snapshot last: a pass that could not close a lost
+    // user's handles stores nothing, so the next pass sees the change again.
+    for user in &lost {
+        let left: Vec<String> = before
+            .iter()
+            .find(|m| &m.user_id == user)
+            .map(|m| m.groups.clone())
+            .unwrap_or_default();
+        let current = now.iter().find(|m| &m.user_id == user && m.active);
+        crate::access::revoke_shrunk(user, &left, current.map(|m| m.groups.as_slice()))?;
+    }
     crate::db::run_transaction(&members_stmts(&before, &now, &lost, now_s))?;
     for user in &lost {
         let ctx = UserCtx {
@@ -1201,9 +1369,23 @@ fn watch_members_inner() -> Result<(), NotesError> {
                 .map(|m| m.groups.clone())
                 .unwrap_or_default(),
         };
-        let rows = query_reader(&ctx, ReaderFilter::All, COLLECTION_MAX_ITEMS as usize)?;
+        // The stored removal row resets a list this delivery missed at its
+        // next catch-up.
+        let rows = match query_reader(&ctx, ReaderFilter::All, COLLECTION_MAX_ITEMS as usize) {
+            Ok(rows) => rows,
+            Err(e) => {
+                log::warn(&format!(
+                    "notes: list after a membership change not read: {}",
+                    e.log_text()
+                ));
+                continue;
+            }
+        };
         let items = reader_items(&ctx, &rows.notes, &names);
-        deliver(reset_deltas(0, rows.clock, items)?, std::slice::from_ref(user));
+        deliver(
+            reset_deltas(0, rows.clock, items)?,
+            std::slice::from_ref(user),
+        );
     }
     Ok(())
 }
@@ -1253,11 +1435,12 @@ mod tests {
 
     fn field<'a>(item: &'a CborValue, key: &str) -> &'a CborValue {
         match item {
-            CborValue::Map(m) => &m
-                .iter()
-                .find(|(k, _)| matches!(k, CborValue::Text(t) if t == key))
-                .unwrap()
-                .1,
+            CborValue::Map(m) => {
+                &m.iter()
+                    .find(|(k, _)| matches!(k, CborValue::Text(t) if t == key))
+                    .unwrap()
+                    .1
+            }
             _ => panic!(),
         }
     }
@@ -1271,7 +1454,10 @@ mod tests {
     }
 
     fn lost(conn: &rusqlite::Connection, c: &UserCtx, from: i64, to: i64) -> Lost {
-        parse_lost(&testdb::rows(conn, &removals_stmt(c, from, to, COLLECTION_DELTA_MAX_ITEMS + 1)))
+        parse_lost(&testdb::rows(
+            conn,
+            &removals_stmt(c, from, to, COLLECTION_DELTA_MAX_ITEMS + 1),
+        ))
     }
 
     fn lost_notes(ids: &[&str]) -> Lost {
@@ -1283,7 +1469,11 @@ mod tests {
 
     /// What a reader's tab at `from` gets on reopen: the plan, then the
     /// upserted and removed ids of the delta.
-    fn reopen(conn: &rusqlite::Connection, c: &UserCtx, from: i64) -> (CatchUp, Vec<String>, Vec<String>) {
+    fn reopen(
+        conn: &rusqlite::Connection,
+        c: &UserCtx,
+        from: i64,
+    ) -> (CatchUp, Vec<String>, Vec<String>) {
         let rows = reader(conn, c, ReaderFilter::After(from));
         let l = lost(conn, c, from, rows.clock);
         let plan = plan_catch_up(Some(wire_seq(from)), rows.clock, &l, Some(rows.notes.len()));
@@ -1305,21 +1495,53 @@ mod tests {
         let c = |clock| Some(wire_seq(clock));
         let none = Lost::default();
         assert_eq!(plan_catch_up(None, 10, &none, Some(0)), CatchUp::Reset);
-        assert_eq!(plan_catch_up(Some(wire_seq(5) - 3), 10, &none, Some(0)), CatchUp::Reset);
+        assert_eq!(
+            plan_catch_up(Some(wire_seq(5) - 3), 10, &none, Some(0)),
+            CatchUp::Reset
+        );
         assert_eq!(plan_catch_up(c(11), 10, &none, Some(0)), CatchUp::Reset);
-        assert_eq!(plan_catch_up(c(5), 10, &lost_notes(&["a"]), Some(1)), CatchUp::Delta { from: 5 });
-        let pruned = Lost { floor: 6, ..Lost::default() };
+        assert_eq!(
+            plan_catch_up(c(5), 10, &lost_notes(&["a"]), Some(1)),
+            CatchUp::Delta { from: 5 }
+        );
+        let pruned = Lost {
+            floor: 6,
+            ..Lost::default()
+        };
         assert_eq!(plan_catch_up(c(5), 10, &pruned, Some(1)), CatchUp::Reset);
-        let floor_at = Lost { floor: 5, ..Lost::default() };
-        assert_eq!(plan_catch_up(c(5), 10, &floor_at, Some(1)), CatchUp::Delta { from: 5 });
-        let everything = Lost { everything: true, ..Lost::default() };
-        assert_eq!(plan_catch_up(c(5), 10, &everything, Some(0)), CatchUp::Reset);
-        assert_eq!(plan_catch_up(c(5), 10, &none, Some(0)), CatchUp::Delta { from: 5 });
+        let floor_at = Lost {
+            floor: 5,
+            ..Lost::default()
+        };
+        assert_eq!(
+            plan_catch_up(c(5), 10, &floor_at, Some(1)),
+            CatchUp::Delta { from: 5 }
+        );
+        let everything = Lost {
+            everything: true,
+            ..Lost::default()
+        };
+        assert_eq!(
+            plan_catch_up(c(5), 10, &everything, Some(0)),
+            CatchUp::Reset
+        );
+        assert_eq!(
+            plan_catch_up(c(5), 10, &none, Some(0)),
+            CatchUp::Delta { from: 5 }
+        );
         assert_eq!(plan_catch_up(c(10), 10, &none, Some(0)), CatchUp::UpToDate);
         assert_eq!(plan_catch_up(c(5), 10, &none, None), CatchUp::Reset);
-        let many: Vec<String> = (0..COLLECTION_DELTA_MAX_ITEMS).map(|i| format!("n{i}")).collect();
-        let many = Lost { notes: many.into_iter().collect(), ..Lost::default() };
-        assert_eq!(plan_catch_up(c(5), 10, &many, Some(0)), CatchUp::Delta { from: 5 });
+        let many: Vec<String> = (0..COLLECTION_DELTA_MAX_ITEMS)
+            .map(|i| format!("n{i}"))
+            .collect();
+        let many = Lost {
+            notes: many.into_iter().collect(),
+            ..Lost::default()
+        };
+        assert_eq!(
+            plan_catch_up(c(5), 10, &many, Some(0)),
+            CatchUp::Delta { from: 5 }
+        );
         assert_eq!(plan_catch_up(c(5), 10, &many, Some(1)), CatchUp::Reset);
     }
 
@@ -1329,7 +1551,15 @@ mod tests {
     #[test]
     fn reader_query_applies_acl_trash_and_purge() {
         let conn = testdb::migrated();
-        for (id, owner) in [("a", "u1"), ("b", "u2"), ("c", "u2"), ("d", "u2"), ("e", "u1"), ("f", "u1"), ("g", "u2")] {
+        for (id, owner) in [
+            ("a", "u1"),
+            ("b", "u2"),
+            ("c", "u2"),
+            ("d", "u2"),
+            ("e", "u1"),
+            ("f", "u1"),
+            ("g", "u2"),
+        ] {
             testdb::insert_note(&conn, id, owner, &format!("T {id}"), "treść");
         }
         conn.execute_batch(
@@ -1359,12 +1589,21 @@ mod tests {
             ]
         );
         let items = reader_items(&ctx("u1", &["g1"]), &rows.notes, &HashMap::new());
-        let a = items.iter().find(|i| ids(&[(*i).clone()])[0] == "a").unwrap();
+        let a = items
+            .iter()
+            .find(|i| ids(&[(*i).clone()])[0] == "a")
+            .unwrap();
         assert_eq!(field(a, "folder_id"), &CborValue::Text("fold".into()));
-        let e = items.iter().find(|i| ids(&[(*i).clone()])[0] == "e").unwrap();
+        let e = items
+            .iter()
+            .find(|i| ids(&[(*i).clone()])[0] == "e")
+            .unwrap();
         assert_eq!(field(e, "trashed"), &CborValue::Bool(true));
         assert_eq!(field(e, "can_write"), &CborValue::Bool(false));
-        let b = items.iter().find(|i| ids(&[(*i).clone()])[0] == "b").unwrap();
+        let b = items
+            .iter()
+            .find(|i| ids(&[(*i).clone()])[0] == "b")
+            .unwrap();
         assert_eq!(field(b, "is_owner"), &CborValue::Bool(false));
         assert_eq!(field(b, "scope"), &CborValue::Text("user".into()));
         // Without the group the group-shared note is gone.
@@ -1379,16 +1618,30 @@ mod tests {
         testdb::insert_note(&conn, "a", "u1", "A", "x");
         testdb::insert_note(&conn, "b", "u1", "B", "x");
         let at = clock(&conn);
-        conn.execute("UPDATE notes SET title = 'B2' WHERE id = 'b'", []).unwrap();
+        conn.execute("UPDATE notes SET title = 'B2' WHERE id = 'b'", [])
+            .unwrap();
         testdb::insert_note(&conn, "z", "u9", "Z", "invisible to u1");
         let me = ctx("u1", &[]);
         let rows = reader(&conn, &me, ReaderFilter::After(at));
         let changed: Vec<&str> = rows.notes.iter().map(|n| n.0.id.as_str()).collect();
         assert_eq!(changed, vec!["b"]);
-        assert_eq!(reopen(&conn, &me, at), (CatchUp::Delta { from: at }, vec!["b".into()], vec![]));
-        let deltas = change_deltas(7, at, rows.clock, reader_items(&me, &rows.notes, &HashMap::new()), vec![]).unwrap();
+        assert_eq!(
+            reopen(&conn, &me, at),
+            (CatchUp::Delta { from: at }, vec!["b".into()], vec![])
+        );
+        let deltas = change_deltas(
+            7,
+            at,
+            rows.clock,
+            reader_items(&me, &rows.notes, &HashMap::new()),
+            vec![],
+        )
+        .unwrap();
         assert_eq!(deltas.len(), 1);
-        assert_eq!(deltas[0].continuity(DeltaCursor::at(wire_seq(at))), DeltaContinuity::Apply);
+        assert_eq!(
+            deltas[0].continuity(DeltaCursor::at(wire_seq(at))),
+            DeltaContinuity::Apply
+        );
         assert_eq!(deltas[0].seq, wire_seq(rows.clock));
     }
 
@@ -1399,7 +1652,13 @@ mod tests {
     #[test]
     fn reopen_after_trash_or_unshare_gets_only_the_missing_deltas() {
         let conn = testdb::migrated();
-        for (id, owner) in [("a", "u1"), ("b", "u1"), ("c", "u1"), ("d", "u1"), ("x", "u3")] {
+        for (id, owner) in [
+            ("a", "u1"),
+            ("b", "u1"),
+            ("c", "u1"),
+            ("d", "u1"),
+            ("x", "u3"),
+        ] {
             testdb::insert_note(&conn, id, owner, id, "x");
         }
         conn.execute_batch(
@@ -1409,25 +1668,44 @@ mod tests {
         )
         .unwrap();
         let at = clock(&conn);
-        let (owner, reader2, member, outsider) =
-            (ctx("u1", &[]), ctx("u2", &[]), ctx("u4", &["g1"]), ctx("u3", &[]));
+        let (owner, reader2, member, outsider) = (
+            ctx("u1", &[]),
+            ctx("u2", &[]),
+            ctx("u4", &["g1"]),
+            ctx("u3", &[]),
+        );
 
-        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'a'", []).unwrap();
-        conn.execute("UPDATE note_shares SET revoked = 1 WHERE note_id = 'b'", []).unwrap();
-        conn.execute("UPDATE note_shares SET revoked = 1 WHERE note_id = 'c'", []).unwrap();
-        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'd'", []).unwrap();
-        conn.execute("UPDATE notes SET title = 'x2' WHERE id = 'x'", []).unwrap();
+        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'a'", [])
+            .unwrap();
+        conn.execute("UPDATE note_shares SET revoked = 1 WHERE note_id = 'b'", [])
+            .unwrap();
+        conn.execute("UPDATE note_shares SET revoked = 1 WHERE note_id = 'c'", [])
+            .unwrap();
+        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'd'", [])
+            .unwrap();
+        conn.execute("UPDATE notes SET title = 'x2' WHERE id = 'x'", [])
+            .unwrap();
 
         let delta = CatchUp::Delta { from: at };
         let v = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
         // The owner sees both trashed notes in the trash and the unshared ones.
-        assert_eq!(reopen(&conn, &owner, at), (delta, v(&["a", "b", "c", "d"]), v(&[])));
-        assert_eq!(reopen(&conn, &reader2, at), (delta, v(&[]), v(&["a", "b", "d"])));
+        assert_eq!(
+            reopen(&conn, &owner, at),
+            (delta, v(&["a", "b", "c", "d"]), v(&[]))
+        );
+        assert_eq!(
+            reopen(&conn, &reader2, at),
+            (delta, v(&[]), v(&["a", "b", "d"]))
+        );
         assert_eq!(reopen(&conn, &member, at), (delta, v(&[]), v(&["c", "d"])));
         assert_eq!(reopen(&conn, &outsider, at), (delta, v(&["x"]), v(&["d"])));
         // A note shared again after its unshare is an upsert, not a remove.
-        conn.execute("UPDATE note_shares SET revoked = 0 WHERE note_id = 'b'", []).unwrap();
-        assert_eq!(reopen(&conn, &reader2, at), (delta, v(&["b"]), v(&["a", "d"])));
+        conn.execute("UPDATE note_shares SET revoked = 0 WHERE note_id = 'b'", [])
+            .unwrap();
+        assert_eq!(
+            reopen(&conn, &reader2, at),
+            (delta, v(&["b"]), v(&["a", "d"]))
+        );
         // A share added moves no removal.
         let now = clock(&conn);
         conn.execute_batch(
@@ -1437,9 +1715,14 @@ mod tests {
         .unwrap();
         assert_eq!(lost(&conn, &reader2, now, clock(&conn)), Lost::default());
         // A purge reaches the owner; an owner change the previous owner.
-        conn.execute("UPDATE notes SET purged_at = 10 WHERE id = 'a'", []).unwrap();
-        conn.execute("UPDATE notes SET owner_user_id = 'u3' WHERE id = 'c'", []).unwrap();
-        assert_eq!(lost(&conn, &owner, now, clock(&conn)), lost_notes(&["a", "c"]));
+        conn.execute("UPDATE notes SET purged_at = 10 WHERE id = 'a'", [])
+            .unwrap();
+        conn.execute("UPDATE notes SET owner_user_id = 'u3' WHERE id = 'c'", [])
+            .unwrap();
+        assert_eq!(
+            lost(&conn, &owner, now, clock(&conn)),
+            lost_notes(&["a", "c"])
+        );
         assert_eq!(reopen(&conn, &owner, now).2, v(&["a", "c"]));
     }
 
@@ -1471,7 +1754,12 @@ mod tests {
         }
         // Only delivered rows may go.
         testdb::exec_all(&conn, &prune_removals_stmts(1));
-        let floor = || testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_marks WHERE name = 'removals_floor'");
+        let floor = || {
+            testdb::scalar_i64(
+                &conn,
+                "SELECT seq FROM note_feed_marks WHERE name = 'removals_floor'",
+            )
+        };
         assert_eq!(floor(), 1);
         testdb::exec_all(&conn, &prune_removals_stmts(REMOVALS_KEPT + 2));
         assert_eq!(floor(), 2);
@@ -1481,7 +1769,10 @@ mod tests {
         );
         let l = lost(&conn, &ctx("u2", &[]), 1, REMOVALS_KEPT + 2);
         assert_eq!(l.floor, 2);
-        assert_eq!(plan_catch_up(Some(wire_seq(1)), REMOVALS_KEPT + 2, &l, Some(0)), CatchUp::Reset);
+        assert_eq!(
+            plan_catch_up(Some(wire_seq(1)), REMOVALS_KEPT + 2, &l, Some(0)),
+            CatchUp::Reset
+        );
     }
 
     /// Own changes: everything visible after the fan-out mark plus the named
@@ -1494,7 +1785,11 @@ mod tests {
         testdb::exec(&conn, &mark_stmt(MARK_FANOUT, c0));
         testdb::insert_note(&conn, "new", "u1", "New", "x");
         testdb::insert_note(&conn, "other", "u2", "Other", "x");
-        conn.execute("UPDATE notes SET deleted_at = 3, purged_at = 4 WHERE id = 'old'", []).unwrap();
+        conn.execute(
+            "UPDATE notes SET deleted_at = 3, purged_at = 4 WHERE id = 'old'",
+            [],
+        )
+        .unwrap();
         let me = ctx("u1", &[]);
         let named = vec!["old".to_string()];
         let rows = reader(&conn, &me, ReaderFilter::Own(&named));
@@ -1526,7 +1821,14 @@ mod tests {
                     tags: vec!["praca".into(), "dom".into()],
                     scope: "private".into(),
                 };
-                item(&row, ItemAccess { is_owner: true, can_write: true }, "Użytkownik")
+                item(
+                    &row,
+                    ItemAccess {
+                        is_owner: true,
+                        can_write: true,
+                    },
+                    "Użytkownik",
+                )
             })
             .collect();
         let deltas = reset_deltas(3, 100, items).unwrap();
@@ -1540,7 +1842,12 @@ mod tests {
         }
         for d in &deltas {
             d.validate().unwrap();
-            assert!(minicbor::to_vec(UiPayload::CollectionDelta(d.clone())).unwrap().len() <= COLLECTION_CHUNK_TARGET_BYTES);
+            assert!(
+                minicbor::to_vec(UiPayload::CollectionDelta(d.clone()))
+                    .unwrap()
+                    .len()
+                    <= COLLECTION_CHUNK_TARGET_BYTES
+            );
         }
         let total: usize = deltas.iter().map(|d| d.upserts.len()).sum();
         assert_eq!(total, 10_000);
@@ -1552,9 +1859,18 @@ mod tests {
         let d = change_deltas(0, 5, 9, vec![], vec!["x".into()]).unwrap();
         assert_eq!((d[0].base_seq, d[0].seq), (wire_seq(5), wire_seq(9)));
         // A tab that already took a newer own delta skips the late fan-out.
-        assert_eq!(d[0].continuity(DeltaCursor::at(wire_seq(9))), DeltaContinuity::AlreadyHeld);
-        assert_eq!(d[0].continuity(DeltaCursor::at(wire_seq(7))), DeltaContinuity::Apply);
-        assert_eq!(d[0].continuity(DeltaCursor::at(wire_seq(4))), DeltaContinuity::Gap);
+        assert_eq!(
+            d[0].continuity(DeltaCursor::at(wire_seq(9))),
+            DeltaContinuity::AlreadyHeld
+        );
+        assert_eq!(
+            d[0].continuity(DeltaCursor::at(wire_seq(7))),
+            DeltaContinuity::Apply
+        );
+        assert_eq!(
+            d[0].continuity(DeltaCursor::at(wire_seq(4))),
+            DeltaContinuity::Gap
+        );
     }
 
     fn row(id: &str, owner: &str) -> FeedRow {
@@ -1589,7 +1905,11 @@ mod tests {
             .iter()
             .map(|id| Reader {
                 id: id.to_string(),
-                groups: if *id == "u3" { vec!["g".into()] } else { vec![] },
+                groups: if *id == "u3" {
+                    vec!["g".into()]
+                } else {
+                    vec![]
+                },
             })
             .collect()
     }
@@ -1616,9 +1936,21 @@ mod tests {
             share("t", "user", "u2", "read"),
         ];
         let removals = vec![
-            Removal { note_id: "a".into(), subject_type: "user".into(), subject_id: "u4".into() },
-            Removal { note_id: "a".into(), subject_type: "user".into(), subject_id: "u2".into() },
-            Removal { note_id: "gone".into(), subject_type: "org".into(), subject_id: String::new() },
+            Removal {
+                note_id: "a".into(),
+                subject_type: "user".into(),
+                subject_id: "u4".into(),
+            },
+            Removal {
+                note_id: "a".into(),
+                subject_type: "user".into(),
+                subject_id: "u2".into(),
+            },
+            Removal {
+                note_id: "gone".into(),
+                subject_type: "org".into(),
+                subject_id: String::new(),
+            },
         ];
         let current = vec![{
             let mut g = row("gone", "u3");
@@ -1628,13 +1960,25 @@ mod tests {
         let (groups, idle) = plan_fan_out(&batch, &current, &shares, &removals, &dir());
         let up = |row: usize, is_owner: bool, can_write: bool| Entry::Upsert {
             row,
-            access: ItemAccess { is_owner, can_write },
+            access: ItemAccess {
+                is_owner,
+                can_write,
+            },
         };
         let rm = |id: &str| Entry::Remove { note_id: id.into() };
-        assert_eq!(entries_of(&groups, "u1"), &[up(0, true, true), up(1, true, true), rm("gone")]);
+        assert_eq!(
+            entries_of(&groups, "u1"),
+            &[up(0, true, true), up(1, true, true), rm("gone")]
+        );
         // u2 still reads "a" (write share); "t" left them by the trash.
-        assert_eq!(entries_of(&groups, "u2"), &[up(0, false, true), rm("gone"), rm("t")]);
-        assert_eq!(entries_of(&groups, "u3"), &[up(0, false, false), rm("gone")]);
+        assert_eq!(
+            entries_of(&groups, "u2"),
+            &[up(0, false, true), rm("gone"), rm("t")]
+        );
+        assert_eq!(
+            entries_of(&groups, "u3"),
+            &[up(0, false, false), rm("gone")]
+        );
         assert_eq!(entries_of(&groups, "u4"), &[rm("a"), rm("gone")]);
         assert!(idle.is_empty());
         let (groups, idle) = plan_fan_out(&[row("p", "u1")], &[], &[], &[], &dir());
@@ -1649,21 +1993,44 @@ mod tests {
         for i in 0..4 {
             testdb::insert_note(&conn, &format!("n{i}"), "u1", "", "");
         }
-        let rows = testdb::rows(&conn, &fanout_stmt(0, 3, 2));
-        let (batch, reached) = parse_fanout(&rows, 3, 2).unwrap();
-        assert_eq!(batch.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["n0", "n1"]);
-        assert_eq!(reached, 2);
-        let rows = testdb::rows(&conn, &fanout_stmt(2, 3, 2));
-        let (batch, reached) = parse_fanout(&rows, 3, 2).unwrap();
-        assert_eq!(batch.len(), 1);
-        assert_eq!(reached, 3);
-        let rows = testdb::rows(&conn, &fanout_stmt(3, 3, 2));
-        let (batch, reached) = parse_fanout(&rows, 3, 2).unwrap();
-        assert!(batch.is_empty());
-        assert_eq!(reached, 3);
+        // A new note moves the clock for its row and for its view.
+        let seq = |i: usize| {
+            testdb::scalar_i64(
+                &conn,
+                &format!(
+                    "SELECT MAX(n.feed_seq, v.feed_seq) FROM notes n \
+                     JOIN note_view v ON v.note_id = n.id WHERE n.id = 'n{i}'"
+                ),
+            )
+        };
+        let upto = seq(2);
+        let rows = testdb::rows(&conn, &fanout_stmt(0, upto, 2));
+        let (batch, reached) = parse_fanout(&rows, upto, 2).unwrap();
         assert_eq!(
-            parse_marks(&testdb::rows(&conn, &("SELECT name, seq FROM note_feed_marks".to_string(), vec![]))),
-            Marks { indexed: 0, fanout: 0 }
+            batch.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["n0", "n1"]
+        );
+        assert_eq!(reached, seq(1));
+        let rows = testdb::rows(&conn, &fanout_stmt(seq(1), upto, 2));
+        let (batch, reached) = parse_fanout(&rows, upto, 2).unwrap();
+        assert_eq!(
+            batch.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["n2"]
+        );
+        assert_eq!(reached, upto);
+        let rows = testdb::rows(&conn, &fanout_stmt(upto, upto, 2));
+        let (batch, reached) = parse_fanout(&rows, upto, 2).unwrap();
+        assert!(batch.is_empty());
+        assert_eq!(reached, upto);
+        assert_eq!(
+            parse_marks(&testdb::rows(
+                &conn,
+                &("SELECT name, seq FROM note_feed_marks".to_string(), vec![])
+            )),
+            Marks {
+                indexed: 0,
+                fanout: 0
+            }
         );
     }
 
@@ -1679,29 +2046,47 @@ mod tests {
         )
         .unwrap();
         let at = clock(&conn);
-        conn.execute("UPDATE note_feed_marks SET seq = ?1 WHERE name = 'fanout'", [at]).unwrap();
+        conn.execute(
+            "UPDATE note_feed_marks SET seq = ?1 WHERE name = 'fanout'",
+            [at],
+        )
+        .unwrap();
         testdb::insert_note(&conn, "b", "u2", "B", "x");
         let me = ctx("u2", &[]);
         let own = |conn: &rusqlite::Connection| {
             let rows = reader(conn, &me, ReaderFilter::Own(&["b".to_string()]));
             let l = lost(conn, &me, rows.fanout, rows.clock);
-            (plan_own(rows.clock, rows.fanout, &l, rows.notes.len()), removes_of(&l, &rows.notes))
+            (
+                plan_own(rows.clock, rows.fanout, &l, rows.notes.len()),
+                removes_of(&l, &rows.notes),
+            )
         };
         assert_eq!(own(&conn), (OwnSend::Delta, vec![]));
-        conn.execute("DELETE FROM note_shares WHERE note_id = 'a'", []).unwrap();
+        conn.execute("DELETE FROM note_shares WHERE note_id = 'a'", [])
+            .unwrap();
         assert_eq!(own(&conn), (OwnSend::Delta, vec!["a".to_string()]));
         // The owner's own trash is no loss for the owner.
         let owner = ctx("u1", &[]);
-        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'a'", []).unwrap();
+        conn.execute("UPDATE notes SET deleted_at = 9 WHERE id = 'a'", [])
+            .unwrap();
         let rows = reader(&conn, &owner, ReaderFilter::Own(&["a".to_string()]));
         let l = lost(&conn, &owner, rows.fanout, rows.clock);
-        assert_eq!(plan_own(rows.clock, rows.fanout, &l, rows.notes.len()), OwnSend::Delta);
+        assert_eq!(
+            plan_own(rows.clock, rows.fanout, &l, rows.notes.len()),
+            OwnSend::Delta
+        );
         assert!(removes_of(&l, &rows.notes).is_empty());
 
         let none = Lost::default();
         assert_eq!(plan_own(5, 5, &none, 0), OwnSend::Skip);
-        assert_eq!(plan_own(6, 5, &none, COLLECTION_DELTA_MAX_ITEMS + 1), OwnSend::Skip);
-        let everything = Lost { everything: true, ..Lost::default() };
+        assert_eq!(
+            plan_own(6, 5, &none, COLLECTION_DELTA_MAX_ITEMS + 1),
+            OwnSend::Skip
+        );
+        let everything = Lost {
+            everything: true,
+            ..Lost::default()
+        };
         assert_eq!(plan_own(6, 5, &everything, 0), OwnSend::Reset);
     }
 
@@ -1737,25 +2122,45 @@ mod tests {
         ];
         let losers = lost_access(&before, &now);
         assert_eq!(losers, vec!["left_group", "deactivated", "gone"]);
-        assert!(lost_access(&[], &now).is_empty(), "the first snapshot only seeds");
+        assert!(
+            lost_access(&[], &now).is_empty(),
+            "the first snapshot only seeds"
+        );
 
         let conn = testdb::migrated();
         testdb::exec_all(&conn, &members_stmts(&[], &before, &[], 100));
         let seq0 = clock(&conn);
         let stored = parse_members(&testdb::rows(
             &conn,
-            &("SELECT user_id, groups, active FROM note_feed_members ORDER BY user_id".to_string(), vec![]),
+            &(
+                "SELECT user_id, groups, active FROM note_feed_members ORDER BY user_id"
+                    .to_string(),
+                vec![],
+            ),
         ));
         assert_eq!(stored.len(), before.len());
         testdb::exec_all(&conn, &members_stmts(&stored, &now, &losers, 200));
         let seq1 = clock(&conn);
         assert_eq!(seq1, seq0 + 1);
         assert_eq!(
-            testdb::strings(&conn, "SELECT user_id FROM note_feed_members ORDER BY user_id"),
-            vec!["deactivated", "gained", "left_group", "new", "same", "was_inactive"]
+            testdb::strings(
+                &conn,
+                "SELECT user_id FROM note_feed_members ORDER BY user_id"
+            ),
+            vec![
+                "deactivated",
+                "gained",
+                "left_group",
+                "new",
+                "same",
+                "was_inactive"
+            ]
         );
         let of = |user: &str| lost(&conn, &ctx(user, &[]), seq0, seq1);
-        assert_eq!(plan_catch_up(Some(wire_seq(seq0)), seq1, &of("left_group"), Some(0)), CatchUp::Reset);
+        assert_eq!(
+            plan_catch_up(Some(wire_seq(seq0)), seq1, &of("left_group"), Some(0)),
+            CatchUp::Reset
+        );
         assert_eq!(
             plan_catch_up(Some(wire_seq(seq0)), seq1, &of("same"), Some(0)),
             CatchUp::Delta { from: seq0 }
@@ -1766,6 +2171,12 @@ mod tests {
             "SELECT note_id FROM note_feed_removals WHERE note_id != '*'",
         );
         assert!(fanned.is_empty());
-        assert_eq!(testdb::scalar_i64(&conn, "SELECT seq FROM note_feed_marks WHERE name = 'members'"), 200);
+        assert_eq!(
+            testdb::scalar_i64(
+                &conn,
+                "SELECT seq FROM note_feed_marks WHERE name = 'members'"
+            ),
+            200
+        );
     }
 }

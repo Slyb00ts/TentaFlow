@@ -278,5 +278,4 @@ mod tests {
             assert_eq!(fold(input), want, "{input}");
         }
     }
-
 }

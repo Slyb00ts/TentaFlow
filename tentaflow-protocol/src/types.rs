@@ -1110,6 +1110,11 @@ pub enum AudioOperation {
         /// je jako pole `data=<json>` do multipart form. Pusty string =
         /// brak overrides. Format: `{"max_new_tokens": 512, ...}`.
         extra_params: Option<String>,
+
+        /// Only `model` itself may answer (dictation): the node refuses
+        /// instead of falling back to another speech-to-text service.
+        #[serde(default)]
+        exact_model: bool,
     },
 
     // =========================================================================

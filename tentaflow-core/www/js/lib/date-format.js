@@ -6,6 +6,7 @@
 // way in every locale the product ships (30.09.2026 pl/de, 30/09/2026 en/es/fr).
 
 import { I18n } from '/js/i18n.js';
+import { dateTimeFormat } from './intl-cache.js';
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DAY_MS = 86_400_000;
@@ -36,11 +37,8 @@ export function uiLocale() {
   return language === 'en' ? 'en-GB' : language;
 }
 
-const formatters = new Map();
 function formatter(locale, options) {
-  const key = `${locale}|${JSON.stringify(options)}`;
-  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }));
-  return formatters.get(key);
+  return dateTimeFormat(locale, { ...options, timeZone: 'UTC' });
 }
 
 /**

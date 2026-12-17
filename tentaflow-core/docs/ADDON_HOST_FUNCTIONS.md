@@ -48,9 +48,8 @@ Dokumentacja zasad ACL i synchronizacji czesciowej dla autorow addonow jest w
   64 poziomow (`MAX_NESTING_DEPTH`); glebsze wejscie, takze odpowiedz
   eksportu `on_request` lub bloku, jest odrzucane jako `Operation` przed
   dekodowaniem.
-- Rewizja formatu: `ADDON_WIRE_REV` = 2 (`tentaflow-sdk-spec/src/lib.rs`).
-  Addon eksportuje `tentaflow_wire_rev() -> i32`; Core nie uruchamia addonu
-  z inna wartoscia ani bez eksportu (`docs/ADDON_BINARY_PROTOCOL_v1.md` §4).
+- Rewizję formatu określa `ADDON_WIRE_REV` = 3 (`tentaflow-sdk-spec/src/lib.rs`).
+  Core sprawdza sekcję `tentaflow.wire_rev` (u32 LE) przed utworzeniem instancji.
 
 ### Limity payloadu (`PayloadKind`)
 
@@ -59,7 +58,7 @@ Kazda host function ktora przyjmuje payload od addona MUSI sprawdzic rozmiar prz
 | Kategoria | Max | Uzycie |
 |-----------|-----|--------|
 | `ServiceCall` | 8 MB | `service_call(alias, method, payload)` |
-| `SqlCombined` | 4 MB | `sql_exec/query` - query + params (CBOR) zlozone |
+| `SqlCombined` | 24 MiB | `sql_exec/query/transaction` - query + params (CBOR) zlozone; notatka do 20 MB miesci sie w jednym zapisie |
 | `VectorItem` | 1 MB | `vector_upsert` per item |
 | `UiRender` | 2 MB | `ui_render` - drzewo komponentow |
 | `Secret` | 64 KB | `secret_set/get` - wartosc |
@@ -211,10 +210,11 @@ Typy wejsc: `tentaflow-sdk-spec/src/protocol/export.rs`.
 | Eksport | Sygnatura |
 |---------|-----------|
 | `alloc` / `dealloc` | `alloc(size) -> ptr`, `dealloc(ptr, size)` |
-| `tentaflow_wire_rev` | `() -> i32`, zwraca `ADDON_WIRE_REV` |
 | `on_request` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` |
 | `on_event` | `(in_ptr, in_len) -> i32` |
 | `on_panel_open` | `(panel_ptr, panel_len, epoch: i64, ctx_ptr, ctx_len) -> i32` (sekcja 6) |
+| `on_collab_materialize` | `(in_ptr, in_len) -> i32` (tylko addon z `[[collab_store]]`) |
+| `on_collab_access` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` (tylko addon z `[[collab_store]]`) |
 
 ### `on_request`
 
@@ -249,6 +249,120 @@ Wejscie: CBOR `EventDelivery {0: event_type, 1: payload (Value),
 2?: source_addon, 3?: source_user, 4: timestamp_ms}`. `source_addon` nie ma
 przy zdarzeniu systemowym, `source_user` przy zdarzeniu bez uzytkownika.
 SDK Rust: `read_event_delivery`; SDK C#: `AddonRuntime.OnEvent(EventDelivery)`.
+
+### `on_collab_materialize` i `on_collab_access` (współedycja)
+
+Addon deklarujący `[[collab_store]]` musi eksportować oba; Core sprawdza ich
+obecność przy włączeniu addonu i przed startem instancji (brak = odmowa, jak
+dla sekcji `tentaflow.wire_rev`). Typy: `tentaflow-sdk-spec/src/protocol/collab.rs`,
+nazwy eksportów w stałych `COLLAB_MATERIALIZE_EXPORT` / `COLLAB_ACCESS_EXPORT`.
+Oba są wywołaniami bez użytkownika i bez stempla UI; pisanie do tabel
+`[[collab_store]]` (porcje) i `[[file_store]]` pozostaje zablokowane, widok
+(`view_table`) i indeksy pisze addon zwykłym SQL.
+
+`on_collab_materialize(in_ptr, in_len) -> i32` - Core przekazuje dokumenty
+przeliczone z Yjs (po 2 s bezczynności pokoju, przy jego zwolnieniu,
+zbiorczo po porcjach z rejestru synchronizacji i po wypełnieniu porcji
+początkowych):
+
+```
+CollabMaterializeInput {0: store tstr,             // [[collab_store]] name
+                        1: docs [CollabMaterialized]}
+CollabMaterialized {0: doc_id tstr, 1: title tstr, 2: markdown tstr (postać kanoniczna),
+                    3: state_vector bstr (wektor stanu Yjs v1), 4: content_sha256 bstr(32)
+                    (SHA-256 markdownu), 5: word_count u32, 6: schema u32 (meta.schema),
+                    7: materialized_ms i64, 8: authored_here bool, 10: edited bool}
+                    // klucz 9 wycofany, nie wraca
+```
+
+Pola 8 i 10 opisują najnowszy zapisany wiersz porcji dokumentu
+(`created_at DESC, id DESC`, `created_at` w ms Unix), odczytany w tej samej
+transakcji co tekst: `edited` = nie jest to porcja początkowa z tekstu sprzed
+współedycji, `authored_here` = ten węzeł go zapisał (węzeł bez runtime sync
+zawsze `true`). Efekty, które mają wykonać się raz w mesh (aliasy dawnych
+tytułów, kolejka analizy), addon robi tylko dla dokumentów z `authored_here`;
+to wybór właściciela, nie tożsamość wersji, którą addon wyprowadza ze
+scalonej treści (`content_sha256` i tytuł).
+
+Addon zapisuje widok (`note_view`: tytuł, treść, `content_state`, skrót,
+liczba słów, schemat, czas), FTS, wiki-linki, aliasy dawnych tytułów i
+rozsyłkę. Kod `0` = zapisane; inny kod = Core powtórzy materializację tych
+dokumentów po 5 s, a przy kolejnych porażkach z backoffem wykładniczym do 15 min (po trzech
+porażkach redaktor widzi stan "nie zindeksowano"). Dokument, którego skrót, tytuł, `authored_here` i `edited`
+nie zmieniły się od ostatniego przyjętego wywołania, nie jest wysyłany ponownie; addon
+wyłączony nie jest wywoływany. Dokument nieznany addonowi (wiersz
+rodzica usunięty) addon pomija i zwraca `0`. Wejście bywa duże (markdown do
+20 MB na dokument, `COLLAB_NOTE_MAX_BYTES`), więc Core dzieli partię tak, by
+jedno wywołanie nie przekroczyło 4 MiB; większy dokument idzie sam. Eksport ma
+10 s, więc ciężką pracę na dużym tekście (indeks, rozsyłka) addon odkłada do
+ticka. Zapis musi być idempotentny po `content_sha256`. Transakcja, która
+zapisuje wiersze aktualizacji dokumentu (zapis Core, replikacja, backfill),
+oznacza go w `__tentaflow_collab_pending`; znacznik znika dopiero po
+zapisaniu widoku, więc dokument, którego materializację przerwała awaria, jest
+materializowany po następnym starcie instancji. Przy zamknięciu Core próbuje
+każdy oczekujący dokument najwyżej raz i pomija te w przerwie backoffu.
+
+`on_collab_access(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` -
+Core pyta o bieżący dostęp uczestników otwartych pokojów addonu po
+odtworzonym zapisie replikowanym (zapisy z 300 ms łączone w jedno pytanie,
+do 256 par na wywołanie) oraz o każdy uchwyt świeżo otwarty przez
+`collab_open_v1` oraz co 60 s o wszystkie otwarte uchwyty (zmiana grup
+nadana i cofnięta między dwiema kontrolami addonu nie zostaje niewidoczna).
+Świeżo otwarty uchwyt dostaje `Hello` dopiero po odpowiedzi (bez niej w 15 s
+jest zamykany), więc
+zmiana udziałów zatwierdzona między odczytem addonu a rejestracją uchwytu
+nie przepuści treści (właściciel szkicu, którego wiersz rodzica jeszcze nie
+istnieje, nie jest pytany). Format:
+
+```
+CollabAccessInput {0: store tstr, 1: queries [CollabAccessQuery {0: doc_id tstr, 1: user_id tstr}]}
+CollabAccessOutput {0: answers [CollabAccessAnswer {0: doc_id tstr, 1: user_id tstr,
+                                                    2?: access CollabAccess (read=0, write=1)}]}
+```
+
+Brak `access` albo brak pary w odpowiedzi = brak dostępu (fail closed):
+Core zamyka uchwyty tej pary ramką `Closed{revoked}`. `read` przy uchwycie
+`Write` zamyka uchwyt zapisu (przeglądarka otwiera dokument ponownie z
+`Read`). Odpowiedź jak w `on_request`: kod `0` i długość w `out_len_ptr`,
+`3` przy za małym buforze. Inny kod albo nieczytelna odpowiedź = brak
+dostępu dla wszystkich par zapytania.
+
+SDK Rust: `read_collab_materialize`, `read_collab_access`,
+`write_collab_access`; host functions `collab_open_v1`, `collab_apply_v1`,
+`collab_revoke_v1` (sekcja 6c; opis ramek i funkcji: `docs/ADDON_BINARY_PROTOCOL_v1.md`
+§20). Rewizja `ADDON_WIRE_REV` 2 obejmuje oba eksporty.
+
+Zdarzenie `collab.created` (`COLLAB_CREATED_EVENT`): po pierwszej zapisanej
+porcji nowego dokumentu Core woła `on_event` addonu-właściciela magazynu
+(tylko jego, nigdy przez szynę) z `EventDelivery {event: "collab.created",
+payload: CollabCreatedEvent {0: store, 1: doc_id}, source_addon, source_user:
+autor}`. Zdarzenie `collab.dictated` (`COLLAB_DICTATED_EVENT`, payload
+`CollabDictatedEvent {0: store, 1: doc_id}`, SDK `collab_dictated`) przychodzi
+po każdym zapisie tekstu z dyktowania (`InsertMarkdown.dictated`) i po udanym
+finalnym `Transcript` z niepustym tekstem, w nowym i istniejącym dokumencie; Notatki ustawiają przy pierwszym `origin = 'dictated'`. SDK: `collab_created(&delivery) -> Option<CollabCreatedEvent>`.
+Notatki pokazują dopiero wtedy kontrolki szkicu (udostępnianie, przypięcie,
+kosz).
+
+### `on_file_access` (magazyn plików)
+
+Addon deklarujący `[[file_store]]` musi eksportować
+`on_file_access(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+(stała `FILE_ACCESS_EXPORT`); Core sprawdza go przy włączeniu i starcie
+instancji jak eksporty współedycji. Core pyta przed każdym `file_read_v1`
+wywołanym z użytkownikiem, czy ten użytkownik może czytać zakres pliku:
+
+```
+FileAccessInput  {0: store tstr, 1: queries [FileAccessQuery {0: scope_id tstr, 1: user_id tstr}]}
+FileAccessOutput {0: answers [FileAccessAnswer {0: scope_id tstr, 1: user_id tstr,
+                                                2?: access FileAccess (read=0)}]}
+```
+
+Brak `access`, brak pary, inny kod niż `0` albo nieczytelna odpowiedź =
+brak dostępu (`NotFound` dla czytającego). `3` przy za małym buforze, jak
+`on_request`. SDK Rust: `read_file_access`, `write_file_access`. Notatki
+odpowiadają tą samą listą dostępu co `on_collab_access` (zakres = notatka,
+każdy, kto może czytać notatkę, czyta jej załączniki). Nowy eksport nie
+zmienia `ADDON_WIRE_REV`.
 
 ---
 
@@ -750,6 +864,366 @@ postac JSON. Bez uprawnien - addon i tak moze wykonac ten kod sam.
 **Zwraca:** 0 (start), `Conflict` (7: to narzedzie jeszcze dziala z
 wczesniejszego wywolania), `Operation` (5: zle wejscie, parametry bez
 postaci JSON, proces bez obslugi pracy w tle).
+
+---
+
+## 6c. Współedycja dokumentów (`collab_*_v1`)
+
+Dokument współedytowany jest dokumentem Yjs (`tentaflow-richdoc`, offsety
+UTF-16), którego pokój trzyma Core (`src/collab/`). Przeglądarka rozmawia z
+pokojem ramkami `CollabCbor` / `CollabEnvelope` (`docs/ADDON_BINARY_PROTOCOL_v1.md`
+§20); naciśnięcia klawiszy nie przechodzą przez addon ani przez bazę przy
+każdym znaku. Core zapisuje porcje Yjs do tabeli `updates_table` partiami
+per autor: 300 ms po pierwszej niezapisanej zmianie albo przy 64 KiB, oraz
+od razu przy `Leave`, `Flush`, rozłączeniu i zwolnieniu pokoju. Zapis idzie
+ścieżką przechwytywaną (replikacja Sync Ledger), aktor = autor porcji.
+
+Wszystkie trzy funkcje wymagają uprawnienia `collab` i deklaracji
+`[[collab_store]]`; instancja z SQL na innym węźle dostaje
+`NoAvailableTarget` (audyt `collab_remote_storage`, N4b). Wiersz audytu i
+logi zawierają identyfikatory, długości i rodzaj odmowy, nigdy treść.
+
+### Manifest `[[collab_store]]`
+
+```toml
+[[collab_store]]
+name = "notes"                 # nazwa magazynu (on_collab_materialize.store)
+parent_table = "notes"         # wiersze rodzica; tu wstawia create_row
+updates_table = "note_updates" # porcje Yjs, pisze wyłącznie Core
+doc_column = "note_id"         # kolumna updates_table z id dokumentu
+file_store = "attachments"     # opcjonalnie; [[file_store]] załączników dokumentów
+stt_alias = "notes-stt"        # opcjonalnie; alias STT dyktowania (ramka Transcribe)
+versions_table = "note_versions" # opcjonalnie; historia wersji, pisze wyłącznie Core
+```
+
+`stt_alias` musi być zadeklarowanym aliasem z metodą `stt`, a manifest musi
+deklarować uprawnienia `stt` i `audio.capture`. Bez niego, albo gdy alias nie
+jest aktywny i związany z celem, `Transcribe` kończy się
+`Transcript{error: denied}`. Nagranie dyktowania żyje tylko w pamięci Core. Załączniki, obrazy zewnętrzne, dyktowanie i
+tryb źródła opisuje `docs/ADDON_BINARY_PROTOCOL_v1.md` §20.2.
+
+`file_store` musi nazywać zadeklarowany `[[file_store]]`, którego zakresem
+jest id dokumentu: `collab_revoke_v1` cofa wtedy także uprawnienia odczytu
+plików tego dokumentu (sekcja 6d).
+
+Najwyżej jeden wpis; wymaga `[storage] sql = true` i uprawnienia `collab`.
+Nazwy są zwykłymi identyfikatorami, nie mogą być tabelami lokalnymi
+(`[[local_table]]`) ani zastrzeżonymi. Po migracjach Core sprawdza, że
+`parent_table` istnieje, a `updates_table` ma kolumny `id, kind, data,
+author_user_id, node_id, created_at` oraz `doc_column`. `versions_table`
+(gdy jest) musi mieć kolumny `id, kind, snapshot, authors, ins_chars,
+del_chars, restored_from, name, name_ms, name_by, node_id, created_at`
+oraz `doc_column`.
+
+**Historia wersji.** Wersja to migawka Yjs (zbiór usunięć i wektor stanu,
+kodowanie lib0 v1) żywego dokumentu w chwili, gdy wszystko, co w nim jest,
+jest już zapisane w `updates_table`. Id = `fields_digest(
+"tentaflow.collab.version.v1", doc_id, migawka)`, więc ten sam stan zapisany
+na dwóch węzłach to jeden wiersz. Core zapisuje wersję jednym upsertem
+(replikowanym jak porcja): fakty wersji (`kind`, `authors`, `ins_chars`,
+`del_chars`, `restored_from`, `node_id`, `created_at`) zostają z wiersza
+zapisanego najwcześniej (`created_at`, potem `node_id`), nazwa z najnowszego
+nazwania (`name_ms`, potem `name_by`), niezależnie od kolejności dotarcia
+zapisów. Wersja powstaje, gdy ten węzeł zmienił dokument (edytor albo zapis)
+i pokój zostaje bez uczestników, stoi 10 minut bez zmian tego węzła albo
+jest zwalniany; zapis bez klienta do dokumentu bez uczestników tworzy wersję
+`write`, przywrócenie wersję `restore`, `MarkVersion` nazywa bieżący stan.
+`authors` to tablica CBOR id użytkowników porcji od poprzedniej wersji;
+`ins_chars`/`del_chars` liczą jednostki Yjs (znaki UTF-16 oraz po jednej na
+element bloku i zmianę formatowania), które stały się widoczne i które
+zniknęły względem poprzedniej wersji. Stan wersji Core odbudowuje ze
+wszystkich porcji dokumentu (do 32 MiB) na dokumencie bez odśmiecania
+(`skip_gc`), więc porcji nie wolno kompaktować inaczej niż scaleniem bez
+odśmiecania i po jawnej liście id (niezmiennik Z7). Wyzwalacz czyszczenia
+kosza usuwa wersje razem z porcjami.
+
+**Reguła J21.** Do `updates_table` i `versions_table` addon nie pisze
+żadną ścieżką: `sql_exec`, `sql_transaction` i odtworzenie replikowanego
+UPDATE/DELETE kończą się `Permission` (`collab_table_blocked`). Tabele
+`[[file_store]]` chroni ta sama reguła (sekcja 6d). Dopuszczone
+są: ścieżka Core (`transaction_for_collab`), odtworzony replikowany INSERT
+(porcja z innego węzła) oraz wyzwalacze addonu (np. kasowanie porcji przy
+czyszczeniu kosza). Dzięki temu każda porcja przechodzi kontrolę id klienta
+i rozmiaru pokoju.
+
+**Id z treści.** Każde id liczone z treści (porcja, pierwsza porcja, plik)
+to hex `tentaflow_richdoc::fields_digest`: SHA-256 po polach, z których każde
+jest zapisane jako długość (u64 big endian) i bajty. Separator nie wystarcza:
+pola z bajtem separatora (np. tytuł z 0x1f) dawałyby to samo wejście dla
+różnych list pól.
+
+**Id wiersza porcji.** Porcję zapisuje Core przez `INSERT OR IGNORE` z id
+`fields_digest("tentaflow.collab.update.v1", doc_id, bajty)`: ta
+sama porcja zapisana dwa razy do jednego dokumentu (ponowiona partia, kopia
+z innego węzła) to jeden wiersz, a identyczne bajty dwóch dokumentów (np.
+zaimportowane usunięcie pierwszego znaku) to dwa wiersze. Gdy INSERT nic
+nie zmienił, Core sprawdza w tej samej transakcji, że wiersz o tym id
+należy do tego samego dokumentu i ma te same bajty; inaczej zapis jest
+odmową, a porcja nie jest potwierdzana (`Saved`). Pierwsza porcja dokumentu
+sprzed współedycji ma własny wzór id (niżej) i tę samą kontrolę.
+
+**Pierwsza porcja dokumentów sprzed współedycji.** Przy każdym starcie
+instancji Core w tle (paczki po 64) przechodzi wiersze `parent_table` z
+niepustym `title` lub `content`, bez nagrobka (`purged_at`, gdy kolumna
+istnieje), i dla każdego, którego WŁASNEJ pierwszej porcji (id liczone z
+tekstu tego węzła) jeszcze nie ma, zapisuje porcję `kind = 0`. Inne porcje
+dokumentu nie mają znaczenia: pierwsza porcja innego węzła (z jego tekstem)
+albo edycje na niej mogą przyjść przed wypełnieniem na tym węźle, a tekst
+tego węzła i tak musi wejść do dokumentu. Porcja jest
+zbudowana z `title` i `content` (`tentaflow_richdoc::initial_update`, id =
+`fields_digest("tentaflow.notes.init.v1", id, title, content)`, id klienta =
+`1 + (u64_be(digest[0..8]) & (2^53 - 2))`, materializacja oznaczona jako
+oczekująca w tej samej transakcji, także gdy porcję pisze wczytanie pokoju,
+wariant D2 a): id wiersza i id klienta zależą wyłącznie od (id, tytuł,
+markdown), a bajty także (kodowanie lib0 v1 z mapami, np. atrybutami
+linku z tytułem, w kolejności kluczy),
+autor = `owner_user_id` (albo `system`), `node_id = ''`,
+`created_at` rodzica. Ta sama treść na dwóch węzłach daje jeden wiersz;
+różna - dwa, a dokument pokazuje oba teksty obok siebie (log ostrzega o
+liczbie takich dokumentów, same id). Bez wymaganych kolumn (`id`, `title`,
+`content`) wypełnienia nie ma. Dlatego `create_row` nowego dokumentu
+zostawia `title` i `content` rodzica puste: treść jest w porcji.
+
+**Zapisy replikowane.** Po odtworzeniu replikowanego INSERT-u porcji Core
+od razu podaje ją otwartemu pokojowi dokumentu (bez odpytywania tabeli), a
+gdy pokoju nie ma - planuje materializację. Każdy odtworzony zapis addonu z
+otwartymi pokojami planuje pytanie `on_collab_access`. Przy łagodnym
+zamknięciu węzła pokoje zapisują niezapisane partie i czekające
+materializacje trafiają do addonu przed jego zatrzymaniem.
+
+### `collab_open_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+CollabOpenInput  {0: doc_id tstr, 1: access CollabAccess (read=0, write=1),
+                  2?: create_row SqlStatement}
+CollabOpenOutput {0: handle u64, 1: client_id u64}
+```
+
+Wyłącznie w akcji przeglądarki albo `on_panel_open` żywego wywołania (nie
+w ticku, zdarzeniu, zadaniu, pracy w tle ani wywołaniu zastąpionym) -
+inaczej `Operation`. Użytkownik i połączenie pochodzą ze stempla wywołania,
+nie z wejścia. Core wydaje nowy `client_id` (< 2^53, nieobecny w dokumencie,
+zapisany w rejestrze `__tentaflow_collab_clients`; wpis bez żywego uchwytu
+znika po 7 dniach, gdy porcje dokumentu mają już struktury pod tym id, albo
+po 30 dniach w ogóle) i kolejkuje `Hello` na
+połączeniu wywołującego: od razu dla pokoju w pamięci, po wczytaniu w tle
+dla zimnego. Dostęp (`read`/`write`) ustala addon - Core go nie poszerza.
+`create_row` (INSERT do `parent_table`) zapisuje się w jednej transakcji z
+pierwszą partią porcji. Limity: 256 pokojów na instancję i 64 uchwyty na
+pokój (`QuotaExceeded`), 32 uchwyty na połączenie.
+
+Pokój egzekwuje: porcje tylko z uchwytu `write` (inaczej `Closed{invalid}`),
+wstawienia wyłącznie pod `client_id` uchwytu (albo wcześniejszym id tego
+samego użytkownika dla tego dokumentu, podanym w `Join.prior_client_id`),
+porcja do 4 MiB, pozycje obecności do 1 KiB, porcje czekające na
+poprzedników do 1 MiB (powyżej pokój jest odbudowywany z magazynu, a
+uczestnicy dostają `Resync`). Uchwyt `write` ze schematem starszym niż
+`meta.schema` dokumentu dostaje `Closed{outdated}`.
+
+### `collab_apply_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+CollabApplyInput  {0: doc_id tstr, 1: content CollabContent (markdown | update),
+                   2: mode CollabApplyMode (create=0, append=1, replace=2),
+                   3?: base_sha256 bstr(32), 4?: create_row SqlStatement,
+                   5?: title tstr}
+CollabApplyOutput {0: status (applied=0, stale=1, unchanged=2), 1: content_sha256 bstr(32)}
+```
+
+Zapis bez klienta (narzędzia, bloki flow, zadania, import). Core liczy go na
+prywatnej kopii dokumentu pod świeżym `client_id`, zapisuje porcję
+(`kind = 2`, autor = użytkownik wywołania albo `system`), a potem stosuje ją
+w pokoju i rozsyła uczestnikom. `create` tylko do pustego dokumentu
+(inaczej `stale`); `append` dopisuje bloki na końcu; `replace` wymaga
+`base_sha256` (SHA-256 kanonicznego markdownu z materializacji) - inny
+skrót niż bieżący daje `stale` i nic nie zapisuje, ten sam kanoniczny
+markdown daje `unchanged`. `title` (opcjonalny, każdy tryb) ustawia tytuł
+dokumentu w tej samej porcji; `create` bez niego tworzy dokument bez tytułu.
+Tytuł nie wchodzi do `base_sha256`, a sama zmiana tytułu to `applied`.
+`content_sha256` to skrót po zapisie. Markdown
+do 1 MiB, porcja do 4 MiB (`PayloadTooLarge`); porcja wstawiająca pod id
+klienta znanym dokumentowi albo bez poprzedników to `Operation`.
+
+### `collab_revoke_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+CollabRevokeInput  {0: doc_id tstr, 1?: user_id tstr}
+CollabRevokeOutput {0: closed u32}
+```
+
+Zamyka od razu uchwyty dokumentu (jednego użytkownika albo wszystkie)
+ramką `Closed{revoked}`; niezapisana partia autora jest zapisywana.
+Addon wywołuje ją, gdy odbiera dostęp. Gdy `[[collab_store]]` ma
+`file_store`, cofa też uprawnienia odczytu plików tego dokumentu
+(`file_grant_v1`) tego użytkownika albo wszystkich.
+
+---
+
+## 6d. Magazyn plików (`file_*_v1`, `[[file_store]]`)
+
+Plik to wiersz metadanych, który Core zapisuje do tabeli magazynu (i
+replikuje zwykłą ścieżką SQL), oraz bajty na dysku węzła pod
+`<katalog addonu>/files/blobs/aa/bb/<sha256>.bin`, adresowane treścią i
+deduplikowane w obrębie instancji. Id pliku = SHA-256 z (magazyn, zakres,
+sha256 treści): ta sama treść w tym samym zakresie na dwóch węzłach to
+jeden wiersz, w dwóch zakresach - dwa. Typy:
+`tentaflow-sdk-spec/src/protocol/file_store.rs`.
+
+### Manifest `[[file_store]]`
+
+```toml
+[[file_store]]
+name = "attachments"            # nazwa w funkcjach hosta
+table = "attachments"           # tabela metadanych, pisze wyłącznie Core
+scope_column = "note_id"        # kolumna zakresu (pytanie on_file_access)
+mode = "auto"                   # replicated | on_demand | auto (domyślnie)
+replicate_max_bytes = 16777216  # próg replikacji, najwyżej 64 MiB (domyślnie)
+max_file_bytes = 536870912      # największy plik, najwyżej 4 GiB (domyślnie 64 MiB)
+mime_allow = ["*/*"]            # typ/podtyp, typ/*, */*; pusta lista = wszystkie
+```
+
+Najwyżej 8 wpisów; wymaga `[storage] sql = true` oraz uprawnień
+`file.read` i `file.write`. Tabela nie może być `[[local_table]]`. Magazyn
+`replicated` nie może przyjmować plików większych niż
+`replicate_max_bytes`. Po migracjach Core sprawdza tabelę: `id TEXT`
+jako jedyny klucz główny, `sha256 TEXT`, `size INTEGER`, `mime TEXT`,
+`name TEXT`, `mode INTEGER`, `origin_node_id TEXT`, `author_user_id TEXT`,
+`created_at INTEGER`, `deleted_at INTEGER` (dopuszcza NULL) i kolumna
+zakresu `TEXT`; każda inna kolumna musi dopuszczać NULL albo mieć wartość
+domyślną. Addon czyta tabelę zwykłym SQL.
+
+**Reguła J21 dla plików.** Addon nie zapisuje tabeli magazynu żadną
+ścieżką (`file_table_blocked`). Odtworzony replikowany INSERT i UPDATE
+(nagrobek, ponowne dodanie pliku) są dopuszczone, DELETE nie. Wyzwalacze
+addonu mogą ją zmieniać (Notatki: nagrobki załączników przy czyszczeniu
+notatki).
+
+**Tryb.** `auto` daje `replicated` do `replicate_max_bytes`, wyżej
+`on_demand`. Bajty pliku `replicated` jadą przez Sync Ledger jako operacje
+instancji (`__tentaflow_file_chunk` po 1 MiB, potem
+`__tentaflow_file_manifest`), do tych samych węzłów co wiersz metadanych;
+odbiorca składa plik dopiero po zgodności rozmiaru i SHA-256 z manifestem.
+Plik `on_demand` zostaje na węźle, który go przyjął (`origin_node_id`);
+inny węzeł pobiera go przez mesh, gdy czytelnik (wywołanie z użytkownikiem
+albo uprawnienie przeglądarki) o niego poprosi. Telefon (iOS, Android)
+replikuje każdy plik do 64 MiB i odrzuca większy (`file_too_large_on_phone`).
+
+**Pobieranie przez mesh.** Węzeł czytelnika pyta po kolei posiadaczy:
+`origin_node_id`, potem (dla pliku replikowanego) węzły, którym polityka
+daje ten plik - tylko zaufane i połączone. Otwarcie (`AddonFileOpen`)
+niesie asercję użytkownika z zakresem `addon-file`; posiadacz sprawdza
+asercję, żywy wiersz z tym samym sha256, swoje bajty, politykę synchronizacji
+dla węzła pytającego i `on_file_access` dla użytkownika, a każda odmowa to
+ten sam `NotFound`. Sesja (128 bitów, 10 min, 8 na węzeł pytający, 64 razem)
+obsługuje zakresy po 4 MiB (`AddonFileRange`) tylko dla węzła, który ją
+otworzył. Plik musi w całości zgadzać się z sha256 wiersza, zanim trafi do
+`blobs/`; niezgodny jest usuwany i pytany jest następny posiadacz. Ta sama
+ścieżka naprawia plik replikowany, którego bajty nie dotarły rejestrem
+(brakujący lub uszkodzony kawałek, kawałki skompaktowane, węzeł z baseline):
+po 30 s od zatwierdzenia czytelnik pobiera go przez mesh. Bajty pliku
+`on_demand` to kesz: bajty instancji na węźle nie przekraczają jej limitu
+(`addon_file_storage_mb`, na telefonie najwyżej 512 MiB), miejsce robi
+usunięcie najdawniej czytanych wpisów kesza; bajty zatwierdzone na węźle i
+replikowane nigdy nie są usuwane z kesza. Brak osiągalnego posiadacza =
+`offline` z posiadaczem i czasem jego ostatniej obecności.
+
+**Kompaktowanie rejestru.** Operacje kawałków i manifestu pliku tracą treść
+(pozycja w łańcuchu zostaje): od razu po nagrobku pliku, a dla żywego pliku
+po potwierdzeniu przez wszystkie cele i 24 h. Spóźniony węzeł czyta plik
+przez pobranie z mesh.
+
+**Limity.** Kawałek wysyłki do 8 MiB, do 8 niedokończonych wysyłek na
+instancję, wysyłka i nie zatwierdzony plik żyją 1 h. Przerwana wysyłka z
+przeglądarki zwalnia miejsce od razu (`UploadAbortRequest`), a zamknięcie
+połączenia zwalnia wszystkie jego. Suma żywych plików
+wszystkich magazynów instancji: ustawienie administratora
+`addon_file_storage_mb:<addon_id>` (MB, domyślnie 10 240, `0` = bez limitu);
+tabela jest replikowana, więc każdy węzeł liczy ten sam limit. 64
+zatwierdzenia na minutę na (instancję, użytkownika).
+
+**Nagrobki i sprzątanie.** Usunięcie ustawia `deleted_at` (replikowane);
+bajty usuwa każdy węzeł sam, co 10 min: blob wskazywany tylko przez
+nagrobki po 10 min, blob bez żadnego wiersza po 7 dniach (bajty mogą
+przyjść przed wierszem), kawałki bez manifestu po 7 dniach.
+
+### `file_put_v1(in_ptr, in_len, chunk_ptr, chunk_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+FilePutInput  {0: store tstr, 1: upload_id tstr, 2: seq u32, 3: total u32, 4: mime tstr}
+FilePutOutput {0?: staged_ref tstr}   // po ostatnim kawałku
+```
+
+Bajty wytworzone przez addon (eksport, miniatura), kawałki po kolei.
+Wymaga `file.write`.
+
+### `file_commit_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+FileCommitInput  {0: store, 1: staged_ref, 2: scope_id, 3: name, 4?: mode FileMode}
+FileCommitOutput {0: file_id tstr, 1: sha256 bstr(32), 2: size u64, 3: mode FileMode,
+                  4: availability FileAvailability}
+```
+
+`staged_ref` z `file_put_v1` tej instancji albo `doc_ref` wysyłki z
+przeglądarki do tego magazynu - tylko tego samego użytkownika (cudzy =
+`NotFound`). Zakres wybiera addon po własnej kontroli dostępu. Autor =
+użytkownik wywołania (`system` bez niego). Idempotentne po id; plik z
+nagrobkiem wraca. Wymaga `file.write`.
+
+### `file_read_v1(in_ptr, in_len, bytes_ptr, bytes_cap, bytes_len_ptr, meta_ptr, meta_cap, meta_len_ptr) -> i32`
+
+```
+FileReadInput  {0: store, 1: file_id, 2: offset u64, 3: max_len u32}
+FileReadOutput {0: availability FileAvailability, 1: size u64}
+```
+
+Do 4 MiB od `offset` do pierwszego bufora (długość w `bytes_len_ptr`),
+`FileReadOutput` do drugiego. Wywołanie z użytkownikiem najpierw pyta
+`on_file_access`; odmowa = `NotFound`. Wywołanie bez użytkownika czyta to,
+co węzeł ma i nigdy nie uruchamia pobierania. Nigdy nie czeka: bajtów nie
+ma na węźle - wraca dostępność bez bajtów: `fetching` (pobieranie trwa albo
+plik replikowany czeka na rejestr), `remote` (posiadacz osiągalny, bez
+pobierania) albo `offline` (żaden posiadacz nie jest osiągalny). Wywołanie z
+użytkownikiem uruchamia pobieranie w tle. Wymaga `file.read`.
+
+### `file_stat_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+FileStatInput  {0: store, 1: file_ids [tstr] (do 256)}
+FileStatOutput {0: entries [FileStatEntry {0: file_id, 1: availability,
+                2?: holder_node_id, 3?: holder_last_seen_ms i64, 4?: bytes_done u64}]}
+```
+
+Tani odczyt stanu dla UI, jedna pozycja na id w tej samej kolejności.
+Wymaga `file.read`.
+
+### `file_grant_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+FileGrantInput  {0: store, 1: file_id}
+FileGrantOutput {0: grant tstr, 1: expires_ms i64}
+```
+
+Tylko z akcji UI albo otwarcia panelu ze stemplem (tick, zdarzenie,
+zadanie, tło = `Permission`). Uprawnienie jest losowe (128 bitów), w
+pamięci węzła, związane z połączeniem, użytkownikiem, instancją, plikiem i
+jego sha256, ważne 10 min; addon wydaje je dla pliku, który ten użytkownik
+może czytać. Przeglądarka czyta nim plik przez `AddonFileReadRequest`
+(512 KiB na żądanie). Usunięcie pliku i `collab_revoke_v1` dokumentu
+cofają je od razu. Wymaga `file.read`.
+
+### `file_delete_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+```
+FileDeleteInput  {0: store, 1: target FileDeleteTarget}
+                 // unia: File d=0 {1: file_id}, Scope d=1 {1: scope_id}
+FileDeleteOutput {0: deleted u32}
+```
+
+Nagrobek pliku albo wszystkich plików zakresu. Wymaga `file.write`.
+
+SDK Rust: `file_put`, `file_commit`, `file_read`, `file_stat`,
+`file_grant`, `file_delete`, `read_file_access`, `write_file_access`.
 
 ---
 

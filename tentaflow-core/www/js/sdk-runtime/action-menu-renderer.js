@@ -10,9 +10,11 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  localSetState,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 const BUTTON_VARIANTS = new Set([
   'primary', 'secondary', 'tertiary', 'ghost', 'destructive', 'link',
@@ -66,6 +68,13 @@ function requireArray(v, ctx) {
   }
   return v;
 }
+function requireUiPath(v, ctx) {
+  const root = Array.isArray(v) ? v[0] : null;
+  if (!root || v.length < 2 || root.kind !== 'key' || root.value !== '__ui') {
+    throw new TypeError(`${ctx} must be a __ui path`);
+  }
+  return v;
+}
 function assertOnlyKnownFields(fields, allowedKeys, name) {
   for (const [k] of fields) {
     if (!allowedKeys.has(k)) {
@@ -89,8 +98,7 @@ function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
 // Shared: build <tf-menu-item> and <tf-menu-divider> elements
 // =============================================================================
 
-function buildMenuItems(items, ctx, menuEl) {
-  const seenIds = new Set();
+export function buildMenuItems(items, ctx, menuEl) {
   const itemMeta = [];
 
   for (let i = 0; i < items.length; i++) {
@@ -100,13 +108,7 @@ function buildMenuItems(items, ctx, menuEl) {
     }
     assertOnlyKnownFieldMapKeys(item, MENU_ITEM_KEYS, `MenuItem[${i}]`);
     const itemId = requireString(ctx.readField(item, 0), `MenuItem[${i}].id`);
-    if (itemId.length === 0) {
-      throw new TypeError(`MenuItem[${i}].id must be non-empty`);
-    }
-    if (seenIds.has(itemId)) {
-      throw new TypeError(`MenuItem[${i}].id duplicate: '${itemId}'`);
-    }
-    seenIds.add(itemId);
+    checkLimits('MenuItem', { id: itemId }, `MenuItem[${i}]`);
     const labelBind = ctx.readField(item, 1);
     if (labelBind == null) {
       throw new TypeError(`MenuItem[${i}].label must be BindRef`);
@@ -162,15 +164,28 @@ function buildMenuItems(items, ctx, menuEl) {
     }
 
     menuEl.appendChild(menuItem);
-    itemMeta.push({ itemId, menuItem, label: () => menuItem.textContent || '' });
+    const meta = { itemId, menuItem, divider: null, label: () => menuItem.textContent || '' };
+    itemMeta.push(meta);
 
     if (dividerAfter && i < items.length - 1) {
-      const divider = document.createElement('tf-menu-divider');
-      menuEl.appendChild(divider);
+      meta.divider = document.createElement('tf-menu-divider');
+      menuEl.appendChild(meta.divider);
     }
   }
 
   return {
+    ids: itemMeta.map((m) => m.itemId),
+    items: itemMeta,
+    // Shows only the given item ids (null = all). A divider stays only between
+    // two shown items, so a subset never starts, ends or doubles a rule.
+    only: (ids) => {
+      for (const m of itemMeta) m.menuItem.toggleAttribute('hidden', ids != null && !ids.has(m.itemId));
+      itemMeta.forEach((m, i) => {
+        if (!m.divider) return;
+        const shown = !m.menuItem.hidden && itemMeta.slice(i + 1).some((n) => !n.menuItem.hidden);
+        m.divider.toggleAttribute('hidden', !shown);
+      });
+    },
     refreshFilter: (query) => {
       const q = (query || '').trim().toLowerCase();
       for (const { menuItem, label } of itemMeta) {
@@ -190,7 +205,7 @@ function buildMenuItems(items, ctx, menuEl) {
 // =============================================================================
 
 export const MENU_BUTTON_TAG = 0x0406;
-const MENU_BUTTON_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
+const MENU_BUTTON_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
 function renderMenuButton(component, ctx) {
   assertOnlyKnownFields(component.fields, MENU_BUTTON_FIELD_KEYS, 'MenuButton');
@@ -211,20 +226,22 @@ function renderMenuButton(component, ctx) {
     MENU_PLACEMENTS,
     'MenuButton.placement'
   );
+  const selectedRaw = ctx.readField(component.fields, 5);
+  const selectedPath = selectedRaw == null ? null : requireUiPath(selectedRaw, 'MenuButton.selected_path');
   if (triggerLabelBind == null && triggerIconRaw == null) {
-    throw new TypeError(
+    throw new DisplayError(
       'MenuButton: at least one of trigger_label / trigger_icon is required'
     );
   }
   if (triggerLabelBind == null) {
     if (component.a11y == null || component.a11y.label == null) {
-      throw new TypeError(
+      throw new DisplayError(
         'MenuButton without trigger_label requires Component.a11y.label for accessible name'
       );
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'MenuButton.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -273,9 +290,27 @@ function renderMenuButton(component, ctx) {
   // Menu: <tf-menu>
   const menu = document.createElement('tf-menu');
   menu.setAttribute('placement', mapPlacement(placement));
+  // The trigger is the anchor: the panel is placed from it in the top layer,
+  // above the panes beside it, and its own click toggles instead of the
+  // outside-click closing the menu that click then reopens.
+  menu.anchor = trigger;
   wrapper.appendChild(menu);
 
-  buildMenuItems(items, ctx, menu);
+  checkLimits('MenuButton', { items });
+  const built = buildMenuItems(items, ctx, menu);
+  // A single-choice menu: every item is a choice, the one whose id the path
+  // holds is checked.
+  if (selectedPath) {
+    const applyChecked = () => {
+      const current = ctx.store.read(selectedPath);
+      const chosen = current == null ? null : String(current);
+      for (const { itemId, menuItem } of built.items) {
+        menuItem.setAttribute('checked', String(itemId === chosen));
+      }
+    };
+    applyChecked();
+    ctx.registerCleanup(ctx.store.subscribe(selectedPath, applyChecked));
+  }
 
   // Toggle menu on trigger click
   const onTriggerClick = (e) => {
@@ -290,12 +325,15 @@ function renderMenuButton(component, ctx) {
   ctx.registerCleanup(() => trigger.removeEventListener('click', onTriggerClick));
 
   // Catalog 0x0406: the "select" handler gets params { id } of the item.
+  // With selected_path the choice is written first, so the handler reads it.
   const onSelect = (e) => {
     menu.close();
+    const id = e.detail && e.detail.action;
+    if (selectedPath && id) ctx.runLocal(localSetState(selectedPath, id), null);
     wrapper.dispatchEvent(
       new (globalThis.CustomEvent || globalThis.Event)('select', {
         bubbles: false,
-        detail: { id: e.detail && e.detail.action },
+        detail: { id },
       })
     );
   };
@@ -345,6 +383,7 @@ function renderMenu(component, ctx) {
   menu.classList.add('tf-menu--inline');
   wrapper.appendChild(menu);
 
+  checkLimits('Menu', { items });
   const ctrl = buildMenuItems(items, ctx, menu);
 
   if (searchInput) {

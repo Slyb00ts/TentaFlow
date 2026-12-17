@@ -8,8 +8,9 @@
 
 use crate::errors::NotesError;
 use tentaflow_addon_sdk::{
-    directory_groups, directory_org, directory_user, directory_users, log, sql_query,
-    sql_query_one, sql_transaction, DirectoryUser, SqlRow, SqlValue,
+    collab_apply, directory_groups, directory_org, directory_user, directory_users, log, sql_query,
+    sql_query_one, sql_transaction, CollabApplyMode, CollabApplyStatus, CollabContent,
+    DirectoryUser, Hash32, SqlRow, SqlStatement, SqlValue,
 };
 
 // =============================================================================
@@ -254,7 +255,10 @@ pub fn list_stmt(list: &ListRead) -> (String, Vec<SqlValue>) {
 pub fn run_list(list: &ListRead) -> Result<Vec<SqlRow>, NotesError> {
     let (sql, params) = list_stmt(list);
     let rows = sql_query(&sql, &params).map_err(|e| NotesError::internal("list read", e))?;
-    Ok(rows.into_iter().map(|r| r.into_iter().skip(1).collect()).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| r.into_iter().skip(1).collect())
+        .collect())
 }
 
 /// Statement of [`read_lists`]: every list tagged with its index, padded to
@@ -271,7 +275,10 @@ pub fn lists_stmt(lists: &[ListRead]) -> (String, Vec<SqlValue>) {
         .collect();
     (
         format!("{} ORDER BY 1, 2", parts.join(" UNION ALL ")),
-        lists.iter().flat_map(|l| l.params.iter().cloned()).collect(),
+        lists
+            .iter()
+            .flat_map(|l| l.params.iter().cloned())
+            .collect(),
     )
 }
 
@@ -312,6 +319,9 @@ pub fn note_preview(content: &str, max_chars: usize) -> String {
 /// goes on past it, so the preview ends with an ellipsis even when the prefix
 /// collapsed to fewer than `max_chars`.
 pub fn note_preview_of_prefix(content: &str, max_chars: usize, more: bool) -> String {
+    // The list shows two lines of a note: markdown markers there are noise
+    // that takes the room of the text.
+    let content = crate::markup::plain_text(content);
     // Word by word and stopping at the limit: the notes list builds a
     // preview for every note on panel open.
     let mut out = String::with_capacity(max_chars.min(content.len()) + 3);
@@ -326,7 +336,11 @@ pub fn note_preview_of_prefix(content: &str, max_chars: usize, more: bool) -> St
             count += 1;
         }
         let room = max_chars - count;
-        let chars = if word.is_ascii() { word.len() } else { word.chars().count() };
+        let chars = if word.is_ascii() {
+            word.len()
+        } else {
+            word.chars().count()
+        };
         if chars > room {
             let end = word.char_indices().nth(room).map_or(word.len(), |(i, _)| i);
             out.push_str(&word[..end]);
@@ -363,15 +377,8 @@ pub struct NoteDetail {
     pub shares: Vec<ShareEntry>,
     pub can_write: bool,
     pub is_owner: bool,
-    /// "typed" | "dictated" - drives the „dyktowana" chip in the editor meta.
-    pub origin: String,
-    /// Stamps of the stored title / content; a save passes them back as the
-    /// version it started from.
-    pub title_ms: i64,
-    pub content_ms: i64,
     /// Owner's folder (shown to the owner only).
     pub folder_id: Option<String>,
-    pub pinned: bool,
     /// In the owner's trash (only [`get_own_trashed_note`] returns one).
     pub trashed: bool,
 }
@@ -391,9 +398,7 @@ pub fn group_name_map() -> std::collections::HashMap<String, String> {
 /// the resolved group display name, but only for group-scoped notes. Non-group
 /// notes have their slot cleared so a stray group share never labels them. Skips
 /// the directory call entirely when no note is group-scoped.
-fn resolve_group_names<'a>(
-    notes: impl Iterator<Item = (&'a String, &'a mut Option<String>)>,
-) {
+fn resolve_group_names<'a>(notes: impl Iterator<Item = (&'a String, &'a mut Option<String>)>) {
     let items: Vec<(&String, &mut Option<String>)> = notes.collect();
     if !items.iter().any(|(scope, _)| scope.as_str() == "group") {
         for (_, slot) in items {
@@ -463,44 +468,93 @@ pub(crate) fn pick_card_entity_name(
     }
 }
 
+/// Join of note `n`'s materialized document: its title and text live in
+/// the node-local `note_view`, never in the frozen `notes.title/content`.
+pub(crate) const VIEW_JOIN: &str = "LEFT JOIN note_view v ON v.note_id = n.id";
+/// Title and text of note `n` (with [`VIEW_JOIN`]).
+pub(crate) const TITLE_SQL: &str = "COALESCE(v.title, '')";
+pub(crate) const CONTENT_SQL: &str = "COALESCE(v.content, '')";
+/// Last change of note `n` in seconds: its row or (with [`VIEW_JOIN`]) the
+/// newest document update the view was built from. Editing in a room never
+/// moves `notes.updated_at`.
+pub(crate) const UPDATED_SQL: &str = "MAX(n.updated_at, COALESCE(v.edited_ms, 0) / 1000)";
+
+/// Columns [`load_note`] reads.
+const NOTE_COLUMNS: &str = "n.id, COALESCE(v.title, ''), COALESCE(v.content, ''), \
+     n.owner_user_id, n.created_at, n.folder_id, n.props_json";
+
 /// Loads one note through the read ACL. Ok(None) = absent or not accessible.
 pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, NotesError> {
     let acl = acl_read_clause(ctx.group_ids.len());
     let sql = format!(
-        "SELECT n.id, n.title, n.content, n.owner_user_id, n.created_at, n.origin, \
-         n.title_ms, n.content_ms, n.folder_id, n.pinned, n.props_json \
-         FROM notes n WHERE n.id = ? AND n.deleted_at IS NULL AND n.purged_at IS NULL AND {acl}"
+        "SELECT {NOTE_COLUMNS} FROM notes n {VIEW_JOIN} \
+         WHERE n.id = ? AND n.deleted_at IS NULL AND n.purged_at IS NULL AND {acl}"
     );
     let mut params = vec![SqlValue::String(note_id.to_string())];
     params.extend(acl_params(ctx));
-    load_note(ctx, &sql, &params, false)
+    load_note(ctx, &sql, &params, note_id, false)
+}
+
+/// Every tag the index holds for a note (explicit ones and `#tag`s in the
+/// text), as the list items carry them; the caller has already read the note.
+pub fn indexed_tags(note_id: &str) -> Result<Vec<String>, NotesError> {
+    let rows = sql_query(
+        "SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag",
+        &[SqlValue::String(note_id.to_string())],
+    )
+    .map_err(|e| NotesError::internal("tags read", e))?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
+        .collect())
 }
 
 /// The acting user's own note while it sits in the trash (not purged).
-pub fn get_own_trashed_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, NotesError> {
-    let sql = "SELECT n.id, n.title, n.content, n.owner_user_id, n.created_at, n.origin, \
-               n.title_ms, n.content_ms, n.folder_id, n.pinned, n.props_json \
-               FROM notes n WHERE n.id = ? AND n.owner_user_id = ? \
-               AND n.deleted_at IS NOT NULL AND n.purged_at IS NULL";
+pub fn get_own_trashed_note(
+    ctx: &UserCtx,
+    note_id: &str,
+) -> Result<Option<NoteDetail>, NotesError> {
+    let sql = format!(
+        "SELECT {NOTE_COLUMNS} FROM notes n {VIEW_JOIN} WHERE n.id = ? AND n.owner_user_id = ? \
+         AND n.deleted_at IS NOT NULL AND n.purged_at IS NULL"
+    );
     let params = [
         SqlValue::String(note_id.to_string()),
         SqlValue::String(ctx.user_id.clone()),
     ];
-    load_note(ctx, sql, &params, true)
+    load_note(ctx, &sql, &params, note_id, true)
 }
 
+/// The note row of `sql` (one row at most) and its shares, read in one
+/// host call: a note is read on every switch, and a call costs more than
+/// either query.
 fn load_note(
     ctx: &UserCtx,
     sql: &str,
     params: &[SqlValue],
+    note_id: &str,
     trashed: bool,
 ) -> Result<Option<NoteDetail>, NotesError> {
-
-    let row =
-        match sql_query_one(sql, params).map_err(|e| NotesError::internal("note read", e))? {
-            Some(r) => r,
-            None => return Ok(None),
-        };
+    let mut lists = read_lists(&[
+        ListRead {
+            sql: format!("SELECT 1 AS rn, * FROM ({sql})"),
+            params: params.to_vec(),
+            columns: 7,
+        },
+        ListRead {
+            sql: "SELECT ROW_NUMBER() OVER (ORDER BY subject_type, subject_id) AS rn, \
+                  subject_type, subject_id, access FROM note_shares \
+                  WHERE note_id = ? AND revoked = 0"
+                .into(),
+            params: vec![SqlValue::String(note_id.to_string())],
+            columns: 3,
+        },
+    ])?
+    .into_iter();
+    let Some(row) = lists.next().and_then(|rows| rows.into_iter().next()) else {
+        return Ok(None);
+    };
+    let shares = lists.next().unwrap_or_default();
 
     let id = row
         .first()
@@ -514,13 +568,8 @@ fn load_note(
         .to_string();
 
     // The editor edits the explicit tags; `#tag`s live in the text.
-    let tags = crate::index::explicit_tags(row.get(10).and_then(|v| v.as_str()).unwrap_or("{}"));
+    let tags = crate::index::explicit_tags(row.get(6).and_then(|v| v.as_str()).unwrap_or("{}"));
 
-    let shares = sql_query(
-        "SELECT subject_type, subject_id, access FROM note_shares WHERE note_id = ? AND revoked = 0",
-        &[SqlValue::String(id.clone())],
-    )
-    .map_err(|e| NotesError::internal("shares read", e))?;
     let share_rows: Vec<(String, String, String)> = shares
         .iter()
         .map(|r| {
@@ -539,14 +588,14 @@ fn load_note(
     let can_write = !trashed
         && (is_owner
             || share_rows.iter().any(|(t, s, a)| {
-            a == "write"
-                && match t.as_str() {
-                    "user" => s == &ctx.user_id,
-                    "group" => ctx.group_ids.contains(s),
-                    "org" => true,
-                    _ => false,
-                }
-        }));
+                a == "write"
+                    && match t.as_str() {
+                        "user" => s == &ctx.user_id,
+                        "group" => ctx.group_ids.contains(s),
+                        "org" => true,
+                        _ => false,
+                    }
+            }));
 
     let scope = widest_scope(&share_rows);
     // Resolve the group name only when the badge will actually show a group.
@@ -585,19 +634,11 @@ fn load_note(
         can_write,
         is_owner,
         tags,
-        origin: row
-            .get(5)
-            .and_then(|v| v.as_str())
-            .unwrap_or("typed")
-            .to_string(),
-        title_ms: row.get(6).and_then(|v| v.as_i64()).unwrap_or(0),
-        content_ms: row.get(7).and_then(|v| v.as_i64()).unwrap_or(0),
         folder_id: if is_owner {
-            row.get(8).and_then(|v| v.as_str()).map(str::to_string)
+            row.get(5).and_then(|v| v.as_str()).map(str::to_string)
         } else {
             None
         },
-        pinned: row.get(9).and_then(|v| v.as_i64()).unwrap_or(0) != 0,
         trashed,
         id,
     }))
@@ -628,7 +669,9 @@ pub const MAX_CONTENT_BYTES: usize = 256 * 1024;
 /// Text as stored: without the control characters word search uses as
 /// snippet markers, so a note cannot fake a highlight.
 pub fn clean_text(text: &str) -> String {
-    text.chars().filter(|c| !matches!(c, '\u{2}' | '\u{3}')).collect()
+    text.chars()
+        .filter(|c| !matches!(c, '\u{2}' | '\u{3}'))
+        .collect()
 }
 
 /// Checks title and content against the caps.
@@ -655,8 +698,6 @@ pub struct NewNote {
     pub folder_id: Option<String>,
     /// Explicit tags (normalized on write; invalid ones are dropped).
     pub tags: Vec<String>,
-    /// "typed" | "dictated".
-    pub origin: String,
 }
 
 /// Stamp of one write: the pair a last-writer-wins field compares.
@@ -667,34 +708,56 @@ pub struct Stamp {
     pub node: String,
 }
 
-/// INSERT of a new note, id first. Pure - tested on SQLite.
+/// Marks a note dictated at its first dictation (A.6.5), new or existing,
+/// on the node the transcript was written on; the column is not stamped.
+pub fn mark_dictated(note_id: &str) {
+    let id = [SqlValue::String(note_id.to_string())];
+    // Set once: a later dictation writes nothing. The UPDATE itself matches
+    // the row whatever its origin, so a replica that has it already applies
+    // it as a no-op instead of waiting for a row it would never match.
+    match tentaflow_addon_sdk::sql_query_one("SELECT origin = 'typed' FROM notes WHERE id = ?", &id)
+    {
+        Ok(Some(row)) if row.first().and_then(|v| v.as_i64()) == Some(1) => {}
+        Ok(_) => return,
+        Err(e) => {
+            log::warn(&format!("notes: origin of '{note_id}' not read: {e}"));
+            return;
+        }
+    }
+    if let Err(e) =
+        tentaflow_addon_sdk::sql_exec("UPDATE notes SET origin = 'dictated' WHERE id = ?", &id)
+    {
+        log::warn(&format!("notes: origin of '{note_id}' not set: {e}"));
+    }
+}
+
+/// INSERT of a new note row, id first. The title and the text live in the
+/// note's document, so the frozen legacy columns stay empty: a non-empty
+/// one would become a second copy of the text in the document's first
+/// update. Pure - tested on SQLite.
 pub fn insert_note_stmt(
     id: &str,
     org: &str,
     owner: &str,
-    n: &NewNote,
+    folder_id: Option<&str>,
     tags: &[String],
     stamp: &Stamp,
 ) -> (String, Vec<SqlValue>) {
-    let origin = if n.origin.is_empty() { "typed" } else { n.origin.as_str() };
     let ms = || SqlValue::I64(stamp.ms);
     let by = || SqlValue::String(stamp.node.clone());
     (
         "INSERT INTO notes (id, org_id, owner_user_id, title, content, content_format, origin, \
          created_at, updated_at, folder_id, props_json, title_ms, title_by, content_ms, \
          content_by, props_ms, props_by, folder_ms, folder_by) \
-         VALUES (?, ?, ?, ?, ?, 'markdown', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+         VALUES (?, ?, ?, '', '', 'markdown', 'typed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             .into(),
         vec![
             SqlValue::String(id.into()),
             SqlValue::String(org.into()),
             SqlValue::String(owner.into()),
-            SqlValue::String(clean_text(&n.title)),
-            SqlValue::String(clean_text(&n.content)),
-            SqlValue::String(origin.into()),
             SqlValue::I64(stamp.ms / 1000),
             SqlValue::I64(stamp.ms / 1000),
-            opt_text(n.folder_id.as_deref()),
+            opt_text(folder_id),
             SqlValue::String(props_with_tags(tags)),
             ms(),
             by(),
@@ -745,56 +808,93 @@ fn props_with_tags(tags: &[String]) -> String {
     props_with_tags_of("{}", tags)
 }
 
-/// Creates a note owned by the acting user under a fresh random id, with its
-/// derived index, in one transaction. Returns the id.
-pub fn create_note(ctx: &UserCtx, n: NewNote) -> Result<String, NotesError> {
-    let id = new_id("note")?;
-    create_stmts_run(ctx, &id, n, Vec::new())?;
-    Ok(id)
-}
-
-/// [`create_note`] under a draft id issued to this user by
-/// [`crate::drafts::issue`]; any other id is refused, so a user can neither
-/// pre-claim an id nor probe which ids exist.
-pub fn create_note_with_id(ctx: &UserCtx, id: &str, n: NewNote) -> Result<(), NotesError> {
-    if !crate::drafts::is_open(ctx, id)? {
-        return Err(NotesError::UnknownDraft);
-    }
-    create_stmts_run(ctx, id, n, vec![crate::drafts::close_stmt(id)])
-}
-
-fn create_stmts_run(
+/// The row statement Core runs before the first update of a new document
+/// (`create_row`), for a note owned by the acting user.
+pub fn create_row(
     ctx: &UserCtx,
     id: &str,
-    n: NewNote,
-    extra: Vec<(String, Vec<SqlValue>)>,
-) -> Result<(), NotesError> {
-    check_size(Some(&n.title), Some(&n.content))?;
-    if let Some(f) = n.folder_id.as_deref() {
-        crate::folders::check_destination(ctx, Some(f))?;
-    }
-    let org = org_id()?;
-    let tags = normalize_tags(&n.tags);
+    folder_id: Option<&str>,
+    tags: &[String],
+) -> Result<SqlStatement, NotesError> {
+    let folder_id = crate::folders::draft_destination(ctx, folder_id)?;
     let stamp = Stamp {
         ms: now_unix_ms() as i64,
         node: crate::node::node_id()?,
     };
-    let mut stmts = vec![insert_note_stmt(id, &org, &ctx.user_id, &n, &tags, &stamp)];
+    let (query, params) = insert_note_stmt(id, &org_id()?, &ctx.user_id, folder_id, tags, &stamp);
+    Ok(SqlStatement { query, params })
+}
+
+/// Creates a note owned by the acting user under a fresh random id. Returns
+/// the id.
+pub fn create_note(ctx: &UserCtx, n: NewNote) -> Result<String, NotesError> {
+    let id = new_id("note")?;
+    create_doc(ctx, &id, &n)?;
+    Ok(id)
+}
+
+/// [`create_note`] under a draft id issued to this user by
+/// [`crate::drafts::reserve`]; any other id is refused, so a user can neither
+/// pre-claim an id nor probe which ids exist.
+pub fn create_note_with_id(ctx: &UserCtx, id: &str, n: NewNote) -> Result<(), NotesError> {
+    if crate::drafts::is_open(ctx, id)?.is_none() {
+        return Err(NotesError::UnknownDraft);
+    }
+    create_doc(ctx, id, &n)
+}
+
+/// Writes a new note as its document: Core inserts the row (`create_row`)
+/// and the first update, titled, in one transaction. Until Core
+/// materializes the document, the node-local view shows the text given
+/// here, so the list, word search and the tag index see the note at once.
+fn create_doc(ctx: &UserCtx, id: &str, n: &NewNote) -> Result<(), NotesError> {
+    check_size(Some(&n.title), Some(&n.content))?;
+    let tags = normalize_tags(&n.tags);
+    let row = create_row(ctx, id, n.folder_id.as_deref(), &tags)?;
+    let title = clean_text(&n.title);
+    let content = clean_text(&n.content);
+    let out = collab_apply(
+        id,
+        CollabContent::Markdown {
+            text: content.clone(),
+        },
+        CollabApplyMode::Create,
+        None,
+        Some(row),
+        Some(&title),
+    )
+    .map_err(|e| NotesError::internal("note create", format!("{e:?}")))?;
+    if out.status != CollabApplyStatus::Applied {
+        // A document under a fresh id that is not empty: nothing was written.
+        return Err(NotesError::internal(
+            "note create",
+            format!("{:?}", out.status),
+        ));
+    }
+    let mut stmts = vec![crate::index::provisional_view_stmt(id, &title, &content)];
     stmts.extend(crate::index::index_stmts(
         id,
-        &crate::index::derive(&clean_text(&n.title), &clean_text(&n.content), &tags),
+        &crate::index::derive(&title, &content, &tags),
     ));
-    stmts.extend(extra);
-    run_transaction(&stmts).map_err(|e| NotesError::internal("note create", e))
+    // The note is written; the view and index follow the materialization
+    // anyway, so a failure here only delays them.
+    if let Err(e) = run_transaction(&stmts) {
+        log::warn(&format!(
+            "notes: provisional view not written: {}",
+            e.log_text()
+        ));
+    }
+    Ok(())
 }
 
 /// A note as a write path sees it, read in one statement with the acting
-/// user's access.
+/// user's access. `content` and `content_sha256` are the materialized
+/// document (the digest is `None` until Core materialized it once).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WriteTarget {
     pub id: String,
-    pub title: String,
     pub content: String,
+    pub content_sha256: Option<Hash32>,
     pub props_json: String,
     pub owner_user_id: String,
     pub folder_id: Option<String>,
@@ -802,8 +902,6 @@ pub struct WriteTarget {
     pub trashed: bool,
     pub purged: bool,
     pub pinned: bool,
-    pub title_ms: i64,
-    pub content_ms: i64,
     pub props_ms: i64,
     pub pinned_ms: i64,
     pub folder_ms: i64,
@@ -822,12 +920,12 @@ pub fn write_target_stmt(ctx: &UserCtx, note_id: &str) -> (String, Vec<SqlValue>
     params.push(SqlValue::String(note_id.to_string()));
     (
         format!(
-            "SELECT n.id, n.title, n.content, n.props_json, n.owner_user_id, n.folder_id, \
-             n.deleted_at, n.purged_at, n.title_ms, n.content_ms, \
+            "SELECT n.id, {CONTENT_SQL}, v.content_sha256, n.props_json, n.owner_user_id, \
+             n.folder_id, n.deleted_at, n.purged_at, \
              CASE WHEN {} THEN 1 ELSE 0 END, CASE WHEN {} THEN 1 ELSE 0 END, \
              CASE WHEN n.owner_user_id = ? THEN 1 ELSE 0 END, \
              n.pinned, n.props_ms, n.pinned_ms, n.folder_ms, n.trash_ms \
-             FROM notes n WHERE n.id = ?",
+             FROM notes n {VIEW_JOIN} WHERE n.id = ?",
             acl_read_clause(ctx.group_ids.len()),
             acl_write_clause(ctx.group_ids.len()),
         ),
@@ -835,29 +933,38 @@ pub fn write_target_stmt(ctx: &UserCtx, note_id: &str) -> (String, Vec<SqlValue>
     )
 }
 
+/// A stored 32-byte digest; anything else (NULL, a legacy empty value) is
+/// none.
+pub fn digest_of(v: Option<&SqlValue>) -> Option<Hash32> {
+    match v {
+        Some(SqlValue::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice())
+            .ok()
+            .map(Hash32::from_bytes),
+        _ => None,
+    }
+}
+
 pub fn parse_write_target(r: &SqlRow) -> WriteTarget {
     let s = |i: usize| r.get(i).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let n = |i: usize| r.get(i).and_then(|v| v.as_i64());
     WriteTarget {
         id: s(0),
-        title: s(1),
-        content: s(2),
+        content: s(1),
+        content_sha256: digest_of(r.get(2)),
         props_json: s(3),
         owner_user_id: s(4),
         folder_id: r.get(5).and_then(|v| v.as_str()).map(str::to_string),
         deleted_at: n(6),
         trashed: n(6).is_some(),
         purged: n(7).is_some(),
-        title_ms: n(8).unwrap_or(0),
-        content_ms: n(9).unwrap_or(0),
-        can_read: n(10) == Some(1),
-        can_write: n(11) == Some(1),
-        is_owner: n(12) == Some(1),
-        pinned: n(13).unwrap_or(0) != 0,
-        props_ms: n(14).unwrap_or(0),
-        pinned_ms: n(15).unwrap_or(0),
-        folder_ms: n(16).unwrap_or(0),
-        trash_ms: n(17).unwrap_or(0),
+        can_read: n(8) == Some(1),
+        can_write: n(9) == Some(1),
+        is_owner: n(10) == Some(1),
+        pinned: n(11).unwrap_or(0) != 0,
+        props_ms: n(12).unwrap_or(0),
+        pinned_ms: n(13).unwrap_or(0),
+        folder_ms: n(14).unwrap_or(0),
+        trash_ms: n(15).unwrap_or(0),
     }
 }
 
@@ -886,11 +993,10 @@ pub fn next_stamp(now_ms: i64, current: &[i64]) -> Result<Stamp, NotesError> {
     })
 }
 
-/// One field of a last-writer-wins write.
+/// One field of a last-writer-wins write. Title and text are not among
+/// them: they live in the note's document.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Field<'a> {
-    Title(&'a str),
-    Content(&'a str),
     Props(&'a str),
     Pinned(bool),
     Folder(Option<&'a str>),
@@ -902,8 +1008,6 @@ impl Field<'_> {
     /// The field as one last-writer-wins part.
     fn part(&self) -> LwwPart {
         let (col, stamp, value, touches) = match *self {
-            Field::Title(v) => ("title", "title", SqlValue::String(v.into()), true),
-            Field::Content(v) => ("content", "content", SqlValue::String(v.into()), true),
             Field::Props(v) => ("props_json", "props", SqlValue::String(v.into()), true),
             Field::Pinned(v) => ("pinned", "pinned", SqlValue::I64(v as i64), false),
             Field::Folder(v) => ("folder_id", "folder", opt_text(v), false),
@@ -939,7 +1043,13 @@ pub struct LwwPart {
 /// that lost still matches its row (no ordering gap: the condition sits in
 /// SET, never in WHERE). Every right-hand side reads the old row. Pure -
 /// tested on SQLite.
-pub fn lww_stmt(table: &str, id: &str, parts: &[LwwPart], stamp: &Stamp, now: i64) -> (String, Vec<SqlValue>) {
+pub fn lww_stmt(
+    table: &str,
+    id: &str,
+    parts: &[LwwPart],
+    stamp: &Stamp,
+    now: i64,
+) -> (String, Vec<SqlValue>) {
     let cond = |p: &str| format!("({p}_ms < ? OR ({p}_ms = ? AND {p}_by < ?))");
     let cond_params = || {
         vec![
@@ -991,281 +1101,36 @@ pub fn lww_stmt(table: &str, id: &str, parts: &[LwwPart], stamp: &Stamp, now: i6
     )
 }
 
-/// [`lww_stmt`] over a note. `updated_at` follows a winning edit, `origin`
-/// a winning content. Pure - tested on SQLite.
+/// [`lww_stmt`] over a note; `updated_at` follows a winning props edit.
+/// Pure - tested on SQLite.
 pub fn lww_update_stmt(
     note_id: &str,
     fields: &[Field<'_>],
-    origin: Option<&str>,
     stamp: &Stamp,
     now: i64,
 ) -> (String, Vec<SqlValue>) {
-    let parts: Vec<LwwPart> = fields
-        .iter()
-        .map(|f| {
-            let mut part = f.part();
-            if let (Field::Content(_), Some(o)) = (f, origin) {
-                part.cols.push(("origin", SqlValue::String(o.to_string())));
-            }
-            part
-        })
-        .collect();
+    let parts: Vec<LwwPart> = fields.iter().map(Field::part).collect();
     lww_stmt("notes", note_id, &parts, stamp, now)
 }
 
-/// One save of the editor.
-#[derive(Debug, Clone, Default)]
-pub struct NoteEdit {
-    pub title: Option<String>,
-    pub content: Option<String>,
-    /// Stamps of the versions the editor started from; a field stored newer
-    /// since then is a conflict unless `force`.
-    pub seen_title_ms: Option<i64>,
-    pub seen_content_ms: Option<i64>,
-    pub force: bool,
-    /// Set together with a content write ("dictated").
-    pub origin: Option<String>,
-}
-
-/// A field somebody else saved after the editor read it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SaveConflict {
-    /// "title" | "content".
-    pub field: &'static str,
-    pub current_ms: i64,
-    pub current_value: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum SaveOutcome {
-    Saved,
-    Conflict(SaveConflict),
-}
-
-/// Stale-write check of one save. Pure - unit-tested.
-pub fn find_conflict(t: &WriteTarget, edit: &NoteEdit) -> Option<SaveConflict> {
-    if edit.force {
-        return None;
-    }
-    let check = |field: &'static str, new: &Option<String>, seen: Option<i64>, ms: i64, cur: &str| {
-        match (new, seen) {
-            (Some(v), Some(seen)) if ms > seen && v != cur => Some(SaveConflict {
-                field,
-                current_ms: ms,
-                current_value: cur.to_string(),
-            }),
-            _ => None,
-        }
-    };
-    check("title", &edit.title, edit.seen_title_ms, t.title_ms, &t.title)
-        .or_else(|| check("content", &edit.content, edit.seen_content_ms, t.content_ms, &t.content))
-}
-
-/// Replicated statements of one save: the LWW update and an alias for the
-/// old title while other notes still link to it. `linked_old_title` says
-/// whether they do. Empty when nothing changed. Pure - tested on SQLite.
-pub fn save_stmts(
-    t: &WriteTarget,
-    edit: &NoteEdit,
-    stamp: &Stamp,
-    linked_old_title: bool,
-) -> Vec<(String, Vec<SqlValue>)> {
-    let title = edit.title.as_deref().filter(|v| *v != t.title);
-    let content = edit.content.as_deref().filter(|v| *v != t.content);
-    let origin = edit.origin.as_deref().filter(|_| content.is_some());
-    let mut fields = Vec::new();
-    if let Some(v) = title {
-        fields.push(Field::Title(v));
-    }
-    if let Some(v) = content {
-        fields.push(Field::Content(v));
-    }
-    if fields.is_empty() {
-        return Vec::new();
-    }
-    let mut stmts = vec![lww_update_stmt(&t.id, &fields, origin, stamp, stamp.ms / 1000)];
-    let old_norm = crate::markup::norm_title(&t.title);
-    if title.is_some() && linked_old_title && !old_norm.is_empty() {
-        stmts.push((
-            "INSERT OR IGNORE INTO note_title_aliases (note_id, title_norm, created_at) \
-             VALUES (?, ?, ?)"
-                .into(),
-            vec![
-                SqlValue::String(t.id.clone()),
-                SqlValue::String(old_norm),
-                SqlValue::I64(stamp.ms / 1000),
-            ],
-        ));
-    }
-    stmts
-}
-
-/// A note's text and stamps as stored, read back after a write.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Stored {
-    pub title: String,
-    pub content: String,
-    pub props_json: String,
-    pub title_stamp: Stamp,
-    pub content_stamp: Stamp,
-}
-
-/// Read-back of a note after a write. Pure - tested on SQLite.
-pub fn stored_stmt(note_id: &str) -> (&'static str, Vec<SqlValue>) {
-    (
-        "SELECT title, content, props_json, title_ms, title_by, content_ms, content_by \
-         FROM notes WHERE id = ?",
-        vec![SqlValue::String(note_id.to_string())],
+/// Rewrites the derived index of `note_id` from its stored props and its
+/// materialized text. A write landing after this read moves the change
+/// clock, and the tick derives the index again from it.
+pub(crate) fn reindex(note_id: &str) -> Result<(), NotesError> {
+    let row = sql_query_one(
+        &format!(
+            "SELECT {TITLE_SQL}, {CONTENT_SQL}, n.props_json FROM notes n {VIEW_JOIN} WHERE n.id = ?"
+        ),
+        &[SqlValue::String(note_id.to_string())],
     )
-}
-
-pub fn parse_stored(r: &SqlRow) -> Stored {
-    let s = |i: usize| r.get(i).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let n = |i: usize| r.get(i).and_then(|v| v.as_i64()).unwrap_or(0);
-    Stored {
-        title: s(0),
-        content: s(1),
-        props_json: s(2),
-        title_stamp: Stamp { ms: n(3), node: s(4) },
-        content_stamp: Stamp { ms: n(5), node: s(6) },
-    }
-}
-
-/// The written field another write beat between the read and the commit,
-/// if any. Pure - unit-tested.
-pub fn lost_write(
-    title_written: bool,
-    content_written: bool,
-    stored: &Stored,
-    stamp: &Stamp,
-) -> Option<SaveConflict> {
-    if title_written && stored.title_stamp != *stamp {
-        return Some(SaveConflict {
-            field: "title",
-            current_ms: stored.title_stamp.ms,
-            current_value: stored.title.clone(),
-        });
-    }
-    if content_written && stored.content_stamp != *stamp {
-        return Some(SaveConflict {
-            field: "content",
-            current_ms: stored.content_stamp.ms,
-            current_value: stored.content.clone(),
-        });
-    }
-    None
-}
-
-/// Reads the note back and rewrites its derived index from what is stored,
-/// which is what the index must describe whoever won.
-pub fn reindex_stored(note_id: &str) -> Result<(), NotesError> {
-    let (sql, params) = stored_stmt(note_id);
-    let row = sql_query_one(sql, &params)
-        .map_err(|e| NotesError::internal("note read", e))?
-        .ok_or(NotesError::NotFound)?;
-    write_index(note_id, &parse_stored(&row))
-}
-
-/// Rewrites the derived index of `note_id` from a row read back after its
-/// write. A write landing after that read moves the change clock, and the
-/// tick derives the index again from it.
-fn write_index(note_id: &str, stored: &Stored) -> Result<(), NotesError> {
+    .map_err(|e| NotesError::internal("note read", e))?
+    .ok_or(NotesError::NotFound)?;
+    let s = |i: usize| row.get(i).and_then(|v| v.as_str()).unwrap_or("");
     let index = crate::index::index_stmts(
         note_id,
-        &crate::index::derive(
-            &stored.title,
-            &stored.content,
-            &crate::index::explicit_tags(&stored.props_json),
-        ),
+        &crate::index::derive(s(0), s(1), &crate::index::explicit_tags(s(2))),
     );
     run_transaction(&index).map_err(|e| NotesError::internal("index write", e))
-}
-
-/// Whether wiki-links of notes other than `note_id` name `title`.
-fn title_linked_elsewhere(note_id: &str, title: &str) -> Result<bool, NotesError> {
-    let norm = crate::markup::norm_title(title);
-    if norm.is_empty() {
-        return Ok(false);
-    }
-    sql_query_one(
-        "SELECT 1 FROM note_wikilinks WHERE target_norm = ? AND src_note_id != ? LIMIT 1",
-        &[SqlValue::String(norm), SqlValue::String(note_id.to_string())],
-    )
-    .map(|r| r.is_some())
-    .map_err(|e| NotesError::internal("links read", e))
-}
-
-/// Saves title and/or content of a note the user may write (rule R3). The
-/// derived index follows only a write that won: when another write beat
-/// this one between the read and the commit, the save reports a conflict
-/// and the tick derives the index from the winner.
-///
-/// `saved(title_ms, content_ms)` runs once the save is known to have won
-/// (or changed nothing), before the index is written: what the user waits
-/// for is that answer, and the index write is not part of it.
-pub fn save_note(
-    ctx: &UserCtx,
-    note_id: &str,
-    mut edit: NoteEdit,
-    saved: impl FnOnce(i64, i64),
-) -> Result<SaveOutcome, NotesError> {
-    check_size(edit.title.as_deref(), edit.content.as_deref())?;
-    edit.title = edit.title.as_deref().map(clean_text);
-    edit.content = edit.content.as_deref().map(clean_text);
-    let t = write_target(ctx, note_id)?;
-    if !t.can_write || t.trashed {
-        return Err(NotesError::NoWrite);
-    }
-    if let Some(c) = find_conflict(&t, &edit) {
-        return Ok(SaveOutcome::Conflict(c));
-    }
-    let title_written = edit.title.as_deref().is_some_and(|v| v != t.title);
-    let content_written = edit.content.as_deref().is_some_and(|v| v != t.content);
-    let linked = if title_written {
-        title_linked_elsewhere(note_id, &t.title)?
-    } else {
-        false
-    };
-    let stamp = next_stamp(now_unix_ms() as i64, &[t.title_ms, t.content_ms])?;
-    let stmts = save_stmts(&t, &edit, &stamp, linked);
-    if stmts.is_empty() {
-        saved(t.title_ms, t.content_ms);
-        return Ok(SaveOutcome::Saved);
-    }
-    run_transaction(&stmts).map_err(|e| NotesError::internal("note write", e))?;
-    let (sql, params) = stored_stmt(note_id);
-    let stored = sql_query_one(sql, &params)
-        .map_err(|e| NotesError::internal("note read", e))?
-        .map(|r| parse_stored(&r))
-        .ok_or(NotesError::NotFound)?;
-    if let Some(c) = lost_write(title_written, content_written, &stored, &stamp) {
-        return Ok(SaveOutcome::Conflict(c));
-    }
-    saved(stored.title_stamp.ms, stored.content_stamp.ms);
-    // The note is written and the user already saw "saved": a failed index
-    // write is no failed save. The write moved the change clock, so the tick
-    // derives the index again.
-    if let Err(e) = write_index(note_id, &stored) {
-        tentaflow_addon_sdk::log::warn(&format!("notes: index write failed: {}", e.log_text()));
-    }
-    Ok(SaveOutcome::Saved)
-}
-
-/// Commits one dictation write: the content and the "dictated" origin in
-/// the same last-writer-wins update.
-pub fn commit_dictated_content(ctx: &UserCtx, note_id: &str, content: &str) -> Result<(), NotesError> {
-    save_note(
-        ctx,
-        note_id,
-        NoteEdit {
-            content: Some(content.to_string()),
-            origin: Some("dictated".into()),
-            ..NoteEdit::default()
-        },
-        |_, _| {},
-    )
-    .map(|_| ())
-    .map_err(|e| NotesError::internal("dictation write", e))
 }
 
 /// Replaces the explicit tags of a note the user may write (props stamped
@@ -1283,28 +1148,23 @@ pub fn set_explicit_tags(ctx: &UserCtx, note_id: &str, tags: &[String]) -> Resul
     run_transaction(&[lww_update_stmt(
         note_id,
         &[Field::Props(&props)],
-        None,
         &stamp,
         stamp.ms / 1000,
     )])
     .map_err(|e| NotesError::internal("tags write", e))?;
-    reindex_stored(note_id)
+    reindex(note_id)
 }
 
 /// Pins or unpins the acting user's own note (stamped last-writer-wins).
-pub fn set_pinned(ctx: &UserCtx, note_id: &str, pinned: bool) -> Result<(), NotesError> {
+pub fn toggle_pinned(ctx: &UserCtx, note_id: &str) -> Result<(), NotesError> {
     let t = write_target(ctx, note_id)?;
     if !t.is_owner || t.trashed {
         return Err(NotesError::OwnerPin);
     }
-    if t.pinned == pinned {
-        return Ok(());
-    }
     let stamp = next_stamp(now_unix_ms() as i64, &[t.pinned_ms])?;
     run_transaction(&[lww_update_stmt(
         note_id,
-        &[Field::Pinned(pinned)],
-        None,
+        &[Field::Pinned(!t.pinned)],
         &stamp,
         stamp.ms / 1000,
     )])
@@ -1485,8 +1345,8 @@ pub fn related_list(ctx: &UserCtx, note_id: &str) -> ListRead {
     ListRead {
         sql: format!(
             "SELECT * FROM (SELECT ROW_NUMBER() OVER (ORDER BY l.weight DESC, n.id, l.kind) AS rn, \
-                    n.id, n.title, l.weight, l.reason, l.created_at \
-             FROM note_links l JOIN notes n ON n.id = l.dst_note_id \
+                    n.id, {TITLE_SQL}, l.weight, l.reason, l.created_at \
+             FROM note_links l JOIN notes n ON n.id = l.dst_note_id {VIEW_JOIN} \
              WHERE l.src_note_id = ? AND n.deleted_at IS NULL AND {acl}) WHERE rn <= 24"
         ),
         params,
@@ -1500,11 +1360,7 @@ pub fn related_list(ctx: &UserCtx, note_id: &str) -> ListRead {
 pub fn related_from_rows(rows: &[SqlRow]) -> Vec<RelatedNote> {
     let mut out: Vec<RelatedNote> = Vec::new();
     for r in rows {
-        let id = r
-            .first()
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let id = r.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
         // Rows arrive weight-desc, so the first row per target is its best.
         if id.is_empty() || out.iter().any(|x| x.id == id) {
             continue;
@@ -1636,11 +1492,7 @@ pub fn note_entities_list(ctx: &UserCtx, note_id: &str) -> ListRead {
 pub fn note_entities_from_rows(rows: &[SqlRow]) -> Vec<NoteEntity> {
     let mut out: Vec<NoteEntity> = Vec::new();
     for r in rows {
-        let id = r
-            .first()
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let id = r.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
         if id.is_empty() || out.iter().any(|e| e.id == id) {
             continue;
         }
@@ -1660,7 +1512,9 @@ pub fn note_entities_from_rows(rows: &[SqlRow]) -> Vec<NoteEntity> {
 /// Detected entities of a note, canonical entity preferred, the canonical
 /// name shown only when the reader can see it (see [`note_entities_list`]).
 pub fn note_entities(ctx: &UserCtx, note_id: &str) -> Result<Vec<NoteEntity>, NotesError> {
-    Ok(note_entities_from_rows(&run_list(&note_entities_list(ctx, note_id))?))
+    Ok(note_entities_from_rows(&run_list(&note_entities_list(
+        ctx, note_id,
+    ))?))
 }
 
 /// Creates a manual note-to-note link (both directions, weight 1.0). Requires
@@ -1741,13 +1595,13 @@ pub fn graph_notes_sql(group_count: usize) -> String {
         String::new()
     };
     format!(
-        "SELECT n.id, n.title, n.updated_at, \
+        "SELECT n.id, {TITLE_SQL}, {UPDATED_SQL} AS updated, \
          CASE WHEN n.owner_user_id = ? THEN 'mine' \
               WHEN EXISTS (SELECT 1 FROM note_shares s WHERE s.note_id = n.id \
                    AND s.revoked = 0 AND s.subject_type = 'user' AND s.subject_id = ?) THEN 'shared' \
               {group_branch}ELSE 'org' END \
-         FROM notes n WHERE n.deleted_at IS NULL AND {acl} \
-         ORDER BY n.updated_at DESC, n.id LIMIT {GRAPH_NOTE_LIMIT}"
+         FROM notes n {VIEW_JOIN} WHERE n.deleted_at IS NULL AND {acl} \
+         ORDER BY updated DESC, n.id LIMIT {GRAPH_NOTE_LIMIT}"
     )
 }
 
@@ -1898,10 +1752,22 @@ pub struct SearchNoteMeta {
 fn search_meta_from_row(row: &[SqlValue]) -> Option<SearchNoteMeta> {
     Some(SearchNoteMeta {
         id: row.first().and_then(|v| v.as_str())?.to_string(),
-        title: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        content: row.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        title: row
+            .get(1)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        content: row
+            .get(2)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         updated_at: row.get(3).and_then(|v| v.as_i64()).unwrap_or(0),
-        owner_user_id: row.get(4).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        owner_user_id: row
+            .get(4)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         scope: row
             .get(5)
             .and_then(|v| v.as_str())
@@ -1911,7 +1777,8 @@ fn search_meta_from_row(row: &[SqlValue]) -> Option<SearchNoteMeta> {
     })
 }
 
-const SEARCH_META_COLUMNS: &str = "n.id, n.title, substr(n.content, 1, 4000), n.updated_at, \
+const SEARCH_META_COLUMNS: &str = "n.id, COALESCE(v.title, ''), substr(COALESCE(v.content, ''), 1, 4000), \
+     MAX(n.updated_at, COALESCE(v.edited_ms, 0) / 1000) AS updated, \
      n.owner_user_id, \
      (SELECT CASE \
         WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.revoked = 0 AND x.subject_type = 'org') THEN 'org' \
@@ -1942,7 +1809,7 @@ pub fn search_notes_meta(
         ""
     };
     let sql = format!(
-        "SELECT {SEARCH_META_COLUMNS} FROM notes n \
+        "SELECT {SEARCH_META_COLUMNS} FROM notes n {VIEW_JOIN} \
          WHERE n.id IN ({}) AND n.deleted_at IS NULL AND {acl}{scope_sql}{recent_sql}",
         placeholders(candidate_ids.len())
     );
@@ -1981,10 +1848,10 @@ pub fn text_search_notes(
         ""
     };
     let sql = format!(
-        "SELECT {SEARCH_META_COLUMNS} FROM notes n \
+        "SELECT {SEARCH_META_COLUMNS} FROM notes n {VIEW_JOIN} \
          WHERE n.deleted_at IS NULL AND {acl}{scope_sql}{recent_sql} \
-         AND (n.title LIKE ? ESCAPE '\\' OR n.content LIKE ? ESCAPE '\\') \
-         ORDER BY n.updated_at DESC, n.id LIMIT 30"
+         AND ({TITLE_SQL} LIKE ? ESCAPE '\\' OR {CONTENT_SQL} LIKE ? ESCAPE '\\') \
+         ORDER BY updated DESC, n.id LIMIT 30"
     );
     let mut params = acl_params(ctx);
     params.extend(scope_params);
@@ -1995,7 +1862,10 @@ pub fn text_search_notes(
     params.push(SqlValue::String(pattern.clone()));
     params.push(SqlValue::String(pattern));
     let rows = sql_query(&sql, &params).map_err(|e| NotesError::internal("word search", e))?;
-    let mut metas: Vec<SearchNoteMeta> = rows.iter().filter_map(|r| search_meta_from_row(r)).collect();
+    let mut metas: Vec<SearchNoteMeta> = rows
+        .iter()
+        .filter_map(|r| search_meta_from_row(r))
+        .collect();
     resolve_group_names(metas.iter_mut().map(|m| (&m.scope, &mut m.group_name)));
     Ok(metas)
 }
@@ -2040,7 +1910,10 @@ pub fn match_query_entities(
             Some((
                 r.first().and_then(|v| v.as_str())?.to_string(),
                 r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                r.get(2).and_then(|v| v.as_str()).unwrap_or("other").to_string(),
+                r.get(2)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("other")
+                    .to_string(),
             ))
         })
         .collect())
@@ -2124,7 +1997,10 @@ pub fn notes_linked_to(
 
 /// Accessible notes connected to an entity within one hop: direct mentions
 /// plus notes linked to a mentioning note (right-rail narrowing).
-pub fn notes_connected_to_entity(ctx: &UserCtx, entity_id: &str) -> Result<Vec<String>, NotesError> {
+pub fn notes_connected_to_entity(
+    ctx: &UserCtx,
+    entity_id: &str,
+) -> Result<Vec<String>, NotesError> {
     let direct = notes_mentioning_entities(ctx, &[entity_id.to_string()])?;
     let mut out: Vec<String> = direct.iter().map(|(id, _, _)| id.clone()).collect();
     let linked = notes_linked_to(ctx, &out)?;
@@ -2172,7 +2048,11 @@ pub fn note_shares_list(ctx: &UserCtx, note_id: &str) -> Result<Vec<ShareEntry>,
             Some(ShareEntry {
                 subject_type: r.first().and_then(|v| v.as_str())?.to_string(),
                 subject_id: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                access: r.get(2).and_then(|v| v.as_str()).unwrap_or("read").to_string(),
+                access: r
+                    .get(2)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("read")
+                    .to_string(),
             })
         })
         .collect();
@@ -2250,9 +2130,7 @@ pub fn validate_share_entries(
                     return Err(NotesError::ShareOwner);
                 }
                 if !user_ids.iter().any(|u| u == &e.subject_id) {
-                    return Err(
-                        NotesError::ShareUser,
-                    );
+                    return Err(NotesError::ShareUser);
                 }
             }
             "group" => {
@@ -2307,9 +2185,16 @@ pub fn share_upsert_stmt(
             "INSERT INTO note_shares (note_id, subject_type, subject_id, access, created_by, \
              created_at, revoked, share_ms, share_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (note_id, subject_type, subject_id) DO UPDATE SET {}",
-            ["access", "revoked", "created_by", "created_at", "share_by", "share_ms"]
-                .map(set)
-                .join(", ")
+            [
+                "access",
+                "revoked",
+                "created_by",
+                "created_at",
+                "share_by",
+                "share_ms"
+            ]
+            .map(set)
+            .join(", ")
         ),
         vec![
             text(note_id),
@@ -2351,7 +2236,10 @@ pub fn share_diff_stmts(
         }
     }
     for w in wanted {
-        if !current.iter().any(|c| key(c) == key(w) && c.access == w.access) {
+        if !current
+            .iter()
+            .any(|c| key(c) == key(w) && c.access == w.access)
+        {
             stmts.push(share_upsert_stmt(
                 note_id,
                 &w.subject_type,
@@ -2556,16 +2444,31 @@ mod tests {
         )
         .is_ok());
         // Unknown user / group is rejected up front.
-        assert!(validate_share_entries(&[entry("user", "ghost", "read")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("group", "g9", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("user", "ghost", "read")], &users, &groups, "u1")
+                .is_err()
+        );
+        assert!(
+            validate_share_entries(&[entry("group", "g9", "read")], &users, &groups, "u1").is_err()
+        );
         // Owner never appears on their own list.
-        assert!(validate_share_entries(&[entry("user", "u1", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("user", "u1", "read")], &users, &groups, "u1").is_err()
+        );
         // Org must be read-only and subject-less.
-        assert!(validate_share_entries(&[entry("org", "", "write")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("org", "x", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("org", "", "write")], &users, &groups, "u1").is_err()
+        );
+        assert!(
+            validate_share_entries(&[entry("org", "x", "read")], &users, &groups, "u1").is_err()
+        );
         // Unknown access / subject type.
-        assert!(validate_share_entries(&[entry("user", "u2", "admin")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("robot", "r1", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("user", "u2", "admin")], &users, &groups, "u1").is_err()
+        );
+        assert!(
+            validate_share_entries(&[entry("robot", "r1", "read")], &users, &groups, "u1").is_err()
+        );
         // Duplicate subject collapses on the PK - rejected explicitly.
         assert!(validate_share_entries(
             &[entry("user", "u2", "read"), entry("user", "u2", "write")],
@@ -2779,7 +2682,10 @@ mod tests {
 
         let no_groups = graph_notes_sql(0);
         assert!(!no_groups.contains("THEN 'group'"));
-        assert_eq!(no_groups.matches('?').count(), 2 + acl_params(&ctx(&[])).len());
+        assert_eq!(
+            no_groups.matches('?').count(),
+            2 + acl_params(&ctx(&[])).len()
+        );
     }
 
     #[test]
@@ -2947,8 +2853,10 @@ mod write_tests {
         assert_eq!(together[1][0][0].as_i64(), Some(2));
         assert_eq!(text(&together[2], 0), vec!["g"]);
         let entities = note_entities_from_rows(&together[3]);
-        let names: Vec<(&str, &str)> =
-            entities.iter().map(|e| (e.id.as_str(), e.name.as_str())).collect();
+        let names: Vec<(&str, &str)> = entities
+            .iter()
+            .map(|e| (e.id.as_str(), e.name.as_str()))
+            .collect();
         assert_eq!(names, vec![("e_vis", "Vis"), ("e_can", "Alias")]);
         assert!(together[4].is_empty());
         assert_eq!(text(&together[5], 1), vec!["Alias", "Vis"]);
@@ -2968,15 +2876,6 @@ mod write_tests {
         parse_write_target(&testdb::rows(conn, &write_target_stmt(&ctx(user), id))[0])
     }
 
-    fn fields(conn: &rusqlite::Connection, id: &str) -> (String, String, i64, i64, String, i64) {
-        conn.query_row(
-            "SELECT title, content, title_ms, content_ms, origin, updated_at FROM notes WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
-        )
-        .unwrap()
-    }
-
     fn st(ms: i64, node: &str) -> Stamp {
         Stamp {
             ms,
@@ -2984,46 +2883,66 @@ mod write_tests {
         }
     }
 
-    /// Rule R3: two saves of different nodes reach every replica in either
+    fn lww_fields(conn: &rusqlite::Connection) -> (String, i64, i64, i64, i64) {
+        conn.query_row(
+            "SELECT props_json, pinned, props_ms, pinned_ms, updated_at FROM notes WHERE id = 'n'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap()
+    }
+
+    /// Rule R3: two writes of different nodes reach every replica in either
     /// order and every replica ends with the newer value per field; the
     /// losing write still matches its row.
     #[test]
     fn lww_writes_converge_in_any_order() {
-        // Title of B is newer, content of A is newer: each wins its field.
+        // Props of A are newer, the pin of B is newer: each wins its field.
         let a = vec![
-            lww_update_stmt("n", &[Field::Title("Tytuł A")], None, &st(2_000, "a"), 3),
-            lww_update_stmt("n", &[Field::Content("Treść A")], Some("dictated"), &st(3_000, "a"), 3),
+            lww_update_stmt("n", &[Field::Props("{\"a\":1}")], &st(3_000, "a"), 3),
+            lww_update_stmt("n", &[Field::Pinned(true)], &st(2_000, "a"), 3),
         ];
         let b = vec![
-            lww_update_stmt("n", &[Field::Title("Tytuł B")], None, &st(2_500, "b"), 2),
-            lww_update_stmt("n", &[Field::Content("Treść B")], None, &st(1_500, "b"), 2),
+            lww_update_stmt("n", &[Field::Props("{\"b\":1}")], &st(2_500, "b"), 2),
+            lww_update_stmt("n", &[Field::Pinned(false)], &st(2_500, "b"), 2),
         ];
         let mut results = Vec::new();
         for order in [[&a, &b], [&b, &a]] {
             let conn = testdb::migrated();
             testdb::insert_note(&conn, "n", "u1", "Start", "start");
-            conn.execute("UPDATE notes SET title_ms = 1000, content_ms = 1000", []).unwrap();
+            conn.execute("UPDATE notes SET props_ms = 1000, pinned_ms = 1000", [])
+                .unwrap();
             for stmts in order {
                 for stmt in stmts {
-                    assert_eq!(testdb::exec(&conn, stmt), 1, "a losing write still matches its row");
+                    assert_eq!(
+                        testdb::exec(&conn, stmt),
+                        1,
+                        "a losing write still matches its row"
+                    );
                 }
             }
-            results.push(fields(&conn, "n"));
+            results.push(lww_fields(&conn));
         }
         assert_eq!(results[0], results[1]);
-        assert_eq!(
-            results[0],
-            ("Tytuł B".into(), "Treść A".into(), 2_500, 3_000, "dictated".into(), 3)
-        );
+        assert_eq!(results[0], ("{\"a\":1}".into(), 0, 3_000, 2_500, 3));
         // A write older than every field changes nothing, updated_at included.
         let conn = testdb::migrated();
         testdb::insert_note(&conn, "n", "u1", "Start", "start");
-        conn.execute("UPDATE notes SET title_ms = 9000, content_ms = 9000, updated_at = 9", []).unwrap();
+        conn.execute(
+            "UPDATE notes SET props_ms = 9000, pinned_ms = 9000, updated_at = 9",
+            [],
+        )
+        .unwrap();
         testdb::exec(
             &conn,
-            &lww_update_stmt("n", &[Field::Title("x"), Field::Content("y")], Some("dictated"), &st(10, "z"), 99),
+            &lww_update_stmt(
+                "n",
+                &[Field::Props("{}"), Field::Pinned(true)],
+                &st(10, "z"),
+                99,
+            ),
         );
-        assert_eq!(fields(&conn, "n"), ("Start".into(), "start".into(), 9000, 9000, "typed".into(), 9));
+        assert_eq!(lww_fields(&conn), ("{}".into(), 0, 9000, 9000, 9));
     }
 
     /// Two nodes writing the same field in the same millisecond (both picked
@@ -3032,15 +2951,16 @@ mod write_tests {
     #[test]
     fn same_millisecond_writes_break_the_tie_by_node() {
         let writes = |node: &str, v: &'static str, on: bool, folder: &'static str| {
-            vec![
-                lww_update_stmt(
-                    "n",
-                    &[Field::Content(v), Field::Props(v), Field::Pinned(on), Field::Folder(Some(folder))],
-                    None,
-                    &st(1_001, node),
-                    1,
-                ),
-            ]
+            vec![lww_update_stmt(
+                "n",
+                &[
+                    Field::Props(v),
+                    Field::Pinned(on),
+                    Field::Folder(Some(folder)),
+                ],
+                &st(1_001, node),
+                1,
+            )]
         };
         let a = writes("node-a", "A", true, "fa");
         let b = writes("node-b", "B", false, "fb");
@@ -3048,46 +2968,31 @@ mod write_tests {
         for order in [[&a, &b], [&b, &a]] {
             let conn = testdb::migrated();
             testdb::insert_note(&conn, "n", "u1", "T", "start");
-            conn.execute("UPDATE notes SET content_ms = 1000, props_ms = 1000, pinned_ms = 1000, folder_ms = 1000", []).unwrap();
+            conn.execute(
+                "UPDATE notes SET props_ms = 1000, pinned_ms = 1000, folder_ms = 1000",
+                [],
+            )
+            .unwrap();
             for stmts in order {
                 testdb::exec_all(&conn, stmts);
             }
             ends.push(testdb::strings(
                 &conn,
-                "SELECT content || '|' || props_json || '|' || pinned || '|' || folder_id || '|' || content_by FROM notes",
+                "SELECT props_json || '|' || pinned || '|' || folder_id || '|' || props_by FROM notes",
             ));
         }
         assert_eq!(ends[0], ends[1]);
-        assert_eq!(ends[0], vec!["B|B|0|fb|node-b"]);
-    }
-
-    /// A save that lost to a write committed between its read and its own
-    /// commit is reported as a conflict; one that won is not.
-    #[test]
-    fn lost_writes_are_detected_on_read_back() {
-        let conn = testdb::migrated();
-        testdb::insert_note(&conn, "n", "u1", "T", "x");
-        let ours = st(5_000, "a");
-        testdb::exec(&conn, &lww_update_stmt("n", &[Field::Content("nasza")], None, &ours, 5));
-        let (sql, params) = stored_stmt("n");
-        let stored = parse_stored(&testdb::rows(&conn, &(sql.to_string(), params.clone()))[0]);
-        assert_eq!(lost_write(false, true, &stored, &ours), None);
-        testdb::exec(&conn, &lww_update_stmt("n", &[Field::Content("ich")], None, &st(5_000, "b"), 5));
-        let stored = parse_stored(&testdb::rows(&conn, &(sql.to_string(), params))[0]);
-        assert_eq!(
-            lost_write(false, true, &stored, &ours),
-            Some(SaveConflict {
-                field: "content",
-                current_ms: 5_000,
-                current_value: "ich".into()
-            })
-        );
+        assert_eq!(ends[0], vec!["B|0|fb|node-b"]);
     }
 
     #[test]
     fn stored_text_drops_snippet_markers_and_sizes_are_capped() {
         assert_eq!(clean_text("a\u{2}b\u{3}c"), "abc");
-        assert!(check_size(Some(&"x".repeat(MAX_TITLE_CHARS)), Some(&"y".repeat(MAX_CONTENT_BYTES))).is_ok());
+        assert!(check_size(
+            Some(&"x".repeat(MAX_TITLE_CHARS)),
+            Some(&"y".repeat(MAX_CONTENT_BYTES))
+        )
+        .is_ok());
         assert!(check_size(Some(&"x".repeat(MAX_TITLE_CHARS + 1)), None).is_err());
         assert!(check_size(None, Some(&"y".repeat(MAX_CONTENT_BYTES + 1))).is_err());
     }
@@ -3097,61 +3002,6 @@ mod write_tests {
         assert_eq!(stamp_after(5_000, 1_000), 5_000);
         assert_eq!(stamp_after(5_000, 7_000), 7_001);
         assert_eq!(stamp_after(0, i64::MAX), i64::MAX);
-    }
-
-    /// A save started from an older version of a field another user saved
-    /// since then is a conflict; forced or unchanged it is not.
-    #[test]
-    fn stale_saves_are_conflicts() {
-        let conn = testdb::migrated();
-        testdb::insert_note(&conn, "n", "u1", "Tytuł", "nowa treść");
-        conn.execute("UPDATE notes SET title_ms = 1000, content_ms = 5000", []).unwrap();
-        let t = target(&conn, "u1", "n");
-        let edit = NoteEdit {
-            content: Some("moja wersja".into()),
-            seen_content_ms: Some(4000),
-            ..NoteEdit::default()
-        };
-        assert_eq!(
-            find_conflict(&t, &edit),
-            Some(SaveConflict {
-                field: "content",
-                current_ms: 5000,
-                current_value: "nowa treść".into()
-            })
-        );
-        assert_eq!(find_conflict(&t, &NoteEdit { force: true, ..edit.clone() }), None);
-        assert_eq!(
-            find_conflict(&t, &NoteEdit { seen_content_ms: Some(5000), ..edit.clone() }),
-            None
-        );
-        assert_eq!(
-            find_conflict(&t, &NoteEdit { content: Some("nowa treść".into()), ..edit }),
-            None
-        );
-    }
-
-    /// A save writes the stamped fields and - while other notes still link
-    /// to the old title - an alias, in one transaction.
-    #[test]
-    fn save_writes_fields_and_keeps_linked_old_titles() {
-        let conn = testdb::migrated();
-        testdb::insert_note(&conn, "n", "u1", "Plan", "stare #a");
-        let t = target(&conn, "u1", "n");
-        assert!(t.is_owner && t.can_write && t.can_read && !t.trashed && !t.purged);
-        let edit = NoteEdit {
-            title: Some("Plan 2027".into()),
-            content: Some("nowe #b [[Cel]]".into()),
-            ..NoteEdit::default()
-        };
-        testdb::exec_all(&conn, &save_stmts(&t, &edit, &st(50_000, "a"), true));
-        let (title, content, title_ms, content_ms, ..) = fields(&conn, "n");
-        assert_eq!((title.as_str(), content.as_str()), ("Plan 2027", "nowe #b [[Cel]]"));
-        assert_eq!((title_ms, content_ms), (50_000, 50_000));
-        assert_eq!(testdb::strings(&conn, "SELECT title_norm FROM note_title_aliases"), vec!["plan"]);
-        // Nothing changed: no statement at all.
-        let t = target(&conn, "u1", "n");
-        assert!(save_stmts(&t, &NoteEdit { title: Some("Plan 2027".into()), ..NoteEdit::default() }, &st(60_000, "a"), true).is_empty());
     }
 
     #[test]
@@ -3178,15 +3028,30 @@ mod write_tests {
             subject_id: s.into(),
             access: a.into(),
         };
-        let current = vec![e("user", "u2", "read"), e("user", "u3", "read"), e("org", "", "read")];
-        let wanted = vec![e("user", "u2", "read"), e("user", "u3", "write"), e("group", "g1", "read")];
+        let current = vec![
+            e("user", "u2", "read"),
+            e("user", "u3", "read"),
+            e("org", "", "read"),
+        ];
+        let wanted = vec![
+            e("user", "u2", "read"),
+            e("user", "u3", "write"),
+            e("group", "g1", "read"),
+        ];
         let conn = testdb::migrated();
         testdb::insert_note(&conn, "n", "u1", "T", "x");
-        testdb::exec_all(&conn, &share_diff_stmts("n", &[], &current, "u1", &st(1_000, "a")));
+        testdb::exec_all(
+            &conn,
+            &share_diff_stmts("n", &[], &current, "u1", &st(1_000, "a")),
+        );
         let stmts = share_diff_stmts("n", &current, &wanted, "u1", &st(2_000, "a"));
         assert_eq!(stmts.len(), 3, "revoke org, change u3, grant g1");
         for s in &stmts {
-            assert!(s.0.starts_with("INSERT INTO note_shares"), "never an UPDATE: {}", s.0);
+            assert!(
+                s.0.starts_with("INSERT INTO note_shares"),
+                "never an UPDATE: {}",
+                s.0
+            );
             assert_eq!(testdb::exec(&conn, s), 1);
         }
         assert_eq!(
@@ -3198,7 +3063,10 @@ mod write_tests {
         );
         // The revoke tells the fan-out who lost the note.
         assert_eq!(
-            testdb::strings(&conn, "SELECT subject_type || ':' || subject_id FROM note_feed_removals"),
+            testdb::strings(
+                &conn,
+                "SELECT subject_type || ':' || subject_id FROM note_feed_removals"
+            ),
             vec!["org:"]
         );
         // The org tombstone grants nothing: u9 cannot read the note.
@@ -3234,7 +3102,11 @@ mod write_tests {
             ends.push(share_rows(&conn));
         }
         assert_eq!(ends[0], ends[1]);
-        assert_eq!(ends[0], vec!["n:user:u2:read:1:u1:2:2000:b"], "node b wins the tie");
+        assert_eq!(
+            ends[0],
+            vec!["n:user:u2:read:1:u1:2:2000:b"],
+            "node b wins the tie"
+        );
 
         let trash = crate::trash::trash_stmts("n", 5, &st(5_000, "a"));
         let purge = crate::trash::purge_stmts("n", 5, 9);
@@ -3250,7 +3122,11 @@ mod write_tests {
             }
             testdb::exec_all(&conn, &purge);
             if !late_first {
-                assert_eq!(testdb::exec(&conn, &late), 1, "no ordering gap after the purge");
+                assert_eq!(
+                    testdb::exec(&conn, &late),
+                    1,
+                    "no ordering gap after the purge"
+                );
             }
             ends.push(share_rows(&conn));
         }
@@ -3261,21 +3137,26 @@ mod write_tests {
     #[test]
     fn new_notes_carry_explicit_tags_and_stamps() {
         let conn = testdb::migrated();
-        let n = NewNote {
-            title: "T".into(),
-            content: "x".into(),
-            folder_id: Some("f".into()),
-            tags: normalize_tags(&["Praca".into(), "praca".into(), "  ".into(), "dom".into()]),
-            origin: String::new(),
-        };
-        testdb::exec(&conn, &insert_note_stmt("n", "o", "u1", &n, &n.tags, &st(7_500, "a")));
+        let tags = normalize_tags(&["Praca".into(), "praca".into(), "  ".into(), "dom".into()]);
+        testdb::exec(
+            &conn,
+            &insert_note_stmt("n", "o", "u1", Some("f"), &tags, &st(7_500, "a")),
+        );
         let (props, ms, by, origin, folder): (String, i64, String, String, String) = conn
-            .query_row("SELECT props_json, props_ms, folder_by, origin, folder_id FROM notes", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })
+            .query_row(
+                "SELECT props_json, props_ms, folder_by, origin, folder_id FROM notes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
             .unwrap();
         assert_eq!(props, r#"{"tags":["dom","praca"]}"#);
-        assert_eq!((ms, by.as_str(), origin.as_str(), folder.as_str()), (7_500, "a", "typed", "f"));
-        assert_eq!(props_with_tags_of(r#"{"tags":["a"],"x":1}"#, &[]), r#"{"x":1}"#);
+        assert_eq!(
+            (ms, by.as_str(), origin.as_str(), folder.as_str()),
+            (7_500, "a", "typed", "f")
+        );
+        assert_eq!(
+            props_with_tags_of(r#"{"tags":["a"],"x":1}"#, &[]),
+            r#"{"x":1}"#
+        );
     }
 }

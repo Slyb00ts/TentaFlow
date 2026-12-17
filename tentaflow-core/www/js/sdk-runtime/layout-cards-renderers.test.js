@@ -368,7 +368,7 @@ test('Collapsible respects expanded BindRef and toggles aria-expanded', () => {
   assertEq(body.hasAttribute('hidden'), false);
 });
 
-test('Collapsible header click dispatches custom open/close event', () => {
+test('Collapsible header click dispatches open/close; a header control and a nested menu\'s open/close do not', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -394,6 +394,15 @@ test('Collapsible header click dispatches custom open/close event', () => {
     ops: [{ path: PATH('exp'), op: { kind: 'set', value: true } }],
   });
   header.click();
+  // An addon's control in the header ("+" of Foldery) acts alone.
+  const action = document.createElement('button');
+  header.appendChild(action);
+  action.click();
+  // A tf-menu in the body (a folder row's menu) emits bubbling open/close.
+  const menu = document.createElement('div');
+  wrapper.querySelector('.tf-collapsible__body').appendChild(menu);
+  menu.dispatchEvent(new CustomEvent('open', { bubbles: true }));
+  header.dispatchEvent(new CustomEvent('close', { bubbles: true }));
   assertEq(events, ['open', 'close']);
 });
 

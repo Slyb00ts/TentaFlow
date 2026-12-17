@@ -9,7 +9,9 @@
 // and the host-function lines (job_start_input, job_cancel_input,
 // tool_register_input, user_info_output, alias_available_list_output,
 // flow_invoke_input, flow_invocation_output, bus_consume_next_output) and the
-// guest export inputs (tool_request, event_delivery)
+// guest export inputs (tool_request, event_delivery) and the N4 RichEditor and
+// DocHistory components (rich_editor_component, rich_editor_history_component,
+// doc_history_component)
 // come from tentaflow-sdk-spec/tests/dotnet_golden.rs, which asserts the same
 // file on the Rust side; the sql_* lines come from the test in
 // tentaflow-sdk-spec/src/protocol/sql.rs, event_publish_input and
@@ -305,6 +307,48 @@ public class GoldenWireTests
     }
 
     [Fact]
+    public void RichEditorComponentMatchesRust()
+    {
+        var editor = new RichEditor
+        {
+            Id = "editor",
+            DocPath = new StatePath().Key("editor"),
+            ReadOnly = Bind.State("note", "read_only"),
+            Placeholder = Bind.I18n("notes.editor.placeholder"),
+            ModePath = new StatePath().Key("__ui").Key("editor_mode"),
+            StatusPath = new StatePath().Key("__ui").Key("save_status"),
+            LinkActionId = "open_link",
+            LinkCollectionId = "notes",
+            LinkTitleField = "title",
+            LinkTargetPath = new StatePath().Key("__ui").Key("link_target"),
+        };
+        AssertGolden("rich_editor_component", editor.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void RichEditorHistoryAndDocHistoryMatchRust()
+    {
+        var editor = new RichEditor
+        {
+            Id = "editor",
+            DocPath = new StatePath().Key("editor"),
+            AsideSlot = "note-aside",
+            MetaSlot = "note-meta",
+            VersionPath = new StatePath().Key("__ui").Key("version"),
+            DictationDisabledReason = Bind.I18n("notes.editor.dictation_unbound"),
+            FocusPath = new StatePath().Key("__ui").Key("editor_focus"),
+        };
+        AssertGolden("rich_editor_history_component", editor.ToValue().ToCborBytes());
+        var history = new DocHistory
+        {
+            Id = "history",
+            DocPath = new StatePath().Key("editor"),
+            VersionPath = new StatePath().Key("__ui").Key("version"),
+        };
+        AssertGolden("doc_history_component", history.ToValue().ToCborBytes());
+    }
+
+    [Fact]
     public void HeadingWithHandlerMatchesRust()
     {
         AssertGolden("heading_with_handler", SampleHeading().ToValue().ToCborBytes());
@@ -437,6 +481,102 @@ public class GoldenWireTests
     };
 
     [Fact]
+    public void ClientHandlerAndPathConditionMatchRust()
+    {
+        var handler = new HandlerClient
+        {
+            Handler = "toggle_tree",
+            Params = Value.MapOf(("id", Value.Text("f1"))),
+            IncludeState = new List<StatePath> { StatePath.Ui("tree_expanded") },
+        };
+        AssertGolden("handler_client", handler.ToValue().ToCborBytes());
+        var condition = new StateConditionEqualsPath
+        {
+            Path = StatePath.Ui("active_tab"),
+            Other = StatePath.Item("id"),
+        };
+        AssertGolden("state_condition_equals_path", condition.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void UiDeclAlwaysWritesPersistShapes()
+    {
+        // Spec §4.6: key 2 is on the wire even when nothing is persisted.
+        Assert.Equal("a3008001800280", Hex(new UiDecl().ToValue().ToCborBytes()));
+    }
+
+    [Fact]
+    public void ClientSlotAndPersistShapesMatchRust()
+    {
+        var tabId = PersistShape.OneOf(PersistShape.Id, PersistShape.Enum("search", "graph"));
+        var shell = new PanelShell
+        {
+            AddonId = "hello-dotnet",
+            PanelId = "main",
+            PanelEpoch = 7,
+            Layout = BodyText("title", Bind.I18n("notes.title")),
+            Slots = new List<SlotDecl>
+            {
+                new()
+                {
+                    Id = "tree",
+                    Semantics = SlotSemantics.SidePanel,
+                    Owner = SlotOwner.Client,
+                },
+            },
+            Ui = new UiDecl
+            {
+                Persist = new List<StatePath>
+                {
+                    StatePath.Ui("tabs"),
+                    StatePath.Ui("tree_expanded"),
+                    StatePath.Ui("ph"),
+                },
+                PersistShapes = new List<PersistShape>
+                {
+                    PersistShape.Records(12,
+                        new PersistField { Key = "id", Shape = tabId },
+                        new PersistField { Key = "kind", Shape = PersistShape.Enum("note", "search") }),
+                    PersistShape.List(256, PersistShape.Id),
+                    PersistShape.Record(
+                        new PersistField { Key = "side", Shape = PersistShape.Bool, Optional = true }),
+                },
+            },
+        };
+        AssertGolden("panel_shell_client_slot", UiPayloadEncoder.Encode(shell));
+    }
+
+    [Fact]
+    public void DocumentKeysOfEditorAndHistoryMatchRust()
+    {
+        var editor = new RichEditor
+        {
+            Id = "editor",
+            DocPath = new StatePath().Key("editor"),
+            DocId = Bind.State(StatePath.Ui("active_tab")),
+            Writable = Bind.Lit(Value.Bool(true)),
+            HandlesPath = StatePath.Ui("doc_handles"),
+            VersionMapPath = StatePath.Ui("versions"),
+            PendingTitle = Bind.State("draft", "title"),
+            AccessPath = StatePath.Ui("doc_access"),
+            ReissueActionId = "reissue_doc",
+            CreatingPath = StatePath.Ui("creating"),
+            CreateActionId = "create_note",
+        };
+        AssertGolden("rich_editor_doc_component", editor.ToValue().ToCborBytes());
+        var history = new DocHistory
+        {
+            Id = "history",
+            DocPath = new StatePath().Key("editor"),
+            VersionPath = StatePath.Ui("version"),
+            DocId = Bind.State(StatePath.Ui("active_tab")),
+            HandlesPath = StatePath.Ui("doc_handles"),
+            VersionMapPath = StatePath.Ui("versions"),
+        };
+        AssertGolden("doc_history_doc_component", history.ToValue().ToCborBytes());
+    }
+
+    [Fact]
     public void HandlerIncludeStateMatchesRust()
     {
         AssertGolden("handler_include_state", IncludeStateHandler().ToValue().ToCborBytes());
@@ -489,6 +629,12 @@ public class GoldenWireTests
             {
                 Defaults = new List<StateEntry> { new(StatePath.Ui("tab"), Value.Text("list")) },
                 Persist = new List<StatePath> { StatePath.Ui("split") },
+                PersistShapes = new List<PersistShape>
+                {
+                    PersistShape.Record(
+                        new PersistField { Key = "kind", Shape = PersistShape.Enum("px") },
+                        new PersistField { Key = "value", Shape = PersistShape.Int(0, 10_000) }),
+                },
             },
             Templates = new List<TemplateDecl>
             {
@@ -685,6 +831,18 @@ public class GoldenWireTests
         },
     };
 
+    private static Handler ListReplaceHandler() => new HandlerLocal
+    {
+        Action = new LocalActionListReplace
+        {
+            Path = StatePath.Ui("tabs"),
+            Old = Bind.State(StatePath.Ui("active_tab")),
+            Value = Bind.Item("id"),
+            MaxLen = 12,
+            SelectPath = StatePath.Ui("active_tab"),
+        },
+    };
+
     private static QuerySortKey SortKey(string field, SortDirection direction) =>
         new() { Field = field, Direction = direction };
 
@@ -742,6 +900,7 @@ public class GoldenWireTests
     {
         AssertGolden("handler_list_add", ListAddHandler().ToValue().ToCborBytes());
         AssertGolden("handler_list_move", ListMoveHandler().ToValue().ToCborBytes());
+        AssertGolden("handler_list_replace", ListReplaceHandler().ToValue().ToCborBytes());
         AssertGolden(
             "handler_flush_debounce",
             new HandlerLocal { Action = new LocalActionFlushDebounce() }.ToValue().ToCborBytes());
@@ -799,6 +958,72 @@ public class GoldenWireTests
             Orientation = ListOrientation.Horizontal,
         };
         AssertGolden("list_horizontal", tabs.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void ButtonWithIconOnTopMatchesRust()
+    {
+        var button = new Button
+        {
+            Id = "mode",
+            Variant = ButtonVariant.Ghost,
+            Tone = Tone.Neutral,
+            Label = Bind.Lit("Notatki"),
+            IconLeading = new IconRefNamed { Name = IconName.Add },
+            Size = ButtonSize.Sm,
+            Density = Density.Compact,
+            IconPosition = ButtonIconPosition.Top,
+        };
+        AssertGolden("button_icon_top", button.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void ResponsiveSheetMatchesRust()
+    {
+        var box = new Box
+        {
+            Id = "ctx",
+            Responsive = new System.Collections.Generic.List<ResponsiveRule>
+            {
+                new ResponsiveRule
+                {
+                    MaxWidth = new ContainerWidthPx { Value = 720 },
+                    HiddenUnless = StatePath.Ui("ph", "ctx"),
+                    Sheet = SheetDetent.Medium,
+                    Wrap = true,
+                },
+            },
+        };
+        AssertGolden("box_responsive_sheet", box.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void SearchBoxIconMatchesRust()
+    {
+        var box = new SearchBox
+        {
+            Id = "filter",
+            BindPath = StatePath.Ui("filter"),
+            Placeholder = Bind.I18n("notes.filter"),
+            DebounceMs = 150,
+            Variant = SearchVariant.Subtle,
+            Icon = IconName.Filter,
+        };
+        AssertGolden("search_box_filter", box.ToValue().ToCborBytes());
+    }
+
+    [Fact]
+    public void ChipPrefixMatchesRust()
+    {
+        var chip = new Chip
+        {
+            Id = "tag",
+            Variant = ChipVariant.Raised,
+            Tone = Tone.Neutral,
+            Label = Bind.Lit("projekt"),
+            Prefix = new ChipPrefix { Text = "#", Tone = Tone.Tag },
+        };
+        AssertGolden("chip_tag_prefix", chip.ToValue().ToCborBytes());
     }
 
     [Fact]

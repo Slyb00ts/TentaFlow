@@ -272,7 +272,14 @@ input, textarea, select {
 }
 
 /* ============ APP SHELL ============ */
-.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; height: 100dvh; overflow: hidden; }
+/* `--tf-conn-bar-h` is the height of the connection bar while it is shown
+   (connection-overlay.js): the shell moves under it instead of being covered. */
+.app {
+  display: grid; grid-template-columns: 260px 1fr;
+  height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
+  margin-top: var(--tf-conn-bar-h, 0px);
+  overflow: hidden;
+}
 
 /* Mobile header - widoczny tylko na ≤767px */
 .mobile-header {
@@ -522,7 +529,7 @@ input, textarea, select {
   background: var(--bg);
   background-image: radial-gradient(circle at 90% 10%, rgba(99, 102, 241, 0.08) 0%, transparent 45%);
   height: 100vh;
-  height: 100dvh;
+  height: calc(100dvh - var(--tf-conn-bar-h, 0px));
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -2334,7 +2341,7 @@ input, textarea, select {
     display: flex;
     flex-direction: column;
     grid-template-columns: 1fr;
-    height: 100vh; height: 100dvh;
+    height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
   }
   .mobile-header { display: flex; flex-shrink: 0; }
   .main {
@@ -2345,7 +2352,7 @@ input, textarea, select {
 
   /* Sidebar staje sie off-canvas drawer */
   .sidebar {
-    position: fixed; top: 0; left: 0; bottom: 0;
+    position: fixed; top: var(--tf-conn-bar-h, 0px); left: 0; bottom: 0;
     width: 280px; max-width: 85vw;
     z-index: 100;
     transform: translateX(-100%);

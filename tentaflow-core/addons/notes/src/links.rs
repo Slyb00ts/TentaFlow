@@ -262,7 +262,7 @@ fn store_cursor(cursor: &Cursor) {
 }
 
 /// Shares of the notes in `note_ids`: (note_id, subject_type, subject_id).
-fn shares_stmt(note_ids: &[String]) -> (String, Vec<SqlValue>) {
+pub(crate) fn shares_stmt(note_ids: &[String]) -> (String, Vec<SqlValue>) {
     let ph = vec!["?"; note_ids.len()].join(", ");
     (
         format!(

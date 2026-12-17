@@ -726,7 +726,7 @@ fn on_event(in_ptr: i32, in_len: i32) -> i32;  // CBOR EventDelivery
 // CBOR ToolRequest {0: tool, 1: params, 2: user_id, 3?: idempotency_key};
 // odpowiedz: jedna wartosc CBOR, kod 3 = za maly bufor (Core ponawia)
 fn on_request(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-fn tentaflow_wire_rev() -> i32;  // = ADDON_WIRE_REV
+// The tentaflow.wire_rev custom section contains ADDON_WIRE_REV as u32 LE.
 fn on_stream_chunk(callback_id: i32, chunk_ptr: i32, chunk_len: i32) -> i32;
 fn on_audio_chunk(stream_id: i32, pcm_ptr: i32, pcm_len: i32, sample_rate: i32) -> i32;
 fn on_timer(timer_id: i32) -> i32;

@@ -247,6 +247,8 @@ struct Table {
 pub struct StreamCompletion {
     pub addon_id: String,
     pub connection_id: u64,
+    /// Organization of the call that bound the stream.
+    pub org_id: String,
     pub panel_id: String,
     pub panel_epoch: u64,
     /// Intent of the action that bound the stream.
@@ -865,6 +867,7 @@ impl StreamTask {
             registry.streams().complete(StreamCompletion {
                 addon_id: self.addon_id,
                 connection_id: self.stamp.connection_id,
+                org_id: self.stamp.org_id,
                 panel_id: self.stamp.panel_id,
                 panel_epoch: self.stamp.panel_epoch,
                 binding_intent: self.stamp.intent,
@@ -1009,7 +1012,7 @@ mod tests {
 
     fn open_panel() -> Panel {
         let registry = Arc::new(SessionRegistry::new());
-        let outbox = registry.register(CONN, "user-1", false);
+        let outbox = registry.register(CONN, "user-1", false, SessionRegistry::test_org());
         let addon = addon();
         let epoch = open_panel_on(&registry, CONN, &addon);
         Panel {
@@ -1023,6 +1026,7 @@ mod tests {
     fn stamp(panel: &Panel, intent: u64, lane: ActionLane, action: &str) -> UiCallStamp {
         UiCallStamp {
             connection_id: CONN,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             panel_id: PANEL.into(),
             panel_epoch: panel.epoch,
             intent,
@@ -1584,10 +1588,11 @@ mod tests {
         let mut bound = 0;
         let mut conn = 100;
         while bound < MAX_BINDINGS_PER_ADDON {
-            registry.register(conn, "user-1", false);
+            registry.register(conn, "user-1", false, SessionRegistry::test_org());
             let epoch = open_panel_on(&registry, conn, &addon);
             let s = UiCallStamp {
                 connection_id: conn,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
                 panel_id: PANEL.into(),
                 panel_epoch: epoch,
                 intent: 1,
@@ -1602,10 +1607,11 @@ mod tests {
             bound += 1;
             conn += 1;
         }
-        registry.register(conn, "user-2", false);
+        registry.register(conn, "user-2", false, SessionRegistry::test_org());
         let epoch = open_panel_on(&registry, conn, &addon);
         let s = UiCallStamp {
             connection_id: conn,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             panel_id: PANEL.into(),
             panel_epoch: epoch,
             intent: 1,
@@ -1782,6 +1788,7 @@ mod tests {
             vec![StreamCompletion {
                 addon_id: panel.addon.clone(),
                 connection_id: CONN,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
                 panel_id: PANEL.into(),
                 panel_epoch: panel.epoch,
                 binding_intent: 40,
@@ -2105,6 +2112,7 @@ mod tests {
             vec![StreamCompletion {
                 addon_id: panel.addon.clone(),
                 connection_id: CONN,
+                org_id: crate::services::org::DEFAULT_ORG_ID.into(),
                 panel_id: PANEL.into(),
                 panel_epoch: panel.epoch,
                 binding_intent: 8,

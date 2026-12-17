@@ -196,11 +196,29 @@ impl<'b, C> Decode<'b, C> for ServiceRequestInput {
                 text: r.req(k::Prompt::text, "text", ctx)?,
             },
             k::Body => Self::Body {
-                body: r.req(k::Body::body, "body", ctx)?,
+                body: r.value(k::Body::body, "body")?,
             },
             other => return Err(r.unknown_variant(other)),
         };
         r.end()?;
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `Value` body may be null: Rust and C# both encode `Body { body:
+    /// Null }` as key 1 = null, and the decoder must take it back instead of
+    /// refusing the explicit null an optional field would.
+    #[test]
+    fn body_input_round_trips_a_null_value() {
+        let input = ServiceRequestInput::Body { body: Value::Null };
+        let bytes = minicbor::to_vec(&input).unwrap();
+        assert_eq!(bytes, [0xa2, 0x00, 0x01, 0x01, 0xf6]);
+        let back: ServiceRequestInput = minicbor::decode(&bytes).unwrap();
+        assert_eq!(back, input);
+        assert!(minicbor::decode::<ServiceRequestInput>(&[0xa1, 0x00, 0x01]).is_err());
     }
 }

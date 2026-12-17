@@ -6,7 +6,8 @@ use super::super::super::value::Value;
 use super::super::actions::Button;
 use super::super::bind::{BindRef, StatePath};
 use super::super::component::{Component, FieldMap};
-use super::super::inline::{CollectionQuery, TableColumn, TablePagination};
+use super::super::inline::{CollectionQuery, MenuItem, TableColumn, TablePagination};
+use super::super::limits;
 use super::super::molecules::EmptyState;
 use super::super::tokens::{
     Density, EmptyCellVariant, ListOrientation, TableSelectMode, TableVariant, TreeVariant,
@@ -236,8 +237,9 @@ pub struct List {
     /// it. A click writes the path before `item_click` fires, so a handler
     /// may read the clicked id from it. All of this stays in the browser.
     pub selected_path: Option<StatePath>,
-    /// Row direction; absent = vertical. A horizontal list is not
-    /// virtualised (it shows every item in one row).
+    /// Row direction; absent = vertical. A horizontal list (every item in
+    /// one row) and a wrapping one (items broken across lines) are not
+    /// virtualised.
     pub orientation: Option<ListOrientation>,
 }
 
@@ -258,11 +260,18 @@ impl List {
         if let Some(q) = &self.query {
             q.validate()?;
         }
-        if self.row_height_px == Some(0) {
+        if self
+            .row_height_px
+            .is_some_and(|h| !limits::admits("List", "", "row_height_px", f64::from(h)))
+        {
             return Err("List: row_height_px must be > 0");
         }
-        if self.orientation == Some(ListOrientation::Horizontal) && self.virtualize {
-            return Err("List: a horizontal list cannot be virtualized");
+        if matches!(
+            self.orientation,
+            Some(ListOrientation::Horizontal | ListOrientation::Wrap)
+        ) && self.virtualize
+        {
+            return Err("List: a horizontal or wrapping list cannot be virtualized");
         }
         if let Some(p) = &self.selected_path {
             if p.root_key() != Some(crate::protocol::ui::bind::roots::UI) {
@@ -369,7 +378,8 @@ impl List {
 // 0x0213 - Tree
 // -----------------------------------------------------------------------------
 
-/// Hierarchical data tree (catalog §4 0x0213). Handlers: `"expand"`, `"collapse"`, `"select"`.
+/// Hierarchical data tree (catalog §4 0x0213). Handlers: `"expand"`,
+/// `"collapse"`, `"select"`, `"context_menu"`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
     pub nodes_path: StatePath,
@@ -377,13 +387,18 @@ pub struct Tree {
     pub selected_id: Option<BindRef>,
     pub variant: TreeVariant,
     pub lazy_load: bool,
+    /// Per-row menu, opened from the row's trigger or by a right click.
+    /// A node's `menu` key (array of item ids) narrows it for that node; an
+    /// empty array hides the trigger. Choosing an item fires `context_menu`
+    /// with `{node_id, id}`.
+    pub row_menu: Option<Vec<MenuItem>>,
 }
 
 impl Tree {
     pub const TAG: u16 = 0x0213;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(5);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(6);
         e.push((0, encode_to_value(&self.nodes_path)?));
         e.push((1, encode_to_value(&self.expanded_ids)?));
         if let Some(s) = &self.selected_id {
@@ -391,6 +406,9 @@ impl Tree {
         }
         e.push((3, encode_to_value(&self.variant)?));
         e.push((4, encode_to_value(&self.lazy_load)?));
+        if let Some(m) = &self.row_menu {
+            e.push((5, encode_to_value(m)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -402,6 +420,7 @@ impl Tree {
         let mut selected_id = None;
         let mut variant = None;
         let mut lazy_load = None;
+        let mut row_menu = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => nodes_path = Some(decode_from_value(v)?),
@@ -409,6 +428,7 @@ impl Tree {
                 2 => selected_id = Some(decode_from_value(v)?),
                 3 => variant = Some(decode_from_value(v)?),
                 4 => lazy_load = Some(decode_from_value(v)?),
+                5 => row_menu = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Tree", *other)),
             }
         }
@@ -418,6 +438,7 @@ impl Tree {
             selected_id,
             variant: variant.ok_or_else(|| missing_field("Tree", "variant"))?,
             lazy_load: lazy_load.ok_or_else(|| missing_field("Tree", "lazy_load"))?,
+            row_menu,
         })
     }
 }

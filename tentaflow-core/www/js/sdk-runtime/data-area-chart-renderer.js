@@ -22,6 +22,7 @@ import {
   makeValueFormatter, toComponentAxis,
   bindSeriesProperty, bridgeChartEvents, parseLineChartLikeSeries,
 } from './data-line-chart-renderer.js';
+import { checkLimits } from './ui-limits.js';
 
 export const AREA_CHART_TAG = 0x0218;
 const AREA_CHART_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -46,14 +47,11 @@ function renderAreaChart(component, ctx) {
   const zoom = requireEnum(ctx.readField(component.fields, 5), CHART_ZOOM_MODES, 'AreaChart.zoom');
   const brush = requireBool(ctx.readField(component.fields, 6), 'AreaChart.brush');
   const heightPx = requireU16(ctx.readField(component.fields, 7), 'AreaChart.height_px');
-  if (heightPx === 0) throw new TypeError('AreaChart.height_px must be > 0');
   const stacking = requireEnum(ctx.readField(component.fields, 8), AREA_STACKING_MODES, 'AreaChart.stacking');
   // §4 0x0218 default: opacity = 0.4.
   const opacityRaw = ctx.readField(component.fields, 9);
   const opacity = opacityRaw === undefined ? 0.4 : requireF64(opacityRaw, 'AreaChart.opacity');
-  if (opacity < 0 || opacity > 1) {
-    throw new TypeError('AreaChart.opacity must be in 0.0..=1.0');
-  }
+  checkLimits('AreaChart', { height_px: heightPx, opacity });
   // Percent stacking only makes sense on a linear value axis.
   if (stacking === 'percent' && yAxis.scale !== 'linear') {
     throw new TypeError('AreaChart.stacking=percent requires y_axis.scale=linear');

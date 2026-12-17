@@ -13,9 +13,11 @@ import PackageDescription
 let package = Package(
     name: "KokoroBridge",
     platforms: [
-        // KokoroSwift wymaga macOS 15 / iOS 18 (nowy NaturalLanguage POS API).
-        .macOS(.v15),
-        .iOS(.v18),
+        // 26.4: the pinned mlx-swift calls Logger.isEnabled(type:) unguarded
+        // (26.4+ on both platforms); KokoroSwift alone would need macOS 15 /
+        // iOS 18. See SWIFT_BRIDGE_DEPLOYMENT_TARGET in tentaflow/build.rs.
+        .macOS("26.4"),
+        .iOS("26.4"),
     ],
     products: [
         .library(name: "KokoroBridge", type: .dynamic, targets: ["KokoroBridge"]),

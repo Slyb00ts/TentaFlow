@@ -2,10 +2,11 @@
 // File: addons/notes/src/fts.rs
 // Purpose: word search over the node-local FTS5 index of live notes (title,
 //          body, tags, and a transliterated copy for letters unicode61 does
-//          not fold, such as Polish ł). Every typed word is a prefix query,
-//          so "umow" finds "umowa" and "umowy"; results pass the read ACL in
-//          the ranking statement and come ranked by bm25; the highlighted
-//          snippet is cut here from the bodies of the shown hits only.
+//          not fold, such as Polish ł), kept by triggers on the materialized
+//          text in note_view. Every typed word is a prefix query, so "umow"
+//          finds "umowa" and "umowy"; results pass the read ACL in the
+//          ranking statement and come ranked by bm25; the highlighted snippet
+//          is cut here from the bodies of the shown hits only.
 // Example: let hits = fts::search(&ctx, "lodz umow")?;
 // =============================================================================
 
@@ -82,8 +83,9 @@ pub fn rank_stmt(ctx: &UserCtx, expr: &str, limit: usize) -> (String, Vec<SqlVal
     params.push(SqlValue::I64(limit as i64));
     (
         format!(
-            "SELECT n.id, n.title, n.owner_user_id, n.updated_at \
+            "SELECT n.id, v.title, n.owner_user_id, n.updated_at \
              FROM note_fts f JOIN notes n ON n.id = f.note_id \
+             LEFT JOIN note_view v ON v.note_id = n.id \
              WHERE note_fts MATCH ? AND n.deleted_at IS NULL AND n.purged_at IS NULL AND {} \
              ORDER BY bm25(note_fts, 0.0, 10.0, 1.0, 4.0, 1.0), n.updated_at DESC, n.id \
              LIMIT ?",
@@ -103,7 +105,7 @@ pub fn bodies_stmt(note_ids: &[&str]) -> Option<(String, Vec<SqlValue>)> {
     }
     Some((
         format!(
-            "SELECT id, substr(content, 1, {SNIPPET_SOURCE_CHARS}) FROM notes WHERE id IN ({})",
+            "SELECT note_id, substr(content, 1, {SNIPPET_SOURCE_CHARS}) FROM note_view WHERE note_id IN ({})",
             vec!["?"; note_ids.len()].join(", ")
         ),
         note_ids.iter().map(|id| SqlValue::String((*id).to_string())).collect(),
@@ -233,7 +235,9 @@ pub fn search(ctx: &UserCtx, query: &str) -> Result<Vec<Hit>, NotesError> {
     let (sql, params) = rank_stmt(ctx, &expr, MAX_HITS);
     let ranked = sql_query(&sql, &params).map_err(|e| NotesError::internal("word search", e))?;
     let bodies = match bodies_stmt(&ranked_ids(&ranked)) {
-        Some((sql, params)) => sql_query(&sql, &params).map_err(|e| NotesError::internal("word search", e))?,
+        Some((sql, params)) => {
+            sql_query(&sql, &params).map_err(|e| NotesError::internal("word search", e))?
+        }
         None => Vec::new(),
     };
     Ok(parse_hits(&ranked, &bodies, &ctx.user_id, &terms(query)))
@@ -271,8 +275,14 @@ mod tests {
 
     #[test]
     fn match_expression_quotes_folded_prefixes() {
-        assert_eq!(match_expression("  Łódź, UMOW!  ").unwrap(), "\"lodz\"* \"umow\"*");
-        assert_eq!(match_expression("\" OR * NEAR( )"), Some("\"or\"* \"near\"*".into()));
+        assert_eq!(
+            match_expression("  Łódź, UMOW!  ").unwrap(),
+            "\"lodz\"* \"umow\"*"
+        );
+        assert_eq!(
+            match_expression("\" OR * NEAR( )"),
+            Some("\"or\"* \"near\"*".into())
+        );
         assert_eq!(match_expression(" - * "), None);
         assert_eq!(match_expression("a b umowa x"), Some("\"umowa\"*".into()));
         assert_eq!(match_expression("a ł"), None);
@@ -284,7 +294,13 @@ mod tests {
     #[test]
     fn search_folds_prefixes_and_honours_acl_and_trash() {
         let conn = testdb::migrated();
-        testdb::insert_note(&conn, "city", "u1", "Wyjazd", "Spotkanie w Łodzi, potem Łódź Kaliska.");
+        testdb::insert_note(
+            &conn,
+            "city",
+            "u1",
+            "Wyjazd",
+            "Spotkanie w Łodzi, potem Łódź Kaliska.",
+        );
         testdb::insert_note(&conn, "a", "u1", "Umowa najmu", "treść");
         testdb::insert_note(&conn, "b", "u1", "Notatka", "Dwie umowy do podpisu");
         testdb::insert_note(&conn, "foreign", "u2", "Umowa obca", "umowa");
@@ -299,7 +315,11 @@ mod tests {
 
         let hits = found(&conn, "u1", "lodz");
         assert_eq!(ids(&hits), vec!["city"]);
-        assert!(hits[0].snippet.iter().any(|(t, on)| *on && t == "Łódź"), "{:?}", hits[0].snippet);
+        assert!(
+            hits[0].snippet.iter().any(|(t, on)| *on && t == "Łódź"),
+            "{:?}",
+            hits[0].snippet
+        );
 
         let hits = found(&conn, "u1", "umow");
         assert_eq!(ids(&hits)[0], "a", "a title hit ranks first");
@@ -310,13 +330,27 @@ mod tests {
         assert!(b.snippet.iter().any(|(t, on)| *on && t == "umowy"));
 
         // Restored from the trash, the note is searchable again.
-        conn.execute("UPDATE notes SET deleted_at = NULL WHERE id = 'trashed'", []).unwrap();
+        conn.execute(
+            "UPDATE notes SET deleted_at = NULL WHERE id = 'trashed'",
+            [],
+        )
+        .unwrap();
         assert!(ids(&found(&conn, "u1", "stara")).contains(&"trashed"));
         // Tags are searchable.
-        testdb::exec_all(&conn, &crate::index::index_stmts("b", &crate::index::derive("Notatka", "", &["projekt-x".into()])));
+        testdb::exec_all(
+            &conn,
+            &crate::index::index_stmts(
+                "b",
+                &crate::index::derive("Notatka", "", &["projekt-x".into()]),
+            ),
+        );
         assert_eq!(ids(&found(&conn, "u1", "projekt")), vec!["b"]);
         // Content edits reach the index.
-        conn.execute("UPDATE notes SET content = 'zupełnie inne' WHERE id = 'b'", []).unwrap();
+        conn.execute(
+            "UPDATE notes SET content = 'zupełnie inne' WHERE id = 'b'",
+            [],
+        )
+        .unwrap();
         assert!(!ids(&found(&conn, "u1", "umow")).contains(&"b"));
         assert_eq!(ids(&found(&conn, "u1", "zupelnie")), vec!["b"]);
     }
@@ -329,8 +363,10 @@ mod tests {
         assert!(got.iter().any(|(t, on)| *on && t == "Łódź"));
         assert_eq!(got.last().unwrap(), &(" koniec".to_string(), false));
         // No hit in the body: the start of the body, unmarked.
-        assert_eq!(snippet("krótki tekst", &["zzz".into()]), vec![("krótki tekst".into(), false)]);
+        assert_eq!(
+            snippet("krótki tekst", &["zzz".into()]),
+            vec![("krótki tekst".into(), false)]
+        );
         assert_eq!(snippet("", &["a".into()]), Vec::<(String, bool)>::new());
     }
-
 }

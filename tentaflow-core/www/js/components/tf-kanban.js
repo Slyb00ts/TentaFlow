@@ -44,7 +44,6 @@ const DRAG_THRESHOLD = 6;        // px of pointer travel before a press is a dra
 const EDGE_ZONE = 56;            // px from a scroll edge where auto-scroll kicks in
 const EDGE_SPEED = 22;           // px per frame at the very edge
 const DEFAULT_CARD_MIN_WIDTH = 248;
-const MENU_REOPEN_GUARD_MS = 300; // click-after-outside-close guard for the kebab
 
 const DEFAULT_LABELS = {
   empty: 'No cards',
@@ -396,8 +395,6 @@ export class TfKanban extends HTMLElement {
     this._grab = null;               // keyboard grab state
     this._lastMove = null;           // last committed move, for revertMove()
     this._menu = null;               // { cardId, el }
-    this._menuClosedFor = null;
-    this._menuClosedAt = 0;
     this._suppressClick = false;
     this._rectCache = null;
 
@@ -1122,13 +1119,6 @@ export class TfKanban extends HTMLElement {
   }
 
   _toggleCardMenu(cardId, btn) {
-    // The document-level outside-click handler of tf-menu closes the popup on
-    // pointerdown, i.e. before this click - without the guard the same click
-    // would immediately reopen it.
-    if (this._menuClosedFor === cardId && performance.now() - this._menuClosedAt < MENU_REOPEN_GUARD_MS) {
-      this._menuClosedFor = null;
-      return;
-    }
     if (this._menu && this._menu.cardId === cardId) { this._closeMenu(); return; }
     this._closeMenu();
 
@@ -1149,35 +1139,41 @@ export class TfKanban extends HTMLElement {
       menu.appendChild(mi);
     }
 
-    const r = btn.getBoundingClientRect();
-    // The popup flows from the layer origin, so the layer is the anchor point.
-    this._menuLayer.style.left = `${Math.max(8, Math.min(r.right - 190, window.innerWidth - 200))}px`;
-    this._menuLayer.style.top = `${r.bottom + 4}px`;
     this._menuLayer.appendChild(menu);
+    // The kebab is the anchor: the panel is placed under it in the top layer,
+    // and its own click toggles instead of the outside-click closing first.
+    menu.anchor = btn;
 
     menu.addEventListener('action', (ev) => {
       ev.stopPropagation();
-      // tf-menu closes itself before dispatching "action", so the guard armed by
-      // that close has to be dropped - a selection is not an outside click.
-      this._menuClosedFor = null;
       this._emit('card-menu', { cardId, actionId: ev.detail?.action });
       this._closeMenu();
       btn.focus();
     });
     this._menu = { cardId, el: menu };
     menu.open();
-    // Attached after open() so the initial "closed" state of tf-menu is ignored.
-    // This path means tf-menu closed itself (outside pointerdown or Escape),
-    // which is exactly when the reopen guard has to be armed.
+    // tf-menu closed itself (outside pointerdown, Escape, focus leaving).
     menu.addEventListener('close', () => {
-      if (this._menu && this._menu.el === menu) this._closeMenu(true);
+      if (this._menu && this._menu.el === menu) this._closeMenu();
     });
   }
 
-  _closeMenu(armGuard = false) {
+  // Down/Up on the kebab opens its menu at the first/last item, as on any menu
+  // button. The menu exists only while open, so no listener of its own is there
+  // for the first key.
+  _kebabKey(e, kebab) {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    // The menu just created listens on the document, which this key has yet to
+    // reach: there it would move focus one item on.
+    e.stopPropagation();
+    if (this._menu?.cardId !== kebab.dataset.menu) this._toggleCardMenu(kebab.dataset.menu, kebab);
+    if (e.key === 'ArrowDown') this._menu?.el.focusFirst();
+    else this._menu?.el.focusLast();
+  }
+
+  _closeMenu() {
     if (!this._menu) return;
-    this._menuClosedFor = armGuard ? this._menu.cardId : null;
-    this._menuClosedAt = performance.now();
     this._menu.el.remove();
     this._menu = null;
   }
@@ -1187,7 +1183,11 @@ export class TfKanban extends HTMLElement {
   _onKeyDown(e) {
     const path = e.composedPath();
     // The kebab button keeps its own keyboard semantics (Enter/Space = open menu).
-    if (path.some((n) => n instanceof HTMLElement && n.classList?.contains('card-menu-btn'))) return;
+    const kebab = path.find((n) => n instanceof HTMLElement && n.classList?.contains('card-menu-btn'));
+    if (kebab) {
+      this._kebabKey(e, kebab);
+      return;
+    }
     const el = path.find((n) => n instanceof HTMLElement && n.classList?.contains('card'));
     if (!el || !el.dataset.id) return;
     const cardId = el.dataset.id;

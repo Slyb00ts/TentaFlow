@@ -15,6 +15,7 @@ import {
   sameFieldsUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory
@@ -336,7 +337,7 @@ function renderSelect(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Select.a11y.label must resolve to non-blank string at initial render'
       );
     }

@@ -34,13 +34,22 @@
 //   templates                              PanelShell.templates
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
-import { escapeHtml, byId, toast } from '/js/utils.js';
+import { escapeHtml, byId, toast, isMacPlatform } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
 import { Router } from '/js/router.js';
 import { codecReady } from '/js/protocol/codec.js';
+import { startCollabClient } from '/js/lib/collab/collab-client.js';
+import { PanelDocs } from '/js/lib/collab/doc-panel.js';
 import { bootstrapSdkRuntime, SlotManager } from '/js/sdk-runtime/bootstrap.js';
+import { parseSlotDecl } from '/js/sdk-runtime/slot-manager.js';
+// Renderers never define the components they create (components/index.js does,
+// so renderer unit tests keep their stubs); the editor, too heavy for that
+// eager bundle, comes with the addon host that can show it.
+import '/js/components/tf-rich-editor.js';
+import { modalOpen } from '/js/components/tf-modal.js';
 import { ComponentRenderer } from '/js/sdk-runtime/component-renderer.js';
+import { defer, inCommit, onRollback, runCommit, rethrowInCommit } from '/js/sdk-runtime/apply-transaction.js';
 import { StateStore, UiState } from '/js/sdk-runtime/state-store.js';
 import { UiFreshness, toSeq } from '/js/sdk-runtime/ui-freshness.js';
 import { actionPerf } from '/js/sdk-runtime/action-perf.js';
@@ -114,8 +123,30 @@ const ERROR_CODE_NAMES = Object.freeze({
   [ERROR_ACTION_TIME_LIMIT]: 'AddonTimeout',
 });
 
-// How long a panel may take from PanelOpen to its PanelShell.
-const PANEL_OPEN_TIMEOUT_MS = 10000;
+// How long a panel may take from PanelOpen to its PanelShell: Core's lane
+// queue wait (10 s) plus the addon's work on the open (20 s). An open given
+// up is closed by its intent (`PanelClose{open_intent}`): its epoch is not
+// known before the shell.
+const PANEL_OPEN_TIMEOUT_MS = 30000;
+
+// A panel whose content fails to apply is rebuilt (PanelClose + PanelOpen),
+// but an addon that sends the same broken content again would loop. Every
+// cause goes through `applyFailed`: a Batch the codec refused or whose state
+// does not fit, a member that threw, an effect that threw while the commit
+// flushed. A component rendered after its commit never fails the panel: the
+// renderer shows a placeholder for it (`degrade`). At most one resync per failed epoch,
+// the next after a growing pause (0, 500, 1000 ms), and after
+// RENDER_RESYNC_LIMIT of them with no successful apply in between the panel
+// stops and offers a manual reload. Any later content that applies resets
+// the count - a Batch that committed or a single message that rendered -
+// except what answers the reopen itself: that is the content that may fail
+// again.
+const RENDER_RESYNC_LIMIT = 3;
+const RENDER_RESYNC_PAUSE_MS = 500;
+
+// ErrorCode of a terminal PanelError (no correlation id): the addon was
+// disabled or uninstalled, so no resync will bring the panel back.
+const ERROR_ADDON_UNLOADED = 0x1F04;
 
 // How long an action's ack is waited for before its timing is recorded as
 // `no_ack`. Its optimistic edits stay: a later server value settles them.
@@ -245,12 +276,36 @@ function startSession({ addonId, panelId, wasm, client }) {
     // shell, a resync and a reconnect. `__ui` ends with the session; the
     // collections stay in `_partitions` for the next session of the panel.
     ui: new UiState(),
+    // The running commit (`commitPanel`) and the ones queued behind it.
+    commit: null,
+    // True while a commit applies or runs its effects; envelopes wait.
+    applying: false,
+    waiting: [],
     collections: null,
     executor: null,
     i18n: { locale: null, texts: {} },
     // Actions waiting for their ActionAck: Map<intent string, PendingAck>.
     acks: new Map(),
+    // Intent of the pending PanelOpen; null once its shell came or it was
+    // given up.
     openIntent: null,
+    // Intents of opens given up: every late reply carrying one is ignored.
+    abandonedIntents: new Set(),
+    // The addon was unloaded (terminal PanelError): no resync any more.
+    ended: false,
+    // Resyncs caused by render failures (RENDER_RESYNC_LIMIT): how many in a
+    // row, whether one is under way for the failed epoch, its pause timer,
+    // and whether the panel stopped retrying.
+    renderRetry: { count: 0, pending: false, timer: null, stopped: false },
+    // The open that produced the current epoch: what answers it never
+    // proves a failure gone.
+    epochIntent: null,
+    // `ctx.onActionSent` / `ctx.onActionOutcome` subscriptions of the
+    // current epoch: action id -> Set(cb), intent string -> Set(cb).
+    sentListeners: new Map(),
+    outcomeListeners: new Map(),
+    // Documents the panel's editor opens itself (RichEditor.doc_id).
+    docs: null,
     // True from a PanelOpen until its PanelShell: the panel shown is either a
     // loading placeholder or the previous shell, kept on screen meanwhile.
     awaitingShell: false,
@@ -286,6 +341,7 @@ function startSession({ addonId, panelId, wasm, client }) {
   s.freshness = new UiFreshness({ resync: () => resync(s) });
   s.collections = _partitions.acquire(collectionPartitionKey(addonId, panelId), () => resync(s));
   s.executor = new LocalActionExecutor(createHost(s));
+  s.docs = new PanelDocs({ addonId, panelId, host: createDocsHost(s) });
   s.unbindPageHide = bindPageHideFlush(s);
   s.unsubFocus = s.ui.subscribe((path) => {
     if (path.length <= FOCUS_MODE_PATH.length && path.every((seg, i) => seg.value === FOCUS_MODE_PATH[i].value)) {
@@ -302,6 +358,9 @@ function startSession({ addonId, panelId, wasm, client }) {
 // Listens on `client` (login and logout replace the shared client).
 function attachClient(s, client) {
   if (s.client === client) return;
+  // Collab rooms greet a handle before the action that opened it is
+  // acknowledged, so their frames are listened to from the panel's start.
+  startCollabClient(s.wasm, client);
   if (s.unsubFrames) s.unsubFrames();
   s.client = client;
   s.unsubFrames = client.addUnsolicitedListener(({ body }) => {
@@ -310,9 +369,10 @@ function attachClient(s, client) {
 }
 
 function onLifecycle(s, event) {
-  if (_session !== s || !event || event.type !== 'open') return;
+  if (_session !== s || !event || event.type !== 'open' || s.ended) return;
   // The session started on a live connection, so every `open` is a new
-  // connection: its msg_id sequence starts over and Core kept no panel for it.
+  // connection: its msg_id sequence and epochs start over and Core kept no
+  // panel for it.
   s.freshness.beginConnection();
   ApiBinary.client()
     .then((client) => {
@@ -374,6 +434,10 @@ function teardown() {
       .filter((pending) => !before.has(pending.intent.toString()))
       .map((pending) => pending.intent);
     _session = null;
+    // A pending open is closed by its intent before the request is forgotten.
+    const pendingOpen = s.awaitingShell && s.openIntent != null;
+    if (pendingOpen) abandonOpen(s);
+    s.docs.close();
 
     if (s.unsubFrames) s.unsubFrames();
     if (s.unsubLifecycle) s.unsubLifecycle();
@@ -388,13 +452,14 @@ function teardown() {
     s.ui.dispose();
     _partitions.release(s.collections);
     clearTimeout(s.shellTimer);
+    clearTimeout(s.renderRetry.timer);
     dropPendingAcks(s);
     forgetOpenRequest(s);
     if (s.slotManager) s.slotManager.destroy();
     destroyLayout(s);
     if (s.perfPanel) s.perfPanel.close();
 
-    if (s.panelEpoch > 0) closePanelAfter(s, flushed);
+    if (!pendingOpen && s.panelEpoch > 0) closePanelAfter(s, flushed);
   }
 
   if (_layoutRelease) {
@@ -417,9 +482,19 @@ function teardown() {
 // PanelShell. The current DOM stays until that shell arrives; actions still
 // waiting for an ack are abandoned (never replayed: their epoch is gone).
 function resync(s) {
-  if (_session !== s) return;
+  if (_session !== s || s.ended || s.renderRetry.stopped) return;
+  // Inside a commit a resync means the commit cannot hold: it is rolled
+  // back, then resynced.
+  if (s.commit) {
+    s.commit.resync = true;
+    return;
+  }
+  // A resync for any reason replaces one still waiting out its pause.
+  clearTimeout(s.renderRetry.timer);
+  s.renderRetry.timer = null;
   dropPendingAcks(s);
-  forgetOpenRequest(s);
+  s.docs.epochEnded();
+  abandonOpen(s);
   s.awaitingShell = true;
   if (!s.client || !s.client.connected) return; // the next `open` resyncs
   if (s.panelEpoch > 0) {
@@ -429,7 +504,66 @@ function resync(s) {
   openPanel(s);
 }
 
+// Content of the panel failed to apply: resync under the limits of
+// RENDER_RESYNC_LIMIT. Inside a commit the commit fails and reports it.
+function applyFailed(s) {
+  if (_session !== s || s.ended || s.renderRetry.stopped) return;
+  if (s.commit) {
+    s.commit.failed = true;
+    return;
+  }
+  const retry = s.renderRetry;
+  if (retry.pending) return;
+  if (retry.count >= RENDER_RESYNC_LIMIT) {
+    stopRendering(s);
+    return;
+  }
+  const pause = retry.count === 0 ? 0 : RENDER_RESYNC_PAUSE_MS * 2 ** (retry.count - 1);
+  retry.count += 1;
+  retry.pending = true;
+  if (pause === 0) {
+    resync(s);
+    return;
+  }
+  // The failed epoch takes nothing more while it waits.
+  s.awaitingShell = true;
+  retry.timer = setTimeout(() => {
+    retry.timer = null;
+    resync(s);
+  }, pause);
+}
+
+// The panel gave up rebuilding itself: its epoch is closed, nothing more
+// applies, and the user may try again.
+function stopRendering(s) {
+  const retry = s.renderRetry;
+  retry.stopped = true;
+  clearTimeout(retry.timer);
+  retry.timer = null;
+  clearTimeout(s.shellTimer);
+  dropPendingAcks(s);
+  s.docs.epochEnded();
+  abandonOpen(s);
+  s.awaitingShell = true;
+  if (s.client && s.client.connected && s.panelEpoch > 0) sendPanelClose(s);
+  s.panelEpoch = 0;
+  showError(I18n.t('addon.render_failed'));
+  const shell = shellElement();
+  if (!shell) return;
+  const reload = document.createElement('tf-button');
+  reload.setAttribute('variant', 'secondary');
+  reload.textContent = I18n.t('connection.btn_reload');
+  reload.addEventListener('click', () => {
+    if (_session !== s || !retry.stopped) return;
+    s.renderRetry = { count: 0, pending: false, timer: null, stopped: false };
+    resync(s);
+  });
+  shell.appendChild(reload);
+}
+
 function openPanel(s) {
+  // A pending open replaced by this one is closed by its intent.
+  abandonOpen(s);
   const intent = s.client.nextCorrelationId();
   s.openIntent = toSeq(intent);
   s.awaitingShell = true;
@@ -452,12 +586,27 @@ function openPanel(s) {
   });
   clearTimeout(s.shellTimer);
   s.shellTimer = setTimeout(() => {
-    if (_session === s && s.awaitingShell) showError('Panel open timed out');
+    if (_session !== s || !s.awaitingShell) return;
+    abandonOpen(s);
+    showError('Panel open timed out');
   }, PANEL_OPEN_TIMEOUT_MS);
 }
 
 function forgetOpenRequest(s) {
   if (s.openIntent != null && s.client) s.client.pending.delete(s.openIntent.toString());
+}
+
+// Gives the pending open up (timeout, teardown, a newer open): Core is told
+// by the open's intent, the request is forgotten and any late reply with
+// that correlation (shell, PanelError, messages) is ignored. An open whose
+// connection is gone needs no close: Core dropped its panels with it.
+function abandonOpen(s) {
+  if (s.openIntent == null) return;
+  const intent = s.openIntent;
+  forgetOpenRequest(s);
+  s.openIntent = null;
+  s.abandonedIntents.add(intent.toString());
+  if (s.client && s.client.connected) sendPanelClose(s, intent);
 }
 
 // Core refuses an action whose panel closed while it waited in its lane, so
@@ -498,9 +647,12 @@ function closePanelAfter(s, intents) {
   timer = setTimeout(finish, ACTION_ACK_TIMEOUT_MS);
 }
 
-function sendPanelClose(s) {
+// `openIntent` closes an open whose epoch is not known yet (epoch 0).
+function sendPanelClose(s, openIntent = null) {
   const intent = s.client.nextCorrelationId();
-  const body = s.wasm.encodeUiPanelClose(s.addonId, s.panelId, BigInt(s.panelEpoch));
+  const body = openIntent != null
+    ? s.wasm.encodeUiPanelClose(s.addonId, s.panelId, 0n, BigInt(openIntent))
+    : s.wasm.encodeUiPanelClose(s.addonId, s.panelId, BigInt(s.panelEpoch));
   s.client._send(encodeRequestFrame(s, intent, body));
 }
 
@@ -540,6 +692,8 @@ function isCurrentEpoch(s, epoch) {
 function handleEnvelope(bytes) {
   if (!_session) return;
   const s = _session;
+  // A terminal PanelError ended the panel: nothing it sends later applies.
+  if (s.ended) return;
 
   let env;
   try {
@@ -549,79 +703,217 @@ function handleEnvelope(bytes) {
     return;
   }
   if (!s.freshness.checkSequence(env.msgId)) return;
+  // One delivered synchronously by a subscriber or an effect of the commit
+  // being applied is checked and applied after it, against its outcome.
+  s.waiting.push({ env, length: bytes?.length ?? 0 });
+  if (s.applying) return;
+  while (s.waiting.length > 0 && _session === s && !s.ended) {
+    const next = s.waiting.shift();
+    applyEnvelope(s, next.env, next.length);
+  }
+  s.waiting.length = 0;
+}
+
+function applyEnvelope(s, env, length) {
   const decoded = env.payload;
   if (!decoded) return;
+  const corr = toSeq(env.correlationId);
+  if (corr != null && s.abandonedIntents.has(corr.toString())) return;
   const rendered = decoded.tag === TAG_BATCH ? handleBatch(s, env, decoded) : dispatchPayload(s, env, decoded);
-  if (rendered) actionPerf.renderApplied(bytes.length);
+  if (rendered) actionPerf.renderApplied(length);
+  // A single message that reached the DOM applied (a failing one is logged
+  // and renders nothing); a Batch resets the count in `commitPanel`.
+  if (rendered && decoded.tag !== TAG_BATCH && !answersOpen(s, env)) s.renderRetry.count = 0;
 }
 
 // A Batch (§6.8) carries one envelope for all its members: each member gets
 // the envelope's correlation id and freshness basis and goes through the same
-// switch, in order. An atomic batch is all-or-nothing: it is checked first,
-// and when a member would be rejected (a broken revision chain, a patch that
-// does not fit the state, a collection delta off its cursor) nothing of it is
-// applied and the panel resyncs - the state the addon assumed is not the one
-// this browser holds. Returns true when a member reached the DOM.
+// switch, in order. An atomic batch is all-or-nothing (§5.3): the codec has
+// already walked its trees (`refused`), its state steps and collection deltas
+// are checked against the state it starts from, and then it is applied as one
+// commit - a member that throws (a renderer, a slot declaration, a
+// subscriber) rolls back everything the batch changed and the panel resyncs.
+// Returns true when a member reached the DOM.
 function handleBatch(s, env, batch) {
   const members = Array.isArray(batch.members)
     ? batch.members.filter((m) => m && typeof m === 'object' && m.tag !== TAG_BATCH)
     : [];
-  if (batch.atomic === true) {
-    const verdict = preflightBatch(s, env, members);
-    if (verdict === 'drop') return false;
-    if (verdict === 'reject') {
-      console.warn('[addon-app] atomic batch rejected; resyncing the panel');
-      resync(s);
+  if (batch.atomic !== true) {
+    let rendered = false;
+    for (const member of members) {
+      if (_session !== s) break;
+      if (dispatchPayload(s, env, member)) rendered = true;
+    }
+    return rendered;
+  }
+  const shells = members.filter((m) => m.tag === TAG_PANEL_SHELL
+    && (!m.addonId || m.addonId === s.addonId) && (!m.panelId || m.panelId === s.panelId));
+  const verdict = shells.length > 0
+    ? checkShellBatch(s, env, members, shells)
+    : checkBatch(s, env, members);
+  if (verdict === 'drop') return false;
+  // The answer to the reopen came: whatever it does now is a new attempt.
+  if (shells.length > 0) s.renderRetry.pending = false;
+  if (verdict === 'reject' || typeof batch.refused === 'string') {
+    console.warn('[addon-app] atomic batch rejected; resyncing the panel:', batch.refused ?? 'state does not fit');
+    applyFailed(s);
+    return false;
+  }
+  // The rest of a shell batch was checked against the state its shell
+  // creates, so the shell goes first.
+  const ordered = shells.length === 1 ? [shells[0], ...members.filter((m) => m !== shells[0])] : members;
+  let rendered = false;
+  const committed = commitPanel(s, () => {
+    for (const member of ordered) {
+      if (dispatchPayload(s, env, member)) rendered = true;
+    }
+  }, env);
+  return committed && rendered;
+}
+
+// Runs `apply` as one commit (apply-transaction.js): state is journaled,
+// new DOM is built detached and every effect waits in the commit's queue. A
+// failure restores the state, frees what was built, drops the queue and
+// resyncs; success runs the queue in order. An effect that throws then has
+// left the panel half-applied: it resyncs too. Envelopes that arrive while
+// a commit applies or flushes wait for it (`handleEnvelope`). Returns true
+// when it committed.
+function commitPanel(s, apply, env = null) {
+  const commit = { resync: false, failed: false };
+  s.commit = commit;
+  s.applying = true;
+  try {
+    let tx;
+    try {
+      tx = runCommit(apply);
+    } finally {
+      s.commit = null;
+    }
+    const failed = tx.error != null || commit.failed;
+    const error = tx.error ?? (failed || commit.resync ? new Error('a member asked for a resync') : null);
+    if (error) {
+      console.warn('[addon-app] batch rolled back; resyncing the panel:', errorMessage(error));
+      try {
+        tx.rollback();
+      } finally {
+        if (failed) applyFailed(s);
+        else resync(s);
+      }
       return false;
     }
+    const failure = tx.flush();
+    if (failure) {
+      console.warn('[addon-app] a committed batch failed to apply; resyncing the panel:', errorMessage(failure));
+      applyFailed(s);
+    } else if (env && !answersOpen(s, env)) {
+      s.renderRetry.count = 0;
+    }
+    return true;
+  } finally {
+    s.applying = false;
   }
-  let rendered = false;
-  for (const member of members) {
-    if (_session !== s) break;
-    if (dispatchPayload(s, env, member)) rendered = true;
+}
+
+// The envelope is part of the answer to the open of the current epoch.
+function answersOpen(s, env) {
+  return s.epochIntent != null
+    && (sameSeq(env.correlationId, s.epochIntent) || sameSeq(env.basisSeq, s.epochIntent));
+}
+
+// An atomic Batch that carries the panel's shell (the answer to a PanelOpen
+// may be `PanelShell` + `StateSnapshot` + deltas) is checked against the
+// state that shell will create, not against the current one: a temporary
+// store seeded with its `initial_state` as revision 0 (without the persisted
+// `__ui`), a fresh freshness gate, and the collections as the shell's
+// declarations leave them, cursors kept.
+// 'apply', 'reject' (resync) or 'drop' (an answer to an open given up or
+// replaced - its intent is not the pending one - or of an epoch this
+// connection already had).
+function checkShellBatch(s, env, members, shells) {
+  if (shells.length > 1) return 'reject';
+  const shell = shells[0];
+  if (s.awaitingShell && !sameSeq(env.correlationId, s.openIntent)) return 'drop';
+  // A shell of an epoch this connection already had is late or replayed.
+  if (!s.freshness.admitsShellEpoch(shell.panelEpoch)) return 'drop';
+  const epoch = shell.panelEpoch;
+  const ui = new UiState({ storage: null });
+  const store = new StateStore({ addon_id: s.addonId, panel_id: s.panelId, panel_epoch: epoch, ui });
+  try {
+    if (shell.initialState) {
+      const seeded = store.applySnapshot({
+        entries: shell.initialState, state_revision: 0, truncated: false, panel_epoch: epoch,
+      });
+      if (!seeded) return 'reject';
+    }
+    const freshness = new UiFreshness({ resync: () => {} });
+    const basis = env.basisSeq;
+    const steps = [];
+    const deltas = [];
+    for (const m of members) {
+      if (m === shell) continue;
+      if ((m.addonId && m.addonId !== s.addonId) || (m.panelId && m.panelId !== s.panelId)) return 'reject';
+      if (m.panelEpoch != null && !sameSeq(m.panelEpoch, epoch)) return 'reject';
+      collectStateStep(m, basis, freshness, steps, deltas);
+    }
+    if (steps.length > 0 && !store.canApplyAll(steps)) return 'reject';
+    if (deltas.length > 0 && !s.collections.canApplyAll(deltas, shell.collections ?? [])) return 'reject';
+    return 'apply';
+  } catch (e) {
+    console.warn('[addon-app] shell batch check failed:', errorMessage(e));
+    return 'reject';
+  } finally {
+    store.destroy();
+    ui.dispose();
   }
-  return rendered;
+}
+
+// Adds what member `m` would write to the state and collection checks.
+function collectStateStep(m, basis, freshness, steps, deltas) {
+  switch (m.tag) {
+    case TAG_STATE_RESET:
+      steps.push({ kind: 'reset', new_revision: m.newRevision });
+      break;
+    case TAG_STATE_SNAPSHOT:
+      steps.push({ kind: 'snapshot', entries: m.entries, state_revision: m.stateRevision, truncated: m.truncated });
+      break;
+    case TAG_STATE_PATCH:
+      steps.push({
+        kind: 'patch',
+        base_revision: m.baseRevision,
+        new_revision: m.newRevision,
+        ops: freshness.filterOps(m.ops, basis),
+      });
+      break;
+    case TAG_SLOT_CONTENT:
+      // Its overlay writes the same state, between the patches around it;
+      // content the freshness gate drops writes nothing.
+      if (m.stateOverlay && freshness.admitSlot(m.slotId, basis)) {
+        steps.push({ kind: 'overlay', entries: freshness.filterEntries(m.stateOverlay, basis) });
+      }
+      break;
+    case TAG_COLLECTION_DELTA:
+      deltas.push(m);
+      break;
+    default:
+      break;
+  }
 }
 
 // 'apply', 'reject' (a member would fail: resync) or 'drop' (the batch is
 // for another panel or an older epoch, or the panel is reopening - its
 // shell rebuilds everything, so nothing of the batch may land half-way).
-function preflightBatch(s, env, members) {
+function checkBatch(s, env, members) {
   if (s.awaitingShell || !s.store) return 'drop';
   const basis = env.basisSeq;
   const steps = [];
   const deltas = [];
+  // The members' touches go to a copy: a Batch skipped or refused here
+  // marks nothing, the applied one marks them again inside its commit.
+  const freshness = s.freshness.fork();
   for (const m of members) {
     if ((m.addonId && m.addonId !== s.addonId) || (m.panelId && m.panelId !== s.panelId)) return 'drop';
     if (!isCurrentEpoch(s, m.panelEpoch)) return 'drop';
-    switch (m.tag) {
-      case TAG_STATE_RESET:
-        steps.push({ kind: 'reset', new_revision: m.newRevision });
-        break;
-      case TAG_STATE_SNAPSHOT:
-        steps.push({ kind: 'snapshot', entries: m.entries, state_revision: m.stateRevision, truncated: m.truncated });
-        break;
-      case TAG_STATE_PATCH:
-        steps.push({
-          kind: 'patch',
-          base_revision: m.baseRevision,
-          new_revision: m.newRevision,
-          ops: s.freshness.filterOps(m.ops, basis),
-        });
-        break;
-      case TAG_SLOT_CONTENT:
-        // Its overlay writes the same state, between the patches around it;
-        // content the freshness gate drops writes nothing.
-        if (m.stateOverlay && s.freshness.admitSlot(m.slotId, basis)) {
-          steps.push({ kind: 'overlay', entries: s.freshness.filterEntries(m.stateOverlay, basis) });
-        }
-        break;
-      case TAG_COLLECTION_DELTA:
-        deltas.push(m);
-        break;
-      default:
-        break;
-    }
+    collectStateStep(m, basis, freshness, steps, deltas);
   }
   if (steps.length > 0 && !s.store.canApplyAll(steps)) return 'reject';
   if (deltas.length > 0 && !s.collections.canApplyAll(deltas)) return 'reject';
@@ -644,17 +936,35 @@ function dispatchPayload(s, env, decoded) {
     // already superseded; outside a resync an action may re-shell the panel.
     const own = sameSeq(env.correlationId, s.openIntent) || !toSeq(env.correlationId);
     if (s.awaitingShell && !own) return false;
+    // Within one connection a shell's epoch rises strictly: Core registers
+    // one shell per epoch, so an equal one is a replay.
+    if (!s.freshness.admitsShellEpoch(decoded.panelEpoch)) return false;
     s.awaitingShell = false;
     clearTimeout(s.shellTimer);
     forgetOpenRequest(s);
+    s.epochIntent = own ? s.openIntent ?? toSeq(env.correlationId) : null;
+    s.openIntent = null;
+    // A new epoch: its own failure may resync again.
+    s.renderRetry.pending = false;
     s.freshness.reset();
-    try { handlePanelShell(decoded); } catch (e) { console.error('[addon-app] panel shell failed:', errorMessage(e)); }
-    sendHeldActions(s);
+    s.freshness.noteEpoch(decoded.panelEpoch);
+    // A shell alone is a commit of its own: a panel that cannot be built
+    // keeps the previous one and resyncs.
+    if (s.commit) handlePanelShell(decoded);
+    else commitPanel(s, () => handlePanelShell(decoded));
     return false;
   }
   if (decoded.tag === TAG_PANEL_ERROR) {
+    const correlated = !!toSeq(env.correlationId);
+    // The answer to an older open: the pending one decides.
+    if (correlated && !sameSeq(env.correlationId, s.openIntent)) return false;
+    const text = wireRevRefusalText(decoded.message) ?? (decoded.message || 'Panel error');
+    if (!correlated && decoded.code != null && Number(decoded.code) === ERROR_ADDON_UNLOADED) {
+      endPanelSession(s, text);
+      return false;
+    }
     clearTimeout(s.shellTimer);
-    showError(wireRevRefusalText(decoded.message) ?? (decoded.message || 'Panel error'));
+    showError(text);
     return false;
   }
   if (decoded.tag === TAG_PANEL_RESET) {
@@ -690,6 +1000,7 @@ function dispatchPayload(s, env, decoded) {
         handleSlotContent({ ...decoded, stateOverlay }, basis);
         return rendered;
       } catch (e) {
+        rethrowInCommit(e);
         console.error('[addon-app] slot content failed, slot:', decoded.slotId, errorMessage(e));
         return false;
       }
@@ -717,22 +1028,88 @@ function dispatchPayload(s, env, decoded) {
       return false;
     case TAG_COMMAND:
       // Not freshness-gated (NOTATKI_PLAN §4.1, deviation N1).
-      if (decoded.command) s.executor.runCommand(decoded.command);
+      // A command acts on the page: only one of a committed message runs.
+      if (decoded.command) {
+        const target = commandTarget(s, decoded.command);
+        defer(() => s.executor.runCommand(decoded.command, target));
+      }
       return false;
     default:
       return false;
   }
 }
 
+// Builds the panel of a new shell beside the current one, always inside a
+// commit (`commitPanel`): the new store, renderer and slots work on a
+// detached tree while the previous panel stays live and untouched. Once the
+// commit holds, the new tree takes the previous one's place; a rollback only
+// frees what was built and puts the session's references back.
 function handlePanelShell(decoded) {
   const s = _session;
   if (!s) return;
-
+  const shell = shellElement();
+  if (!shell) return;
   s.panelEpoch = decoded.panelEpoch;
 
+  const prev = {
+    store: s.store,
+    renderer: s.renderer,
+    slotManager: s.slotManager,
+    layoutEl: s.layoutEl,
+    i18n: s.i18n,
+    unsubPatchRejected: s.unsubPatchRejected,
+  };
+  // Read while the previous DOM is live: the rebuilt shell draws every
+  // overlay open.
+  const keptVisibility = localSlotVisibility(s);
+  const stage = document.createElement('div');
+  s.layoutEl = null;
+  s.slotManager = null;
+  s.unsubPatchRejected = null;
+
+  onRollback(() => {
+    if (s.slotManager) s.slotManager.destroy();
+    destroyLayout(s);
+    if (s.unsubPatchRejected) s.unsubPatchRejected();
+    if (s.store && s.store !== prev.store) s.store.destroy();
+    s.store = prev.store;
+    s.renderer = prev.renderer;
+    s.slotManager = prev.slotManager;
+    s.layoutEl = prev.layoutEl;
+    s.i18n = prev.i18n;
+    s.unsubPatchRejected = prev.unsubPatchRejected;
+  });
+  // The first effect of the commit: everything a later member's effect
+  // touches (its slot, the documents' editor) is live by then.
+  defer(() => {
+    // Requests of the documents and `ctx.onActionSent` / `onActionOutcome`
+    // subscriptions belong to the previous epoch.
+    s.docs.epochEnded();
+    s.sentListeners.clear();
+    s.outcomeListeners.clear();
+    if (prev.unsubPatchRejected) prev.unsubPatchRejected();
+    if (prev.slotManager) prev.slotManager.destroy();
+    destroyLayout({ layoutEl: prev.layoutEl }, prev.renderer);
+    if (prev.store) prev.store.destroy();
+    shell.replaceChildren(...stage.childNodes);
+    // Dynamic containers that appear later (an overlay opened) register
+    // through the observer; what the commit built is registered already.
+    s.slotManager.watch(shell);
+  });
+  buildPanelShell(s, decoded, stage);
+  // At the shell's place in the commit: its initial commands, palette and
+  // the documents' recovery come before what later members of its Batch do.
+  const commands = (decoded.initialCommands ?? []).map((command) => [command, commandTarget(s, command)]);
+  const kept = [...keptVisibility].map(([slotId, shown]) => [slotId, shown, { el: registeredSlot(s, slotId) }]);
+  defer(() => finishPanelShell(s, decoded, shell, commands, kept));
+}
+
+function buildPanelShell(s, decoded, stage) {
   // `__ui` survives the shell: stored values load once, defaults fill only
-  // what is still empty.
-  s.ui.attachPersistence(uiPersistKey(s.addonId, s.panelId), decoded.ui?.persist ?? []);
+  // what is still empty. Only values of their declared shape are kept.
+  s.ui.attachPersistence(
+    uiPersistKey(s.addonId, s.panelId), decoded.ui?.persist ?? [], decoded.ui?.persistShapes ?? []
+  );
   s.ui.applyDefaults(decoded.ui?.defaults ?? []);
   s.collections.declare(decoded.collections ?? []);
   s.collections.clearStalls();
@@ -741,9 +1118,6 @@ function handlePanelShell(decoded) {
     texts: decoded.i18n?.texts ?? {},
   };
 
-  const previousStore = s.store;
-  const previousRenderer = s.renderer;
-  if (s.unsubPatchRejected) s.unsubPatchRejected();
   s.store = new StateStore({
     addon_id: s.addonId,
     panel_id: s.panelId,
@@ -752,18 +1126,16 @@ function handlePanelShell(decoded) {
   });
   // The store refused a patch, so its state no longer matches the addon's.
   s.unsubPatchRejected = s.store.onPatchRejected(() => resync(s));
+  validateSlotDecls(decoded.slots ?? []);
 
   if (decoded.initialState) {
-    try {
-      s.store.applySnapshot({
-        entries: decoded.initialState,
-        state_revision: 0,
-        truncated: false,
-        panel_epoch: decoded.panelEpoch,
-      });
-    } catch (e) {
-      console.error('[addon-app] initial state apply failed:', errorMessage(e));
-    }
+    const seeded = s.store.applySnapshot({
+      entries: decoded.initialState,
+      state_revision: 0,
+      truncated: false,
+      panel_epoch: decoded.panelEpoch,
+    });
+    if (!seeded) throw new Error('PanelShell.initial_state does not apply');
   }
 
   const eventDispatcher = {
@@ -779,102 +1151,142 @@ function handlePanelShell(decoded) {
       });
     },
   };
-  const runLocal = (handler, eventDetail = null, opts = {}) => {
-    if (!handler) return Promise.resolve();
-    actionPerf.interaction(handler.kind === 'backend' ? 'backend' : 'local');
-    return s.executor.run(handler, eventDetail, opts);
-  };
 
   s.renderer = new ComponentRenderer({
     store: s.store,
     eventDispatcher,
     locale: navigator.language,
-    runLocal,
+    runLocal: (handler, eventDetail, opts) => runPanelLocal(s, handler, eventDetail, opts),
     collections: s.collections,
     i18n: s.i18n,
     templates: decoded.templates ?? [],
+    resyncPanel: () => resync(s),
+    degrade: true,
+    slotTrees: {
+      adopt: (el, into) => s.slotManager?.adoptTree(el, into),
+      release: (el) => s.slotManager?.releaseTree(el),
+      degraded: (el) => s.slotManager?.degradedTree(el) ?? false,
+    },
+    docs: committedDocs(s.docs),
+    onActionSent: (actionId, cb) => subscribeActionSent(s, actionId, cb),
+    onActionOutcome: (intent, cb) => subscribeActionOutcome(s, intent, cb),
   });
   // Derived collections read their bound conditions from this shell's store.
   s.collections.bindValues(s.store);
+
+  // The registry exists before anything renders: a template the layout
+  // instantiates while it renders (a tab active in initial_state) is adopted
+  // into it, and the later members of the shell's Batch find its slots.
+  s.slotManager = new SlotManager({
+    store: s.store,
+    componentRenderer: s.renderer,
+  });
+  if (decoded.layout) {
+    s.layoutEl = s.renderer.render(decoded.layout);
+    stage.appendChild(s.layoutEl);
+  }
+  for (const slotDecl of decoded.slots ?? []) {
+    // Overlay slots (modal/drawer/sheet/popover or Hidden) are filled by an
+    // overlay renderer that creates its own dynamic data-slot-id container
+    // inside the host slot. Creating a static container here would shadow
+    // that dynamic one (same id) and SlotManager would ignore the real one,
+    // dropping the overlay body/footer outside the dialog. Skip both the
+    // static container and registerSlot; observe() picks up the dynamic
+    // container and handleSlotContent buffers until it is registered.
+    if (isOverlaySlot(slotDecl)) continue;
+
+    let slotEl = s.slotManager.findWithin(stage, slotDecl.id);
+    // If layout didn't render a slot placeholder, create one and append
+    // to the shell. This is the normal case - the layout contains nav
+    // chrome, and slots hold the panel content below it.
+    if (!slotEl) {
+      slotEl = document.createElement('div');
+      slotEl.setAttribute('data-slot-id', slotDecl.id);
+      slotEl.classList.add('addon-slot');
+      stage.appendChild(slotEl);
+    }
+    s.slotManager.registerSlot(slotDecl.id, slotEl, slotDecl);
+  }
+
+  // Dynamic data-slot-id containers the overlay renderers drew (modal /
+  // drawer / sheet / popover body+footer) take their content within this
+  // commit; the observer picks up the ones that appear later.
+  s.slotManager.registerWithin(stage);
+}
+
+// Every declared slot, overlay ones included, is a valid declaration with an
+// id of its own: a refused one fails the shell's commit.
+function validateSlotDecls(decls) {
+  const ids = new Set();
+  for (const decl of decls) {
+    const id = decl && typeof decl === 'object' ? decl.id : undefined;
+    if (typeof id !== 'string' || id.length === 0) throw new TypeError('PanelShell: a slot without an id');
+    if (ids.has(id)) throw new TypeError(`PanelShell: slot "${id}" declared twice`);
+    ids.add(id);
+    parseSlotDecl(decl);
+  }
+}
+
+// The panel's DOM starts nothing while its content is not the committed
+// one: during a commit and until the shell of a resync arrives (§6.8).
+function panelInert(s) {
+  return s.commit !== null || s.awaitingShell;
+}
+
+// The documents an editor binds are bound once the commit that rendered it
+// holds (`defer`); an editor of a rolled-back render never binds, and the
+// panel's current editor stays bound meanwhile. A state change inside a
+// commit re-evaluates the documents only once the commit holds, from the
+// committed state: a rolled-back one asks Core for nothing and hides nothing.
+function committedDocs(docs) {
+  return {
+    bindEditor(config) {
+      let binding = null;
+      let disposed = false;
+      defer(() => {
+        if (!disposed) binding = docs.bindEditor(config);
+      });
+      return {
+        update: () => defer(() => binding?.update()),
+        retry: () => defer(() => binding?.retry()),
+        dispose: () => {
+          disposed = true;
+          binding?.dispose();
+        },
+      };
+    },
+  };
+}
+
+// What only a committed shell does: the palette and shortcuts it declares,
+// its initial commands, the documents' recovery and the actions held for it.
+function finishPanelShell(s, decoded, shell, commands, keptVisibility) {
   if (s.unbindPalette) s.unbindPalette();
   s.unbindPalette = bindPanelPalette(`panel:${s.addonId}/${s.panelId}`, decoded.palette ?? null, {
     renderStore: () => s.renderer.renderStore,
     store: () => s.store,
     collections: s.collections,
-    run: (handler, opts) => runLocal(handler, null, opts),
+    run: (handler, opts) => runPanelLocal(s, handler, null, opts),
     send: (actionId, params, { onOutcome } = {}) => sendAction(s.addonId, s.panelId, s.panelEpoch, actionId, params, { onOutcome }),
   });
-
-  // Render the layout shell
-  const shell = shellElement();
-  if (!shell) return;
-
-  // Read before the old DOM goes: the rebuilt shell draws every overlay open.
-  const keptVisibility = localSlotVisibility(s);
   if (!s.unlistenModalClose) s.unlistenModalClose = listenModalClose(s, shell);
-
-  // Tear down a previous SlotManager (and its MutationObserver) before
-  // rebuilding the shell - a resync or panel-navigate replaces it.
-  if (s.slotManager) s.slotManager.destroy();
-  destroyLayout(s, previousRenderer);
-  shell.innerHTML = '';
-  if (previousStore) previousStore.destroy();
-
-  if (decoded.layout) {
-    try {
-      s.layoutEl = s.renderer.render(decoded.layout);
-      shell.appendChild(s.layoutEl);
-    } catch (e) {
-      console.error('[addon-app] layout render failed:', errorMessage(e));
-      shell.innerHTML = `<p class="error">Layout render error: ${escapeHtml(String(e.message))}</p>`;
-    }
-  }
-
-  // Create SlotManager and register declared slots
-  s.slotManager = new SlotManager({
-    store: s.store,
-    componentRenderer: s.renderer,
-  });
-
-  if (decoded.slots && decoded.slots.length > 0) {
-    for (const slotDecl of decoded.slots) {
-      // Overlay slots (modal/drawer/sheet/popover or Hidden) are filled by an
-      // overlay renderer that creates its own dynamic data-slot-id container
-      // inside the host slot. Creating a static container here would shadow
-      // that dynamic one (same id) and SlotManager would ignore the real one,
-      // dropping the overlay body/footer outside the dialog. Skip both the
-      // static container and registerSlot; observe() picks up the dynamic
-      // container and handleSlotContent buffers until it is registered.
-      if (isOverlaySlot(slotDecl)) continue;
-
-      let slotEl = shell.querySelector(`[data-slot-id="${slotDecl.id}"]`);
-      // If layout didn't render a slot placeholder, create one and append
-      // to the shell. This is the normal case - the layout contains nav
-      // chrome, and slots hold the panel content below it.
-      if (!slotEl) {
-        slotEl = document.createElement('div');
-        slotEl.setAttribute('data-slot-id', slotDecl.id);
-        slotEl.classList.add('addon-slot');
-        shell.appendChild(slotEl);
-      }
-      s.slotManager.registerSlot(slotDecl.id, slotEl, slotDecl);
-    }
-  }
-
-  // Observe the shell so dynamic data-slot-id containers created by overlay
-  // renderers (modal/drawer/sheet/popover body+footer) inside existing slots
-  // are auto-registered and can receive later SlotContent messages.
-  s.slotManager.observe(shell);
-
   if (s.unbindShortcuts) s.unbindShortcuts();
   s.unbindShortcuts = bindShortcuts(s, decoded.shortcuts ?? []);
 
-  runInitialCommands(s, decoded.initialCommands ?? [], keptVisibility);
+  runInitialCommands(s, commands, keptVisibility);
+  s.docs.shellApplied();
+  sendHeldActions(s);
 
   if (!s.shown) {
     s.shown = true;
     actionPerf.panelShown();
   }
+}
+
+function runPanelLocal(s, handler, eventDetail = null, opts = {}) {
+  if (!handler) return Promise.resolve();
+  actionPerf.interaction(handler.kind === 'backend' ? 'backend' : 'local');
+  return s.executor.run(handler, eventDetail, opts);
 }
 
 // Commands that only set which slots are shown. The rebuilt DOM starts from
@@ -892,13 +1304,27 @@ const VISIBILITY_COMMANDS = new Set(['show_modal', 'hide_modal']);
 function runInitialCommands(s, commands, keptVisibility) {
   const first = !s.initialCommandsRun;
   s.initialCommandsRun = true;
-  for (const command of commands) {
-    if (first || VISIBILITY_COMMANDS.has(command?.kind)) s.executor.runCommand(command);
+  for (const [command, target] of commands) {
+    if (first || VISIBILITY_COMMANDS.has(command?.kind)) s.executor.runCommand(command, target);
   }
-  for (const [slotId, shown] of keptVisibility) {
-    if (slotElement(s, slotId)) setSlotShown(s, slotId, shown);
+  for (const [slotId, shown, target] of keptVisibility) {
+    if (target.el) setSlotShown(s, slotId, shown, target);
     else s.localSlots.delete(slotId);
   }
+}
+
+// The container a visibility command acts on, bound when the command is
+// queued: inside a commit the registry already follows later members, and
+// one of them may replace the slot - the command still acts on the
+// container the messages before it left, as when applied one by one. The
+// binding is `{ el }`; `el` null means there was none, and the command then
+// acts on nothing, not on a container a later member creates.
+function commandTarget(s, command) {
+  return VISIBILITY_COMMANDS.has(command?.kind) ? { el: registeredSlot(s, command.slot_id) } : null;
+}
+
+function registeredSlot(s, slotId) {
+  return s.slotManager?.getSlotElement(slotId) ?? null;
 }
 
 // What the user sees now of each slot they changed: read from the DOM, so a
@@ -966,8 +1392,10 @@ function handleStateSnapshot(decoded, basis) {
       panel_epoch: decoded.panelEpoch,
       basis,
     });
+    if (accepted !== true && inCommit()) throw new Error('state snapshot refused');
     return accepted === true && !decoded.truncated;
   } catch (e) {
+    rethrowInCommit(e);
     console.error('[addon-app] state snapshot apply failed:', errorMessage(e));
     return false;
   }
@@ -980,14 +1408,18 @@ function handleStatePatch(decoded, basis) {
   if (!s || !s.store) return false;
 
   try {
-    return s.store.applyPatch({
+    const applied = s.store.applyPatch({
       base_revision: decoded.baseRevision,
       new_revision: decoded.newRevision,
       ops: s.freshness.filterOps(decoded.ops, basis),
       panel_epoch: decoded.panelEpoch,
       basis,
     }) === true;
+    // A refused patch leaves the state the rest of the commit assumed.
+    if (!applied && inCommit()) throw new Error('state patch refused');
+    return applied;
   } catch (e) {
+    rethrowInCommit(e);
     console.error('[addon-app] state patch apply failed:', errorMessage(e));
     return false;
   }
@@ -1008,24 +1440,20 @@ function findByAttr(root, attr, value) {
 }
 
 function slotElement(s, slotId) {
-  return (s.slotManager && s.slotManager.getSlotElement(slotId))
-    || findByAttr(shellElement(), 'data-slot-id', slotId);
+  return registeredSlot(s, slotId) || findByAttr(shellElement(), 'data-slot-id', slotId);
 }
 
 // A modal slot lives inside the tf-modal its overlay renderer created: showing
 // the slot opens the dialog. Any other slot shows and hides as a block.
-function setSlotShown(s, slotId, show) {
-  const el = slotElement(s, slotId);
+// `target` is the binding of a queued command (`commandTarget`); without one
+// the slot is looked up now.
+function setSlotShown(s, slotId, show, target = null) {
+  const el = target ? target.el : slotElement(s, slotId);
   if (!el) return;
   const modal = el.closest('tf-modal');
   if (modal) {
     if (show) modal.setAttribute('open', '');
     else modal.removeAttribute('open');
-    return;
-  }
-  if (s.slotManager && s.slotManager.hasSlot(slotId)) {
-    if (show) s.slotManager.handleSlotShow({ slot_id: slotId });
-    else s.slotManager.handleSlotHide({ slot_id: slotId });
     return;
   }
   if (show) el.removeAttribute('hidden');
@@ -1043,19 +1471,45 @@ const TONE_TO_TOAST = Object.freeze({
   critical: 'error', warning: 'warning', success: 'success',
 });
 
+// The panel as PanelDocs (lib/collab/doc-panel.js) sees it.
+function createDocsHost(s) {
+  return {
+    epoch: () => s.panelEpoch,
+    connected: () => _session === s && !!s.client && s.client.connected && !s.awaitingShell,
+    sendAction: (actionId, params, { onOutcome } = {}) => (_session === s
+      ? sendAction(s.addonId, s.panelId, s.panelEpoch, actionId, params, { onOutcome, quiet: true })
+      : null),
+    uiValues: (paths) => s.ui.valuesFor(paths),
+    onActionSent: (actionId, cb) => subscribeActionSent(s, actionId, cb),
+    onActionOutcome: (intent, cb) => subscribeActionOutcome(s, intent, cb),
+  };
+}
+
+// A terminal PanelError (`AddonUnloaded`): the addon is gone, so the panel
+// shows the error and never resyncs; its documents without unsaved changes
+// are closed, the rest stay for the session.
+function endPanelSession(s, text) {
+  s.ended = true;
+  clearTimeout(s.shellTimer);
+  dropPendingAcks(s);
+  s.docs.close();
+  showError(text);
+}
+
 function createHost(s) {
   return {
     get store() {
       return s.store;
     },
+    inert: () => panelInert(s),
     recordLocalTouch: (touches) => {
       for (const slotId of touches.slots ?? []) s.localSlots.add(slotId);
       s.freshness.recordLocalTouch(touches, [...s.acks.values()].map((pending) => pending.intent));
     },
     sendAction: (handler, detail, opts) => sendHandlerAction(s, handler, detail, opts),
     captureIncludeState: (handler) => s.ui.valuesFor(handler.include_state),
-    showSlot: (slotId) => setSlotShown(s, slotId, true),
-    hideSlot: (slotId) => setSlotShown(s, slotId, false),
+    showSlot: (slotId, target) => setSlotShown(s, slotId, true, target),
+    hideSlot: (slotId, target) => setSlotShown(s, slotId, false, target),
     isSlotShown: (slotId) => isSlotShown(s, slotId),
     navigate: (panelId) => {
       if (typeof panelId === 'string' && panelId) {
@@ -1177,11 +1631,6 @@ const PUNCTUATION_KEYS = Object.freeze({
   '/': 'Slash', ',': 'Comma', '.': 'Period', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', ' ': 'Space',
 });
 
-function isMacPlatform() {
-  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
-  return /Mac|iPhone|iPad|iPod/i.test(p);
-}
-
 // The character a chord key types without AltGr, for the keys that type one.
 const PLAIN_CHARACTER = Object.freeze(Object.fromEntries(
   Object.entries(PUNCTUATION_KEYS).map(([ch, name]) => [name, ch])
@@ -1239,6 +1688,16 @@ function isEditableEvent(e) {
   return false;
 }
 
+// A key meant for a layer above the panel: any open dialog, or a window or a
+// popup menu the key comes from (a closed one takes no key). An inline menu is
+// part of the panel. The panel's listener may run before theirs.
+function aboveThePanel(e) {
+  if (modalOpen()) return true;
+  const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+  return path.some((n) => n?.localName === 'tf-window'
+    || (n?.localName === 'tf-menu' && !n.classList.contains('tf-menu--inline')));
+}
+
 // `ShortcutDecl::validate`: only a chord that cannot type or edit text may
 // fire in a field - one with Mod, or ending with Escape or F1-F12.
 function mayFireInEditable(chord) {
@@ -1266,7 +1725,7 @@ function bindShortcuts(s, shortcuts) {
     const shell = shellElement();
     const t = e.target;
     const inPanel = shell && t && (t === document.body || t === document.documentElement || shell.contains(t));
-    if (!inPanel) return;
+    if (!inPanel || aboveThePanel(e)) return;
     const chord = chordFromEvent(e, mac);
     const entry = chord ? map.get(chord) : null;
     if (!entry) return;
@@ -1284,16 +1743,7 @@ function bindShortcuts(s, shortcuts) {
 // ----- `__ui` persistence key -----
 
 function jwtSubject() {
-  try {
-    const token = ApiBinary.getJwt();
-    if (!token) return 'anonymous';
-    const part = token.split('.')[1] ?? '';
-    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
-    const sub = JSON.parse(json).sub;
-    return typeof sub === 'string' && sub ? sub : 'anonymous';
-  } catch {
-    return 'anonymous';
-  }
+  return ApiBinary.jwtSubject();
 }
 
 function serverOrigin() {
@@ -1339,12 +1789,12 @@ function stringifyWithBigInt(value) {
 // `sendHandlerAction` until the next shell. Returns the intent, or null when
 // not sent.
 function sendAction(addonId, panelId, panelEpoch, actionId, params, {
-  edits = [], slotId = null, optimistic = [], onOutcome = null,
+  edits = [], slotId = null, optimistic = [], onOutcome = null, quiet = false,
 } = {}) {
   const s = _session;
   if (!s) return null;
   if (!s.client || !s.client.connected || s.awaitingShell) {
-    toast(I18n.t('addon.action_not_sent'), 'warning');
+    if (!quiet) toast(I18n.t('addon.action_not_sent'), 'warning');
     return null;
   }
   const intent = s.client.nextCorrelationId();
@@ -1386,17 +1836,67 @@ function sendAction(addonId, panelId, panelEpoch, actionId, params, {
     intent,
     perfToken: actionPerf.beginAction(actionId, frame.length),
     timer: null,
-    onOutcome,
+    // The caller's `onOutcome`, then the `ctx.onActionOutcome` subscribers.
+    onOutcome: (outcome) => {
+      reportOutcome(onOutcome, outcome);
+      notifyActionOutcome(s, key, outcome);
+    },
   };
   s.acks.set(key, pending);
+  // Before the frame leaves, so no outcome can overtake the notice.
+  notifyActionSent(s, actionId, intent, panelEpoch);
   pending.timer = setTimeout(() => {
     if (takePendingAck(s, key)) {
       actionPerf.ackAction(pending.perfToken, 'no_ack');
-      reportOutcome(onOutcome, { status: 'no_ack', errorCode: null, superseded: false, failed: false, hardLimit: false });
+      reportOutcome(pending.onOutcome, { status: 'no_ack', errorCode: null, superseded: false, failed: false, hardLimit: false });
     }
   }, ACTION_ACK_TIMEOUT_MS);
   sendRequestFrame(s, intent, frame, (err) => onActionFailure(s, key, err));
   return intent;
+}
+
+// `ctx.onActionSent(actionId, cb)`: cb hears `{ intent, panelEpoch }` of
+// every call of that action sent in the current epoch.
+function subscribeActionSent(s, actionId, cb) {
+  let set = s.sentListeners.get(actionId);
+  if (!set) {
+    set = new Set();
+    s.sentListeners.set(actionId, set);
+  }
+  set.add(cb);
+  return () => set.delete(cb);
+}
+
+// `ctx.onActionOutcome(intent, cb)`: cb hears how that one call ended (ack,
+// `no_ack` after the timeout, a transport or protocol failure).
+function subscribeActionOutcome(s, intent, cb) {
+  const key = String(intent);
+  let set = s.outcomeListeners.get(key);
+  if (!set) {
+    set = new Set();
+    s.outcomeListeners.set(key, set);
+  }
+  set.add(cb);
+  return () => set.delete(cb);
+}
+
+function notifyActionSent(s, actionId, intent, panelEpoch) {
+  const set = s.sentListeners.get(actionId);
+  if (!set) return;
+  for (const cb of [...set]) {
+    try {
+      cb({ intent, panelEpoch });
+    } catch (e) {
+      console.error('[addon-app] action sent listener failed:', errorMessage(e));
+    }
+  }
+}
+
+function notifyActionOutcome(s, key, outcome) {
+  const set = s.outcomeListeners.get(key);
+  if (!set) return;
+  s.outcomeListeners.delete(key);
+  for (const cb of set) reportOutcome(cb, outcome);
 }
 
 function reportOutcome(onOutcome, outcome) {
@@ -1418,11 +1918,15 @@ function takePendingAck(s, key) {
   return pending;
 }
 
+// The epoch ends: no outcome is reported, and every `ctx.onActionSent` /
+// `onActionOutcome` subscription of it goes too.
 function dropPendingAcks(s) {
   for (const key of [...s.acks.keys()]) {
     const pending = takePendingAck(s, key);
     actionPerf.ackAction(pending.perfToken, 'no_ack');
   }
+  s.sentListeners.clear();
+  s.outcomeListeners.clear();
 }
 
 function handleActionAck(s, correlationId, ack) {
@@ -1442,12 +1946,14 @@ function handleActionAck(s, correlationId, ack) {
     }
   }
   const failed = reverted && !POLICY_SILENT_STATUSES.has(ack.status);
+  const retryAfterMs = ack.retryAfterMs == null ? null : Number(ack.retryAfterMs);
   reportOutcome(pending.onOutcome, {
     status: ack.status,
     errorCode,
     superseded,
     failed,
     hardLimit: failed && isHardLimitCode(errorCode),
+    retryAfterMs,
   });
 }
 

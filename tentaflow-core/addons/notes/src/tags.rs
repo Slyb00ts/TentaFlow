@@ -4,21 +4,28 @@
 //          (owner decision D8). A rename into an existing tag is the merge.
 //          Candidates come from a scan of the notes' own text and props, so
 //          a note the node-local index does not cover yet is not missed.
-//          Each note is rewritten by key: `#old` in the text (outside code,
-//          links and embeds, nested `#old/...` included) and the explicit
-//          tags in props_json, both stamped last-writer-wins; the index is
-//          then derived from what is stored. Runs as a job.
+//          Each note is rewritten by key: the explicit tags in props_json
+//          stamped last-writer-wins, and `#old` in the text (outside code,
+//          links and embeds, nested `#old/...` included) replaced in the
+//          note's document against the text it was read from, so an edit
+//          made meanwhile is never overwritten (the note is read again).
+//          Runs as a job.
 // Example: tags::rename(&ctx, "projekt", "praca", &mut |done, total| {})?;
 // =============================================================================
 
 use crate::errors::NotesError;
-use tentaflow_addon_sdk::{sql_query, SqlValue};
+use tentaflow_addon_sdk::{
+    collab_apply, log, sql_query, CollabApplyMode, CollabApplyStatus, CollabContent, SqlValue,
+};
 
 use crate::db::{self, run_transaction, UserCtx};
 use crate::{index, markup};
 
 /// Notes rewritten per transaction.
 const BATCH: usize = 25;
+/// Reads of a note whose text keeps changing (or is not materialized yet)
+/// before the job leaves it as it is.
+const TEXT_ATTEMPTS: usize = 3;
 
 /// A tag as the user typed it, in normal form.
 pub fn validate(tag: &str) -> Result<String, NotesError> {
@@ -46,21 +53,33 @@ pub fn rewrite_explicit(tags: &[String], from: &str, to: Option<&str>) -> Vec<St
     out
 }
 
-/// Notes scanned per page when looking for a tag.
+/// Notes scanned per page when looking for a tag...
 const SCAN_PAGE: i64 = 200;
+/// ...and text bytes past the page's first note.
+const SCAN_PAGE_BYTES: i64 = 8 * 1024 * 1024;
 
 /// One page of the acting user's notes (trash included, tombstones not)
-/// after `after` by id. The candidates come from the notes themselves, not
-/// from the node-local tag index, which may not cover a note yet. Pure -
-/// tested on SQLite.
+/// after `after` by id: (id, content, props_json, candidates), at most
+/// [`SCAN_PAGE`] notes and [`SCAN_PAGE_BYTES`] of text past the first;
+/// `candidates` counts the notes before the byte cut. The candidates come
+/// from the notes themselves, not from the node-local tag index, which may
+/// not cover a note yet. Pure - tested on SQLite.
 pub fn scan_stmt(owner: &str, after: &str) -> (&'static str, Vec<SqlValue>) {
     (
-        "SELECT id, content, props_json FROM notes \
-         WHERE owner_user_id = ? AND purged_at IS NULL AND id > ? ORDER BY id LIMIT ?",
+        "SELECT id, content, props_json, total FROM ( \
+           SELECT *, SUM(LENGTH(CAST(content AS BLOB))) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) \
+                       AS bytes, \
+                  ROW_NUMBER() OVER (ORDER BY id) AS rn, COUNT(*) OVER () AS total \
+           FROM (SELECT n.id AS id, COALESCE(v.content, '') AS content, n.props_json AS props_json \
+                 FROM notes n LEFT JOIN note_view v ON v.note_id = n.id \
+                 WHERE n.owner_user_id = ? AND n.purged_at IS NULL AND n.id > ? \
+                 ORDER BY n.id LIMIT ?)) \
+         WHERE rn = 1 OR bytes <= ? ORDER BY id",
         vec![
             SqlValue::String(owner.to_string()),
             SqlValue::String(after.to_string()),
             SqlValue::I64(SCAN_PAGE),
+            SqlValue::I64(SCAN_PAGE_BYTES),
         ],
     )
 }
@@ -78,10 +97,9 @@ fn sorted(mut tags: Vec<String>) -> Vec<String> {
     tags
 }
 
-/// The stamped last-writer-wins update rewriting one note, `None` when it
-/// holds nothing to change. The derived index follows from what is stored
-/// after the write. Pure - tested on SQLite.
-pub fn rewrite_note_stmt(
+/// The stamped last-writer-wins update of a note's explicit tags, `None`
+/// when they hold nothing to change. Pure - tested on SQLite.
+pub fn rewrite_props_stmt(
     target: &db::WriteTarget,
     from: &str,
     to: Option<&str>,
@@ -89,20 +107,53 @@ pub fn rewrite_note_stmt(
 ) -> Option<(String, Vec<SqlValue>)> {
     let explicit = index::explicit_tags(&target.props_json);
     let new_explicit = rewrite_explicit(&explicit, from, to);
-    let new_content = markup::rewrite_tag(&target.content, from, to);
-    let new_props = (new_explicit != sorted(explicit))
-        .then(|| db::props_with_tags_of(&target.props_json, &new_explicit));
-    let mut fields = Vec::new();
-    if let Some(text) = new_content.as_deref() {
-        fields.push(db::Field::Content(text));
-    }
-    if let Some(props) = new_props.as_deref() {
-        fields.push(db::Field::Props(props));
-    }
-    if fields.is_empty() {
+    if new_explicit == sorted(explicit) {
         return None;
     }
-    Some(db::lww_update_stmt(&target.id, &fields, None, stamp, stamp.ms / 1000))
+    let props = db::props_with_tags_of(&target.props_json, &new_explicit);
+    Some(db::lww_update_stmt(
+        &target.id,
+        &[db::Field::Props(&props)],
+        stamp,
+        stamp.ms / 1000,
+    ))
+}
+
+/// What became of the text of one note.
+enum TextOutcome {
+    /// Nothing to change, or replaced.
+    Done(bool),
+    /// Changed since it was read, or not materialized yet: read it again.
+    Again,
+}
+
+/// Replaces the text of `target` with `#from` rewritten, against the text
+/// it was read from.
+fn rewrite_text(
+    target: &db::WriteTarget,
+    from: &str,
+    to: Option<&str>,
+) -> Result<TextOutcome, NotesError> {
+    let Some(text) = markup::rewrite_tag(&target.content, from, to) else {
+        return Ok(TextOutcome::Done(false));
+    };
+    let Some(base) = target.content_sha256 else {
+        return Ok(TextOutcome::Again);
+    };
+    let out = collab_apply(
+        &target.id,
+        CollabContent::Markdown { text },
+        CollabApplyMode::Replace,
+        Some(base),
+        None,
+        None,
+    )
+    .map_err(|e| NotesError::internal("tag rewrite", format!("{e:?}")))?;
+    Ok(match out.status {
+        CollabApplyStatus::Stale => TextOutcome::Again,
+        CollabApplyStatus::Applied => TextOutcome::Done(true),
+        CollabApplyStatus::Unchanged => TextOutcome::Done(false),
+    })
 }
 
 /// The acting user's notes holding `from`, found by scanning their text.
@@ -121,8 +172,15 @@ fn candidates(ctx: &UserCtx, from: &str) -> Result<Vec<String>, NotesError> {
                 out.push(s(0).to_string());
             }
         }
+        let candidates = rows
+            .first()
+            .and_then(|r| r.get(3))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
         match rows.last().and_then(|r| r.first()).and_then(|v| v.as_str()) {
-            Some(last) if rows.len() as i64 == SCAN_PAGE => after = last.to_string(),
+            Some(last) if candidates == SCAN_PAGE || (rows.len() as i64) < candidates => {
+                after = last.to_string()
+            }
             _ => return Ok(out),
         }
     }
@@ -138,6 +196,7 @@ fn run(
     let total = ids.len();
     progress(0, total);
     let mut changed = 0usize;
+    let mut skipped = 0usize;
     for (i, batch) in ids.chunks(BATCH).enumerate() {
         if crate::jobs::stopped() {
             return Err(NotesError::JobStopped);
@@ -146,25 +205,46 @@ fn run(
         let mut stmts = Vec::new();
         let mut touched = Vec::new();
         for note_id in batch {
-            let target = db::write_target(ctx, note_id)?;
+            let mut target = db::write_target(ctx, note_id)?;
             if !target.is_owner {
                 continue;
             }
-            let stamp = db::next_stamp(now_ms, &[target.content_ms, target.props_ms])?;
-            if let Some(stmt) = rewrite_note_stmt(&target, from, to, &stamp) {
-                stmts.push(stmt);
+            let stamp = db::next_stamp(now_ms, &[target.props_ms])?;
+            let props = rewrite_props_stmt(&target, from, to, &stamp);
+            let mut text_changed = None;
+            for attempt in 0..TEXT_ATTEMPTS {
+                if attempt > 0 {
+                    target = db::write_target(ctx, note_id)?;
+                }
+                if let TextOutcome::Done(c) = rewrite_text(&target, from, to)? {
+                    text_changed = Some(c);
+                    break;
+                }
+            }
+            if text_changed.is_none() {
+                skipped += 1;
+            }
+            if props.is_some() || text_changed == Some(true) {
                 touched.push(note_id.clone());
             }
+            stmts.extend(props);
         }
         if !stmts.is_empty() {
             run_transaction(&stmts).map_err(|e| NotesError::internal("tags write", e))?;
-            for note_id in &touched {
-                db::reindex_stored(note_id)?;
-                crate::analysis::enqueue(note_id);
-            }
-            changed += touched.len();
         }
+        for note_id in &touched {
+            // The text's own index follows its materialization; the
+            // explicit tags are indexed here.
+            db::reindex(note_id)?;
+            crate::analysis::enqueue(note_id);
+        }
+        changed += touched.len();
         progress((i * BATCH + batch.len()).min(total), total);
+    }
+    if skipped > 0 {
+        log::warn(&format!(
+            "notes: tag rewrite left {skipped} note text(s) changing under it"
+        ));
     }
     Ok(changed)
 }
@@ -190,7 +270,11 @@ pub fn rename(
 
 /// Job body: removes `tag` from the acting user's notes (`#tag` becomes the
 /// plain word). Returns the notes changed.
-pub fn delete(ctx: &UserCtx, tag: &str, progress: &mut dyn FnMut(usize, usize)) -> Result<usize, NotesError> {
+pub fn delete(
+    ctx: &UserCtx,
+    tag: &str,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<usize, NotesError> {
     let tag = validate(tag)?;
     run(ctx, &tag, None, progress)
 }
@@ -206,12 +290,20 @@ mod tests {
 
     #[test]
     fn explicit_tags_rename_merge_and_drop() {
-        let tags = vec!["dom".to_string(), "praca".into(), "praca/q1".into(), "pracownik".into()];
+        let tags = vec![
+            "dom".to_string(),
+            "praca".into(),
+            "praca/q1".into(),
+            "pracownik".into(),
+        ];
         assert_eq!(
             rewrite_explicit(&tags, "praca", Some("dom")),
             vec!["dom", "dom/q1", "pracownik"]
         );
-        assert_eq!(rewrite_explicit(&tags, "praca", None), vec!["dom", "pracownik"]);
+        assert_eq!(
+            rewrite_explicit(&tags, "praca", None),
+            vec!["dom", "pracownik"]
+        );
     }
 
     fn target(conn: &rusqlite::Connection, id: &str) -> db::WriteTarget {
@@ -223,18 +315,24 @@ mod tests {
         db::parse_write_target(&testdb::rows(conn, &db::write_target_stmt(&ctx, id))[0])
     }
 
-    /// Candidates are found in the text even with no index row; a rewrite
-    /// changes text and explicit tags, each stamped newer than its stored
+    /// Candidates are found in the materialized text even with no index
+    /// row; the explicit tags are rewritten stamped newer than the stored
     /// stamp, and a stale rewrite loses to a newer write.
     #[test]
-    fn rename_rewrites_owner_notes_by_key() {
+    fn rename_finds_owner_notes_and_rewrites_props_by_key() {
         let conn = testdb::migrated();
-        testdb::insert_note(&conn, "mine", "u1", "T", "Plan #projekt i #projekt/q1 `#projekt`");
+        testdb::insert_note(
+            &conn,
+            "mine",
+            "u1",
+            "T",
+            "Plan #projekt i #projekt/q1 `#projekt`",
+        );
         testdb::insert_note(&conn, "props", "u1", "T", "bez tagu");
         testdb::insert_note(&conn, "plain", "u1", "T", "projekt bez krzyżyka");
         testdb::insert_note(&conn, "theirs", "u2", "T", "#projekt");
         conn.execute_batch(
-            r#"UPDATE notes SET props_json = '{"tags":["projekt","dom"],"x":1}', content_ms = 5000,
+            r#"UPDATE notes SET props_json = '{"tags":["projekt","dom"],"x":1}',
                  props_ms = 7000 WHERE id = 'mine';
                UPDATE notes SET props_json = '{"tags":["projekt/a"]}' WHERE id = 'props';"#,
         )
@@ -246,24 +344,40 @@ mod tests {
             .collect();
         assert_eq!(found, vec!["mine", "props"]);
         let t = target(&conn, "mine");
-        let stamp = db::Stamp { ms: 7001, node: "n".into() };
-        let stmt = rewrite_note_stmt(&t, "projekt", Some("praca"), &stamp).unwrap();
-        testdb::exec(&conn, &stmt);
-        let (content, props, cms, pms): (String, String, i64, i64) = conn
+        assert_eq!(
+            markup::rewrite_tag(&t.content, "projekt", Some("praca")).as_deref(),
+            Some("Plan #praca i #praca/q1 `#projekt`")
+        );
+        let stamp = db::Stamp {
+            ms: 7001,
+            node: "n".into(),
+        };
+        testdb::exec(
+            &conn,
+            &rewrite_props_stmt(&t, "projekt", Some("praca"), &stamp).unwrap(),
+        );
+        let (props, pms): (String, i64) = conn
             .query_row(
-                "SELECT content, props_json, content_ms, props_ms FROM notes WHERE id = 'mine'",
+                "SELECT props_json, props_ms FROM notes WHERE id = 'mine'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(content, "Plan #praca i #praca/q1 `#projekt`");
         assert_eq!(props, r#"{"tags":["dom","praca"],"x":1}"#);
-        assert_eq!((cms, pms), (7001, 7001));
-        assert!(rewrite_note_stmt(&target(&conn, "mine"), "projekt", Some("praca"), &stamp).is_none());
+        assert_eq!(pms, 7001);
+        assert!(
+            rewrite_props_stmt(&target(&conn, "mine"), "projekt", Some("praca"), &stamp).is_none()
+        );
         // A rewrite stamped older than the stored props changes nothing.
         let t = target(&conn, "props");
-        let old = db::Stamp { ms: -1, node: "n".into() };
-        testdb::exec(&conn, &rewrite_note_stmt(&t, "projekt", None, &old).unwrap());
+        let old = db::Stamp {
+            ms: -1,
+            node: "n".into(),
+        };
+        testdb::exec(
+            &conn,
+            &rewrite_props_stmt(&t, "projekt", None, &old).unwrap(),
+        );
         assert_eq!(
             testdb::strings(&conn, "SELECT props_json FROM notes WHERE id = 'props'"),
             vec![r#"{"tags":["projekt/a"]}"#]

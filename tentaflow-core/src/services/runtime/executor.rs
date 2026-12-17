@@ -3524,14 +3524,21 @@ impl ModelRuntimeExecutor {
 
         // Empty model (handler `/v1/audio/transcriptions` without `model`):
         // any registered local STT service.
-        if request.model.trim().is_empty() {
+        if request.model.trim().is_empty() && !ctx.exact_model {
             return runtime.transcribe(request).await.map_err(stt_runtime_error);
         }
+        // A caller that named its model (dictation through an addon's alias)
+        // is served by that model's own targets or refused, never by
+        // whichever local STT service happens to run.
+        let exact = |why: &str| {
+            ExecutorError::SttBackend(format!("STT model '{}' {why}", request.model))
+        };
 
         let snapshot = self.catalog.snapshot();
         let req = self.build_stt_resolve_request(&request);
         let outcome = match self.resolver.resolve(&req, &snapshot, ctx) {
             Ok(o) => o,
+            Err(e) if ctx.exact_model => return Err(exact(&format!("does not resolve: {e}"))),
             Err(crate::services::runtime::resolver::ResolveError::UnknownModel(_))
             | Err(crate::services::runtime::resolver::ResolveError::CapabilityUnsupported {
                 ..
@@ -3562,6 +3569,9 @@ impl ModelRuntimeExecutor {
 
         let state = self.strategy_state_for(&request.model);
         let ranked = rank(&outcome.candidates, outcome.strategy, &state);
+        if ranked.is_empty() && ctx.exact_model {
+            return Err(exact("has no executable candidate"));
+        }
         if ranked.is_empty() {
             let model = request.model.clone();
             return runtime
@@ -3642,6 +3652,7 @@ impl ModelRuntimeExecutor {
                                 avg_logprob_threshold: None,
                                 compression_ratio_threshold: None,
                                 extra_params: None,
+                                exact_model: ctx.exact_model,
                             },
                         }),
                         stream: false,

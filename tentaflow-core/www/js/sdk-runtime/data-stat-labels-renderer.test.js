@@ -108,19 +108,6 @@ test('KeyValue item z action_id renderuje clickable + emit item_click', () => {
   assertEq(got, { action_id: 'open_email', item_index: 0 });
 });
 
-test('KeyValue item invalid action_id grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  const item = [
-    [0, { kind: 'literal', value: 'L' }],
-    [1, { kind: 'literal', value: 'V' }],
-    [4, 'Bad Action!'],
-  ];
-  assertThrows(() => engine.render(comp(KEY_VALUE_TAG, [
-    [0, [item]], [1, 'default'], [2, 'stacked'],
-  ])));
-});
-
 test('KeyValue layout=grid ustawia klasę', () => {
   setup();
   const engine = makeEngine();

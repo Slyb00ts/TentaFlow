@@ -125,7 +125,18 @@ impl NodeAdapter for SttNodeAdapter {
         };
 
         let model = Self::pick_model(node, envelope)?;
-        let language = Self::pick_optional_str(node, envelope, "language");
+        // A block set to "auto" states no language: the caller's (dictation
+        // always sends the user's) wins, and only without one does the
+        // engine choose.
+        let language = match node.config.get("language").and_then(|v| v.as_str()) {
+            Some("auto") => envelope
+                .meta
+                .get("language")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && *s != "auto")
+                .map(str::to_string),
+            _ => Self::pick_optional_str(node, envelope, "language"),
+        };
         let prompt = Self::pick_optional_str(node, envelope, "prompt");
         let temperature = Self::pick_optional_f32(node, envelope, "temperature");
         let response_format = Self::pick_optional_str(node, envelope, "response_format");

@@ -11,7 +11,7 @@ pub mod types;
 mod wire_lock;
 
 pub use data::{ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS, ALL_WIRE_ENUMS};
-pub use data_unions::{ALL_TAGGED_UNIONS, ALL_WIRE_UNIONS};
+pub use data_unions::{ALL_MESSAGE_STRUCTS, ALL_TAGGED_UNIONS, ALL_WIRE_UNIONS};
 pub use types::{
     section, ComponentMeta, EnumMeta, EnumVariantMeta, FieldMeta, InlineMeta, UnionMeta,
     VariantMeta,
@@ -94,6 +94,7 @@ mod tests {
             "i64",
             "f64",
             "tstr",
+            "bstr",
             "BindRef",
             "StatePath",
             "PathSegment",
@@ -150,7 +151,7 @@ mod tests {
                 }
             }
         }
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             for f in s.fields {
                 if let Err(e) = validate_wire(f.wire) {
                     panic!(
@@ -208,7 +209,7 @@ mod tests {
     #[test]
     fn inline_registry_has_no_duplicate_names() {
         let mut seen: HashSet<&'static str> = HashSet::new();
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             assert!(
                 seen.insert(s.name),
                 "duplicate inline struct name '{}'",
@@ -219,7 +220,7 @@ mod tests {
 
     #[test]
     fn inline_registry_field_keys_unique_per_struct() {
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             let mut seen: HashSet<u8> = HashSet::new();
             for f in s.fields {
                 assert!(
@@ -242,6 +243,7 @@ mod tests {
         let enums: HashSet<&str> = ALL_WIRE_ENUMS.iter().map(|e| e.name).collect();
         let inlines: HashSet<&str> = ALL_INLINE_STRUCTS
             .iter()
+            .chain(ALL_MESSAGE_STRUCTS)
             .map(|s| s.name)
             .chain(ALL_WIRE_UNIONS.iter().map(|u| u.name))
             .collect();
@@ -255,10 +257,16 @@ mod tests {
                 w = inner;
             }
             if let Some(name) = w.strip_prefix("Enum<").and_then(|s| s.strip_suffix('>')) {
-                assert!(enums.contains(name), "{ctx}: Enum<{name}> is not registered");
+                assert!(
+                    enums.contains(name),
+                    "{ctx}: Enum<{name}> is not registered"
+                );
             }
             if let Some(name) = w.strip_prefix("Inline<").and_then(|s| s.strip_suffix('>')) {
-                assert!(inlines.contains(name), "{ctx}: Inline<{name}> is not registered");
+                assert!(
+                    inlines.contains(name),
+                    "{ctx}: Inline<{name}> is not registered"
+                );
             }
         };
         for c in ALL_COMPONENTS {
@@ -266,7 +274,7 @@ mod tests {
                 check(f.wire, format!("{}.{}", c.name, f.name));
             }
         }
-        for s in ALL_INLINE_STRUCTS {
+        for s in ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS) {
             for f in s.fields {
                 check(f.wire, format!("{}.{}", s.name, f.name));
             }
@@ -312,7 +320,9 @@ mod tests {
                         .by_ref()
                         .find_map(|l| l.trim().strip_prefix("pub enum "))
                         .and_then(|rest| rest.split_whitespace().next())
-                        .unwrap_or_else(|| panic!("{}: wire_enum! without an enum", file.display()));
+                        .unwrap_or_else(|| {
+                            panic!("{}: wire_enum! without an enum", file.display())
+                        });
                     enums.insert(name.to_owned());
                 } else if line == "wire_union_meta! {" {
                     let name = lines
@@ -332,10 +342,16 @@ mod tests {
         assert!(!enums.is_empty() && !unions.is_empty());
         let mut missing: Vec<_> = enums.difference(&listed_enums).collect();
         missing.sort();
-        assert!(missing.is_empty(), "wire_enum! not in ALL_WIRE_ENUMS: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "wire_enum! not in ALL_WIRE_ENUMS: {missing:?}"
+        );
         let mut missing: Vec<_> = unions.difference(&listed_unions).collect();
         missing.sort();
-        assert!(missing.is_empty(), "wire_union_meta! not in ALL_WIRE_UNIONS: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "wire_union_meta! not in ALL_WIRE_UNIONS: {missing:?}"
+        );
     }
 
     #[test]
@@ -401,11 +417,11 @@ mod tests {
         let by_section = |s: &'static str| ALL_COMPONENTS.iter().filter(|c| c.section == s).count();
         assert_eq!(by_section(section::MOLECULES), 12, "§2 Molecules");
         assert_eq!(by_section(section::LAYOUT), 19, "§3 Layout");
-        assert_eq!(by_section(section::DATA), 38, "§4 Data Display");
+        assert_eq!(by_section(section::DATA), 39, "§4 Data Display");
         assert_eq!(by_section(section::FORM), 29, "§5 Form");
         assert_eq!(by_section(section::ACTION), 12, "§6 Action");
         assert_eq!(by_section(section::FEEDBACK), 15, "§7 Feedback");
-        assert_eq!(by_section(section::SPECIALIZED), 15, "§8 Specialized");
+        assert_eq!(by_section(section::SPECIALIZED), 17, "§8 Specialized");
         assert_eq!(by_section(section::DOMAIN), 1, "§9 Domain-specific");
     }
 }

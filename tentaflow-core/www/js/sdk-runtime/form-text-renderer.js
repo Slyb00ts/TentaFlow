@@ -14,6 +14,7 @@ import {
   rehostUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory enumow i tokenow
@@ -178,7 +179,7 @@ function applyAriaLabelFromA11y(el, component, ctx) {
   }
   const initial = resolveBindRef(component.a11y.label, ctx.store);
   if (typeof initial !== 'string' || initial.trim().length === 0) {
-    throw new TypeError(
+    throw new DisplayError(
       `${el.tagName}.a11y.label must resolve to non-blank string at initial render`
     );
   }
@@ -423,15 +424,12 @@ function renderTextarea(component, ctx) {
   );
   const rowsRaw = ctx.readField(component.fields, 11);
   const rows = rowsRaw === undefined ? 3 : requireU8(rowsRaw, 'Textarea.rows');
-  if (rows === 0) throw new TypeError('Textarea.rows must be >= 1');
   const autoresize = requireBool(
     ctx.readField(component.fields, 12), 'Textarea.autoresize'
   );
   const maxRowsRaw = ctx.readField(component.fields, 13);
   const maxRows = maxRowsRaw == null ? null : requireU8(maxRowsRaw, 'Textarea.max_rows');
-  if (maxRows != null && maxRows < rows) {
-    throw new TypeError('Textarea.max_rows must be >= rows');
-  }
+  checkLimits('Textarea', { rows, max_rows: maxRows });
   const monospace = requireBool(
     ctx.readField(component.fields, 14), 'Textarea.monospace'
   );

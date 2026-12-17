@@ -9,7 +9,7 @@
 // travels through. Also the call stamp (`UiCallStamp`) a UI-driven addon call
 // carries, so host functions know whose screen the call is painting.
 // Example:
-//   let outbox = registry.register(connection_id, "user-uuid", false);
+//   let outbox = registry.register(connection_id, "user-uuid", false, session_org);
 //   let (epoch, _) = registry.open_panel(connection_id, "notes", "main")?;
 //   while let Some(bytes) = outbox.next_encoded().await { /* send */ }
 // =============================================================================
@@ -23,14 +23,16 @@ use std::sync::{Arc, OnceLock};
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use tentaflow_sdk_spec::protocol::ui::bind::roots;
 use tentaflow_sdk_spec::protocol::ui::collection::{
-    CollectionDecl, CollectionDelta, DeltaContinuity, DeltaCursor,
+    CollectionCursor, CollectionDecl, CollectionDelta, DeltaContinuity, DeltaCursor,
 };
 use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
-use tentaflow_sdk_spec::protocol::ui::panel::PanelReset;
+use tentaflow_sdk_spec::protocol::ui::panel::{PanelError, PanelReset};
 use tentaflow_sdk_spec::{
     Channel, Envelope, Flags, Priority, ProtocolVersion, SessionId, UiPayload,
 };
 use thiserror::Error;
+
+use crate::collab::handles::BrowserOpens;
 
 // =============================================================================
 // Constants
@@ -98,6 +100,37 @@ const INITIAL_UI_CREDITS: u32 = 256;
 /// queue: the addon re-renders them from scratch on the PanelOpen that
 /// follows, which is cheaper than replaying a backlog the user never saw.
 pub const UI_OUTBOX_CAPACITY: usize = 1024;
+
+/// Bytes one connection's UI outbox may hold (encoded envelopes, host
+/// answers and resets included)...
+pub const UI_OUTBOX_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// ...of which this reserve only host answers may use: regular content past
+/// `UI_OUTBOX_MAX_BYTES - UI_HOST_RESERVE_BYTES` overflows the queue.
+pub const UI_HOST_RESERVE_BYTES: usize = 1024 * 1024;
+/// Host answers kept past the capacity after an overflow (panel resets and
+/// panel errors, after merging). Past it the connection closes with
+/// [`UI_RETAINED_CLOSE`].
+pub const UI_RETAINED_MAX: usize = 64;
+/// WebSocket close of a connection whose host-answer reserve ran out.
+pub const UI_OUTBOX_CLOSE: (u16, &str) = (4008, "ui_outbox_overflow");
+/// WebSocket close of a connection that retained too many host answers.
+pub const UI_RETAINED_CLOSE: (u16, &str) = (4010, "ui_retained_overflow");
+
+/// Connections closed because the host-answer reserve ran out (metric
+/// `ui_outbox_reserve_exhausted`).
+static RESERVE_EXHAUSTED: AtomicU64 = AtomicU64::new(0);
+/// Connections closed with [`UI_RETAINED_CLOSE`] (metric).
+static RETAINED_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+
+/// `ui_outbox_reserve_exhausted` since start.
+pub fn reserve_exhausted_total() -> u64 {
+    RESERVE_EXHAUSTED.load(Ordering::Relaxed)
+}
+
+/// Connections closed with [`UI_RETAINED_CLOSE`] since start.
+pub fn retained_overflow_total() -> u64 {
+    RETAINED_OVERFLOWS.load(Ordering::Relaxed)
+}
 
 /// Ephemeral keys remembered per open panel for cleanup on close. Keys beyond
 /// this stay in the store and age out through its own LRU eviction.
@@ -227,6 +260,13 @@ pub struct CollectionTrack {
     /// panel opened, which continues the cursor the browser reported in
     /// `PanelOpen` (the browser checks that one).
     cursor: Option<DeltaCursor>,
+    /// The `PanelOpen` reported no cursor: the browser holds nothing of the
+    /// collection and takes only a reset until it has one. A delta of
+    /// another sender (a background push) reaching the panel between its
+    /// shell and the open's own reset is skipped here, as the browser would
+    /// take it for a gap and reopen the panel, superseding the open still
+    /// rendering; the open's reset carries what it changed.
+    holds_nothing: bool,
     /// Items the connection holds, known from the first reset on; `None`
     /// while the base the browser kept from earlier is unknown to Core.
     /// Shared so a batch checkpoint costs no copy of the set.
@@ -257,14 +297,18 @@ pub enum CollectionStep {
     Deliver,
     /// The connection already holds everything the delta carries.
     AlreadyHeld,
+    /// The connection holds nothing of the collection yet and the delta is
+    /// not a reset: the reset the panel's open sends carries it.
+    AwaitingReset,
 }
 
 impl CollectionTrack {
-    fn new(decl: &CollectionDecl) -> Self {
+    fn new(decl: &CollectionDecl, holds_nothing: bool) -> Self {
         Self {
             max_items: decl.max_items,
             derived: decl.is_derived(),
             cursor: None,
+            holds_nothing,
             items: None,
             poisoned: false,
         }
@@ -276,6 +320,9 @@ impl CollectionTrack {
         }
         if self.poisoned {
             return Err(CollectionRefusal::Poisoned);
+        }
+        if self.cursor.is_none() && self.holds_nothing && !delta.reset {
+            return Ok(CollectionStep::AwaitingReset);
         }
         // Without a cursor the delta continues the one the browser reported
         // in `PanelOpen`, which the browser checks itself.
@@ -387,6 +434,9 @@ pub enum UiCallKind {
 #[derive(Debug, Default)]
 pub struct LaneTicket {
     superseded: AtomicBool,
+    /// The addon code generation the call was admitted under, plus one
+    /// (0 = not pinned): the call runs on that code or not at all.
+    code_pin: AtomicU64,
 }
 
 impl LaneTicket {
@@ -401,6 +451,16 @@ impl LaneTicket {
     pub fn is_superseded(&self) -> bool {
         self.superseded.load(Ordering::Acquire)
     }
+
+    /// Pins the call to the addon code generation it was admitted under.
+    pub fn pin(&self, generation: u64) {
+        self.code_pin.store(generation + 1, Ordering::Release);
+    }
+
+    /// The pinned code generation, if any.
+    pub fn pinned(&self) -> Option<u64> {
+        self.code_pin.load(Ordering::Acquire).checked_sub(1)
+    }
 }
 
 /// Provenance of a UI-driven addon call. Set by the host only - the addon can
@@ -408,6 +468,9 @@ impl LaneTicket {
 #[derive(Debug, Clone)]
 pub struct UiCallStamp {
     pub connection_id: u64,
+    /// Organization of the session the call came from: the call runs only
+    /// on an executor of it.
+    pub org_id: String,
     pub panel_id: String,
     pub panel_epoch: u64,
     /// Transport correlation id of the request that caused the call (the
@@ -424,6 +487,7 @@ pub struct UiCallStamp {
 impl PartialEq for UiCallStamp {
     fn eq(&self, other: &Self) -> bool {
         self.connection_id == other.connection_id
+            && self.org_id == other.org_id
             && self.panel_id == other.panel_id
             && self.action_id == other.action_id
             && self.panel_epoch == other.panel_epoch
@@ -451,14 +515,88 @@ pub struct OutboxItem {
 }
 
 impl OutboxItem {
-    /// An answer the host owes the page (an action's ack, a failed open). The
-    /// page waits for it, so an overflow reset keeps it instead of dropping it
-    /// with the backlog.
+    /// An answer the host owes the page (an action's ack, a failed open, a
+    /// panel reset, a server reply). The page waits for it, so an overflow
+    /// reset keeps it instead of dropping it with the backlog.
     fn is_host_answer(&self) -> bool {
         matches!(
             self.payload,
-            UiPayload::ActionAck(_) | UiPayload::PanelError(_)
+            UiPayload::ActionAck(_)
+                | UiPayload::PanelError(_)
+                | UiPayload::PanelReset(_)
+                | UiPayload::ServerReply(_)
         )
+    }
+
+    /// A lifecycle error without correlation: the panel's session ends.
+    fn is_terminal_error(&self) -> bool {
+        self.correlation_id.is_none() && matches!(self.payload, UiPayload::PanelError(_))
+    }
+
+    /// The envelope the item leaves as.
+    fn envelope(self, session_id: SessionId, msg_id: u64, ts_ms: i64) -> Envelope<UiPayload> {
+        Envelope {
+            protocol_version: ProtocolVersion::V1,
+            channel: Channel::Ui,
+            msg_id,
+            correlation_id: self.correlation_id,
+            ts_ms,
+            session_id,
+            trace_id: None,
+            deadline_ms: None,
+            priority: Priority::Interactive,
+            flags: Flags::RELIABLE,
+            payload: self.payload,
+            basis_seq: self.basis_seq,
+        }
+    }
+
+    /// Length of the item's encoded envelope. `msg_id` is assigned only when
+    /// the envelope leaves, so the widest one is assumed; the time stamp of
+    /// a later send has the same CBOR width.
+    fn encoded_size(&self, session_id: SessionId) -> usize {
+        let envelope = self.clone().envelope(
+            session_id,
+            u64::MAX,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        minicbor::to_vec(&envelope).map_or(0, |b| b.len())
+    }
+
+    /// Drops the result of a server reply: what stays is the status naming
+    /// why it was lost (`QueueOverflowed`: the mutation may have run).
+    fn cut_result(&mut self, code: tentaflow_sdk_spec::ErrorCode, message: &str) {
+        if let UiPayload::ServerReply(reply) = &mut self.payload {
+            if reply.result.take().is_some() {
+                reply.status = tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Error {
+                    error_code: code.as_u16(),
+                    message: message.to_owned(),
+                };
+            }
+        }
+    }
+
+    /// Bytes of the server reply result the item carries, if any.
+    fn result_len(&self) -> Option<usize> {
+        match &self.payload {
+            UiPayload::ServerReply(r) => r.result.as_ref().map(Vec::len),
+            _ => None,
+        }
+    }
+
+    fn reset_epoch(&self) -> Option<u64> {
+        match &self.payload {
+            UiPayload::PanelReset(r) => Some(r.new_panel_epoch),
+            _ => None,
+        }
+    }
+
+    fn panel(&self) -> Option<(&str, &str)> {
+        match &self.payload {
+            UiPayload::PanelReset(r) => Some((&r.addon_id, &r.panel_id)),
+            UiPayload::PanelError(e) => Some((&e.addon_id, &e.panel_id)),
+            _ => None,
+        }
     }
 }
 
@@ -471,13 +609,99 @@ pub enum OutboxPush {
     Closed,
 }
 
+struct Queued {
+    item: OutboxItem,
+    size: usize,
+    host: bool,
+}
+
 struct OutboxInner {
-    queue: VecDeque<OutboxItem>,
+    queue: VecDeque<Queued>,
+    /// Encoded bytes of everything queued.
+    bytes: usize,
+    /// Queued regular messages: only they count against the message
+    /// capacity, so acks the page waits for never crowd content out.
+    regular: usize,
     /// `msg_id` of the next envelope handed to the socket. Assigned when the
     /// envelope leaves, not when it is queued, so frames dropped by an
     /// overflow never leave a gap the browser would read as loss.
     next_msg_id: u64,
     closed: bool,
+    /// The WebSocket close the connection must end with.
+    close_code: Option<(u16, &'static str)>,
+}
+
+impl OutboxInner {
+    /// Queues an item, merging the final items of a panel: a reset replaces
+    /// a waiting reset of the same panel with a lower epoch (and is dropped
+    /// when the waiting one is newer), a terminal error removes it, and a
+    /// reset after a terminal error of its panel is dropped. A correlated
+    /// error is an ordinary answer and merges with nothing.
+    fn insert(&mut self, item: OutboxItem, size: usize) {
+        if let Some((addon_id, panel_id)) = item.panel() {
+            let (addon_id, panel_id) = (addon_id.to_owned(), panel_id.to_owned());
+            let same = |q: &Queued| q.item.panel() == Some((addon_id.as_str(), panel_id.as_str()));
+            if let Some(epoch) = item.reset_epoch() {
+                let superseded = self.queue.iter().any(|q| {
+                    same(q)
+                        && (q.item.is_terminal_error()
+                            || q.item.reset_epoch().is_some_and(|e| e >= epoch))
+                });
+                if superseded {
+                    return;
+                }
+            }
+            if item.reset_epoch().is_some() || item.is_terminal_error() {
+                let mut dropped = 0;
+                self.queue.retain(|q| {
+                    let reset = same(q) && q.item.reset_epoch().is_some();
+                    if reset {
+                        dropped += q.size;
+                    }
+                    !reset
+                });
+                self.bytes -= dropped;
+            }
+        }
+        let host = item.is_host_answer();
+        self.bytes += size;
+        self.regular += usize::from(!host);
+        self.queue.push_back(Queued { item, size, host });
+    }
+
+    /// Panel answers kept beside the content (final items and correlated
+    /// errors). Past [`UI_RETAINED_MAX`] the connection closes.
+    fn retained_overflow(&mut self) -> bool {
+        let retained = self
+            .queue
+            .iter()
+            .filter(|q| q.item.panel().is_some())
+            .count();
+        if retained <= UI_RETAINED_MAX {
+            return false;
+        }
+        self.close_with(UI_RETAINED_CLOSE);
+        RETAINED_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+        tracing::warn!(
+            retained,
+            "ui outbox: too many panel answers retained, connection closed"
+        );
+        true
+    }
+
+    fn close_with(&mut self, code: (u16, &'static str)) {
+        self.closed = true;
+        self.queue.clear();
+        self.bytes = 0;
+        self.regular = 0;
+        self.close_code = Some(code);
+    }
+
+    fn reserve_exhausted(&mut self) {
+        self.close_with(UI_OUTBOX_CLOSE);
+        RESERVE_EXHAUSTED.fetch_add(1, Ordering::Relaxed);
+        tracing::warn!("ui outbox: host answer reserve exhausted, connection closed");
+    }
 }
 
 /// Ordered queue of UI messages for one connection. Producers (addon calls,
@@ -499,8 +723,11 @@ impl UiOutbox {
         Arc::new(Self {
             inner: Mutex::new(OutboxInner {
                 queue: VecDeque::new(),
+                bytes: 0,
+                regular: 0,
                 next_msg_id: 1,
                 closed: false,
+                close_code: None,
             }),
             notify: tokio::sync::Notify::new(),
             session_id: SessionId::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
@@ -508,37 +735,92 @@ impl UiOutbox {
         })
     }
 
-    fn push(&self, item: OutboxItem) -> OutboxPush {
-        {
+    /// Queues a message within the byte budget: regular content up to the
+    /// budget less the host reserve (and the message capacity, which counts
+    /// regular messages only), host answers up to the whole budget. A host
+    /// answer past the whole budget closes the connection
+    /// ([`UI_OUTBOX_CLOSE`]), and so does one more retained panel answer than
+    /// [`UI_RETAINED_MAX`] ([`UI_RETAINED_CLOSE`]); the browser reconnects
+    /// and resyncs every panel, which replaces what was waiting.
+    fn push(&self, mut item: OutboxItem) -> OutboxPush {
+        let pushed = {
             let mut inner = self.inner.lock();
             if inner.closed {
                 return OutboxPush::Closed;
             }
-            if inner.queue.len() >= self.capacity {
-                return OutboxPush::Full(Box::new(item));
+            let regular_room = UI_OUTBOX_MAX_BYTES - UI_HOST_RESERVE_BYTES;
+            if item.result_len().is_some_and(|n| {
+                n > tentaflow_sdk_spec::protocol::ui::action::SERVER_REPLY_MAX_RESULT_BYTES
+            }) {
+                item.cut_result(
+                    tentaflow_sdk_spec::ErrorCode::MessageTooLarge,
+                    "result exceeds 64 KiB",
+                );
             }
-            inner.queue.push_back(item);
-        }
+            let size = item.encoded_size(self.session_id);
+            if item.is_host_answer() {
+                // A result is regular content: one that does not fit where
+                // content still fits is an overflow like any other (K13): the
+                // caller resets the panels and the answer goes without it.
+                if item.result_len().is_some() && inner.bytes + size > regular_room {
+                    return OutboxPush::Full(Box::new(item));
+                }
+                if inner.bytes + size > UI_OUTBOX_MAX_BYTES {
+                    inner.reserve_exhausted();
+                    OutboxPush::Closed
+                } else {
+                    inner.insert(item, size);
+                    if inner.retained_overflow() {
+                        OutboxPush::Closed
+                    } else {
+                        OutboxPush::Queued
+                    }
+                }
+            } else if inner.regular >= self.capacity || inner.bytes + size > regular_room {
+                return OutboxPush::Full(Box::new(item));
+            } else {
+                inner.insert(item, size);
+                OutboxPush::Queued
+            }
+        };
         self.notify.notify_one();
-        OutboxPush::Queued
+        pushed
     }
 
     /// Drops the backlog after an overflow, ignoring the capacity for what it
-    /// queues instead: host answers already waiting and `offered` (when it is
-    /// one) stay in order, since the page waits for each of them, followed by
-    /// `resets`, the reserved slot that tells the browser to rebuild what it
-    /// lost.
+    /// queues instead: host answers already waiting (a server reply without
+    /// its result) and `offered` (when it is one) stay in order, since the
+    /// page waits for each of them, followed by `resets`, the reserved slot
+    /// that tells the browser to rebuild what it lost. More than
+    /// [`UI_RETAINED_MAX`] panel answers kept, or more bytes than the whole
+    /// budget, close the connection instead.
     fn reset_pending(&self, offered: OutboxItem, resets: Vec<OutboxItem>) {
         {
             let mut inner = self.inner.lock();
             if inner.closed {
                 return;
             }
-            inner.queue.retain(OutboxItem::is_host_answer);
-            if offered.is_host_answer() {
-                inner.queue.push_back(offered);
+            let kept: Vec<OutboxItem> = inner
+                .queue
+                .drain(..)
+                .map(|q| q.item)
+                .filter(OutboxItem::is_host_answer)
+                .chain(offered.is_host_answer().then_some(offered))
+                .chain(resets)
+                .collect();
+            inner.bytes = 0;
+            inner.regular = 0;
+            for mut item in kept {
+                item.cut_result(
+                    tentaflow_sdk_spec::ErrorCode::QueueOverflowed,
+                    "result dropped by a queue overflow",
+                );
+                let size = item.encoded_size(self.session_id);
+                inner.insert(item, size);
             }
-            inner.queue.extend(resets);
+            if !inner.retained_overflow() && inner.bytes > UI_OUTBOX_MAX_BYTES {
+                inner.reserve_exhausted();
+            }
         }
         self.notify.notify_one();
     }
@@ -551,35 +833,41 @@ impl UiOutbox {
         self.len() == 0
     }
 
+    /// Encoded bytes waiting.
+    pub fn bytes(&self) -> usize {
+        self.inner.lock().bytes
+    }
+
     /// Stops the outbox: pending messages are dropped and the drain task ends.
     pub fn close(&self) {
         {
             let mut inner = self.inner.lock();
             inner.closed = true;
             inner.queue.clear();
+            inner.bytes = 0;
+            inner.regular = 0;
         }
         self.notify.notify_one();
+    }
+
+    /// The WebSocket close the connection must end with, once the outbox
+    /// closed for one.
+    pub fn close_code(&self) -> Option<(u16, &'static str)> {
+        self.inner.lock().close_code
     }
 
     /// Takes the next message and encodes it as an envelope with the next
     /// `msg_id`. `None` when nothing is waiting.
     pub fn pop_encoded(&self) -> Option<Vec<u8>> {
         let mut inner = self.inner.lock();
-        while let Some(item) = inner.queue.pop_front() {
-            let envelope = Envelope {
-                protocol_version: ProtocolVersion::V1,
-                channel: Channel::Ui,
-                msg_id: inner.next_msg_id,
-                correlation_id: item.correlation_id,
-                ts_ms: chrono::Utc::now().timestamp_millis(),
-                session_id: self.session_id,
-                trace_id: None,
-                deadline_ms: None,
-                priority: Priority::Interactive,
-                flags: Flags::RELIABLE,
-                payload: item.payload,
-                basis_seq: item.basis_seq,
-            };
+        while let Some(Queued { item, size, host }) = inner.queue.pop_front() {
+            inner.bytes -= size;
+            inner.regular -= usize::from(!host);
+            let envelope = item.envelope(
+                self.session_id,
+                inner.next_msg_id,
+                chrono::Utc::now().timestamp_millis(),
+            );
             match minicbor::to_vec(&envelope) {
                 Ok(bytes) => {
                     inner.next_msg_id += 1;
@@ -629,9 +917,18 @@ pub struct PanelOwnership {
     /// Locale of the `PanelOpen` that opened the panel, for the addon's i18n
     /// table in the shell.
     pub locale: Option<String>,
+    /// Collections the `PanelOpen` reported a cursor for; the browser holds
+    /// nothing of any other.
+    reported_collections: HashSet<String>,
     /// Set to `true` after `register_shell` succeeds. Prevents double
     /// registration for the same panel open cycle.
     shell_registered: bool,
+    /// Slots the shell gave to the client (`SlotDecl.owner = Client`): the
+    /// addon may show and hide them, never write their content.
+    client_slots: HashSet<String>,
+    /// Correlation id of the `PanelOpen` that opened this epoch: the browser
+    /// abandons an open it never learned the epoch of by this intent.
+    open_intent: Option<u64>,
 }
 
 impl PanelOwnership {
@@ -646,7 +943,10 @@ impl PanelOwnership {
             declared_templates: HashSet::new(),
             collections: HashMap::new(),
             locale: None,
+            reported_collections: HashSet::new(),
             shell_registered: false,
+            client_slots: HashSet::new(),
+            open_intent: None,
         }
     }
 
@@ -662,7 +962,7 @@ pub struct ClosedPanel {
     pub addon_id: String,
     pub panel_id: String,
     pub panel_epoch: u64,
-    pub ephemeral_keys: HashSet<String>,
+    pub ephemeral_keys: HashSet<(String, String)>,
 }
 
 // =============================================================================
@@ -711,6 +1011,13 @@ pub enum SessionError {
 
     #[error("too many open panels on this connection (max {max})")]
     TooManyPanels { max: usize },
+
+    #[error("slot belongs to the client: addon={addon_id} panel={panel_id} slot={slot_id}")]
+    SlotOwnedByClient {
+        addon_id: String,
+        panel_id: String,
+        slot_id: String,
+    },
 }
 
 impl SessionError {
@@ -729,6 +1036,7 @@ impl SessionError {
             Self::ShellAlreadyRegistered { .. } => "shell_already_registered",
             Self::NoSession { .. } => "no_session",
             Self::TooManyPanels { .. } => "too_many_panels",
+            Self::SlotOwnedByClient { .. } => "slot_owned_by_client",
         }
     }
 }
@@ -744,7 +1052,7 @@ struct OpenPanel {
     addon_id: String,
     panel_id: String,
     ownership: PanelOwnership,
-    ephemeral_keys: HashSet<String>,
+    ephemeral_keys: HashSet<(String, String)>,
 }
 
 impl OpenPanel {
@@ -758,9 +1066,10 @@ impl OpenPanel {
     }
 }
 
-/// Saved panel declarations of one session (`SessionState::checkpoint`).
+/// Saved panel declarations of one session (`SessionState::checkpoint`),
+/// with how many shells were waiting for their commit.
 #[derive(Debug)]
-pub struct PanelCheckpoint(Vec<(String, String, PanelOwnership)>);
+pub struct PanelCheckpoint(Vec<(String, String, PanelOwnership)>, usize);
 
 /// What happened to a message offered through `SessionState::enqueue`.
 #[derive(Debug, PartialEq, Eq)]
@@ -785,6 +1094,13 @@ pub struct SessionState {
     /// Newest entry that fell out of `completions`.
     evicted: Option<(u64, u64)>,
     outbox: Arc<UiOutbox>,
+    /// The connection's collab opens registry (lock `O`, taken under this
+    /// session's lock): its mirror follows every committed panel change.
+    opens: Arc<BrowserOpens>,
+    /// Shells registered by the operation in progress, committed to the
+    /// mirror (`opening` to `ready`) only when the operation succeeds
+    /// ([`Self::commit_shells`]); a restored checkpoint drops them.
+    shell_commits: Vec<(String, String, u64)>,
 }
 
 impl std::fmt::Debug for SessionState {
@@ -803,7 +1119,12 @@ impl SessionState {
         Self::with_outbox(UiOutbox::new())
     }
 
+    /// A session with a mirror of its own, bound to no collab connection.
     pub fn with_outbox(outbox: Arc<UiOutbox>) -> Self {
+        Self::for_connection(outbox, BrowserOpens::new(0))
+    }
+
+    pub fn for_connection(outbox: Arc<UiOutbox>, opens: Arc<BrowserOpens>) -> Self {
         Self {
             open_panels: Vec::with_capacity(4),
             ui_credits: UiCredits::new(INITIAL_UI_CREDITS),
@@ -811,7 +1132,14 @@ impl SessionState {
             completions: VecDeque::new(),
             evicted: None,
             outbox,
+            opens,
+            shell_commits: Vec::new(),
         }
+    }
+
+    /// A panel left the session: what collab bound to it closes.
+    fn panel_gone(&self, addon_id: &str, panel_id: &str) {
+        crate::collab::global().close_panel_handles(&self.opens, addon_id, panel_id);
     }
 
     pub fn outbox(&self) -> &Arc<UiOutbox> {
@@ -841,13 +1169,29 @@ impl SessionState {
             ownership: PanelOwnership::new(panel_epoch),
             ephemeral_keys: HashSet::new(),
         });
+        self.opens
+            .lock()
+            .panel_opening(addon_id, panel_id, panel_epoch);
         replaced
     }
 
     /// Removes a panel, returning it for cleanup.
     pub fn close_panel(&mut self, addon_id: &str, panel_id: &str) -> Option<ClosedPanel> {
         let idx = self.find_panel(addon_id, panel_id)?;
-        Some(self.open_panels.swap_remove(idx).into_closed())
+        let closed = self.open_panels.swap_remove(idx).into_closed();
+        self.panel_gone(addon_id, panel_id);
+        Some(closed)
+    }
+
+    /// Removes the panel that the `PanelOpen` with correlation `open_intent`
+    /// opened, whether its shell came or not; nothing when that panel is
+    /// gone or was opened again since.
+    pub fn close_panel_by_intent(&mut self, addon_id: &str, panel_id: &str, open_intent: u64) -> Option<ClosedPanel> {
+        let idx = self.find_panel(addon_id, panel_id)?;
+        if self.open_panels[idx].ownership.open_intent != Some(open_intent) {
+            return None;
+        }
+        self.close_panel(addon_id, panel_id)
     }
 
     /// Removes a panel only when it is still open under `panel_epoch`: a close
@@ -863,13 +1207,32 @@ impl SessionState {
         if self.open_panels[idx].ownership.panel_epoch != panel_epoch {
             return None;
         }
-        Some(self.open_panels.swap_remove(idx).into_closed())
+        self.close_panel(addon_id, panel_id)
     }
 
     fn close_all_panels(&mut self) -> Vec<ClosedPanel> {
-        self.open_panels
+        let closed: Vec<ClosedPanel> = self
+            .open_panels
             .drain(..)
             .map(OpenPanel::into_closed)
+            .collect();
+        for panel in &closed {
+            self.panel_gone(&panel.addon_id, &panel.panel_id);
+        }
+        closed
+    }
+
+    /// Closes every open panel of an addon (its runtime is swapped or
+    /// unloaded), returning them.
+    pub fn close_addon_panels(&mut self, addon_id: &str) -> Vec<ClosedPanel> {
+        let ids: Vec<String> = self
+            .open_panels
+            .iter()
+            .filter(|p| p.addon_id == addon_id)
+            .map(|p| p.panel_id.clone())
+            .collect();
+        ids.iter()
+            .filter_map(|panel_id| self.close_panel(addon_id, panel_id))
             .collect()
     }
 
@@ -970,8 +1333,72 @@ impl SessionState {
         ownership.declared_event_publish = publish_topics;
         ownership.declared_event_subscribe = subscribe_topics;
         ownership.shell_registered = true;
+        self.shell_commits
+            .push((addon_id.to_owned(), panel_id.to_owned(), panel_epoch));
 
         Ok(())
+    }
+
+    /// Whether every shell the current operation registered still has its
+    /// panel opening at its epoch in the mirror. `false` when one of them was
+    /// closed or opened again meanwhile: the caller restores its checkpoint
+    /// and sends nothing (`stale_epoch`).
+    pub fn shells_live(&self) -> bool {
+        let mirror = self.opens.lock();
+        Self::all_opening(&mirror, &self.shell_commits)
+    }
+
+    fn all_opening(
+        mirror: &crate::collab::handles::OpensInner,
+        commits: &[(String, String, u64)],
+    ) -> bool {
+        commits.iter().all(|(addon_id, panel_id, epoch)| {
+            let panel = crate::collab::handles::PanelRef {
+                addon_id: addon_id.clone(),
+                panel_id: panel_id.clone(),
+                epoch: *epoch,
+            };
+            mirror.is_live(&panel, true) && !mirror.is_live(&panel, false)
+        })
+    }
+
+    /// Commits the shells of the current operation once its message is
+    /// queued: under the opens lock all of them become ready in the mirror
+    /// at once, and only when every one's panel is still opening at its
+    /// epoch. A message that never reached the queue commits nothing
+    /// ([`Self::discard_shells`]), so the mirror is never ready for a shell
+    /// the browser will not get.
+    pub fn commit_shells(&mut self) -> bool {
+        if self.shell_commits.is_empty() {
+            return true;
+        }
+        let commits = std::mem::take(&mut self.shell_commits);
+        let mut mirror = self.opens.lock();
+        let live = Self::all_opening(&mirror, &commits);
+        if live {
+            for (addon_id, panel_id, epoch) in &commits {
+                mirror.commit_ready(addon_id, panel_id, *epoch);
+            }
+        }
+        live
+    }
+
+    /// Forgets the shells of an operation whose message was not queued.
+    pub fn discard_shells(&mut self) {
+        self.shell_commits.clear();
+    }
+
+    /// Whether the panel is open at exactly `panel_epoch` with its shell
+    /// committed.
+    pub fn is_ready_at(&self, addon_id: &str, panel_id: &str, panel_epoch: u64) -> bool {
+        self.opens.lock().is_live(
+            &crate::collab::handles::PanelRef {
+                addon_id: addon_id.to_owned(),
+                panel_id: panel_id.to_owned(),
+                epoch: panel_epoch,
+            },
+            false,
+        )
     }
 
     /// Records the templates and collections of the shell just registered.
@@ -982,6 +1409,7 @@ impl SessionState {
         panel_id: &str,
         templates: HashSet<String>,
         collections: &[CollectionDecl],
+        client_slots: HashSet<String>,
     ) -> Result<(), SessionError> {
         let ownership =
             self.get_panel_mut(addon_id, panel_id)
@@ -990,9 +1418,14 @@ impl SessionState {
                     panel_id: panel_id.to_owned(),
                 })?;
         ownership.declared_templates = templates;
+        ownership.client_slots = client_slots;
+        let reported = &ownership.reported_collections;
         ownership.collections = collections
             .iter()
-            .map(|c| (c.id.clone(), CollectionTrack::new(c)))
+            .map(|c| {
+                let track = CollectionTrack::new(c, !reported.contains(&c.id));
+                (c.id.clone(), track)
+            })
             .collect();
         Ok(())
     }
@@ -1057,6 +1490,28 @@ impl SessionState {
                 })?;
         if !ownership.declared_slots.contains(slot_id) {
             return Err(SessionError::SlotOwnershipViolation {
+                addon_id: addon_id.to_owned(),
+                panel_id: panel_id.to_owned(),
+                slot_id: slot_id.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Checks that the addon may write the content of `slot_id`: a declared
+    /// slot the shell did not give to the client.
+    pub fn validate_slot_write(
+        &self,
+        addon_id: &str,
+        panel_id: &str,
+        slot_id: &str,
+    ) -> Result<(), SessionError> {
+        self.validate_slot_ownership(addon_id, panel_id, slot_id)?;
+        if self
+            .get_panel(addon_id, panel_id)
+            .is_some_and(|o| o.client_slots.contains(slot_id))
+        {
+            return Err(SessionError::SlotOwnedByClient {
                 addon_id: addon_id.to_owned(),
                 panel_id: panel_id.to_owned(),
                 slot_id: slot_id.to_owned(),
@@ -1169,29 +1624,30 @@ impl SessionState {
     /// when the panel is gone or already tracks the maximum number of keys.
     pub fn note_ephemeral_key(
         &mut self,
-        addon_id: &str,
+        scope: &super::state_store::StateScope,
         panel_id: &str,
         panel_epoch: u64,
         key: &str,
     ) -> bool {
-        let Some(idx) = self.find_panel(addon_id, panel_id) else {
+        let Some(idx) = self.find_panel(&scope.addon_id, panel_id) else {
             return false;
         };
         let panel = &mut self.open_panels[idx];
         if panel.ownership.panel_epoch != panel_epoch {
             return false;
         }
-        if panel.ephemeral_keys.contains(key) {
+        let key = (scope.org_id.clone(), key.to_owned());
+        if panel.ephemeral_keys.contains(&key) {
             return true;
         }
         if panel.ephemeral_keys.len() >= MAX_TRACKED_EPHEMERAL_KEYS {
             return false;
         }
-        panel.ephemeral_keys.insert(key.to_owned());
+        panel.ephemeral_keys.insert(key);
         true
     }
 
-    fn tracks_ephemeral_key(&self, addon_id: &str, key: &str) -> bool {
+    fn tracks_ephemeral_key(&self, addon_id: &str, key: &(String, String)) -> bool {
         self.open_panels
             .iter()
             .any(|p| p.addon_id == addon_id && p.ephemeral_keys.contains(key))
@@ -1223,15 +1679,19 @@ impl SessionState {
                 .iter()
                 .map(|p| (p.addon_id.clone(), p.panel_id.clone(), p.ownership.clone()))
                 .collect(),
+            self.shell_commits.len(),
         )
     }
 
+    /// Undoes what was applied since `checkpoint`, shells waiting for their
+    /// commit included: the mirror never sees them.
     pub fn restore(&mut self, checkpoint: PanelCheckpoint) {
         for (addon_id, panel_id, ownership) in checkpoint.0 {
             if let Some(idx) = self.find_panel(&addon_id, &panel_id) {
                 self.open_panels[idx].ownership = ownership;
             }
         }
+        self.shell_commits.truncate(checkpoint.1);
     }
 
     /// Highest intent of this connection whose action / panel open finished
@@ -1320,6 +1780,9 @@ impl Default for SessionState {
 pub struct UiConnection {
     pub connection_id: u64,
     pub user_id: String,
+    /// Shared with the socket's authenticated org resolution. Until it
+    /// succeeds this connection cannot receive background messages.
+    session_org: Arc<OnceLock<Option<String>>>,
     /// The session's role is `admin`. Like the launcher and `PanelOpen`, an
     /// admin sees addons hidden from their groups, so background messages
     /// reach an admin's open panel too.
@@ -1359,15 +1822,30 @@ impl SessionRegistry {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_org() -> Arc<OnceLock<Option<String>>> {
+        Arc::new(Some(crate::services::org::DEFAULT_ORG_ID.to_owned()).into())
+    }
+
     /// Creates the UI session of a new connection and returns its outbox,
     /// which the connection drains onto its socket.
-    pub fn register(&self, connection_id: u64, user_id: &str, is_admin: bool) -> Arc<UiOutbox> {
+    pub fn register(
+        &self,
+        connection_id: u64,
+        user_id: &str,
+        is_admin: bool,
+        session_org: Arc<OnceLock<Option<String>>>,
+    ) -> Arc<UiOutbox> {
         let outbox = UiOutbox::new();
         let connection = Arc::new(UiConnection {
             connection_id,
             user_id: user_id.to_owned(),
+            session_org,
             is_admin,
-            state: Mutex::new(SessionState::with_outbox(outbox.clone())),
+            state: Mutex::new(SessionState::for_connection(
+                outbox.clone(),
+                BrowserOpens::new(connection_id),
+            )),
         });
         if let Some(previous) = self.connections.write().insert(connection_id, connection) {
             previous.lock().outbox.close();
@@ -1388,6 +1866,11 @@ impl SessionRegistry {
 
     pub fn get(&self, connection_id: u64) -> Option<Arc<UiConnection>> {
         self.connections.read().get(&connection_id).cloned()
+    }
+
+    /// The collab opens registry of a connection's session.
+    pub fn opens(&self, connection_id: u64) -> Option<Arc<BrowserOpens>> {
+        self.get(connection_id).map(|c| c.lock().opens.clone())
     }
 
     /// Removes the session of a closed connection: its outbox stops, and the
@@ -1453,18 +1936,105 @@ impl SessionRegistry {
         found
     }
 
-    /// Records the locale of the `PanelOpen` that opened the panel under
-    /// `panel_epoch`, so its shell gets the addon's texts in that language.
-    /// A panel reopened meanwhile keeps its own. A tag that is not a BCP 47
+    /// Closes the panel the `PanelOpen` with correlation `open_intent` opened
+    /// (opening or ready): the browser gave up an open whose epoch it never
+    /// learned.
+    pub fn close_panel_by_intent(
+        &self,
+        connection_id: u64,
+        addon_id: &str,
+        panel_id: &str,
+        open_intent: u64,
+    ) -> bool {
+        let Some(connection) = self.get(connection_id) else {
+            return false;
+        };
+        let closed = connection
+            .lock()
+            .close_panel_by_intent(addon_id, panel_id, open_intent);
+        let found = closed.is_some();
+        self.release_closed(closed.into_iter().collect());
+        found
+    }
+
+    /// Closes every open panel of `addon_id` on every connection (a swap or
+    /// an unload of its runtime) and returns where they were.
+    pub fn close_addon_panels(&self, addon_id: &str) -> Vec<(u64, String)> {
+        let connections: Vec<Arc<UiConnection>> =
+            self.connections.read().values().cloned().collect();
+        let mut panels = Vec::new();
+        for connection in connections {
+            let closed = connection.lock().close_addon_panels(addon_id);
+            panels.extend(
+                closed
+                    .iter()
+                    .map(|p| (connection.connection_id, p.panel_id.clone())),
+            );
+            self.release_closed(closed);
+        }
+        panels
+    }
+
+    /// Tells the browser to open again a panel Core already closed
+    /// ([`Self::close_addon_panels`]), under a fresh epoch.
+    pub fn reset_closed_panel(&self, connection_id: u64, addon_id: &str, panel_id: &str, reason: &str) {
+        self.send_closed_panel(
+            connection_id,
+            UiPayload::PanelReset(PanelReset {
+                addon_id: addon_id.to_owned(),
+                panel_id: panel_id.to_owned(),
+                new_panel_epoch: allocate_panel_epoch(),
+                reason: reason.to_owned(),
+            }),
+        );
+    }
+
+    /// Ends a panel Core already closed because its addon's runtime is gone:
+    /// a terminal `PanelError{AddonUnloaded}` the browser does not retry.
+    pub fn unload_closed_panel(&self, connection_id: u64, addon_id: &str, panel_id: &str) {
+        self.send_closed_panel(
+            connection_id,
+            UiPayload::PanelError(PanelError {
+                addon_id: addon_id.to_owned(),
+                panel_id: panel_id.to_owned(),
+                code: tentaflow_sdk_spec::ErrorCode::AddonUnloaded,
+                message: "addon unloaded".to_owned(),
+            }),
+        );
+    }
+
+    fn send_closed_panel(&self, connection_id: u64, payload: UiPayload) {
+        let Some(connection) = self.get(connection_id) else {
+            return;
+        };
+        let item = OutboxItem {
+            payload,
+            correlation_id: None,
+            basis_seq: None,
+        };
+        let released = match connection.lock().enqueue(item) {
+            EnqueueOutcome::Overflowed(closed) => closed,
+            EnqueueOutcome::Queued | EnqueueOutcome::Closed => Vec::new(),
+        };
+        self.release_closed(released);
+    }
+
+    /// Records the intent, the locale and the reported collection cursors of
+    /// the `PanelOpen` that opened the panel under `panel_epoch`: its shell gets
+    /// the addon's texts in that language, and its collections start from
+    /// what the browser said it holds. A panel reopened meanwhile keeps its
+    /// own. A tag that is not a BCP 47
     /// shaped locale of at most [`MAX_PANEL_LOCALE_BYTES`] is recorded as
     /// none: the page controls it, and it is kept for the panel's lifetime.
-    pub fn set_panel_locale(
+    pub fn set_panel_context(
         &self,
         connection_id: u64,
         addon_id: &str,
         panel_id: &str,
         panel_epoch: u64,
+        open_intent: u64,
         locale: &str,
+        cursors: &[CollectionCursor],
     ) {
         let Some(connection) = self.get(connection_id) else {
             return;
@@ -1474,7 +2044,10 @@ impl SessionRegistry {
             .get_panel_mut(addon_id, panel_id)
             .filter(|o| o.panel_epoch == panel_epoch)
         {
+            ownership.open_intent = Some(open_intent);
             ownership.locale = is_panel_locale(locale).then(|| locale.to_owned());
+            ownership.reported_collections =
+                cursors.iter().map(|c| c.collection_id.clone()).collect();
         }
     }
 
@@ -1483,6 +2056,7 @@ impl SessionRegistry {
     pub fn connections_with_panel(
         &self,
         users: &[&str],
+        org_id: &str,
         addon_id: &str,
         panel_id: Option<&str>,
     ) -> Vec<Arc<UiConnection>> {
@@ -1491,6 +2065,7 @@ impl SessionRegistry {
             .read()
             .values()
             .filter(|c| users.contains(&c.user_id.as_str()))
+            .filter(|c| c.session_org.get().and_then(Option::as_deref) == Some(org_id))
             .cloned()
             .collect();
         let mut found: Vec<Arc<UiConnection>> = candidates
@@ -1524,7 +2099,9 @@ impl SessionRegistry {
                     .iter()
                     .any(|c| c.lock().tracks_ephemeral_key(&panel.addon_id, &key));
                 if !shared {
-                    store.delete_ephemeral(&panel.addon_id, &key);
+                    let (org_id, key) = key;
+                    let scope = super::state_store::StateScope::new(&panel.addon_id, &org_id);
+                    store.delete_ephemeral(&scope, &key);
                 }
             }
         }
@@ -1824,9 +2401,18 @@ mod tests {
         }
     }
 
-    fn panel_with_rows(max_items: u32) -> SessionState {
+    /// A panel whose `PanelOpen` reported a cursor for `rows` when
+    /// `reported`, as a reopen within the page does; a cold open reports none.
+    fn panel_with_rows_opened(max_items: u32, reported: bool) -> SessionState {
         let mut state = SessionState::new();
         state.open_panel("a", "p", 1);
+        if reported {
+            state
+                .get_panel_mut("a", "p")
+                .unwrap()
+                .reported_collections
+                .insert("rows".into());
+        }
         register_plain_shell(&mut state, "a", "p", 1);
         state
             .register_shell_catalog(
@@ -1838,9 +2424,34 @@ mod tests {
                     max_items,
                     derive: None,
                 }],
+                HashSet::new(),
             )
             .unwrap();
         state
+    }
+
+    fn panel_with_rows(max_items: u32) -> SessionState {
+        panel_with_rows_opened(max_items, true)
+    }
+
+    // Regression: on a cold open a background delta delivered between the
+    // shell and the open's reset made the browser reopen the panel, which
+    // superseded the open still rendering - dozens of times in a row.
+    #[test]
+    fn a_cold_panel_skips_deltas_until_its_reset() {
+        let mut state = panel_with_rows_opened(100, false);
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &delta(7, 8, false, &["x"], &[])),
+            Ok(CollectionStep::AwaitingReset)
+        );
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &delta(0, 8, true, &["x"], &[])),
+            Ok(CollectionStep::Deliver)
+        );
+        assert_eq!(
+            state.apply_collection_delta("a", "p", &delta(8, 9, false, &["y"], &[])),
+            Ok(CollectionStep::Deliver)
+        );
     }
 
     #[test]
@@ -2061,6 +2672,7 @@ mod tests {
                         }),
                     },
                 ],
+                HashSet::new(),
             )
             .unwrap();
         assert!(state
@@ -2129,10 +2741,10 @@ mod tests {
     #[test]
     fn a_panel_locale_must_look_like_a_locale() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
         let epoch = reg.open_panel(1, "notes", "main").unwrap();
         let recorded = |tag: &str| {
-            reg.set_panel_locale(1, "notes", "main", epoch, tag);
+            reg.set_panel_context(1, "notes", "main", epoch, 1, tag, &[]);
             reg.get(1)
                 .unwrap()
                 .lock()
@@ -2193,9 +2805,9 @@ mod tests {
     #[test]
     fn panel_locale_is_kept_for_the_open_epoch_only() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
         let epoch = reg.open_panel(1, "notes", "main").unwrap();
-        reg.set_panel_locale(1, "notes", "main", epoch + 1, "de");
+        reg.set_panel_context(1, "notes", "main", epoch + 1, 1, "de", &[]);
         assert_eq!(
             reg.get(1)
                 .unwrap()
@@ -2205,7 +2817,7 @@ mod tests {
                 .locale,
             None
         );
-        reg.set_panel_locale(1, "notes", "main", epoch, "pl");
+        reg.set_panel_context(1, "notes", "main", epoch, 1, "pl", &[]);
         assert_eq!(
             reg.get(1)
                 .unwrap()
@@ -2374,8 +2986,8 @@ mod tests {
     #[test]
     fn two_sessions_get_different_epochs() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
-        reg.register(2, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
+        reg.register(2, "u", false, SessionRegistry::test_org());
         let a = reg.open_panel(1, "notes", "main").unwrap();
         let b = reg.open_panel(2, "notes", "main").unwrap();
         assert_ne!(a, b);
@@ -2387,8 +2999,8 @@ mod tests {
     #[test]
     fn panel_close_on_one_session_leaves_the_other_open() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
-        reg.register(2, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
+        reg.register(2, "u", false, SessionRegistry::test_org());
         let a = reg.open_panel(1, "notes", "main").unwrap();
         let b = reg.open_panel(2, "notes", "main").unwrap();
 
@@ -2405,7 +3017,7 @@ mod tests {
             b
         );
         assert_eq!(
-            reg.connections_with_panel(&["u"], "notes", Some("main"))
+            reg.connections_with_panel(&["u"], "org-default", "notes", Some("main"))
                 .len(),
             1
         );
@@ -2414,7 +3026,7 @@ mod tests {
     #[test]
     fn close_with_an_unknown_epoch_or_connection_is_silent() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
         let epoch = reg.open_panel(1, "notes", "main").unwrap();
         assert!(!reg.close_panel(1, "notes", "main", epoch + 1_000_000));
         assert!(!reg.close_panel(99, "notes", "main", epoch));
@@ -2429,89 +3041,97 @@ mod tests {
     #[test]
     fn connections_with_panel_filters_user_addon_and_panel() {
         let reg = SessionRegistry::new();
-        reg.register(1, "alice", false);
-        reg.register(2, "alice", false);
-        reg.register(3, "bob", false);
+        reg.register(1, "alice", false, SessionRegistry::test_org());
+        reg.register(2, "alice", false, SessionRegistry::test_org());
+        reg.register(3, "bob", false, SessionRegistry::test_org());
         reg.open_panel(1, "notes", "main").unwrap();
         reg.open_panel(2, "notes", "graph").unwrap();
         reg.open_panel(3, "notes", "main").unwrap();
 
         let ids = |v: Vec<Arc<UiConnection>>| v.iter().map(|c| c.connection_id).collect::<Vec<_>>();
         assert_eq!(
-            ids(reg.connections_with_panel(&["alice"], "notes", Some("main"))),
+            ids(reg.connections_with_panel(&["alice"], "org-default", "notes", Some("main"))),
             vec![1]
         );
         assert_eq!(
-            ids(reg.connections_with_panel(&["alice"], "notes", None)),
+            ids(reg.connections_with_panel(&["alice"], "org-default", "notes", None)),
             vec![1, 2]
         );
         assert!(reg
-            .connections_with_panel(&["alice"], "rag", None)
+            .connections_with_panel(&["alice"], "org-default", "rag", None)
             .is_empty());
         assert_eq!(
-            ids(reg.connections_with_panel(&["alice", "bob"], "notes", Some("main"))),
+            ids(reg.connections_with_panel(
+                &["alice", "bob"],
+                "org-default",
+                "notes",
+                Some("main")
+            )),
             vec![1, 3]
         );
-        assert!(reg.connections_with_panel(&[], "notes", None).is_empty());
+        assert!(reg
+            .connections_with_panel(&[], "org-default", "notes", None)
+            .is_empty());
     }
 
     #[test]
     fn closing_a_panel_releases_its_ephemeral_keys_unless_shared() {
         use super::super::state_store::{AddonStateStore, Tier};
         let addon = "ui-session-ephemeral-test";
+        let scope = super::super::state_store::StateScope::new(addon, "org-a");
         let store = AddonStateStore::global();
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
-        reg.register(2, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
+        reg.register(2, "u", false, SessionRegistry::test_org());
         let a = reg.open_panel(1, addon, "main").unwrap();
         let b = reg.open_panel(2, addon, "main").unwrap();
 
         for key in ["sess:u:a", "shared"] {
             store
-                .set(addon, key, b"x".to_vec(), Tier::Ephemeral)
+                .set(&scope, key, b"x".to_vec(), Tier::Ephemeral)
                 .unwrap();
             assert!(reg
                 .get(1)
                 .unwrap()
                 .lock()
-                .note_ephemeral_key(addon, "main", a, key));
+                .note_ephemeral_key(&scope, "main", a, key));
         }
         assert!(reg
             .get(2)
             .unwrap()
             .lock()
-            .note_ephemeral_key(addon, "main", b, "shared"));
+            .note_ephemeral_key(&scope, "main", b, "shared"));
         store
-            .set(addon, "durable", b"d".to_vec(), Tier::Durable)
+            .set(&scope, "durable", b"d".to_vec(), Tier::Durable)
             .unwrap();
         assert!(reg
             .get(1)
             .unwrap()
             .lock()
-            .note_ephemeral_key(addon, "main", a, "durable"));
+            .note_ephemeral_key(&scope, "main", a, "durable"));
         // A stale epoch is not tracked.
         assert!(!reg
             .get(1)
             .unwrap()
             .lock()
-            .note_ephemeral_key(addon, "main", b, "x"));
+            .note_ephemeral_key(&scope, "main", b, "x"));
 
         assert!(reg.close_panel(1, addon, "main", a));
         assert!(
-            store.get(addon, "sess:u:a").is_none(),
+            store.get(&scope, "sess:u:a").is_none(),
             "per-tab key dropped"
         );
         assert!(
-            store.get(addon, "shared").is_some(),
+            store.get(&scope, "shared").is_some(),
             "key of a live panel kept"
         );
         assert!(
-            store.get(addon, "durable").is_some(),
+            store.get(&scope, "durable").is_some(),
             "durable never dropped here"
         );
 
         reg.remove(2);
-        assert!(store.get(addon, "shared").is_none());
+        assert!(store.get(&scope, "shared").is_none());
         store.drop_addon(addon);
     }
 
@@ -2639,7 +3259,7 @@ mod tests {
     #[test]
     fn a_connection_caps_its_open_panels() {
         let reg = SessionRegistry::new();
-        reg.register(1, "u", false);
+        reg.register(1, "u", false, SessionRegistry::test_org());
         for i in 0..MAX_OPEN_PANELS_PER_CONNECTION {
             reg.open_panel(1, "notes", &format!("p{i}")).unwrap();
         }
@@ -2652,7 +3272,7 @@ mod tests {
         // Reopening a panel it holds replaces it and is still allowed.
         reg.open_panel(1, "notes", "p0").unwrap();
         // Another connection has its own budget.
-        reg.register(2, "u", false);
+        reg.register(2, "u", false, SessionRegistry::test_org());
         reg.open_panel(2, "notes", "one-too-many").unwrap();
     }
 
@@ -2680,11 +3300,11 @@ mod tests {
         assert_eq!(state.enqueue(ready(1)), EnqueueOutcome::Queued);
         assert_eq!(state.enqueue(ack_item(2)), EnqueueOutcome::Queued);
         assert_eq!(state.enqueue(ready(3)), EnqueueOutcome::Queued);
-        // The ack offered into the full queue is kept as well.
-        assert_eq!(
-            state.enqueue(ack_item(4)),
-            EnqueueOutcome::Overflowed(vec![])
-        );
+        assert_eq!(state.enqueue(ack_item(4)), EnqueueOutcome::Queued);
+        // Acks do not take the capacity of regular messages: a third regular
+        // one still fits, the fourth overflows and both acks are kept.
+        assert_eq!(state.enqueue(ready(5)), EnqueueOutcome::Queued);
+        assert_eq!(state.enqueue(ready(6)), EnqueueOutcome::Overflowed(vec![]));
         let got: Vec<Envelope<UiPayload>> = std::iter::from_fn(|| outbox.pop_encoded())
             .map(|b| decode(&b))
             .collect();
@@ -2700,6 +3320,274 @@ mod tests {
             vec![1, 2],
             "numbering stays continuous"
         );
+    }
+
+    /// Host answers may use the reserve the regular budget leaves; one that
+    /// does not fit the whole budget closes the connection (4008) instead
+    /// of being dropped or growing the queue.
+    #[test]
+    fn host_answers_past_the_whole_budget_close_the_connection() {
+        use tentaflow_sdk_spec::protocol::ui::action::ActionStatus;
+        let outbox = UiOutbox::new();
+        let mut state = SessionState::with_outbox(outbox.clone());
+        let big_ack = |intent: u64| {
+            let mut item = ack_item(intent);
+            if let UiPayload::ActionAck(ack) = &mut item.payload {
+                ack.status = ActionStatus::Error {
+                    error_code: 1,
+                    message: "x".repeat(256 * 1024),
+                };
+            }
+            item
+        };
+        let (mut intent, mut queued_bytes) = (0, 0);
+        let outcome = loop {
+            intent += 1;
+            match state.enqueue(big_ack(intent)) {
+                EnqueueOutcome::Queued => queued_bytes = outbox.bytes(),
+                other => break other,
+            }
+        };
+        assert_eq!(outcome, EnqueueOutcome::Closed);
+        assert!(queued_bytes > UI_OUTBOX_MAX_BYTES - UI_HOST_RESERVE_BYTES);
+        assert!(queued_bytes <= UI_OUTBOX_MAX_BYTES);
+        assert_eq!(outbox.close_code(), Some(UI_OUTBOX_CLOSE));
+        assert!(outbox.pop_encoded().is_none(), "the closed outbox sends nothing");
+    }
+
+    fn reset_item(panel: &str, epoch: u64) -> OutboxItem {
+        OutboxItem {
+            payload: UiPayload::PanelReset(PanelReset {
+                addon_id: "a".into(),
+                panel_id: panel.into(),
+                new_panel_epoch: epoch,
+                reason: "ui_queue_overflow".into(),
+            }),
+            correlation_id: None,
+            basis_seq: None,
+        }
+    }
+
+    fn reply_item(intent: u64, result_bytes: usize) -> OutboxItem {
+        use tentaflow_sdk_spec::protocol::ui::action::{ActionStatus, ServerReply};
+        OutboxItem {
+            payload: UiPayload::ServerReply(ServerReply {
+                addon_id: "a".into(),
+                panel_id: "p".into(),
+                panel_epoch: 1,
+                name: "load".into(),
+                status: ActionStatus::Ok,
+                result: Some(vec![7; result_bytes]),
+            }),
+            correlation_id: Some(intent),
+            basis_seq: Some(intent),
+        }
+    }
+
+    #[test]
+    fn an_older_reset_never_replaces_a_newer_one_of_its_panel() {
+        let outbox = UiOutbox::new();
+        assert_eq!(outbox.push(reset_item("p", 10)), OutboxPush::Queued);
+        assert_eq!(outbox.push(reset_item("p", 5)), OutboxPush::Queued);
+        let got: Vec<u64> = std::iter::from_fn(|| outbox.pop_encoded())
+            .filter_map(|b| match decode(&b).payload {
+                UiPayload::PanelReset(r) => Some(r.new_panel_epoch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, vec![10]);
+    }
+
+    /// §2.10: the 65th panel answer kept beside the content closes the
+    /// connection with 4010 - after real overflows of the 1024-message
+    /// queue, and on a plain push as well.
+    #[test]
+    fn the_65th_retained_panel_answer_closes_the_connection() {
+        let outbox = UiOutbox::new();
+        let mut state = SessionState::with_outbox(outbox.clone());
+        let mut overflows = 0;
+        let mut intent = 0;
+        'panels: for i in 0..70 {
+            state.open_panel("a", &format!("p{i}"), 1);
+            loop {
+                intent += 1;
+                match state.enqueue(ready(intent)) {
+                    EnqueueOutcome::Queued => {}
+                    EnqueueOutcome::Overflowed(_) => break,
+                    EnqueueOutcome::Closed => break 'panels,
+                }
+            }
+            overflows += 1;
+            if outbox.close_code().is_some() {
+                break;
+            }
+        }
+        assert_eq!(overflows, UI_RETAINED_MAX + 1);
+        assert_eq!(outbox.close_code(), Some(UI_RETAINED_CLOSE));
+        assert!(outbox.pop_encoded().is_none(), "the resync replaces delivery");
+
+        let outbox = UiOutbox::new();
+        let mut state = SessionState::with_outbox(outbox.clone());
+        for i in 0..UI_RETAINED_MAX as u64 {
+            let error = OutboxItem {
+                payload: UiPayload::PanelError(PanelError {
+                    addon_id: "a".into(),
+                    panel_id: format!("p{i}"),
+                    code: tentaflow_sdk_spec::ErrorCode::AddonUnloaded,
+                    message: String::new(),
+                }),
+                correlation_id: Some(i + 1),
+                basis_seq: None,
+            };
+            let last = i + 1 == UI_RETAINED_MAX as u64;
+            let mut over = error.clone();
+            if let UiPayload::PanelError(e) = &mut over.payload {
+                e.panel_id = "one-more".into();
+            }
+            assert_eq!(state.enqueue(error), EnqueueOutcome::Queued);
+            if last {
+                assert_eq!(state.enqueue(over), EnqueueOutcome::Closed);
+            }
+        }
+        assert_eq!(outbox.close_code(), Some(UI_RETAINED_CLOSE));
+    }
+
+    /// K13: 100 contents of 512 KiB, each followed by a server reply whose
+    /// result alternates between 512 KiB (too large) and a valid 60 KiB,
+    /// never take the queue past 8 MiB of encoded envelopes;
+    /// the panel reset survives the overflow, a result past 64 KiB never
+    /// enters the queue, and the counted bytes are the envelopes that leave.
+    #[test]
+    fn a_load_of_large_answers_stays_within_the_byte_budget() {
+        use tentaflow_sdk_spec::protocol::ui::action::{ActionStatus, SERVER_REPLY_MAX_RESULT_BYTES};
+        use tentaflow_sdk_spec::protocol::value::Value;
+        let outbox = UiOutbox::new();
+        let mut state = SessionState::with_outbox(outbox.clone());
+        state.open_panel("a", "p", 1);
+        for i in 0..100u64 {
+            let mut content = OutboxItem {
+                payload: UiPayload::CollectionDelta(delta(0, i + 1, false, &[], &[])),
+                correlation_id: None,
+                basis_seq: None,
+            };
+            if let UiPayload::CollectionDelta(d) = &mut content.payload {
+                d.upserts = vec![Value::Text("x".repeat(512 * 1024))];
+            }
+            assert_ne!(state.enqueue(content), EnqueueOutcome::Closed);
+            assert!(outbox.bytes() <= UI_OUTBOX_MAX_BYTES);
+            // Every other answer carries a valid result an overflow must drop.
+            let result = if i % 2 == 0 { 512 * 1024 } else { 60 * 1024 };
+            assert_ne!(state.enqueue(reply_item(i + 1, result)), EnqueueOutcome::Closed);
+            assert!(outbox.bytes() <= UI_OUTBOX_MAX_BYTES);
+        }
+        assert_eq!(
+            state.enqueue(reply_item(1_000, SERVER_REPLY_MAX_RESULT_BYTES)),
+            EnqueueOutcome::Queued
+        );
+        let (counted, len) = (outbox.bytes(), outbox.len());
+        let frames: Vec<Vec<u8>> = std::iter::from_fn(|| outbox.pop_encoded()).collect();
+        let sent: usize = frames.iter().map(Vec::len).sum();
+        // Only the msg_id width differs: the budget assumes the widest one.
+        assert!(counted >= sent && counted - sent <= 8 * len, "{counted} vs {sent}");
+        let got: Vec<UiPayload> = frames.iter().map(|b| decode(b).payload).collect();
+        assert!(got.iter().any(|p| matches!(p, UiPayload::PanelReset(_))));
+        for payload in &got {
+            if let UiPayload::ServerReply(r) = payload {
+                match r.result.as_ref() {
+                    Some(result) => assert!(result.len() <= SERVER_REPLY_MAX_RESULT_BYTES),
+                    None => assert!(matches!(
+                        r.status,
+                        ActionStatus::Error { error_code, .. }
+                            if error_code == tentaflow_sdk_spec::ErrorCode::MessageTooLarge.as_u16()
+                                || error_code == tentaflow_sdk_spec::ErrorCode::QueueOverflowed.as_u16()
+                    )),
+                }
+            }
+        }
+        // Every call gets exactly one answer, and each error names its own
+        // cause: results past 64 KiB (odd intents) are too large, a valid
+        // 60 KiB one (even intents) is only ever dropped by an overflow.
+        let replies: Vec<(u64, &ActionStatus)> = frames
+            .iter()
+            .map(|b| decode(b))
+            .zip(got.iter())
+            .filter_map(|(env, p)| match p {
+                UiPayload::ServerReply(r) => Some((env.correlation_id.expect("answer"), &r.status)),
+                _ => None,
+            })
+            .collect();
+        let mut intents: Vec<u64> = replies.iter().map(|(intent, _)| *intent).collect();
+        intents.sort_unstable();
+        let expected: Vec<u64> = (1..=100).chain([1_000]).collect();
+        assert_eq!(intents, expected, "one answer per call");
+        let code = |status: &ActionStatus| match status {
+            ActionStatus::Error { error_code, .. } => Some(*error_code),
+            _ => None,
+        };
+        let too_large = tentaflow_sdk_spec::ErrorCode::MessageTooLarge.as_u16();
+        let overflowed = tentaflow_sdk_spec::ErrorCode::QueueOverflowed.as_u16();
+        assert!(replies.iter().any(|(_, s)| code(s) == Some(too_large)));
+        assert!(replies.iter().any(|(_, s)| code(s) == Some(overflowed)));
+        for (intent, status) in &replies {
+            if *intent <= 100 && intent % 2 == 1 {
+                assert_eq!(code(status), Some(too_large), "intent {intent}");
+            } else if code(status) == Some(too_large) {
+                panic!("a valid result of intent {intent} was called too large");
+            }
+        }
+    }
+
+    /// Regression (round 3, K13): a server reply whose result alone did not
+    /// fit the regular budget left was cut to `QueueOverflowed` while its
+    /// panels stayed open, so the page lost a valid result and never
+    /// resynced. It is an overflow: the panels reset, the answer goes
+    /// without its result.
+    #[test]
+    fn a_result_past_the_regular_room_left_overflows_the_panels() {
+        use tentaflow_sdk_spec::protocol::ui::action::ActionStatus;
+        use tentaflow_sdk_spec::protocol::value::Value;
+        let outbox = UiOutbox::new();
+        let mut state = SessionState::with_outbox(outbox.clone());
+        state.open_panel("a", "p", 1);
+        let room = UI_OUTBOX_MAX_BYTES - UI_HOST_RESERVE_BYTES;
+        let mut seq = 0;
+        while outbox.bytes() + (17 + 40) * 1024 <= room {
+            seq += 1;
+            let mut content = OutboxItem {
+                payload: UiPayload::CollectionDelta(delta(0, seq, false, &[], &[])),
+                correlation_id: None,
+                basis_seq: None,
+            };
+            if let UiPayload::CollectionDelta(d) = &mut content.payload {
+                d.upserts = vec![Value::Text("x".repeat(16 * 1024))];
+            }
+            assert_eq!(state.enqueue(content), EnqueueOutcome::Queued);
+        }
+        // Content still fits; the 60 KiB result does not.
+        assert!(room - outbox.bytes() > 32 * 1024);
+        let outcome = state.enqueue(reply_item(7, 60 * 1024));
+        assert!(
+            matches!(&outcome, EnqueueOutcome::Overflowed(closed) if closed.len() == 1),
+            "{outcome:?}"
+        );
+        let got: Vec<Envelope<UiPayload>> =
+            std::iter::from_fn(|| outbox.pop_encoded()).map(|b| decode(&b)).collect();
+        assert!(got.iter().any(|e| matches!(
+            &e.payload,
+            UiPayload::PanelReset(r) if r.panel_id == "p"
+        )));
+        let reply = got
+            .iter()
+            .find(|e| e.correlation_id == Some(7))
+            .expect("the call is answered");
+        assert!(matches!(
+            &reply.payload,
+            UiPayload::ServerReply(r) if r.result.is_none() && matches!(
+                r.status,
+                ActionStatus::Error { error_code, .. }
+                    if error_code == tentaflow_sdk_spec::ErrorCode::QueueOverflowed.as_u16()
+            )
+        ));
     }
 
     // =========================================================================

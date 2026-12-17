@@ -203,6 +203,7 @@ mod tests {
                 680u16,
             )
             .direction(FlexDirection::Column)]),
+            collapse_priority: None,
         };
         let c = b.clone().into_component("bx").unwrap();
         assert_eq!(c.tag, Box::TAG);
@@ -222,6 +223,7 @@ mod tests {
             justify: FlexJustify::Start,
             children: vec![dummy(0x0001)],
             wrap: None,
+            overflow_indicator: None,
         };
         let c = cl.clone().into_component("cl").unwrap();
         assert_eq!(Cluster::try_from_component(&c).unwrap(), cl);

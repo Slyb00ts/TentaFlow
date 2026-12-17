@@ -1,0 +1,17 @@
+[package]
+name = "tentaflow-addon-macros"
+version = "0.1.0"
+edition = "2021"
+description = "#[client] / #[server] attributes of the TentaFlow addon SDK: per-function exports and descriptor elements"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { workspace = true, features = ["full"] }
+quote = { workspace = true }
+proc-macro2 = { workspace = true }
+
+[dev-dependencies]
+tentaflow-sdk-spec = { workspace = true }
+minicbor = { workspace = true, features = ["alloc"] }

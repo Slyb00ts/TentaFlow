@@ -9,7 +9,10 @@
 //              only the deltas it missed (frames counted); the platform
 //              palette (C.9) on every screen with the Notes local hits first
 //              (< 30 ms) and the word search after; a reload that restores the
-//              active tab's note without a click; Mod+S saving at once.
+//              active tab's note without a click; Mod+S flushing the room to
+//              the store at once (one collab flush). Since N4 the editor is
+//              tf-rich-editor on a Core room: a body reaches the database as
+//              `note_view` (materialization), not as a saved textarea.
 // Example: npx playwright test --project=notes-workspace
 // =============================================================================
 
@@ -17,10 +20,10 @@ const { test, expect } = require('@playwright/test');
 const { startBinary, stopBinary, waitForServer, binaryExists, baseUrl } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
-const { installWireTap, wireMark, sentSince, recvSince, uiPayloads, wireForget } = require('./helpers/n2-panel');
+const { installWireTap, wireMark, recvSince, uiPayloads, wireForget } = require('./helpers/n2-panel');
 const {
-  SHELL, NOTES_PERMISSIONS, saveBody, text, tid, cid, titleBox, contentBox, listRow, openNotes, waitNotes, listView, tabsView,
-  editorView, addonDb, sqlite, q, stats,
+  SHELL, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, trashOpenNote, noteView, text, tid, cid, contentBox, listRow, openNotes,
+  waitNotes, listView, tabsView, editorView, addonDb, sqlite, stats,
 } = require('./helpers/notes-workspace');
 
 const BASE_PORT = 18861;
@@ -40,7 +43,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-notes-workspace-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB });
+  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
@@ -59,18 +62,16 @@ test.afterAll(() => stopBinary(proc));
 
 // ----- the panel as a user drives it -----------------------------------------
 
-// "Nowa notatka", a title (and body) typed and committed by leaving the field.
-// Returns the id of the created note (the draft id the tab carries).
+// "Nowa notatka", a title (and body) typed; the room keeps every keystroke.
+// Returns the id of the created note.
 async function createNote(page, title, content) {
   await tid(page, 'ws-new-note').click();
   await expect.poll(async () => (await editorView(page)).title).toBe('');
   const id = (await tabsView(page)).active;
   expect(id, 'the new note has no tab').toMatch(/^note_/);
-  await titleBox(page).fill(title);
-  await titleBox(page).press('Tab');
-  if (content != null) {
-    await saveBody(page, content);
-  }
+  await setTitle(page, title);
+  if (content != null) await saveBody(page, content);
+  else await waitSaved(page);
   await expect(listRow(page, id), `"${title}" never reached the list`).toBeVisible({ timeout: 10_000 });
   await expect(listRow(page, id).locator('[data-testid="ws-row-title"]')).toHaveText(title);
   return id;
@@ -83,6 +84,8 @@ async function openFromList(page, id, title) {
 
 // Share dialog of the open note: add user B with read access, save.
 async function shareWithB(page) {
+  // The share button sits in the meta row under the title.
+  await expect(tid(page, 'btn-share-open'), 'the meta row of the open note (with "Udostepnij") is missing').toBeVisible({ timeout: 15_000 });
   await tid(page, 'btn-share-open').click();
   await expect(tid(page, 'share-modal')).toHaveAttribute('open');
   // A user is found by the name the directory shows.
@@ -195,9 +198,8 @@ test.describe('Notes N3 workspace', () => {
       const renamed = `${s1.title} v${k}`;
       await watchRow(pageB, s1.id, renamed);
       await watchRow(pageA2, s1.id, renamed);
-      await titleBox(pageA).fill(renamed);
       const t0 = Date.now();
-      await titleBox(pageA).press('Tab');
+      await setTitle(pageA, renamed);
       peer.rename_ms.push((await rowSeenAt(pageB)) - t0);
       peer.rename_second_tab_ms.push((await rowSeenAt(pageA2)) - t0);
       s1.title = renamed;
@@ -212,8 +214,8 @@ test.describe('Notes N3 workspace', () => {
       await saveBody(pageA, `Wersja prywatna ${k}.`);
     }
     const db = addonDb(PORT, addonId);
-    await expect.poll(() => sqlite(db, `SELECT content FROM notes WHERE id = ${q(priv.id)};`, { json: true })[0]?.content, {
-      timeout: 60_000, message: 'the last private change never reached the database',
+    await expect.poll(() => noteView(db, priv.id)?.content?.trim(), {
+      timeout: 60_000, message: 'the last private change never reached the materialization',
     }).toBe(`Wersja prywatna ${INVISIBLE_CHANGES - 1}.`);
     // Every change has been fanned out by the service tick once its mark
     // reaches the clock; one more tick of margin after that.
@@ -236,8 +238,7 @@ test.describe('Notes N3 workspace', () => {
     for (const s of [s2, s3]) {
       await openFromList(pageA, s.id, s.title);
       s.title = `${s.title} zmieniona`;
-      await titleBox(pageA).fill(s.title);
-      await titleBox(pageA).press('Tab');
+      await setTitle(pageA, s.title);
       await expect(listRow(pageA, s.id).locator('[data-testid="ws-row-title"]')).toHaveText(s.title);
     }
     await expect.poll(() => {
@@ -262,11 +263,9 @@ test.describe('Notes N3 workspace', () => {
     peer.revoke_ms = (await rowSeenAt(pageB)) - t0;
     await openFromList(pageA, s2.id, s2.title);
     await watchRow(pageB, s2.id, null);
-    await tid(pageA, 'ws-ed-trash').click();
-    const confirm = pageA.locator('tf-modal[data-sdk-confirm]');
-    await expect(confirm, 'moving a note to the trash asks for confirmation (plan C.5)').toHaveCount(1, { timeout: 5_000 });
+    const confirmTrash = await trashOpenNote(pageA);
     t0 = Date.now();
-    await confirm.locator('tf-button[data-action="confirm"]').click();
+    await confirmTrash.click();
     peer.trash_ms = (await rowSeenAt(pageB)) - t0;
     const finalB = await listView(pageB);
 
@@ -305,10 +304,9 @@ test.describe('Notes N3 workspace', () => {
     await ctxB.close();
   });
 
-  test('reload restores the active tab without a click; Mod+S saves the pending change at once', async ({ page }) => {
+  test('reload restores the active tab without a click; Mod+S flushes the room at once', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = collectConsoleErrors(page);
-    await page.addInitScript(installWireTap);
     await loginAsAdmin(page, { port: PORT });
     await openNotes(page, addonId);
     const tag = Date.now().toString(36);
@@ -330,39 +328,39 @@ test.describe('Notes N3 workspace', () => {
     expect(after.active).toBe(a.id);
     expect(after.keys).toEqual(before.keys);
 
-    // Mod+S: the debounced save goes out at once, exactly once, and the
-    // browser's own "save page" is blocked.
-    await page.evaluate(() => {
+    // Mod+S: the room writes the edit to the store at once (collab flush,
+    // instead of its 300 ms batch), the browser's own "save page" is blocked,
+    // and the note is materialized after the room's idle delay.
+    const db = addonDb(PORT, addonId);
+    await expect.poll(() => noteView(db, a.id)?.content?.trim(), { timeout: 15_000 }).toBe(a.content);
+    await page.evaluate(async () => {
       window.__modS = [];
       window.addEventListener('keydown', (e) => {
         if ((e.key === 's' || e.key === 'S') && (e.metaKey || e.ctrlKey)) window.__modS.push({ t: performance.now(), prevented: e.defaultPrevented });
       });
+      const store = await (await import('/js/lib/collab/doc-store.js')).docStore();
+      const send = store.client.send.bind(store.client);
+      window.__flushes = [];
+      store.client.send = (f) => {
+        if (f.kind === 'flush') window.__flushes.push(performance.now());
+        return send(f);
+      };
     });
     await contentBox(page).click();
-    await page.keyboard.press('End');
-    const mark = await wireMark(page);
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
     await page.keyboard.type(' dopisek', { delay: 10 });
-    const typedAt = await page.evaluate(() => performance.now());
+    const t0 = Date.now();
     await page.keyboard.press('ControlOrMeta+s');
-    const db = addonDb(PORT, addonId);
-    await expect.poll(() => sqlite(db, `SELECT content FROM notes WHERE id = ${q(a.id)};`, { json: true })[0]?.content, {
-      timeout: 5_000,
-    }).toBe(`${a.content} dopisek`);
-    await page.waitForTimeout(800);
-    const sent = (await sentSince(page, mark)).filter((f) => f.variant === 'UiChannelCbor');
+    await expect.poll(() => noteView(db, a.id)?.content?.trim(), { timeout: 10_000, intervals: [50] }).toBe(`${a.content} dopisek`);
+    const materializedMs = Date.now() - t0;
     const modS = await page.evaluate(() => window.__modS);
-    const report = {
-      mod_s: modS,
-      sent_actions: sent.map((f) => ({ t: Math.round(f.t), size: f.size })),
-      first_send_after_mod_s_ms: sent.length && modS.length ? Math.round((sent[0].t - modS[0].t) * 10) / 10 : null,
-      typed_to_mod_s_ms: modS.length ? Math.round((modS[0].t - typedAt) * 10) / 10 : null,
-    };
-    console.log(`[notes-workspace] reload+mod-s ${JSON.stringify(report)}`);
+    const flushes = await page.evaluate(() => window.__flushes);
+    console.log(`[notes-workspace] reload+mod-s ${JSON.stringify({ mod_s: modS, flush_after_mod_s_ms: flushes.length && modS.length ? Math.round(flushes[0] - modS[0].t) : null, materialized_after_mod_s_ms: materializedMs })}`);
     expect(modS.length, 'Mod+S keydown not seen').toBe(1);
     expect(modS[0].prevented, 'Mod+S left the browser save dialog').toBe(true);
-    expect(sent.length, 'Mod+S plus the debounce sent other than one save').toBe(1);
-    // Sent on the chord, not 300 ms later by the debounce.
-    expect(sent[0].t - modS[0].t).toBeLessThan(100);
+    expect(flushes.length, 'Mod+S sent other than one flush').toBe(1);
+    expect(flushes[0] - modS[0].t, 'the flush did not go out on the chord').toBeLessThan(100);
+    await waitSaved(page);
     expect(errors, diagnostics(errors, proc)).toEqual([]);
   });
 

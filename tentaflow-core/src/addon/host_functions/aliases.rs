@@ -22,7 +22,7 @@ use tracing::warn;
 use super::abi_helpers::{enforce_payload_size, PayloadKind};
 use super::cbor_io::write_cbor_capped;
 use super::{
-    audit_log_with_risk, check_permission, get_memory, read_guest_string, AddonState, WasmCaller,
+    audit_via_outbox, check_permission, get_memory, read_guest_string, AddonState, WasmCaller,
 };
 use crate::addon::errors::AbiError;
 use crate::audit::RiskClass;
@@ -44,11 +44,7 @@ const PERM_ALIAS_READ: &str = "alias.read";
 
 /// Joins `model_aliases` + `model_alias_owners` + `alias_calls` aggregates.
 /// Returns `Err(AbiError::NotFound)` if the alias row does not exist.
-fn do_alias_get(
-    db: &DbPool,
-    alias_id: &str,
-    caller_addon_id: &str,
-) -> Result<AliasInfo, AbiError> {
+fn do_alias_get(db: &DbPool, alias_id: &str, caller_addon_id: &str) -> Result<AliasInfo, AbiError> {
     enforce_payload_size(alias_id.len(), PayloadKind::SqlCombined)?;
     validate_alias_id(alias_id).map_err(|_| AbiError::Operation)?;
     let conn = db.read().map_err(|_| AbiError::Operation)?;
@@ -228,14 +224,12 @@ fn audit(
     result: &str,
     reason: Option<&str>,
 ) {
-    audit_log_with_risk(
+    audit_via_outbox(
         state,
         action,
         Some("alias"),
         resource_id,
         RiskClass::A,
-        None,
-        None,
         result,
         reason,
     );

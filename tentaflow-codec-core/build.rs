@@ -433,7 +433,10 @@ impl Builder<'_> {
             let mut bytes = false;
             for (key, value) in &pairs {
                 match key.as_str() {
-                    "default" | "skip_serializing_if" | "serialize_with" | "deserialize_with" => {}
+                    "default" | "skip_serializing_if" | "deserialize_with" => {}
+                    // A byte string whose own deserializer adds a bound
+                    // (length, size) still travels as a byte string.
+                    "serialize_with" => bytes |= value.as_deref() == Some("serde_bytes::serialize"),
                     "with" => bytes |= value.as_deref() == Some("serde_bytes"),
                     other => panic!("{owner}.{name}: field attribute `{other}` is not modelled by the wire schema"),
                 }

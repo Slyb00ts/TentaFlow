@@ -22,6 +22,7 @@ use tentaflow_sdk_spec::protocol::ui::inline::{
     HeatmapScale, StackSegment,
 };
 use tentaflow_sdk_spec::protocol::ui::layout::Stack;
+use tentaflow_sdk_spec::protocol::ui::limits::{Measure, FIELD_LIMITS};
 use tentaflow_sdk_spec::protocol::ui::panel::TemplateDecl;
 use tentaflow_sdk_spec::protocol::ui::schema::{
     section, ComponentMeta, ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS, ALL_TAGGED_UNIONS,
@@ -126,6 +127,7 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
             max_lines: None,
             format: None,
             streaming: None,
+            highlights: None,
         }
         .into_component(format!("cat-{}-hdr-{}", tab, ctr))
         .expect("Text caption encode");
@@ -147,6 +149,7 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
             max_lines: None,
             format: None,
             streaming: None,
+            highlights: None,
         }
         .into_component(format!("cat-{}-hidden-note", tab))
         .expect("Text hidden-note encode");
@@ -170,6 +173,21 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
 // Component instance synthesis
 // =============================================================================
 
+/// The shortest list the catalog admits for `owner.field` (0 when it says
+/// nothing).
+fn min_length(owner: &str, field: &str) -> f64 {
+    FIELD_LIMITS
+        .iter()
+        .filter(|l| l.owner == owner && l.variant.is_empty() && l.field == field)
+        .filter(|l| l.measure == Measure::Length)
+        .filter_map(|l| l.min)
+        .fold(0.0, f64::max)
+}
+
+/// Optional BindRefs of the multi-document mode of the editor and the
+/// history, which needs fields of its own.
+const MODE_FIELDS: &[&str] = &["doc_id", "pending_title"];
+
 /// Build a sample Component for one schema entry. Every non-Option field gets
 /// a synthesized value matching its wire type-string; Option fields are
 /// omitted (decoders default them).
@@ -190,10 +208,25 @@ fn sample_component(meta: &ComponentMeta, depth: u32, ctr: &mut u64) -> Componen
         // Optional BindRefs are included: several renderers require at least
         // one display field among optional ones (e.g. MenuButton demands
         // trigger_label or trigger_icon) and a text sample is always safe.
-        if f.wire.starts_with("Option<") && f.wire != "Option<BindRef>" {
+        // The fields of a mode are not: the mode needs optional fields of
+        // other types the sample leaves out (`doc_id` needs handles_path and
+        // an action id, `pending_title` needs `doc_id`).
+        if f.wire.starts_with("Option<")
+            && (f.wire != "Option<BindRef>" || MODE_FIELDS.contains(&f.name))
+        {
             continue;
         }
-        entries.push((f.key, sample_value(f.wire, f.name, depth, ctr)));
+        let mut value = sample_value(f.wire, f.name, depth, ctr);
+        // A list the catalog wants longer (StatGroup.stats: 2-6) gets more
+        // samples, each with its own ids.
+        if let Value::Array(items) = &mut value {
+            while (items.len() as f64) < min_length(meta.name, f.name) {
+                if let Value::Array(more) = sample_value(f.wire, f.name, depth, ctr) {
+                    items.extend(more);
+                }
+            }
+        }
+        entries.push((f.key, value));
     }
     *ctr += 1;
     Component {
@@ -228,6 +261,7 @@ fn text_leaf(content: &str, ctr: &mut u64) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(format!("demo-leaf-{}", ctr))
     .expect("Text leaf encode")

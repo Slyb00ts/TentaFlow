@@ -12,15 +12,19 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use tentaflow_sdk_spec::protocol::ui::schema::{
-    ALL_COMPONENTS, ALL_INLINE_STRUCTS, ALL_WIRE_ENUMS, ALL_WIRE_UNIONS,
+    InlineMeta, ALL_COMPONENTS, ALL_INLINE_STRUCTS, ALL_MESSAGE_STRUCTS, ALL_WIRE_ENUMS,
+    ALL_WIRE_UNIONS,
 };
 use tentaflow_sdk_spec::FieldMeta;
 use wasm_bindgen::JsValue;
 
 /// What a field's wire string denotes, resolved to plan indexes.
 pub(crate) enum WireTy {
-    /// Primitives, `tstr`, `Value`, `CborMap`: projected without schema.
+    /// Primitives, `tstr`, `CborMap`: projected without schema; never null.
     Plain,
+    /// A free-form `Value`: projected without schema, and the one wire type
+    /// where an explicit null is a value rather than a refused absent field.
+    Value,
     Enum(usize),
     Union(usize),
     Inline(usize),
@@ -65,6 +69,9 @@ pub(crate) struct Plans {
     /// straight from the value (the others go through the typed decoder).
     pub bind_literal: (u64, u64),
     pub bind_bound: (u64, u64),
+    /// Index of `Handler` in `unions` and the discriminant of
+    /// `Handler::Client`, so a client handler inside a field is seen.
+    pub handler_client: (usize, u64),
 }
 
 thread_local! {
@@ -96,6 +103,12 @@ fn js_field_name(name: &'static str) -> &'static str {
     name.trim_end_matches('_')
 }
 
+/// Catalog inline structs, then the message-level structs a union names;
+/// `WireTy::Inline` indexes this order.
+fn all_structs() -> impl Iterator<Item = &'static &'static InlineMeta> {
+    ALL_INLINE_STRUCTS.iter().chain(ALL_MESSAGE_STRUCTS)
+}
+
 struct Index {
     enums: HashMap<&'static str, usize>,
     unions: HashMap<&'static str, usize>,
@@ -115,8 +128,7 @@ impl Index {
                 .enumerate()
                 .map(|(i, u)| (u.name, i))
                 .collect(),
-            inlines: ALL_INLINE_STRUCTS
-                .iter()
+            inlines: all_structs()
                 .enumerate()
                 .map(|(i, s)| (s.name, i))
                 .collect(),
@@ -157,6 +169,7 @@ impl Index {
             "BindRef" => WireTy::BindRef,
             "StatePath" => WireTy::StatePath,
             "PathSegment" => WireTy::PathSegment,
+            "Value" => WireTy::Value,
             _ => WireTy::Plain,
         })
     }
@@ -229,8 +242,7 @@ impl Plans {
                 UnionPlan { variants }
             })
             .collect();
-        let inlines = ALL_INLINE_STRUCTS
-            .iter()
+        let inlines = all_structs()
             .map(|s| index.field_plans(s.fields))
             .collect();
         let components = ALL_COMPONENTS
@@ -245,6 +257,19 @@ impl Plans {
                 .expect("BindRef variant in META");
             (u64::from(v.discriminant), u64::from(v.fields[0].key))
         };
+        let handler = &tentaflow_sdk_spec::protocol::ui::handler::Handler::META;
+        let handler_client = (
+            ALL_WIRE_UNIONS
+                .iter()
+                .position(|u| u.name == handler.name)
+                .expect("Handler in ALL_WIRE_UNIONS"),
+            handler
+                .variants
+                .iter()
+                .find(|v| v.rust_name == "Client")
+                .map(|v| u64::from(v.discriminant))
+                .expect("Handler::Client in META"),
+        );
         Plans {
             enums,
             unions,
@@ -252,6 +277,7 @@ impl Plans {
             components,
             bind_literal: bind_variant("Literal"),
             bind_bound: bind_variant("Bound"),
+            handler_client,
         }
     }
 }
@@ -268,7 +294,7 @@ mod tests {
         let fields = ALL_COMPONENTS
             .iter()
             .flat_map(|c| c.fields.iter())
-            .chain(ALL_INLINE_STRUCTS.iter().flat_map(|s| s.fields.iter()))
+            .chain(all_structs().flat_map(|s| s.fields.iter()))
             .chain(
                 ALL_WIRE_UNIONS
                     .iter()

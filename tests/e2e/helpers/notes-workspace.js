@@ -1,12 +1,12 @@
 // =============================================================================
 // File: tests/e2e/helpers/notes-workspace.js
-// Description: Shared helpers of the Notes N3 browser specs
-//              (notes-workspace, notes-folders-trash, notes-wikilinks-fts and
-//              the specs migrated to the N3 workspace): opening the panel,
-//              reading the note list, the tab strip and the editor as the user
-//              sees them, and preparing the addon database of a STOPPED node
-//              (synthetic notes, folders, the pre-N3 state before migration
-//              006) with the sqlite3 command line tool.
+// Description: Shared helpers of the Notes browser specs (the N3 workspace
+//              specs and the N4 editor specs): opening the panel, reading the
+//              note list, the tab strip and the collaborative editor
+//              (tf-rich-editor) as the user sees them, writing a title and a
+//              body the way a user does, and preparing the addon database of a
+//              STOPPED node (synthetic notes, folders, the pre-N3 state before
+//              migration 006) with the sqlite3 command line tool.
 // Example:
 //   await stopNode(proc);
 //   seedNotes(addonDb(PORT, addonId), syntheticNotes({ owner, count: 2000 }));
@@ -19,10 +19,16 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { expect } = require('@playwright/test');
-const { homeForPort } = require('./spawn');
+const zlib = require('zlib');
+const { homeForPort, startBinary, waitForServer } = require('./spawn');
 
 const SHELL = '.addon-app-shell';
-const NOTES_PERMISSIONS = ['ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info'];
+// N4: the editor is a collaborative room (`collab`) whose images are addon
+// files (`file.read`, `file.write`).
+const NOTES_PERMISSIONS = ['ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info', 'collab', 'file.read', 'file.write'];
+// The dashboard served from the working tree, so a spec sees the current
+// front end even when the binary was built before the last change to www/.
+const WWW_DIR = path.join(__dirname, '../../../tentaflow-core/www');
 const MIGRATIONS_DIR = path.join(__dirname, '../../../tentaflow-core/addons/notes/migrations');
 const I18N_DIR = path.join(__dirname, '../../../tentaflow-core/addons/notes/i18n');
 const tables = new Map();
@@ -39,18 +45,88 @@ async function text(page, key, args = {}) {
 
 const tid = (page, id) => page.locator(`${SHELL} [data-testid="${id}"]`).first();
 const cid = (page, id) => page.locator(`${SHELL} [data-component-id="${id}"]`).first();
-const titleBox = (page) => page.locator(`${SHELL} [data-testid="note-title"] textarea`);
-const contentBox = (page) => page.locator(`${SHELL} [data-testid="note-content"] textarea`);
+const EDITOR = `${SHELL} tf-rich-editor`;
+const titleBox = (page) => page.locator(`${EDITOR} .tf-rich-editor__title-content`).first();
+const contentBox = (page) => page.locator(`${EDITOR} .tf-rich-editor__content`).first();
 const NOTE_LIST = `${SHELL} [data-testid="ws-note-list"]`;
 const listRow = (page, noteId) => page.locator(`${NOTE_LIST} .tf-list-item[data-key="${noteId}"]`);
 const tabItem = (page, id) => page.locator(`${SHELL} [data-testid="ws-tab-strip"] .tf-list-item[data-key="${id}"]`);
 
-// Writes the body as a user does: typing, then leaving the field. The
-// editor's debounced save goes out on its own, or at once on a switch.
+// Replaces the text of one editable (title or body) as a user does: click,
+// select all of that editor, type. The editor saves on its own (every
+// keystroke is a room update); nothing is "left" to commit it.
+async function replaceText(page, box, value) {
+  await box.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  if (value === '') await page.keyboard.press('Backspace');
+  else await page.keyboard.insertText(value);
+}
+
+// The end of the focused editable. WebKit on macOS ignores Meta+End (it
+// scrolls), Meta+ArrowDown is the platform's "end of document" in both
+// engines.
+const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
+
+async function setTitle(page, value) {
+  await replaceText(page, titleBox(page), value);
+}
+
+// The body as plain text (one paragraph): replaced in the visual editor.
 async function saveBody(page, value) {
-  const box = page.locator(`${SHELL} [data-testid="note-content"] textarea`);
-  await box.fill(value);
-  await box.press('Tab');
+  await replaceText(page, contentBox(page), value);
+  await waitSaved(page);
+}
+
+// Save state of the open note (`saved`, `saving`, `unsaved`, `offline`,
+// `connecting`), as the editor keeps it for its status row.
+async function saveState(page) {
+  return page.evaluate((sel) => document.querySelector(`${sel} .tf-rich-editor__save-state`)?.dataset.state ?? null, EDITOR);
+}
+
+async function waitSaved(page, timeout = 15_000) {
+  await expect.poll(() => saveState(page), { timeout, message: 'the note never reached "saved"' }).toBe('saved');
+}
+
+// Mode switch of the status row: visual | source | reading.
+async function setMode(page, mode) {
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.locator(`${EDITOR} .tf-rich-editor__status .tf-seg-opt[data-value="${mode}"]`).first().click();
+}
+
+// Writes the whole body as markdown through the source mode (tf-code-editor),
+// the way a user pastes a prepared text there, and returns to the visual mode.
+async function writeMarkdown(page, md) {
+  await setMode(page, 'source');
+  const code = page.locator(`${EDITOR} tf-code-editor`).first();
+  await code.waitFor({ timeout: 20_000 });
+  await page.waitForFunction((sel) => document.querySelector(`${sel} tf-code-editor`)?.readOnly === false, EDITOR, { timeout: 20_000 });
+  await page.evaluate(({ sel, text }) => {
+    const e = document.querySelector(`${sel} tf-code-editor`);
+    e.focus();
+    e.setSelection({ line: 0, ch: 0 }, { line: 1e6, ch: 0 });
+    e.replaceSelection(text);
+  }, { sel: EDITOR, text: md });
+  await setMode(page, 'visual');
+  await expect(contentBox(page)).toBeVisible({ timeout: 20_000 });
+  await waitSaved(page);
+}
+
+// A tab of the context panel of an editable note (`links`, `toc`, `graph`,
+// `info`; folder and tags are under `info`).
+async function ctxTab(page, id) {
+  await tid(page, 'ws-ctx-tabs').locator(`[role="tab"][data-tab-id="${id}"]`).click();
+}
+
+// "Do kosza" of the open note: the menu of its meta row (owner only). The
+// move asks first (plan N3 C.5) in the workspace dialog; returns its confirm
+// button for the caller to click.
+async function trashOpenNote(page) {
+  const menu = tid(page, 'ws-meta-menu');
+  await menu.locator('tf-button').first().click();
+  await menu.locator('tf-menu-item[action="trash"]').click();
+  const dialog = page.locator('[data-testid="ws-dialog-modal"]').first();
+  await expect(dialog, 'moving a note to the trash did not ask for confirmation').toHaveAttribute('open', /.*/, { timeout: 5_000 });
+  return page.locator('[data-testid="ws-dlg-submit"]').first();
 }
 
 async function openNotes(page, addonId) {
@@ -96,17 +172,23 @@ async function tabsView(page) {
   }, SHELL);
 }
 
-// The editor as shown: title and body of the open note (null = no editor).
+// The editor as shown: title and body text of the open note (null = no
+// editor). The body is the text of its blocks joined by newlines.
 async function editorView(page) {
-  return page.evaluate((shell) => {
-    const val = (id) => {
-      const host = document.querySelector(`${shell} [data-testid="${id}"]`);
-      if (!host || !host.isConnected || host.getClientRects().length === 0) return null;
-      const ta = host.querySelector('textarea');
-      return ta ? ta.value : (host.value ?? null);
-    };
-    return { title: val('note-title'), content: val('note-content') };
-  }, SHELL);
+  return page.evaluate((sel) => {
+    const host = document.querySelector(sel);
+    if (!host || !host.isConnected || host.getClientRects().length === 0) return { title: null, content: null };
+    const title = host.querySelector('.tf-rich-editor__title-content');
+    const body = host.querySelector('.tf-rich-editor__content');
+    const blocks = body ? [...body.children].map((b) => b.textContent) : null;
+    return { title: title ? title.textContent : null, content: blocks ? blocks.join('\n').trim() : null };
+  }, EDITOR);
+}
+
+// The note as the node materialized it (note_view, written by Core from the
+// room): title and canonical markdown.
+function noteView(db, noteId) {
+  return sqlite(db, `SELECT title, content FROM note_view WHERE note_id = ${q(noteId)};`, { json: true })[0] ?? null;
 }
 
 // Which pane of the stage is shown: note | search | graph | none | multi.
@@ -256,6 +338,116 @@ async function waitIndexed(db, { timeoutMs = 300_000 } = {}) {
   }
 }
 
+// ----- a node for one spec file ------------------------------------------------
+
+// A node with an empty storage root and database, the Notes addon installed
+// with `permissions`, and the `users` created (admin role, directory names).
+// `seed(db, ids)` runs on the STOPPED node with the addon database path and
+// the user ids by username (admin included), then the node starts again.
+async function freshNotesNode(browser, { port, label, permissions = NOTES_PERMISSIONS, users = [], seed = null, rustLog = 'warn' }) {
+  const db = `/tmp/e2e-${label}-${port}.db`;
+  fs.rmSync(homeForPort(port), { recursive: true, force: true });
+  const start = (keepDb) => startBinary({ port, db, keepDb, rustLog, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  let proc = start(false);
+  await waitForServer(port, 90_000);
+  const { loginAsAdmin } = require('./auth');
+  const { installAddonInstance } = require('./addon-setup');
+  const page = await browser.newPage({ ignoreHTTPSErrors: true });
+  await loginAsAdmin(page, { port });
+  const addonId = await installAddonInstance(page, { packageId: 'notes', displayName: `Notatki ${label}`, permissions });
+  for (const u of users) {
+    const created = await page.evaluate(async (user) => {
+      const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+      return ApiBinary.action('iamCreateUserRequest', {
+        username: user.username, password: user.password, displayName: user.displayName, email: '', role: 'admin', groupIds: [],
+      });
+    }, u);
+    if (!created?.userId) throw new Error(`user ${u.username} not created: ${JSON.stringify(created)}`);
+  }
+  await page.close();
+  if (seed) {
+    await stopNode(proc);
+    const ids = Object.fromEntries(['admin', ...users.map((u) => u.username)].map((name) => [name, userId(db, name)]));
+    await seed(addonDb(port, addonId), ids);
+    proc = start(true);
+    await waitForServer(port, 90_000);
+  }
+  return { proc, addonId, db, restart: () => start(true) };
+}
+
+// ----- images ------------------------------------------------------------------
+
+// A deterministic PNG of `w` x `h` pixels: a colour gradient, so a scaled or
+// cropped rendering is visible in a screenshot.
+function pngBytes(w = 320, h = 200) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * (w * 3 + 1);
+    for (let x = 0; x < w; x += 1) {
+      raw[row + 1 + x * 3] = Math.round((x / w) * 255);
+      raw[row + 2 + x * 3] = Math.round((y / h) * 255);
+      raw[row + 3 + x * 3] = 160;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// Pastes `bytes` as an image file into the body at the caret, as the
+// clipboard of a screenshot tool delivers it.
+async function pasteImage(page, bytes, name = 'obraz.png') {
+  await page.evaluate(({ sel, data, name }) => {
+    const file = new File([new Uint8Array(data)], name, { type: 'image/png' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const target = document.querySelector(`${sel} .tf-rich-editor__content`);
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, { sel: EDITOR, data: [...bytes], name });
+}
+
+// ----- foreign hosts --------------------------------------------------------------
+
+// Records every request of `context` whose host is not the node's: a font,
+// an image or a script from anywhere else is a privacy leak (plan C.7, P8d).
+function watchForeignRequests(context, port) {
+  const foreign = [];
+  context.on('request', (req) => {
+    const url = req.url();
+    if (/^(data|blob):/.test(url)) return;
+    let host = '';
+    try { host = new URL(url).host; } catch { return; }
+    if (host !== `127.0.0.1:${port}`) foreign.push(url);
+  });
+  return foreign;
+}
+
 // ----- synthetic data ------------------------------------------------------
 
 const WORDS = ['projekt', 'spotkanie', 'budżet', 'klient', 'raport', 'zadanie', 'plan', 'notatka', 'pomysł', 'termin',
@@ -304,7 +496,10 @@ function stats(samples) {
 }
 
 module.exports = {
+  DOC_END,
   SHELL,
+  EDITOR,
+  WWW_DIR,
   NOTES_PERMISSIONS,
   NOTE_LIST,
   TOKENS,
@@ -316,6 +511,15 @@ module.exports = {
   listRow,
   tabItem,
   saveBody,
+  setTitle,
+  replaceText,
+  saveState,
+  waitSaved,
+  setMode,
+  writeMarkdown,
+  noteView,
+  trashOpenNote,
+  ctxTab,
   openNotes,
   waitNotes,
   listView,
@@ -329,6 +533,10 @@ module.exports = {
   seedNotes,
   rebuildBeforeN3,
   waitIndexed,
+  freshNotesNode,
+  pngBytes,
+  pasteImage,
+  watchForeignRequests,
   syntheticNotes,
   fold,
   stats,

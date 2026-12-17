@@ -38,6 +38,7 @@ fn sample_text() -> Component {
         max_lines: Some(3),
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component("txt-1")
     .expect("Text into_component")
@@ -205,6 +206,7 @@ fn panel_shell_built_from_typed_bindings_round_trips() {
             cache_policy: CachePolicy::TtlSeconds { value: 60 },
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
+            owner: None,
         }],
         initial_state: vec![StateEntry {
             path: state_path("count"),
@@ -217,6 +219,8 @@ fn panel_shell_built_from_typed_bindings_round_trips() {
         i18n: None,
         shortcuts: Vec::new(),
         palette: None,
+        client: None,
+        client_unavailable: None,
     });
 
     let bytes = encode(&payload);

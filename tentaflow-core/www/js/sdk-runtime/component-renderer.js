@@ -34,6 +34,10 @@ import {
   SCROLLCONTAINER_TAG, renderScrollContainer,
 } from './form-search-scroll-renderer.js';
 import { SPLIT_TAG, renderSplit, updateSplit } from './layout-containers-renderers.js';
+import { defer, inTransaction } from './apply-transaction.js';
+import { I18n } from '../i18n.js';
+import { DisplayError } from './ui-limits.js';
+import { guarded, withGuard } from './display-guard.js';
 
 // =============================================================================
 // Public registry - per-tag rendererzy
@@ -85,6 +89,10 @@ const TAG_UPDATERS = new Map();
 /// asks the caller to replace the element. A tag without an updater is always
 /// replaced. `ctx` is the render context plus `rehost(component)` and
 /// `reconcileChildren(parentEl, prevChildren, nextChildren)`.
+/// `updateFn.plan(prev, next, el)`, when set, is the part of an update a
+/// commit runs at the member's position, before the update itself waits for
+/// the commit to hold: building what `next` shows from the store (a Tabs
+/// template instance), with rollback-safe changes only.
 export function registerComponentUpdater(tag, updateFn) {
   if (!Number.isInteger(tag) || tag < 0 || tag > 0xFFFF) {
     throw new TypeError('registerComponentUpdater: tag must be u16');
@@ -117,21 +125,6 @@ export function rehostUpdate(_prev, next, _el, ctx) {
 /// other change declines, and the element is rendered anew.
 export function sameFieldsUpdate(prev, next) {
   return fieldMapEqualExcept(prev.fields, next.fields, undefined);
-}
-
-/// Updater for a component whose children live under `childKey` inside
-/// `childParent(el)`: with every other field equal the shell stays and the
-/// children are reconciled by id; a changed shell declines.
-export function childrenUpdate(childKey, childParent) {
-  return (prev, next, el, ctx) => {
-    if (typeof ctx.reconcileChildren !== 'function') return false;
-    if (!fieldMapEqualExcept(prev.fields, next.fields, childKey)) return false;
-    const parent = childParent(el);
-    const prevChildren = readField(prev.fields, childKey) ?? [];
-    const nextChildren = readField(next.fields, childKey) ?? [];
-    if (!parent || !Array.isArray(prevChildren) || !Array.isArray(nextChildren)) return false;
-    return ctx.reconcileChildren(parent, prevChildren, nextChildren);
-  };
 }
 
 /// JSON text of a decoded wire value for an equality check: an i64/u64 past
@@ -195,14 +188,18 @@ const _responsiveInjectedHashes = new Set();
 /// the same hash are no-ops (dedup on content). Called by the layout container
 /// renderers via `ctx` after they set `data-responsive="<hash>"` on the element.
 export function injectResponsiveCss(hash, cssText) {
-  if (_responsiveInjectedHashes.has(hash)) return;
-  _responsiveInjectedHashes.add(hash);
-  if (!_responsiveStyleEl) {
-    _responsiveStyleEl = document.createElement('style');
-    _responsiveStyleEl.setAttribute('data-sdk-responsive', '');
-    (document.head || document.documentElement).appendChild(_responsiveStyleEl);
-  }
-  _responsiveStyleEl.appendChild(document.createTextNode(cssText));
+  // A rule belongs to the page: inside a commit it is added once the commit
+  // holds, never for a render that is rolled back.
+  defer(() => {
+    if (_responsiveInjectedHashes.has(hash)) return;
+    _responsiveInjectedHashes.add(hash);
+    if (!_responsiveStyleEl) {
+      _responsiveStyleEl = document.createElement('style');
+      _responsiveStyleEl.setAttribute('data-sdk-responsive', '');
+      (document.head || document.documentElement).appendChild(_responsiveStyleEl);
+    }
+    _responsiveStyleEl.appendChild(document.createTextNode(cssText));
+  });
 }
 
 /// Test helper - drops the shared responsive stylesheet and the dedup set so a
@@ -233,7 +230,16 @@ export class ComponentRenderer {
   /// @param {object=} opts.i18n - `{ locale, texts }` from PanelShell.i18n.
   /// @param {Array|Map=} opts.templates - PanelShell.templates
   ///   (`[{ id, root }]`) or a Map id -> root Component.
-  constructor({ store, eventDispatcher, locale, runLocal, collections, i18n, templates } = {}) {
+  /// @param {object=} opts.docs - the panel's PanelDocs (lib/collab/doc-panel.js):
+  ///   documents a `RichEditor.doc_id` opens from the browser.
+  /// @param {function=} opts.onActionSent - `(actionId, cb) => unsubscribe`;
+  ///   cb gets `{ intent, panelEpoch }` of each call of that action sent.
+  /// @param {function=} opts.onActionOutcome - `(intent, cb) => unsubscribe`;
+  ///   cb gets the outcome of that one call.
+  constructor({
+    store, eventDispatcher, locale, runLocal, collections, i18n, templates, resyncPanel, degrade, slotTrees,
+    docs, onActionSent, onActionOutcome,
+  } = {}) {
     if (!store || typeof store.subscribe !== 'function') {
       throw new TypeError('ComponentRenderer: store must be a StateStore');
     }
@@ -251,6 +257,21 @@ export class ComponentRenderer {
     this.locale = locale;
     this.runLocal = runLocal ?? null;
     this.collections = collections ?? null;
+    // Rebuilds the panel from the addon (PanelClose + PanelOpen): the one way
+    // a component gets resources only the addon opens, such as a collab handle.
+    this.resyncPanel = typeof resyncPanel === 'function' ? resyncPanel : null;
+    // A live panel: a component rendered after its commit (a list row, a
+    // template shown later) that cannot be displayed becomes a placeholder
+    // instead of failing the panel (`render`).
+    this.degrade = degrade === true;
+    // `{ adopt(el), release(el) }`: the panel's slot registry, told about a
+    // tree a component builds or drops by itself (a Tabs template) so that a
+    // later member of the same Batch finds its slots.
+    this.slotTrees = slotTrees ?? null;
+    this.docs = docs ?? null;
+    const none = () => () => {};
+    this.onActionSent = typeof onActionSent === 'function' ? onActionSent : none;
+    this.onActionOutcome = typeof onActionOutcome === 'function' ? onActionOutcome : none;
     this.i18n = i18n ?? null;
     this.templates = toTemplateMap(templates);
     // Renderers read through this scope: it carries the i18n table and the
@@ -263,13 +284,102 @@ export class ComponentRenderer {
     // element. `attrs`/`classes` are what the renderer wrote on the element,
     // so a rehost can drop the ones the new component no longer sets.
     this._records = new WeakMap();
+    // Degraded element -> the placeholder shown in its place (`shown`).
+    this._replaced = new WeakMap();
+  }
+
+  /// The element on the page for `el`: its placeholder once it degraded.
+  /// Whoever holds a rendered element (a slot's plan, a template instance)
+  /// places and hides what this returns, so a component that degraded
+  /// before it was attached, or while it was hidden, stays where it stood.
+  shown(el) {
+    let current = el;
+    while (this._replaced.has(current)) current = this._replaced.get(current);
+    return current;
+  }
+
+  /// Shows `comp` where `el` stood once `el` degraded earlier in the same
+  /// flush: what shows there now is rendered anew from `comp`, exactly as
+  /// a commit planned against the placeholder would. Returns the element.
+  renew(el, comp) {
+    const current = this.shown(el);
+    const fresh = this.render(comp);
+    this.slotTrees?.release(current);
+    this.destroy(current);
+    this._replaced.set(current, fresh);
+    if (current.parentNode) current.replaceWith(fresh);
+    return fresh;
   }
 
   /// Renders a `Component` to DOM and returns its root `Element`.
   /// `destroy(element)` frees every store subscription and DOM listener of
   /// the element and its subtree. `opts.store` renders against another store
   /// scope (a template instance).
+  ///
+  /// The error boundary of a live panel (`degrade`): outside a commit the
+  /// data already arrived and was committed, so a component that cannot be
+  /// displayed shows a placeholder in its place and the rest stays. Inside a
+  /// commit a malformed tree still fails (and rolls back) the commit, but a
+  /// value the catalog allows and only this renderer cannot show
+  /// (DisplayError) degrades there too: Core accepted it, so a resync would
+  /// bring it back.
   render(component, opts = {}) {
+    try {
+      return this._render(component, opts);
+    } catch (err) {
+      if (!this._degrades(err)) throw err;
+      return this._placeholder(component, err);
+    }
+  }
+
+  _degrades(err) {
+    return this.degrade && (!inTransaction() || err instanceof DisplayError);
+  }
+
+  /// The boundary of `component` after its render: a DisplayError of a
+  /// callback it registered (subscriber, effect) replaces its element with
+  /// the placeholder once the commit holds, or at once outside one.
+  _guard(component) {
+    const renderer = this;
+    return {
+      component,
+      element: null,
+      degrade(err) {
+        const el = this.element;
+        if (!renderer.degrade || el == null) return false;
+        const shown = this.component;
+        defer(() => renderer._degradeElement(el, shown, err));
+        return true;
+      },
+    };
+  }
+
+  _degradeElement(el, component, err) {
+    if (!this._records.has(el)) return;
+    const placeholder = this._placeholder(component, err);
+    // A hidden instance (an inactive tab's template) stays hidden.
+    if (el.hasAttribute('hidden')) placeholder.setAttribute('hidden', '');
+    this._replaced.set(el, placeholder);
+    this.slotTrees?.release(el);
+    this.destroy(el);
+    if (el.parentNode) el.replaceWith(placeholder);
+  }
+
+  _placeholder(component, err) {
+    const tag = typeof component?.tag === 'number' ? `0x${component.tag.toString(16).padStart(4, '0')}` : '?';
+    const id = typeof component?.id === 'string' ? component.id : '';
+    // Ids and lengths only: the message may quote the addon's data.
+    warnOnce(`degraded:${tag}:${id}`, `[component-renderer] component ${tag} '${id}' cannot be displayed `
+      + `(${err?.name ?? 'Error'}, message length ${String(err?.message ?? '').length})`);
+    const el = document.createElement('tf-empty-state');
+    el.setAttribute('icon', 'alert');
+    el.setAttribute('badge', '');
+    el.setAttribute('message', I18n.t('addon.component_failed'));
+    el.setAttribute('data-tf-degraded', '');
+    return el;
+  }
+
+  _render(component, opts) {
     assertComponent(component, 'ComponentRenderer.render');
     const tagHandler = TAG_HANDLERS.get(component.tag);
     if (!tagHandler) {
@@ -288,10 +398,13 @@ export class ComponentRenderer {
     const childElements = [];
     const ctx = this._makeCtx(store, own, null, childElements);
     const tracked = TAG_UPDATERS.has(component.tag);
+    const guard = this._guard(component);
     let element;
     let writes = null;
+    RENDERING.push(ctx);
     try {
-      element = tagHandler(component, ctx);
+      element = withGuard(guard, () => tagHandler(component, ctx));
+      guard.element = element;
       if (!(element instanceof globalThis.Element)) {
         throw new TypeError(
           `ComponentRenderer: renderer for tag 0x${component.tag.toString(16)} did not return an Element`
@@ -308,12 +421,15 @@ export class ComponentRenderer {
       const visibleScope = createCleanupScope();
       common.push(() => visibleScope.dispose());
       commonCtx.visibleScope = visibleScope;
-      applyCommonAttributes(element, component, commonCtx);
-      // Bindings first: a `two_way` listener tags the event's bound edit,
-      // which the component's own handler for the same event then carries.
-      applyBindings(element, component, commonCtx);
-      const handlers = applyEventHandlers(element, component, commonCtx);
+      const handlers = withGuard(guard, () => {
+        applyCommonAttributes(element, component, commonCtx);
+        // Bindings first: a `two_way` listener tags the event's bound edit,
+        // which the component's own handler for the same event then carries.
+        applyBindings(element, component, commonCtx);
+        return applyEventHandlers(element, component, commonCtx);
+      });
       this._records.set(element, {
+        guard,
         own,
         common,
         handlers,
@@ -329,8 +445,28 @@ export class ComponentRenderer {
       }
       for (const childEl of childElements) this.destroy(childEl);
       throw err;
+    } finally {
+      RENDERING.pop();
     }
     return element;
+  }
+
+  /// Whether `update` may patch `el` (showing `prev`) toward `next` before
+  /// its updater runs: same tag with an updater, same id, a11y, bind and
+  /// test_id, visibility differing at most in the path `visible` binds, and
+  /// the same set of handled events. A Batch's commit plan asks this before
+  /// it keeps an element.
+  updatable(prev, next, el) {
+    if (prev.tag !== next.tag) return false;
+    const record = this._records.get(el);
+    if (!TAG_UPDATERS.has(next.tag) || !record) return false;
+    if (prev.id !== next.id) return false;
+    if (!deepEqual(prev.a11y ?? null, next.a11y ?? null)) return false;
+    const visibleChanged = !deepEqual(prev.visibility ?? null, next.visibility ?? null);
+    if (visibleChanged && !onlyVisibleDiffers(prev.visibility, next.visibility)) return false;
+    if (!deepEqual(prev.bind ?? null, next.bind ?? null)) return false;
+    if ((prev.test_id ?? null) !== (next.test_id ?? null)) return false;
+    return sameHandlerKinds(record.handlers, next.handlers);
   }
 
   /// Patches `el` (showing `prev`) toward `next` in place. Returns true when
@@ -340,24 +476,29 @@ export class ComponentRenderer {
   /// of handled events, or an updater that declined. `hooks` supplies
   /// `reconcileChildren` for containers.
   update(prev, next, el, hooks = {}) {
-    if (prev.tag !== next.tag) return false;
+    if (!this.updatable(prev, next, el)) return false;
     const updater = TAG_UPDATERS.get(next.tag);
     const record = this._records.get(el);
-    if (!updater || !record) return false;
-    if (prev.id !== next.id) return false;
-    if (!deepEqual(prev.a11y ?? null, next.a11y ?? null)) return false;
     const visibleChanged = !deepEqual(prev.visibility ?? null, next.visibility ?? null);
-    if (visibleChanged && !onlyVisibleDiffers(prev.visibility, next.visibility)) return false;
-    if (!deepEqual(prev.bind ?? null, next.bind ?? null)) return false;
-    if ((prev.test_id ?? null) !== (next.test_id ?? null)) return false;
-    if (!sameHandlerKinds(record.handlers, next.handlers)) return false;
     validateFragmentTree(next, 'ComponentRenderer.update');
 
     const childElements = [];
     const ctx = this._makeCtx(record.store, record.own, el, childElements);
     ctx.rehost = (component) => this._rehost(el, component, record);
     ctx.reconcileChildren = hooks.reconcileChildren ?? null;
-    if (!updater(prev, next, el, ctx)) return false;
+    record.guard.component = next;
+    // A value the updater cannot show: while a commit is planned (a trial
+    // on a copy) the update declines and the member renders `next` anew,
+    // which shows the placeholder. Once the commit holds, the plan is fixed:
+    // the element itself degrades in place, and its plan stays valid.
+    try {
+      if (!withGuard(record.guard, () => updater(prev, next, el, ctx))) return false;
+    } catch (err) {
+      if (!(err instanceof DisplayError)) throw err;
+      if (inTransaction() || !this.degrade) return false;
+      this._degradeElement(el, next, err);
+      return true;
+    }
     // A visibility bound to another path (a per-note flag) is rebound on the
     // same element; the element itself stays.
     if (visibleChanged) {
@@ -370,6 +511,14 @@ export class ComponentRenderer {
       record.handlers.get(kind).handler = handler;
     }
     return true;
+  }
+
+  /// Runs the planning part of the update of `el` toward `next` (see
+  /// `registerComponentUpdater`); a commit calls it where its member stands.
+  plan(prev, next, el) {
+    const plan = TAG_UPDATERS.get(next.tag)?.plan;
+    const record = this._records.get(el);
+    if (typeof plan === 'function' && record) withGuard(record.guard, () => plan(prev, next, el));
   }
 
   /// Re-runs the tag renderer of `component` on `el` (renderers honour
@@ -394,7 +543,13 @@ export class ComponentRenderer {
     const stylesBefore = styleProperties(el);
     const writes = { attrs: new Set(), classes: null };
     const ctx = this._makeCtx(record.store, record.own, el, []);
-    const result = trackWrites(el, writes, () => tagHandler(component, ctx));
+    RENDERING.push(ctx);
+    let result;
+    try {
+      result = withGuard(record.guard, () => trackWrites(el, writes, () => tagHandler(component, ctx)));
+    } finally {
+      RENDERING.pop();
+    }
     if (result !== el) {
       throw new Error(
         `ComponentRenderer: renderer for tag 0x${component.tag.toString(16)} ignored ctx.host`
@@ -421,6 +576,21 @@ export class ComponentRenderer {
       host,
       cleanups,
       registerCleanup: (fn) => cleanups.push(fn),
+      // Work that reaches outside the element (a device, the network, a
+      // timer, an observer, focus, the clipboard): inside a commit it runs
+      // once the commit holds, never for a rendered tree that is rolled
+      // back or destroyed first; outside a commit it runs now. A function it
+      // returns is the element's cleanup.
+      effect: (fn) => {
+        let cancelled = false;
+        cleanups.push(() => { cancelled = true; });
+        const run = guarded(fn);
+        defer(() => {
+          if (cancelled) return;
+          const cleanup = run();
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
+        });
+      },
       renderChild: (child) => {
         // A child's cleanups stay on the child element (per-element
         // ownership), so `destroy(root)` walks the DOM subtree and a reconcile
@@ -430,9 +600,23 @@ export class ComponentRenderer {
         return childEl;
       },
       renderTemplate: (templateId, item) => this.renderTemplate(templateId, item, store),
+      adoptSlots: (el, into) => this.slotTrees?.adopt(el, into),
+      releaseSlots: (el) => this.slotTrees?.release(el),
+      // Whether a component in the tree at `el` (trees adopted into it
+      // included) shows a placeholder. Without a slot registry there are no
+      // adopted trees, and the element's own tree is the whole of it.
+      degradedWithin: (el) => {
+        if (this.slotTrees?.degraded) return this.slotTrees.degraded(el);
+        const shown = this.shown(el);
+        return shown.hasAttribute('data-tf-degraded') || shown.querySelector('[data-tf-degraded]') != null;
+      },
       runLocal: (handler, detail, opts) => this.runLocalHandler(handler, detail, opts),
       readField: (fields, key) => readField(fields, key),
       formatValue: (value, fmt) => formatValue(value, fmt, this.locale),
+      resyncPanel: this.resyncPanel,
+      docs: this.docs,
+      onActionSent: this.onActionSent,
+      onActionOutcome: this.onActionOutcome,
     };
     return ctx;
   }
@@ -442,13 +626,18 @@ export class ComponentRenderer {
   /// `__item` bindings. Returns `{ element, setItem, item, destroy }`.
   renderTemplate(templateId, item, baseStore = this.renderStore) {
     const root = this.templates.get(templateId);
-    if (!root) {
-      throw new Error(`ComponentRenderer: unknown template '${templateId}'`);
-    }
     const scope = createStoreScope(baseStore, { item });
-    const element = this.render(root, { store: scope.store });
+    let element;
+    if (root) {
+      element = this.render(root, { store: scope.store });
+    } else {
+      const err = new Error(`ComponentRenderer: unknown template '${templateId}'`);
+      if (!this._degrades(err)) throw err;
+      element = this._placeholder({ id: templateId }, err);
+    }
+    const renderer = this;
     return {
-      element,
+      get element() { return renderer.shown(element); },
       get item() { return scope.item; },
       setItem: (next) => scope.setItem(next),
       destroy: () => this.destroy(element),
@@ -482,8 +671,12 @@ export class ComponentRenderer {
 
   /// Frees the store subscriptions and DOM listeners of `element` AND its
   /// whole DOM subtree (cleanups are per element, so the walk recurses).
-  /// Safe for detached nodes and idempotent.
+  /// Safe for detached nodes and idempotent. An element that degraded or
+  /// was rendered anew is freed with what shows in its place: whoever holds
+  /// the element it rendered first frees what is there now.
   destroy(element) {
+    const shown = this.shown(element);
+    if (shown !== element) this.destroy(shown);
     if (element instanceof globalThis.Element) {
       for (const child of Array.from(element.children)) {
         this.destroy(child);
@@ -501,6 +694,19 @@ export class ComponentRenderer {
       }
     }
   }
+}
+
+// The ctx of every tag renderer running now, innermost last.
+const RENDERING = [];
+
+/// `ctx.effect` of the component being rendered, for a helper that builds
+/// part of it without its ctx (an image of an avatar, an icon asset). Outside
+/// a render (a subscriber re-applying a value) it is `defer`: queued inside a
+/// commit, at once otherwise.
+export function renderEffect(fn) {
+  const ctx = RENDERING.at(-1);
+  if (ctx) ctx.effect(fn);
+  else defer(guarded(fn));
 }
 
 function toTemplateMap(templates) {
@@ -587,49 +793,86 @@ function instrument(el, attrs) {
 }
 
 // =============================================================================
-// Reconcile support - transparent container introspection
+// Reconcile support - containers
 // =============================================================================
 //
-// Reconcile (SlotManager) musi wiedzieć, dla których tagów root element to
-// "przezroczysty kontener": plain <div>, którego dzieci DOM odpowiadają 1:1
-// (po kolejności) dzieciom-komponentom z FieldMap, BEZ przeplatanych
-// wewnętrznych węzłów reaktywnych. Tylko dla takich tagów wolno reużyć
-// wrapper i zdiffować dzieci pozycyjnie - w przeciwnym razie field→DOM nie
-// jest 1:1 i diff rozjechałby strukturę.
-//
-// Wartość mapy to u8 key FieldMap, pod którym leży `Array<Component>` dzieci.
-// Świadomie wykluczamy:
-//   - Grid (0x0102)        - dzieci są w GridChild FieldMap + per-dziecko
-//                             inline style (nie 1:1 Component),
-//   - SectionCard/Collapsible/Accordion/Tooltip - header/divider/footer i
-//                             wewnętrzne węzły reaktywne psują 1:1,
-//   - wszystkie leafy interaktywne (Input/Textarea/Select/...) - własne
-//                             closures i wewnętrzny stan, których nie da się
-//                             odświeżyć bez ponownego uruchomienia renderera.
-const TRANSPARENT_CONTAINER_CHILD_KEY = Object.freeze(new Map([
-  [0x0101, 5], // Flex.children
-  [0x0103, 2], // Stack.children
-  [0x0104, 3], // Cluster.children
-  [0x0106, 8], // Card.children
-]));
+// A container is a component whose child components are shown one to one,
+// in order, by the element children of one element of it. It registers
+// `containerUpdater(childKey, ...)`; SlotManager plans every change through
+// the registered updaters, so whether an element is kept is decided in one
+// place for a single message and for a Batch.
 
-/// Zwraca u8 key dzieci dla przezroczystego kontenera, albo `undefined`
-/// jeśli tag nie jest reconcile'owalny po dzieciach. SlotManager używa tego
-/// żeby zdecydować, czy schodzić w dół (reuse wrappera) czy zrobić replace.
-export function transparentContainerChildKey(tag) {
-  return TRANSPARENT_CONTAINER_CHILD_KEY.get(tag);
+/// Updater for a container whose children live under `childKey`: the shell
+/// is rendered again on the same element without its children, then the
+/// children are reconciled by `ctx.reconcileChildren`, so focused descendants
+/// keep their nodes. Options describe where the children are:
+///   parent(el)          the element holding the child elements (default el)
+///   component(entry)    the child component of a list entry (default the
+///                       entry itself; Grid wraps each child in a GridChild)
+///   place(child, entry) applies what the entry says about its child's place
+///   rehost: false       the shell is not rendered again: a changed shell
+///                       declines (the element is rendered anew)
+/// The options are kept on the updater (`update.container`), so the commit
+/// plan of a Batch reads the children exactly as the update does.
+export function containerUpdater(childKey, opts = {}) {
+  const container = {
+    childKey,
+    parentOf: opts.parent ?? ((el) => el),
+    componentOf: opts.component ?? ((entry) => entry),
+    place: opts.place ?? null,
+  };
+  const update = (prev, next, el, ctx) => {
+    if (typeof ctx.reconcileChildren !== 'function') return false;
+    const prevEntries = readField(prev.fields, childKey) ?? [];
+    const nextEntries = readField(next.fields, childKey) ?? [];
+    if (!Array.isArray(prevEntries) || !Array.isArray(nextEntries)) return false;
+    if (opts.rehost === false) {
+      if (!fieldMapEqualExcept(prev.fields, next.fields, childKey)) return false;
+    } else {
+      ctx.rehost({ ...next, fields: next.fields.filter(([k]) => k !== childKey) });
+    }
+    const parent = container.parentOf(el);
+    if (!parent) return false;
+    const ok = ctx.reconcileChildren(
+      parent,
+      prevEntries.map(container.componentOf),
+      nextEntries.map(container.componentOf),
+    );
+    if (!ok) return false;
+    placeEntries(container, parent, nextEntries);
+    return true;
+  };
+  update.container = container;
+  return update;
 }
 
-/// Wyciąga uporządkowaną listę dzieci-komponentów z FieldMap kontenera.
-/// Zwraca `[]` gdy pole nieobecne. Zakłada, że `tag` jest przezroczystym
-/// kontenerem (caller sprawdził `transparentContainerChildKey`).
-export function readContainerChildren(component) {
-  const key = TRANSPARENT_CONTAINER_CHILD_KEY.get(component.tag);
-  if (key === undefined) return null;
-  const raw = readField(component.fields, key);
+/// Applies `container.place` to the children of `parent`, which show
+/// `entries` one to one.
+export function placeEntries(container, parent, entries) {
+  if (!container.place) return;
+  entries.forEach((entry, i) => container.place(parent.children[i], entry));
+}
+
+/// The container description of `tag` (`containerUpdater`), or `undefined`
+/// when the tag has none.
+export function containerOf(tag) {
+  return TAG_UPDATERS.get(tag)?.container;
+}
+
+/// The child list entries of a container component (`[]` when absent, null
+/// when it is not a list or `component` is no container).
+export function readContainerEntries(component) {
+  const container = containerOf(component.tag);
+  if (!container) return null;
+  const raw = readField(component.fields, container.childKey);
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return null;
-  return raw;
+  return Array.isArray(raw) ? raw : null;
+}
+
+/// The child components of a container component, in order.
+export function readContainerChildren(component) {
+  const entries = readContainerEntries(component);
+  return entries && entries.map(containerOf(component.tag).componentOf);
 }
 
 /// Strukturalne porównanie dwóch komponentów Z POMINIĘCIEM jednego field
@@ -777,12 +1020,10 @@ function assertComponent(c, ctx) {
 /// zacznie patchować DOM.
 export function validateFragmentTree(component, ctx) {
   assertComponent(component, ctx);
-  const childKey = TRANSPARENT_CONTAINER_CHILD_KEY.get(component.tag);
-  if (childKey === undefined) return;
-  const children = readField(component.fields, childKey);
-  if (children === undefined || children === null) return;
-  if (!Array.isArray(children)) {
-    throw new TypeError(`${ctx}: transparent container children must be Array<Component>`);
+  if (!containerOf(component.tag)) return;
+  const children = readContainerChildren(component);
+  if (children === null) {
+    throw new TypeError(`${ctx}: container children must be a list`);
   }
   for (const child of children) {
     validateFragmentTree(child, ctx);
@@ -1015,7 +1256,7 @@ const EVENT_KIND_WIRE = new Set([
   'play', 'pause', 'ended', 'loaded', 'stream_error', 'fullscreen',
   'stream_chunk',
   'row_click', 'row_double_click', 'selection_change', 'cell_click',
-  'cell_hover', 'item_click', 'marker_click', 'node_click', 'edge_click',
+  'cell_hover', 'item_click', 'item_aux_click', 'marker_click', 'node_click', 'edge_click',
   'zoom_end', 'pan_end', 'point_hover', 'range_select',
   'files_selected', 'upload_progress', 'upload_complete', 'upload_error',
   'step_change', 'step_click', 'expand', 'collapse',
@@ -1170,14 +1411,14 @@ function safeUrlValueOrNull(str) {
   try {
     u = new URL(stripped, 'http://_/');
   } catch {
-    throw new Error(`BindSpec.attr URL value rejected: ${str}`);
+    throw new DisplayError(`BindSpec.attr URL value rejected: ${str.length} chars`);
   }
   // Sprawdzamy parsed protocol - zawsze, niezależnie od scheme prefix'u
   // w raw input. Jeśli URL() użył base "http:" przez brak scheme'u, OK.
   // Jeśli explicite-podany scheme jest spoza allowlisty, throw.
   const rawHasScheme = /^[a-z][a-z0-9+.-]*:/i.test(stripped);
   if (rawHasScheme && !SAFE_URL_SCHEMES.has(u.protocol)) {
-    throw new Error(`unsafe URL scheme '${u.protocol}' in ${str}`);
+    throw new DisplayError(`unsafe URL scheme '${u.protocol}' in a bound attribute`);
   }
   return stripped;
 }

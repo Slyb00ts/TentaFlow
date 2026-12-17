@@ -36,9 +36,15 @@ const EMPTY_BATCH: usize = 50;
 /// plus a queued analysis run, which sees the mark and drops the note's
 /// vectors. Pure - tested on SQLite.
 pub fn trash_stmts(note_id: &str, deleted_at: i64, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>)> {
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, deleted_at);
+    let job = crate::analysis::stamp_job(stamp);
+    let (q, qp) = crate::analysis::enqueue_stmt(note_id, deleted_at, &stamp.node, &job);
     vec![
-        lww_update_stmt(note_id, &[Field::Trash(Some(deleted_at))], None, stamp, deleted_at),
+        lww_update_stmt(
+            note_id,
+            &[Field::Trash(Some(deleted_at))],
+            stamp,
+            deleted_at,
+        ),
         (q.to_string(), qp),
     ]
 }
@@ -48,9 +54,10 @@ pub fn trash_stmts(note_id: &str, deleted_at: i64, stamp: &Stamp) -> Vec<(String
 /// tested on SQLite.
 pub fn restore_stmts(note_id: &str, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>)> {
     let now = stamp.ms / 1000;
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, now);
+    let job = crate::analysis::stamp_job(stamp);
+    let (q, qp) = crate::analysis::enqueue_stmt(note_id, now, &stamp.node, &job);
     vec![
-        lww_update_stmt(note_id, &[Field::Trash(None)], None, stamp, now),
+        lww_update_stmt(note_id, &[Field::Trash(None)], stamp, now),
         (q.to_string(), qp),
     ]
 }
@@ -60,7 +67,9 @@ pub fn restore_stmts(note_id: &str, stamp: &Stamp) -> Vec<(String, Vec<SqlValue>
 /// replica); the trigger applies it unconditionally. Node-local derived rows
 /// go with the tombstone through its trigger. Pure - tested on SQLite.
 pub fn purge_stmts(note_id: &str, deleted_at: i64, purged_at: i64) -> Vec<(String, Vec<SqlValue>)> {
-    let (q, qp) = crate::analysis::enqueue_stmt(note_id, purged_at);
+    // Every node computes the same purge (same job); its cleanup is anyone's.
+    let job = format!("p:{deleted_at}:{purged_at}");
+    let (q, qp) = crate::analysis::enqueue_stmt(note_id, purged_at, "", &job);
     vec![
         (
             "INSERT OR IGNORE INTO note_purges (note_id, deleted_at, purged_at) VALUES (?, ?, ?)"
@@ -73,6 +82,13 @@ pub fn purge_stmts(note_id: &str, deleted_at: i64, purged_at: i64) -> Vec<(Strin
         ),
         (q.to_string(), qp),
     ]
+}
+
+/// Closes the open editors of notes that left the live set.
+fn revoke<'a>(note_ids: impl Iterator<Item = &'a String>) {
+    for note_id in note_ids {
+        crate::access::revoke_all(note_id);
+    }
 }
 
 /// Related-list panels showing these notes changed.
@@ -117,6 +133,8 @@ pub fn move_to_trash(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, 
         return Ok(done);
     }
     run_transaction(&stmts).map_err(|e| NotesError::internal("trash", e))?;
+    // A trashed note is read-only: open write handles must not keep going.
+    revoke(done.iter());
     bump_links(&done);
     Ok(done)
 }
@@ -151,7 +169,9 @@ pub fn restore(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, NotesE
         Some(crate::folders::owner_stamp(&ctx.user_id)?)
     };
     for f in &folders {
-        let Some(stamp) = folder_stamp.as_ref() else { break };
+        let Some(stamp) = folder_stamp.as_ref() else {
+            break;
+        };
         for stmt in crate::folders::restore_chain_stmts(&ctx.user_id, f, stamp)? {
             // Two notes of one folder share its chain; a statement twice in
             // one transaction would collide in the replication capture.
@@ -191,6 +211,7 @@ pub fn purge(ctx: &UserCtx, note_ids: &[String]) -> Result<Vec<String>, NotesErr
         return Ok(done);
     }
     run_transaction(&stmts).map_err(|e| NotesError::internal("purge", e))?;
+    revoke(done.iter());
     Ok(done)
 }
 
@@ -204,7 +225,10 @@ fn trashed_rows(rows: &[SqlRow]) -> Vec<(String, i64)> {
 /// Job body: purges every note in the acting user's trash, in batches. Each
 /// request names the trash event read here; a note restored meanwhile on
 /// another node is purged anyway, the same on every node.
-pub fn empty_trash(ctx: &UserCtx, progress: &mut dyn FnMut(usize, usize)) -> Result<usize, NotesError> {
+pub fn empty_trash(
+    ctx: &UserCtx,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<usize, NotesError> {
     let notes = trashed_rows(
         &sql_query(
             "SELECT id, deleted_at FROM notes WHERE owner_user_id = ? AND deleted_at IS NOT NULL \
@@ -225,6 +249,7 @@ pub fn empty_trash(ctx: &UserCtx, progress: &mut dyn FnMut(usize, usize)) -> Res
             .flat_map(|(id, deleted_at)| purge_stmts(id, *deleted_at, now))
             .collect();
         run_transaction(&stmts).map_err(|e| NotesError::internal("empty trash", e))?;
+        revoke(batch.iter().map(|(id, _)| id));
         progress((i * EMPTY_BATCH + batch.len()).min(total), total);
     }
     Ok(total)
@@ -261,7 +286,10 @@ pub fn retention_batch() {
     let node = match crate::node::node_id() {
         Ok(n) => n,
         Err(e) => {
-            log::warn(&format!("notes: trash retention without node id: {}", e.log_text()));
+            log::warn(&format!(
+                "notes: trash retention without node id: {}",
+                e.log_text()
+            ));
             return;
         }
     };
@@ -277,8 +305,12 @@ pub fn retention_batch() {
     if stmts.is_empty() {
         return;
     }
-    if let Err(e) = run_transaction(&stmts) {
-        log::warn(&format!("notes: trash retention purge failed: {}", e.log_text()));
+    match run_transaction(&stmts) {
+        Ok(()) => revoke(trashed_rows(&rows).iter().map(|(id, _)| id)),
+        Err(e) => log::warn(&format!(
+            "notes: trash retention purge failed: {}",
+            e.log_text()
+        )),
     }
 }
 
@@ -324,19 +356,35 @@ mod tests {
         )
         .unwrap();
         testdb::exec_all(&conn, &trash_stmts("n1", 100, &st(100_000, "a")));
-        assert_eq!(testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_fts"), 0);
+        assert_eq!(
+            testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_fts"),
+            0
+        );
         // Restoring brings word search back.
         testdb::exec_all(&conn, &restore_stmts("n1", &st(101_000, "a")));
-        assert_eq!(testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_fts"), 1);
+        assert_eq!(
+            testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_fts"),
+            1
+        );
         testdb::exec_all(&conn, &trash_stmts("n1", 102, &st(102_000, "a")));
         testdb::exec_all(&conn, &purge_stmts("n1", 102, 200));
         let (title, content, purged): (String, String, i64) = conn
-            .query_row("SELECT title, content, purged_at FROM notes WHERE id = 'n1'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+            .query_row(
+                "SELECT title, content, purged_at FROM notes WHERE id = 'n1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .unwrap();
         assert_eq!((title.as_str(), content.as_str(), purged), ("", "", 200));
-        for table in ["note_shares", "note_tags", "note_wikilinks", "note_title_norms", "note_title_aliases", "note_fts", "note_fts_keys"] {
+        for table in [
+            "note_shares",
+            "note_tags",
+            "note_wikilinks",
+            "note_title_norms",
+            "note_title_aliases",
+            "note_fts",
+            "note_fts_keys",
+        ] {
             assert_eq!(
                 testdb::scalar_i64(&conn, &format!("SELECT COUNT(*) FROM {table}")),
                 0,
@@ -344,22 +392,74 @@ mod tests {
             );
         }
         assert_eq!(
-            testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM analysis_queue WHERE note_id = 'n1'"),
+            testdb::scalar_i64(
+                &conn,
+                "SELECT COUNT(*) FROM analysis_queue WHERE note_id = 'n1'"
+            ),
             1
         );
         // A replicated save or restore stamped far in the future still
         // matches the row (no ordering gap) and changes nothing.
         let late = st(i64::MAX - 1, "zzz");
-        let save = crate::db::lww_update_stmt("n1", &[Field::Title("Wraca"), Field::Content("Wraca")], None, &late, 300);
+        let save = crate::db::lww_update_stmt(
+            "n1",
+            &[Field::Props("{}"), Field::Pinned(true)],
+            &late,
+            300,
+        );
         assert_eq!(testdb::exec(&conn, &save), 1);
         testdb::exec_all(&conn, &restore_stmts("n1", &late));
         assert_eq!(state(&conn, "n1"), (Some(102), Some(200), String::new()));
         // Each trash and the purge's share delete tell the reader; the owner
         // learns only of the purge.
         assert_eq!(
-            testdb::strings(&conn, "SELECT subject_type || ':' || subject_id FROM note_feed_removals ORDER BY seq"),
+            testdb::strings(
+                &conn,
+                "SELECT subject_type || ':' || subject_id FROM note_feed_removals ORDER BY seq"
+            ),
             vec!["user:u2", "user:u2", "user:u2", "owner:u1"]
         );
+    }
+
+    /// An attachment of a purged note stays a tombstone dated by the purge
+    /// whichever arrives first: Core's revive (an UPDATE clearing
+    /// `deleted_at`) before or after the purge request.
+    #[test]
+    fn a_purged_notes_attachment_is_never_revived() {
+        const REVIVE: &str =
+            "UPDATE attachments SET deleted_at = NULL, created_at = 50 WHERE id = 'f1'";
+        let deleted = |conn: &Connection| -> Option<i64> {
+            conn.query_row(
+                "SELECT deleted_at FROM attachments WHERE id = 'f1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        for revive_first in [false, true] {
+            let conn = testdb::migrated();
+            testdb::insert_note(&conn, "n1", "u1", "T", "x");
+            conn.execute_batch(
+                "INSERT INTO attachments (id, note_id, sha256, size, mime, mode, origin_node_id,
+                   author_user_id, created_at, deleted_at) VALUES ('f1', 'n1', 'aa', 1, 'image/png', 0,
+                   'a', 'u1', 1, 5);",
+            )
+            .unwrap();
+            testdb::exec_all(&conn, &trash_stmts("n1", 10, &st(10_000, "a")));
+            if revive_first {
+                conn.execute_batch(REVIVE).unwrap();
+            }
+            testdb::exec_all(&conn, &purge_stmts("n1", 10, 17));
+            if !revive_first {
+                assert_eq!(
+                    deleted(&conn),
+                    Some(5),
+                    "an earlier tombstone keeps its date"
+                );
+                conn.execute_batch(REVIVE).unwrap();
+            }
+            assert_eq!(deleted(&conn), Some(17), "revive_first = {revive_first}");
+        }
     }
 
     fn row(conn: &Connection, id: &str) -> Vec<String> {
@@ -398,7 +498,10 @@ mod tests {
         assert_eq!(ends[0], ends[1]);
 
         let mut ends = Vec::new();
-        for order in [[purge_stmts("m", 10, 99), purge_stmts("m", 30, 50)], [purge_stmts("m", 30, 50), purge_stmts("m", 10, 99)]] {
+        for order in [
+            [purge_stmts("m", 10, 99), purge_stmts("m", 30, 50)],
+            [purge_stmts("m", 30, 50), purge_stmts("m", 10, 99)],
+        ] {
             let conn = testdb::migrated();
             for stmts in &order {
                 testdb::exec_all(&conn, stmts);
@@ -410,7 +513,11 @@ mod tests {
             )
             .unwrap();
             assert_eq!(state(&conn, "m"), (Some(10), Some(50), String::new()));
-            assert_eq!(testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_shares"), 0, "late shares go too");
+            assert_eq!(
+                testdb::scalar_i64(&conn, "SELECT COUNT(*) FROM note_shares"),
+                0,
+                "late shares go too"
+            );
             ends.push(row(&conn, "m"));
         }
         assert_eq!(ends[0], ends[1]);
@@ -433,13 +540,21 @@ mod tests {
             ends.push(state(&conn, "n"));
         }
         assert_eq!(ends[0], ends[1]);
-        assert_eq!(ends[0].0, None, "node b wins the tie of the same millisecond");
+        assert_eq!(
+            ends[0].0, None,
+            "node b wins the tie of the same millisecond"
+        );
     }
 
     #[test]
     fn retention_runs_on_the_trashing_node_with_a_deterministic_stamp() {
         let conn = testdb::migrated();
-        for (id, deleted, node) in [("old", Some(1_000), "me"), ("theirs", Some(1_000), "other"), ("fresh", Some(5_000_000), "me"), ("live", None, "me")] {
+        for (id, deleted, node) in [
+            ("old", Some(1_000), "me"),
+            ("theirs", Some(1_000), "other"),
+            ("fresh", Some(5_000_000), "me"),
+            ("live", None, "me"),
+        ] {
             testdb::insert_note(&conn, id, "u1", "T", "x");
             if let Some(d) = deleted {
                 testdb::exec_all(&conn, &trash_stmts(id, d, &st(d * 1000, node)));
@@ -453,7 +568,10 @@ mod tests {
             1_000 + RETENTION_SECS
         );
         assert!(testdb::rows(&conn, &retention_stmt(4_000_000, "me", 10)).is_empty());
-        assert_eq!(testdb::rows(&conn, &retention_stmt(4_000_000, "other", 10)).len(), 1);
+        assert_eq!(
+            testdb::rows(&conn, &retention_stmt(4_000_000, "other", 10)).len(),
+            1
+        );
     }
 
     /// A note deleted before N3 sits in the trash with 30 days counted from
@@ -469,12 +587,18 @@ mod tests {
         .unwrap();
         testdb::migrate(&conn, Some("006"), None);
         assert_eq!(
-            testdb::strings(&conn, "SELECT id || ':' || deleted_at FROM notes ORDER BY id"),
+            testdb::strings(
+                &conn,
+                "SELECT id || ':' || deleted_at FROM notes ORDER BY id"
+            ),
             vec!["a:1796860800", "b:1900000000"]
         );
         // The tick passes `now - RETENTION_SECS` as the cutoff.
         let cutoff_at = |now: i64| retention_stmt(now - RETENTION_SECS, "any", 10);
         assert!(testdb::rows(&conn, &cutoff_at(1796860800 + RETENTION_SECS - 1)).is_empty());
-        assert_eq!(testdb::rows(&conn, &cutoff_at(1796860800 + RETENTION_SECS + 1)).len(), 1);
+        assert_eq!(
+            testdb::rows(&conn, &cutoff_at(1796860800 + RETENTION_SECS + 1)).len(),
+            1
+        );
     }
 }

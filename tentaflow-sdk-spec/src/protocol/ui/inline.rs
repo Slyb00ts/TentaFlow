@@ -18,7 +18,7 @@ use super::bind::{BindRef, StatePath};
 use super::handler::LocalAction;
 use super::icon_name::IconName;
 use super::tokens::{BadgeVariant, IconSize, Tone};
-use crate::protocol::wire_union::{prealloc, count, UnionReader, UnionWriter};
+use crate::protocol::wire_union::{count, prealloc, UnionReader, UnionWriter};
 
 // -----------------------------------------------------------------------------
 // I18nArg
@@ -1415,10 +1415,15 @@ impl TableColumn {
 /// conditions of a query are AND-ed; there is no OR and no nesting, so a
 /// client evaluates a query in one pass per item.
 ///
-/// `field` names a top-level key of the item map. `value` is a literal or a
+/// `field` names a top-level key of the item map. `value` is a literal, a
 /// path bound to client state (typically `__ui`, written by a filter
-/// control); a bound value that is absent or null switches the condition
-/// off instead of matching nothing.
+/// control) or a field of another collection's item picked by an `__ui` id
+/// (`folder_id In collection_field(folders, __ui.folder, "subtree")` lists a
+/// folder's whole subtree); a value that is absent or null switches the
+/// condition off instead of matching nothing. The value is resolved once
+/// per evaluation, not per item, and an `In` list holds at most
+/// [`QUERY_MAX_IN_VALUES`] values, matched through a hash set: a longer one
+/// matches nothing.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct QueryCondition {
@@ -1504,6 +1509,9 @@ pub const QUERY_MAX_CONDITIONS: usize = 16;
 pub const QUERY_MAX_SORT_KEYS: usize = 4;
 pub const QUERY_MAX_TEXT_FIELDS: usize = 8;
 pub const QUERY_MAX_SORT_PRESETS: usize = 8;
+/// Most values of a resolved `In` list (a folder subtree of the largest
+/// folder collection fits).
+pub const QUERY_MAX_IN_VALUES: usize = 2048;
 
 impl CollectionQuery {
     /// Structural checks a decoder cannot express: limits, non-empty field
@@ -1532,16 +1540,12 @@ impl CollectionQuery {
         if self.text.is_some() != !self.text_fields.is_empty() {
             return Err("CollectionQuery: text and text_fields go together");
         }
-        let values = self
-            .conditions
-            .iter()
-            .map(|c| &c.value)
-            .chain(self.text.iter());
-        for value in values {
-            if !matches!(value, BindRef::Literal(_) | BindRef::Bound(_)) {
-                return Err(
-                    "CollectionQuery: a condition value or text must be a literal or a bound path",
-                );
+        for condition in &self.conditions {
+            super::collection::validate_condition_value(&condition.value)?;
+        }
+        if let Some(text) = &self.text {
+            if !matches!(text, BindRef::Literal(_) | BindRef::Bound(_)) {
+                return Err("CollectionQuery: text must be a literal or a bound path");
             }
         }
         self.validate_presets()
@@ -1954,7 +1958,12 @@ impl<'b, C> Decode<'b, C> for HeatmapScale {
                 base: r.req(k::Logarithmic::base, "base", ctx)?,
             },
             k::Categorical => Self::Categorical {
-                buckets: r.req_list(k::Categorical::buckets, HEATMAP_MAX_BUCKETS, "buckets", ctx)?,
+                buckets: r.req_list(
+                    k::Categorical::buckets,
+                    HEATMAP_MAX_BUCKETS,
+                    "buckets",
+                    ctx,
+                )?,
             },
             other => return Err(r.unknown_variant(other)),
         };
@@ -2384,6 +2393,25 @@ mod tests_chunk_1_7b {
         }
         .validate()
         .is_err());
+        let subtree = |root: &str| CollectionQuery {
+            conditions: vec![QueryCondition {
+                field: "folder_id".into(),
+                op: super::super::tokens::QueryOp::In,
+                value: BindRef::CollectionField {
+                    collection_id: "folders".into(),
+                    id_path: StatePath {
+                        segments: vec![
+                            super::super::bind::PathSegment::Key(root.into()),
+                            super::super::bind::PathSegment::Key("folder".into()),
+                        ],
+                    },
+                    field: "subtree".into(),
+                },
+            }],
+            ..query.clone()
+        };
+        assert!(subtree("__ui").validate().is_ok());
+        assert!(subtree("__item").validate().is_err());
         sort_presets_roundtrip_and_rules(query);
         rt(ChartSeries {
             id: "s".into(),
@@ -2619,7 +2647,7 @@ fn validate_split_percent(value: f64) -> Result<(), &'static str> {
     if !value.is_finite() {
         return Err("SplitSize.percent value must be finite (no NaN/Inf)");
     }
-    if !(0.0..=100.0).contains(&value) {
+    if !super::limits::admits("SplitSize", "Percent", "value", value) {
         return Err("SplitSize.percent value out of range 0.0..=100.0");
     }
     Ok(())
@@ -3319,6 +3347,26 @@ impl BoxStyle {
     }
 }
 
+/// Short leading text of a chip in its own tone, e.g. the "#" of a tag in
+/// the tag colour before a neutral name. `text` is 1-8 bytes (`limits.rs`).
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(map)]
+pub struct ChipPrefix {
+    #[n(0)]
+    pub text: String,
+    #[n(1)]
+    pub tone: Option<super::tokens::Tone>,
+}
+
+impl ChipPrefix {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !super::limits::admits("ChipPrefix", "", "text", self.text.len() as f64) {
+            return Err("ChipPrefix: text must be 1..=8 bytes");
+        }
+        Ok(())
+    }
+}
+
 /// One responsive override applied when the CONTAINER's own width is `<=
 /// max_width`. Addon declares layout adaptation semantically (container-query
 /// style) instead of shipping media-query CSS. Every override field is optional;
@@ -3349,6 +3397,20 @@ pub struct ResponsiveRule {
     /// full-width once the row stacks into a column).
     #[n(9)]
     pub width: Option<DimensionToken>,
+    /// Below the threshold the container shows only while the state value at
+    /// this path is truthy (one zone of a narrow layout at a time).
+    #[n(10)]
+    pub hidden_unless: Option<StatePath>,
+    /// Below the threshold the container leaves the flow and becomes a
+    /// bottom sheet of this height (a phone's context panel).
+    #[n(11)]
+    pub sheet: Option<super::tokens::SheetDetent>,
+    /// Below the threshold the container's children wrap onto further lines
+    /// instead of staying one row. A row that hides children by
+    /// `Box.collapse_priority` on a wide screen shows all of them wrapped on
+    /// a phone.
+    #[n(12)]
+    pub wrap: Option<bool>,
 }
 
 impl ResponsiveRule {
@@ -3365,6 +3427,9 @@ impl ResponsiveRule {
             order: None,
             hidden: None,
             width: None,
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }
     }
 
@@ -3410,6 +3475,21 @@ impl ResponsiveRule {
 
     pub fn width(mut self, v: DimensionToken) -> Self {
         self.width = Some(v);
+        self
+    }
+
+    pub fn hidden_unless(mut self, v: StatePath) -> Self {
+        self.hidden_unless = Some(v);
+        self
+    }
+
+    pub fn sheet(mut self, v: super::tokens::SheetDetent) -> Self {
+        self.sheet = Some(v);
+        self
+    }
+
+    pub fn wrap(mut self, v: bool) -> Self {
+        self.wrap = Some(v);
         self
     }
 }
@@ -3524,7 +3604,8 @@ mod tests_box_style {
             .padding(EdgeValues::all(Spacing::Md))
             .min_height(DimensionToken::Px { value: 120 })
             .order(-1)
-            .hidden(true));
+            .hidden(true)
+            .wrap(true));
     }
 
     #[test]

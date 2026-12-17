@@ -19,7 +19,7 @@ import {
   lookupComponentRenderer,
   registerComponentUpdater,
   lookupComponentUpdater,
-  childrenUpdate,
+  containerUpdater,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
@@ -39,6 +39,7 @@ const TONE_TO_ALERT = {
   'critical': 'danger',
   'info': 'info',
   'muted': 'info',
+  'tag': 'info',
 };
 
 // =============================================================================
@@ -230,10 +231,10 @@ function renderCallout(component, ctx) {
 }
 
 // Tone, icon and title are the shell; the content is reconciled in place.
-const updateCallout = childrenUpdate(
-  3,
-  (el) => el.querySelector(':scope > .tf-callout__body > .tf-callout__content'),
-);
+const updateCallout = containerUpdater(3, {
+  parent: (el) => el.querySelector(':scope > .tf-callout__body > .tf-callout__content'),
+  rehost: false,
+});
 
 // =============================================================================
 // Toast (0x0504) - uses <tf-toast> web component (declarative, persistent:

@@ -447,14 +447,6 @@ test('StackedBar pusta segments throws', () => {
   assertThrows(() => engine.render(comp(STACKED_BAR_TAG, stackedBarFields({ segments: [] }))));
 });
 
-test('StackedBar invalid segment id grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  assertThrows(() => engine.render(comp(STACKED_BAR_TAG, stackedBarFields({
-    segments: [stackSeg('Bad ID!', PATH('a'), 'primary')],
-  }))));
-});
-
 test('StackedBar invalid tone throws', () => {
   setup();
   const engine = makeEngine();

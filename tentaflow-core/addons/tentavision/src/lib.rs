@@ -690,6 +690,8 @@ fn send_panel_shell(layout: Component, slots: Vec<SlotDecl>, initial_state: Vec<
         i18n: None,
         shortcuts: Vec::new(),
         palette: None,
+        client: None,
+        client_unavailable: None,
     });
     send_ui(&payload);
 }
@@ -868,6 +870,7 @@ fn text(content: impl Into<Txt>) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(next_id())
     .expect("Text")
@@ -896,6 +899,7 @@ fn text_styled(content: impl Into<Txt>, style: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(next_id())
     .expect("Text")
@@ -913,6 +917,7 @@ fn text_bound(key: &str) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(next_id())
     .expect("Text")
@@ -933,6 +938,7 @@ fn text_colored(content: impl Into<Txt>, style: &str, color: &str) -> Component 
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(next_id())
     .expect("Text")
@@ -986,6 +992,7 @@ fn chip(label: impl Into<Txt>, _variant: &str) -> Component {
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(next_id())
     .expect("Chip")
@@ -1001,6 +1008,7 @@ fn chip_with_icon(label: impl Into<Txt>, _variant: &str, icon: &str) -> Componen
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(next_id())
     .expect("Chip")
@@ -1016,6 +1024,7 @@ fn chip_toned(label: impl Into<Txt>, tone_str: &str) -> Component {
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(next_id())
     .expect("Chip")
@@ -1031,6 +1040,7 @@ fn chip_toned_icon(label: impl Into<Txt>, tone_str: &str, icon: &str) -> Compone
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component(next_id())
     .expect("Chip")
@@ -1075,6 +1085,7 @@ fn button(label: impl Into<Txt>, action: &str, variant: &str) -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(next_id())
     .expect("Button");
@@ -1104,6 +1115,7 @@ fn button_with_icon(label: impl Into<Txt>, action: &str, variant: &str, icon: &s
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(next_id())
     .expect("Button");
@@ -1138,6 +1150,7 @@ fn button_with_params(
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(next_id())
     .expect("Button");
@@ -1268,6 +1281,7 @@ fn card_with_icon_action(
             disabled: None,
             loading: None,
             density: Density::Default,
+            icon_position: None,
         }
         .into_component(next_id())
         .expect("Button")],
@@ -3214,6 +3228,7 @@ fn send_initial_shell() {
             cache_policy: CachePolicy::OnNavigateBack,
             visibility: SlotVisibility::Always,
             max_payload_bytes: Some(256 * 1024),
+            owner: None,
         },
         SlotDecl {
             id: "add_camera_body".into(),
@@ -3222,6 +3237,7 @@ fn send_initial_shell() {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Hidden,
             max_payload_bytes: Some(256 * 1024),
+            owner: None,
         },
         SlotDecl {
             id: "add_camera_footer".into(),
@@ -3230,6 +3246,7 @@ fn send_initial_shell() {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Hidden,
             max_payload_bytes: Some(64 * 1024),
+            owner: None,
         },
         // Dynamic modal body for the recordings playback dialog (video player +
         // event metadata). Same Modal/Hidden overlay semantics as the wizard
@@ -3241,6 +3258,7 @@ fn send_initial_shell() {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Hidden,
             max_payload_bytes: Some(64 * 1024),
+            owner: None,
         },
     ];
     send_panel_shell(layout, slots, vec![]);
@@ -7191,6 +7209,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(next_id())
     .expect("Button");
@@ -12708,6 +12727,7 @@ fn build_reid_content() -> Component {
             disabled: Some(BindRef::Literal(Value::Bool(!open))),
             loading: None,
             density: Density::Default,
+            icon_position: None,
         }
         .into_component(next_id())
         .expect("Button");

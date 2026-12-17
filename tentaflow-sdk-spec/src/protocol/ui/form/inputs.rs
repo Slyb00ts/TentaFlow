@@ -6,6 +6,7 @@
 use super::super::super::value::Value;
 use super::super::bind::{BindRef, StatePath};
 use super::super::component::{Component, FieldMap};
+use super::super::icon_name::IconName;
 use super::super::inline::IconRef;
 use super::super::tokens::{
     AutocompleteHint, InputMode, InputSize, InputType, InputVariant, SearchVariant,
@@ -343,6 +344,11 @@ pub struct SearchBox {
     /// Lane the host runs `on_search_action_id` on. Absent = serial and not
     /// written, like a handler's lane.
     pub lane: Option<ActionLane>,
+    /// Control height, like `Input.size`. Absent = md.
+    pub size: Option<InputSize>,
+    /// Leading icon (e.g. `filter` for a box that narrows a list). Absent =
+    /// the magnifier.
+    pub icon: Option<IconName>,
 }
 
 impl SearchBox {
@@ -363,6 +369,12 @@ impl SearchBox {
         if let Some(v) = &self.lane {
             e.push((6, encode_to_value(v)?));
         }
+        if let Some(v) = &self.size {
+            e.push((7, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.icon {
+            e.push((8, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -376,6 +388,8 @@ impl SearchBox {
         let mut shortcut_hint = None;
         let mut on_search_action_id = None;
         let mut lane = None;
+        let mut size = None;
+        let mut icon = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -385,6 +399,8 @@ impl SearchBox {
                 4 => shortcut_hint = Some(decode_from_value(v)?),
                 5 => on_search_action_id = Some(decode_from_value(v)?),
                 6 => lane = Some(decode_from_value(v)?),
+                7 => size = Some(decode_from_value(v)?),
+                8 => icon = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("SearchBox", *other)),
             }
         }
@@ -397,6 +413,8 @@ impl SearchBox {
             shortcut_hint,
             on_search_action_id,
             lane,
+            size,
+            icon,
         })
     }
 }

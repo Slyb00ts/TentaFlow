@@ -168,12 +168,11 @@ Typy o szczególnym kształcie:
 
 **Rzutowanie w przeglądarce:** codec wasm (`tentaflow-protocol-wasm/src/ui_plan.rs`) zamienia numery z powrotem na nazwy (`kind` unii, nazwy enumów jako stringi), więc runtime JS widzi te same obiekty co przy zapisie tekstowym. Numer obowiązuje tylko na drucie.
 
-**Bramka ABI:** każdy moduł addonu eksportuje `tentaflow_wire_rev() -> i32` (`ADDON_WIRE_REV_EXPORT`), zwracając `ADDON_WIRE_REV` (obecnie 2) z `tentaflow-sdk-spec/src/lib.rs`, gdzie stoi też reguła podbicia. Rewizja rośnie o 1 przy zmianie kodowania istniejącego elementu w dowolnym kierunku oraz przy dopisaniu klucza, wariantu lub dyskryminatora do czegokolwiek, co Core wysyła, a addon dekoduje (`ActionStatus`, `ResumeStatus`, odpowiedzi funkcji hosta): stary addon odrzuciłby nieznaną wartość. Bez podbicia zostaje tylko dopisanie w kierunku addon → Core, którego stary addon nigdy nie wyśle, oraz nowa funkcja hosta.
-- Core sprawdza eksport przy włączaniu (przed zapisem flagi), przy każdym starcie instancji (restart serwera, start usługi, otwarcie panelu włączonej instancji) oraz przed rejestracją narzędzi i bloków przy starcie węzła i przy synchronizacji instancji.
-- Brak eksportu, inna wartość, pułapka w getterze albo importy, które się nie linkują, dają `AddonWireRevRefused`: rewizję czyta się wtedy z instancji, w której nieznane importy funkcji są pułapkami, więc stary addon z usuniętą funkcją hosta też dostaje tę odmowę. Instancja nie startuje, dashboard pokazuje tekst `addon_wire_rev.missing` / `addon_wire_rev.mismatch`. To odmowa, nie tryb zgodności. Włączenie odmawia też przy każdym innym błędzie rozruchu.
+**Bramka ABI**. Każdy moduł addonu zawiera jedną sekcję własną `tentaflow.wire_rev`. Jej cztery bajty kodują `ADDON_WIRE_REV` jako u32 LE (obecnie 3). Regułę podbicia określa `tentaflow-sdk-spec/src/lib.rs`. Rewizja rośnie o 1 przy zmianie kodowania istniejącego elementu w dowolnym kierunku oraz przy dopisaniu klucza, wariantu lub dyskryminatora do czegokolwiek, co Core wysyła, a addon dekoduje (`ActionStatus`, `ResumeStatus`, odpowiedzi funkcji hosta): stary addon odrzuciłby nieznaną wartość. Bez podbicia zostaje tylko dopisanie w kierunku addon → Core, którego stary addon nigdy nie wyśle, oraz nowa funkcja hosta.
+- Core sprawdza sekcję przed utworzeniem instancji przy włączaniu (przed zapisem flagi), przy każdym starcie instancji (restart serwera, start usługi, otwarcie panelu włączonej instancji) oraz przed rejestracją narzędzi i bloków przy starcie węzła i przy synchronizacji instancji.
+- Brak sekcji, duplikat, wadliwa długość lub inna wartość powodują `AddonWireRevRefused`. Dashboard pokazuje `addon_wire_rev.missing` lub `addon_wire_rev.mismatch`. Włączenie wymaga też udanego linkowania i rozruchu.
 - Węzeł, który przy rejestracji odmówił instancji, zapisuje status `wire_rev_refused` w rejestrze `__node_status/<węzeł>` tej instancji; karta addonu pokazuje go jako plakietkę węzłów. Udana rejestracja usuwa ten wpis.
-- `tentaflow-core/build.rs` przerywa build, gdy addonowi wbudowanemu brakuje eksportu.
-- SDK Rust eksportuje funkcję jako `#[no_mangle]`, SDK C# z `AddonRuntime.cs` (wartość `AddonWire.Rev` generowana ze stałej specyfikacji).
+- `tentaflow-core/build.rs` stempluje moduły po linkowaniu i sprawdza wynik. Dla SDK C# sprawdza również zgodność wygenerowanego `AddonWire.Rev`.
 
 **Funkcje hosta i eksporty addonu** mają ten sam profil co kanał UI: wejścia i wyjścia to CBOR z kluczami liczbowymi i enumami `wire_enum!` (typy w `tentaflow-sdk-spec/src/protocol/`), bez trybu JSON ani TOML. Treść dowolna (parametry narzędzi i akcji, ładunki zdarzeń, schematy, wejście i wynik flow) to `Value` / `CborMap`. Core zamienia ją na JSON tylko na własnej granicy (kolumny JSON, bus zdarzeń, LLM) przez `protocol/value_json.rs`, a na TOML runtime'u flow w `host_functions/flow.rs`; wartość, której cel nie zmieści, jest odrzucana, nie zmieniana.
 - `on_request(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dostaje `ToolRequest {0: tool, 1: params (CborMap), 2: user_id, 3?: idempotency_key}` i odpowiada jedną wartością CBOR; kod 3 z wymaganą długością w `out_len_ptr` = za mały bufor, Core ponawia. Akcja panelu (`tool = ui.<panel>.<akcja>`) dostaje `Action.params` bez kluczy `__` (poza `__ui`) i z `__panel_epoch` dopisanym przez Core; blok flow (`block.<typ>`) dostaje pola `FlowEnvelope`.
@@ -459,6 +458,8 @@ Tag space: `0x0100–0x01FF`.
 | 0x0124 | `CollectionDelta` | Addon→Core→Frontend | Porcja zmian kolekcji panelu (§6.9), poza łańcuchem rewizji stanu |
 | 0x0130 | `Action` | Frontend→Core→Addon | User wykonał akcję |
 | 0x0131 | `ActionAck` | Core→Frontend | Confirmation/rejection akcji (wyłącznie host, po komunikatach akcji; §6.5) |
+| 0x0132 | `ServerCall` | Frontend→Core | Wywołanie funkcji serwera modułu klienta (kontrakt W1; Core odpowiada `bad_request` do czasu obsługi) |
+| 0x0133 | `ServerReply` | Core→Frontend | Wynik `ServerCall` (wyłącznie host): `ActionStatus` + `result` tylko przy `ok` |
 | 0x0140 | `Command` | Addon→Frontend | Side-effect (modal, toast, navigate, focus, ...) |
 | 0x0150 | `Event` | bidirectional | Pub/sub event (live updates, system signals) |
 | 0x0160 | `Batch` | bidirectional | Atomic/non-atomic batch wielu wiadomości |
@@ -580,6 +581,7 @@ PanelClose:
   panel_id: tstr
   panel_epoch: u64
   reason: CloseReason            (enum: UserNavigated | ConnectionDropped | AddonUnloaded | ServerInitiated)
+  open_intent?: u64              (klucz 4; correlation_id porzucanego PanelOpen przy panel_epoch = 0; brak = brak klucza, jawny null odrzucany)
 ```
 
 *Stan implementacji (N1)*: `PanelClose` nie trafia do addonu. Core zamyka panel w sesji połączenia, jeśli jest otwarty w podanej epoce. Kończy przy tym związane z nim strumienie i zwalnia klucze stanu ulotnego, które zapisały jego wywołania (chyba że ten sam klucz zapisał inny otwarty panel addonu). Nieznany panel albo stara epoka to strona doganiająca reset lub ponowne połączenie i są pomijane bez odpowiedzi.
@@ -1293,6 +1295,13 @@ LocalAction (discriminated union, capability-gated):
   - ListRemove { path: StatePath, value: BindRef, select_path: StatePath or absent }   (kind "list_remove")
   - ListMove { path: StatePath, value: BindRef, delta: i64 }     (kind "list_move")
   - FlushDebounce                                                (kind "flush_debounce", bez pól)
+  - ListReplace {                                                (kind "list_replace")
+      path: StatePath,
+      old: BindRef,                                              (element do zastąpienia, np. id aktywnej karty)
+      value: BindRef,
+      max_len: u32,                                              (1..=256, jak w ListAdd)
+      select_path: StatePath or absent
+    }
 ```
 
 **`flush_debounce`** uruchamia od razu każdy `Debounce` panelu, który czeka na swój czas, zamiast po opóźnieniu; `Debounce`, który nie czeka, pozostaje bez zmian. Służy skrótowi zapisu (`Mod+S`): oczekująca zmiana pola idzie do backendu natychmiast, jednym wywołaniem, bez drugiego zapisu po upływie opóźnienia.
@@ -1301,8 +1310,9 @@ LocalAction (discriminated union, capability-gated):
 - `list_add`: dodaje na koniec, jeśli tego samego elementu jeszcze nie ma; gdy długość przekroczyłaby `max_len`, usuwa najstarsze elementy z początku. Z `select_path` zapisuje tam id wyboru także wtedy, gdy element już był (otwórz i aktywuj kartę).
 - `list_remove`: usuwa każdy ten sam element. Z `select_path`: jeśli wskazywała id wyboru usuwanego elementu, przechodzi na element, który zajął jego miejsce, w przeciwnym razie na poprzedni, a przy pustej tablicy jest usuwana (zamknięcie aktywnej karty).
 - `list_move`: przesuwa pierwszy równy element o `delta` pozycji, z obcięciem do końców tablicy; brak elementu nic nie robi.
-- Kanoniczna kolejność kluczy: `kind, path, value, max_len, select_path` (`list_add`), `kind, path, value, select_path` (`list_remove`), `kind, path, delta, value` (`list_move`); `select_path` pomijane, gdy brak.
-- `path` i `select_path` podlegają regułom zapisu lokalnego (§10.3.1). `Handler::validate` odrzuca `max_len` spoza 1..=256 (`ListMaxLen`) i wartość innego rodzaju niż literal/bound/record (`ListValue`).
+- `list_replace` (otwórz w bieżącej karcie): gdy `value` już jest w tablicy, nic się nie przesuwa; w przeciwnym razie pierwszy element ten sam co `old` zostaje zastąpiony przez `value` na swojej pozycji; gdy `old` nie ma w tablicy albo rozwiązuje się do null, działa dokładnie jak `list_add` z `max_len`. Z `select_path` zapisuje tam id wyboru `value` w każdym z tych przypadków. Null `value` nic nie robi.
+- Kanoniczna kolejność kluczy: `kind, path, value, max_len, select_path` (`list_add`), `kind, path, value, select_path` (`list_remove`), `kind, path, delta, value` (`list_move`), `kind, path, old, value, max_len, select_path` (`list_replace`); `select_path` pomijane, gdy brak.
+- `path` i `select_path` podlegają regułom zapisu lokalnego (§10.3.1). `Handler::validate` odrzuca `max_len` spoza 1..=256 (`ListMaxLen`) i wartość (także `old`) innego rodzaju niż literal/bound/record (`ListValue`).
 
 **Local handler limits (enforced w validator):**
 - Total recursion depth ≤ 8 (Sequence/Confirm/Conditional/Debounce nesting)
@@ -1324,7 +1334,7 @@ declarations = [
   "set_state", "delete_state", "toggle", "increment",
   "navigate", "focus", "scroll",
   "validate", "debounce", "sequence", "conditional", "noop",
-  "list_add", "list_remove", "list_move", "flush_debounce",
+  "list_add", "list_remove", "list_move", "flush_debounce", "list_replace",
   "confirm",
   "copy",            # wymaga zgody administratora
 ]
@@ -1359,6 +1369,7 @@ State convention per panel (recommended; validator enforce'uje tylko reserved ke
 ```
 Tone (enum):                     Neutral | Primary | Success | Warning | Critical | Info | Muted
 ButtonVariant (enum):            Primary | Secondary | Tertiary | Ghost | Destructive | Link
+ButtonIconPosition (enum):       Leading | Top
 BadgeVariant (enum):             Solid | Soft | Outline | Pulse | Dot
 ChipVariant (enum):              Solid | Soft | Outline | Removable | Selectable | Toggle
 Density (enum):                  Compact | Default | Comfortable
@@ -1382,7 +1393,7 @@ ValueFormat (discriminated union; authoritative schema in catalog §1.3):
   - { kind: "duration", style: DurationStyle }                                   ("short" | "long" | "stopwatch")
   - { kind: "date",     style: DateStyle }                                       ("short" | "medium" | "long" | "full")
   - { kind: "time",     style: TimeStyle }                                       ("short" | "medium" | "long")
-  - { kind: "datetime", style: DateTimeStyle }                                   ("short" | "medium" | "long" | "full")
+  - { kind: "datetime", style: DateTimeStyle }                                   ("short" | "medium" | "long" | "full" | "compact")
   - { kind: "relative" }                                                         ("2 minutes ago")
   - { kind: "plain" }                                                            (no format)
 ```
@@ -1453,6 +1464,8 @@ QueryOp: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in" | "contains" | "prefix
 
 **`List.orientation`** (klucz 11, `"vertical"` | `"horizontal"`, pomijany gdy brak = pionowa): lista pozioma układa wiersze w rząd, a z `selected_path` jest paskiem kart - kontener ma rolę `tablist` z `aria-orientation="horizontal"`, wiersze rolę `tab`, ArrowLeft / ArrowRight (odwrócone w RTL), Home i End przesuwają zaznaczenie. Karty aktywują się przy zaznaczeniu (automatyczna aktywacja WAI-ARIA): każde przesunięcie zapisuje `selected_path` i od razu wywołuje `item_click`, tak jak kliknięcie, więc otwarty widok zawsze należy do podświetlonej karty; Enter niczego nie dodaje. Lista pionowa bez zmian: strzałki tylko zaznaczają, Enter wywołuje `item_click`. Karta nie zawiera kontrolki osiągalnej Tabem: kontrolki w niej (przycisk zamknięcia) dostają `tabindex=-1` i `aria-hidden`, mysz nadal je klika, a Delete na zaznaczonej karcie klika jej jedyną kontrolkę (karta ma wtedy `aria-keyshortcuts="Delete"`). Lista pozioma nie jest wirtualizowana (`List::validate` odrzuca ją razem z `virtualize`).
 
+**`item_aux_click`** (`EventKind` 80, tylko `List`): Ctrl+klik (Cmd+klik na macOS) albo klik środkowym przyciskiem (`auxclick`, `button == 1`) w wierszu. Tak jak kliknięcie najpierw zapisuje `selected_path`, potem wywołuje handler `item_aux_click` z `{id, index}`; zwykły klik dalej wywołuje `item_click`. Typowo zwykły klik otwiera element w bieżącej karcie (`list_replace`), a ten - w nowej (`list_add`). Lista bez handlera `item_aux_click` traktuje taki klik jak zwykły (`item_click`). Kontrolka w wierszu nie wywołuje go tak samo jak `item_click`. Klawiatura go nie wywołuje.
+
 **Kontrolka w wierszu.** Kliknięcie przycisku albo innej interaktywnej kontrolki wewnątrz wiersza (np. zamknięcie karty) wywołuje wyłącznie jej własny handler: nie zmienia `selected_path` i nie wywołuje `item_click` listy, w obu orientacjach.
 
 **Odwołania do kolekcji w `BindRef`** (N3):
@@ -1466,7 +1479,7 @@ BindRef::CollectionField { kind: "collection_field", field: tstr, id_path: State
 - `collection_field`: pole najwyższego poziomu `field` elementu kolekcji o `id` równym wartości pod `id_path` (ścieżka `__ui`, w szablonie także `__item`). Null, gdy id nie ma albo element nie jest trzymany. Przykład: tytuł karty z `__ui.tabs` przed odpowiedzią backendu.
 - Kanoniczna kolejność kluczy: `kind, conditions, collection_id` oraz `kind, field, id_path, collection_id`. Walidacja: `BindRef::validate_collection_ref()` (id kolekcji `[a-z0-9_-]{1,64}`, pole 1..64 B, niepusta `id_path`, warunki ≤ 16 z wartościami literal/bound - odwołanie nie zagnieżdża innego odwołania ani i18n). Kolekcja musi być zadeklarowana (`validate_shell`, `RefKind::Collection`).
 
-Wartość warunku zapytania i `text` to literal albo bound (nie i18n ani odwołanie do kolekcji). Warunek, którego wartość rozwiązuje się do null, jest wyłączony. Porównania tekstu, `contains` i `prefix` działają na tekście złożonym tabelą `tentaflow_sdk_spec::fold::FOLD_TABLE` (w przeglądarce `foldTable()` z protocol-wasm): "Żółw" i "zolw" są równe.
+Wartość warunku (zapytanie listy, `collection_count`, `derive`, źródło palety; jedna reguła `validate_condition_value`) to literal, bound albo `collection_field` z `id_path` pod `__ui`, np. `folder_id in collection_field(folders, __ui.folder, "subtree")`; `text` zapytania to literal albo bound. Wartość rozwiązuje się raz na ewaluację, nie per element, a wynik zależny od `collection_field` liczy się od nowa przy zmianie kolekcji źródłowej, nie tylko ścieżki `__ui`. Lista `in` ma najwyżej 2048 wartości (`QUERY_MAX_IN_VALUES`) i jest dopasowywana przez zbiór haszujący; dłuższa nie dopasowuje niczego. Warunek, którego wartość rozwiązuje się do null, jest wyłączony. Porównania tekstu, `contains` i `prefix` działają na tekście złożonym tabelą `tentaflow_sdk_spec::fold::FOLD_TABLE` (w przeglądarce `foldTable()` z protocol-wasm): "Żółw" i "zolw" są równe.
 
 ### 10.8 Shortcuts
 
@@ -1888,3 +1901,582 @@ Wszystkie krytyczne pytania zostały zaadresowane w treści. Decyzje finalized p
 8. **Generator backends C# + Python** - po stabilizacji Rust SDK.
 9. **WASI hosting C# + Python** - wasmtime config dla .NET 10 i CPython 3.13.
 10. **Przepisanie TentaVision, Eureka, Contacts, Company Lookup** - na nowy SDK.
+
+## 20. Kanał współedycji (collab)
+
+Dokument współedytowany (Notatki od N4) nie jedzie w stanie panelu. Addon
+otwiera uchwyt funkcją hosta, przeglądarka wymienia z Core porcje Yjs na
+osobnym kanale pokoju. Typy: `tentaflow-sdk-spec/src/protocol/collab.rs`,
+numery w `wire-numbers.lock`, złote wektory `collab_*` w
+`TentaFlow.Sdk.Tests/golden/vectors.txt`. Porcje Yjs (v1), wektory stanu i
+pozycje względne są ciągami bajtów (bstr), nigdy base64 ani JSON.
+
+### 20.1 Transport
+
+- Przeglądarka -> Core: `MessageBody::CollabCbor(bstr)`, Core ->
+  przeglądarka: `MessageBody::CollabEnvelope(bstr)`; oba warianty dopisane na
+  końcu `MessageBody`, bajty to jedna kanoniczna `CollabFrame`. Ruch
+  wyłącznie przeglądarka-Core, bez podbijania `SCHEMA_VERSION`.
+- Kolejka Core -> przeglądarka to własna, ograniczona `CollabOutbox`
+  połączenia, nie `UiOutbox`: przepełnienie porzuca zaległości i wysyła jedną
+  ramkę `Resync` na uchwyt, a przeglądarka powtarza `Join`. Odpowiedź na
+  `Join` to jedna partia ramek przyjmowana do kolejki w całości albo wcale:
+  różnica stanu dłuższa niż 1 MiB jedzie jako kilka samodzielnych
+  `RemoteUpdate` po najwyżej 1 MiB. Struktura tekstu albo tablicy większa
+  niż kawałek jest cięta na struktury tego samego klienta z kolejnymi
+  zegarami (tak jak Yjs dzieli element), duży zbiór usunięć - po kliencie i
+  zakresie. Kawałki jednej partii niosą wspólne `batch`, malejące `left`
+  (0 = ostatni) i liczbę kawałków `total`; pierwszy kawałek ma
+  `left = total - 1`, więc partia bez pierwszego kawałka nie udaje nowej.
+  Przeglądarka zbiera je i stosuje wszystkie w jednej transakcji Yjs, więc
+  edytor nigdy nie widzi połowy synchronizacji i nie wysyła z jej powodu
+  żadnej zmiany. Partia przerwana inną ramką, luką w `left`, brakiem
+  pierwszego kawałka, `Resync` albo zerwaniem połączenia jest porzucana w
+  całości (i, poza `Resync`, przeglądarka dołącza ponownie); jej pozostałe
+  kawałki są pomijane aż do tego z `left = 0`, a niepełna partia nie zeruje
+  licznika strat. Tak samo wielokawałkowy zapis bez klienta
+  (np. wklejenie) trafia do uczestników jako jedna partia. Partie (`Join`,
+  duży zapis, `Source` w kawałkach) są liczone osobno od zwykłych ramek
+  (12 MiB, 256 ramek): egzekwowana jest suma bajtów kolejkowanych partii
+  połączenia, najwyżej `2 * 64 MiB + 8 MiB`; partia, która by ją przekroczyła,
+  przepełnia kolejkę. Różnica powyżej 64 MiB albo pojedyncza nietnąca
+  struktura (osadzenie, typ) większa niż budżet odbiorcy zamyka uchwyt
+  (`Closed{too_large}`). Przeglądarka, która trzy razy z rzędu zgubiła
+  wiadomość bez żadnej aktualizacji pomiędzy (brak pierwszej części, luka,
+  przerwana wiadomość, części starsze niż 60 s, przekroczony budżet),
+  przestaje dołączać i oddaje uchwyt zamiast pętli `Join`. `Resync` unieważnia
+  niedokończone części i partie.
+- Ramka ma najwyżej 256 KiB (`COLLAB_FRAME_MAX_BYTES`). Większa jedzie jako
+  ramki `Part` jednej wiadomości `msg` (unikalnej na połączenie i kierunek):
+  sklejone `data` części `0..total` to jedna zakodowana `CollabFrame`.
+  Przeglądarka trzyma najwyżej 8 MiB niedokończonych części na połączenie
+  (`COLLAB_PART_PENDING_MAX_BYTES`), a Core od przeglądarki - rozmiar
+  notatki plus 4 MiB (`COLLAB_CORE_PART_PENDING_MAX_BYTES`), żeby zapis
+  markdown notatki o maksymalnym rozmiarze przeszedł; `Part` z `total < 2`, `index >= total`
+  albo pustym `data` jest odrzucana przez dekoder.
+- `tentaflow-protocol-wasm`: `decodeCollabFrame(bytes)` (bajty z
+  `CollabEnvelope`) daje `{kind, <pole camelCase>...}` z nazwami enumów;
+  `encodeCollabFrame(frame, msg)` przyjmuje ten sam kształt, odrzuca ramki
+  Core i zwraca tablicę gotowych ciał `CollabCbor` (z podziałem na `Part`).
+  Liczby to Number (uchwyty i identyfikatory klientów < 2^53). Zagnieżdżona
+  struktura (`VersionEntry`, `VersionAuthor`) staje się obiektem z nazwami
+  pól w camelCase, tak jak pola samej ramki.
+
+### 20.2 `CollabFrame` (unia `{0: dyskryminator, 1..n}`)
+
+| d | Wariant (nazwa) | Kierunek | Pola |
+|---|---|---|---|
+| 0 | `Join` (`join`) | P -> C | 1: handle u64, 2: state_vector bstr, 3?: prior_client_id u64, 4: schema u32, 5?: prior_client_ids array<u64> (do 2), 6: epoch u64 |
+| 1 | `Update` (`update`) | P -> C | 1: handle, 2: seq u64, 3: data bstr, 4: epoch u64 |
+| 2 | `Presence` (`presence`) | P -> C | 1: handle, 2: clock u32, 3?: anchor bstr, 4?: head bstr |
+| 3 | `Leave` (`leave`) | P -> C | 1: handle |
+| 4 | `Flush` (`flush`) | P -> C | 1: handle |
+| 5 | `ApplyMarkdown` (`apply_markdown`) | P -> C | 1: handle, 2: text tstr, 3: base_sha256 bstr(32), 4: seq u64 |
+| 6 | `Transcribe` (`transcribe`) | P -> C | 1: handle, 2: upload_ref tstr, 3: seq u64, 4: final bool |
+| 7 | `Part` (`part`) | oba | 1: msg u32, 2: index u16, 3: total u16, 4: data bstr |
+| 8 | `Hello` (`hello`) | C -> P | 1: handle, 2: doc_id tstr, 3: access `CollabAccess`, 4: client_id u64, 5: state_vector bstr, 6?: state bstr, 7: epoch u64 |
+| 9 | `RemoteUpdate` (`remote_update`) | C -> P | 1: handle, 2: data bstr, 3?: batch u32, 4?: left u32, 5?: total u32, 6: epoch u64, 7: sync bool |
+| 10 | `Saved` (`saved`) | C -> P | 1: handle, 2: upto_seq u64 |
+| 11 | `PeerPresence` (`peer_presence`) | C -> P | 1: handle, 2: client_id u64, 3: user_id tstr, 4: name tstr, 5: tone u8, 6: clock u32, 7?: anchor bstr, 8?: head bstr |
+| 12 | `PresenceGone` (`presence_gone`) | C -> P | 1: handle, 2: client_ids [u64] (≤ 1024) |
+| 13 | `Transcript` (`transcript`) | C -> P | 1: handle, 2: seq u64, 3: text tstr, 4: final bool, 5?: error `CollabTaskError` |
+| 14 | `Closed` (`closed`) | C -> P | 1: handle, 2: reason `CollabCloseReason` |
+| 15 | `Resync` (`resync`) | C -> P | 1: handle |
+| 16 | `ReadAttachment` (`read_attachment`) | P -> C | 1: handle, 2: file_id tstr |
+| 17 | `Attachment` (`attachment`) | C -> P | 1: handle, 2: file_id tstr, 3?: grant tstr, 4?: expires_ms i64, 5?: error `CollabTaskError` |
+| 18 | `FetchImage` (`fetch_image`) | P -> C | 1: handle, 2: seq u64, 3: url tstr (do 4 KiB), 4: save bool |
+| 19 | `FetchedImage` (`fetched_image`) | C -> P | 1: handle, 2: seq u64, 3?: error `CollabTaskError`, 4?: mime tstr, 5?: data bstr, 6?: file_id tstr |
+| 20 | `GetSource` (`get_source`) | P -> C | 1: handle |
+| 21 | `Source` (`source`) | C -> P | 1: handle, 2: text tstr, 3: sha256 bstr(32), 4?: batch u32, 5?: left u32, 6?: total u32, 7: epoch u64 |
+| 22 | `InsertMarkdown` (`insert_markdown`) | P -> C | 1: handle, 2: text tstr, 3: at bstr, 4: seq u64, 5: dictated bool, 7?: anchor bstr, 8?: head bstr, 9?: seen bstr (klucz 6 zarezerwowany, nigdy ponownie użyty) |
+| 23 | `Written` (`written`) | C -> P | 1: handle, 2: seq u64, 3?: error `CollabTaskError` |
+| 24 | `ListVersions` (`list_versions`) | P -> C | 1: handle, 2: seq u64 |
+| 25 | `GetVersion` (`get_version`) | P -> C | 1: handle, 2: seq u64, 3: version_id tstr |
+| 26 | `MarkVersion` (`mark_version`) | P -> C | 1: handle, 2: seq u64, 3: name tstr |
+| 27 | `RestoreVersion` (`restore_version`) | P -> C | 1: handle, 2: seq u64, 3: version_id tstr, 4: base bstr (Yjs v1 snapshot, `encodeSnapshot`: delete set + state vector of the copy restored from; any change since, a deletion or the title included = `Written{error: Stale}`) |
+| 28 | `PreviewMarkdown` (`preview_markdown`) | P -> C | 1: handle, 2: seq u64, 3: text tstr |
+| 29 | `Versions` (`versions`) | C -> P | 1: handle, 2: seq u64 (0 = bez prośby), 3: head u32, 4?: entries [`VersionEntry`] (≤ 4096, pusta lista = brak klucza) |
+| 30 | `VersionState` (`version_state`) | C -> P | 1: handle, 2: seq u64, 3?: state bstr, 4?: error `CollabTaskError` |
+| 31 | `Preview` (`preview`) | C -> P | 1: handle, 2: seq u64, 3?: state bstr, 4: block_lines [u32] (≤ 65536), 5?: error `CollabTaskError` |
+| 32 | `Refused` (`refused`) | C -> P | 1: handle, 2: seq u64, 3: error `CollabTaskError` |
+| 33 | `DocState` (`doc_state`) | C -> P | 1: handle, 2: full bool, 3: unindexed bool |
+| 34 | `Reset` (`reset`) | C -> P | 1: handle |
+
+Enumy: `CollabAccess` read=0, write=1; `CollabCloseReason` revoked=0,
+expired=1, not_found=2, too_large=3, invalid=4, remote_storage=5, outdated=6,
+unavailable=7.
+`CollabTaskError` denied=0, private_address=1, not_image=2, too_large=3,
+failed=4, rate_limited=5, not_found=6, stale=7, not_ready=8, note_full=9.
+`VersionKind` session=0, restore=1, write=2.
+Core odrzuca od przeglądarki warianty C -> P (`CollabFrame::from_client`).
+
+Struktury historii (mapy z kluczami liczbowymi od 1, bez dyskryminatora;
+opisane `InlineMeta` w `ALL_MESSAGE_STRUCTS`, poza wygenerowanymi SDK addonów):
+
+```
+VersionEntry:
+  1: id             tstr                 // hex SHA-256 migawki
+  2: number         u32                  // miejsce w historii, najstarsza = 1
+  3: kind           VersionKind
+  4: name           tstr or absent       // nazwa nadana przez MarkVersion
+  5: created_ms     u64
+  6: authors        [VersionAuthor]
+  7: ins            u32                  // jednostki wstawione względem poprzedniej wersji
+  8: del            u32                  // jednostki usunięte względem poprzedniej wersji
+  9: restored_from  u32 or absent        // `number` wersji przywróconej (kind = restore)
+VersionAuthor:
+  1: user_id        tstr
+  2: name           tstr
+  3: tone           u8                   // ton koloru jak w PeerPresence
+```
+
+- `Closed{expired}` wysyła Core, gdy zwalnia pokój (zamknięcie węzła). Uchwyt
+  przestaje istnieć, ale dokument pozostaje edytowalny: klient trzyma lokalne
+  zmiany i wysyła je pod uchwytem, który dodatek otworzy po ponownym
+  połączeniu - tak samo jak po utracie połączenia.
+- `Closed{not_found}` znaczy tylko potwierdzony brak dokumentu (np. szkic,
+  którego wiersz rodzica nie powstał). Wczytanie pokoju nigdy go nie wysyła:
+  przejściowy błąd magazynu (zajęta albo zablokowana baza, limit puli) Core
+  ponawia z rosnącym odstępem (200 ms do 3,2 s, około 6 s łącznie), a to, co
+  dalej zawodzi, zamyka uchwyty `Closed{unavailable}` (`Closed{expired}`, gdy
+  instancja się zatrzymuje). `unavailable` nie mówi nic o istnieniu notatki:
+  karta pokazuje błąd wczytania z możliwością ponownego otwarcia.
+- `Join.schema` to wersja schematu dokumentu, którą zna paczka edytora
+  klienta. Core zamyka uchwyt `Write`, gdy `schema` jest niższe niż
+  `meta.schema` dokumentu, ramką `Closed{outdated}`: karta ze starą paczką
+  nie usunie innym nieznanych węzłów (y-prosemirror zapisuje to usunięcie).
+  Klient niezależnie porównuje dokument ze swoim schematem przed związaniem
+  edytora i przy nieznanych węzłach otwiera go tylko do odczytu.
+- `prior_client_id` i `prior_client_ids` po ponownym połączeniu: Core
+  przyjmuje każdy, gdy rejestr klientów wskazuje tego samego użytkownika i
+  dokument. Klient wymienia wszystkie wcześniejsze id, których aktualizacje
+  czekają na `Saved` (najnowsze w `prior_client_id`, starsze w
+  `prior_client_ids`), więc kilka zerwań połączenia przed zapisem nie odcina
+  zmian offline; uchwyt przyjmuje łącznie cztery id.
+- `PeerPresence` niesie jednego uczestnika; Core dokłada tożsamość, nazwę i
+  ton koloru z sesji, a obecność nigdy nie trafia do bazy (wygasa po 30 s).
+- `Hello.state` jest obecne, gdy pełny stan mieści się w jednej ramce.
+- Rozmiar notatki: kanoniczny markdown (z tytułem) ma najwyżej 20 MB
+  (`COLLAB_NOTE_MAX_BYTES`), a jej pełny stan Yjs najwyżej 64 MiB. Core mierzy
+  dokładnie (pełny markdown i stan), ale tylko wtedy, gdy zgrubne
+  oszacowanie (ostatni pomiar + 16 bajtów markdown na bajt przyrostu + 1 KiB
+  na porcję) może przekroczyć limit, więc zwykłe pisanie nic nie kosztuje.
+  Porcja klienta, która wstawia treść i wyprowadza notatkę ponad limit, nie
+  jest stosowana: jej uchwyt dostaje `Refused{seq, note_full}`, późniejsze
+  porcje tego uchwytu (zbudowane na odrzuconej) są pomijane do ponownego
+  `Join`, a przeglądarka odrzuca lokalne zmiany i dołącza od nowa. Zapis
+  markdown, wklejenie, transkrypcja i zapis addonu
+  (`collab_apply_v1`) ponad limit dają `note_full` (`Written{error}`,
+  błąd funkcji hosta `PayloadTooLarge`). Zmiana, która notatki nie powiększa
+  (usunięcie), przechodzi zawsze. `DocState{full, unindexed}` dostaje każdy
+  uczestnik przy `Hello` (gdy któraś flaga jest ustawiona) i przy każdej
+  zmianie: `full` - notatka osiągnęła limit (zwalnia się z zapasem 64 KiB),
+  `unindexed` - widok addonu (treść, wyszukiwanie) nie nadąża za dokumentem,
+  bo materializacja trzy razy z rzędu się nie powiodła albo dokument
+  przekracza limit. Nieudana materializacja ponawia się z wykładniczym
+  odstępem do 15 min, nie co 10 s.
+- Kolejność zapisu: porcje wszystkich autorów pokoju czekają w jednej
+  kolejce w kolejności, w jakiej pokój je zastosował, i cała pobrana
+  kolejka jest zapisywana w jednej transakcji, każdy wiersz z autorem swojej
+  porcji (sąsiednie porcje jednego autora w jednym wierszu do 4 MiB);
+  porcja wstrzymana do nadejścia innej trafia do kolejki przed nią, więc
+  tylko wspólna transakcja nie zostawi jej w bazie bez tamtej. `Saved`
+  idzie dopiero po zatwierdzeniu transakcji. Zapis
+  bez klienta (markdown, wklejenie, transkrypcja, przywrócenie wersji) jest
+  liczony na migawce dokumentu poza blokadą pokoju, a przed własnym wierszem
+  zapisuje całą kolejkę; nie zapisze jej - kończy się `Busy` bez zapisu.
+  Wynik `unchanged` też zapada dopiero po zapisaniu kolejki i tylko na
+  dokumencie, na którym był liczony (inaczej liczenie biegnie od nowa).
+  Każdy prefiks wierszy w bazie jest więc kompletnym dokumentem. Trwała
+  odmowa zapisu kolejki porzuca dalsze porcje jej autorów, od razu (pod
+  blokadą pokoju) usuwa dokument z pamięci, więc żadna migawka ani zapis
+  stanu nie zawiera odrzuconej treści, wysyła każdemu uczestnikowi `Reset` i
+  odbudowuje pokój z bazy. Karta po `Reset` wyrzuca swój Y.Doc (może on
+  trzymać odrzuconą zmianę, także usunięcie, którego Yjs nie cofa) i buduje
+  nowy z następnego `Hello`; do tego czasu karta nic nie wysyła, a ramki
+  uchwytu poza `Hello` i `Closed` pomija. `Reset` jest obsługiwany przed
+  naprawą zgubionej porcji: przerwany nim wsad albo komunikat `Part` nie
+  wywołuje ponownego `Join`. Własne niezapisane zmiany karty nie są do niego
+  scalane: przeglądarka odkłada je do skopiowania albo odrzucenia (stan
+  `sync_refused`, powód `reset`); odłożona wersja zostaje do decyzji
+  użytkownika także po zamknięciu uchwytu, bez prawa edycji. Każde
+  porzucenie porcji, które pokój już rozesłał (trwała odmowa partii, porcje
+  wstrzymane `held` ponad budżet 1 MiB), jest odbudową z `Reset` i
+  podnosi generację odbudowy dokumentu, zapisaną w węzłowej tabeli Core
+  `__tentaflow_collab_epochs`, zanim jakikolwiek `Hello` ją pokaże: gdy baza
+  jej nie przyjmie, pokój nie jest aktywowany, a jego uchwyty dostają
+  `Closed{expired}` (karta zachowuje zmiany). Generacja przeżywa więc
+  zwolnienie pokoju i restart. Pole `epoch` na drucie to jedna liczba u64:
+  `(crash_gen << 32) | (doc_epoch & 0xFFFF_FFFF)`, gdzie `crash_gen` to
+  licznik awarii instancji, a `doc_epoch` generacja dokumentu; porównanie
+  liczb jest porównaniem leksykograficznym pary. Obie połówki mają limit
+  2^32 - 1 i nigdy się nie zawijają: wyczerpany `crash_gen` to odmowa
+  wczytania (`crash_gen_exhausted`), wyczerpana generacja dokumentu zamyka
+  jego uchwyty (`Closed{expired}`), pokój nie jest już wczytywany ani
+  zwalniany do zamknięcia procesu, a instancja zostaje ze znacznikiem, więc
+  następny proces liczy awarię.
+  Przeglądarka dostaje generację jako Number do 2^53 i jako BigInt powyżej,
+  odsyła ją w tej samej postaci (koder przyjmuje oba w zakresie u64) i
+  porównuje tylko równość. `Hello` niesie generację, a `Join` i
+  `Update` generację kopii, na której karta pracuje (0 przed pierwszym
+  `Hello`). Karta po `Hello` z inną generacją niż jej kopia zawsze wyrzuca
+  Y.Doc i odkłada niezapisane zmiany, niezależnie od tego, czy dostała
+  `Reset` (była offline, jej kolejka się przepełniła). Core na `Join` z inną
+  generacją odpowiada nowym `Hello` zamiast różnicy, a `Update` z inną
+  generacją pomija. `RemoteUpdate` (każda porcja wsadu) i `Source` niosą
+  generację, z której je odczytano, a karta odrzuca te z innej generacji niż
+  jej kopia, także gdy generacja zmieniła się w trakcie liczenia skrótu
+  `Source`: różnica liczona przed odbudową i wysłana po nowym `Hello` nie
+  trafia do odbudowanego dokumentu. Pozostałe ramki z treścią (`Preview`,
+  `VersionState`, `Written`) są odpowiedziami na prośbę o numerze `seq`,
+  której karta po `Reset` już nie czeka, i niczego w dokumencie nie zmieniają.
+  Pokój jest zwalniany pod `first_write_lock` (tam też rejestruje się
+  uchwyt i wykonuje zapis bez klienta, który po wzięciu blokady sprawdza, czy
+  pokój nie został zwolniony): najpierw ostatnia partia, potem zapis
+  generacji, i dopiero wtedy pokój znika z mapy; bezczynny pokój, którego
+  generacji baza nie przyjęła, zostaje w pamięci. Bezczynny pokój bez
+  dokumentu (nieudane wczytanie albo odbudowa) też jest zwalniany, gdy nikt
+  na niego nie czeka i żadne wczytanie nie trwa. Proces przy pierwszym
+  wczytaniu pokoju instancji w jednej trwałej transakcji
+  (`synchronous=FULL`) zastaje albo nie zastaje znacznika
+  `__tentaflow_collab_running`, zastany zwiększa `crash_gen` w lokalnej,
+  niereplikowanej tabeli `__tentaflow_collab_crashes`, i zapisuje znacznik;
+  gdy ten zapis się nie uda, żaden pokój instancji nie jest aktywowany.
+  Każda awaria (także kilka z rzędu) podnosi więc generację wszystkich
+  dokumentów instancji, również tych, których przerwany proces już nie
+  otworzył. Uporządkowane zamknięcie instancji najpierw wstrzymuje przyjęcia
+  (nowe otwarcie, `Join`, `Update`, zapis bez klienta), czeka na trwające
+  operacje (`first_write_lock` każdego pokoju), zapisuje pokoje i usuwa
+  znacznik tylko wtedy, gdy żaden pokój nie zostawił niezapisanej porcji
+  (kolejka, porcje wstrzymane `held`; porcje do ponownego sprawdzenia nie
+  liczą się, bo istnieją tylko po `Reset` do zapisanej już generacji) ani
+  generacji i żaden nie ma wyczerpanej generacji; po takim restarcie generacje się nie zmieniają. Zwalniany pokój
+  pod blokadą pokoju przestaje przyjmować `Update` przed ostatnim zapisem, a
+  `Update` jest stosowany tylko dla uchwytu, który w tej chwili jest otwartym
+  uczestnikiem. Wczytanie dokumentu niesie token pobrany przed odczytem:
+  instalacja (pod `first_write_lock`, po zapisaniu generacji) odrzuca odczyt
+  sprzed ponownego porzucenia dokumentu i czyta go jeszcze raz, a dokumentu
+  z niezapisaną generacją nie instaluje. Odbudowa najpierw zapisuje porcje
+  zakolejkowane przed nią (przejściowy błąd: ponowienie po przerwie jedną
+  ścieżką odbudowy, pokój do tego czasu bez dokumentu), a dopiero potem czyta
+  dokument; każda partia zapisana, gdy pokój nie ma dokumentu (także zwykłym
+  zapisem kolejki), unieważnia wcześniejsze odczyty, a instalacja przy
+  niezapisanej kolejce czeka. Lokalne porcje wstrzymane w `held` (dokument
+  czeka na brakującego poprzednika) trafiają do kolejki i do zapisu, gdy tylko
+  dokument przestaje czegokolwiek brakować, również gdy lukę wypełnił wiersz
+  odczytany z bazy (`catch_up`), a nie kolejna porcja klienta. Po każdej
+  instalacji dokumentu pokój od razu czyta wiersze zapisane po jego
+  odczycie, bo powiadomienie o nich mogło przyjść, gdy pokój nie był jeszcze
+  wczytany. Po każdej odbudowie kopii karty (`Reset`, `Refused{note_full}`,
+  `Hello` innej generacji) Core wydaje uchwytowi NOWY id klienta i wysyła go
+  w najbliższym `Hello`; uchwyt przejmuje id dopiero w tej samej sekcji
+  krytycznej pokoju, która to `Hello` przygotowuje, więc instalacja
+  odrzucona, przestarzała albo pominięta żadnego id nie zużywa: po `Reset` przy instalacji dokumentu (id spoza
+  wczytanego wektora stanu, zarejestrowany jak przy otwarciu), po
+  `note_full` w odpowiedzi na `Join` karty (zamiast różnicy przychodzi
+  `Hello`, a obecność pod starym id znika u innych). Nowa kopia dostaje z
+  powrotem struktury starego id, więc kontynuowanie go powtórzyłoby pary
+  (klient, zegar), które Core już ma, a te Core bierze za duplikaty i
+  porzuca edycję mimo `Saved`. Uchwyt nadal przyjmuje kilka ostatnich id
+  (porcje już w drodze kontynuują ich własne zegary), ale karta pisze
+  wyłącznie pod id z ostatniego `Hello`; id, którego nie udało się
+  zarejestrować, zamyka uchwyt (`Closed{expired}`). Po `note_full` karta
+  do tego `Hello` niczego nie przyjmuje. Gotowość (edycja i wysyłanie)
+  liczy się od nowa przy każdym `Hello`, przed `Join` i ponowną wysyłką:
+  `Hello` z pełnym `state` daje ją od razu, bez niego dopiero cała
+  odpowiedź na `Join` (porcje `RemoteUpdate` z `sync`, ostatnia porcja
+  wsadu); żadna inna aktualizacja, nawet zdalne usunięcie przed tą
+  odpowiedzią, gotowości nie daje. Bezczynny pokój
+  bez `force` jest zwalniany tylko wtedy, gdy zapisał wszystko (kolejka,
+  `held`, generacja) i nadal nikt na niego nie czeka; inaczej zostaje.
+  Porcje
+  innych autorów czekające w kolejce nie są zapisywane ani potwierdzane,
+  dopóki odbudowany dokument nie pokaże, że integrują się bez odrzuconej
+  treści; sprawdzane są razem (porcja zależna od późniejszej porcji tej samej
+  kolejki przechodzi), a wszystkie porcje autora, którego porcja się nie
+  integruje, odpadają. Identyfikator klienta uczestnika, którego porcje pokój
+  już zapisał, nie jest przy odbudowie kolizją. Odrzucony pierwszy zapis
+  szkicu dodatkowo zamyka uchwyty jego autorów (`Closed{not_found}`).
+  Przejściowa odmowa ponawia zapis po przerwie. `Join` sprawdza pod blokadą
+  pokoju, że uchwyt jest otwartym uczestnikiem, a odpowiedź (różnica,
+  obecność) trafia do kolejki połączenia tylko, gdy uchwyt nadal jest
+  otwarty, więc cofnięcie dostępu w trakcie `Join` nie wysyła treści. Bufor
+  ramek uchwytu, którego karta jeszcze nie przejęła, jest odtwarzany do
+  `Closed` włącznie; późniejszy `Hello` tego uchwytu niczego nie otwiera.
+- Załączniki: obraz i plik w dokumencie to węzeł `image{src: att:<file_id>}`
+  albo link `att:`; bajty leżą w `[[file_store]]` deklaracji `[[collab_store]]`
+  z `scope_id` = `doc_id`. Wysyłka idzie
+  `AddonDocumentUploadChunkRequest.collab_handle` (otwarty uchwyt `Write` tego
+  połączenia, użytkownika, addonu i organizacji; zamiast sprawdzenia panelu),
+  wymaga `file.write`, a ostatni kawałek zwraca `doc_ref` = `file_id`
+  zatwierdzonego pliku. Pierwszy załącznik szkicu najpierw tworzy notatkę (ta
+  sama ścieżka pierwszego zapisu co porcje i zapis markdown). `ReadAttachment`
+  z uchwytu `Read` albo `Write` i `file.read` dla pliku z tego samego
+  dokumentu daje `Attachment` z `grant` (`FileReadRequest`) związanym z
+  połączeniem, użytkownikiem i uchwytem: zamknięcie uchwytu (`Leave`, cofnięcie,
+  rozłączenie) unieważnia jego granty od razu. Plik innego dokumentu albo brak
+  uprawnienia = `Attachment` bez `grant` i bez `error`; `error =
+  rate_limited` tylko przy braku wolnego miejsca na zadanie.
+- `FetchImage` pobiera obraz z publicznego adresu przez Core (strażnik SSRF
+  `web_research/reader.rs`: przypięty DNS, sprawdzenie każdego przekierowania,
+  najwyżej 3 MiB = `COLLAB_EXTERNAL_IMAGE_MAX_BYTES`). Typ z nagłówka musi być
+  png/jpeg/gif/webp/bmp i zgadzać się z sygnaturą bajtów, a wymiary z nagłówka
+  obrazu mieszczą się w 16384 px na bok i 64 Mpx (inaczej `not_image`). Adres
+  prywatny, LAN, loopback, CGNAT, zarezerwowany, dokumentacyjny, multicast albo
+  nierozwiązywalny = `private_address`. `save = false` zwraca `mime` + `data`
+  tylko karcie, która pytała; `save = true` (uchwyt `Write` + `file.write`)
+  zapisuje obraz jako załącznik i zwraca sam `file_id`, a klient przepisuje
+  węzeł na `att:`.
+- Dyktowanie: nagranie to wysyłka `AddonDocumentUploadChunkRequest` ze
+  znacznikiem `audio_capture` i `collab_handle`. Core trzyma je wyłącznie w
+  pamięci, związane z uchwytem (a więc z użytkownikiem i połączeniem) od
+  pierwszego kawałka: kawałki po kolei, najwyżej 25 MiB (limit audio STT), 4
+  nagrania na uchwyt, 2 min życia, usunięcie przy zamknięciu uchwytu (z
+  wierszem audytu `discarded` dla nieprzepisanego). Wysyłka wymaga otwartego
+  uchwytu `Write`, `audio.capture` i `stt` oraz `stt_alias`; ostatni kawałek
+  zwraca `doc_ref` = odniesienie dla `Transcribe.upload_ref`. Nagranie nie
+  trafia do magazynu dokumentów ani do trwałego magazynu blobów (STT dostaje je
+  przez ulotny magazyn ramek, usuwany po przebiegu).
+- `Transcribe`: Core sprawdza uchwyt `Write`, uprawnienia `audio.capture` i
+  `stt` pary (addon, użytkownik), alias `stt_alias` aktywny i związany z
+  celem oraz limit (hipoteza częściowa najwyżej co 1,5 s na uchwyt, 40
+  transkrypcji na minutę na organizację, addon i użytkownika). Odmowa usuwa
+  nagranie bez czytania. Każdy wynik zapisuje wiersz audytu
+  `collab.transcribe`; odpowiedź to `Transcript{seq, text, final}` albo
+  `Transcript` z `error`. Hipotezy częściowe: przeglądarka wysyła co 1,5 s cały
+  rosnący bufor jako nowe nagranie z `final = false`. STT zawsze transkrybuje,
+  nigdy nie tłumaczy: językiem jest język interfejsu wybrany przez
+  użytkownika (`preferred_language`), a bez niego polski; Core nie zostawia
+  wyboru języka silnikowi. Udany `Transcript` z `final = true` i niepustym tekstem wysyła
+  addonowi-właścicielowi `collab.dictated` (przeglądarka wstawia tekst sama,
+  jako zwykłą zmianę Yjs).
+- `GetSource` -> `Source`: kanoniczny markdown dokumentu i jego sha256 (ta
+  sama wartość co `base_sha256` dla `ApplyMarkdown`). Źródło dłuższe niż
+  1 MiB jedzie jako partia ramek `Source` (kawałki tekstu cięte na granicy
+  znaku, wspólne `batch`, malejące `left`, `total`, ten sam `sha256`), którą
+  przeglądarka skleja; zasada partii jak dla `RemoteUpdate`. Reguła dla
+  etapu P8e: odpowiedzi `VersionState` i `Preview` niosą stan całego
+  dokumentu, więc stan większy niż 1 MiB musi jechać tak samo - jako partia
+  kawałków z `batch`/`left` wysłana jako ruch hurtowy kolejki, nigdy jedna
+  ramka w `Part` ponad budżet odbiorcy (8 MiB). `InsertMarkdown` (uchwyt
+  `Write`) wstawia bloki fragmentu markdown przed blokiem najwyższego poziomu
+  wskazanym pozycją względną `at` (`tentaflow-richdoc::body_index`); w pustym
+  szkicu pozycja wskazuje korzeń `body`, który Core tworzy przed jej
+  rozwiązaniem. `anchor`, `head` i `seen` (wszystkie trzy albo żadne) to
+  zaznaczenie zastępowane wklejeniem: dwie pozycje względne Yjs jego końców
+  (w dowolnej kolejności) i wektor stanu Yjs v1 tego, co przeglądarka widziała
+  przy zaznaczaniu. Core rozwiązuje je na migawce dokumentu poza blokadą
+  pokoju (`tentaflow-richdoc::delete_range`, koszt liniowy względem
+  dokumentu, z limitem pracy 4 mln odwiedzonych węzłów i ciągów tekstu -
+  przekroczenie daje `stale`); porcja
+  innej karty, która przyjdzie w tym czasie, trafia do pokoju przed
+  wklejeniem i łączy się z nim jak w Yjs, bo usuwana jest wyłącznie treść
+  znana z `seen`. `seen` jest deklaracją przeglądarki i tylko zawęża
+  usuwanie do struktur, które pokój i tak ma: zegar powyżej stanu pokoju nie
+  jest stanem, który przeglądarka mogła widzieć, i daje `stale`. Usuwana jest
+  tylko treść znana z `seen`: zaznaczone znaki, atomy i bloki-liście oraz
+  bloki i kontenery, których cała struktura leży w zaznaczeniu. Wymagana
+  struktura zostaje (wiersze i komórki tabeli, akapit komórki, pierwszy
+  akapit elementu listy), a częściowo zaznaczony kontener nigdy nie znika, więc
+  tabela z jedną zaznaczoną komórką zachowuje pozostałe, a element listy swój
+  pierwszy akapit i niezaznaczone podlisty. Kontener o treści `block+`
+  (cytat, element listy, komórka), z którego usunięcie zabrało wszystkie
+  bloki, dostaje pusty akapit, a wynik przed zapisem jest sprawdzany ze
+  schematem dokumentu. Częściowo zaznaczony akapit, który
+  usunięcie opróżniło, znika tylko wtedy, gdy jest pusty w chwili zapisu:
+  tekst dopisany w międzyczasie przez innego użytkownika zostaje. Przyjęta
+  semantyka CRDT: treść współbieżna z usunięciem rodzica (porcja napisana
+  bez wiedzy o wklejeniu, które usunęło cały jej akapit, także czekająca na
+  koniec zapisu wklejenia) ginie razem z nim, jak w dwóch przeglądarkach na
+  zwykłym y-prosemirror. Bloki nie są
+  łączone; przeglądarka wskazuje `at` między blokiem początkowym a końcowym.
+  Pozycja, której dokument nie rozwiązuje, daje `stale`, pozycja dłuższa niż
+  1 KiB albo za duży `seen` - `too_large`, a niepełny komplet pól - `failed`;
+  po rozpoznaniu uchwytu każda odmowa to `Written{seq, error}`.
+  Każdy zapis markdown (`ApplyMarkdown`, `InsertMarkdown`)
+  dostaje odpowiedź `Written` z tym samym `seq`: bez `error` = zapisany albo
+  bez zmian; `stale` = dokument ma już inny sha256 niż `base_sha256` albo
+  pozycja `at` leży w zmianach, których pokój nie zna (przeglądarka czyta
+  źródło ponownie); `rate_limited` = brak miejsca na zadanie albo limit;
+  `denied`, `too_large`, `failed` jak dla innych zadań. Ramka zapisu z uchwytu
+  `Read` zamyka go (`Closed{invalid}`). Zapis przez zamknięty w międzyczasie
+  uchwyt nie jest wykonywany. `InsertMarkdown.dictated = true` oznacza tekst
+  z dyktowania: po jego zapisie (w nowym albo istniejącym dokumencie) addon
+  dostaje `collab.dictated`, tak samo jak po finalnym `Transcript`.
+- Historia wersji (ramki 24-31). `ListVersions` -> `Versions` z tym samym
+  `seq`; Core wysyła też `Versions` z `seq = 0` do wszystkich uchwytów pokoju,
+  gdy przybyła wersja. `head` to numer najnowszej wersji; `entries`
+  (od najnowszej) dostaje tylko uchwyt `Write`, uchwyt `Read` widzi samo
+  `head`. `GetVersion` -> `VersionState`: stan wersji jako aktualizacja Yjs v1
+  świeżego dokumentu albo `error` (`not_ready`, gdy węzeł nie ma jeszcze
+  wszystkich porcji, z których wersja powstaje; duży stan jedzie w `Part`).
+  `MarkVersion` (ten sam stan co najnowsza wersja = zmiana jej nazwy, inaczej
+  nowa wersja z nazwą) i `RestoreVersion` (zapis dawnej wersji do żywego
+  dokumentu) odpowiadają `Written` z tym samym `seq`. `RestoreVersion.base`
+  to migawka (Yjs v1 `encodeSnapshot`: zbiór usunięć i wektor stanu) kopii,
+  z której użytkownik przywraca: dokument zmieniony od tego stanu (treść
+  albo tytuł, także samo usunięcie) = `stale`, niezapisane zmiany
+  w kolejce = `rate_limited`. `ins`/`del` liczą jednostki Yjs: znaki UTF-16 oraz po jednej na
+  element bloku i zmianę formatowania. Uchwyt `Read` dostaje na `GetVersion`
+  odpowiedź `denied`, a `MarkVersion`/`RestoreVersion` zamykają go
+  (`Closed{invalid}`) jak każda ramka zapisu. Przywrócenie zapisuje najpierw
+  bieżący stan dokumentu jako osobną wersję (błąd zapisu tej wersji =
+  `failed`, nic nie jest przywracane), potem strukturę i tytuł wersji
+  wprost z jej stanu Yjs, bez kroku przez markdown (puste akapity i twarde
+  złamania zostają), jako nową porcję (`kind = 2`, historia nie jest
+  przepisywana) i wersję `restore`. Id wersji i zapisana migawka używają
+  kanonicznego kodowania (klienci rosnąco), więc ta sama migawka ma to samo
+  id na każdym węźle; dwie nazwy z tym samym `(name_ms, name_by)` rozstrzyga
+  porównanie bajtów nazwy. Pusta albo dłuższa niż 120 znaków nazwa
+  daje `failed`; `not_found` = brak wersji tego dokumentu; stan większy niż
+  limit `Part` przeglądarki albo porcje ponad 32 MiB = `too_large`. `PreviewMarkdown` -> `Preview`: dokument z markdownu trybu źródła
+  jako aktualizacja Yjs v1 i, dla każdego bloku najwyższego poziomu, numer
+  linii źródła (od 1), od której się zaczyna; przy `error` lista jest pusta.
+- Zadania (`ReadAttachment`, `FetchImage`, `Transcribe`, `GetSource`,
+  `ApplyMarkdown`, `InsertMarkdown`, `GetVersion`, `MarkVersion`,
+  `RestoreVersion`, `PreviewMarkdown`) biegną poza pętlą odczytu w ograniczonej
+  puli: 32 naraz w procesie, 4 na użytkownika i instancję addonu. Brak
+  miejsca = natychmiastowa odpowiedź `rate_limited` (`Resync` dla `GetSource`),
+  bez kolejki; `ListVersions` czyta same wiersze wersji (bez migawek) i
+  odpowiada od razu, bez zadania; odmówione `Transcribe` usuwa nagranie z wierszem audytu.
+  Odpowiedź jest publikowana pod tą samą blokadą co zamknięcie uchwytu: albo
+  przed `Closed`, albo wcale. Załącznik zatwierdzony przez uchwyt zamknięty w
+  trakcie zatwierdzania jest cofany pod blokadą instancji, i tylko ten zapis
+  (plik istniejący wcześniej albo zapisany później zostaje). Wiersz rodzica
+  szkicu i metadane pierwszego załącznika powstają w jednej transakcji.
+
+### 20.3 Funkcje hosta (uprawnienie `collab`)
+
+Nowe funkcje, bez podbicia `ADDON_WIRE_REV`. Wywołanie
+`(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`, wejście i wyjście
+CBOR z kluczami liczbowymi:
+
+| Funkcja | Wejście | Wyjście |
+|---|---|---|
+| `collab_open_v1` | `CollabOpenInput {0: doc_id, 1: access CollabAccess, 2?: create_row SqlStatement {0: query, 1: params}}` | `CollabOpenOutput {0: handle u64, 1: client_id u64}` |
+| `collab_apply_v1` | `CollabApplyInput {0: doc_id, 1: content CollabContent, 2: mode CollabApplyMode, 3?: base_sha256 bstr(32), 4?: create_row, 5?: title tstr}` | `CollabApplyOutput {0: status CollabApplyStatus, 1: content_sha256 bstr(32)}` |
+| `collab_revoke_v1` | `CollabRevokeInput {0: doc_id, 1?: user_id}` | `CollabRevokeOutput {0: closed u32}` |
+
+`CollabContent` to unia: `Markdown` d=0 `{1: text tstr}`, `Update` d=1
+`{1: data bstr}`. `CollabApplyMode` create=0, append=1, replace=2
+(`replace` wymaga `base_sha256`); `CollabApplyStatus` applied=0, stale=1,
+unchanged=2. `collab_open_v1` działa tylko z wywołania UI ze stemplem
+połączenia (nigdy z ticku, zadania, tła ani instancji usługowej). Uchwyt
+startuje nieaktywny: nie dostaje `Hello`, treści ani ramek pokoju, a jego
+ramki są pomijane, dopóki Core nie potwierdzi bieżącego dostępu eksportem
+`on_collab_access` (świeży odczyt po rejestracji uchwytu). Dostęp co najmniej
+taki, z jakim otwarto, aktywuje uchwyt i dopiero wtedy idzie `Hello`; niższy
+albo brak odpowiedzi zamyka go `Closed{revoked}` bez żadnej treści; brak
+potwierdzenia w ciągu 15 s (`CONFIRM_DEADLINE`, także gdy addon nie ma
+eksportów) też. `Closed` może więc przyjść przed `Hello`, a przeglądarka dostarcza go
+edytorowi, który przejmie uchwyt. Niezależnie od zapisów replikowanych Core
+co 60 s pyta addon o dostęp do wszystkich otwartych uchwytów. `create_row` to `INSERT` do `parent_table`
+deklaracji `[[collab_store]]`, wykonywany w transakcji pierwszej porcji.
+
+`CollabMaterialized` niesie klucze `8: authored_here bool` i `10: edited
+bool` (klucz 9 jest wycofany i nie wraca), oba o najnowszym zapisanym wierszu
+aktualizacji dokumentu (`created_at DESC, id DESC`), odczytanym w tej samej
+transakcji co tekst: `edited` = edycja albo zapis, nie porcja początkowa z
+tekstu sprzed współedycji, `authored_here` = ten węzeł go zapisał (węzeł bez
+runtime sync zawsze `true`). `authored_here` wybiera tylko właściciela pracy,
+nie tożsamość wersji. Addon wykonuje zapisy aliasów i kolejkę analizy tylko
+dla `authored_here`; Notatki zapisują w kolejce węzeł właściciela i
+identyfikator zadania (`job`, dla treści skrót scalonego sha256 i tytułu),
+pracę żywej notatki bierze tylko właściciel, a zakończenie, błąd i odroczenie
+dotyczą tylko wiersza z tym samym `job`. Wiersz bez właściciela (sprzed
+migracji, gdy notatka nie ma stempla zapisu) może być wykonany przez dowolny
+węzeł wyłącznie jako idempotentne sprzątanie usuniętej notatki. Materializacja
+czyta zawsze zapisane wiersze, a ta sama czwórka (sha256, tytuł,
+`authored_here`, `edited`) nie jest wysyłana drugi raz. `created_at` wierszy aktualizacji jest w milisekundach Unix (wiersz
+początkowy migracji bierze sekundy rodzica razy 1000).
+
+Pierwsza zapisana porcja nowego dokumentu wysyła do eksportu `on_event`
+TEGO addonu (nigdy innych, nigdy przez szynę) `EventDelivery` z
+`event = "collab.created"` (`COLLAB_CREATED_EVENT`), `payload` =
+`CollabCreatedEvent {0: store tstr, 1: doc_id tstr}` i `source_user` = autor;
+po zapisie tekstu z dyktowania (`InsertMarkdown.dictated`) i po udanym
+finalnym `Transcript` z niepustym tekstem tak samo
+`event = "collab.dictated"` (`COLLAB_DICTATED_EVENT`) z `CollabDictatedEvent
+{0: store tstr, 1: doc_id tstr}` (SDK: `collab_dictated(&delivery)`);
+SDK: `collab_created(&delivery)`.
+
+Eksporty, którymi Core woła addon (materializacja i ponowne sprawdzenie
+dostępu, decyzja D3 b): `tentaflow-core/docs/ADDON_HOST_FUNCTIONS.md`,
+"Eksporty addonu".
+
+## 21. Magazyn plików addonu (`[[file_store]]`)
+
+Funkcje hosta (nowe, bez podbicia `ADDON_WIRE_REV`), wejście i wyjście CBOR
+z kluczami liczbowymi; opis zasad: `tentaflow-core/docs/ADDON_HOST_FUNCTIONS.md`
+sekcja 6d.
+
+| Funkcja | Wejście | Wyjście |
+|---|---|---|
+| `file_put_v1` (+ bajty kawałka osobnym ptr/len) | `FilePutInput {0: store, 1: upload_id, 2: seq u32, 3: total u32, 4: mime}` | `FilePutOutput {0?: staged_ref}` |
+| `file_commit_v1` | `FileCommitInput {0: store, 1: staged_ref, 2: scope_id, 3: name, 4?: mode FileMode}` | `FileCommitOutput {0: file_id, 1: sha256 bstr(32), 2: size u64, 3: mode, 4: availability}` |
+| `file_read_v1` (bajty do osobnego bufora) | `FileReadInput {0: store, 1: file_id, 2: offset u64, 3: max_len u32}` | `FileReadOutput {0: availability, 1: size u64}` |
+| `file_stat_v1` | `FileStatInput {0: store, 1: file_ids [tstr] (do 256)}` | `FileStatOutput {0: entries [{0: file_id, 1: availability, 2?: holder_node_id, 3?: holder_last_seen_ms i64, 4?: bytes_done u64}]}` |
+| `file_grant_v1` | `FileGrantInput {0: store, 1: file_id}` | `FileGrantOutput {0: grant, 1: expires_ms i64}` |
+| `file_delete_v1` | `FileDeleteInput {0: store, 1: target FileDeleteTarget}` | `FileDeleteOutput {0: deleted u32}` |
+
+Enumy: `FileMode` replicated=0, on_demand=1; `FileAvailability` local=0,
+fetching=1, remote=2, offline=3, deleted=4, not_found=5; `FileAccess`
+read=0. `FileDeleteTarget` to unia: `File` d=0 `{1: file_id}`, `Scope` d=1
+`{1: scope_id}`. Eksport `on_file_access`: `FileAccessInput {0: store, 1:
+queries [{0: scope_id, 1: user_id}]}` -> `FileAccessOutput {0: answers [{0:
+scope_id, 1: user_id, 2?: access FileAccess}]}`. `FileFetchOpen {0: org_id,
+1: instance_id, 2: store, 3: file_id, 4: sha256 bstr(32)}` to treść
+`request_cbor` komendy mesh `AddonFileOpen {assertion, request_cbor}`
+(asercja z zakresem `addon-file`, `args_digest` wiąże te bajty) ->
+`AddonFileOpenResult {session_id bstr(16), size u64, error}`; potem
+`AddonFileRange {session_id, offset u64, len u32 (do 4 MiB)}` ->
+`AddonFileRangeResult {bytes, error}`. Komendy mesh są kodowane serde
+(tagi po nazwie wariantu, dopisane na końcu `MeshCommandType`). Numery: `tentaflow-sdk-spec/wire-numbers.lock`,
+złote wektory `file_commit_input`, `file_read_output`, `file_access_input`,
+`file_access_output`, `file_fetch_open`.
+
+Przeglądarka (binarny WS, `MessageBody::AddonDocumentBody`, tagi po nazwie
+wariantu, dopisane na końcu): `AddonDocumentUploadChunkRequest.file_store`
+(`Option<String>`, `#[serde(default)]`) kieruje wysyłkę do magazynu - ostatni
+kawałek zwraca `doc_ref` = `staged_ref` związany z użytkownikiem sesji (bramki
+jak dla dokumentów plus `file.write` i `mime_allow`). `FileReadRequest {grant,
+offset u64, len u32 (do 512 KiB)}` -> `FileReadResponse {availability
+AddonFileAvailability, size u64, mime, bytes, holder_node_id?,
+holder_last_seen_ms?, bytes_done?}` (trzy ostatnie pola `#[serde(default)]`;
+odczyt pliku spoza węzła uruchamia pobieranie dla użytkownika uprawnienia); uprawnienie z innego
+połączenia, innego użytkownika, wygasłe, cofnięte albo plik usunięty =
+`NotFound`. `UploadAbortRequest {addon_id, upload_id}` -> `UploadAbortResponse
+{upload_id, released bool}` porzuca niedokończoną wysyłkę do magazynu
+(`file_store` albo załącznik uchwytu collab) tego połączenia i użytkownika
+sesji i od razu zwalnia jej miejsce; `released = false`, gdy takiej nie było.
+Zamknięcie połączenia porzuca wszystkie jego niedokończone wysyłki. Operacje bajtów w Sync Ledger wymagają `SCHEMA_VERSION` 35.
+
+## Rewizja 3 drutu: kontrakt kodu klienta (W1)
+
+`ADDON_WIRE_REV` = 3. Addon zbudowany w rewizji 2 jest odrzucany (`AddonWireRevRefused`) i wymaga
+przebudowania. Numery są w `tentaflow-sdk-spec/wire-numbers.lock`, typy w `tentaflow-sdk-spec`.
+Opcjonalny klucz to brak klucza; jawny `null` jest odrzucany.
+
+- `Handler::Client` (dyskryminator 3): `handler` (`[a-z0-9_]{1,64}`), `params`, `include_state`.
+- `StateCondition` 4 `EqualsPath` / 5 `NotEqualsPath`: `{path, other}`.
+- `PanelShell` klucze 13 `client: ClientModuleRef` i 14 `client_unavailable: ClientUnavailable`
+  (0 `not_admitted`): wypełnia tylko Core, powłoka addonu z którymkolwiek jest odrzucana; oba naraz
+  są błędem. `Handler::Client` bez dopuszczonego modułu eksportującego handler = `unknown_action`.
+- `ClientModuleRef {0: sha256, 1: size, 2: wire_rev, 3: generation, 4: local_caps, 5: max_memory_mb
+  (1-64), 6: server_fns, 7: client_fns}`, `ServerFnInfo {0: name, 1: lane, 2: mutates,
+  3: max_arg_bytes (<= 512 KiB), 4: max_reply_bytes (<= 64 KiB)}`: dekodowane ściśle, granice
+  sprawdzane przy dekodowaniu.
+- `SlotDecl` klucz 6 `owner: SlotOwner` (0 `server`, 1 `client`).
+- `UiDecl` klucz 2 `persist_shapes: Array<PersistShape>`: zawsze obecny, jeden kształt na ścieżkę
+  `persist`. `PersistShape` 0 `Bool`, 1 `Int`, 2 `Enum`, 3 `Id`, 4 `List`, 5 `Records`, 6 `Record`,
+  7 `OneOf`.
+- `RichEditor` klucze 16-24 i `DocHistory` 2-4 (dokument collab); puste `reissue_action_id` /
+  `create_action_id` odrzucane.
+- `PanelClose` klucz 4 `open_intent`; `ServerCall` (0x0132) i `ServerReply` (0x0133).
+- `ErrorCode` 0x1208 `CallInProgress`, 0x1209 `StaleIdempotencyKey`, 0x120A `QueueWaitExpired`.
+- `CollabFrame` 35 `Open`, 36 `Opened`, 37 `OpenRefused` (`CollabOpenRefusal` 0-4).
+- ABI modułu klienta: `CallContext`, `ClientInit`, `ClientEvent`, `ClientWake`, `ServerReplyBody`
+  z `ServerOutcome` 0-11. Kod błędu odpowiada wynikowi (`QueueWaitExpired` tylko z `QueueExpired`),
+  `retry_after_ms` tylko przy `RateLimited`.
+- `MessageBody::AddonClientModuleRequest` / `AddonClientModuleChunk` (SHA-256 32 B, porcja
+  <= 512 KiB); bez obsługi w Core (`NotImplemented`) do czasu pakietu W4.

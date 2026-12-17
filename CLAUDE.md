@@ -145,6 +145,16 @@ loudly if missing. Fix: `xcodebuild -downloadComponent MetalToolchain` + drop th
 metallib (`rm -rf tentaflow-desktop/macos/swift/MLXBridge/build-xcode`). MLXBridge builds via
 `xcodebuild -skipMacroValidation -skipPackagePluginValidation` (SwiftPM CLI can't compile Metal
 shaders; mlx-swift's `CudaBuild` plugin is refused unless trusted).
+The Swift bridges (MLXBridge, KokoroBridge) and the iOS app need min macOS/iOS **26.4**: the
+pinned mlx-swift fork calls `Logger.isEnabled(type:)` unguarded, which SDKs from 26.4 on mark
+26.4+, so a lower target fails to compile the `MLX` package target and `build.rs` ships a binary
+WITHOUT MLX (only a warning). Neither a package's `platforms` nor an app target's deployment
+target raises a SwiftPM dependency's target; only an xcodebuild build setting does. `build.rs`
+and the Swift step of `release.yml` pass `MACOSX_DEPLOYMENT_TARGET=26.4`; the iOS app has no
+build script, so it builds only with `xcodebuild ... IPHONEOS_DEPLOYMENT_TARGET=26.4` (Xcode's
+Build button fails on `Logging.swift`). Keep these, the `platforms` fields, the iOS project and
+its `Info.plist` `MinimumOSVersion` equal. Lowering it needs an mlx-swift pin carrying the
+upstream logging fix (#493).
 
 **iOS memory ceiling.** iOS kills the app (jetsam) at a per-app limit far below physical RAM.
 Every iOS memory budget comes from ONE helper, `memory::process_memory()` (`TASK_VM_INFO`
@@ -497,6 +507,15 @@ has a route), and a node decides from its OWN compiled manifest's `platforms` wh
 instance (`local_platform_refusal`), never from the replicated instance row, which says what
 the installing build supported.
 
+Addon file stores (`[[file_store]]`, `addon/files/`): bytes are never served by digest alone. A mesh
+fetch (`AddonFileOpen` + `AddonFileRange`) needs an assertion with workspace `addon-file`, and the holder
+re-checks the live row and digest, its sync policy for the asking node and the addon's `on_file_access`
+for the user; every refusal is the same `NotFound`, and a session answers only the node that opened it.
+Fetched bytes enter `blobs/` only after the whole file matched the row's SHA-256. Cache eviction drops
+only `local_blobs.origin = 2`; committed (0) and replicated (1) bytes stay, and a blob recorded twice
+keeps the lower origin. File chunk/manifest ledger operations are compacted (tombstone: at once; live:
+settled + 24 h), so a late node reads the file by mesh fetch; `core.blob` chunks are never compacted.
+
 Native packages may declare `[[install_step]]` (`addon/install_steps.rs`): the Addons install UI
 (`www/js/modules/addons/install-steps.js`) renders each step's field schema (`select`,
 `multiselect`, `checkbox`, `text`; static options) after the instance exists and runs it through
@@ -519,7 +538,7 @@ flow input/result) is `Value`/`CborMap`; Core converts it to JSON only at its ow
 the target cannot hold instead of coercing. Captured SQL write params still reach the Sync Ledger in the `{"$bytes"}` JSON form, so a
 non-finite REAL is refused on both the local and the storage-proxy path. `[[local_table]]` tables are
 never captured; one statement writing local and replicated tables is refused (`mixed_local_replicated`).
-Protocol `SCHEMA_VERSION` 34 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
+Protocol `SCHEMA_VERSION` 35 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
 
 ### Addon UI channel
@@ -537,16 +556,16 @@ Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.
   (`TentaFlow.Sdk.Tests/golden/vectors.txt`, shared by Rust, C# and `ui-golden-vectors.test.js`) are regenerated
   with `TENTAFLOW_PRINT_DOTNET_GOLDEN=1`, never edited by hand. The wasm codec (`tentaflow-protocol-wasm/src/ui_plan.rs`)
   projects numbers back to names (`kind`, enum names), so the JS runtime only ever sees names. ABI gate: every
-  addon exports `tentaflow_wire_rev() -> i32` = `ADDON_WIRE_REV` (`tentaflow-sdk-spec/src/lib.rs`, bump rule beside
-  it; Rust SDK `#[no_mangle]`, C# `AddonRuntime.cs` via generated `AddonWire.Rev`). Bump it for a changed encoding
+  addon carries exactly one `tentaflow.wire_rev` custom section (u32 LE). Core reads it before
+  instantiation. The build stamps the SDK revision (ADDON_WIRE_REV in tentaflow-sdk-spec/src/lib.rs,
+  generated AddonWire.Rev for C#). Bump it for a changed encoding
   of an existing item in EITHER direction and for a new key, variant or discriminant in anything Core sends and an
   addon decodes (`ActionStatus`, `ResumeStatus`, host-function replies); only an addon-to-Core addition old addons
   never send, or a new host function, needs no bump. Core checks it on enable (before the flag is written; any other
   boot error refuses enable too), on EVERY instance start, and before boot / sync reconcile registers tools and
-  blocks (refusal recorded as `__node_status/<node>` = `wire_rev_refused`). Missing, different, a trapping getter or
-  imports that do not link (the revision is then read with unknown imports as traps) = `AddonWireRevRefused`, no
-  start, dashboard text `addon_wire_rev.{missing,mismatch}`. `tentaflow-core/build.rs` fails when a bundled addon
-  lacks the export.
+  blocks (refusal recorded as `__node_status/<node>` = `wire_rev_refused`). A missing, malformed, duplicate or
+  different revision gives AddonWireRevRefused. Link and initialization failures also prevent enable.
+  The bundler validates the stamped section before embedding the module.
 - **Lanes.** Every browser call (`Action`, `PanelOpen`) runs on the lane of (addon, user, panel), one worker at a
   time, shared by all the user's tabs. `ActionLane` is `serial` (default), `latest` or `stream`, declared on the
   handler or on a component's `lane` field; the declaration read last wins. An admitted `latest`/`stream` call

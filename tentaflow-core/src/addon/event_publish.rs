@@ -5,8 +5,7 @@
 // Process-wide handle to the live `EventBus` (the one owned by the core's
 // AddonManager) plus a thin function the WASM host wrapper and the
 // flow_runtime operators both call to publish an event. Keeps the
-// permission gate ("events" + per-event resource), audit row, and DB
-// subscription side effects identical across the two call paths.
+// permission gate, organization and audit row identical across both paths.
 
 use std::sync::{Arc, OnceLock};
 
@@ -86,6 +85,7 @@ pub fn publish_event(
     }
 
     let event = Event {
+        org_id: super::worker_org(caller.org_id.as_deref()).to_owned(),
         event_type: event_type.to_string(),
         source_addon: Some(caller.addon_id.clone()),
         source_user: caller.user_id.clone(),

@@ -108,6 +108,48 @@ impl Db {
         }
     }
 
+    /// A database whose read pool never hands out a connection, as when it
+    /// times out under load: writes work, every `read()` fails with
+    /// [`DbError::Pool`]. For tests of how a node tells that outage apart.
+    #[cfg(test)]
+    pub fn with_unavailable_reads(writer: Connection) -> Self {
+        let manager = SqliteConnectionManager::file("/nonexistent/tentaflow-unreadable.db")
+            .with_flags(OpenFlags::SQLITE_OPEN_READ_ONLY);
+        let read_pool = r2d2::Pool::builder()
+            .max_size(1)
+            .min_idle(Some(0))
+            .connection_timeout(std::time::Duration::from_millis(50))
+            .build_unchecked(manager);
+        Db {
+            writer: Mutex::new(writer),
+            read_pool: Some(read_pool),
+        }
+    }
+
+    /// A database at `db_path` with ONE read connection, given up after
+    /// `acquire_timeout`: a test that takes that connection makes every
+    /// later `read()` fail with [`DbError::Pool`] while writes go on, as
+    /// when the pool times out under load in the middle of an operation.
+    #[cfg(test)]
+    pub fn with_one_reader(
+        writer: Connection,
+        db_path: &Path,
+        acquire_timeout: std::time::Duration,
+    ) -> Self {
+        let manager = SqliteConnectionManager::file(db_path)
+            .with_flags(OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_init(init_read_connection);
+        let read_pool = r2d2::Pool::builder()
+            .max_size(1)
+            .min_idle(Some(0))
+            .connection_timeout(acquire_timeout)
+            .build_unchecked(manager);
+        Db {
+            writer: Mutex::new(writer),
+            read_pool: Some(read_pool),
+        }
+    }
+
     /// Writer connection plus a read pool over the same file, for a SIDE
     /// database that is not the core one (`events.db`). Runs no migrations,
     /// seeds nothing and does not touch the global pool: the caller has already

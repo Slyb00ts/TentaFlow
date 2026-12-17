@@ -17,6 +17,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
   registerComponentUpdater,
+  containerUpdater,
   lookupComponentUpdater,
   injectResponsiveCss,
   localSetState,
@@ -24,6 +25,8 @@ import {
   jsonKey,
 } from './component-renderer.js';
 import { parseDimensionToken } from './data-specialised-renderer.js';
+import { I18n } from '../i18n.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // Token whitelisty (spec §1.5 / §3)
@@ -41,7 +44,7 @@ const FLEX_JUSTIFIES = new Set([
 const FLEX_ALIGNS = new Set(['start', 'end', 'center', 'baseline', 'stretch']);
 const FLEX_WRAPS = new Set(['no_wrap', 'wrap', 'wrap_reverse']);
 const BACKGROUND_TOKENS = new Set([
-  'none', 'subtle', 'muted', 'accent', 'inverse',
+  'none', 'subtle', 'muted', 'accent', 'inverse', 'surface', 'raised',
 ]);
 const RADIUS_TOKENS = new Set([
   'none', 'xs', 'sm', 'md', 'lg', 'xl', 'pill', 'circle',
@@ -134,10 +137,6 @@ function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
   }
 }
 
-// Limity strukturalne dla Grid - bez tego addon mógłby wymusić ogromny
-// layout (DoS przez setki/tysiące kolumn lub wartość px = u32::MAX).
-const MAX_GRID_COLS = 256;
-const MAX_GRID_PX = 100_000;
 
 // =============================================================================
 // BoxStyle (spec §1.5) - shared container styling (margin/padding/border/
@@ -339,7 +338,11 @@ export function applyBoxStyle(el, raw, ctx) {
 // (tokens.rs): 640/768/1024/1280/1536/1920.
 const BREAKPOINT_PX = { xs: 640, sm: 768, md: 1024, lg: 1280, xl: 1536, xxl: 1920 };
 
-const RESPONSIVE_RULE_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const RESPONSIVE_RULE_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+// `ResponsiveRule.sheet` (SheetDetent) → height of the bottom sheet, a share
+// of the Split it covers on the scale of the Sheet overlay's detents.
+const SHEET_HEIGHTS = { small: '25%', medium: '50%', large: '75%', full: '100%' };
 
 function requireI32(value, ctx) {
   if (typeof value === 'bigint') {
@@ -390,11 +393,15 @@ function containerWidthToPx(raw, ctx) {
 /// `@container addon` rules. `rulesRaw` is an Array of int-keyed FieldMaps:
 /// 0=max_width(ContainerWidth), 1=direction, 2=gap, 3=align, 4=justify,
 /// 5=padding(EdgeValues), 6=min_height(DimensionToken), 7=order(i32), 8=hidden,
-/// 9=width(DimensionToken).
+/// 9=width(DimensionToken), 10=hidden_unless(StatePath), 11=sheet,
+/// 12=wrap(bool).
 /// `direction`/`gap`/`align`/`justify`/`padding`/`min_height` retarget the
 /// container's own flex layout at that width; `order`/`hidden` reposition or
 /// hide the container within ITS parent (self-as-flex-child), so all fields
-/// target the same `[data-responsive]` element.
+/// target the same `[data-responsive]` element. `hidden_unless` hides it at
+/// that width while the state value is falsy: the generated rule tests a
+/// token in `data-responsive-shown`, which a store subscription keeps current,
+/// so the width stays a container query and the state a plain attribute.
 export function applyResponsive(el, rulesRaw, ctx, name) {
   if (rulesRaw === undefined || rulesRaw === null) return;
   if (!Array.isArray(rulesRaw)) {
@@ -449,10 +456,7 @@ export function applyResponsive(el, rulesRaw, ctx, name) {
       props.push(['order', String(requireI32(order, `${rctx}.order`))]);
     }
     const hidden = readFieldMap(rule, 8);
-    if (hidden !== undefined) {
-      if (typeof hidden !== 'boolean') throw new TypeError(`${rctx}.hidden: expected bool`);
-      if (hidden) props.push(['display', 'none']);
-    }
+    if (hidden !== undefined && typeof hidden !== 'boolean') throw new TypeError(`${rctx}.hidden: expected bool`);
     const width = readFieldMap(rule, 9);
     if (width !== undefined) {
       const t = parseDimensionToken(width, `${rctx}.width`);
@@ -461,19 +465,44 @@ export function applyResponsive(el, rulesRaw, ctx, name) {
       props.push(['min-width', '0']);
       props.push(['max-width', 'none']);
     }
-    if (props.length === 0) continue; // max_width only - nothing to override
-    decls.push({ maxPx, props });
+    const unlessRaw = readFieldMap(rule, 10);
+    let unless = null;
+    if (unlessRaw !== undefined && unlessRaw !== null) {
+      if (!Array.isArray(unlessRaw) || unlessRaw.length === 0) {
+        throw new TypeError(`${rctx}.hidden_unless: expected StatePath`);
+      }
+      unless = unlessRaw;
+    }
+    // Below the width the children go on as many lines as they need; a row
+    // that collapses by priority then has room and gives nothing up.
+    const wrap = readFieldMap(rule, 12);
+    if (wrap !== undefined) {
+      if (typeof wrap !== 'boolean') throw new TypeError(`${rctx}.wrap: expected bool`);
+      props.push(['flex-wrap', wrap ? 'wrap' : 'nowrap']);
+    }
+    const sheetRaw = readFieldMap(rule, 11);
+    const sheet = sheetRaw === undefined || sheetRaw === null
+      ? null
+      : requireEnum(sheetRaw, new Set(Object.keys(SHEET_HEIGHTS)), `${rctx}.sheet`);
+    if (props.length === 0 && unless === null && hidden === undefined && sheet === null) continue; // max_width only
+    decls.push({ maxPx, props, unless, hidden, sheet });
   }
   if (decls.length === 0) return;
 
   // Hash from a canonical ascending order - deterministic and independent of
   // author order, so identical declarations always dedup to one injection.
   const ascending = [...decls].sort((a, b) => a.maxPx - b.maxPx);
+  // A rule's `hidden_unless` token is its place in this order, so the CSS
+  // does not depend on the path and equal layouts still share one block.
+  ascending.forEach((d, i) => { d.token = d.unless ? String(i) : null; });
   const canonical = ascending
-    .map((d) => `${d.maxPx}{${d.props.map(([k, v]) => `${k}:${v}`).join(';')}}`)
+    .map((d) => `${d.maxPx}{${d.props.map(([k, v]) => `${k}:${v}`).join(';')}}${d.token ? `?${d.token}` : ''}`
+      + (d.hidden === undefined ? '' : `!${d.hidden ? 1 : 0}`)
+      + (d.sheet ? `~${d.sheet}` : ''))
     .join('|');
   const hash = fnv1aHex(canonical);
   el.setAttribute('data-responsive', hash);
+  bindResponsiveShown(el, ascending.filter((d) => d.token), ctx);
 
   // Emit blocks in DESCENDING max_width order: at a narrow width several
   // `@container (max-width: N)` blocks match at once, and equal-specificity
@@ -488,11 +517,91 @@ export function applyResponsive(el, rulesRaw, ctx, name) {
   const descending = [...decls].sort((a, b) => b.maxPx - a.maxPx);
   const sel = `[data-responsive="${hash}"]`;
   const cssText = `${descending
-    .map((d) => `@container addon (max-width: ${d.maxPx}px){${sel}{${d.props
-      .map(([k, v]) => `${k}:${v} !important`)
-      .join(';')}}}`)
+    .map((d) => {
+      const own = d.props.length
+        ? `${sel}{${d.props.map(([k, v]) => `${k}:${v} !important`).join(';')}}`
+        : '';
+      const unless = d.token ? hiddenZoneCss(`${sel}:not([data-responsive-shown~="${d.token}"])`) : '';
+      const sheet = d.sheet ? sheetCss(sel, SHEET_HEIGHTS[d.sheet]) : '';
+      const block = `@container addon (max-width: ${d.maxPx}px){${own}${sheet}${unless}}`;
+      if (d.hidden !== true) return block;
+      // `hidden: true` holds down to the next narrower rule that says
+      // `hidden: false`; display has no value to restore over the inline base,
+      // so the wider rule stops matching there instead.
+      const shownBelow = ascending.filter((o) => o.hidden === false && o.maxPx < d.maxPx).pop();
+      const range = shownBelow
+        ? `(width > ${shownBelow.maxPx}px) and (max-width: ${d.maxPx}px)`
+        : `(max-width: ${d.maxPx}px)`;
+      return `${block}\n@container addon ${range}{${hiddenZoneCss(sel)}}`;
+    })
     .join('\n')}\n`;
   injectResponsiveCss(hash, cssText);
+}
+
+/// A zone hidden by `hidden_unless` or a responsive `hidden` takes its Split
+/// pane with it, and the other pane gets the whole Split: past its declared
+/// and dragged size and max size, and the whole height instead of a stacked
+/// split's 45vh share.
+function hiddenZoneCss(zone) {
+  const split = `.tf-split:has(> .tf-split__pane > ${zone})`;
+  return `${zone}{display:none !important}`
+    + `.tf-split__pane:has(> ${zone}){display:none !important}`
+    + `${split} > .tf-split__pane`
+    + '{flex:1 1 auto !important;max-width:none !important;max-height:none !important;min-height:0 !important}'
+    + `${split} > .tf-split__divider{display:none !important}`;
+}
+
+/// A container presented as a bottom sheet over the other pane of its Split
+/// (N10's context panel over the note). It is placed against the Split, not the
+/// viewport, so it ends where the Split ends - above a phone's bottom bar laid
+/// out after it. Its own pane takes no room and the other keeps the whole
+/// height; a hidden zone rule, emitted after this, still removes the sheet with
+/// its pane.
+function sheetCss(sel, height) {
+  const split = `.tf-split:has(> .tf-split__pane > ${sel})`;
+  return `${split}{position:relative !important}`
+    + `${sel}{position:absolute !important;left:0 !important;right:0 !important;top:auto !important;`
+    + `bottom:0 !important;z-index:40 !important;width:auto !important;min-width:0 !important;`
+    + `max-width:none !important;height:${height} !important;min-height:0 !important;`
+    + 'max-height:none !important;box-sizing:border-box !important;overflow-y:auto !important;'
+    + 'padding:0 var(--tf-space-md) env(safe-area-inset-bottom) !important;'
+    + 'background:var(--tf-bg-card) !important;border:1px solid var(--tf-border) !important;'
+    + 'border-bottom:0 !important;border-radius:var(--tf-radius-lg) var(--tf-radius-lg) 0 0 !important;'
+    + 'box-shadow:0 -12px 32px rgba(0,0,0,.45) !important}'
+    + `${sel}::before{content:"";display:block;flex:0 0 auto;width:36px;height:4px;`
+    + 'margin:8px auto 4px;border-radius:999px;background:var(--tf-border)}'
+    + `${split} > .tf-split__pane{flex:1 1 auto !important;max-height:none !important;min-height:0 !important}`
+    + `${split} > .tf-split__pane:has(> ${sel}){flex:0 0 0 !important;position:static !important;`
+    + 'overflow:visible !important}'
+    + `${split} > .tf-split__divider{display:none !important}`;
+}
+
+/// Truthiness of a state value as the addon means it: absent, null, false,
+/// zero and the empty string hide; anything else shows.
+function stateTruthy(v) {
+  return v != null && v !== false && v !== 0 && v !== 0n && v !== '';
+}
+
+/// Keeps `data-responsive-shown` = the tokens of the `hidden_unless` rules
+/// whose state value is truthy. Subscriptions live as long as this render.
+function bindResponsiveShown(el, rules, ctx) {
+  if (rules.length === 0) return;
+  const read = (path) => {
+    try {
+      return ctx.store.read(path);
+    } catch {
+      return null;
+    }
+  };
+  const apply = () => {
+    const shown = rules.filter((d) => stateTruthy(read(d.unless))).map((d) => d.token).join(' ');
+    if (el.getAttribute('data-responsive-shown') !== shown) el.setAttribute('data-responsive-shown', shown);
+  };
+  // Written on every render: a rehost drops the attributes its renderer did
+  // not write this time.
+  el.setAttribute('data-responsive-shown', '');
+  apply();
+  for (const d of rules) ctx.registerCleanup(ctx.store.subscribe(d.unless, apply));
 }
 
 // =============================================================================
@@ -563,6 +672,7 @@ function renderFlex(component, ctx) {
     const childEl = ctx.renderChild(childComponent);
     el.appendChild(childEl);
   }
+  if ((direction === 'row' || direction === 'row_reverse') && wrap === 'no_wrap') watchCollapse(el, ctx);
   return el;
 }
 
@@ -606,7 +716,7 @@ function renderGrid(component, ctx) {
     'Grid.align_items'
   );
 
-  const el = document.createElement('div');
+  const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-grid');
   el.classList.add(`tf-grid--gap-${gap}`);
   if (rowGap) el.classList.add(`tf-grid--row-gap-${rowGap}`);
@@ -619,45 +729,48 @@ function renderGrid(component, ctx) {
   el.style.gridTemplateColumns = columnsCss;
   applyBoxStyle(el, ctx.readField(component.fields, 7), 'Grid.style');
 
-  // GridChild: 0=component, 1=col_span(u8), 2=row_span(u8), 3=col_start(u8), 4=row_start(u8), 5=align_self, 6=justify_self
-  const GRID_CHILD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
   for (const gridChild of children) {
-    if (!Array.isArray(gridChild)) {
-      throw new TypeError('Grid.children entry must be GridChild FieldMap');
-    }
-    assertOnlyKnownFieldMapKeys(gridChild, GRID_CHILD_KEYS, 'GridChild');
-    const gcComponent = ctx.readField(gridChild, 0);
-    if (!gcComponent) {
-      throw new TypeError('GridChild.component is required');
-    }
-    const colSpan = requireU8(ctx.readField(gridChild, 1), 'GridChild.col_span');
-    const rowSpan = requireU8(ctx.readField(gridChild, 2), 'GridChild.row_span');
-    const childEl = ctx.renderChild(gcComponent);
-    childEl.style.gridColumn = `span ${colSpan}`;
-    childEl.style.gridRow = `span ${rowSpan}`;
-    const gcColStart = ctx.readField(gridChild, 3);
-    if (gcColStart != null) {
-      const cs = requireU8(gcColStart, 'GridChild.col_start');
-      childEl.style.gridColumnStart = String(cs);
-    }
-    const gcRowStart = ctx.readField(gridChild, 4);
-    if (gcRowStart != null) {
-      const rs = requireU8(gcRowStart, 'GridChild.row_start');
-      childEl.style.gridRowStart = String(rs);
-    }
-    const gcAlignSelf = ctx.readField(gridChild, 5);
-    if (gcAlignSelf != null) {
-      const a = requireEnum(gcAlignSelf, FLEX_ALIGNS, 'GridChild.align_self');
-      childEl.style.alignSelf = flexAlignToCss(a);
-    }
-    const gcJustifySelf = ctx.readField(gridChild, 6);
-    if (gcJustifySelf != null) {
-      const j = requireEnum(gcJustifySelf, FLEX_JUSTIFIES, 'GridChild.justify_self');
-      childEl.style.justifySelf = flexJustifyToCss(j);
-    }
+    const childEl = ctx.renderChild(gridChildComponent(gridChild));
+    placeGridChild(childEl, gridChild);
     el.appendChild(childEl);
   }
   return el;
+}
+
+// GridChild: 0=component, 1=col_span(u8), 2=row_span(u8), 3=col_start(u8), 4=row_start(u8), 5=align_self, 6=justify_self
+const GRID_CHILD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
+
+function gridChildComponent(gridChild) {
+  if (!Array.isArray(gridChild)) {
+    throw new TypeError('Grid.children entry must be GridChild FieldMap');
+  }
+  assertOnlyKnownFieldMapKeys(gridChild, GRID_CHILD_KEYS, 'GridChild');
+  const component = readFieldMap(gridChild, 0);
+  if (!component) throw new TypeError('GridChild.component is required');
+  return component;
+}
+
+export function gridAxis(start, span) {
+  return `${start == null ? 'auto' : start} / span ${span}`;
+}
+
+/// Writes where a GridChild puts its child; every property is set or
+/// cleared, so a kept child moved to another span shows only the new one.
+function placeGridChild(childEl, gridChild) {
+  const colSpan = requireU8(readFieldMap(gridChild, 1), 'GridChild.col_span');
+  const rowSpan = requireU8(readFieldMap(gridChild, 2), 'GridChild.row_span');
+  const colStart = readFieldMap(gridChild, 3);
+  const rowStart = readFieldMap(gridChild, 4);
+  // One shorthand per axis: setting a longhand start afterwards (even to '')
+  // resets the span the shorthand set, and the cell shrinks to one track.
+  childEl.style.gridColumn = gridAxis(colStart == null ? null : requireU8(colStart, 'GridChild.col_start'), colSpan);
+  childEl.style.gridRow = gridAxis(rowStart == null ? null : requireU8(rowStart, 'GridChild.row_start'), rowSpan);
+  const alignSelf = readFieldMap(gridChild, 5);
+  childEl.style.alignSelf = alignSelf == null
+    ? '' : flexAlignToCss(requireEnum(alignSelf, FLEX_ALIGNS, 'GridChild.align_self'));
+  const justifySelf = readFieldMap(gridChild, 6);
+  childEl.style.justifySelf = justifySelf == null
+    ? '' : flexJustifyToCss(requireEnum(justifySelf, FLEX_JUSTIFIES, 'GridChild.justify_self'));
 }
 
 /// Konwertuje `GridTrack` z spec'u (Equal | Explicit) do wartości CSS
@@ -675,11 +788,7 @@ function gridTrackToCss(track) {
       'GridTrack.equal'
     );
     const count = requireU8(track.count, 'GridTrack.equal.count');
-    if (count === 0 || count > MAX_GRID_COLS) {
-      throw new TypeError(
-        `GridTrack.equal.count must be 1..=${MAX_GRID_COLS}, got ${count}`
-      );
-    }
+    checkLimits('GridTrack.Equal', { count }, 'GridTrack.equal');
     return `repeat(${count}, minmax(0, 1fr))`;
   }
   if (track.kind === 'explicit') {
@@ -689,11 +798,7 @@ function gridTrackToCss(track) {
       'GridTrack.explicit'
     );
     const cols = requireArray(track.cols, 'GridTrack.explicit.cols');
-    if (cols.length === 0 || cols.length > MAX_GRID_COLS) {
-      throw new TypeError(
-        `GridTrack.explicit.cols length must be 1..=${MAX_GRID_COLS}, got ${cols.length}`
-      );
-    }
+    checkLimits('GridTrack.Explicit', { cols }, 'GridTrack.explicit');
     const parts = cols.map((col, i) => gridColToCss(col, `GridTrack.explicit.cols[${i}]`));
     return parts.join(' ');
   }
@@ -722,15 +827,13 @@ function gridColToCss(col, ctx) {
     case 'fr': {
       assertOnlyKnownObjectKeys(col, new Set(['kind', 'value']), `${ctx}.fr`);
       const v = requireU8(col.value, `${ctx}.fr.value`);
-      if (v === 0) throw new TypeError(`${ctx}.fr.value must be > 0`);
+      checkLimits('GridCol.Fr', { value: v }, `${ctx}.fr`);
       return `${v}fr`;
     }
     case 'px': {
       assertOnlyKnownObjectKeys(col, new Set(['kind', 'value']), `${ctx}.px`);
       const v = requireU32(col.value, `${ctx}.px.value`);
-      if (v > MAX_GRID_PX) {
-        throw new TypeError(`${ctx}.px.value exceeds MAX_GRID_PX (${MAX_GRID_PX})`);
-      }
+      checkLimits('GridCol.Px', { value: v }, `${ctx}.px`);
       return `${v}px`;
     }
     default:
@@ -799,7 +902,7 @@ function renderStack(component, ctx) {
 
 export const CLUSTER_TAG = 0x0104;
 
-const CLUSTER_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
+const CLUSTER_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
 function renderCluster(component, ctx) {
   assertOnlyKnownFields(component.fields, CLUSTER_FIELD_KEYS, 'Cluster');
@@ -830,6 +933,10 @@ function renderCluster(component, ctx) {
     }
     wrap = wrapRaw;
   }
+  const indicatorRaw = ctx.readField(component.fields, 5);
+  if (indicatorRaw != null && typeof indicatorRaw !== 'boolean') {
+    throw new TypeError(`Cluster.overflow_indicator: expected bool, got ${typeof indicatorRaw}`);
+  }
 
   const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-cluster');
@@ -841,6 +948,7 @@ function renderCluster(component, ctx) {
   for (const childComponent of children) {
     el.appendChild(ctx.renderChild(childComponent));
   }
+  if (!wrap) watchCollapse(el, ctx, indicatorRaw === true);
   return el;
 }
 
@@ -862,9 +970,9 @@ function requireBool(value, ctx) {
   return value;
 }
 
-function requireNonEmptyString(value, ctx) {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new TypeError(`${ctx}: expected non-empty string, got ${JSON.stringify(value)}`);
+function requireSlotName(value, ctx) {
+  if (typeof value !== 'string') {
+    throw new TypeError(`${ctx}: expected string, got ${JSON.stringify(value)}`);
   }
   return value;
 }
@@ -889,9 +997,10 @@ function splitSizeToBasis(size, ctx) {
     case 'percent': {
       assertOnlyKnownObjectKeys(size, new Set(['kind', 'value']), `${ctx}.percent`);
       const v = size.value;
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) {
-        throw new TypeError(`${ctx}.percent.value must be finite 0.0..=100.0, got ${v}`);
+      if (typeof v !== 'number' || !Number.isFinite(v)) {
+        throw new TypeError(`${ctx}.percent.value must be a finite number, got ${v}`);
       }
+      checkLimits('SplitSize.Percent', { value: v }, `${ctx}.percent`);
       return `${v}%`;
     }
     default:
@@ -913,20 +1022,15 @@ function parseSplit(component, ctx) {
   );
   const minPrimary = requireU32(ctx.readField(component.fields, 2), 'Split.min_primary');
   const maxPrimary = requireU32(ctx.readField(component.fields, 3), 'Split.max_primary');
-  if (minPrimary > maxPrimary) {
-    throw new TypeError(
-      `Split: min_primary (${minPrimary}) must be <= max_primary (${maxPrimary})`
-    );
-  }
   const resizable = requireBool(ctx.readField(component.fields, 4), 'Split.resizable');
-  const primarySlot = requireNonEmptyString(
-    ctx.readField(component.fields, 5),
-    'Split.primary_slot'
-  );
-  const secondarySlot = requireNonEmptyString(
-    ctx.readField(component.fields, 6),
-    'Split.secondary_slot'
-  );
+  const primarySlot = requireSlotName(ctx.readField(component.fields, 5), 'Split.primary_slot');
+  const secondarySlot = requireSlotName(ctx.readField(component.fields, 6), 'Split.secondary_slot');
+  checkLimits('Split', {
+    min_primary: minPrimary,
+    max_primary: maxPrimary,
+    primary_slot: primarySlot,
+    secondary_slot: secondarySlot,
+  });
   const collapseBelowRaw = ctx.readField(component.fields, 7);
   const collapseBelow = collapseBelowRaw === undefined || collapseBelowRaw === null
     ? null
@@ -1134,9 +1238,11 @@ export function renderSplit(component, ctx) {
   };
   divider.addEventListener('pointerdown', onPointerDown);
   divider.addEventListener('keydown', onKeyDown);
-  document.addEventListener('pointermove', onPointerMove);
-  document.addEventListener('pointerup', onPointerUp);
-  document.addEventListener('pointercancel', onPointerUp);
+  ctx.effect(() => {
+    document.addEventListener('pointermove', onPointerMove);
+    document.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('pointercancel', onPointerUp);
+  });
   ctx.registerCleanup(() => {
     divider.removeEventListener('pointerdown', onPointerDown);
     divider.removeEventListener('keydown', onKeyDown);
@@ -1178,18 +1284,155 @@ function updateSplit(_prev, next, el) {
   return controller ? controller.update(next) : false;
 }
 
-/// Updater for a container whose children live under `childKey`: the shell
-/// is rendered again on the same element without its children, then the
-/// children are reconciled by id, so focused descendants keep their nodes.
-function containerUpdater(childKey) {
-  return (prev, next, el, ctx) => {
-    if (typeof ctx.reconcileChildren !== 'function') return false;
-    const prevChildren = ctx.readField(prev.fields, childKey) ?? [];
-    const nextChildren = ctx.readField(next.fields, childKey) ?? [];
-    if (!Array.isArray(prevChildren) || !Array.isArray(nextChildren)) return false;
-    ctx.rehost({ ...next, fields: next.fields.filter(([k]) => k !== childKey) });
-    return ctx.reconcileChildren(el, prevChildren, nextChildren);
+// =============================================================================
+// collapse_priority - a single non-wrapping row gives children up for room
+// =============================================================================
+
+const collapsePriority = (child) => Number(child.getAttribute('data-collapse-priority')) || 0;
+
+/// Keeps a one-row container (Cluster wrap=false, Flex row nowrap, Box row)
+/// free of overflow by hiding children that carry `Box.collapse_priority`,
+/// highest number first and equal numbers together, and showing them again
+/// when the row has room. Every pass starts from all children shown, so a
+/// wider row gets them back without remembering what was hidden. A row fits
+/// when it does not overflow and no shown child is narrower than its content.
+/// With `indicator` (Cluster.overflow_indicator) a "+N" chip ends the row
+/// while something is hidden; its width counts as part of the row, and it
+/// opens a panel holding the hidden children themselves, so their handlers
+/// keep working. The chip and panel exist only between reconciles: they are
+/// added in the layout frame and removed by the cleanup a rehost runs first.
+function watchCollapse(el, ctx, indicator = false) {
+  if (typeof globalThis.ResizeObserver !== 'function') return;
+  let frame = 0;
+  let chip = null;
+  let panel = null;
+  let moved = [];
+  // Flex children shrink below their content before the row itself
+  // overflows, so a squeezed child counts as "does not fit" too.
+  const fits = () => el.scrollWidth <= el.clientWidth + 1
+    && [...el.children].every((c) => c.hidden || c.classList.contains('tf-collapsed')
+      || c.scrollWidth <= c.clientWidth + 1);
+  const setChipCount = (n) => {
+    chip.setAttribute('label', `+${n}`);
+    chip.setAttribute('aria-label', I18n.t('components.collapse_more', { count: n }));
   };
+  const ensureChip = () => {
+    if (chip) return;
+    chip = document.createElement('tf-button');
+    chip.className = 'tf-collapse-chip';
+    chip.setAttribute('variant', 'ghost');
+    chip.setAttribute('size', 'sm');
+    // A non-modal panel of the row's own controls, not a menu of commands.
+    chip.setAttribute('aria-haspopup', 'dialog');
+    chip.setAttribute('aria-expanded', 'false');
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (panel) closePanel(); else openPanel();
+    });
+    el.appendChild(chip);
+  };
+  const dropChip = () => {
+    chip?.remove();
+    chip = null;
+  };
+  // Our own changes (chip, panel, moved children) are not news to the row:
+  // their records are dropped, or every pass would schedule the next one.
+  const settle = () => { mutations.takeRecords(); };
+  const layout = () => {
+    frame = 0;
+    if (panel) return;
+    const candidates = [...el.children].filter((c) => collapsePriority(c) > 0);
+    for (const k of candidates) k.classList.remove('tf-collapsed');
+    // Only a child that takes part in the row can be given up for room: one
+    // hidden by its own visibility (an unused tag slot) is neither collapsed
+    // nor counted in "+N".
+    const kids = candidates.filter((c) => !c.hidden && getComputedStyle(c).display !== 'none');
+    // Hidden rather than removed, so a chip holding focus keeps it.
+    if (chip) chip.hidden = true;
+    if (fits()) { settle(); return; }
+    const levels = [...new Set(kids.map(collapsePriority))].sort((a, b) => b - a);
+    let hidden = 0;
+    for (const level of levels) {
+      for (const k of kids) {
+        if (collapsePriority(k) !== level) continue;
+        k.classList.add('tf-collapsed');
+        hidden += 1;
+      }
+      if (indicator) { ensureChip(); chip.hidden = false; setChipCount(hidden); }
+      if (fits()) break;
+    }
+    settle();
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(layout); };
+
+  const onDocPointer = (e) => {
+    if (!e.composedPath().some((n) => n === panel || n === chip)) closePanel();
+  };
+  const onDocKey = (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    closePanel();
+    chip?.querySelector('button')?.focus();
+  };
+  function openPanel() {
+    const hiddenKids = [...el.children].filter((c) => c.classList.contains('tf-collapsed'));
+    if (hiddenKids.length === 0) return;
+    panel = document.createElement('div');
+    panel.className = 'tf-collapse-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', I18n.t('components.collapse_panel', { count: hiddenKids.length }));
+    moved = hiddenKids.map((k) => {
+      const mark = document.createComment('collapsed');
+      k.replaceWith(mark);
+      k.classList.remove('tf-collapsed');
+      panel.appendChild(k);
+      return { k, mark };
+    });
+    // Right after the chip, so Tab goes from the chip into the panel.
+    el.appendChild(panel);
+    const r = chip.getBoundingClientRect();
+    panel.style.top = `${Math.round(r.bottom + 6)}px`;
+    panel.style.left = `${Math.round(Math.max(8, Math.min(r.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8)))}px`;
+    chip.setAttribute('aria-expanded', 'true');
+    settle();
+    document.addEventListener('pointerdown', onDocPointer, true);
+    document.addEventListener('keydown', onDocKey, true);
+  }
+  function closePanel() {
+    if (!panel) return;
+    document.removeEventListener('pointerdown', onDocPointer, true);
+    document.removeEventListener('keydown', onDocKey, true);
+    for (const { k, mark } of moved) {
+      k.classList.add('tf-collapsed');
+      mark.replaceWith(k);
+    }
+    moved = [];
+    panel.remove();
+    panel = null;
+    chip?.setAttribute('aria-expanded', 'false');
+    schedule();
+  }
+
+  let resize = null;
+  let mutations = null;
+  ctx.effect(() => {
+    resize = new ResizeObserver(schedule);
+    resize.observe(el);
+    // Children come and go with reconcile, and a child Box may change its own
+    // priority or visibility in place.
+    mutations = new MutationObserver(schedule);
+    mutations.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-collapse-priority', 'hidden'] });
+    schedule();
+  });
+  ctx.registerCleanup(() => {
+    resize?.disconnect();
+    mutations?.disconnect();
+    closePanel();
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    dropChip();
+    for (const k of el.children) k.classList.remove('tf-collapsed');
+  });
 }
 
 // =============================================================================
@@ -1198,7 +1441,7 @@ function containerUpdater(childKey) {
 
 export const BOX_TAG = 0x0115;
 
-const BOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+const BOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
 // DimensionToken → CSS length. parseDimensionToken zwraca string-kind dla
 // wariantów jednostkowych (auto/full/fit_content) i gotowy CSS dla wartości.
@@ -1263,15 +1506,19 @@ function renderBox(component, ctx) {
     FLEX_JUSTIFIES,
     'Box.justify'
   );
+  const priorityRaw = ctx.readField(component.fields, 12);
+  const priority = priorityRaw == null ? 0 : requireU8(priorityRaw, 'Box.collapse_priority');
 
   const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-box');
+  if (priority > 0) el.setAttribute('data-collapse-priority', String(priority));
   if (widthCss != null) el.style.width = widthCss;
   // grow=true → `flex: 1 1 0` (grow + basis 0), not just flex-grow. With the
   // default `flex-basis: auto`, siblings size from their content first, so two
   // grow children with different content end up unequal. Basis 0 makes them
   // split the free space equally regardless of content (design-system "fill").
   if (grow) { el.style.flexGrow = '1'; el.style.flexBasis = '0'; }
+  el.classList.toggle('tf-box--grow', grow);
   if (alignSelf) el.style.alignSelf = flexAlignToCss(alignSelf);
   if (padding) el.classList.add(`tf-box--padding-${padding}`);
   if (margin) el.classList.add(`tf-box--margin-${margin}`);
@@ -1288,6 +1535,7 @@ function renderBox(component, ctx) {
   for (const childComponent of children) {
     el.appendChild(ctx.renderChild(childComponent));
   }
+  if (direction === 'row' || direction === 'row_reverse') watchCollapse(el, ctx);
   return el;
 }
 
@@ -1299,6 +1547,7 @@ export const updateFlex = containerUpdater(5);
 export const updateStack = containerUpdater(2);
 export const updateCluster = containerUpdater(3);
 export const updateBox = containerUpdater(5);
+export const updateGrid = containerUpdater(4, { component: gridChildComponent, place: placeGridChild });
 export { updateSplit };
 
 export function registerLayoutContainersRenderers() {
@@ -1313,4 +1562,5 @@ export function registerLayoutContainersRenderers() {
   if (!lookupComponentUpdater(CLUSTER_TAG)) registerComponentUpdater(CLUSTER_TAG, updateCluster);
   if (!lookupComponentUpdater(SPLIT_TAG)) registerComponentUpdater(SPLIT_TAG, updateSplit);
   if (!lookupComponentUpdater(BOX_TAG)) registerComponentUpdater(BOX_TAG, updateBox);
+  if (!lookupComponentUpdater(GRID_TAG)) registerComponentUpdater(GRID_TAG, updateGrid);
 }

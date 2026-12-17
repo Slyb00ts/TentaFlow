@@ -152,9 +152,6 @@ pub enum JobState {
 pub struct JobRequest {
     pub addon_id: String,
     pub user_id: String,
-    /// Organization of the worker that served the starting call: the job
-    /// must run on a worker of the same one.
-    pub org_id: Option<String>,
     pub name: String,
     pub params: Value,
     pub on_complete: Option<String>,
@@ -168,7 +165,6 @@ pub struct JobCall {
     pub job_id: String,
     pub addon_id: String,
     pub user_id: String,
-    pub org_id: Option<String>,
     /// `job.<name>`.
     pub tool: String,
     /// The addon's params with [`JOB_ID_PARAM`] added.
@@ -219,7 +215,9 @@ impl AddonManager {
             false,
             provenance,
             None,
-            call.org_id.as_deref(),
+            // The starting call's organization: the job runs on an
+            // executor of the same one.
+            &call.stamp.org_id,
             CallLimit {
                 deadline: Some(call.deadline),
                 interrupt: Some(call.interrupt),
@@ -685,7 +683,6 @@ impl JobRunner {
             job_id: job_id.clone(),
             addon_id: request.addon_id.clone(),
             user_id: request.user_id.clone(),
-            org_id: request.org_id.clone(),
             tool: format!("{JOB_TOOL_PREFIX}{}", request.name),
             params: with_job_id(params, &job_id),
             stamp: self.job_stamp(&request.origin, ticket),
@@ -764,6 +761,7 @@ impl JobRunner {
             .map_or(0, |c| c.lock().last_completed_intent());
         UiCallStamp {
             connection_id: origin.connection_id,
+            org_id: origin.org_id.clone(),
             panel_id: origin.panel_id.clone(),
             panel_epoch: origin.panel_epoch,
             intent: origin.intent.max(completed),
@@ -859,6 +857,7 @@ impl JobRunner {
             .map_or(0, |c| c.lock().last_completed_intent());
         let stamp = UiCallStamp {
             connection_id: origin.connection_id,
+            org_id: origin.org_id.clone(),
             panel_id: origin.panel_id.clone(),
             panel_epoch: origin.panel_epoch,
             intent: origin.intent.max(completed),
@@ -1076,6 +1075,7 @@ mod tests {
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Always,
                 max_payload_bytes: None,
+                owner: None,
             }],
             initial_state: vec![],
             initial_commands: vec![],
@@ -1085,6 +1085,8 @@ mod tests {
             i18n: None,
             shortcuts: Vec::new(),
             palette: None,
+            client: None,
+            client_unavailable: None,
         })
     }
 
@@ -1102,6 +1104,7 @@ mod tests {
     fn stamp(conn: u64, epoch: u64, intent: u64, kind: UiCallKind) -> UiCallStamp {
         UiCallStamp {
             connection_id: conn,
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
             panel_id: PANEL.into(),
             panel_epoch: epoch,
             intent,
@@ -1114,7 +1117,7 @@ mod tests {
 
     /// A connection of `user` with the panel open and its shell rendered.
     fn open_panel(sessions: &SessionRegistry, conn: u64, user: &str) -> (Arc<UiOutbox>, u64) {
-        let outbox = sessions.register(conn, user, false);
+        let outbox = sessions.register(conn, user, false, SessionRegistry::test_org());
         let epoch = sessions.open_panel(conn, ADDON, PANEL).unwrap();
         let open = stamp(conn, epoch, 1, UiCallKind::PanelOpen);
         route_ui_payload(
@@ -1144,7 +1147,6 @@ mod tests {
         JobRequest {
             addon_id: ADDON.into(),
             user_id: user.into(),
-            org_id: None,
             name: "delete-collection".into(),
             params: params(&[("collection", Value::Text("c-1".into()))]),
             on_complete: on_complete.map(str::to_owned),

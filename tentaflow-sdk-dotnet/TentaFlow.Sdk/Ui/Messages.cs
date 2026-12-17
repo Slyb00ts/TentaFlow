@@ -5,6 +5,8 @@
 // palette, see Ui/Palette.cs), SlotContent/Clear/
 // Show/Hide, StateSnapshot/StatePatch/StateReset. CollectionDelta lives in
 // Ui/Collections.cs. Wire form of a payload is the CBOR array [tag: u16, body].
+// PanelShell keys 13 (client) and 14 (client_unavailable) are written by Core
+// only, from the package's client module, so an addon never sets them here.
 
 #nullable enable
 
@@ -34,6 +36,8 @@ public enum UiTag : ushort
     CollectionDelta = 0x0124,
     Action = 0x0130,
     ActionAck = 0x0131,
+    ServerCall = 0x0132,
+    ServerReply = 0x0133,
     Command = 0x0140,
     Event = 0x0150,
     Batch = 0x0160,
@@ -205,6 +209,13 @@ public abstract class SlotVisibility
     }
 }
 
+/// <summary>Who fills a slot; on the wire the uint of `wire-numbers.lock`.</summary>
+public enum SlotOwner : ushort
+{
+    Server = 0,
+    Client = 1,
+}
+
 /// <summary>Per-slot declaration inside a PanelShell.</summary>
 public sealed class SlotDecl
 {
@@ -214,6 +225,9 @@ public sealed class SlotDecl
     public CachePolicy CachePolicy { get; set; } = CachePolicy.None;
     public SlotVisibility Visibility { get; set; } = SlotVisibility.Always;
     public uint? MaxPayloadBytes { get; set; }
+
+    /// <summary>Key 6: who fills the slot; omitted when null (server).</summary>
+    public SlotOwner? Owner { get; set; }
 
     public Value ToValue()
     {
@@ -228,6 +242,10 @@ public sealed class SlotDecl
         if (MaxPayloadBytes != null)
         {
             entries.Add(new(Value.UInt(5), Value.UInt(MaxPayloadBytes.Value)));
+        }
+        if (Owner != null)
+        {
+            entries.Add(new(Value.UInt(6), Value.UInt((ushort)Owner.Value)));
         }
         return Value.Map(entries);
     }
@@ -348,17 +366,115 @@ public sealed class PanelShell : IUiPayload
 /// <summary>
 /// `UiDecl` (PanelShell key 7): initial values of `__ui` paths and the
 /// `__ui` paths the client persists across sessions. Every path must start
-/// with `__ui` (see <see cref="StatePath.Ui"/>); at most 64 of each.
+/// with `__ui` (see <see cref="StatePath.Ui"/>); at most 64 of each. Every
+/// persisted path needs its <see cref="PersistShape"/> at the same index in
+/// <see cref="PersistShapes"/>: Core refuses a shell with an unshaped path.
 /// </summary>
 public sealed class UiDecl
 {
     public List<StateEntry> Defaults { get; set; } = new();
     public List<StatePath> Persist { get; set; } = new();
 
+    /// <summary>Key 2: the shape of each `Persist` path, in the same order; always on the wire.</summary>
+    public List<PersistShape> PersistShapes { get; set; } = new();
+
+    public Value ToValue()
+    {
+        var entries = new List<KeyValuePair<Value, Value>>
+        {
+            new(Value.UInt(0), Value.Array(Defaults.ConvertAll(e => e.ToValue()))),
+            new(Value.UInt(1), Value.Array(Persist.ConvertAll(p => p.ToValue()))),
+            new(Value.UInt(2), Value.Array(PersistShapes.ConvertAll(p => p.ToValue()))),
+        };
+        return Value.Map(entries);
+    }
+}
+
+/// <summary>
+/// What a persisted `__ui` value may be (spec `PersistShape`, discriminants
+/// pinned in `wire-numbers.lock`): the client stores a value only when it
+/// matches, so no persisted path can hold free text.
+/// </summary>
+public abstract class PersistShape
+{
+    public static PersistShape Bool { get; } = new Unit(0);
+
+    /// <summary>An integer in [min, max], both within +-2^53.</summary>
+    public static PersistShape Int(long min, long max) => new Fields(1, Value.Int(min), Value.Int(max));
+
+    /// <summary>One of the listed strings (at most 64, each at most 64 bytes).</summary>
+    public static PersistShape Enum(params string[] values) =>
+        new Fields(2, Value.Array(new List<string>(values).ConvertAll(Value.Text)));
+
+    /// <summary>An identifier: `prefix_` + 32 hex digits (optionally `_` + 8 hex + `_` + 16 hex), as Notes ids.</summary>
+    public static PersistShape Id { get; } = new Unit(3);
+
+    public static PersistShape List(ushort maxLen, PersistShape element) =>
+        new Fields(4, Value.UInt(maxLen), element.ToValue());
+
+    public static PersistShape Records(ushort maxLen, params PersistField[] fields) =>
+        new Fields(5, Value.UInt(maxLen), FieldsValue(fields));
+
+    public static PersistShape Record(params PersistField[] fields) => new Fields(6, FieldsValue(fields));
+
+    public static PersistShape OneOf(params PersistShape[] shapes) =>
+        new Fields(7, Value.Array(new List<PersistShape>(shapes).ConvertAll(s => s.ToValue())));
+
+    public abstract Value ToValue();
+
+    private static Value FieldsValue(PersistField[] fields) =>
+        Value.Array(new List<PersistField>(fields).ConvertAll(f => f.ToValue()));
+
+    private sealed class Unit : PersistShape
+    {
+        private readonly ushort _discriminant;
+
+        internal Unit(ushort discriminant)
+        {
+            _discriminant = discriminant;
+        }
+
+        public override Value ToValue() => SlotUnion.Unit(_discriminant);
+    }
+
+    private sealed class Fields : PersistShape
+    {
+        private readonly ushort _discriminant;
+        private readonly Value[] _fields;
+
+        internal Fields(ushort discriminant, params Value[] fields)
+        {
+            _discriminant = discriminant;
+            _fields = fields;
+        }
+
+        public override Value ToValue()
+        {
+            var entries = new List<KeyValuePair<Value, Value>>
+            {
+                new(Value.UInt(0), Value.UInt(_discriminant)),
+            };
+            for (var i = 0; i < _fields.Length; i++)
+            {
+                entries.Add(new(Value.UInt((ulong)(i + 1)), _fields[i]));
+            }
+            return Value.Map(entries);
+        }
+    }
+}
+
+/// <summary>One named field of a `Record` / `Records` persist shape.</summary>
+public sealed class PersistField
+{
+    public string Key { get; set; } = "";
+    public PersistShape Shape { get; set; } = PersistShape.Bool;
+    public bool Optional { get; set; }
+
     public Value ToValue() => Value.Map(new List<KeyValuePair<Value, Value>>
     {
-        new(Value.UInt(0), Value.Array(Defaults.ConvertAll(e => e.ToValue()))),
-        new(Value.UInt(1), Value.Array(Persist.ConvertAll(p => p.ToValue()))),
+        new(Value.UInt(0), Value.Text(Key)),
+        new(Value.UInt(1), Shape.ToValue()),
+        new(Value.UInt(2), Value.Bool(Optional)),
     });
 }
 

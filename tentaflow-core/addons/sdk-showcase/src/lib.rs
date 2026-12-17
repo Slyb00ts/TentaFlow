@@ -1165,6 +1165,7 @@ fn panel_shell(epoch: u64, tick_counter: u64) -> PanelShell {
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
+            owner: None,
         }],
         initial_state,
         initial_commands: vec![],
@@ -1174,12 +1175,15 @@ fn panel_shell(epoch: u64, tick_counter: u64) -> PanelShell {
                 value: CborValue::Text(DEFAULT_TAB.into()),
             }],
             persist: Vec::new(),
+            persist_shapes: Vec::new(),
         }),
         templates,
         collections: Vec::new(),
         i18n: None,
         shortcuts: Vec::new(),
         palette: None,
+        client: None,
+        client_unavailable: None,
     }
 }
 
@@ -1214,6 +1218,7 @@ fn body_text(id: &str, content: BindRef) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("Text encode")
@@ -1231,6 +1236,7 @@ fn action_button(id: &str, label: &str, action_id: &str, variant: ButtonVariant)
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(id)
     .expect("Button encode");
@@ -1281,6 +1287,7 @@ fn open_n2_button() -> Component {
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component("btn-open-n2")
     .expect("Button encode");

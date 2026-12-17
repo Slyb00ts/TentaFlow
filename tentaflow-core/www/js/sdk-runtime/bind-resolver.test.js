@@ -497,13 +497,14 @@ test('formatValue number accepts BigInt within safe range', () => {
   );
 });
 
-test('formatValue number rejects BigInt outside safe range', () => {
-  assertThrows(() =>
+test('formatValue number formats a BigInt beyond 2^53 exactly', () => {
+  assertEq(
     formatValue(
       9007199254740993n,
       { kind: 'number', decimals: 0, thousands_sep: false },
       'en-US'
-    )
+    ),
+    '9007199254740993'
   );
 });
 

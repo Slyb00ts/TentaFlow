@@ -27,8 +27,14 @@
 // ArrowRight / Home / End, activated on selection: each move writes the
 // path and emits `item_click`, like a click (Enter adds nothing). Delete
 // clicks the selected tab's single control (its close button). It is never
-// virtual. A click on a control inside a row (a tab's close button) runs
+// virtual. `orientation` 'wrap' lays the rows out from the left over as many
+// lines as they need (a tag cloud): every row clicks like a vertical one,
+// the arrows are those of the horizontal list, and it is never virtual
+// either. A click on a control inside a row (a tab's close button) runs
 // only that control's handler: no selection, no `item_click`.
+// Mod+click (Cmd on Apple) or a middle click on a row writes the path the
+// same way and emits `item_aux_click` with `{ id, index }`; a list without
+// that handler takes it as `item_click`. The keyboard never emits it.
 //
 // Empty state: with no rows, the optional `empty_state` EmptyState (0x0003)
 // is shown. `max_visible` limits a non-virtual list to its first N rows.
@@ -45,13 +51,13 @@ import {
   createCleanupScope,
   jsonKey,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, assertConditionValue } from './bind-resolver.js';
 import { localSetState } from './component-renderer.js';
+import { checkLimits } from './ui-limits.js';
 
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
-const ORIENTATIONS = new Set(['vertical', 'horizontal']);
+const ORIENTATIONS = new Set(['vertical', 'horizontal', 'wrap']);
 const EMPTY_STATE_TAG = 0x0003;
-const TEMPLATE_ID_RE = /^[a-z0-9_-]{1,64}$/;
 
 function requireEnum(v, set, ctx) {
   if (typeof v !== 'string' || !set.has(v)) {
@@ -96,8 +102,8 @@ function assertEmptyStateRef(c, ctx) {
   if (c.tag !== EMPTY_STATE_TAG) {
     throw new TypeError(`${ctx}: expected EmptyState (0x0003), got tag 0x${(c.tag || 0).toString(16)}`);
   }
-  if (typeof c.id !== 'string' || c.id.length === 0) {
-    throw new TypeError(`${ctx}.id must be non-empty string`);
+  if (typeof c.id !== 'string') {
+    throw new TypeError(`${ctx}.id must be a string`);
   }
   if (!Array.isArray(c.fields)) {
     throw new TypeError(`${ctx}.fields must be Array<[u8, Value]>`);
@@ -199,9 +205,7 @@ export function parseCollectionQuery(raw) {
     const field = requireString(inlineField(c, 0, 'field'), `List.query.conditions[${i}].field`);
     const op = requireEnum(inlineField(c, 1, 'op'), QUERY_OPS, `List.query.conditions[${i}].op`);
     const value = inlineField(c, 2, 'value');
-    if (!value || (value.kind !== 'literal' && value.kind !== 'bound')) {
-      throw new TypeError(`List.query.conditions[${i}].value must be a literal or bound BindRef`);
-    }
+    assertConditionValue(value, `List.query.conditions[${i}].value`);
     return { field, op, value };
   });
   const sort = parseSortKeys(inlineField(raw, 1, 'sort'), 'List.query.sort');
@@ -256,9 +260,6 @@ function parseList(component, ctx) {
 
   const itemsPath = requirePath(ctx.readField(component.fields, 0), 'List.items_path');
   const itemTemplateId = requireString(ctx.readField(component.fields, 1), 'List.item_template_id');
-  if (!TEMPLATE_ID_RE.test(itemTemplateId)) {
-    throw new TypeError('List.item_template_id: invalid grammar (must match [a-z0-9_-]+ length 1..=64)');
-  }
   const divider = requireBool(ctx.readField(component.fields, 2), 'List.divider');
   const density = requireEnum(ctx.readField(component.fields, 3), DENSITIES, 'List.density');
   const virtualize = requireBool(ctx.readField(component.fields, 4), 'List.virtualize');
@@ -266,9 +267,6 @@ function parseList(component, ctx) {
   if (emptyStateRaw != null) assertEmptyStateRef(emptyStateRaw, 'List.empty_state');
   const maxVisibleRaw = ctx.readField(component.fields, 6);
   const maxVisible = maxVisibleRaw == null ? null : requireU32(maxVisibleRaw, 'List.max_visible');
-  if (maxVisible != null && maxVisible === 0) {
-    throw new TypeError('List.max_visible must be > 0 if set');
-  }
   const collectionIdRaw = ctx.readField(component.fields, 7);
   const collectionId = collectionIdRaw == null
     ? null : requireString(collectionIdRaw, 'List.collection_id');
@@ -282,15 +280,15 @@ function parseList(component, ctx) {
   const query = parseCollectionQuery(queryRaw);
   const rowHeightRaw = ctx.readField(component.fields, 9);
   const rowHeight = rowHeightRaw == null ? null : requireU32(rowHeightRaw, 'List.row_height_px');
-  if (rowHeight === 0) throw new TypeError('List.row_height_px must be > 0 if set');
+  checkLimits('List', { max_visible: maxVisible, row_height_px: rowHeight });
 
   const selectedRaw = ctx.readField(component.fields, 10);
   const selectedPath = selectedRaw == null ? null : requireUiPath(selectedRaw, 'List.selected_path');
   const orientationRaw = ctx.readField(component.fields, 11);
   const orientation = orientationRaw == null
     ? 'vertical' : requireEnum(orientationRaw, ORIENTATIONS, 'List.orientation');
-  if (orientation === 'horizontal' && virtualize) {
-    throw new TypeError('List: a horizontal list cannot be virtualized');
+  if (orientation !== 'vertical' && virtualize) {
+    throw new TypeError(`List: a ${orientation} list cannot be virtualized`);
   }
 
   const hasTemplate = ctx.templates.has(itemTemplateId);
@@ -304,8 +302,8 @@ function parseList(component, ctx) {
     divider,
     density,
     // A collection holds up to 10 000 elements, so it is always virtual -
-    // unless it is a row of items, which shows them all.
-    virtual: orientation !== 'horizontal' && rowHeight != null && (virtualize || collectionId != null),
+    // unless its items run along a line, which shows them all.
+    virtual: orientation === 'vertical' && rowHeight != null && (virtualize || collectionId != null),
     rowHeight,
     emptyStateRaw,
     maxVisible,
@@ -313,6 +311,10 @@ function parseList(component, ctx) {
     query,
     selectedPath,
     orientation,
+    // Handler kinds never change on an update (a new set re-renders), so
+    // this is fixed for the element.
+    hasAuxHandler: Array.isArray(component.handlers)
+      && component.handlers.some((h) => Array.isArray(h) && h[0] === 'item_aux_click'),
   };
 }
 
@@ -550,9 +552,12 @@ function renderList(component, ctx) {
     refresh();
   };
 
-  const emitItemClick = (id, index) => {
+  // `aux` (Mod+click, middle click) goes to `item_aux_click` when the list
+  // handles it, otherwise it is a plain `item_click`.
+  const emitItemClick = (id, index, aux = false) => {
+    const kind = aux && cfg.hasAuxHandler ? 'item_aux_click' : 'item_click';
     wrapper.dispatchEvent(
-      new (globalThis.CustomEvent || globalThis.Event)('item_click', {
+      new (globalThis.CustomEvent || globalThis.Event)(kind, {
         bubbles: false,
         detail: { id, index },
       })
@@ -564,11 +569,13 @@ function renderList(component, ctx) {
     if (detail.key != null) {
       // The handler of item_click may read the clicked id from selected_path.
       writeSelection(detail.key);
-      emitItemClick(cfg.selectedPath ? selectionOf(String(detail.key)) : detail.key, detail.index);
+      emitItemClick(
+        cfg.selectedPath ? selectionOf(String(detail.key)) : detail.key, detail.index, detail.aux === true,
+      );
       return;
     }
     const id = detail.item && detail.item.id;
-    if (id != null) emitItemClick(id, detail.index);
+    if (id != null) emitItemClick(id, detail.index, detail.aux === true);
   };
   // A tab bar activates on selection (WAI-ARIA automatic activation): the
   // arrows that move the highlighted tab also switch the pane, so its

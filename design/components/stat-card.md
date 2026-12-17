@@ -23,8 +23,8 @@ używaj go jako ogólnej karty z treścią - do tego jest `Card`/`SectionCard`.
    border-left: 3px solid <accent>   (tylko gdy accent=success|danger|warning|info)
 ```
 
-Trzy wiersze generowane przez `_update()`: label (z opcjonalną ikoną 14×14 z
-`icons.svg`), value (+ `suffix` jako `<span class="suffix">`), delta (strzałka
+Trzy wiersze generowane przez `_update()`: label (z opcjonalną ikoną 14×14 ze
+sprite'a strony `i-*`), value (+ `suffix` jako `<span class="suffix">`), delta (strzałka
 Unicode + tekst). Wariant kompaktowy (atrybut `size="sm|md|lg"`) porzuca
 chrom karty i renderuje `.tf-stat` / `.tf-stat__label` /
 `.tf-stat__value-row` / `.tf-stat__value` - de facto inny komponent pod tym

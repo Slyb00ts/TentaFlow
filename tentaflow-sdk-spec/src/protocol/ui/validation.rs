@@ -190,10 +190,30 @@ impl<'b, C> Decode<'b, C> for ValidationRule {
 /// flat so the renderer evaluation is O(1) per condition).
 #[derive(Debug, Clone, PartialEq)]
 pub enum StateCondition {
-    IsTruthy { path: StatePath },
-    IsFalsy { path: StatePath },
-    Equals { path: StatePath, value: Value },
-    NotEquals { path: StatePath, value: Value },
+    IsTruthy {
+        path: StatePath,
+    },
+    IsFalsy {
+        path: StatePath,
+    },
+    Equals {
+        path: StatePath,
+        value: Value,
+    },
+    NotEquals {
+        path: StatePath,
+        value: Value,
+    },
+    /// The values at `path` and `other` are equal.
+    EqualsPath {
+        path: StatePath,
+        other: StatePath,
+    },
+    /// The values at `path` and `other` differ.
+    NotEqualsPath {
+        path: StatePath,
+        other: StatePath,
+    },
 }
 
 wire_union_meta! {
@@ -202,6 +222,8 @@ wire_union_meta! {
         IsFalsy = 1 => "is_falsy" { path = 1: "StatePath" },
         Equals = 2 => "equals" { path = 1: "StatePath", value = 2: "Value" },
         NotEquals = 3 => "not_equals" { path = 1: "StatePath", value = 2: "Value" },
+        EqualsPath = 4 => "equals_path" { path = 1: "StatePath", other = 2: "StatePath" },
+        NotEqualsPath = 5 => "not_equals_path" { path = 1: "StatePath", other = 2: "StatePath" },
     }
 }
 
@@ -235,6 +257,21 @@ impl<C> Encode<C> for StateCondition {
                     .field(k::NotEquals::value, value, ctx)?;
                 w.end()
             }
+            Self::EqualsPath { path, other } => {
+                let mut w = UnionWriter::new(e, k::EqualsPath, 2)?;
+                w.field(k::EqualsPath::path, path, ctx)?
+                    .field(k::EqualsPath::other, other, ctx)?;
+                w.end()
+            }
+            Self::NotEqualsPath { path, other } => {
+                let mut w = UnionWriter::new(e, k::NotEqualsPath, 2)?;
+                w.field(k::NotEqualsPath::path, path, ctx)?.field(
+                    k::NotEqualsPath::other,
+                    other,
+                    ctx,
+                )?;
+                w.end()
+            }
         }
     }
 }
@@ -257,6 +294,14 @@ impl<'b, C> Decode<'b, C> for StateCondition {
             k::NotEquals => Self::NotEquals {
                 path: r.req(k::NotEquals::path, "path", ctx)?,
                 value: r.value(k::NotEquals::value, "value")?,
+            },
+            k::EqualsPath => Self::EqualsPath {
+                path: r.req(k::EqualsPath::path, "path", ctx)?,
+                other: r.req(k::EqualsPath::other, "other", ctx)?,
+            },
+            k::NotEqualsPath => Self::NotEqualsPath {
+                path: r.req(k::NotEqualsPath::path, "path", ctx)?,
+                other: r.req(k::NotEqualsPath::other, "other", ctx)?,
             },
             other => return Err(r.unknown_variant(other)),
         };
@@ -332,6 +377,10 @@ mod tests {
         rt(StateCondition::NotEquals {
             path: p("count"),
             value: Value::U64(0),
+        });
+        rt(StateCondition::NotEqualsPath {
+            path: p("new_id"),
+            other: p("spent"),
         });
     }
 }

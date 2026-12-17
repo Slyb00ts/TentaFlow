@@ -11,6 +11,7 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  renderEffect,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
@@ -63,7 +64,7 @@ function renderImageGallery(component, ctx) {
       const img = document.createElement('img');
       img.classList.add('tf-image-gallery__img');
       const src = typeof item === 'string' ? item : (item.src || item.url || '');
-      if (typeof src === 'string' && !/^javascript:/i.test(src.trim())) img.src = src;
+      if (typeof src === 'string' && !/^javascript:/i.test(src.trim())) renderEffect(() => { img.src = src; });
       img.alt = (item.alt != null ? String(item.alt) : `Image ${i + 1}`);
       if (lazyLoad) img.loading = 'lazy';
 
@@ -161,13 +162,13 @@ function renderCarousel(component, ctx) {
         const img = document.createElement('img');
         img.classList.add('tf-carousel__img');
         const src = item.src || item.url;
-        if (typeof src === 'string' && !/^javascript:/i.test(src.trim())) img.src = src;
+        if (typeof src === 'string' && !/^javascript:/i.test(src.trim())) renderEffect(() => { img.src = src; });
         img.alt = item.alt != null ? String(item.alt) : `Slide ${i + 1}`;
         slide.appendChild(img);
       } else if (typeof item === 'string') {
         const img = document.createElement('img');
         img.classList.add('tf-carousel__img');
-        if (!/^javascript:/i.test(item.trim())) img.src = item;
+        if (!/^javascript:/i.test(item.trim())) renderEffect(() => { img.src = item; });
         img.alt = `Slide ${i + 1}`;
         slide.appendChild(img);
       }
@@ -224,7 +225,9 @@ function renderCarousel(component, ctx) {
   }
 
   if (autoplay && autoplayMs > 0) {
-    autoplayTimer = setInterval(() => navigate(1), autoplayMs);
+    ctx.effect(() => {
+      autoplayTimer = setInterval(() => navigate(1), autoplayMs);
+    });
   }
 
   return wrapper;
@@ -269,7 +272,7 @@ function renderPdfViewer(component, ctx) {
 
   const frame = document.createElement('iframe');
   frame.classList.add('tf-pdf-viewer__frame');
-  frame.src = srcRef;
+  ctx.effect(() => { frame.src = srcRef; });
   frame.style.width = '100%';
   frame.style.height = '100%';
   wrapper.appendChild(frame);
@@ -499,7 +502,7 @@ function renderStopwatch(component, ctx) {
     tick();
     intervalId = setInterval(tick, updateIntervalMs);
   };
-  startInterval();
+  ctx.effect(startInterval);
 
   ctx.registerCleanup(() => { if (intervalId != null) clearInterval(intervalId); });
   ctx.registerCleanup(ctx.store.subscribe(startedAtPath, startInterval));

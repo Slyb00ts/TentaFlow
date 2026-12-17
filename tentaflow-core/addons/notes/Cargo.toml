@@ -14,6 +14,10 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+hex = { workspace = true, features = ["alloc"] }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 tentaflow-addon-sdk = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
 minicbor = { workspace = true, features = ["alloc"] }

@@ -320,7 +320,15 @@ mod serde_array64 {
 // survive serde's buffered `Content` path (tagged/untagged/flatten), so a mixed
 // fleet is refused at connect. The UI v1 integer-key work (cbor-int step 1)
 // ships under this same 34 and does not bump again.
-pub const SCHEMA_VERSION: u16 = 34;
+//
+// v35: the addon file store (Notes N4, P4d-1) replicates file bytes as Sync
+// Ledger operations of an addon (`__tentaflow_file_chunk` /
+// `__tentaflow_file_manifest`) that carry no `sql` field. A v34 node would
+// read them as addon SQL writes it cannot decode and keep a permanent conflict
+// in its inbox, so a mixed fleet is refused at connect. The browser messages
+// added with it (`AddonDocumentPayload::FileRead*`, the `file_store` field of
+// an upload chunk) are append-only and need no bump of their own.
+pub const SCHEMA_VERSION: u16 = 35;
 
 // =============================================================================
 // Message kind discriminants

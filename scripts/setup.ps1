@@ -399,6 +399,11 @@ function Install-WasiSdk {
         & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $cache
         if ($LASTEXITCODE -ne 0) { throw "Extracting $archive failed." }
         Remove-Item $archive -Force
+        # tentaflow-core/build.rs watches this marker while the SDK is missing:
+        # Cargo cannot watch the not yet existing SDK directory itself.
+        $marker = Join-Path (Split-Path $PSScriptRoot -Parent) 'target-addon-dotnet\wasi-sdk-installed'
+        New-Item -ItemType Directory -Force -Path (Split-Path $marker -Parent) | Out-Null
+        Set-Content -Path $marker -Value $version -Encoding ascii
         $script:Installed += "WASI SDK $version"
     }
     # Compile + link catches a missing sysroot or a wrong host binary.

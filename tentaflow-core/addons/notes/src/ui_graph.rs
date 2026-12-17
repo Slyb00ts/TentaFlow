@@ -21,16 +21,16 @@ use tentaflow_addon_sdk::ui_v1::{
     CardVariant, Chip, ChipVariant, Cluster, Component, DimensionToken, EmptyState,
     EmptyStateVariant, EventKind, Flex, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
     GraphLayout, Handler, Heading, IconName, Inspector, PatchOp, PatchOpKind, RelationGraph,
-    ShadowToken, Slider, SliderMark, Spacing, StateEntry, Text, TextStyle, Toggle,
-    TogglePosition, ToggleSize, Tone, Value as CborValue, ValueFormat,
+    ShadowToken, Slider, SliderMark, Spacing, StateEntry, Text, TextStyle, Toggle, TogglePosition,
+    ToggleSize, Tone, Value as CborValue, ValueFormat,
 };
 
 use crate::analysis;
 use crate::db::{self, GraphLinkRow, GraphMentionRow, GraphNoteRow, UserCtx};
 use crate::ui::{
-    backend_handler, button, entity_tone, error_fragment, icon, on, open_note_literal,
-    panel_style, scope_badge, send_slot, send_state_patch, t, t_with, tested, text_c,
-    title_or_untitled, tr,
+    backend_handler, button, column, entity_tone, error_fragment, icon, on, open_note_handler,
+    open_note_literal, panel_style, scope_badge, send_slot, send_state_patch, set_op, t, t_with,
+    tested, text_c, title_or_untitled, tr, with_visible_bound,
 };
 
 pub const SLOT_DETAIL: &str = "graph-detail";
@@ -247,11 +247,17 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
         if !seen_pairs.insert((m.note_id.as_str(), m.entity_id.as_str())) {
             continue;
         }
-        let e = entities
-            .entry(m.entity_id.as_str())
-            .or_insert((m.name.as_str(), m.entity_type.as_str(), 0));
+        let e = entities.entry(m.entity_id.as_str()).or_insert((
+            m.name.as_str(),
+            m.entity_type.as_str(),
+            0,
+        ));
         e.2 += 1;
-        mention_pairs.push((m.note_id.as_str(), m.entity_id.as_str(), m.entity_type.as_str()));
+        mention_pairs.push((
+            m.note_id.as_str(),
+            m.entity_id.as_str(),
+            m.entity_type.as_str(),
+        ));
     }
 
     for (_, etype, _) in entities.values() {
@@ -343,7 +349,11 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
                 target: note_node_id(&b),
                 kind: l.kind.clone(),
                 weight: l.weight,
-                label: if dashed { Some(format!("{percent}%")) } else { None },
+                label: if dashed {
+                    Some(format!("{percent}%"))
+                } else {
+                    None
+                },
                 tone: Tone::Primary,
                 dashed,
                 reason: l.reason.clone(),
@@ -355,8 +365,14 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
     if !f.selected.is_empty() && node_ids.contains(f.selected.as_str()) {
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
         for e in &edges {
-            adjacency.entry(e.source.as_str()).or_default().push(e.target.as_str());
-            adjacency.entry(e.target.as_str()).or_default().push(e.source.as_str());
+            adjacency
+                .entry(e.source.as_str())
+                .or_default()
+                .push(e.target.as_str());
+            adjacency
+                .entry(e.target.as_str())
+                .or_default()
+                .push(e.source.as_str());
         }
         let mut depth: HashMap<&str, usize> = HashMap::new();
         depth.insert(f.selected.as_str(), 0);
@@ -493,6 +509,209 @@ fn load_input(ctx: &UserCtx) -> Result<GraphInput, NotesError> {
 }
 
 // =============================================================================
+// Neighbourhood of the open note (context panel, tab Graf)
+// =============================================================================
+
+const SP_NB_NODES: &str = "ctxg.nodes";
+const SP_NB_EDGES: &str = "ctxg.edges";
+/// The note picked on the canvas: `{id, title}`, shown while the flag is
+/// set (the renderer hides only on an explicit false).
+const SP_NB_PICK: &str = "ctxg.pick";
+const SP_NB_PICKED: &str = "ctxg.picked";
+/// Neighbours drawn around the note; the panel reads no more for the graph.
+const MAX_NEIGHBOURS: usize = 48;
+
+/// A note next to the open one: linked (either way) or similar.
+pub(crate) struct NoteNeighbour<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    /// Similarity weight; None = a written link.
+    pub similarity: Option<f64>,
+}
+
+/// The open note, the notes next to it and the entities it mentions, built
+/// from what the context panel has already read (no query of its own).
+pub(crate) fn neighbourhood_state(
+    center_id: &str,
+    center_title: &str,
+    notes: &[NoteNeighbour<'_>],
+    entities: &[db::NoteEntity],
+) -> Vec<StateEntry> {
+    let center = note_node_id(center_id);
+    let mut nodes = vec![GNode {
+        id: center.clone(),
+        label: center_title.to_string(),
+        node_type: "note".into(),
+        tone: Tone::Primary,
+        updated_at: 0,
+        mention_count: 0,
+    }];
+    let mut edges = Vec::new();
+    let mut seen: HashSet<String> = HashSet::from([center.clone()]);
+    let edge = |target: &str, tone: Tone, weight: f64, dashed: bool| GEdge {
+        id: format!("{center}>{target}"),
+        source: center.clone(),
+        target: target.to_string(),
+        kind: String::new(),
+        weight,
+        label: None,
+        tone,
+        dashed,
+        reason: String::new(),
+    };
+    for n in notes {
+        if nodes.len() > MAX_NEIGHBOURS {
+            break;
+        }
+        let id = note_node_id(n.id);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        edges.push(match n.similarity {
+            None => edge(&id, Tone::Primary, 1.0, false),
+            Some(w) => edge(&id, Tone::Neutral, w, true),
+        });
+        nodes.push(GNode {
+            id,
+            label: n.title.to_string(),
+            node_type: "note".into(),
+            tone: Tone::Neutral,
+            updated_at: 0,
+            mention_count: 0,
+        });
+    }
+    for e in entities {
+        if nodes.len() > MAX_NEIGHBOURS {
+            break;
+        }
+        let id = entity_node_id(&e.id);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let tone = entity_tone(&e.entity_type);
+        edges.push(edge(&id, tone, 0.5, false));
+        nodes.push(GNode {
+            id,
+            label: e.name.clone(),
+            node_type: e.entity_type.clone(),
+            tone,
+            updated_at: 0,
+            mention_count: 0,
+        });
+    }
+    vec![
+        StateEntry {
+            path: state_path(SP_NB_NODES),
+            value: nodes_value(&nodes),
+        },
+        StateEntry {
+            path: state_path(SP_NB_EDGES),
+            value: edges_value(&edges),
+        },
+        StateEntry {
+            path: state_path(SP_NB_PICKED),
+            value: CborValue::Bool(false),
+        },
+    ]
+}
+
+/// The neighbourhood canvas; a picked note shows under it with the way to
+/// open it (a click on the canvas carries the node id to the backend only).
+pub(crate) fn neighbourhood_component() -> Component {
+    let mut graph = RelationGraph {
+        nodes_path: state_path(SP_NB_NODES),
+        edges_path: state_path(SP_NB_EDGES),
+        layout: GraphLayout::ForceDirected,
+        interactive: true,
+        max_nodes: (MAX_NEIGHBOURS + 1) as u32,
+        selected_path: None,
+    }
+    .into_component("ws-ctx-graph")
+    .expect("RelationGraph encode");
+    graph.handlers = Some(on(
+        EventKind::NodeClick,
+        backend_handler("ctx_graph_pick", Vec::new(), &[]),
+    ));
+    graph.a11y = Some(Accessibility {
+        label: Some(t("notes.graph.canvas")),
+        ..Default::default()
+    });
+    let mut canvas = col_box(vec![tested(graph, "ws-ctx-graph")]);
+    canvas.style = Some(ui::BoxStyle {
+        height: Some(DimensionToken::Px { value: 320 }),
+        ..Default::default()
+    });
+    let canvas = canvas
+        .into_component("ws-ctx-graph-box")
+        .expect("Box encode");
+    let pick = with_visible_bound(
+        tested(
+            column(
+                "ws-ctx-graph-pick",
+                vec![
+                    text_c(
+                        "ws-ctx-graph-pick-title",
+                        bound(&format!("{SP_NB_PICK}.title")),
+                        TextStyle::BodyStrong,
+                        None,
+                    ),
+                    button(
+                        "ws-ctx-graph-open",
+                        t("notes.graph.open_note"),
+                        ButtonVariant::Primary,
+                        Tone::Primary,
+                        Some(IconName::FileText),
+                        open_note_handler(bound(&format!("{SP_NB_PICK}.id"))),
+                    ),
+                ],
+                Spacing::Xs,
+            ),
+            "ws-ctx-graph-pick",
+        ),
+        SP_NB_PICKED,
+    );
+    column("ws-ctx-graph-col", vec![canvas, pick], Spacing::Sm)
+}
+
+/// A node picked in the neighbourhood: a note the reader may open shows
+/// under the canvas, anything else clears the pick.
+pub fn action_ctx_graph_pick(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    let note = params
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .and_then(|id| id.strip_prefix("n:"));
+    let picked = match note {
+        Some(id) => match db::get_note(ctx, id) {
+            Ok(n) => n,
+            Err(e) => return crate::ui::fail(&e),
+        },
+        None => None,
+    };
+    let ops = match picked {
+        Some(n) => vec![
+            set_op(
+                SP_NB_PICK,
+                text_map(vec![
+                    ("id", CborValue::Text(n.id.clone())),
+                    (
+                        "title",
+                        CborValue::Text(if n.title.is_empty() {
+                            tr("notes.workspace.untitled")
+                        } else {
+                            n.title.clone()
+                        }),
+                    ),
+                ]),
+            ),
+            set_op(SP_NB_PICKED, CborValue::Bool(true)),
+        ],
+        None => vec![set_op(SP_NB_PICKED, CborValue::Bool(false))],
+    };
+    send_state_patch(ops);
+    json!({"ok": true})
+}
+
+// =============================================================================
 // State serialization (GraphNode/GraphEdge wire shape of the renderer)
 // =============================================================================
 
@@ -569,7 +788,10 @@ fn edges_value(edges: &[GEdge]) -> CborValue {
 fn count_entries(view: &GraphView) -> Vec<(String, CborValue)> {
     let mut out = Vec::with_capacity(9);
     for (i, scope) in SCOPES.iter().enumerate() {
-        out.push((count_path(scope), CborValue::U64(view.scope_counts[i] as u64)));
+        out.push((
+            count_path(scope),
+            CborValue::U64(view.scope_counts[i] as u64),
+        ));
     }
     for (i, t) in TYPES.iter().enumerate() {
         out.push((count_path(t), CborValue::U64(view.type_counts[i] as u64)));
@@ -669,6 +891,7 @@ fn col_box(children: Vec<Component>) -> ui::Box {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
 }
 
@@ -748,6 +971,7 @@ fn type_row(index: usize, ty: &str, tone: Tone) -> Component {
         selected: None,
         removable: false,
         dot: Some(tone),
+        prefix: None,
     }
     .into_component(format!("g-type-{index}-cnt"))
     .expect("Chip encode");
@@ -757,7 +981,15 @@ fn type_row(index: usize, ty: &str, tone: Tone) -> Component {
     )
 }
 
-fn slider(id: &str, path: &str, min: f64, max: f64, step: f64, label: &str, percent: bool) -> Component {
+fn slider(
+    id: &str,
+    path: &str,
+    min: f64,
+    max: f64,
+    step: f64,
+    label: &str,
+    percent: bool,
+) -> Component {
     let mut s = Slider {
         bind_path: state_path(path),
         min,
@@ -795,7 +1027,12 @@ fn filters_panel() -> Component {
             tone: Tone::Info,
             icon: Some(icon(IconName::Shield)),
             title: None,
-            content: vec![text_c("g-acl-text", t("notes.graph.acl"), TextStyle::Caption, None)],
+            content: vec![text_c(
+                "g-acl-text",
+                t("notes.graph.acl"),
+                TextStyle::Caption,
+                None,
+            )],
         }
         .into_component("g-acl-callout")
         .expect("Callout encode"),
@@ -814,12 +1051,38 @@ fn filters_panel() -> Component {
         children.push(type_row(i, ty, *tone));
     }
     children.push(overline("g-f-depth-h", "notes.graph.depth_title"));
-    children.push(slider("g-depth", UI_G_DEPTH, 1.0, 3.0, 1.0, "notes.graph.depth_hint", false));
+    children.push(slider(
+        "g-depth",
+        UI_G_DEPTH,
+        1.0,
+        3.0,
+        1.0,
+        "notes.graph.depth_hint",
+        false,
+    ));
     children.push(overline("g-f-weight-h", "notes.graph.weight_title"));
-    children.push(slider("g-weight", UI_G_MIN_WEIGHT, 0.0, 1.0, 0.05, "notes.graph.weight_hint", true));
+    children.push(slider(
+        "g-weight",
+        UI_G_MIN_WEIGHT,
+        0.0,
+        1.0,
+        0.05,
+        "notes.graph.weight_hint",
+        true,
+    ));
     children.push(overline("g-f-legend-h", "notes.graph.legend_title"));
-    children.push(text_c("g-legend-solid", t("notes.graph.legend_entity"), TextStyle::Caption, Some(Tone::Muted)));
-    children.push(text_c("g-legend-dash", t("notes.graph.legend_similar"), TextStyle::Caption, Some(Tone::Muted)));
+    children.push(text_c(
+        "g-legend-solid",
+        t("notes.graph.legend_entity"),
+        TextStyle::Caption,
+        Some(Tone::Muted),
+    ));
+    children.push(text_c(
+        "g-legend-dash",
+        t("notes.graph.legend_similar"),
+        TextStyle::Caption,
+        Some(Tone::Muted),
+    ));
 
     let mut panel = col_box(children);
     panel.padding = Some(Spacing::Md);
@@ -861,7 +1124,10 @@ fn counter() -> Component {
             "g-counter",
             t_with(
                 "notes.graph.counter",
-                vec![("nodes", bound(SP_G_SHOWN)), ("edges", bound(SP_G_EDGE_COUNT))],
+                vec![
+                    ("nodes", bound(SP_G_SHOWN)),
+                    ("edges", bound(SP_G_EDGE_COUNT)),
+                ],
             ),
             TextStyle::Caption,
             Some(Tone::Muted),
@@ -909,7 +1175,12 @@ fn readiness_callout(id: &str, tone: Tone, glyph: IconName, key: &str, flag: &st
             tone,
             icon: Some(icon(glyph)),
             title: None,
-            content: vec![text_c(&format!("{id}-text"), t(key), TextStyle::Caption, None)],
+            content: vec![text_c(
+                &format!("{id}-text"),
+                t(key),
+                TextStyle::Caption,
+                None,
+            )],
         }
         .into_component(id)
         .expect("Callout encode"),
@@ -924,7 +1195,10 @@ pub fn send_readiness() {
     let llm = analysis::llm_ready();
     send_state_patch(vec![
         crate::ui::set_op(SP_G_LLM_MISSING, CborValue::Bool(!llm)),
-        crate::ui::set_op(SP_G_EMB_MISSING, CborValue::Bool(llm && !analysis::embeddings_ready())),
+        crate::ui::set_op(
+            SP_G_EMB_MISSING,
+            CborValue::Bool(llm && !analysis::embeddings_ready()),
+        ),
     ]);
 }
 
@@ -941,11 +1215,19 @@ pub fn graph_view_component() -> Component {
 
     let mut canvas = col_box(vec![relation_graph_component()]);
     canvas.grow = Some(true);
+    let mut phone_canvas = ui::ResponsiveRule::at(ui::ContainerWidth::Px(crate::ui::PHONE_MAX_PX));
+    phone_canvas.order = Some(-1);
+    phone_canvas.min_height = Some(DimensionToken::Px { value: 380 });
+    canvas.responsive = Some(vec![phone_canvas]);
     canvas.style = Some(ui::BoxStyle {
         radius: Some(ui::CornerValues::all(ui::RadiusValue::Token {
             value: ui::RadiusToken::Lg,
         })),
-        shadow: Some(ShadowToken::AccentGlow),
+        border: Some(ui::BorderEdges::all(ui::BorderSide::new(
+            1,
+            ui::BorderColor::Default,
+        ))),
+        shadow: None,
         min_height: Some(DimensionToken::Px { value: 560 }),
         min_width: Some(DimensionToken::Px { value: 320 }),
         ..Default::default()
@@ -991,6 +1273,9 @@ pub fn graph_view_component() -> Component {
             order: None,
             hidden: None,
             width: None,
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }]),
     }
     .into_component("g-columns")
@@ -1018,7 +1303,10 @@ pub fn graph_view_component() -> Component {
     view_box.grow = Some(true);
     view_box.gap = Some(Spacing::Md);
     view_box.padding = Some(Spacing::Md);
-    tested(view_box.into_component("g-view").expect("Box encode"), "g-view")
+    tested(
+        view_box.into_component("g-view").expect("Box encode"),
+        "g-view",
+    )
 }
 
 // =============================================================================
@@ -1049,7 +1337,12 @@ fn type_key(node_type: &str) -> &'static str {
 
 /// Reason of one connection row, resolved per reader (entity names go
 /// through the same visibility rule as everywhere else).
-fn connection_reason(ctx: &UserCtx, selected_is_note: bool, edge: &GEdge, other: &GNode) -> ui::BindRef {
+fn connection_reason(
+    ctx: &UserCtx,
+    selected_is_note: bool,
+    edge: &GEdge,
+    other: &GNode,
+) -> ui::BindRef {
     match edge.kind.as_str() {
         "mention" if selected_is_note => t(match other.node_type.as_str() {
             "person" => "notes.graph.why_person",
@@ -1069,7 +1362,9 @@ fn connection_reason(ctx: &UserCtx, selected_is_note: bool, edge: &GEdge, other:
         _ => match db::parse_link_reason(&edge.reason) {
             Some(kind) => {
                 let name = match &kind {
-                    db::LinkReason::Entity { entity_id, .. } => db::visible_entity_name(ctx, entity_id),
+                    db::LinkReason::Entity { entity_id, .. } => {
+                        db::visible_entity_name(ctx, entity_id)
+                    }
                     _ => None,
                 };
                 crate::ui_links::reason_text(&kind, name.as_deref())
@@ -1080,7 +1375,13 @@ fn connection_reason(ctx: &UserCtx, selected_is_note: bool, edge: &GEdge, other:
 }
 
 /// One connection: icon, name and reason, and a button selecting it.
-fn connection_row(ctx: &UserCtx, index: usize, edge: &GEdge, other: &GNode, selected_is_note: bool) -> Component {
+fn connection_row(
+    ctx: &UserCtx,
+    index: usize,
+    edge: &GEdge,
+    other: &GNode,
+    selected_is_note: bool,
+) -> Component {
     let tile = Avatar {
         source: AvatarRef::Icon {
             icon: icon(node_icon(&other.node_type)),
@@ -1140,6 +1441,7 @@ fn connection_row(ctx: &UserCtx, index: usize, edge: &GEdge, other: &GNode, sele
             justify: FlexJustify::Start,
             children: vec![tile, body],
             wrap: Some(false),
+            overflow_indicator: None,
         }
         .into_component(format!("g-conn-{index}-row"))
         .expect("Cluster encode")],
@@ -1155,7 +1457,10 @@ fn detail_panel(children: Vec<Component>) -> Component {
     let mut panel = col_box(children);
     panel.padding = Some(Spacing::Md);
     panel.gap = Some(Spacing::Sm);
-    tested(panel.into_component("g-detail").expect("Box encode"), "g-detail")
+    tested(
+        panel.into_component("g-detail").expect("Box encode"),
+        "g-detail",
+    )
 }
 
 fn detail_empty() -> Component {
@@ -1210,6 +1515,7 @@ fn kind_chip(tone: Tone, node_type: &str) -> Component {
         selected: None,
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component("g-d-kind")
     .expect("Chip encode")
@@ -1226,7 +1532,13 @@ fn heading(content: ui::BindRef) -> Component {
     .expect("Heading encode")
 }
 
-fn connection_section(ctx: &UserCtx, view: &GraphView, node_id: &str, is_note: bool, children: &mut Vec<Component>) {
+fn connection_section(
+    ctx: &UserCtx,
+    view: &GraphView,
+    node_id: &str,
+    is_note: bool,
+    children: &mut Vec<Component>,
+) {
     let connections = connections_of(view, node_id);
     children.push(text_c(
         "g-conn-h",
@@ -1275,15 +1587,26 @@ fn detail_note(ctx: &UserCtx, view: &GraphView, note_id: &str) -> Component {
             style: ui::DateTimeStyle::Medium,
         }),
         streaming: None,
+        highlights: None,
     }
     .into_component("g-d-created")
     .expect("Text encode");
     let meta = crate::ui::row(
         "g-d-meta",
         vec![
-            text_c("g-d-author", lit(author_name), TextStyle::Caption, Some(Tone::Muted)),
+            text_c(
+                "g-d-author",
+                lit(author_name),
+                TextStyle::Caption,
+                Some(Tone::Muted),
+            ),
             created,
-            scope_badge("g-d-scope", note.is_owner, &note.scope, note.group_name.as_deref()),
+            scope_badge(
+                "g-d-scope",
+                note.is_owner,
+                &note.scope,
+                note.group_name.as_deref(),
+            ),
         ],
     );
     let preview = Text {
@@ -1295,6 +1618,7 @@ fn detail_note(ctx: &UserCtx, view: &GraphView, note_id: &str) -> Component {
         max_lines: Some(3),
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component("g-d-preview")
     .expect("Text encode");
@@ -1335,7 +1659,10 @@ fn detail_entity(ctx: &UserCtx, view: &GraphView, entity_id: &str) -> Component 
             "g-d-count",
             t_with(
                 "notes.graph.mentioned_in",
-                vec![("count", lit_value(CborValue::U64(node.mention_count as u64)))],
+                vec![(
+                    "count",
+                    lit_value(CborValue::U64(node.mention_count as u64)),
+                )],
             ),
             TextStyle::Caption,
             Some(Tone::Muted),
@@ -1469,7 +1796,10 @@ mod tests {
         let input = GraphInput {
             notes: vec![note("a", "mine", 10)],
             mentions: vec![mention("a", "e1", "person"), mention("x", "e2", "company")],
-            links: vec![link("a", "x", "similar", 0.9), link("x", "a", "entity", 0.5)],
+            links: vec![
+                link("a", "x", "similar", 0.9),
+                link("x", "a", "entity", 0.5),
+            ],
         };
         let view = build_graph(&input, &filters());
         let ids: Vec<&str> = view.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -1566,7 +1896,10 @@ mod tests {
         let input = GraphInput {
             notes: vec![note("a", "mine", 2), note("b", "mine", 1)],
             mentions: vec![],
-            links: vec![link("a", "b", "similar", 0.8), link("b", "a", "similar", 0.8)],
+            links: vec![
+                link("a", "b", "similar", 0.8),
+                link("b", "a", "similar", 0.8),
+            ],
         };
         let view = build_graph(&input, &filters());
         assert_eq!(view.edges.len(), 1);
@@ -1601,7 +1934,10 @@ mod tests {
         assert_eq!(ids, HashSet::from(["n:a", "n:b"]));
         assert_eq!(v1.edges.len(), 1);
 
-        let f2 = GraphFilters { depth: 2, ..f1.clone() };
+        let f2 = GraphFilters {
+            depth: 2,
+            ..f1.clone()
+        };
         let v2 = build_graph(&input, &f2);
         assert_eq!(v2.nodes.len(), 3);
         assert_eq!(v2.edges.len(), 2);

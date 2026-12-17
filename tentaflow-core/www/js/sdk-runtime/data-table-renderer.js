@@ -18,8 +18,9 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat } from './bind-resolver.js';
 import { I18n } from '../i18n.js';
+import { checkLimits } from './ui-limits.js';
 
 const TABLE_VARIANTS = new Set(['default', 'striped', 'borderless', 'compact']);
 const TABLE_SELECT_MODES = new Set(['none', 'single', 'multi']);
@@ -34,17 +35,11 @@ const COLUMN_RENDERS = new Set([
   'checkbox', 'boolean', 'custom_template',
 ]);
 const COLUMN_WIDTH_KINDS = new Set(['auto', 'min_content', 'max_content', 'px', 'fr']);
-const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
-const ID_RE = /^[a-z0-9_-]{1,64}$/;
 // Reserved flattened-row property carrying the ORIGINAL row key. transformRows
 // writes formatted cell values under column ids, so a column whose id equals
 // row_key_field would clobber row[rowKeyField] with a display value - every
 // row-key consumer reads this property instead.
 const ROW_KEY_PROP = '__tfRowKey';
-const TEMPLATE_ID_RE = /^[a-z0-9_-]{1,64}$/;
 const EMPTY_STATE_TAG = 0x0003;
 const BUTTON_TAG = 0x0401;
 const COLUMN_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -93,35 +88,6 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
     }
   }
 }
-const VALUE_FORMAT_VARIANT_KEYS = {
-  plain:    new Set(['kind']),
-  number:   new Set(['kind', 'decimals', 'thousands_sep']),
-  currency: new Set(['kind', 'code']),
-  percent:  new Set(['kind', 'decimals']),
-  bytes:    new Set(['kind', 'base']),
-  duration: new Set(['kind', 'style']),
-  date:     new Set(['kind', 'style']),
-  time:     new Set(['kind', 'style']),
-  datetime: new Set(['kind', 'style']),
-  relative: new Set(['kind']),
-};
-function assertValueFormat(fmt, ctx, locale) {
-  if (fmt == null) return;
-  if (typeof fmt !== 'object' || Array.isArray(fmt)) {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
-  }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
-  }
-  const allowed = VALUE_FORMAT_VARIANT_KEYS[fmt.kind];
-  for (const k of Object.keys(fmt)) {
-    if (!allowed.has(k)) throw new TypeError(`${ctx}: unexpected key '${k}' for kind=${fmt.kind}`);
-  }
-  try { formatValue(0, fmt, locale); }
-  catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
-  }
-}
 
 function parseColumnWidth(raw, ctx) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -140,16 +106,9 @@ function parseColumnWidth(raw, ctx) {
     case 'px':
     case 'fr': {
       for (const k of Object.keys(raw)) if (k !== 'kind' && k !== 'value') throw new TypeError(`${ctx}: unexpected key '${k}'`);
-      const max = raw.kind === 'px' ? 0xFFFFFFFF : 0xFF;
-      let value = raw.value;
-      if (typeof value === 'bigint') {
-        if (value < 1n || value > BigInt(max)) {
-          throw new TypeError(`${ctx}.value must be ${raw.kind === 'px' ? 'u32 >= 1' : 'u8 >= 1'}`);
-        }
-        value = Number(value);
-      } else if (!Number.isInteger(value) || value < 1 || value > max) {
-        throw new TypeError(`${ctx}.value must be ${raw.kind === 'px' ? 'u32 >= 1' : 'u8 >= 1'}`);
-      }
+      const value = raw.kind === 'px' ? requireU32(raw.value, `${ctx}.value`) : requireU8(raw.value, `${ctx}.value`);
+      if (raw.kind === 'px') checkLimits('TableColumnWidth.Px', { value }, ctx);
+      else checkLimits('TableColumnWidth.Fr', { value }, ctx);
       return { kind: raw.kind, value };
     }
   }
@@ -169,7 +128,6 @@ function parseColumn(raw, ctx, locale) {
     switch (k) {
       case 0: {
         const id = requireString(v, `${ctx}.id`);
-        if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
         col.id = id;
         break;
       }
@@ -207,9 +165,7 @@ function parseColumn(raw, ctx, locale) {
       case 8: col.hidden_by_default = requireBool(v, `${ctx}.hidden_by_default`); break;
       case 9: col.sticky_left = requireBool(v, `${ctx}.sticky_left`); break;
       case 10: if (v != null) {
-        const t = requireString(v, `${ctx}.template_id`);
-        if (!TEMPLATE_ID_RE.test(t)) throw new TypeError(`${ctx}.template_id: invalid grammar`);
-        col.template_id = t;
+        col.template_id = requireString(v, `${ctx}.template_id`);
       } break;
     }
   }
@@ -246,7 +202,7 @@ function parsePagination(raw, ctx) {
     }
   }
   if (p.page_size == null) throw new TypeError(`${ctx}: page_size required`);
-  if (p.page_size === 0) throw new TypeError(`${ctx}: page_size must be > 0`);
+  checkLimits('TablePagination', { page_size: p.page_size }, ctx);
   if (p.current_page_path == null) throw new TypeError(`${ctx}: current_page_path required`);
   if (p.show_size_picker == null) throw new TypeError(`${ctx}: show_size_picker required`);
   return p;
@@ -259,8 +215,8 @@ function assertComponentRef(c, expectedTag, ctxName) {
   if (c.tag !== expectedTag) {
     throw new TypeError(`${ctxName}: expected tag 0x${expectedTag.toString(16)}, got 0x${(c.tag || 0).toString(16)}`);
   }
-  if (typeof c.id !== 'string' || c.id.length === 0) {
-    throw new TypeError(`${ctxName}.id must be non-empty string`);
+  if (typeof c.id !== 'string') {
+    throw new TypeError(`${ctxName}.id must be a string`);
   }
   if (!Array.isArray(c.fields)) throw new TypeError(`${ctxName}.fields must be Array`);
 }
@@ -399,17 +355,15 @@ function renderTable(component, ctx) {
       throw new TypeError(`Table.columns[${col.id}].template_id: unknown template '${col.template_id}'`);
     }
   }
-  const colIds = new Set();
   for (const col of columns) {
-    // ID_RE already rejects this name (uppercase letters), but the reserved
+    // The id grammar already rejects this name (uppercase letters), but the reserved
     // row-key property must never be writable via a column id - defensive.
     if (col.id === ROW_KEY_PROP) throw new TypeError(`Table.columns: id '${ROW_KEY_PROP}' is reserved`);
-    if (colIds.has(col.id)) throw new TypeError(`Table.columns: duplicate id '${col.id}'`);
-    colIds.add(col.id);
   }
+  const colIds = new Set(columns.map((col) => col.id));
   const rowsPath = requirePath(ctx.readField(component.fields, 1), 'Table.rows_path');
   const rowKeyField = requireString(ctx.readField(component.fields, 2), 'Table.row_key_field');
-  if (rowKeyField.length === 0) throw new TypeError('Table.row_key_field must be non-empty');
+  checkLimits('Table', { row_key_field: rowKeyField, columns: columnsRaw });
   const variant = requireEnum(ctx.readField(component.fields, 3), TABLE_VARIANTS, 'Table.variant');
   const density = requireEnum(ctx.readField(component.fields, 4), DENSITIES, 'Table.density');
   const sortable = requireBool(ctx.readField(component.fields, 5), 'Table.sortable');
@@ -450,11 +404,7 @@ function renderTable(component, ctx) {
   const expandedRowTemplateRaw = ctx.readField(component.fields, 17);
   const expandedRowTemplateId = expandedRowTemplateRaw == null
     ? null
-    : (() => {
-      const t = requireString(expandedRowTemplateRaw, 'Table.expanded_row_template_id');
-      if (!TEMPLATE_ID_RE.test(t)) throw new TypeError('Table.expanded_row_template_id: invalid grammar');
-      return t;
-    })();
+    : requireString(expandedRowTemplateRaw, 'Table.expanded_row_template_id');
   if (rowExpandable && expandedRowTemplateId == null) {
     throw new TypeError('Table.row_expandable=true requires expanded_row_template_id');
   }
@@ -636,6 +586,9 @@ function renderTable(component, ctx) {
       menu.toggle();
     };
     trigger.addEventListener('click', onTriggerClick);
+    // The trigger is the anchor: the panel opens in the top layer, the
+    // trigger's own click toggles it and its arrow keys open it.
+    menu.anchor = trigger;
 
     for (const desc of rowActionDescriptors) {
       const item = document.createElement('tf-menu-item');

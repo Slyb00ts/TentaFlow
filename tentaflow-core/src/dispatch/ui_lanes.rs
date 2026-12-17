@@ -7,15 +7,19 @@
 // earlier, still unanswered calls instead of queueing behind them; an admitted
 // `stream` call also ends the panel streams its earlier calls bound. Host-only
 // jobs (stream completions) have their own room in a lane, so a lane full of
-// browser calls never drops one. The lane deadline of an action is here too.
+// browser calls never drops one. A browser job waits in its lane at most
+// LANE_QUEUE_WAIT_MAX: one expiry task takes overdue jobs out and refuses
+// them, so a reply never waits for a long call ahead of it. The lane deadline
+// of an action is here too.
 // Example:
 //   ui_lanes::global().submit(key, job);  // job.run runs on a blocking thread
 // =============================================================================
 
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
@@ -36,6 +40,15 @@ pub const MAX_LANES_PER_CONNECTION: usize = 32;
 /// apart from [`LANE_CAPACITY`]: browser calls can fill their share, never
 /// this one.
 pub const HOST_JOB_CAPACITY: usize = 16;
+
+/// How long a browser job may wait in its lane before it starts. Past it the
+/// job is refused ([`Rejection::Expired`]) and never runs; host jobs have no
+/// such deadline.
+pub const LANE_QUEUE_WAIT_MAX: Duration = Duration::from_secs(10);
+
+/// How long the expiry task idles with nothing queued before it checks
+/// whether its lanes still exist.
+const EXPIRY_IDLE_CHECK: Duration = Duration::from_secs(30);
 
 /// Time a UI handler may take. Every handler run over it is counted and
 /// logged; an action on the `serial` / `latest` lane is also cut off at it
@@ -76,6 +89,8 @@ pub enum Rejection {
     RateLimited,
     /// No async runtime to run the worker on.
     Unavailable,
+    /// It waited longer than [`LANE_QUEUE_WAIT_MAX`] to start.
+    Expired,
 }
 
 /// One unit of UI work for a lane.
@@ -95,6 +110,21 @@ pub struct LaneJob {
     pub reject: Box<dyn FnOnce(Rejection) + Send>,
 }
 
+/// A job waiting in a lane, with the time it must start by (`None` for host
+/// jobs).
+struct Queued {
+    job: LaneJob,
+    deadline: Option<Instant>,
+}
+
+impl std::ops::Deref for Queued {
+    type Target = LaneJob;
+
+    fn deref(&self) -> &LaneJob {
+        &self.job
+    }
+}
+
 struct Running {
     connection_id: u64,
     action_id: Option<String>,
@@ -103,7 +133,7 @@ struct Running {
 
 #[derive(Default)]
 struct Lane {
-    queue: VecDeque<LaneJob>,
+    queue: VecDeque<Queued>,
     running: Option<Running>,
 }
 
@@ -124,6 +154,13 @@ pub struct UiLanes {
     /// Sessions whose bound streams an admitted `stream` call supersedes;
     /// `None` = the process-wide registry.
     sessions: Option<Arc<SessionRegistry>>,
+    /// [`LANE_QUEUE_WAIT_MAX`]; shorter in tests.
+    queue_wait: Duration,
+    /// Start deadlines of queued browser jobs; the expiry task sleeps until
+    /// the earliest. Entries of jobs that left earlier stay until due.
+    deadlines: Mutex<BinaryHeap<Reverse<Instant>>>,
+    expiry_wake: Arc<tokio::sync::Notify>,
+    expiry_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Default for UiLanes {
@@ -138,6 +175,10 @@ impl UiLanes {
             lanes: Mutex::new(HashMap::new()),
             capacity,
             sessions: None,
+            queue_wait: LANE_QUEUE_WAIT_MAX,
+            deadlines: Mutex::new(BinaryHeap::new()),
+            expiry_wake: Arc::new(tokio::sync::Notify::new()),
+            expiry_task: Mutex::new(None),
         }
     }
 
@@ -176,6 +217,7 @@ impl UiLanes {
         // streams earlier calls of its action left running after they
         // returned; a `serial` call keeps them (live captions keep every call).
         let mut supersedes_streams: Option<(u64, String)> = None;
+        let mut queued_deadline = None;
         let spawn_worker = {
             let mut lanes = self.lanes.lock();
             let fresh = !lanes.contains_key(&key);
@@ -227,7 +269,7 @@ impl UiLanes {
                         if !queued.host_only
                             && same(queued.connection_id, queued.action_id.as_deref())
                         {
-                            rejected.push((queued, Rejection::Superseded));
+                            rejected.push((queued.job, Rejection::Superseded));
                         } else {
                             kept.push_back(queued);
                         }
@@ -245,7 +287,9 @@ impl UiLanes {
                         .clone()
                         .map(|action_id| (job.connection_id, action_id));
                 }
-                lane.queue.push_back(job);
+                let deadline = (!job.host_only).then(|| Instant::now() + self.queue_wait);
+                queued_deadline = deadline;
+                lane.queue.push_back(Queued { job, deadline });
             }
             // A lane is in the map exactly while its worker lives: the worker
             // removes it under this lock when it finds the queue empty.
@@ -269,35 +313,105 @@ impl UiLanes {
                 .end_action(connection_id, &key.addon_id, &key.panel_id, &action_id);
         }
 
+        if let Some(deadline) = queued_deadline {
+            self.deadlines.lock().push(Reverse(deadline));
+            self.ensure_expiry(&runtime);
+            self.expiry_wake.notify_one();
+        }
+
         if spawn_worker {
             let lanes = Arc::clone(self);
             runtime.spawn(async move { lanes.work(key).await });
         }
     }
 
+    /// Starts the expiry task on `runtime` unless one runs.
+    fn ensure_expiry(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
+        let mut task = self.expiry_task.lock();
+        if task.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
+        let lanes = Arc::downgrade(self);
+        let wake = Arc::clone(&self.expiry_wake);
+        *task = Some(runtime.spawn(expire_loop(lanes, wake)));
+    }
+
+    /// Takes every queued browser job past its start deadline out of its
+    /// lane and refuses it, after the lane lock is released (`reject` queues
+    /// into the outbox and closes panels). Returns the next deadline.
+    fn expire_due(&self, now: Instant) -> Option<Instant> {
+        let expired: Vec<LaneJob> = {
+            let mut lanes = self.lanes.lock();
+            let mut expired = Vec::new();
+            for lane in lanes.values_mut() {
+                if !lane.queue.iter().any(|q| q.deadline.is_some_and(|d| d <= now)) {
+                    continue;
+                }
+                let mut kept = VecDeque::with_capacity(lane.queue.len());
+                for queued in lane.queue.drain(..) {
+                    if queued.deadline.is_some_and(|d| d <= now) {
+                        expired.push(queued.job);
+                    } else {
+                        kept.push_back(queued);
+                    }
+                }
+                lane.queue = kept;
+            }
+            expired
+        };
+        let next = {
+            let mut deadlines = self.deadlines.lock();
+            while deadlines.peek().is_some_and(|Reverse(d)| *d <= now) {
+                deadlines.pop();
+            }
+            deadlines.peek().map(|Reverse(d)| *d)
+        };
+        for job in expired {
+            job.ticket.supersede();
+            (job.reject)(Rejection::Expired);
+        }
+        next
+    }
+
     /// Serves one lane until it is empty, then removes it.
     async fn work(self: Arc<Self>, key: LaneKey) {
         loop {
-            let job = {
+            // A job past its start deadline that the expiry task has not
+            // reached yet is refused here instead of started.
+            let mut expired = Vec::new();
+            let next = {
                 let mut lanes = self.lanes.lock();
                 let Some(lane) = lanes.get_mut(&key) else {
                     return;
                 };
                 lane.running = None;
-                match lane.queue.pop_front() {
-                    Some(job) => {
-                        lane.running = Some(Running {
-                            connection_id: job.connection_id,
-                            action_id: job.action_id.clone(),
-                            ticket: Arc::clone(&job.ticket),
-                        });
-                        job
-                    }
-                    None => {
-                        lanes.remove(&key);
-                        return;
+                let now = Instant::now();
+                loop {
+                    match lane.queue.pop_front() {
+                        Some(queued) if queued.deadline.is_some_and(|d| d <= now) => {
+                            expired.push(queued.job);
+                        }
+                        Some(Queued { job, .. }) => {
+                            lane.running = Some(Running {
+                                connection_id: job.connection_id,
+                                action_id: job.action_id.clone(),
+                                ticket: Arc::clone(&job.ticket),
+                            });
+                            break Some(job);
+                        }
+                        None => {
+                            lanes.remove(&key);
+                            break None;
+                        }
                     }
                 }
+            };
+            for job in expired {
+                job.ticket.supersede();
+                (job.reject)(Rejection::Expired);
+            }
+            let Some(job) = next else {
+                return;
             };
             if let Err(e) = tokio::task::spawn_blocking(job.run).await {
                 tracing::error!(addon = %key.addon_id, error = %e, "ui lane job panicked");
@@ -313,11 +427,11 @@ impl UiLanes {
             let mut dropped = Vec::new();
             for lane in lanes.values_mut() {
                 let mut kept = VecDeque::with_capacity(lane.queue.len());
-                for job in lane.queue.drain(..) {
-                    if job.connection_id == connection_id {
-                        dropped.push(job);
+                for queued in lane.queue.drain(..) {
+                    if queued.connection_id == connection_id {
+                        dropped.push(queued.job);
                     } else {
-                        kept.push_back(job);
+                        kept.push_back(queued);
                     }
                 }
                 lane.queue = kept;
@@ -339,6 +453,24 @@ impl UiLanes {
     /// Jobs waiting in a lane (not counting the running one).
     pub fn queued(&self, key: &LaneKey) -> usize {
         self.lanes.lock().get(key).map_or(0, |l| l.queue.len())
+    }
+}
+
+/// The expiry task of one `UiLanes`: sleeps until the earliest start
+/// deadline (or a new one is queued), then refuses what is overdue. It ends
+/// with its lanes.
+async fn expire_loop(lanes: Weak<UiLanes>, wake: Arc<tokio::sync::Notify>) {
+    let mut next: Option<Instant> = None;
+    loop {
+        let sleep_until = next.unwrap_or_else(|| Instant::now() + EXPIRY_IDLE_CHECK);
+        tokio::select! {
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(sleep_until)) => {}
+            () = wake.notified() => {}
+        }
+        let Some(lanes) = lanes.upgrade() else {
+            return;
+        };
+        next = lanes.expire_due(Instant::now());
     }
 }
 
@@ -586,6 +718,31 @@ mod tests {
         wait_idle(&lanes).await;
         assert_eq!(*ran.lock(), vec!["a", "b", "c"]);
         assert!(rejected.lock().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_job_past_its_start_deadline_is_refused_while_the_lane_is_busy() {
+        let lanes = Arc::new(UiLanes {
+            queue_wait: Duration::from_millis(100),
+            ..UiLanes::default()
+        });
+        let (ran, rejected) = (Log::default(), Log::default());
+        let (running, release, _, started) = gate(1, "slow", ActionLane::Serial);
+        lanes.submit(key(), running);
+        started.recv().unwrap();
+        let (waiting, _) = job(1, "save", ActionLane::Serial, "save", &ran, &rejected);
+        lanes.submit(key(), waiting);
+        for _ in 0..200 {
+            if !rejected.lock().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Refused while the job ahead of it still runs, not when it ends.
+        assert_eq!(rejected.lock().as_slice(), ["save:Expired"]);
+        release.send(()).unwrap();
+        wait_idle(&lanes).await;
+        assert!(ran.lock().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

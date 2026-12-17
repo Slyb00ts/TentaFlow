@@ -1,15 +1,15 @@
 // =============================================================================
 // File: protocol/ui/ui_payload.rs - UI channel payload union + Batch (§6.1, §6.8)
-// Purpose: discriminated union over all 20 UI-channel wire messages keyed by
+// Purpose: discriminated union over all 22 UI-channel wire messages keyed by
 // the §6.1 tag table (6 panel + 4 slot + 4 state + CollectionDelta +
-// Action/ActionAck + Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
+// Action/ActionAck + ServerCall/ServerReply + Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
 // recursively holds inner UiPayload variants but rejects nested Batch.
 // =============================================================================
 
 use crate::protocol::wire_union::prealloc;
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use super::action::{Action, ActionAck};
+use super::action::{Action, ActionAck, ServerCall, ServerReply};
 use super::collection::CollectionDelta;
 use super::command::Command;
 use super::event::Event;
@@ -41,6 +41,8 @@ pub enum UiTag {
     CollectionDelta = 0x0124,
     Action = 0x0130,
     ActionAck = 0x0131,
+    ServerCall = 0x0132,
+    ServerReply = 0x0133,
     Command = 0x0140,
     Event = 0x0150,
     Batch = 0x0160,
@@ -70,6 +72,8 @@ impl UiTag {
             0x0124 => Self::CollectionDelta,
             0x0130 => Self::Action,
             0x0131 => Self::ActionAck,
+            0x0132 => Self::ServerCall,
+            0x0133 => Self::ServerReply,
             0x0140 => Self::Command,
             0x0150 => Self::Event,
             0x0160 => Self::Batch,
@@ -100,6 +104,8 @@ pub enum UiPayload {
     CollectionDelta(CollectionDelta),
     Action(Action),
     ActionAck(ActionAck),
+    ServerCall(ServerCall),
+    ServerReply(ServerReply),
     Command(Command),
     Event(Event),
     Batch(Batch),
@@ -125,6 +131,8 @@ impl UiPayload {
             Self::CollectionDelta(_) => UiTag::CollectionDelta,
             Self::Action(_) => UiTag::Action,
             Self::ActionAck(_) => UiTag::ActionAck,
+            Self::ServerCall(_) => UiTag::ServerCall,
+            Self::ServerReply(_) => UiTag::ServerReply,
             Self::Command(_) => UiTag::Command,
             Self::Event(_) => UiTag::Event,
             Self::Batch(_) => UiTag::Batch,
@@ -158,6 +166,8 @@ impl<C> Encode<C> for UiPayload {
             Self::CollectionDelta(v) => v.encode(e, ctx)?,
             Self::Action(v) => v.encode(e, ctx)?,
             Self::ActionAck(v) => v.encode(e, ctx)?,
+            Self::ServerCall(v) => v.encode(e, ctx)?,
+            Self::ServerReply(v) => v.encode(e, ctx)?,
             Self::Command(v) => v.encode(e, ctx)?,
             Self::Event(v) => v.encode(e, ctx)?,
             Self::Batch(v) => v.encode(e, ctx)?,
@@ -197,6 +207,8 @@ impl<'b, C> Decode<'b, C> for UiPayload {
             UiTag::CollectionDelta => Self::CollectionDelta(CollectionDelta::decode(d, ctx)?),
             UiTag::Action => Self::Action(Action::decode(d, ctx)?),
             UiTag::ActionAck => Self::ActionAck(ActionAck::decode(d, ctx)?),
+            UiTag::ServerCall => Self::ServerCall(ServerCall::decode(d, ctx)?),
+            UiTag::ServerReply => Self::ServerReply(ServerReply::decode(d, ctx)?),
             UiTag::Command => Self::Command(Command::decode(d, ctx)?),
             UiTag::Event => Self::Event(Event::decode(d, ctx)?),
             UiTag::Batch => Self::Batch(Batch::decode(d, ctx)?),
@@ -283,6 +295,8 @@ fn encode_payload_body<W: minicbor::encode::Write, C>(
         UiPayload::CollectionDelta(v) => v.encode(e, ctx),
         UiPayload::Action(v) => v.encode(e, ctx),
         UiPayload::ActionAck(v) => v.encode(e, ctx),
+        UiPayload::ServerCall(v) => v.encode(e, ctx),
+        UiPayload::ServerReply(v) => v.encode(e, ctx),
         UiPayload::Command(v) => v.encode(e, ctx),
         UiPayload::Event(v) => v.encode(e, ctx),
         UiPayload::Batch(_) => Err(minicbor::encode::Error::message(
@@ -362,6 +376,8 @@ fn decode_payload_body<'b, C>(
         UiTag::CollectionDelta => UiPayload::CollectionDelta(CollectionDelta::decode(d, ctx)?),
         UiTag::Action => UiPayload::Action(Action::decode(d, ctx)?),
         UiTag::ActionAck => UiPayload::ActionAck(ActionAck::decode(d, ctx)?),
+        UiTag::ServerCall => UiPayload::ServerCall(ServerCall::decode(d, ctx)?),
+        UiTag::ServerReply => UiPayload::ServerReply(ServerReply::decode(d, ctx)?),
         UiTag::Command => UiPayload::Command(Command::decode(d, ctx)?),
         UiTag::Event => UiPayload::Event(Event::decode(d, ctx)?),
         UiTag::Batch => {
@@ -629,6 +645,8 @@ mod tests {
             i18n: None,
             shortcuts: Vec::new(),
             palette: None,
+            client: None,
+            client_unavailable: None,
         }));
         rt_envelope_variant(UiPayload::PanelReady(PanelReady {
             addon_id: "a".into(),
@@ -647,6 +665,7 @@ mod tests {
             panel_id: "p".into(),
             panel_epoch: 1,
             reason: CloseReason::UserNavigated,
+            open_intent: None,
         }));
         rt_envelope_variant(UiPayload::PanelReset(PanelReset {
             addon_id: "a".into(),

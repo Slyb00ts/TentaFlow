@@ -34,6 +34,7 @@ import {
   sameFieldsUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -105,9 +106,7 @@ function renderTagInput(component, ctx) {
   }
   const maxTagsRaw = ctx.readField(component.fields, 3);
   const maxTags = maxTagsRaw == null ? null : requireU32(maxTagsRaw, 'TagInput.max_tags');
-  if (maxTags != null && maxTags === 0) {
-    throw new TypeError('TagInput.max_tags must be > 0 if set');
-  }
+  checkLimits('TagInput', { max_tags: maxTags });
   const separator = requireStringArray(ctx.readField(component.fields, 4), 'TagInput.separator');
   const dedupe = requireBool(ctx.readField(component.fields, 5), 'TagInput.dedupe');
 
@@ -147,7 +146,7 @@ function renderTagInput(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('TagInput.a11y.label must resolve to non-blank string at initial render');
+      throw new DisplayError('TagInput.a11y.label must resolve to non-blank string at initial render');
     }
   }
   if (component.a11y != null && component.a11y.label != null) {
@@ -246,9 +245,7 @@ function renderMentionInput(component, ctx) {
   const triggerChars = requireStringArray(
     ctx.readField(component.fields, 2), 'MentionInput.trigger_chars'
   );
-  if (triggerChars.length === 0) {
-    throw new TypeError('MentionInput.trigger_chars must be non-empty');
-  }
+  checkLimits('MentionInput', { trigger_chars: triggerChars });
   for (const t of triggerChars) {
     if (t.length !== 1) throw new TypeError('MentionInput.trigger_chars entries must be single characters');
   }
@@ -268,7 +265,7 @@ function renderMentionInput(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('MentionInput.a11y.label must resolve to non-blank string at initial render');
+      throw new DisplayError('MentionInput.a11y.label must resolve to non-blank string at initial render');
     }
   }
   if (component.a11y != null && component.a11y.label != null) {

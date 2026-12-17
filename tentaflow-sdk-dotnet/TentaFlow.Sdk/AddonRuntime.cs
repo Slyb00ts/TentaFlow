@@ -239,13 +239,6 @@ internal static unsafe class Exports
         return 0;
     }
 
-    /// <summary>
-    /// Wire revision this SDK encodes. Core calls it after <c>_initialize</c>
-    /// and refuses to start a module that returns another value.
-    /// </summary>
-    [UnmanagedCallersOnly(EntryPoint = "tentaflow_wire_rev")]
-    internal static int WireRev() => TentaFlow.Sdk.Components.AddonWire.Rev;
-
     [UnmanagedCallersOnly(EntryPoint = "alloc")]
     internal static int Alloc(int size)
     {

@@ -5,7 +5,7 @@
 //          ATX headings (table of contents), all outside fenced code blocks
 //          and inline code spans. Also the tag rewrite used by the tag rename,
 //          merge and delete jobs, and the title normalization wiki-links are
-//          matched by. No host calls - everything here is unit-tested natively.
+//          matched by, and the plain text of a note for list previews. No host calls - everything here is unit-tested natively.
 // Example: let p = markup::parse("# Plan\nSee [[Budget#Q1|q1]] #work");
 //          assert_eq!(p.tags, vec!["work"]);
 // =============================================================================
@@ -137,6 +137,196 @@ fn heading_text(raw: &str) -> String {
     }
 }
 
+/// Readable text of markdown for a list preview: block markers (headings,
+/// quotes, bullets, task boxes, fences, rules, table separators) and inline
+/// markup (emphasis, code ticks, links, images, wiki-links, escapes) dropped,
+/// the visible text kept. The input may be a prefix cut anywhere, so an
+/// unclosed link still yields its text.
+pub fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        if fence(line).is_some() {
+            continue;
+        }
+        let body = block_text(line);
+        if body.is_empty() {
+            continue;
+        }
+        inline_text(body, &mut out);
+        out.push('\n');
+    }
+    out
+}
+
+/// The text of one line without its block markers; empty for a line that
+/// carries no text of its own (a rule or a table separator).
+fn block_text(line: &str) -> &str {
+    if let Some((_, offset)) = atx_heading(line) {
+        let raw = line[offset..].trim();
+        let without = raw.trim_end_matches('#');
+        return if without.is_empty() || without.ends_with([' ', '\t']) {
+            without.trim_end()
+        } else {
+            raw
+        };
+    }
+    let mut rest = line.trim();
+    while let Some(after) = rest.strip_prefix('>') {
+        rest = after.trim_start();
+    }
+    if rest.len() >= 3
+        && rest.chars().all(|c| matches!(c, '-' | '*' | '_' | ' '))
+        && rest.chars().filter(|c| *c != ' ').count() >= 3
+    {
+        return "";
+    }
+    if rest.contains('|')
+        && rest.contains('-')
+        && rest.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    {
+        return "";
+    }
+    if let Some(after) = rest
+        .strip_prefix("- ")
+        .or_else(|| rest.strip_prefix("* "))
+        .or_else(|| rest.strip_prefix("+ "))
+    {
+        rest = after.trim_start();
+    } else {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && digits <= 9 {
+            let tail = &rest[digits..];
+            if let Some(after) = tail.strip_prefix(". ").or_else(|| tail.strip_prefix(") ")) {
+                rest = after.trim_start();
+            }
+        }
+    }
+    for box_marker in ["[ ] ", "[x] ", "[X] "] {
+        if let Some(after) = rest.strip_prefix(box_marker) {
+            return after.trim_start();
+        }
+    }
+    rest
+}
+
+/// Appends the visible text of one line's inline markup to `out`.
+fn inline_text(line: &str, out: &mut String) {
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        if rest.starts_with("[[") {
+            let inner_end = rest.find("]]").unwrap_or(rest.len());
+            let inner = &rest[2..inner_end];
+            let shown = match inner.split_once('|') {
+                Some((_, label)) => label,
+                None => inner.split('#').next().unwrap_or(inner),
+            };
+            out.push_str(shown.trim());
+            i += (inner_end + 2).min(rest.len());
+            continue;
+        }
+        let image = rest.starts_with("![");
+        if image || rest.starts_with('[') {
+            let open = if image { 2 } else { 1 };
+            let Some(close) = rest[open..].find(']').map(|c| c + open) else {
+                inline_text(&rest[open..], out);
+                return;
+            };
+            let label = &rest[open..close];
+            let after = &rest[close + 1..];
+            if after.starts_with('(') {
+                inline_text(label, out);
+                let Some(target_end) = after.find(')') else {
+                    return;
+                };
+                i += close + 1 + target_end + 1;
+                if line[i..].starts_with('{') {
+                    if let Some(attr_end) = line[i..].find('}') {
+                        i += attr_end + 1;
+                    }
+                }
+                continue;
+            }
+            out.push('[');
+            i += 1;
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        match c {
+            '\\' => {
+                let next = rest[1..].chars().next();
+                match next {
+                    Some(n) if n.is_ascii_punctuation() => {
+                        out.push(n);
+                        i += 2;
+                    }
+                    // A hard break (`\` ending the line): the line break that
+                    // follows it is the reader's text, not the marker.
+                    None => i += 1,
+                    _ => {
+                        out.push('\\');
+                        i += 1;
+                    }
+                }
+            }
+            '*' | '`' => i += 1,
+            '~' | '=' if rest[1..].starts_with(c) => i += 2,
+            '_' => {
+                let prev_word = line[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+                let next_word = rest[1..].chars().next().is_some_and(char::is_alphanumeric);
+                if prev_word && next_word {
+                    out.push('_');
+                }
+                i += 1;
+            }
+            '|' => {
+                out.push(' ');
+                i += 1;
+            }
+            // The serializer writes a space ending a line as `&#32;`.
+            '&' => match entity(rest) {
+                Some((decoded, len)) => {
+                    out.push(decoded);
+                    i += len;
+                }
+                None => {
+                    out.push('&');
+                    i += 1;
+                }
+            },
+            _ => {
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+}
+
+/// A character reference at the start of `s`: the character and the
+/// reference's length. Numeric ones and the few named ones markdown needs.
+fn entity(s: &str) -> Option<(char, usize)> {
+    let end = s.get(..12).unwrap_or(s).find(';')?;
+    let body = &s[1..end];
+    let decoded = if let Some(num) = body.strip_prefix('#') {
+        let code = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            None => num.parse().ok()?,
+        };
+        char::from_u32(code)?
+    } else {
+        match body {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            "nbsp" => ' ',
+            _ => return None,
+        }
+    };
+    Some((decoded, end + 1))
+}
+
 /// Reads the whole note.
 pub fn parse(text: &str) -> Parsed {
     let mut out = Parsed::default();
@@ -211,7 +401,11 @@ impl<'a> NextMarker<'a> {
                 _ => {}
             }
         }
-        let hit = self.line.get(pos..).and_then(|rest| rest.find(self.marker)).map(|r| pos + r);
+        let hit = self
+            .line
+            .get(pos..)
+            .and_then(|rest| rest.find(self.marker))
+            .map(|r| pos + r);
         self.cached = Some((pos, hit));
         hit
     }
@@ -318,7 +512,14 @@ fn scan_inline(line: &str, line_start: usize, from: usize, out: &mut Parsed) {
                 i += 1 + body_len;
             }
             _ => {
-                i += line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
+                // Jump to the next byte that can open something. All three
+                // are ASCII, so no UTF-8 continuation byte matches and the
+                // jump lands on a char boundary; decoding char by char made
+                // a 20 MB note cost more than a call's fuel.
+                i += 1 + bytes[i + 1..]
+                    .iter()
+                    .position(|&b| matches!(b, b'`' | b'[' | b'#'))
+                    .unwrap_or(bytes.len() - i - 1);
             }
         }
     }
@@ -392,6 +593,19 @@ pub fn rewrite_tag(text: &str, from: &str, to: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn plain_text_keeps_only_what_a_reader_sees() {
+        let md = "# Plan *Q1* #\n> - [x] **done** [site](https://x.io) and [[Budget#Q1|q1]]\n\
+                  ```rust\nlet a_b = 1;\n```\n| a | b |\n|---|:-:|\n---\n\
+                  ![chart](c.png){width=50%} snake_case __bold__ ~~old~~ \\* a&#32; &amp; [cut](http\n\
+                  Po pustym akapicie\\\npo dwóch \\ złamaniach\\";
+        assert_eq!(
+            plain_text(md),
+            "Plan Q1\ndone site and q1\nlet a_b = 1;\n  a   b  \n\
+             chart snake_case bold old * a  & cut\nPo pustym akapicie\npo dwóch \\ złamaniach\n"
+        );
+    }
+
     fn tags(text: &str) -> Vec<String> {
         parse(text).tags
     }
@@ -402,7 +616,10 @@ mod tests {
         assert_eq!(tags("(#paren) x#no a#b"), vec!["paren"]);
         assert_eq!(tags("#123 #1a #2027-q1"), vec!["1a", "2027-q1"]);
         assert_eq!(tags("#projekt/łódź/ #Żółw"), vec!["projekt/łódź", "żółw"]);
-        assert_eq!(tags("\\#escaped &#123; http://x.pl/#frag"), Vec::<String>::new());
+        assert_eq!(
+            tags("\\#escaped &#123; http://x.pl/#frag"),
+            Vec::<String>::new()
+        );
         assert_eq!(tags("[t](http://x.pl#frag) #ok"), vec!["ok"]);
         assert_eq!(tags("[[Note#anchor]] ![[img #x]] #real"), vec!["real"]);
         let long = format!("#{}", "a".repeat(MAX_TAG_CHARS + 1));
@@ -411,7 +628,9 @@ mod tests {
 
     #[test]
     fn headings_are_not_tags_but_tags_inside_headings_count() {
-        let p = parse("# Plan #work\n## Druga sekcja ##\n#nie-naglowek\n####### siedem\n    # wcięty kod");
+        let p = parse(
+            "# Plan #work\n## Druga sekcja ##\n#nie-naglowek\n####### siedem\n    # wcięty kod",
+        );
         assert_eq!(
             p.headings
                 .iter()
@@ -444,7 +663,8 @@ mod tests {
 
     #[test]
     fn wiki_links_with_anchor_label_and_embeds() {
-        let text = "[[Budżet 2027]] [[Plan#Q1|kwartał]] [[ |x]] [[A|]] ![[Obraz]] [[nie\n]] [[x [[y]]";
+        let text =
+            "[[Budżet 2027]] [[Plan#Q1|kwartał]] [[ |x]] [[A|]] ![[Obraz]] [[nie\n]] [[x [[y]]";
         let p = parse(text);
         let got: Vec<(&str, Option<&str>, Option<&str>)> = p
             .links
@@ -488,7 +708,10 @@ mod tests {
     #[test]
     fn normalize_tag_rules() {
         assert_eq!(normalize_tag("#Praca/"), Some("praca".to_string()));
-        assert_eq!(normalize_tag(" Dom  rodzina "), Some("dom-rodzina".to_string()));
+        assert_eq!(
+            normalize_tag(" Dom  rodzina "),
+            Some("dom-rodzina".to_string())
+        );
         assert_eq!(normalize_tag("2027"), None);
         assert_eq!(normalize_tag("a,b"), None);
         assert_eq!(normalize_tag(""), None);
@@ -519,10 +742,17 @@ mod tests {
             let started = std::time::Instant::now();
             let p = parse(text);
             let took = started.elapsed();
-            assert!(took < std::time::Duration::from_millis(500), "{} bytes took {took:?}", text.len());
+            assert!(
+                took < std::time::Duration::from_millis(500),
+                "{} bytes took {took:?}",
+                text.len()
+            );
             assert!(p.links.len() <= MAX_LINKS);
         }
         assert_eq!(parse(&cases[2]).tags, vec!["tag"]);
-        assert!(parse(&cases[1]).links.is_empty(), "the only closer ends nested openers");
+        assert!(
+            parse(&cases[1]).links.is_empty(),
+            "the only closer ends nested openers"
+        );
     }
 }

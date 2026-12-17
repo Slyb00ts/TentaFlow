@@ -92,6 +92,7 @@ const CATALOG_TAGS = new Map([
   [0x0224, 'Image'],
   [0x0225, 'VisuallyHidden'],
   [0x0226, 'LiveRegion'],
+  [0x0227, 'Icon'],
   // §5 Form (0x0300–0x03FF)
   [0x0301, 'Input'],
   [0x0302, 'Textarea'],
@@ -170,6 +171,8 @@ const CATALOG_TAGS = new Map([
   [0x0610, 'Stopwatch'],
   [0x0611, 'VirtualizedLog'],
   [0x0612, 'AudioCapture'],
+  [0x0613, 'RichEditor'],
+  [0x0614, 'DocHistory'],
   // §9 Domain-specific (0x0700–0x07FF)
   [0x0701, 'PermissionMatrix'],
   [0x0702, 'NetworkRuleEditor'],

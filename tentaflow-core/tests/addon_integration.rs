@@ -385,6 +385,7 @@ async fn call_tool_reallocates_buffer_on_guest_overflow() {
             "echo",
             serde_json::json!({"text": big}),
             "tool-test-user",
+            tentaflow_core::services::org::DEFAULT_ORG_ID,
         )
         .expect("call_tool musi odtworzyc odpowiedz wieksza niz 64KB");
     assert_eq!(result["ok"], true);
@@ -400,6 +401,7 @@ async fn call_tool_reallocates_buffer_on_guest_overflow() {
             "test_generic_error",
             serde_json::json!({}),
             "tool-test-user",
+            tentaflow_core::services::org::DEFAULT_ORG_ID,
         )
         .expect_err("kod bledu 2 musi zapasc (brak retry)");
     assert!(

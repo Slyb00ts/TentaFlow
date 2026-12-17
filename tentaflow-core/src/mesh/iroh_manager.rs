@@ -145,7 +145,14 @@ impl CommandWaitResponse {
     }
 }
 
-const MAX_MSG_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_MSG_BYTES: usize = 16 * 1024 * 1024;
+/// Encoded bytes of the operations one sync push may carry. Half of the message
+/// limit leaves room for the per-operation wire fields and the signed UFP/2
+/// envelope, so a batch built under this cap always fits one message. It is
+/// also the largest single operation the ledger accepts: a batch always carries
+/// at least one operation, and one that could never fit a message would hold
+/// the head of a target's queue forever.
+pub(crate) const MAX_SYNC_PUSH_BATCH_BYTES: usize = MAX_MSG_BYTES / 2;
 /// Pairing handshakes carry keys, contact hints and a trusted-key list -
 /// kilobytes even for a large fleet.
 const PRE_TRUST_MAX_MSG_BYTES: usize = 256 * 1024;

@@ -16,6 +16,9 @@ use wasm_bindgen::prelude::*;
 mod identity;
 pub use identity::*;
 
+mod collab;
+pub use collab::*;
+
 mod ui_plan;
 use ui_plan::{interned, with_plans, FieldPlans, Plans, UnionPlan, WireTy};
 
@@ -601,6 +604,56 @@ mod tests {
         assert_eq!(batch_payloads(decoded), vec![reset, delta]);
     }
 
+    /// An atomic Batch is refused whole for a template no layout renders yet
+    /// (a later patch may instantiate it) and for one component count over
+    /// layout and templates together.
+    #[test]
+    fn atomic_batch_check_walks_every_declared_template() {
+        use tentaflow_sdk_spec::protocol::ui::component::{Component, FieldMap};
+        use tentaflow_sdk_spec::protocol::ui::layout::atomic::Spacer;
+        use tentaflow_sdk_spec::protocol::ui::panel::{PanelShell, TemplateDecl};
+        use tentaflow_sdk_spec::protocol::ui::tokens::{Spacing, SpacerAxis};
+        use tentaflow_sdk_spec::{Batch, BatchMember, UiPayload, UiTag};
+
+        let spacer = |id: &str| {
+            Spacer { size: Spacing::Sm, axis: SpacerAxis::Both }
+                .into_component(id)
+                .unwrap()
+        };
+        let batch = |templates: Vec<Component>| Batch {
+            atomic: true,
+            members: vec![BatchMember {
+                tag: UiTag::PanelShell,
+                body: UiPayload::PanelShell(PanelShell {
+                    addon_id: "a".into(),
+                    panel_id: "p".into(),
+                    panel_epoch: 1,
+                    layout: spacer("root"),
+                    slots: vec![],
+                    initial_state: vec![],
+                    initial_commands: vec![],
+                    ui: None,
+                    templates: templates
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, root)| TemplateDecl { id: format!("t{i}"), root })
+                        .collect(),
+                    collections: vec![],
+                    i18n: None,
+                    shortcuts: vec![],
+                    palette: None,
+                    client: None,
+                    client_unavailable: None,
+                }),
+            }],
+        };
+        assert_eq!(atomic_batch_check(&batch(vec![spacer("s")])), Ok(()));
+        let without_size = Component { fields: FieldMap(vec![]), ..spacer("s") };
+        assert!(atomic_batch_check(&batch(vec![without_size])).is_err());
+        let many: Vec<Component> = (0..1000).map(|i| spacer(&format!("s{i}"))).collect();
+        assert!(atomic_batch_check(&batch(many)).is_err());
+    }
+
     #[test]
     fn body_encode_decode_round_trip_native() {
         let body = MessageBody::MetaHeartbeat {
@@ -745,12 +798,14 @@ pub fn fold_table() -> JsValue {
     arr.into()
 }
 
-/// Encode PanelClose into MessageBody::UiChannelCbor frame.
+/// Encode PanelClose into MessageBody::UiChannelCbor frame. `open_intent`
+/// (undefined/null = absent) withdraws a PanelOpen that has no shell yet.
 #[wasm_bindgen(js_name = encodeUiPanelClose)]
 pub fn encode_ui_panel_close(
     addon_id: String,
     panel_id: String,
     panel_epoch: u64,
+    open_intent: Option<u64>,
 ) -> Result<Vec<u8>, JsError> {
     use tentaflow_sdk_spec::protocol::ui::panel::{CloseReason, PanelClose};
     use tentaflow_sdk_spec::UiPayload;
@@ -760,6 +815,7 @@ pub fn encode_ui_panel_close(
         panel_id,
         panel_epoch,
         reason: CloseReason::UserNavigated,
+        open_intent,
     });
 
     encode_ui_payload_inner(&payload)
@@ -1022,6 +1078,67 @@ fn batch_payloads(batch: tentaflow_sdk_spec::Batch) -> Vec<tentaflow_sdk_spec::U
     batch.members.into_iter().map(|m| m.body).collect()
 }
 
+/// An atomic Batch is committed whole or not at all (§5.3), so every tree it
+/// carries goes through Core's schema walk first (`walk_shell` for a shell:
+/// layout, static slots and every template in one 1000-component count;
+/// `walk_component` for a slot fragment): depth, known tags and fields, enum
+/// and union shapes, and the required fields of each component, which the
+/// typed decoder and the renderers need. `validate_shell`'s own rules
+/// (references, handlers, sibling ids, the catalog's field limits) stay
+/// Core's: linking its validator would take the codec past its size budget,
+/// and the renderers check the limits from the table generated out of the
+/// same `limits.rs`. The first refusal is returned; the page then commits
+/// nothing and resyncs.
+fn atomic_batch_check(batch: &tentaflow_sdk_spec::Batch) -> Result<(), String> {
+    use tentaflow_sdk_spec::protocol::ui::walk::{walk_component, walk_shell};
+    use tentaflow_sdk_spec::UiPayload;
+    for member in &batch.members {
+        let mut required = RequiredFields(None);
+        match &member.body {
+            UiPayload::PanelShell(shell) => {
+                walk_shell(shell, &mut required).map_err(|e| e.to_string())?;
+            }
+            UiPayload::SlotContent(content) => {
+                walk_component(&content.fragment, false, &mut required)
+                    .map_err(|e| e.to_string())?;
+            }
+            _ => continue,
+        }
+        if let Some(missing) = required.0 {
+            return Err(missing);
+        }
+    }
+    Ok(())
+}
+
+/// The first component found without a field its schema requires.
+struct RequiredFields(Option<String>);
+
+impl tentaflow_sdk_spec::protocol::ui::walk::TreeVisitor for RequiredFields {
+    fn component(
+        &mut self,
+        c: &tentaflow_sdk_spec::protocol::ui::component::Component,
+        _ctx: &tentaflow_sdk_spec::protocol::ui::walk::WalkContext,
+    ) {
+        if self.0.is_some() {
+            return;
+        }
+        let Some(meta) = tentaflow_sdk_spec::protocol::ui::schema::ALL_COMPONENTS
+            .iter()
+            .find(|m| m.tag == c.tag)
+        else {
+            return;
+        };
+        if let Some(f) = meta
+            .fields
+            .iter()
+            .find(|f| f.required && !c.fields.0.iter().any(|(k, _)| *k == f.key))
+        {
+            self.0 = Some(format!("{} {:?} without {}", meta.name, c.id, f.name));
+        }
+    }
+}
+
 fn u64_to_js(value: u64) -> JsValue {
     body::int_to_js(tentaflow_codec_core::int_repr(
         ciborium::value::Integer::from(value),
@@ -1042,6 +1159,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             set(&obj, "assignedEpoch", p.ctx.assigned_epoch.into());
         }
         UiPayload::PanelShell(s) => {
+            CLIENT_SCAN.with(|scan| *scan.borrow_mut() = Some(ClientScan::default()));
             set(&obj, "addonId", s.addon_id.as_str().into());
             set(&obj, "panelId", s.panel_id.as_str().into());
             set(&obj, "panelEpoch", s.panel_epoch.into());
@@ -1078,6 +1196,9 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
                 if let Some(max) = slot.max_payload_bytes {
                     set(&s_obj, "max_payload_bytes", max.into());
                 }
+                if let Some(owner) = slot.owner {
+                    set(&s_obj, "owner", owner.as_str().into());
+                }
                 slots.push(&s_obj.into());
             }
             set(&obj, "slots", slots.into());
@@ -1098,6 +1219,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
         UiPayload::PanelError(e) => {
             set(&obj, "addonId", e.addon_id.into());
             set(&obj, "panelId", e.panel_id.into());
+            set(&obj, "code", (e.code as u16).into());
             set(&obj, "message", e.message.into());
         }
         UiPayload::PanelClose(c) => {
@@ -1109,6 +1231,7 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             set(&obj, "addonId", r.addon_id.into());
             set(&obj, "panelId", r.panel_id.into());
             set(&obj, "newPanelEpoch", r.new_panel_epoch.into());
+            set(&obj, "reason", r.reason.into());
         }
         UiPayload::SlotContent(sc) => {
             set(&obj, "addonId", sc.addon_id.into());
@@ -1186,37 +1309,22 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             set(&obj, "panelId", ack.panel_id.into());
             set(&obj, "panelEpoch", ack.panel_epoch.into());
             set(&obj, "actionId", ack.action_id.into());
-            let status_str = match &ack.status {
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Ok => "ok",
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Error { .. } => "error",
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Rejected { .. } => {
-                    "rejected"
-                }
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::PermissionDenied {
-                    ..
-                } => "permission_denied",
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::RateLimited { .. } => {
-                    "rate_limited"
-                }
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::ValidationFailed {
-                    ..
-                } => "validation_failed",
-                tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Redirected { .. } => {
-                    "redirected"
-                }
-            };
-            set(&obj, "status", status_str.into());
-            // `ActionSuperseded` (0x1207) and other refusals are told apart by code.
-            if let tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Rejected {
-                error_code,
-                ..
-            }
-            | tentaflow_sdk_spec::protocol::ui::action::ActionStatus::Error {
-                error_code,
-                ..
-            } = &ack.status
-            {
-                set(&obj, "errorCode", (*error_code).into());
+            set_action_status(&obj, &ack.status);
+        }
+        UiPayload::ServerCall(c) => {
+            set(&obj, "addonId", c.addon_id.into());
+            set(&obj, "panelId", c.panel_id.into());
+            set(&obj, "panelEpoch", c.panel_epoch.into());
+            set(&obj, "name", c.name.into());
+        }
+        UiPayload::ServerReply(r) => {
+            set(&obj, "addonId", r.addon_id.into());
+            set(&obj, "panelId", r.panel_id.into());
+            set(&obj, "panelEpoch", r.panel_epoch.into());
+            set(&obj, "name", r.name.into());
+            set_action_status(&obj, &r.status);
+            if let Some(result) = &r.result {
+                set(&obj, "result", js_sys::Uint8Array::from(&result[..]).into());
             }
         }
         UiPayload::Command(c) => {
@@ -1267,6 +1375,11 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
             // through the same switch. The spec decoder refuses a nested
             // Batch, so this recursion is one level deep.
             set(&obj, "atomic", batch.atomic.into());
+            if batch.atomic {
+                if let Err(reason) = atomic_batch_check(&batch) {
+                    set(&obj, "refused", reason.into());
+                }
+            }
             let members = js_sys::Array::new();
             for payload in batch_payloads(batch) {
                 members.push(&ui_payload_to_js(payload)?);
@@ -1276,6 +1389,43 @@ fn ui_payload_to_js(payload: tentaflow_sdk_spec::UiPayload) -> Result<JsValue, J
     }
 
     Ok(obj.into())
+}
+
+/// `status` plus what tells refusals apart: `errorCode` of a rejection or
+/// error (after `QueueWaitExpired` the attempt did not run and may be retried
+/// with the same key; `ActionSuperseded` and `StaleIdempotencyKey` may not,
+/// §4.2) and `retryAfterMs` of a rate limit.
+fn set_action_status(
+    obj: &js_sys::Object,
+    status: &tentaflow_sdk_spec::protocol::ui::action::ActionStatus,
+) {
+    use tentaflow_sdk_spec::protocol::ui::action::ActionStatus;
+    set(obj, "status", action_status_name(status).into());
+    match status {
+        ActionStatus::Rejected { error_code, .. } | ActionStatus::Error { error_code, .. } => {
+            set(obj, "errorCode", (*error_code).into());
+        }
+        ActionStatus::RateLimited { retry_after_ms } => {
+            set(obj, "retryAfterMs", (*retry_after_ms).into());
+        }
+        _ => {}
+    }
+}
+
+/// Wire name of an `ActionStatus` variant, as the browser compares it.
+fn action_status_name(
+    status: &tentaflow_sdk_spec::protocol::ui::action::ActionStatus,
+) -> &'static str {
+    use tentaflow_sdk_spec::protocol::ui::action::ActionStatus;
+    match status {
+        ActionStatus::Ok => "ok",
+        ActionStatus::Error { .. } => "error",
+        ActionStatus::Rejected { .. } => "rejected",
+        ActionStatus::PermissionDenied { .. } => "permission_denied",
+        ActionStatus::RateLimited { .. } => "rate_limited",
+        ActionStatus::ValidationFailed { .. } => "validation_failed",
+        ActionStatus::Redirected { .. } => "redirected",
+    }
 }
 
 // -- Private helpers for UI channel encode/decode --
@@ -1372,11 +1522,17 @@ fn project(
     plans: &Plans,
 ) -> Result<JsValue, String> {
     use tentaflow_sdk_spec::protocol::value::Value;
+    // An absent optional field is no key: an explicit null stands only where
+    // the schema type is a free-form `Value` (catalog rule), as in the
+    // typed decoder.
     if matches!(v, Value::Null) {
-        return Ok(JsValue::NULL);
+        return match ty {
+            WireTy::Value => Ok(JsValue::NULL),
+            _ => Err("explicit null where the schema type is not Value".into()),
+        };
     }
     match ty {
-        WireTy::Plain => value_to_js(v),
+        WireTy::Plain | WireTy::Value => value_to_js(v),
         WireTy::Enum(i) => match v {
             Value::U64(n) => plans.enums[*i]
                 .names
@@ -1386,7 +1542,12 @@ fn project(
                 .ok_or_else(|| format!("unknown enum number {n}")),
             other => Err(format!("enum value must be a uint, got {other:?}")),
         },
-        WireTy::Union(i) => project_union(v, &plans.unions[*i], plans),
+        WireTy::Union(i) => {
+            if *i == plans.handler_client.0 {
+                note_client_value(v, plans.handler_client.1)?;
+            }
+            project_union(v, &plans.unions[*i], plans)
+        }
         WireTy::Inline(i) => project_fields(v, &plans.inlines[*i], plans),
         WireTy::Component => {
             use tentaflow_sdk_spec::protocol::ui::typed_field::decode_from_value;
@@ -1666,10 +1827,67 @@ fn value_to_js(v: &tentaflow_sdk_spec::protocol::value::Value) -> Result<JsValue
     }
 }
 
+/// Client handlers of the `PanelShell` being projected; `None` outside one.
+#[derive(Default)]
+struct ClientScan {
+    names: std::collections::BTreeSet<String>,
+    /// The first client handler `Handler::validate` refused.
+    error: Option<String>,
+}
+
+thread_local! {
+    static CLIENT_SCAN: std::cell::RefCell<Option<ClientScan>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn note_client_handler(h: &tentaflow_sdk_spec::protocol::ui::handler::Handler) {
+    use tentaflow_sdk_spec::protocol::ui::handler::Handler;
+    let Handler::Client { handler, .. } = h else {
+        return;
+    };
+    CLIENT_SCAN.with(|scan| {
+        if let Some(scan) = scan.borrow_mut().as_mut() {
+            scan.names.insert(handler.clone());
+            if scan.error.is_none() {
+                // The same two checks Core's shell walk runs on a handler.
+                let refused = match (h.validate(), h.validate_paths()) {
+                    (Err(e), _) => Some(e.to_string()),
+                    (Ok(()), Err(e)) => Some(e.to_string()),
+                    (Ok(()), Ok(())) => None,
+                };
+                if let Some(e) = refused {
+                    scan.error = Some(format!("client handler {handler:?}: {e}"));
+                }
+            }
+        }
+    });
+}
+
+/// A `Handler` inside a component field arrives as a union value; only a
+/// client one is decoded to the typed handler and noted.
+fn note_client_value(
+    v: &tentaflow_sdk_spec::protocol::value::Value,
+    client: u64,
+) -> Result<(), String> {
+    use tentaflow_sdk_spec::protocol::value::Value;
+    let Value::Map(entries) = v else {
+        return Ok(());
+    };
+    if !matches!(entries.first(), Some((Value::U64(0), Value::U64(d))) if *d == client) {
+        return Ok(());
+    }
+    let h: tentaflow_sdk_spec::protocol::ui::handler::Handler =
+        tentaflow_sdk_spec::protocol::ui::typed_field::decode_from_value(v)
+            .map_err(|e| format!("client handler: {e}"))?;
+    note_client_handler(&h);
+    Ok(())
+}
+
 fn handler_to_js(
     h: &tentaflow_sdk_spec::protocol::ui::handler::Handler,
 ) -> Result<JsValue, String> {
     use tentaflow_sdk_spec::protocol::ui::handler::Handler;
+    note_client_handler(h);
     let obj = js_sys::Object::new();
     match h {
         Handler::Local(action) => {
@@ -1708,6 +1926,16 @@ fn handler_to_js(
             set(&obj, "params", cbor_map_to_js(params)?);
             set(&obj, "optimistic", patch_ops_to_js_array(optimistic)?);
             set(&obj, "on_failure", failure_policy_to_js(on_failure)?);
+            set_include_state(&obj, include_state)?;
+        }
+        Handler::Client {
+            handler,
+            params,
+            include_state,
+        } => {
+            set(&obj, "kind", interned("client"));
+            set(&obj, "handler", handler.as_str().into());
+            set(&obj, "params", cbor_map_to_js(params)?);
             set_include_state(&obj, include_state)?;
         }
     }
@@ -1879,6 +2107,22 @@ fn local_action_to_js(
         LocalAction::FlushDebounce => {
             set(&obj, "kind", interned("flush_debounce"));
         }
+        LocalAction::ListReplace {
+            path,
+            old,
+            value,
+            max_len,
+            select_path,
+        } => {
+            set(&obj, "kind", interned("list_replace"));
+            set(&obj, "path", state_path_to_js(path)?);
+            set(&obj, "old", bind_ref_to_js(old)?);
+            set(&obj, "value", bind_ref_to_js(value)?);
+            set(&obj, "max_len", (*max_len).into());
+            if let Some(sp) = select_path {
+                set(&obj, "select_path", state_path_to_js(sp)?);
+            }
+        }
     }
     Ok(obj.into())
 }
@@ -2020,6 +2264,16 @@ fn state_condition_to_js(
             set(&obj, "kind", interned("not_equals"));
             set(&obj, "path", state_path_to_js(path)?);
             set(&obj, "value", value_to_js(value)?);
+        }
+        StateCondition::EqualsPath { path, other } => {
+            set(&obj, "kind", interned("equals_path"));
+            set(&obj, "path", state_path_to_js(path)?);
+            set(&obj, "other", state_path_to_js(other)?);
+        }
+        StateCondition::NotEqualsPath { path, other } => {
+            set(&obj, "kind", interned("not_equals_path"));
+            set(&obj, "path", state_path_to_js(path)?);
+            set(&obj, "other", state_path_to_js(other)?);
         }
     }
     Ok(obj.into())
@@ -2298,6 +2552,14 @@ fn panel_shell_n2_to_js(
     obj: &js_sys::Object,
     s: &tentaflow_sdk_spec::protocol::ui::panel::PanelShell,
 ) -> Result<(), String> {
+    // Core's own rules for what the page acts on: it persists `__ui` values
+    // by the shapes (§4.6) and runs client handlers only against an
+    // admitted module's exports (§3.2). The client handlers are collected
+    // while the shell is projected (checked at the end, once every part was
+    // projected), so no second walk of the tree is linked.
+    if let Some(ui) = &s.ui {
+        ui.validate()?;
+    }
     match &s.ui {
         Some(ui) => {
             let u = js_sys::Object::new();
@@ -2311,6 +2573,11 @@ fn panel_shell_n2_to_js(
                 persist.push(&state_path_to_js(p)?);
             }
             set(&u, "persist", persist.into());
+            let shapes = js_sys::Array::new();
+            for shape in &ui.persist_shapes {
+                shapes.push(&persist_shape_to_js(shape));
+            }
+            set(&u, "persistShapes", shapes.into());
             set(obj, "ui", u.into());
         }
         None => set(obj, "ui", JsValue::NULL),
@@ -2367,7 +2634,121 @@ fn panel_shell_n2_to_js(
         Some(p) => set(obj, "palette", palette_to_js(p)?),
         None => set(obj, "palette", JsValue::NULL),
     }
+    match &s.client {
+        Some(m) => set(obj, "client", client_module_to_js(m)),
+        None => set(obj, "client", JsValue::NULL),
+    }
+    // Present only when Core refused the module, so a shell of a panel
+    // without any client module carries no such key at all.
+    if let Some(reason) = s.client_unavailable {
+        set(obj, "clientUnavailable", reason.as_str().into());
+    }
+    let scan = CLIENT_SCAN
+        .with(|scan| scan.borrow_mut().take())
+        .ok_or("PanelShell: client handlers were not collected")?;
+    if let Some(error) = scan.error {
+        return Err(error);
+    }
+    let report = tentaflow_sdk_spec::protocol::ui::walk::TreeReport {
+        client_handlers: scan.names,
+        ..Default::default()
+    };
+    tentaflow_sdk_spec::protocol::ui::walk::check_client_declarations(s, &report)
+        .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// `UiDecl.persist_shapes[i]` as `{kind, ...}` with camelCase fields.
+fn persist_shape_to_js(shape: &tentaflow_sdk_spec::protocol::ui::panel::PersistShape) -> JsValue {
+    use tentaflow_sdk_spec::protocol::ui::panel::{PersistField, PersistShape};
+    let fields_to_js = |fields: &[PersistField]| {
+        let arr = js_sys::Array::new();
+        for f in fields {
+            let o = js_sys::Object::new();
+            set(&o, "key", f.key.as_str().into());
+            set(&o, "shape", persist_shape_to_js(&f.shape));
+            set(&o, "optional", f.optional.into());
+            arr.push(&o.into());
+        }
+        JsValue::from(arr)
+    };
+    let obj = js_sys::Object::new();
+    match shape {
+        PersistShape::Bool => set(&obj, "kind", interned("bool")),
+        PersistShape::Int { min, max } => {
+            set(&obj, "kind", interned("int"));
+            set(&obj, "min", (*min as f64).into());
+            set(&obj, "max", (*max as f64).into());
+        }
+        PersistShape::Enum { values } => {
+            set(&obj, "kind", interned("enum"));
+            let arr = js_sys::Array::new();
+            for v in values {
+                arr.push(&v.as_str().into());
+            }
+            set(&obj, "values", arr.into());
+        }
+        PersistShape::Id => set(&obj, "kind", interned("id")),
+        PersistShape::List { max_len, element } => {
+            set(&obj, "kind", interned("list"));
+            set(&obj, "maxLen", (*max_len).into());
+            set(&obj, "element", persist_shape_to_js(element));
+        }
+        PersistShape::Records { max_len, fields } => {
+            set(&obj, "kind", interned("records"));
+            set(&obj, "maxLen", (*max_len).into());
+            set(&obj, "fields", fields_to_js(fields));
+        }
+        PersistShape::Record { fields } => {
+            set(&obj, "kind", interned("record"));
+            set(&obj, "fields", fields_to_js(fields));
+        }
+        PersistShape::OneOf { shapes } => {
+            set(&obj, "kind", interned("one_of"));
+            let arr = js_sys::Array::new();
+            for s in shapes {
+                arr.push(&persist_shape_to_js(s));
+            }
+            set(&obj, "shapes", arr.into());
+        }
+    }
+    obj.into()
+}
+
+/// `PanelShell.client`: the descriptor of the panel's client module.
+fn client_module_to_js(m: &tentaflow_sdk_spec::protocol::ui::panel::ClientModuleRef) -> JsValue {
+    let obj = js_sys::Object::new();
+    set(
+        &obj,
+        "sha256",
+        js_sys::Uint8Array::from(&m.sha256.as_bytes()[..]).into(),
+    );
+    set(&obj, "size", m.size.into());
+    set(&obj, "wireRev", m.wire_rev.into());
+    set(&obj, "generation", u64_to_js(m.generation));
+    let caps = js_sys::Array::new();
+    for c in &m.local_caps {
+        caps.push(&(*c).into());
+    }
+    set(&obj, "localCaps", caps.into());
+    set(&obj, "maxMemoryMb", m.max_memory_mb.into());
+    let server_fns = js_sys::Array::new();
+    for f in &m.server_fns {
+        let o = js_sys::Object::new();
+        set(&o, "name", f.name.as_str().into());
+        set(&o, "lane", f.lane.as_str().into());
+        set(&o, "mutates", f.mutates.into());
+        set(&o, "maxArgBytes", f.max_arg_bytes.into());
+        set(&o, "maxReplyBytes", f.max_reply_bytes.into());
+        server_fns.push(&o.into());
+    }
+    set(&obj, "serverFns", server_fns.into());
+    let client_fns = js_sys::Array::new();
+    for f in &m.client_fns {
+        client_fns.push(&f.as_str().into());
+    }
+    set(&obj, "clientFns", client_fns.into());
+    obj.into()
 }
 
 /// `PanelShell.palette` with camelCase keys like the rest of the shell;

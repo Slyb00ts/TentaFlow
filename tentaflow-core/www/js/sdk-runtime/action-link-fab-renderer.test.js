@@ -122,7 +122,7 @@ test('LinkButton named icon_leading maps to icon attr, icon_trailing renders svg
   assert(trailing[0].classList.contains('tf-icon--name-external_link'));
   assertEq(
     trailing[0].querySelector('use').getAttribute('href'),
-    '/img/icons.svg#icon-external-link'
+    '#i-external-link'
   );
 });
 

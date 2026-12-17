@@ -46,12 +46,14 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Combined date+time formatting style.
+    /// Combined date+time formatting style; `compact` is the time for
+    /// today and the date for any other day (a list row).
     pub enum DateTimeStyle {
         Short = 0 => "short",
         Medium = 1 => "medium",
         Long = 2 => "long",
         Full = 3 => "full",
+        Compact = 4 => "compact",
     }
 }
 

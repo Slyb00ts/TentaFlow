@@ -36,6 +36,7 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { safeIconName } from './icon-name.js';
 
 function escapeHtml(value) {
   return String(value)
@@ -44,11 +45,6 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function safeIconName(value) {
-  const text = String(value || '').trim();
-  return /^[a-z0-9_-]{1,64}$/i.test(text) ? text : '';
 }
 
 // Tones shared by the leading marker and the count pill.

@@ -28,7 +28,9 @@ pub use labels::{Badge, Chip, Tag};
 pub use lists::{BulletList, Timeline};
 pub use markdown::{DataDefinitionList, JsonViewer, Markdown};
 pub use progress::{Diff, ProgressBar, RatingDisplay};
-pub use specialised::{CalendarMonth, Image, LiveRegionComponent, VisuallyHidden, ZoneEditor};
+pub use specialised::{
+    CalendarMonth, Icon, Image, LiveRegionComponent, VisuallyHidden, ZoneEditor,
+};
 pub use stat::{KeyValue, Stat, StatCard};
 pub use tables::{EmptyCell, List, Table, Tree};
 pub use text::{CodeBlock, Heading, MonoBlock, Paragraph, RichText, Text};
@@ -86,6 +88,7 @@ mod tests {
             max_lines: Some(3),
             format: None,
             streaming: Some(lit("stream_flag")),
+            highlights: None,
         };
         rt(
             t,
@@ -105,6 +108,7 @@ mod tests {
             max_lines: None,
             format: None,
             streaming: None,
+            highlights: None,
         };
         rt(
             t,
@@ -291,6 +295,7 @@ mod tests {
             selected: None,
             removable: true,
             dot: Some(Tone::Success),
+            prefix: None,
         };
         rt(
             ch.clone(),
@@ -669,6 +674,7 @@ mod tests {
             selected_id: None,
             variant: TreeVariant::WithIcons,
             lazy_load: false,
+            row_menu: None,
         };
         let c = t.clone().into_component("tree").unwrap();
         assert_eq!(Tree::try_from_component(&c).unwrap(), t);

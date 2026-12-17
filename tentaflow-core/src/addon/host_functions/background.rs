@@ -38,7 +38,9 @@ pub fn tool_run_in_background_v1(
         return AbiError::Operation.as_i32();
     };
     let state = caller.data();
-    match run_own_tool(&state.addon_id, &tool, params) {
+    // The run acts in the organization of the worker that asked for it.
+    let org_id = crate::addon::worker_org(state.org_id.as_deref());
+    match run_own_tool(&state.addon_id, org_id, &tool, params) {
         Spawn::Started => {
             audit_log(
                 state,

@@ -15,6 +15,10 @@ import { UiFreshness } from './ui-freshness.js';
 
 const k = (value) => ({ kind: 'key', value });
 const P = (...keys) => keys.map((x) => (typeof x === 'number' ? { kind: 'index', value: x } : k(x)));
+const TAB = { kind: 'enum', values: ['graph', 'search', 'list', 'mem', 'rows', 'modal', 'tree', 'late'] };
+const INT = { kind: 'int', min: 0, max: 1_000_000 };
+const ID = { kind: 'id' };
+const NOTE = (n) => `note_${String(n).repeat(32)}`;
 
 class MemoryStorage {
   constructor() { this.map = new Map(); }
@@ -88,16 +92,16 @@ test('persisted __ui: only declared paths, isolated per key, saved after a debou
   storage.setItem('k|server|bob|notes|main', JSON.stringify({ '__ui.tab': 'search' }));
 
   const alice = new UiState({ storage });
-  alice.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab'), P('__ui', 'big')]);
+  alice.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab'), P('__ui', 'big')], [TAB, INT]);
   assert.equal(alice.read(P('tab')), 'graph');
   assert.equal(alice.read(P('secret')), undefined, 'an undeclared stored path is not loaded');
 
   const bob = new UiState({ storage });
-  bob.attachPersistence('k|server|bob|notes|main', [P('__ui', 'tab')]);
+  bob.attachPersistence('k|server|bob|notes|main', [P('__ui', 'tab')], [TAB]);
   assert.equal(bob.read(P('tab')), 'search');
 
   alice.write(P('__ui', 'tab'), 'list');
-  alice.write(P('__ui', 'big'), 12345678901234567890n);
+  alice.write(P('__ui', 'big'), 42n);
   alice.write(P('__ui', 'other'), 'not persisted');
   assert.equal(JSON.parse(storage.getItem('k|server|alice|notes|main'))['__ui.tab'], 'graph', 'not saved yet');
   await new Promise((r) => setTimeout(r, 300));
@@ -106,14 +110,14 @@ test('persisted __ui: only declared paths, isolated per key, saved after a debou
   assert.equal(saved['__ui.other'], undefined);
   assert.equal(JSON.parse(storage.getItem('k|server|bob|notes|main'))['__ui.tab'], 'search', 'bob untouched');
 
-  // A reload restores BigInt exactly.
+  // A reload restores the integer.
   const again = new UiState({ storage });
-  again.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab'), P('__ui', 'big')]);
-  assert.equal(again.read(P('big')), 12345678901234567890n);
+  again.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab'), P('__ui', 'big')], [TAB, INT]);
+  assert.equal(Number(again.read(P('big'))), 42);
 
   // Re-attaching the same key (a new shell) does not reload over memory.
   alice.write(P('__ui', 'tab'), 'mem');
-  alice.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab')]);
+  alice.attachPersistence('k|server|alice|notes|main', [P('__ui', 'tab')], [TAB]);
   assert.equal(alice.read(P('tab')), 'mem');
   alice.flush();
   assert.equal(JSON.parse(storage.getItem('k|server|alice|notes|main'))['__ui.tab'], 'mem');
@@ -123,33 +127,33 @@ test('keptValues: storage before the first shell, memory after it, within the ca
   const storage = new MemoryStorage();
   const key = 'k|server|alice|notes|main';
   storage.setItem(key, JSON.stringify({
-    '__ui.active_tab': 'n1',
-    '__ui.tabs': [{ id: 'n1', kind: 'note' }],
+    '__ui.active_tab': NOTE(1),
+    '__ui.tabs': [{ id: NOTE(1), kind: 'note' }],
     'data.x': 'not __ui',
   }));
   const ui = new UiState({ storage });
   // First open of the page: no shell yet, so the stored values travel.
   assert.deepEqual(ui.keptValues(key), {
-    '__ui.active_tab': 'n1',
-    '__ui.tabs': [{ id: 'n1', kind: 'note' }],
+    '__ui.active_tab': NOTE(1),
+    '__ui.tabs': [{ id: NOTE(1), kind: 'note' }],
   });
   assert.equal(ui.read(P('active_tab')), undefined, 'reading for the open loads nothing');
   assert.deepEqual(ui.keptValues('k|server|alice|notes|other'), {});
 
   // After the shell, memory is newer than storage; only persisted paths go.
-  ui.attachPersistence(key, [P('__ui', 'active_tab'), P('__ui', 'big'), P('__ui', 'huge')]);
-  ui.write(P('__ui', 'active_tab'), 'n2');
+  ui.attachPersistence(key, [P('__ui', 'active_tab'), P('__ui', 'big'), P('__ui', 'huge')], [ID, INT, INT]);
+  ui.write(P('__ui', 'active_tab'), NOTE(2));
   ui.write(P('__ui', 'scratch'), 'not persisted');
   ui.write(P('__ui', 'big'), 42n);
   ui.write(P('__ui', 'huge'), 12345678901234567890n);
-  assert.deepEqual(ui.keptValues(key), { '__ui.active_tab': 'n2', '__ui.big': 42 });
+  assert.deepEqual(ui.keptValues(key), { '__ui.active_tab': NOTE(2), '__ui.big': 42 });
 
   // A value past the byte cap is left out, the rest still travels.
   const many = new UiState({ storage: null });
   const paths = [P('__ui', 'a'), P('__ui', 'long'), P('__ui', 'b')];
-  many.attachPersistence('m', paths);
+  many.attachPersistence('m', paths, [INT, { kind: 'list', maxLen: 4096, element: INT }, INT]);
   many.write(P('__ui', 'a'), 1);
-  many.write(P('__ui', 'long'), 'x'.repeat(20000));
+  many.write(P('__ui', 'long'), Array.from({ length: 4000 }, (_, i) => i + 100000));
   many.write(P('__ui', 'b'), 2);
   assert.deepEqual(many.keptValues('m'), { '__ui.a': 1, '__ui.b': 2 });
 });
@@ -161,7 +165,7 @@ test('persisted __ui is written at once when the page hides, before the debounce
   doc.visibilityState = 'visible';
   const key = 'k|server|alice|notes|n2';
   const ui = new UiState({ storage, page: { win, doc } });
-  ui.attachPersistence(key, [P('__ui', 'tab')]);
+  ui.attachPersistence(key, [P('__ui', 'tab')], [TAB]);
   const saved = () => JSON.parse(storage.getItem(key) ?? '{}')['__ui.tab'];
 
   // Reload within the debounce: pagehide writes the pending tab.
@@ -314,18 +318,18 @@ test('property: local writes against randomly delayed server echoes end on the l
 
 test('a __ui path whose key holds "." is neither persisted nor sent: two paths never share one dotted key', () => {
   const storage = new MemoryStorage();
-  storage.setItem('k', JSON.stringify({ '__ui.a.b': 'stored' }));
+  storage.setItem('k', JSON.stringify({ '__ui.a.b': true }));
   const ui = new UiState({ storage });
   const warn = console.warn;
   console.warn = () => {};
   try {
-    ui.attachPersistence('k', [P('__ui', 'a.b'), P('__ui', 'a', 'b')]);
+    ui.attachPersistence('k', [P('__ui', 'a.b'), P('__ui', 'a', 'b')], [{ kind: 'bool' }, { kind: 'bool' }]);
     assert.equal(ui.read(P('a.b')), undefined, 'the dotted key is not loaded');
-    assert.equal(ui.read(P('a', 'b')), 'stored', 'the two-segment path owns the key');
-    ui.write(P('__ui', 'a.b'), 'one key');
-    assert.deepEqual(ui.valuesFor([P('__ui', 'a.b'), P('__ui', 'a', 'b')]), { '__ui.a.b': 'stored' });
+    assert.equal(ui.read(P('a', 'b')), true, 'the two-segment path owns the key');
+    ui.write(P('__ui', 'a.b'), false);
+    assert.deepEqual(ui.valuesFor([P('__ui', 'a.b'), P('__ui', 'a', 'b')]), { '__ui.a.b': true });
     ui.flush();
-    assert.deepEqual(JSON.parse(storage.getItem('k')), { '__ui.a.b': 'stored' });
+    assert.deepEqual(JSON.parse(storage.getItem('k')), { '__ui.a.b': true });
   } finally {
     console.warn = warn;
   }
@@ -368,4 +372,88 @@ test('canApplyAll checks a SlotContent overlay and every snapshot path like the 
     entries: [{ path: P('__system', 'x'), value: 1 }],
   }]), false, 'a reserved root fails the preflight as it fails applySnapshot');
   s.destroy();
+});
+
+test('persisted __ui holds only values of their declared shape: a title in an id path is neither loaded nor written', () => {
+  const storage = new MemoryStorage();
+  const key = 'k|server|alice|notes|main';
+  storage.setItem(key, JSON.stringify({ '__ui.active': 'Meeting with the bank', '__ui.tabs': [NOTE(1), NOTE(1)] }));
+  const ui = new UiState({ storage });
+  const warn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args.join(' '));
+  try {
+    ui.attachPersistence(key, [P('__ui', 'active'), P('__ui', 'tabs')], [ID, { kind: 'list', maxLen: 8, element: ID }]);
+    assert.equal(ui.read(P('active')), undefined, 'text is not an id');
+    assert.equal(ui.read(P('tabs')), undefined, 'a list with a repeated id is off its shape');
+    assert.equal(storage.getItem(key), null, 'storage rewritten without them');
+    ui.write(P('__ui', 'active'), 'Another private title');
+    ui.write(P('__ui', 'tabs'), [NOTE(1), NOTE(2)]);
+    ui.flush();
+    assert.deepEqual(JSON.parse(storage.getItem(key)), { '__ui.tabs': [NOTE(1), NOTE(2)] });
+    assert.equal(ui.read(P('active')), 'Another private title', 'memory keeps what storage may not');
+    assert.ok(warned.every((line) => !line.includes('private title') && !line.includes('bank')), 'logs carry no content');
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('a persisted record survives load, keptValues and flush: state maps have a null prototype', () => {
+  const storage = new MemoryStorage();
+  const key = 'k|server|alice|notes|main';
+  const PH = { kind: 'record', fields: [{ key: 'w', shape: INT }, { key: 'tab', shape: TAB, optional: true }] };
+  storage.setItem(key, JSON.stringify({ '__ui.ph': { w: 320, tab: 'list' } }));
+  const ui = new UiState({ storage });
+  ui.attachPersistence(key, [P('__ui', 'ph')], [PH]);
+  assert.deepEqual({ ...ui.read(P('ph')) }, { w: 320, tab: 'list' });
+  assert.deepEqual(ui.keptValues(key), { '__ui.ph': { w: 320, tab: 'list' } });
+  ui.write(P('__ui', 'ph', 'w'), 400);
+  ui.flush();
+  assert.deepEqual(JSON.parse(storage.getItem(key)), { '__ui.ph': { w: 400, tab: 'list' } });
+});
+
+test('the 16 KiB persistence cap counts UTF-8 bytes, not UTF-16 units', () => {
+  const storage = new MemoryStorage();
+  const key = 'k|server|alice|notes|main';
+  // 9000 UTF-16 units, 18000 UTF-8 bytes: past the cap.
+  const wide = 'ż'.repeat(3000) + '🔥'.repeat(3000);
+  const ui = new UiState({ storage });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    ui.attachPersistence(key, [P('__ui', 'wide'), P('__ui', 'tab')], [{ kind: 'enum', values: [wide] }, TAB]);
+    ui.write(P('__ui', 'wide'), wide);
+    ui.write(P('__ui', 'tab'), 'list');
+    ui.flush();
+  } finally {
+    console.warn = warn;
+  }
+  const text = storage.getItem(key);
+  assert.ok(new TextEncoder().encode(text).length <= 16384);
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['__ui.tab']);
+});
+
+test('both 16 KiB caps count a key as JSON writes it: escapes take their bytes', () => {
+  const storage = new MemoryStorage();
+  const key = 'k|server|alice|notes|main';
+  // 2000 control characters: 2000 raw bytes, 12000 once JSON escapes them.
+  const escaped = '\u0001'.repeat(2000);
+  const long = 'x'.repeat(5000);
+  const ui = new UiState({ storage });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    ui.attachPersistence(key, [P('__ui', escaped), P('__ui', 'long')], [TAB, { kind: 'enum', values: [long] }]);
+    ui.write(P('__ui', escaped), 'list');
+    ui.write(P('__ui', 'long'), long);
+    ui.flush();
+  } finally {
+    console.warn = warn;
+  }
+  const text = storage.getItem(key);
+  assert.ok(new TextEncoder().encode(text).length <= 16384);
+  assert.equal(Object.keys(JSON.parse(text)).length, 1);
+  const kept = JSON.stringify(ui.keptValues(key));
+  assert.ok(new TextEncoder().encode(kept).length <= 16384);
+  assert.equal(Object.keys(JSON.parse(kept)).length, 1);
 });

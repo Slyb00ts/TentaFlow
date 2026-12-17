@@ -122,10 +122,20 @@ impl<'b, C> Decode<'b, C> for FormValidator {
         let (mut r, disc) = UnionReader::begin(d, "FormValidator")?;
         let v = match disc {
             k::AllRequired => Self::AllRequired {
-                field_ids: r.req_list(k::AllRequired::field_ids, FORM_VALIDATOR_MAX_FIELDS, "field_ids", ctx)?,
+                field_ids: r.req_list(
+                    k::AllRequired::field_ids,
+                    FORM_VALIDATOR_MAX_FIELDS,
+                    "field_ids",
+                    ctx,
+                )?,
             },
             k::AnyRequired => Self::AnyRequired {
-                field_ids: r.req_list(k::AnyRequired::field_ids, FORM_VALIDATOR_MAX_FIELDS, "field_ids", ctx)?,
+                field_ids: r.req_list(
+                    k::AnyRequired::field_ids,
+                    FORM_VALIDATOR_MAX_FIELDS,
+                    "field_ids",
+                    ctx,
+                )?,
                 error_message: r.req(k::AnyRequired::error_message, "error_message", ctx)?,
             },
             k::Match => Self::Match {

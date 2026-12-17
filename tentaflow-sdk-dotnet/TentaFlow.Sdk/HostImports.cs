@@ -301,6 +301,13 @@ internal static partial class HostImports
     [WasmImportLinkage]
     internal static extern int ToolRegister(int inputPtr, int inputLen);
 
+    // --- Server functions (SPEC §3.8) ---
+
+    // Output: CBOR CallContext of the stamped call in progress.
+    [DllImport(Module, EntryPoint = "call_context_v1")]
+    [WasmImportLinkage]
+    internal static extern int CallContextV1(int outPtr, int outCap, int outLenPtr);
+
     // --- Bus (M3b - TentaBus addon host functions, PLAN §6.4) ---
 
     [DllImport(Module, EntryPoint = "bus_publish_v1")]

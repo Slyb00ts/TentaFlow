@@ -20,17 +20,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::a11y::EventKind;
+use super::actions::menus::MenuButton;
 use super::bind::{roots, BindRef, BindSpec, StatePath};
 use super::collection::PANEL_MAX_COLLECTIONS;
 use super::component::Component;
 use super::data::tables::List;
 use super::handler::{ActionLane, FailurePolicy, Handler, HandlerPathError, LocalAction};
+use super::limits::{Measure, FIELD_LIMITS};
 use super::palette::PaletteDecl;
 use super::panel::{PanelShell, PANEL_MAX_TEMPLATES};
 use super::schema::{
     FieldMeta, ALL_COMPONENTS, ALL_INLINE_STRUCTS, ALL_WIRE_ENUMS, ALL_WIRE_UNIONS,
 };
 use super::shortcut::{ChordError, PANEL_MAX_SHORTCUTS};
+use super::specialized::text_io::{DocHistory, RichEditor};
 use super::typed_field::decode_from_value;
 use super::validation::StateCondition;
 use crate::protocol::value::Value;
@@ -90,7 +93,7 @@ pub enum PathUse {
 pub enum RefKind {
     /// `PanelShell.templates` entry (`*template_id` fields, `BindSpec::List`).
     Template,
-    /// `PanelShell.collections` entry (`collection_id` fields, collection
+    /// `PanelShell.collections` entry (`*collection_id` fields, collection
     /// BindRefs, palette sources).
     Collection,
 }
@@ -138,6 +141,22 @@ pub trait TreeVisitor {
         _ctx: &WalkContext,
     ) {
     }
+    /// The fields of a component, inline struct or union variant whose wire
+    /// shape the walk accepted. A validating visitor applies the catalog's
+    /// limits here; one that only collects (the browser codec) leaves them,
+    /// and the limit table with them, out of its build.
+    fn shaped_fields(&mut self, _fields: &ShapedFields<'_>) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+/// The fields of one component, inline struct or union variant
+/// ([`TreeVisitor::shaped_fields`]): `value` finds a field by name.
+pub struct ShapedFields<'a> {
+    pub owner: &'a str,
+    pub variant: &'a str,
+    pub metas: &'static [FieldMeta],
+    pub value: &'a dyn Fn(&str) -> Option<&'a Value>,
 }
 
 /// Why a walk stopped.
@@ -256,7 +275,16 @@ pub fn walk_shell<V: TreeVisitor + ?Sized>(
         in_template: true,
     };
     w.component(&shell.layout, panel)?;
+    // Slots are addressed by id (SlotContent, show/hide, overlays): a second
+    // declaration of one id would be shadowed, never rendered.
+    let mut slot_ids = BTreeSet::new();
     for slot in &shell.slots {
+        if slot.id.is_empty() || !slot_ids.insert(slot.id.as_str()) {
+            return Err(shape(
+                "PanelShell.slots",
+                format!("slot id {:?} is empty or declared twice", slot.id),
+            ));
+        }
         if let super::slot::SlotDefault::Static { fragment } = &slot.default_state {
             w.component(fragment, panel)?;
         }
@@ -414,7 +442,29 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
                 });
             }
         }
-        self.fields(meta.fields, &c.fields.0, c, &ctx)
+        self.fields(meta.fields, &c.fields.0, c, &ctx)?;
+        self.shaped(meta.name, "", meta.fields, &c.fields.0)
+    }
+
+    fn shaped<K: FieldKey>(
+        &mut self,
+        owner: &str,
+        variant: &str,
+        metas: &'static [FieldMeta],
+        entries: &[(K, Value)],
+    ) -> Result<(), WalkError> {
+        let value = |name: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k.meta(metas).is_some_and(|m| m.name == name))
+                .map(|(_, v)| v)
+        };
+        self.visitor.shaped_fields(&ShapedFields {
+            owner,
+            variant,
+            metas,
+            value: &value,
+        })
     }
 
     /// Walk the entries of a component or inline-struct map against its
@@ -457,7 +507,7 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
         };
         if is_template_ref(meta.name) {
             self.visitor.reference(RefKind::Template, text, site, ctx);
-        } else if meta.name == "collection_id" {
+        } else if meta.name.ends_with("collection_id") {
             self.visitor.reference(RefKind::Collection, text, site, ctx);
         } else if meta.name.ends_with("action_id") {
             self.visitor.declared_action(text, lane, site, ctx);
@@ -550,12 +600,16 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
         if wire == "PathSegment" {
             return match v {
                 Value::Text(_) | Value::U64(_) => Ok(()),
-                other => Err(shape(field, format!("path segment must be a tstr or uint, got {other:?}"))),
+                other => Err(shape(
+                    field,
+                    format!("path segment must be a tstr or uint, got {other:?}"),
+                )),
             };
         }
         let Some(name) = strip(wire, "Inline<") else {
-            // Primitives, Value and CborMap hold nothing to visit.
-            return Ok(());
+            // Primitives hold nothing to visit, but the browser takes only
+            // their own kind and width; Value and CborMap hold anything.
+            return primitive(v, wire, field);
         };
         if let Some(inline) = ALL_INLINE_STRUCTS.iter().find(|s| s.name == name) {
             let Value::Map(entries) = v else {
@@ -581,7 +635,7 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
                     ctx,
                 )?;
             }
-            return Ok(());
+            return self.shaped(name, "", inline.fields, entries);
         }
         let Some(union) = ALL_WIRE_UNIONS.iter().find(|u| u.name == name) else {
             return Err(shape(field, format!("unknown inline type {name}")));
@@ -608,7 +662,10 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
             }
             last = *key;
             let meta = k.meta(variant.fields).ok_or_else(|| {
-                shape(field, format!("unknown {name}::{} key {key}", variant.rust_name))
+                shape(
+                    field,
+                    format!("unknown {name}::{} key {key}", variant.rust_name),
+                )
             })?;
             if matches!(item, Value::Null) {
                 return Err(shape(field, format!("{name}::{} holds null", meta.name)));
@@ -628,14 +685,17 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
             )?;
         }
         if let Some(missing) = variant.fields.iter().find(|f| {
-            f.required && !entries.iter().any(|(k, _)| *k == Value::U64(u64::from(f.key)))
+            f.required
+                && !entries
+                    .iter()
+                    .any(|(k, _)| *k == Value::U64(u64::from(f.key)))
         }) {
             return Err(shape(
                 field,
                 format!("{name}::{} without {}", variant.rust_name, missing.name),
             ));
         }
-        Ok(())
+        self.shaped(name, variant.rust_name, variant.fields, &entries[1..])
     }
 
     fn bind_spec(&mut self, bind: &BindSpec, c: &Component, ctx: &WalkContext) {
@@ -767,6 +827,11 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
                 include_state,
                 ..
             } => self.backend_parts(optimistic, on_failure, include_state, site, ctx),
+            Handler::Client { include_state, .. } => {
+                for p in include_state {
+                    self.visitor.state_path(p, PathUse::IncludeState, site, ctx);
+                }
+            }
         }
     }
 
@@ -814,13 +879,19 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
                 then,
                 else_branch,
             } => {
-                let path = match when {
+                match when {
                     StateCondition::IsTruthy { path }
                     | StateCondition::IsFalsy { path }
                     | StateCondition::Equals { path, .. }
-                    | StateCondition::NotEquals { path, .. } => path,
-                };
-                self.visitor.state_path(path, PathUse::Read, site, ctx);
+                    | StateCondition::NotEquals { path, .. } => {
+                        self.visitor.state_path(path, PathUse::Read, site, ctx);
+                    }
+                    StateCondition::EqualsPath { path, other }
+                    | StateCondition::NotEqualsPath { path, other } => {
+                        self.visitor.state_path(path, PathUse::Read, site, ctx);
+                        self.visitor.state_path(other, PathUse::Read, site, ctx);
+                    }
+                }
                 self.handler(then, site, true, ctx);
                 if let Some(eb) = else_branch {
                     self.handler(eb, site, true, ctx);
@@ -844,6 +915,21 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
                     self.visitor.state_path(sp, PathUse::LocalWrite, site, ctx);
                 }
             }
+            LocalAction::ListReplace {
+                path,
+                old,
+                value,
+                select_path,
+                ..
+            } => {
+                self.visitor
+                    .state_path(path, PathUse::LocalWrite, site, ctx);
+                self.bind_ref(old, site, ctx);
+                self.bind_ref(value, site, ctx);
+                if let Some(sp) = select_path {
+                    self.visitor.state_path(sp, PathUse::LocalWrite, site, ctx);
+                }
+            }
             LocalAction::ListMove { path, value, .. } => {
                 self.visitor
                     .state_path(path, PathUse::LocalWrite, site, ctx);
@@ -859,6 +945,105 @@ impl<V: TreeVisitor + ?Sized> Walker<'_, V> {
             | LocalAction::Noop
             | LocalAction::FlushDebounce => {}
         }
+    }
+}
+
+/// A primitive field holds its own CBOR kind, an integer within its width
+/// and a finite float, as the browser's renderers require.
+fn primitive(v: &Value, wire: &'static str, field: &'static str) -> Result<(), WalkError> {
+    let unsigned = |max: u64| matches!(v, Value::U64(n) if *n <= max);
+    let signed = |min: i64, max: i64| match v {
+        Value::U64(n) => i64::try_from(*n).is_ok_and(|n| n <= max),
+        Value::I64(n) => (min..=max).contains(n),
+        _ => false,
+    };
+    let fits = match wire {
+        "bool" => matches!(v, Value::Bool(_)),
+        "tstr" => matches!(v, Value::Text(_)),
+        "u8" => unsigned(u64::from(u8::MAX)),
+        "u16" => unsigned(u64::from(u16::MAX)),
+        "u32" => unsigned(u64::from(u32::MAX)),
+        "u64" => unsigned(u64::MAX),
+        "i32" => signed(i64::from(i32::MIN), i64::from(i32::MAX)),
+        "i64" => signed(i64::MIN, i64::MAX),
+        "f64" => number(v).is_some_and(f64::is_finite),
+        _ => true,
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(shape(field, format!("expected {wire}, got {v:?}")))
+    }
+}
+
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::U64(n) => Some(*n as f64),
+        Value::I64(n) => Some(*n as f64),
+        Value::F64(n) => Some(*n),
+        _ => None,
+    }
+}
+
+/// Applies the catalog's limits (`limits.rs`) to the fields of one
+/// component, inline struct or union variant.
+fn check_limits(fields: &ShapedFields<'_>) -> Result<(), WalkError> {
+    let ShapedFields {
+        owner,
+        variant,
+        metas,
+        value,
+    } = fields;
+    for limit in FIELD_LIMITS
+        .iter()
+        .filter(|l| l.owner == *owner && l.variant == *variant)
+    {
+        let Some(meta) = metas.iter().find(|m| m.name == limit.field) else {
+            continue;
+        };
+        let present = value(meta.name).filter(|v| !matches!(v, Value::Null));
+        let n = match present {
+            Some(v) => match limit.measure {
+                Measure::Value => number(v),
+                Measure::Length => match v {
+                    Value::Array(items) => Some(items.len() as f64),
+                    Value::Text(t) => Some(t.chars().count() as f64),
+                    _ => None,
+                },
+                Measure::Bytes => match v {
+                    Value::Text(t) => Some(t.len() as f64),
+                    _ => None,
+                },
+            },
+            // An absent field holds its default, and the default is bound by
+            // the same rule: a `StatGroup` without `stats` has none, not 2.
+            None => match default_measure(meta, limit.measure) {
+                Some(n) => Some(n),
+                None => continue,
+            },
+        };
+        if !n.is_some_and(|n| limit.admits(n)) {
+            let shown = n.map_or_else(|| "not a number".to_owned(), |n| n.to_string());
+            return Err(shape(
+                meta.name,
+                format!("{owner}.{} is out of range: {shown}", limit.field),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What an absent field measures: a list or a text whose default is empty
+/// measures 0, a number its literal default. An optional field (`None`) and
+/// a default computed from other fields (`columns_default`) are not bounded.
+fn default_measure(meta: &FieldMeta, measure: Measure) -> Option<f64> {
+    if meta.wire.starts_with("Option<") {
+        return None;
+    }
+    match (meta.default?, measure) {
+        ("default", _) => Some(0.0),
+        (literal, Measure::Value) => literal.parse().ok(),
+        _ => None,
     }
 }
 
@@ -889,6 +1074,8 @@ pub struct TreeReport {
     /// Discriminants of the LocalAction variants used
     /// (`handler::local_action::SetState`, ...).
     pub local_actions: BTreeSet<u16>,
+    /// Names of every `Handler::Client` (exports `tf_cli__<name>`).
+    pub client_handlers: BTreeSet<String>,
     pub template_refs: BTreeSet<String>,
     pub collection_refs: BTreeSet<String>,
     pub i18n_keys: BTreeSet<String>,
@@ -922,6 +1109,11 @@ pub enum TreeError {
         chord: String,
         error: ChordError,
     },
+    /// A `Handler::Client` that no admitted client module exports (or a
+    /// shell without any module): the panel has no such action.
+    UnknownClientHandler {
+        handler: String,
+    },
 }
 
 impl core::fmt::Display for TreeError {
@@ -944,6 +1136,12 @@ impl core::fmt::Display for TreeError {
             }
             Self::Shell(detail) => write!(f, "{detail}"),
             Self::Chord { chord, error } => write!(f, "shortcut {chord:?}: {error}"),
+            Self::UnknownClientHandler { handler } => {
+                write!(
+                    f,
+                    "client handler {handler:?} is not exported by an admitted client module"
+                )
+            }
         }
     }
 }
@@ -981,17 +1179,27 @@ impl Validator {
 }
 
 impl TreeVisitor for Validator {
+    fn shaped_fields(&mut self, fields: &ShapedFields<'_>) -> Result<(), WalkError> {
+        check_limits(fields)
+    }
+
     /// The walk checks wire shapes only. A `List` also has rules across its
     /// fields (one item source, its `CollectionQuery` limits and sort presets,
-    /// `selected_path` under `__ui`), so it is decoded typed, which runs
-    /// `List::validate`.
+    /// `selected_path` under `__ui`), and a `MenuButton` / `RichEditor` /
+    /// `DocHistory` paths the browser writes (under `__ui`) and fields that
+    /// require each other, so they are decoded typed, which runs their
+    /// `validate`.
     fn component(&mut self, c: &Component, _ctx: &WalkContext) {
-        if c.tag != List::TAG {
-            return;
-        }
-        if let Err(e) = List::try_from_component(c) {
+        let (field, checked) = match c.tag {
+            List::TAG => ("List", List::try_from_component(c).map(drop)),
+            MenuButton::TAG => ("MenuButton", MenuButton::try_from_component(c).map(drop)),
+            RichEditor::TAG => ("RichEditor", RichEditor::try_from_component(c).map(drop)),
+            DocHistory::TAG => ("DocHistory", DocHistory::try_from_component(c).map(drop)),
+            _ => return,
+        };
+        if let Err(e) = checked {
             self.fail(TreeError::Walk(WalkError::Shape {
-                field: "List",
+                field,
                 detail: format!("{}: {e}", c.id),
             }));
         }
@@ -1006,6 +1214,9 @@ impl TreeVisitor for Validator {
                 action_id, lane, ..
             } => {
                 self.report.backend_actions.insert(action_id.clone(), *lane);
+            }
+            Handler::Client { handler, .. } => {
+                self.report.client_handlers.insert(handler.clone());
             }
             Handler::Local(_) => {}
         }
@@ -1213,6 +1424,7 @@ pub fn validate_shell(shell: &PanelShell) -> Result<TreeReport, TreeError> {
         return Err(e);
     }
     let report = v.report;
+    check_client_declarations(shell, &report)?;
 
     if let Some(missing) = report
         .template_refs
@@ -1233,6 +1445,43 @@ pub fn validate_shell(shell: &PanelShell) -> Result<TreeReport, TreeError> {
         )));
     }
     Ok(report)
+}
+
+/// A `Handler::Client` is a valid declaration only beside exactly one of
+/// `PanelShell.client` (the admitted module, which must export the handler)
+/// and `PanelShell.client_unavailable` (an addon with client code Core did
+/// not admit: the declaration stays valid, it only cannot run). The two keys
+/// exclude each other whether or not the tree names a client handler.
+/// Public for a page that collects the client handlers of a shell Core
+/// already validated while it projects the shell.
+pub fn check_client_declarations(shell: &PanelShell, report: &TreeReport) -> Result<(), TreeError> {
+    match (&shell.client, &shell.client_unavailable) {
+        (Some(_), Some(_)) => Err(TreeError::Shell(
+            "PanelShell: client and client_unavailable exclude each other".to_owned(),
+        )),
+        (Some(module), None) => {
+            module
+                .validate()
+                .map_err(|e| TreeError::Shell(e.to_owned()))?;
+            match report
+                .client_handlers
+                .iter()
+                .find(|h| !module.client_fns.iter().any(|f| f == *h))
+            {
+                Some(missing) => Err(TreeError::UnknownClientHandler {
+                    handler: missing.clone(),
+                }),
+                None => Ok(()),
+            }
+        }
+        (None, Some(_)) => Ok(()),
+        (None, None) => match report.client_handlers.iter().next() {
+            Some(name) => Err(TreeError::UnknownClientHandler {
+                handler: name.clone(),
+            }),
+            None => Ok(()),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1260,6 +1509,7 @@ mod tests {
             max_lines: None,
             format: None,
             streaming: None,
+            highlights: None,
         }
         .into_component(id)
         .unwrap()
@@ -1501,6 +1751,8 @@ mod tests {
             i18n: None,
             shortcuts: vec![],
             palette: None,
+            client: None,
+            client_unavailable: None,
         }
     }
 
@@ -1517,6 +1769,44 @@ mod tests {
             validate_shell(&shell(list_with("notes", "missing"))),
             Err(TreeError::Shell(_))
         ));
+    }
+
+    #[test]
+    fn shell_slot_ids_are_unique_and_present() {
+        use crate::protocol::ui::slot::{
+            CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility,
+        };
+        let slot = |id: &str, semantics| SlotDecl {
+            id: id.into(),
+            semantics,
+            default_state: SlotDefault::Empty,
+            cache_policy: CachePolicy::None,
+            visibility: SlotVisibility::Always,
+            max_payload_bytes: None,
+            owner: None,
+        };
+        let mut s = shell(list_with("notes", "row"));
+        s.slots = vec![
+            slot("main", SlotSemantics::MainContent),
+            slot("main", SlotSemantics::Modal),
+        ];
+        let refused = |s: &PanelShell| {
+            matches!(
+                validate_shell(s),
+                Err(TreeError::Walk(WalkError::Shape {
+                    field: "PanelShell.slots",
+                    ..
+                }))
+            )
+        };
+        assert!(refused(&s), "a second declaration of one id");
+        s.slots = vec![slot("", SlotSemantics::Modal)];
+        assert!(refused(&s), "a modal without an id");
+        s.slots = vec![
+            slot("main", SlotSemantics::MainContent),
+            slot("dialog", SlotSemantics::Modal),
+        ];
+        assert!(validate_shell(&s).is_ok());
     }
 
     #[test]
@@ -1645,7 +1935,9 @@ mod tests {
             select_path: Some(path(&["__ui", "active_tab"])),
         };
         let report = validate_tree(&tab_click(open.clone()), TreeScope::Template).unwrap();
-        assert!(report.local_actions.contains(&crate::protocol::ui::handler::local_action::ListAdd));
+        assert!(report
+            .local_actions
+            .contains(&crate::protocol::ui::handler::local_action::ListAdd));
         assert!(matches!(
             validate_tree(&tab_click(open), TreeScope::Panel),
             Err(TreeError::ItemPathOutsideTemplate { .. })
@@ -1724,7 +2016,9 @@ mod tests {
             Some(&ActionLane::Latest)
         );
         assert!(report.i18n_keys.contains("notes.palette.fts"));
-        assert!(report.local_actions.contains(&crate::protocol::ui::handler::local_action::ListAdd));
+        assert!(report
+            .local_actions
+            .contains(&crate::protocol::ui::handler::local_action::ListAdd));
 
         // A source handler reads `__item`; a command handler may not.
         let mut s2 = s.clone();
@@ -1866,7 +2160,116 @@ mod tests {
         entries.push((Value::U64(9), Value::Bool(true)));
         assert!(matches!(
             validate_tree(&with(6, format), TreeScope::Panel),
-            Err(TreeError::Walk(WalkError::Shape { field: "format", .. }))
+            Err(TreeError::Walk(WalkError::Shape {
+                field: "format",
+                ..
+            }))
         ));
+    }
+
+    /// Core refuses only what the component catalog forbids; a value the
+    /// catalog allows reaches the browser, which degrades a component it
+    /// cannot display instead of failing the panel. Over-broad id and order
+    /// rules refused legal panels (`totalUSD`, `c++`), so each rule left in
+    /// `limits.rs` cites its catalog line.
+    #[test]
+    fn only_catalog_limits_are_refused() {
+        use crate::protocol::ui::data::{Avatar, CodeBlock, Heading};
+        use crate::protocol::ui::inline::AvatarRef;
+        use crate::protocol::ui::tokens::{AvatarShape, AvatarSize};
+        let refused = |c: &Component| validate_tree(c, TreeScope::Template).is_err();
+        let heading = |level: u8| {
+            Heading {
+                content: BindRef::Literal(Value::Text("Title".into())),
+                level,
+                tone: None,
+                align: None,
+            }
+            .into_component("h")
+            .unwrap()
+        };
+        assert!(!refused(&heading(6)));
+        assert!(refused(&heading(7)), "catalog: level 1-6");
+        let avatar = |initials: &str| {
+            Avatar {
+                source: AvatarRef::Initials {
+                    initials: initials.into(),
+                },
+                size: AvatarSize::Md,
+                shape: AvatarShape::Circle,
+                status: None,
+                tone: None,
+            }
+            .into_component("a")
+            .unwrap()
+        };
+        assert!(!refused(&avatar("ŁŻĆ")), "three characters, not bytes");
+        assert!(refused(&avatar("ABCD")), "catalog: initials 1-3 chars");
+        assert!(refused(&avatar("")));
+        let code = CodeBlock {
+            content: BindRef::Literal(Value::Text("int main() {}".into())),
+            language: "c++".into(),
+            show_line_numbers: false,
+            copyable: true,
+            max_height_px: None,
+            highlight_lines: vec![],
+        }
+        .into_component("c")
+        .unwrap();
+        assert!(!refused(&code), "an open language list");
+        let gallery = |columns: u8| {
+            crate::protocol::ui::specialized::ImageGallery {
+                images_path: StatePath::new(vec![PathSegment::Key("images".into())]),
+                columns,
+                aspect_ratio: crate::protocol::ui::inline::AspectRatio::R1To1,
+                gap: Spacing::Md,
+                lightbox: true,
+                lazy_load: true,
+            }
+            .into_component("g")
+            .unwrap()
+        };
+        assert!(!refused(&gallery(6)));
+        assert!(refused(&gallery(7)), "catalog: columns 1-6");
+        assert!(refused(&gallery(0)));
+        // `stats` min 2, `columns` 2 | 3 | 4 | 5 | 6 when sent; an absent field
+        // holds its default: no stats, columns = stats.len().
+        let card = |id: &str| {
+            crate::protocol::ui::data::StatCard {
+                label: BindRef::Literal(Value::Text("L".into())),
+                icon: None,
+                value: BindRef::Literal(Value::U64(1)),
+                value_suffix: None,
+                format: None,
+                trend: None,
+                footnote: None,
+                accent: None,
+                clickable: false,
+            }
+            .into_component(id)
+            .unwrap()
+        };
+        let group = |stats: usize, columns: Option<u8>| {
+            let mut c = crate::protocol::ui::molecules::StatGroup {
+                stats: (0..stats).map(|i| card(&format!("s{i}"))).collect(),
+                columns: columns.unwrap_or(0),
+                density: crate::protocol::ui::tokens::Density::Default,
+            }
+            .into_component("sg")
+            .unwrap();
+            if columns.is_none() {
+                c.fields.0.retain(|(k, _)| *k != 1);
+            }
+            c
+        };
+        assert!(!refused(&group(5, None)), "columns absent: stats.len()");
+        assert!(!refused(&group(3, Some(3))));
+        assert!(!refused(&group(5, Some(5))), "five stats in five columns");
+        assert!(refused(&group(3, Some(0))), "catalog: columns 2 | 3 | 4 | 5 | 6");
+        assert!(refused(&group(3, Some(7))));
+        assert!(refused(&group(3, Some(255))));
+        let mut no_stats = group(2, None);
+        no_stats.fields.0.retain(|(k, _)| *k != 0);
+        assert!(refused(&no_stats), "an absent stats list has none: min 2");
     }
 }

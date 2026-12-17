@@ -24,6 +24,7 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -204,7 +205,7 @@ function applyLabelOrAria(el, labelBind, component, ctx, componentName) {
   }
   const initial = resolveBindRef(component.a11y.label, ctx.store);
   if (typeof initial !== 'string' || initial.trim().length === 0) {
-    throw new TypeError(
+    throw new DisplayError(
       `${componentName}.a11y.label must resolve to non-blank string at initial render`
     );
   }
@@ -454,7 +455,7 @@ function renderAutocomplete(component, ctx) {
   const resultTemplateId = resultTemplateIdRaw == null ? null : requireString(resultTemplateIdRaw, 'Autocomplete.result_template_id');
   const minSearchChars = requireU8(ctx.readField(component.fields, 3), 'Autocomplete.min_search_chars');
   const debounceMs = requireU16(ctx.readField(component.fields, 4), 'Autocomplete.debounce_ms');
-  if (debounceMs === 0) throw new TypeError('Autocomplete.debounce_ms must be > 0');
+  checkLimits('Autocomplete', { debounce_ms: debounceMs });
   const placeholderBind = ctx.readField(component.fields, 5);
   const labelBind = ctx.readField(component.fields, 6);
 

@@ -6,9 +6,14 @@
 //          the auto-graph pipeline (chunk + embed, entity extraction, note
 //          links, entity merge, vector outbox) lives in analysis.rs and is
 //          driven by the service tick (on_tick), which also tells open panels
-//          their links panel changed (links.rs).
+//          their links panel changed (links.rs). The note text is a
+//          collaborative document whose room Core keeps: Core hands the
+//          materialized documents to on_collab_materialize and asks
+//          on_collab_access who may still open one and on_file_access who
+//          may read a note's attachments (access.rs).
 // =============================================================================
 
+mod access;
 mod analysis;
 mod blocks;
 pub mod db;
@@ -20,17 +25,16 @@ pub mod fts;
 mod index;
 pub mod jobs;
 mod links;
-pub mod node;
 pub mod markup;
 #[cfg(test)]
 mod migration_tests;
+pub mod node;
 mod search;
 pub mod tags;
 #[cfg(test)]
 mod testdb;
 pub mod trash;
 mod ui;
-mod ui_dictate;
 mod ui_graph;
 mod ui_links;
 mod ui_search;
@@ -78,9 +82,32 @@ pub extern "C" fn on_stop() -> i32 {
     0
 }
 
+/// Events Core hands this addon directly: `collab.created` (the first edit
+/// of a draft created the note) shows the note's controls in its author's
+/// tabs and marks a note a dictation created. Anything else is not subscribed to and is ignored.
 #[no_mangle]
-pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
+pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
     ui::begin_call();
+    let delivery = match tentaflow_addon_sdk::read_event_delivery(event_ptr, event_len) {
+        Ok(d) => d,
+        Err(e) => {
+            log::warn(&format!("notes: on_event input: {e}"));
+            return 1;
+        }
+    };
+    if let (Some(created), Some(author)) = (
+        tentaflow_addon_sdk::collab_created(&delivery),
+        delivery.source_user.as_deref(),
+    ) {
+        if created.store == index::COLLAB_STORE && crate::ui::valid_note_id(&created.doc_id) {
+            ui_workspace::note_created(author, &created.doc_id);
+        }
+    }
+    if let Some(dictated) = tentaflow_addon_sdk::collab_dictated(&delivery) {
+        if dictated.store == index::COLLAB_STORE && crate::ui::valid_note_id(&dictated.doc_id) {
+            db::mark_dictated(&dictated.doc_id);
+        }
+    }
     0
 }
 
@@ -106,6 +133,96 @@ pub extern "C" fn on_panel_open(
     let open_ctx = tentaflow_addon_sdk::ui_v1::panel_open_context(ctx_ptr, ctx_len);
     ui::open_panel(epoch as u64, open_ctx.as_ref());
     0
+}
+
+/// Text of a materialization batch up to which `on_collab_materialize`
+/// indexes and fans out itself; a larger batch waits for the next tick.
+const INLINE_INDEX_BYTES: usize = 1024 * 1024;
+
+/// Core hands over materialized documents (title, canonical markdown, state
+/// vector); they become the node-local note_view. 0 = stored, anything else
+/// makes Core retry.
+#[no_mangle]
+pub extern "C" fn on_collab_materialize(in_ptr: i32, in_len: i32) -> i32 {
+    ui::begin_call();
+    let input = match tentaflow_addon_sdk::read_collab_materialize(in_ptr, in_len) {
+        Ok(input) => input,
+        Err(e) => {
+            log::warn(&format!("notes: on_collab_materialize input: {e}"));
+            return 1;
+        }
+    };
+    match index::store_materialized(&input) {
+        Ok(()) => {
+            // The readers' open tabs get the new text now instead of on the
+            // next tick; the index goes first, since a fan-out never passes
+            // it. A large batch leaves both to the tick: this export runs
+            // under a 10 s deadline, and indexing megabytes of text after
+            // storing them would cut the call off and make Core retry a
+            // write that already landed.
+            let bytes: usize = input.docs.iter().map(|d| d.markdown.len()).sum();
+            if bytes <= INLINE_INDEX_BYTES {
+                index::run_batch();
+                feed::fan_out();
+            }
+            0
+        }
+        Err(e) => {
+            log::warn(&format!(
+                "notes: on_collab_materialize ({} docs): {}",
+                input.docs.len(),
+                e.log_text()
+            ));
+            1
+        }
+    }
+}
+
+/// Core asks who may still open documents after a replicated write that may
+/// change access (shares, trash, purge). A pair left out of the answer is no
+/// access; the rule (trash = read-only) lives in access.rs.
+#[no_mangle]
+pub extern "C" fn on_collab_access(
+    in_ptr: i32,
+    in_len: i32,
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+) -> i32 {
+    ui::begin_call();
+    let reply = match tentaflow_addon_sdk::read_collab_access(in_ptr, in_len) {
+        Ok(input) => access::answer(&input),
+        Err(e) => {
+            log::warn(&format!("notes: on_collab_access input: {e}"));
+            tentaflow_addon_sdk::CollabAccessOutput {
+                answers: Vec::new(),
+            }
+        }
+    };
+    tentaflow_addon_sdk::write_collab_access(out_ptr, out_cap, out_len_ptr, &reply)
+}
+
+/// Core asks whether users may read the attachments of notes; the scope of
+/// an attachment is its note.
+#[no_mangle]
+pub extern "C" fn on_file_access(
+    in_ptr: i32,
+    in_len: i32,
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+) -> i32 {
+    ui::begin_call();
+    let reply = match tentaflow_addon_sdk::read_file_access(in_ptr, in_len) {
+        Ok(input) => access::answer_files(&input),
+        Err(e) => {
+            log::warn(&format!("notes: on_file_access input: {e}"));
+            tentaflow_addon_sdk::FileAccessOutput {
+                answers: Vec::new(),
+            }
+        }
+    };
+    tentaflow_addon_sdk::write_file_access(out_ptr, out_cap, out_len_ptr, &reply)
 }
 
 /// Notes analysed per service tick. One embed + extract pass keeps a tick
@@ -209,7 +326,6 @@ pub extern "C" fn on_request(
     write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
-
 #[cfg(test)]
 mod tests {
     /// A click must never run analysis: the UI modules hold no call of the
@@ -223,7 +339,6 @@ mod tests {
             ("ui_search.rs", include_str!("ui_search.rs")),
             ("ui_graph.rs", include_str!("ui_graph.rs")),
             ("ui_share.rs", include_str!("ui_share.rs")),
-            ("ui_dictate.rs", include_str!("ui_dictate.rs")),
             ("ui_workspace.rs", include_str!("ui_workspace.rs")),
             ("ui_links.rs", include_str!("ui_links.rs")),
             ("blocks.rs", include_str!("blocks.rs")),

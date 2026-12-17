@@ -14,6 +14,9 @@
 // =============================================================================
 
 import { isPrefixOf } from './state-store.js';
+import { dateTimeFormat } from '../lib/intl-cache.js';
+import { checkLimits, DisplayError, UI_BIND_LIMITS } from './ui-limits.js';
+import { guarded, isPlanned, plannedSubscriber } from './display-guard.js';
 
 // =============================================================================
 // BindRef
@@ -26,6 +29,21 @@ function assertPlainRef(v, ctx) {
     throw new TypeError(`${ctx}: expected a literal or bound BindRef`);
   }
   _assertBindRef(v, ctx);
+}
+
+/// Checks a query condition value (List.query, collection_count, derive,
+/// palette source): a literal, a bound path or a `collection_field` whose
+/// id is read from `__ui` (spec `validate_condition_value`).
+export function assertConditionValue(v, ctx) {
+  if (!v || (v.kind !== 'literal' && v.kind !== 'bound' && v.kind !== 'collection_field')) {
+    throw new TypeError(`${ctx}: expected a literal, bound or collection_field BindRef`);
+  }
+  _assertBindRef(v, ctx);
+  if (v.kind === 'collection_field') {
+    const root = v.id_path[0];
+    const key = root && typeof root === 'object' ? root.value : root;
+    if (key !== '__ui') throw new TypeError(`${ctx}: collection_field.id_path must start with __ui`);
+  }
 }
 
 function assertOnlyKeys(bindRef, keys, ctx) {
@@ -48,7 +66,7 @@ function assertCollectionRef(bindRef, ctx) {
         if (!c || typeof c.field !== 'string' || !QUERY_OPS.has(c.op)) {
           throw new TypeError(`${ctx}: collection_count.conditions[${i}] must be { field, op, value }`);
         }
-        assertPlainRef(c.value, `${ctx}.conditions[${i}].value`);
+        assertConditionValue(c.value, `${ctx}.conditions[${i}].value`);
       });
     }
     return;
@@ -66,9 +84,7 @@ function isCollectionRef(bindRef) {
   return bindRef.kind === 'collection_count' || bindRef.kind === 'collection_field';
 }
 
-// Mirrors the spec limits of `BindRef::Match` (bind.rs MATCH_MAX_*).
-const MATCH_MAX_CASES = 16;
-const MATCH_MAX_DEPTH = 3;
+const { MATCH_MAX_CASES, MATCH_MAX_DEPTH, RECORD_MAX_FIELDS } = UI_BIND_LIMITS;
 
 function isMatchWhen(v) {
   return v === null || typeof v === 'boolean' || typeof v === 'string'
@@ -87,7 +103,6 @@ function matchEquals(value, when) {
   return value === when;
 }
 
-const RECORD_MAX_FIELDS = 16;
 const RECORD_FIELD_NAME_RE = /^[a-z0-9_]{1,32}$/;
 
 /// Sets `name` as an own, enumerable data property. Validation refuses `__`
@@ -299,17 +314,20 @@ function subscribeInto(bindRef, store, callback, offs) {
 }
 
 // A collection reference changes with every delta of its collection and
-// with the paths its conditions / id read.
+// with the paths its conditions / id read; a condition valued by another
+// collection's field (a folder's subtree) also follows that collection.
 function subscribeCollectionRef(bindRef, store, callback, offs) {
   const collection = collectionOf(bindRef, store);
-  if (collection) offs.push(collection.subscribe(() => callback()));
+  if (collection) {
+    const listener = () => callback();
+    if (isPlanned(callback)) plannedSubscriber(listener);
+    offs.push(collection.subscribe(listener));
+  }
   if (bindRef.kind === 'collection_field') {
     offs.push(store.subscribe(bindRef.id_path, callback));
     return;
   }
-  for (const c of bindRef.conditions || []) {
-    if (c.value.kind === 'bound') offs.push(store.subscribe(c.value.path, callback));
-  }
+  for (const c of bindRef.conditions || []) subscribeInto(c.value, store, callback, offs);
 }
 
 // =============================================================================
@@ -477,7 +495,7 @@ export function createStoreScope(base, opts = {}) {
   };
   const subscribe = (path, callback) => {
     if (hasItem && isItemPath(path)) {
-      const entry = { callback };
+      const entry = { callback: guarded(callback) };
       itemListeners.add(entry);
       return () => itemListeners.delete(entry);
     }
@@ -582,8 +600,22 @@ const VALUE_FORMAT_KINDS = Object.freeze([
   'plain',
 ]);
 
-function assertValueFormat(fmt, ctx) {
-  if (!fmt || typeof fmt !== 'object') {
+// The keys of each variant (value_format.rs); currency has `code` only.
+const VALUE_FORMAT_VARIANT_KEYS = {
+  plain: new Set(['kind']),
+  number: new Set(['kind', 'decimals', 'thousands_sep']),
+  currency: new Set(['kind', 'code']),
+  percent: new Set(['kind', 'decimals']),
+  bytes: new Set(['kind', 'base']),
+  duration: new Set(['kind', 'style']),
+  date: new Set(['kind', 'style']),
+  time: new Set(['kind', 'style']),
+  datetime: new Set(['kind', 'style']),
+  relative: new Set(['kind']),
+};
+
+function assertFormatShape(fmt, ctx) {
+  if (!fmt || typeof fmt !== 'object' || Array.isArray(fmt)) {
     throw new TypeError(`${ctx}: ValueFormat must be object`);
   }
   if (!VALUE_FORMAT_KINDS.includes(fmt.kind)) {
@@ -593,21 +625,36 @@ function assertValueFormat(fmt, ctx) {
   }
 }
 
+/// The one check of a component's optional ValueFormat at render: shape,
+/// the keys of its variant, and one sample formatted, so a format that
+/// cannot work fails where it is declared rather than at the first value.
+/// An error of the sample passes unchanged: a DisplayError (a format the
+/// catalog allows that this browser cannot apply) must reach the component
+/// boundary as itself.
+export function assertValueFormat(fmt, ctx, locale) {
+  if (fmt == null) return;
+  assertFormatShape(fmt, ctx);
+  const allowed = VALUE_FORMAT_VARIANT_KEYS[fmt.kind];
+  for (const k of Object.keys(fmt)) {
+    if (!allowed.has(k)) throw new TypeError(`${ctx}: unexpected key '${k}' for kind=${fmt.kind}`);
+  }
+  formatValue(0, fmt, locale);
+}
+
 /// Aplikuje `ValueFormat` do wartości i zwraca string gotowy do
 /// wyświetlenia. `locale` domyślnie z `navigator.language`
 /// (lub 'en' w środowiskach non-browser jak Node test runner).
 ///
 /// Konwencje:
 ///   - `null` / `undefined` → pusty string (renderer wstawia placeholder).
-///   - Liczbowe formaty (number/currency/percent/bytes/duration) akceptują
-///     każdy finite `Number` (włącznie z floatami) oraz `BigInt` w safe-
-///     integer range. BigInt poza safe range jest odrzucany RangeError -
-///     bez tego konwersja do Number gubiłaby precyzję.
-///   - Formaty dat (date/time/datetime/relative) akceptują Unix-millis
-///     jako `Number` lub `BigInt`, w zakresie ±8.64e15 ms (Date TimeClip).
-///     Poza zakresem → RangeError.
+///   - Number formats (number/currency/percent) take any finite Number and
+///     any BigInt, formatted exactly; bytes/duration round for display.
+///   - Date formats (date/time/datetime/relative) take Unix millis as a
+///     Number or BigInt within ±8.64e15 ms (Date TimeClip).
+///   - Any other value is a DisplayError: the component degrades, the
+///     commit that wrote the value stands.
 export function formatValue(value, valueFormat, locale) {
-  assertValueFormat(valueFormat, 'formatValue');
+  assertFormatShape(valueFormat, 'formatValue');
   if (value === null || value === undefined) return '';
   const lc = locale ? canonicalLocale(locale) : pickDefaultLocale();
   switch (valueFormat.kind) {
@@ -632,7 +679,7 @@ export function formatValue(value, valueFormat, locale) {
     case 'relative':
       return formatRelative(value, lc);
   }
-  // Unreachable - assertValueFormat() już to odsiało.
+  // Unreachable - assertFormatShape() już to odsiało.
   return '';
 }
 
@@ -660,20 +707,22 @@ function canonicalLocale(tag) {
   }
 }
 
-function toNumber(value, ctx) {
-  if (typeof value === 'bigint') {
-    // BigInt → Number tylko gdy mieści się w safe-integer range. Inaczej
-    // formatowanie ułatwiłoby ukrytą utratę precyzji.
-    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
-      throw new RangeError(`${ctx}: BigInt out of safe Number range`);
-    }
-    return Number(value);
-  }
-  // Number (włącznie z floatami f64) jest dozwolony - formaty number /
-  // currency / percent / bytes / duration mają sensowne fp inputy
-  // (np. 0.25 dla percent, 1.5 dla bytes/MB).
+// A state value is whatever the addon wrote, and Core accepts any: one a
+// format cannot show is the component's DisplayError, never a TypeError or a
+// RangeError. An integer beyond 2^53 is given to Intl as a BigInt, which
+// formats it exactly.
+function toNumeric(value, ctx) {
+  if (typeof value === 'bigint') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  throw new TypeError(`${ctx}: expected Number or BigInt, got ${typeof value}`);
+  throw new DisplayError(`${ctx}: expected a finite number, got ${typeof value}`);
+}
+
+// Bytes and durations are scaled and rounded for display: a BigInt is read
+// as the nearest Number, which only a value beyond f64 cannot be.
+function toScaled(value, ctx) {
+  const n = Number(toNumeric(value, ctx));
+  if (!Number.isFinite(n)) throw new DisplayError(`${ctx}: value beyond f64`);
+  return n;
 }
 
 function formatPlain(value) {
@@ -690,8 +739,9 @@ function formatPlain(value) {
 }
 
 function formatNumber(value, fmt, locale) {
-  const n = toNumber(value, 'number');
-  const decimals = clampDecimals(fmt.decimals);
+  const n = toNumeric(value, 'number');
+  const decimals = requireDecimals(fmt.decimals);
+  checkLimits('ValueFormat.Number', { decimals });
   return new Intl.NumberFormat(locale, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -700,19 +750,20 @@ function formatNumber(value, fmt, locale) {
 }
 
 function formatCurrency(value, fmt, locale) {
-  const n = toNumber(value, 'currency');
-  if (typeof fmt.code !== 'string' || fmt.code.length === 0) {
-    throw new TypeError('currency.code must be non-empty ISO 4217 string');
+  const n = toNumeric(value, 'currency');
+  let format;
+  try {
+    format = new Intl.NumberFormat(locale, { style: 'currency', currency: fmt.code });
+  } catch (err) {
+    throw new DisplayError(`currency.code is no ISO 4217 code: ${err.name}`);
   }
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: fmt.code,
-  }).format(n);
+  return format.format(n);
 }
 
 function formatPercent(value, fmt, locale) {
-  const n = toNumber(value, 'percent');
-  const decimals = clampDecimals(fmt.decimals);
+  const n = toNumeric(value, 'percent');
+  const decimals = requireDecimals(fmt.decimals);
+  checkLimits('ValueFormat.Percent', { decimals });
   return new Intl.NumberFormat(locale, {
     style: 'percent',
     minimumFractionDigits: decimals,
@@ -720,27 +771,17 @@ function formatPercent(value, fmt, locale) {
   }).format(n);
 }
 
-function clampDecimals(d) {
-  if (typeof d === 'bigint') {
-    if (d < 0n || d > 20n) {
-      throw new TypeError(`decimals must be integer in [0,20], got ${d}`);
-    }
-    return Number(d);
-  }
-  if (!Number.isInteger(d) || d < 0 || d > 20) {
-    // Intl.NumberFormat wymaga 0..20 zakresu - odrzucamy z TypeError
-    // żeby addon natychmiast widział błąd, zamiast ciemnego throw'a z
-    // engine'a.
-    throw new TypeError(`decimals must be integer in [0,20], got ${d}`);
-  }
-  return d;
+function requireDecimals(d) {
+  const n = typeof d === 'bigint' ? Number(d) : d;
+  if (!Number.isInteger(n) || n < 0 || n > 0xFF) throw new TypeError(`ValueFormat.decimals must be u8, got ${d}`);
+  return n;
 }
 
 const SI_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
 const BIN_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
 
 function formatBytes(value, fmt) {
-  const n = toNumber(value, 'bytes');
+  const n = toScaled(value, 'bytes');
   const isBinary = fmt.base === '1024';
   if (fmt.base !== '1000' && fmt.base !== '1024') {
     throw new TypeError(`bytes.base must be '1000' or '1024', got ${fmt.base}`);
@@ -758,7 +799,7 @@ function formatBytes(value, fmt) {
 }
 
 function formatDuration(value, fmt) {
-  const ms = toNumber(value, 'duration');
+  const ms = toScaled(value, 'duration');
   const total = Math.abs(Math.round(ms));
   const sign = ms < 0 ? '-' : '';
   const sec = Math.floor(total / 1000);
@@ -802,20 +843,20 @@ function toDate(value, ctx) {
       value > BigInt(MAX_TIME_CLIP_MS) ||
       value < BigInt(-MAX_TIME_CLIP_MS)
     ) {
-      throw new RangeError(`${ctx}: BigInt timestamp out of Date TimeClip range`);
+      throw new DisplayError(`${ctx}: BigInt timestamp out of Date TimeClip range`);
     }
     ms = Number(value);
   } else if (typeof value === 'number' && Number.isFinite(value)) {
     if (Math.abs(value) > MAX_TIME_CLIP_MS) {
-      throw new RangeError(`${ctx}: Number timestamp out of Date TimeClip range`);
+      throw new DisplayError(`${ctx}: Number timestamp out of Date TimeClip range`);
     }
     ms = value;
   } else {
-    throw new TypeError(`${ctx}: expected Number/BigInt timestamp, got ${typeof value}`);
+    throw new DisplayError(`${ctx}: expected Number/BigInt timestamp, got ${typeof value}`);
   }
   const d = new Date(ms);
   if (!Number.isFinite(d.getTime())) {
-    throw new RangeError(`${ctx}: invalid Date after TimeClip`);
+    throw new DisplayError(`${ctx}: invalid Date after TimeClip`);
   }
   return d;
 }
@@ -828,7 +869,7 @@ function formatDate(value, fmt, locale) {
     throw new TypeError(`date.style must be short/medium/long/full, got ${fmt.style}`);
   }
   const d = toDate(value, 'date');
-  return new Intl.DateTimeFormat(locale, { dateStyle: fmt.style }).format(d);
+  return dateTimeFormat(locale, { dateStyle: fmt.style }).format(d);
 }
 
 function formatTime(value, fmt, locale) {
@@ -836,17 +877,26 @@ function formatTime(value, fmt, locale) {
     throw new TypeError(`time.style must be short/medium/long, got ${fmt.style}`);
   }
   const d = toDate(value, 'time');
-  return new Intl.DateTimeFormat(locale, { timeStyle: fmt.style }).format(d);
+  return dateTimeFormat(locale, { timeStyle: fmt.style }).format(d);
 }
 
 function formatDateTime(value, fmt, locale) {
-  if (!DATE_STYLES.has(fmt.style)) {
+  if (fmt.style !== 'compact' && !DATE_STYLES.has(fmt.style)) {
     throw new TypeError(
-      `datetime.style must be short/medium/long/full, got ${fmt.style}`
+      `datetime.style must be short/medium/long/full/compact, got ${fmt.style}`
     );
   }
   const d = toDate(value, 'datetime');
-  return new Intl.DateTimeFormat(locale, {
+  if (fmt.style === 'compact') {
+    // A list column: today's moment needs only the hour, an older one only
+    // the day (a mail client's date column).
+    const now = new Date();
+    const today = d.getFullYear() === now.getFullYear()
+      && d.getMonth() === now.getMonth()
+      && d.getDate() === now.getDate();
+    return dateTimeFormat(locale, today ? { timeStyle: 'short' } : { dateStyle: 'short' }).format(d);
+  }
+  return dateTimeFormat(locale, {
     dateStyle: fmt.style,
     timeStyle: fmt.style === 'full' ? 'long' : fmt.style,
   }).format(d);

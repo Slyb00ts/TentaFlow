@@ -2,7 +2,7 @@
 // File: protocol/ui/icon_name.rs - IconName enum (§1.2)
 // Purpose: typed wire identifier for SVG sprites in tentaflow-core/www/img/
 // icons.svg. Wire form is snake_case (e.g. "arrow_down"); renderer maps to
-// the kebab-cased SVG symbol id ("icon-arrow-down"). 142 variants - list is
+// the kebab-cased SVG symbol id ("icon-arrow-down"). 147 variants - list is
 // authoritative and MUST match icons.svg symbol ids one-to-one.
 // =============================================================================
 
@@ -151,6 +151,11 @@ wire_enum! {
         X = 139 => "x",
         Zap = 140 => "zap",
         Zones = 141 => "zones",
+        PanelLeft = 142 => "panel_left",
+        PanelRight = 143 => "panel_right",
+        Sort = 144 => "sort",
+        Hash = 145 => "hash",
+        Focus = 146 => "focus",
     }
 }
 

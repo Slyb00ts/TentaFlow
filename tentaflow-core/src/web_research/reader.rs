@@ -30,6 +30,7 @@ pub fn read_url(request: &ReadUrlRequest) -> Result<ReadPageResult> {
         "text/html,text/plain,application/xhtml+xml",
         ContentTypeGate::Readable,
     )?;
+    let body = String::from_utf8_lossy(&body);
     let extracted = extract_content(&body, &content_type, &final_url)?;
     let original_len = extracted.text.chars().count();
     let text = truncate_chars(&extracted.text, max_chars);
@@ -63,7 +64,25 @@ pub fn read_url(request: &ReadUrlRequest) -> Result<ReadPageResult> {
 enum ContentTypeGate {
     Readable,
     ReadableOrJson,
+    /// Raster images a browser shows as `<img>` (never SVG: a document that
+    /// can carry scripts and links).
+    Image,
 }
+
+/// Image types [`fetch_public_image`] accepts: those whose header Core can
+/// check without decoding the picture.
+const IMAGE_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+];
+/// Longest side of an accepted image, in pixels.
+const MAX_IMAGE_SIDE: u32 = 16_384;
+/// Pixels of an accepted image: a small file must not decode into gigabytes
+/// in the browser.
+const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// Fetches a public URL through the same SSRF guard the page reader uses -
 /// DNS pinning (`resolve_public_addrs`), per-hop redirect revalidation
@@ -76,7 +95,85 @@ pub fn fetch_raw_public_url(url: &str, body_cap: u64, accept: &str) -> Result<(S
     let start_url = validate_public_http_url(url)?;
     let (_final_url, _status, content_type, body) =
         fetch_with_redirects(start_url, body_cap, accept, ContentTypeGate::ReadableOrJson)?;
-    Ok((content_type, body))
+    Ok((content_type, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Fetches an image from a public URL through the same SSRF guard as the
+/// page reader. Returns its MIME type (one of [`IMAGE_TYPES`], without
+/// parameters) and bytes; a body over `body_cap` is `BodyTooLarge`, a
+/// private, LAN or loopback target (also after a redirect) `PolicyDenied`.
+/// The declared type is not trusted: the bytes must start with that format's
+/// signature and carry dimensions within [`MAX_IMAGE_SIDE`] and
+/// [`MAX_IMAGE_PIXELS`], otherwise `Extraction`.
+pub fn fetch_public_image(url: &str, body_cap: u64) -> Result<(String, Vec<u8>)> {
+    let start_url = validate_public_http_url(url)?;
+    let (_final_url, _status, content_type, body) = fetch_with_redirects(
+        start_url,
+        body_cap,
+        &IMAGE_TYPES.join(","),
+        ContentTypeGate::Image,
+    )?;
+    let mime = image_mime(&content_type).unwrap_or_default();
+    check_image(mime, &body)?;
+    Ok((mime.to_string(), body))
+}
+
+/// Checks that `bytes` are an image of type `mime` by its signature and that
+/// its header dimensions are within the limits. Reads headers only.
+fn check_image(mime: &str, bytes: &[u8]) -> Result<()> {
+    let refused = |why: &str| WebResearchError::Extraction(format!("image refused: {why}"));
+    let le16 = |at: usize| u32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let (width, height) = match mime {
+        "image/png" | "image/jpeg" | "image/webp" => {
+            let format = match mime {
+                "image/png" => image::ImageFormat::Png,
+                "image/jpeg" => image::ImageFormat::Jpeg,
+                _ => image::ImageFormat::WebP,
+            };
+            if image::guess_format(bytes).ok() != Some(format) {
+                return Err(refused("signature does not match the content type"));
+            }
+            image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+                .into_dimensions()
+                .map_err(|_| refused("unreadable header"))?
+        }
+        "image/gif" => {
+            if bytes.len() < 10 || !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+                return Err(refused("signature does not match the content type"));
+            }
+            (le16(6), le16(8))
+        }
+        "image/bmp" => {
+            if bytes.len() < 26 || !bytes.starts_with(b"BM") {
+                return Err(refused("signature does not match the content type"));
+            }
+            let dim = |at: usize| {
+                i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+                    .unsigned_abs()
+            };
+            (dim(18), dim(22))
+        }
+        _ => return Err(refused("unsupported content type")),
+    };
+    if width == 0
+        || height == 0
+        || width > MAX_IMAGE_SIDE
+        || height > MAX_IMAGE_SIDE
+        || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
+    {
+        return Err(refused("dimensions out of range"));
+    }
+    Ok(())
+}
+
+fn image_mime(content_type: &str) -> Option<&'static str> {
+    let essence = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    IMAGE_TYPES.iter().copied().find(|t| *t == essence)
 }
 
 fn fetch_with_redirects(
@@ -84,7 +181,7 @@ fn fetch_with_redirects(
     body_cap: u64,
     accept: &str,
     gate: ContentTypeGate,
-) -> Result<(Url, StatusCode, String, String)> {
+) -> Result<(Url, StatusCode, String, Vec<u8>)> {
     for _ in 0..=MAX_REDIRECTS {
         let addrs = resolve_public_addrs(&url)?;
         let host = url
@@ -92,9 +189,12 @@ fn fetch_with_redirects(
             .ok_or_else(|| WebResearchError::PolicyDenied("url has no host".to_string()))?
             .to_string();
         let client = Client::builder()
-        .user_agent(crate::web_research::types::WEB_RESEARCH_USER_AGENT)
+            .user_agent(crate::web_research::types::WEB_RESEARCH_USER_AGENT)
             .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
             .redirect(Policy::none())
+            // A proxy from the environment would resolve the host itself and
+            // bypass the addresses checked above.
+            .no_proxy()
             .resolve_to_addrs(&host, &addrs)
             .build()
             .map_err(|e| WebResearchError::Http(format!("client build failed: {}", e)))?;
@@ -133,6 +233,13 @@ fn fetch_with_redirects(
             ContentTypeGate::ReadableOrJson => {
                 validate_readable_or_json_content_type(&content_type)?
             }
+            ContentTypeGate::Image => {
+                if image_mime(&content_type).is_none() {
+                    return Err(WebResearchError::Extraction(format!(
+                        "not an image: {content_type}"
+                    )));
+                }
+            }
         }
         let mut limited = Vec::new();
         response
@@ -140,12 +247,9 @@ fn fetch_with_redirects(
             .read_to_end(&mut limited)
             .map_err(|e| WebResearchError::Http(format!("body read failed: {}", e)))?;
         if limited.len() as u64 > body_cap {
-            return Err(WebResearchError::Http(
-                "response body too large".to_string(),
-            ));
+            return Err(WebResearchError::BodyTooLarge);
         }
-        let body = String::from_utf8_lossy(&limited).to_string();
-        return Ok((url, status, content_type, body));
+        return Ok((url, status, content_type, limited));
     }
 
     Err(WebResearchError::Http("too many redirects".to_string()))

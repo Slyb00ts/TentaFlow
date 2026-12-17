@@ -29,6 +29,16 @@ wire_enum! {
     }
 }
 
+wire_enum! {
+    /// Who fills a slot: the addon through Core (`server`, the default when
+    /// `SlotDecl.owner` is absent) or the addon's client module in the
+    /// browser (`client`).
+    pub enum SlotOwner {
+        Server = 0 => "server",
+        Client = 1 => "client",
+    }
+}
+
 /// Initial content of a slot before the addon sends its first SlotContent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlotDefault {
@@ -207,6 +217,13 @@ pub struct SlotDecl {
     pub visibility: SlotVisibility,
     #[n(5)]
     pub max_payload_bytes: Option<u32>,
+    /// Absent = [`SlotOwner::Server`].
+    #[n(6)]
+    #[cbor(
+        decode_with = "crate::protocol::wire_union::decode_present",
+        nil = "crate::protocol::wire_union::absent"
+    )]
+    pub owner: Option<SlotOwner>,
 }
 
 /// Tuple `(path, value)` used in state arrays where map keys would otherwise be
@@ -286,6 +303,7 @@ mod tests {
             cache_policy: CachePolicy::TtlSeconds { value: 60 },
             visibility: SlotVisibility::Always,
             max_payload_bytes: Some(64 * 1024),
+            owner: None,
         });
     }
 

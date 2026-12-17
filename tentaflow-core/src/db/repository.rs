@@ -10,16 +10,18 @@ use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashMap};
 
 /// Pozyskuje polaczenie z puli (writer pod pelne read+write).
+/// The `DbError` stays in the chain, so a caller can tell an unavailable
+/// database from what a query answered.
 fn acquire(pool: &DbPool) -> Result<parking_lot::MutexGuard<'_, rusqlite::Connection>> {
     pool.write()
-        .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))
+        .map_err(|e| anyhow::Error::new(e).context("Błąd blokady bazy"))
 }
 
 /// Pooled read-only connection. Plain SELECT helpers use it so a list or lookup
 /// never queues behind the one process-wide writer mutex held by a slow write.
 fn acquire_read(pool: &DbPool) -> Result<crate::db::ReadGuard<'_>> {
     pool.read()
-        .map_err(|e| anyhow::anyhow!("Błąd połączenia odczytu: {}", e))
+        .map_err(|e| anyhow::Error::new(e).context("Błąd połączenia odczytu"))
 }
 
 /// Public connection handle for the baseline-adopt path, which drives its whole
@@ -7485,6 +7487,11 @@ pub(crate) fn addon_instance_changed_fields(
     let mut f = BTreeMap::new();
     f.insert("name".to_string(), field_string(&row.name));
     f.insert("display_name".to_string(), field_string(&row.display_name));
+    // After the catalog fix an owner can still deliberately type the package
+    // id. Distinguish that choice from a pending pre-migration capture.
+    if row.display_name == row.package_id {
+        f.insert("explicit_display_name".to_string(), FieldValue::Bool(true));
+    }
     f.insert("version".to_string(), field_string(&row.version));
     f.insert("package_id".to_string(), field_string(&row.package_id));
     f.insert(

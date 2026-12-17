@@ -23,6 +23,26 @@ use crate::protocol::value::Value;
 /// items in a short frame must fail on the missing items, not allocate first.
 const PREALLOC_MAX: usize = 64;
 
+/// `decode_with` of an optional field of a derived map (paired with
+/// `nil = "absent"`): an absent field has no key, so an explicit null is
+/// refused instead of being read as `None`.
+pub fn decode_present<'b, Ctx, T: Decode<'b, Ctx>>(
+    d: &mut Decoder<'b>,
+    ctx: &mut Ctx,
+) -> Result<Option<T>, DecodeError> {
+    if d.datatype()? == Type::Null {
+        return Err(DecodeError::message(
+            "explicit null; an absent field has no key",
+        ));
+    }
+    T::decode(d, ctx).map(Some)
+}
+
+/// `nil` of [`decode_present`]: a missing key is `None`.
+pub fn absent<T>() -> Option<Option<T>> {
+    Some(None)
+}
+
 /// Room to reserve for `n` items announced by a wire header.
 #[inline]
 pub fn prealloc(n: u64) -> usize {
@@ -105,11 +125,13 @@ pub fn count(required: u64, optional: &[bool]) -> u64 {
 }
 
 /// Reads one union map; `begin` returns the reader and the discriminant.
+/// `begin_struct` reads a struct map with the same rules, its fields keyed
+/// from 0.
 pub struct UnionReader<'d, 'b> {
     d: &'d mut Decoder<'b>,
     ty: &'static str,
     remaining: u64,
-    last: u8,
+    last: Option<u8>,
     /// Key read but not consumed yet (the caller asked for a lower one).
     pending: Option<u8>,
 }
@@ -130,11 +152,24 @@ impl<'d, 'b> UnionReader<'d, 'b> {
                 d,
                 ty,
                 remaining: len - 1,
-                last: 0,
+                last: Some(0),
                 pending: None,
             },
             discriminant,
         ))
+    }
+
+    pub fn begin_struct(d: &'d mut Decoder<'b>, ty: &'static str) -> Result<Self, DecodeError> {
+        let len = d.map()?.ok_or_else(|| {
+            DecodeError::message(format!("{ty}: indefinite-length map forbidden"))
+        })?;
+        Ok(Self {
+            d,
+            ty,
+            remaining: len,
+            last: None,
+            pending: None,
+        })
     }
 
     pub fn unknown_variant(&self, discriminant: u16) -> DecodeError {
@@ -153,10 +188,10 @@ impl<'d, 'b> UnionReader<'d, 'b> {
             return Ok(None);
         }
         let k = self.d.u8()?;
-        if k <= self.last {
+        if self.last.is_some_and(|last| k <= last) {
             return Err(self.invalid(format!("key {k} repeated or out of order")));
         }
-        self.last = k;
+        self.last = Some(k);
         self.remaining -= 1;
         self.pending = Some(k);
         Ok(Some(k))
@@ -205,12 +240,24 @@ impl<'d, 'b> UnionReader<'d, 'b> {
             .ok_or_else(|| self.invalid(format!("missing {name}")))
     }
 
-    /// A state value: null is a value here, not an absent field.
-    pub fn value(&mut self, key: u8, name: &str) -> Result<Value, DecodeError> {
+    /// A required field whose payload type decides about null: the key must
+    /// be present, and a null under it is whatever `T` makes of it (a
+    /// `Value::Null`, an `Option::None`), never an absent field.
+    pub fn present<C, T: Decode<'b, C>>(
+        &mut self,
+        key: u8,
+        name: &str,
+        ctx: &mut C,
+    ) -> Result<T, DecodeError> {
         if !self.take(key)? {
             return Err(self.invalid(format!("missing {name}")));
         }
-        Value::decode(self.d, &mut ())
+        T::decode(self.d, ctx)
+    }
+
+    /// A state value: null is a value here, not an absent field.
+    pub fn value(&mut self, key: u8, name: &str) -> Result<Value, DecodeError> {
+        self.present(key, name, &mut ())
     }
 
     /// A definite array of at most `max` items; `None` when the key is absent.

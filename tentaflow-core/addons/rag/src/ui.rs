@@ -379,6 +379,7 @@ fn build_shell() -> PanelShell {
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Always,
                 max_payload_bytes: None,
+                owner: None,
             },
             SlotDecl {
                 id: SLOT_WORKSPACE.into(),
@@ -387,6 +388,7 @@ fn build_shell() -> PanelShell {
                 cache_policy: CachePolicy::None,
                 visibility: SlotVisibility::Always,
                 max_payload_bytes: None,
+                owner: None,
             },
         ],
         initial_state: initial_state_entries(),
@@ -407,6 +409,8 @@ fn build_shell() -> PanelShell {
         i18n: None,
         shortcuts: Vec::new(),
         palette: None,
+        client: None,
+        client_unavailable: None,
     }
 }
 
@@ -660,6 +664,7 @@ fn sidebar_view() -> Component {
         disabled: None,
         loading: None,
         density: Density::Compact,
+        icon_position: None,
     }
     .into_component("sb-new")
     .expect("kodowanie Button new");
@@ -910,6 +915,7 @@ fn sidebar_create_card() -> Component {
         justify: FlexJustify::Start,
         children: vec![create, cancel],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("sb-create-actions")
     .expect("kodowanie Cluster create");
@@ -1030,6 +1036,7 @@ fn workspace_header() -> Component {
         justify: FlexJustify::Start,
         children: vec![name, doc_tag],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("ws-header-left")
     .expect("kodowanie Cluster header left");
@@ -1039,6 +1046,7 @@ fn workspace_header() -> Component {
         justify: FlexJustify::End,
         children: vec![graph_toggle, delete],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("ws-header-right")
     .expect("kodowanie Cluster header right");
@@ -1168,6 +1176,7 @@ fn chat_view() -> Component {
         // Pole tekstowe rosnie (box_grow), przycisk „Wyslij" zostaje staly po prawej;
         // bez zawijania, by pasek wejscia byl jednym spojnym rzedem przyklejonym na dole.
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("chat-input-bar")
     .expect("kodowanie Cluster input bar");
@@ -1223,6 +1232,7 @@ fn user_bubble(index: usize, content: &str) -> Component {
         justify: FlexJustify::End,
         children: vec![card],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(format!("msg-{index}"))
     .expect("kodowanie Cluster user bubble")
@@ -1307,6 +1317,7 @@ fn assistant_bubble(index: usize, body: Vec<Component>) -> Component {
         // Avatar staly, dymek rosnie - bez zawijania, by avatar nie odskakiwal pod tresc.
         children: vec![avatar, box_grow(&format!("msg-grow-{index}"), card)],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(format!("msg-{index}"))
     .expect("kodowanie Cluster assistant bubble")
@@ -1369,6 +1380,7 @@ fn cluster_between(id: &str, children: Vec<Component>) -> Component {
         // Naglowki sidebara/workspace nie moga sie zawijac - tytul i akcje zostaja
         // w jednym rzedzie nawet przy ciasnej szerokosci.
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("kodowanie Cluster between")
@@ -1383,6 +1395,7 @@ fn cluster_row_between(id: &str, children: Vec<Component>) -> Component {
         justify: FlexJustify::SpaceBetween,
         children,
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("kodowanie Cluster row")
@@ -1404,6 +1417,7 @@ fn box_grow(id: &str, child: Component) -> Component {
         align: None,
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(id)
     .expect("kodowanie Box grow")
@@ -1474,6 +1488,7 @@ fn body_text(id: &str, content: BindRef) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text")
@@ -1491,6 +1506,7 @@ fn strong_text(id: &str, content: BindRef) -> Component {
         max_lines: Some(1),
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text strong")
@@ -1506,6 +1522,7 @@ fn muted_caption(id: &str, content: BindRef) -> Component {
         max_lines: None,
         format: None,
         streaming: None,
+        highlights: None,
     }
     .into_component(id)
     .expect("kodowanie Text caption")
@@ -1575,6 +1592,7 @@ fn action_button(
         disabled: None,
         loading: None,
         density: Density::Default,
+        icon_position: None,
     }
     .into_component(id)
     .expect("kodowanie Button");
@@ -1694,6 +1712,7 @@ fn row_action(id: &str, label_key: &str, action_id: &str, tone: Tone) -> Compone
         disabled: None,
         loading: None,
         density: Density::Compact,
+        icon_position: None,
     }
     .into_component(id)
     .expect("kodowanie Button row-action");
@@ -1877,6 +1896,7 @@ fn doc_graph_template() -> Component {
         align: None,
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("dg")
     .expect("kodowanie Box graph cell")
@@ -1981,6 +2001,7 @@ fn graph_tab() -> Component {
         justify: FlexJustify::Start,
         children: vec![box_grow("graph-query-grow", query), explore],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("graph-explore-row")
     .expect("kodowanie Cluster graph explore");
@@ -2062,6 +2083,7 @@ fn conflicts_tab() -> Component {
         justify: FlexJustify::Start,
         children: vec![scan, resolve, merge],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component("conf-admin-row")
     .expect("kodowanie Stack admin");
@@ -2133,6 +2155,7 @@ fn conflicts_tab() -> Component {
         justify: FlexJustify::Start,
         children: vec![box_grow("conf-status-grow", status_select), refresh],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component("conf-filter-row")
     .expect("kodowanie Cluster conf filter");

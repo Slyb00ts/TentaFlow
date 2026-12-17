@@ -36,10 +36,8 @@ fn emit_header(out: &mut String) {
     // Alias shields generated ToValue bodies from the "property named like a
     // type" lookup problem (e.g. a variant class with a `Value` property).
     out.push_str("using TfValue = TentaFlow.Sdk.Components.Value;\n\n");
-    // The SDK exports this from `tentaflow_wire_rev`; Core refuses a module
-    // that returns anything else, so it must come from the spec, not by hand.
     out.push_str(
-        "/// <summary>Addon wire revision this SDK encodes (`tentaflow_wire_rev`); \
+        "/// <summary>Addon wire revision this SDK encodes (`tentaflow.wire_rev`); \
          Core refuses another.</summary>\n",
     );
     out.push_str("public static class AddonWire {\n");
@@ -769,6 +767,7 @@ mod tests {
                 "CollectionQuery.sort_presets",
                 "HandlerBackend.include_state",
                 "HandlerBoth.include_state",
+                "HandlerClient.include_state",
             ]
         );
         assert_eq!(kept, ["HandlerBackend.optimistic", "SidebarItem.children"]);

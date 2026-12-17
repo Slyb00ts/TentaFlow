@@ -16,11 +16,10 @@ use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::ui_v1::{self as ui, bound, lit, state_path};
 use tentaflow_addon_sdk::ui_v1::{
-    Badge, BadgeVariant, Card, CardVariant, Chip,
-    ChipVariant, Cluster, Component, DimensionToken, EmptyState, EmptyStateVariant, EventKind,
-    FilterChipDef, FilterChips, FilterChipsMode, Flex, FlexAlign, FlexDirection, FlexJustify,
-    FlexWrap, IconName, PatchOp, PatchOpKind, SearchBox, SearchVariant, ShadowToken, StateEntry,
-    Text, TextStyle, Tone, Value as CborValue, ValueFormat,
+    Badge, BadgeVariant, Card, CardVariant, Chip, ChipVariant, Cluster, Component, DimensionToken,
+    EmptyState, EmptyStateVariant, EventKind, FilterChipDef, FilterChips, FilterChipsMode, Flex,
+    FlexAlign, FlexDirection, FlexJustify, FlexWrap, IconName, PatchOp, PatchOpKind, SearchBox,
+    SearchVariant, ShadowToken, StateEntry, Text, TextStyle, Tone, Value as CborValue, ValueFormat,
 };
 use tentaflow_addon_sdk::{generate_stream_start, log, ui_stream_cancel, AbiError, LlmOptions};
 
@@ -77,9 +76,11 @@ pub(crate) fn search_hero_component() -> Component {
             placeholder: t("notes.search.placeholder"),
             debounce_ms: 300,
             variant: SearchVariant::Prominent,
-            shortcut_hint: Some("⏎".to_string()),
+            shortcut_hint: None,
             on_search_action_id: None,
             lane: None,
+            size: None,
+            icon: None,
         }
         .into_component("search-hero-box")
         .expect("SearchBox encode"),
@@ -120,6 +121,7 @@ pub(crate) fn search_hero_component() -> Component {
         selected: Some(bound(SP_RECENT)),
         removable: false,
         dot: None,
+        prefix: None,
     }
     .into_component("search-recent-chip")
     .expect("Chip encode");
@@ -131,6 +133,7 @@ pub(crate) fn search_hero_component() -> Component {
         justify: FlexJustify::Start,
         children: vec![chips, recent_chip],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component("search-filters")
     .expect("Cluster encode");
@@ -150,6 +153,7 @@ pub(crate) fn search_hero_component() -> Component {
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("search-hero")
     .expect("Box encode")
@@ -161,7 +165,11 @@ pub(crate) fn search_hero_component() -> Component {
 
 fn method_badge(id: &str, method: &Method) -> Component {
     let (tone, icon_name, label) = match method {
-        Method::Vector => (Tone::Primary, IconName::Sparkle, t("notes.search.method_vector")),
+        Method::Vector => (
+            Tone::Primary,
+            IconName::Sparkle,
+            t("notes.search.method_vector"),
+        ),
         Method::Graph { hops, .. } => (
             Tone::Info,
             IconName::Branch,
@@ -170,7 +178,11 @@ fn method_badge(id: &str, method: &Method) -> Component {
                 vec![("hops", ui::lit_value(CborValue::U64(u64::from(*hops))))],
             ),
         ),
-        Method::Text => (Tone::Neutral, IconName::FileText, t("notes.search.method_text")),
+        Method::Text => (
+            Tone::Neutral,
+            IconName::FileText,
+            t("notes.search.method_text"),
+        ),
     };
     Badge {
         variant: BadgeVariant::Soft,
@@ -205,6 +217,7 @@ fn snippet_component(id: &str, snippet: &[(String, bool)]) -> Component {
                 max_lines: None,
                 format: None,
                 streaming: None,
+                highlights: None,
             }
             .into_component(format!("{id}-w{i}"))
             .expect("Text encode")
@@ -216,6 +229,7 @@ fn snippet_component(id: &str, snippet: &[(String, bool)]) -> Component {
         justify: FlexJustify::Start,
         children: words,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("Cluster encode")
@@ -232,13 +246,13 @@ fn breadcrumb(id: &str, entity: &str, via: Option<&str>, result_title: &str) -> 
             selected: None,
             removable: false,
             dot: None,
+            prefix: None,
         }
         .into_component(nid)
         .expect("Chip encode")
     };
-    let arrow = |aid: String| {
-        crate::ui::text_c(&aid, lit("→"), TextStyle::Caption, Some(Tone::Muted))
-    };
+    let arrow =
+        |aid: String| crate::ui::text_c(&aid, lit("→"), TextStyle::Caption, Some(Tone::Muted));
     let mut children = vec![node(format!("{id}-e"), entity, Tone::Info)];
     if let Some(v) = via {
         children.push(arrow(format!("{id}-a1")));
@@ -252,6 +266,7 @@ fn breadcrumb(id: &str, entity: &str, via: Option<&str>, result_title: &str) -> 
         justify: FlexJustify::Start,
         children,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(id)
     .expect("Cluster encode")
@@ -285,6 +300,7 @@ fn result_card(
             style: ui::DateStyle::Medium,
         }),
         streaming: None,
+        highlights: None,
     }
     .into_component(format!("{id}-date"))
     .expect("Text encode");
@@ -312,6 +328,7 @@ fn result_card(
             ),
         ],
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component(format!("{id}-meta"))
     .expect("Cluster encode");
@@ -349,6 +366,7 @@ fn result_card(
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("{id}-left"))
     .expect("Box encode");
@@ -383,6 +401,7 @@ fn result_card(
         align: Some(FlexAlign::Stretch),
         justify: Some(FlexJustify::End),
         responsive: None,
+        collapse_priority: None,
     }
     .into_component(format!("{id}-barwrap"))
     .expect("Box encode");
@@ -401,6 +420,7 @@ fn result_card(
             ),
         ],
         wrap: Some(false),
+        overflow_indicator: None,
     }
     .into_component(format!("{id}-barrow"))
     .expect("Cluster encode");
@@ -428,7 +448,11 @@ fn result_card(
             order: None,
             hidden: None,
             width: Some(DimensionToken::Full),
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }]),
+        collapse_priority: None,
     }
     .into_component(format!("{id}-score"))
     .expect("Box encode");
@@ -464,6 +488,9 @@ fn result_card(
                 order: None,
                 hidden: None,
                 width: None,
+                hidden_unless: None,
+                sheet: None,
+                wrap: None,
             }]),
         }
         .into_component(format!("{id}-row"))
@@ -517,6 +544,7 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
             selected: None,
             removable: false,
             dot: Some(Tone::Primary),
+            prefix: None,
         }
         .into_component("ans-streaming")
         .expect("Chip encode"),
@@ -547,6 +575,7 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
         max_lines: None,
         format: None,
         streaming: Some(bound(SP_STREAMING)),
+        highlights: None,
     }
     .into_component("ans-body")
     .expect("Text encode");
@@ -575,6 +604,7 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
         justify: FlexJustify::Start,
         children: src_children,
         wrap: Some(true),
+        overflow_indicator: None,
     }
     .into_component("ans-sources")
     .expect("Cluster encode");
@@ -642,6 +672,7 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
             selected: None,
             removable: true,
             dot: None,
+            prefix: None,
         }
         .into_component("rail-narrow-active")
         .expect("Chip encode");
@@ -673,6 +704,7 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
                     selected: None,
                     removable: false,
                     dot: Some(crate::ui::entity_tone(&e.entity_type)),
+                    prefix: None,
                 }
                 .into_component(format!("rail-ent-{i}"))
                 .expect("Chip encode");
@@ -694,6 +726,7 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
                 justify: FlexJustify::Start,
                 children: chips,
                 wrap: Some(true),
+                overflow_indicator: None,
             }
             .into_component("rail-ent-chips")
             .expect("Cluster encode"),
@@ -763,7 +796,11 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
             order: None,
             hidden: None,
             width: Some(DimensionToken::Full),
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }]),
+        collapse_priority: None,
     }
     .into_component("search-rail")
     .expect("Box encode")
@@ -823,6 +860,7 @@ fn results_fragment(
         align: Some(FlexAlign::Stretch),
         justify: None,
         responsive: None,
+        collapse_priority: None,
     }
     .into_component("search-main")
     .expect("Box encode");
@@ -849,6 +887,9 @@ fn results_fragment(
             order: None,
             hidden: None,
             width: None,
+            hidden_unless: None,
+            sheet: None,
+            wrap: None,
         }]),
     }
     .into_component("search-layout")
@@ -868,6 +909,7 @@ fn results_fragment(
             align: Some(FlexAlign::Stretch),
             justify: None,
             responsive: None,
+            collapse_priority: None,
         }
         .into_component("search-root")
         .expect("Box encode"),
@@ -1069,7 +1111,10 @@ pub(crate) fn action_run_search(ctx: &UserCtx, params: &JsonValue) -> JsonValue 
 
 /// Scope chip change.
 pub(crate) fn action_search_scope(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let scope = params.get("chip_id").and_then(|v| v.as_str()).unwrap_or("all");
+    let scope = params
+        .get("chip_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("all");
     let scope = if matches!(scope, "all" | "mine" | "group" | "org") {
         scope
     } else {
@@ -1085,11 +1130,17 @@ pub(crate) fn action_search_scope(ctx: &UserCtx, params: &JsonValue) -> JsonValu
 
 /// Narrow results to notes connected to an entity (right rail).
 pub(crate) fn action_search_narrow(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    let entity_id = params.get("entity_id").and_then(|v| v.as_str()).unwrap_or("");
+    let entity_id = params
+        .get("entity_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     if entity_id.is_empty() {
         return json!({"ok": false, "error": "missing entity_id"});
     }
-    let name = params.get("entity_name").and_then(|v| v.as_str()).unwrap_or("");
+    let name = params
+        .get("entity_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let mut sess = crate::ui::load_session();
     sess.s_narrow = entity_id.to_string();
     sess.s_narrow_name = name.to_string();
@@ -1143,8 +1194,18 @@ pub(crate) fn action_search_narrow_clear(ctx: &UserCtx) -> JsonValue {
 
 #[cfg(test)]
 mod tests {
-    use super::{citation_label, recent_from_params};
+    use super::{citation_label, method_badge, recent_from_params, Method};
     use serde_json::json;
+    use tentaflow_sdk_spec::protocol::ui::walk::{validate_tree, TreeScope};
+
+    /// Result rows reach the browser in a slot fragment, which Core checks:
+    /// a method badge (a label, no count) must pass the spec's limits.
+    #[test]
+    fn method_badges_pass_the_fragment_check() {
+        for method in [Method::Vector, Method::Text] {
+            validate_tree(&method_badge("m", &method), TreeScope::Panel).expect("badge is valid");
+        }
+    }
 
     #[test]
     fn recent_filter_follows_the_chip_state_and_never_flips() {

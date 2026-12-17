@@ -23,4 +23,8 @@
     <None Include="golden/vectors.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The same [ServerFn] generator and server_fns.cbor step every C# addon
+       gets, so ServerFnTests check what an addon build produces. -->
+  <Import Project="../TentaFlow.Sdk/build/TentaFlow.ServerFns.targets" />
+
 </Project>

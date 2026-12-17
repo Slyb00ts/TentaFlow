@@ -31,7 +31,10 @@ pub fn random_bytes(n: usize) -> Result<Vec<u8>, NotesError> {
     if errno == 0 {
         Ok(buf)
     } else {
-        Err(NotesError::internal("id randomness", format!("random_get errno {errno}")))
+        Err(NotesError::internal(
+            "id randomness",
+            format!("random_get errno {errno}"),
+        ))
     }
 }
 

@@ -13,3 +13,24 @@ base64 = { workspace = true }
 tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 # minicbor - encode/decode wspoldzielonych struktur camera ABI.
 minicbor = { workspace = true, features = ["alloc", "derive"] }
+# #[client] / #[server]: per-function exports and descriptor elements.
+tentaflow-addon-macros = { workspace = true }
+
+# The client build draws randomness from the host (`random_bytes`) through
+# getrandom's custom backend, for dependencies that need it.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, optional = true }
+
+[features]
+# Builds client.wasm (wasm32-unknown-unknown): only the `tentaflow_client`
+# imports, no `alloc`/`dealloc`, `#[client]` handlers kept, `#[server]`
+# functions turned into server-call stubs.
+client = ["dep:getrandom"]
+
+[dev-dependencies]
+# tests/client_build.rs: the template built both ways, checked by the same
+# validator Core uses and run in wasmi.
+tentaflow-addon-wasm-check = { workspace = true }
+wasmparser = { workspace = true }
+wasm-encoder = { workspace = true }
+wasmi = { workspace = true }

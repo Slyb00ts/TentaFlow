@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/data-specialised-renderer.js
 // Description: Renderers for CalendarMonth (0x0223), Image (0x0224),
-// VisuallyHidden (0x0225), LiveRegionComponent (0x0226) - chunk 3.3d-15.
+// VisuallyHidden (0x0225), LiveRegionComponent (0x0226) and Icon (0x0227).
 //
 // CalendarMonth: static month view (7-column grid). month BindRef
 // "YYYY-MM", optional events_path (array of {date, tone?, label?}),
@@ -16,6 +16,10 @@
 // LiveRegionComponent: aria-live region with politeness, content BindRef,
 // visible bool, optional tone/icon/clear_after_ms. Auto-clear content
 // after timeout.
+//
+// Icon (0x0227): a standalone sprite icon or addon asset that row, card and
+// tab templates compose. Without a label it is decoration (aria-hidden);
+// with one it is an image named by that label.
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/specialised.rs.
 // =============================================================================
@@ -32,6 +36,7 @@ import {
 } from './data-chart-shared.js';
 import { renderIcon } from './icon-renderer.js';
 import { I18n } from '../i18n.js';
+import { checkLimits } from './ui-limits.js';
 
 // =============================================================================
 // CalendarMonth (0x0223)
@@ -266,9 +271,10 @@ export function parseAspectRatio(raw, ctx) {
   }
   if (raw.kind === 'custom') {
     if (keys.length !== 2 || !('ratio' in raw)) throw new TypeError(`${ctx}: custom requires exactly {kind, ratio}`);
-    if (typeof raw.ratio !== 'number' || !Number.isFinite(raw.ratio) || raw.ratio <= 0) {
-      throw new TypeError(`${ctx}.ratio must be finite > 0`);
+    if (typeof raw.ratio !== 'number' || !Number.isFinite(raw.ratio)) {
+      throw new TypeError(`${ctx}.ratio must be a finite number`);
     }
+    checkLimits('AspectRatio.Custom', { ratio: raw.ratio }, ctx);
     return String(raw.ratio);
   }
   throw new TypeError(`${ctx}: unknown AspectRatio kind '${raw.kind}'`);
@@ -317,7 +323,7 @@ function renderImage(component, ctx) {
     }
     img.src = src;
   };
-  apply();
+  ctx.effect(apply);
   ctx.registerCleanup(subscribeBindRef(srcBind, ctx.store, apply));
 
   if (clickable) {
@@ -432,7 +438,7 @@ function renderLiveRegion(component, ctx) {
       clearTimer = setTimeout(() => { contentEl.textContent = ''; }, clearAfterMs);
     }
   };
-  apply();
+  ctx.effect(apply);
   ctx.registerCleanup(subscribeBindRef(contentBind, ctx.store, apply));
   return wrapper;
 }
@@ -561,7 +567,7 @@ function renderZoneEditor(component, ctx) {
     current = [];
     draw();
   };
-  applyImage();
+  ctx.effect(applyImage);
   ctx.registerCleanup(subscribeBindRef(imageBind, ctx.store, applyImage));
   ctx.registerCleanup(subscribeBindRef(zonesBind, ctx.store, applyZones));
 
@@ -723,10 +729,42 @@ function renderZoneEditor(component, ctx) {
   return wrapper;
 }
 
+// =============================================================================
+// Icon (0x0227)
+// =============================================================================
+
+export const ICON_TAG = 0x0227;
+const ICON_FIELD_KEYS = new Set([0, 1]);
+
+function renderIconComponent(component, ctx) {
+  assertOnlyKnownFields(component.fields, ICON_FIELD_KEYS, 'Icon');
+  const glyph = ctx.readField(component.fields, 0);
+  if (glyph == null) throw new TypeError('Icon.glyph is required (IconRef)');
+  const labelBind = ctx.readField(component.fields, 1) ?? null;
+  if (labelBind != null) assertBindRef(labelBind, 'Icon.label');
+
+  const el = ctx.host ?? document.createElement('span');
+  el.classList.add('tf-icon-box');
+  el.replaceChildren(renderIcon(glyph, 'Icon.glyph'));
+  if (labelBind == null) {
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+  el.setAttribute('role', 'img');
+  const apply = () => {
+    const v = resolveBindRef(labelBind, ctx.store);
+    el.setAttribute('aria-label', v == null ? '' : String(v));
+  };
+  apply();
+  ctx.registerCleanup(subscribeBindRef(labelBind, ctx.store, apply));
+  return el;
+}
+
 export function registerDataSpecialisedRenderers() {
   if (!lookupComponentRenderer(CALENDAR_MONTH_TAG)) registerComponentRenderer(CALENDAR_MONTH_TAG, renderCalendarMonth);
   if (!lookupComponentRenderer(IMAGE_TAG)) registerComponentRenderer(IMAGE_TAG, renderImage);
   if (!lookupComponentRenderer(VISUALLY_HIDDEN_TAG)) registerComponentRenderer(VISUALLY_HIDDEN_TAG, renderVisuallyHidden);
   if (!lookupComponentRenderer(ZONE_EDITOR_TAG)) registerComponentRenderer(ZONE_EDITOR_TAG, renderZoneEditor);
   if (!lookupComponentRenderer(LIVE_REGION_TAG)) registerComponentRenderer(LIVE_REGION_TAG, renderLiveRegion);
+  if (!lookupComponentRenderer(ICON_TAG)) registerComponentRenderer(ICON_TAG, renderIconComponent);
 }

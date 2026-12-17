@@ -305,9 +305,11 @@ test('Grid renders GridChild with col_span, row_span, col_start, align_self', ()
     ])
   );
   const ch = el.querySelector('[data-testid="gc"]');
-  assertEq(ch.style.gridColumn, 'span 2');
-  assertEq(ch.style.gridRow, 'span 1');
-  assertEq(ch.style.gridColumnStart, '2');
+  // One shorthand per axis: a longhand start written after it would reset
+  // the span in Chromium (happy-dom does not model that, so the exact
+  // strings are what is checked here).
+  assertEq(ch.getAttribute('style').match(/grid-column:[^;]*/)[0], 'grid-column: 2 / span 2');
+  assertEq(ch.getAttribute('style').match(/grid-row:[^;]*/)[0], 'grid-row: auto / span 1');
   assertEq(ch.style.alignSelf, 'center');
   assertEq(ch.style.justifySelf, 'space-around');
 });

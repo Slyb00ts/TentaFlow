@@ -90,6 +90,8 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
     (
         "protocol::ui::panel",
         &[
+            "ClientModuleRef",
+            "ClientUnavailable",
             "CloseReason",
             "PanelClose",
             "PanelError",
@@ -98,6 +100,9 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
             "PanelReady",
             "PanelReset",
             "PanelShell",
+            "PersistField",
+            "PersistShape",
+            "ServerFnInfo",
             "I18nTable",
             "TemplateDecl",
             "TextTable",
@@ -111,7 +116,15 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
     ),
     (
         "protocol::ui::slot",
-        &["CachePolicy", "SlotDecl", "SlotDefault", "SlotSemantics", "SlotVisibility", "StateEntry"],
+        &[
+            "CachePolicy",
+            "SlotDecl",
+            "SlotDefault",
+            "SlotOwner",
+            "SlotSemantics",
+            "SlotVisibility",
+            "StateEntry",
+        ],
     ),
     ("protocol::ui::slot_msg", &["SlotClear", "SlotContent", "SlotHide", "SlotShow"]),
     (

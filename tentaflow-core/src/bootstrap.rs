@@ -872,6 +872,14 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         ));
 
+        // Bytes of deleted addon files leave this node with its own sweep;
+        // fetches of files held elsewhere run on this runtime.
+        crate::addon::files::fetch::install_runtime(tokio::runtime::Handle::current());
+        crate::addon::files::gc::spawn_sweeper(
+            self.db.clone(),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
         // Without a running mesh nothing refreshes the local node's live
         // metrics: the heartbeat sender does it only while broadcasting.
         if mesh.and_then(|m| m.quic_mesh.as_ref()).is_none() {
@@ -952,6 +960,19 @@ impl CoreNode {
         mesh: Option<MeshPipelineHandles>,
         mesh_timeout: Option<Duration>,
     ) {
+        // Collab rooms write what was typed in the last batch window and
+        // hand pending materializations to their addons, which must still
+        // run for that. Bounded, so a stuck addon never hangs shutdown.
+        match tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::task::spawn_blocking(|| crate::collab::global().shutdown()),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!("collab flush on shutdown: {}", e),
+            Err(_) => warn!("collab flush on shutdown timed out"),
+        }
         // Cancels the service tick loops and breaks the Arc<AddonManager>
         // cycle held by the event dispatcher; without it the process does not
         // exit.

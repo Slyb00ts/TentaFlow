@@ -95,11 +95,47 @@ export class UiFreshness {
     // `waiting` is the Set of unacknowledged intents the touch outlives.
     this._localSlots = new Map();
     this._localPaths = [];
+    // Highest panel epoch seen on this connection. Core counts epochs per
+    // process from 1, so a restarted Core legitimately goes below what an
+    // earlier connection gave; only within one connection must they rise.
+    this._epochFloor = null;
   }
 
-  /// A new connection starts its msg_id sequence over.
+  /// A copy whose touches start as these and change alone: a Batch is
+  /// checked against it, so a Batch that is skipped or refused leaves the
+  /// gate as it was. The applied Batch writes its touches as it applies; one
+  /// that rolls back resyncs, and the new shell starts every touch over.
+  fork() {
+    const copy = new UiFreshness({ resync: this._resync });
+    copy._expectedMsgId = this._expectedMsgId;
+    copy._slotTouches = new Map(this._slotTouches);
+    copy._pathTouches = new Map(this._pathTouches);
+    copy._floor = this._floor;
+    copy._localSlots = new Map(this._localSlots);
+    copy._localPaths = [...this._localPaths];
+    copy._epochFloor = this._epochFloor;
+    return copy;
+  }
+
+  /// A new connection starts its msg_id sequence and its epoch bound over.
   beginConnection() {
     this._expectedMsgId = null;
+    this._epochFloor = null;
+  }
+
+  /// Whether a PanelShell's epoch is above every epoch of the panel seen on
+  /// this connection (which open it answers is decided by its intent). Core
+  /// registers one shell per epoch, so an equal epoch is never admitted.
+  admitsShellEpoch(epoch) {
+    const e = toSeq(epoch);
+    if (e === null || e === 0n) return false;
+    return this._epochFloor === null || e > this._epochFloor;
+  }
+
+  /// Records an epoch of the panel seen on this connection.
+  noteEpoch(epoch) {
+    const e = toSeq(epoch);
+    if (e !== null && (this._epochFloor === null || e > this._epochFloor)) this._epochFloor = e;
   }
 
   /// Forgets every touch: a new PanelShell starts a new panel epoch whose
