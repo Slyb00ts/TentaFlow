@@ -1233,6 +1233,18 @@ wersję.
 - **Tryb `external`.** Administrator uruchamia skrypt z „Pokaż skrypt SQL”.
   Node niczego nie zmienia. Przy połączeniu sprawdza, co zastał, a utrzymanie co
   godzinę tylko patrzy i zgłasza brak jutrzejszej partycji (`partition_missing`).
+- **Nazwy w schemacie.** Statystyki potrzebują nazw `traffic_minute`,
+  `traffic_hour`, `traffic_stats_minute`, `traffic_stats_hour` i ich
+  `_default`. Swoją tabelę rozpoznają po układzie, nie po nazwie: tabela
+  partycjonowana zakresem według jednej kolumny `bucket_ms` typu `bigint`, z
+  wszystkimi kolumnami statystyk. Tabeli innego układu pod tymi nazwami (np.
+  dziennika komunikatów nazwanego `traffic_stats_minute`) nigdy nie przenoszą,
+  nie zmieniają jej nazwy i jej nie usuwają, tylko odmawiają schematu (sekcja
+  „Nazwa statystyk zajęta przez inną tabelę”). Nowy mostek dziennika nie
+  przyjmie tabeli o tych nazwach, o nazwie od nich pochodnej (np.
+  `traffic_minute_default`) ani `schema_version` (odmowa zapisu
+  `table_reserved`, także przy zmianie schematu albo tabeli). Mostek, który już
+  pisze do takiej tabeli, działa dalej.
 
 ### Skrypt trybu zewnętrznego
 
@@ -1264,11 +1276,13 @@ wersję.
   izolacji (`READ COMMITTED`), nie wewnątrz otwartej transakcji klienta.
 - Najpierw bierze blokadę doradczą statystyk schematu, tę samą, którą nody biorą
   przy zakładaniu partycji i przenoszeniu schematu. Potem odmawia schematu
-  nowszego układu (SQLSTATE `TFS01`), zanim cokolwiek zmieni.
-- Tabele układu 1 (`traffic_stats_minute`, `traffic_stats_hour`) przechodzą pod
-  nowe nazwy razem z wierszami, partycjami i indeksem. Pod starymi nazwami
-  zostają tabele bez kolumn, więc node starszej wersji niczego z nich nie odczyta
-  i niczego do nich nie zapisze. Przed przeniesieniem skrypt blokuje starą
+  nowszego układu (SQLSTATE `TFS01`), zanim cokolwiek zmieni, a następnie
+  schematu, w którym nazwę statystyk zajmuje cudza tabela (SQLSTATE `TFS03`).
+- Tabele układu 1 (`traffic_stats_minute`, `traffic_stats_hour`) rozpoznaje po
+  układzie, nie po nazwie, i przenosi pod nowe nazwy razem z wierszami,
+  partycjami i indeksem. Pod starymi nazwami zostają tabele bez kolumn, więc
+  node starszej wersji niczego z nich nie odczyta i niczego do nich nie
+  zapisze. Przed przeniesieniem skrypt blokuje starą
   tabelę: partycja dołączona w tym czasie przez inne zadanie przechodzi razem z
   nią. Każda partycja musi być w schemacie swojej tabeli i obejmować dokładnie
   dzień UTC, którego datę ma w nazwie (albo być partycją DEFAULT
@@ -1323,6 +1337,7 @@ wersję.
 | `permission_denied` | Tabele są, ale rola mostka nie ma któregoś z praw z listy wyżej, np. nie odczyta układu (`SELECT (version)`) | Uruchomić skrypt tej wersji. |
 | `stats_schema_newer` | Schemat zapisała nowsza wersja | Zaktualizować node. |
 | `stats_schema_conflict` | Schematu ta wersja sama nie przeniesie. Nic nie zostało zmienione | Uruchomić skrypt: kończy się błędem `TFS02` z opisem i podpowiedzią. Dalej sekcja „Odmowa TFS02”. |
+| `stats_name_taken` | Nazwę potrzebną statystykom zajmuje tabela, która nie jest tabelą statystyk (np. dziennik komunikatów o takiej nazwie). Nic nie zostało zmienione | Sekcja „Nazwa statystyk zajęta przez inną tabelę”. Niczego nie usuwać. |
 | `stats_maintenance_failed` ze szczegółem `partition:partition_mismatch` | Partycja nowej tabeli nie jest dniem UTC ze swojej nazwy (inny schemat, inny zakres, data, której nie ma). Utrzymanie jej nie usuwa i nie liczy jako dnia | Zmienić nazwę albo zakres zadania, które ją założyło. Dane w niej zostają. |
 
 Błędy skryptu:
@@ -1331,7 +1346,30 @@ Błędy skryptu:
 |---|---|
 | `TFS01` | Schemat nowszego układu. Nic nie zostało zmienione. Zaktualizować nody i użyć skryptu nowszej wersji. |
 | `TFS02` | Schemat, którego skrypt sam nie przeniesie. Nic nie zostało zmienione. Sekcja „Odmowa TFS02”. |
+| `TFS03` | Nazwę potrzebną statystykom zajmuje cudza tabela, komunikat ją wymienia. Nic nie zostało zmienione. Sekcja „Nazwa statystyk zajęta przez inną tabelę”. |
 | `42501` | Rola mostka nie dostałaby któregoś z praw, bo wykonawca nie może go nadać. Nic nie zostało zmienione. Wykonawca jak w „Kto go uruchamia”. |
+
+### Nazwa statystyk zajęta przez inną tabelę
+
+Skrypt kończy się błędem `TFS03`, a node zgłasza `stats_name_taken`, gdy w
+schemacie statystyk jedną z ich nazw (`traffic_minute`, `traffic_hour`,
+`traffic_stats_minute`, `traffic_stats_hour` albo ich `_default`) zajmuje
+tabela, która nie ma układu statystyk, np. dziennik komunikatów nazwany
+`traffic_stats_minute`. Komunikat skryptu wymienia tę tabelę. Nic nie zostało
+zmienione. Statystyki nigdy nie przenoszą, nie zmieniają nazwy i nie usuwają
+cudzej tabeli, a w schemacie nie ma ich obiektów do usunięcia, więc procedury
+z sekcji „Odmowa TFS02” tu nie stosować. Do wyboru:
+
+- Statystyki w innym schemacie: w Statystyki → Ustawienia wybrać połączenie
+  (mostek dziennika) z innym schematem i uruchomić skrypt statystyk dla tego
+  schematu.
+- Inna nazwa tamtej tabeli. Dla dziennika komunikatów to nazwa tabeli w
+  ustawieniach jego mostka: dziennik zaczyna wtedy pisać do nowej tabeli, a
+  dotychczasowa zostaje z danymi pod starą nazwą, dopóki administrator jej nie
+  przeniesie albo nie usunie.
+
+Mostek dziennika, który już pisze do tabeli pod nazwą statystyk, działa dalej
+bez zmian. Nie da się tylko trzymać statystyk w jego schemacie.
 
 ### Odmowa TFS02
 
@@ -1340,55 +1378,139 @@ bazie (decyzja 15 planu TB-05). Schemat, którego skrypt nie przenosi, zostawił
 wersja testowa albo ręczna zmiana, np. historia pod starą i nową nazwą, tabela
 godzin przeniesiona, a minut nie, partycja w innym schemacie albo o zakresie
 innego dnia. Takiego schematu się nie naprawia. Statystyki w nim usuwa się i
-zakłada od nowa:
+zakłada od nowa.
+
+Procedura usuwa tylko to, co rozpoznaje jako statystyki:
+
+- tabelę `traffic_minute`, `traffic_hour`, `traffic_stats_minute` albo
+  `traffic_stats_hour`, która ma układ statystyk: jest partycjonowana zakresem
+  według jednej kolumny `bucket_ms` typu `bigint` i ma wszystkie kolumny
+  statystyk. PostgreSQL usuwa razem z nią tabele do niej przyłączone, czyli jej
+  partycje, także te w innych schematach;
+- tabelę bez kolumn pod starą nazwą (`traffic_stats_minute`,
+  `traffic_stats_hour` i ich `_default`), którą zostawia przeniesienie układu
+  1;
+- ujemne wpisy w `schema_version` (wersje statystyk).
+
+Nie usuwa tabeli innego układu, nawet pod nazwą statystyk (np. dziennika
+komunikatów nazwanego `traffic_stats_minute`), ani samodzielnej tabeli o nazwie
+partycji statystyk (`<tabela>_pYYYYMMDD`, `<tabela>_default`), która nie jest
+przyłączona do tabeli statystyk. Nie zmienia dodatnich wpisów w
+`schema_version` (wersji dziennika). Gdy tabela pod nazwą statystyk ma klucz
+`bucket_ms bigint` albo wszystkie kolumny statystyk, ale nie oba naraz, nie
+wiadomo, czym jest: procedura przerywa wtedy transakcję bez zmian, a
+administrator sprawdza tę tabelę ręcznie.
 
 1. Zatrzymać każdy node, który zapisuje statystyki do tego schematu (miejsce
    zapisu PostgreSQL z tym mostkiem), i zadania, które zakładają partycje
    statystyk.
-2. Sprawdzić, co zostanie usunięte. Na liście są tylko tabele statystyk i ich
-   partycje, nigdy tabele dziennika:
+2. Sprawdzić, co procedura zrobi z każdą tabelą pod nazwą statystyk. Kolumna
+   `reset`: `drop ...` usunie, `keep ...` zostawi, `abort ...` przerwie
+   transakcję:
 
    ```sql
-   SELECT c.relname, n.nspname, c.relkind, p.relname AS partycja_tabeli
-   FROM pg_class c
-   JOIN pg_namespace n ON n.oid = c.relnamespace
-   LEFT JOIN pg_inherits i ON i.inhrelid = c.oid
-   LEFT JOIN pg_class p ON p.oid = i.inhparent
-   WHERE c.relkind IN ('r', 'p')
-     AND ((n.nspname = '<schemat>' AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$')
-       OR p.oid IN (SELECT t.oid FROM pg_class t JOIN pg_namespace tn ON tn.oid = t.relnamespace
-                    WHERE tn.nspname = '<schemat>' AND t.relname ~ '^traffic_(stats_)?(minute|hour)$'))
-   ORDER BY 1;
+   WITH statistics(cols) AS (
+     VALUES (ARRAY['org_id text', 'instance_id text', 'kind text', 'subject text', 'node_id text',
+                   'bucket_ms bigint', 'calls bigint', 'records bigint', 'errors bigint', 'bytes bigint',
+                   'size_max bigint', 'dur_sum_us bigint', 'dur_max_us bigint', 'size_hist bytea',
+                   'dur_hist bytea', 'hist_version smallint', 'shipped_at timestamp with time zone'])
+   ), candidate AS (
+     SELECT c.oid, c.relname::text AS tbl, c.relkind,
+            (SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+               FROM pg_partitioned_table pt
+               JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[0]
+              WHERE pt.partrelid = c.oid AND pt.partstrat = 'r' AND pt.partnatts = 1) AS part_key,
+            ARRAY(SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                    FROM pg_attribute a
+                   WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS cols
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '<schemat>' AND NOT c.relispartition
+        AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$'
+   ), verdict AS (
+     SELECT t.oid, CASE
+              WHEN t.tbl ~ '^traffic_(stats_)?(minute|hour)$' AND t.part_key = 'bucket_ms bigint'
+                   AND t.cols @> s.cols THEN 'drop with its partitions'
+              WHEN t.tbl ~ '^traffic_stats_(minute|hour)(_default)?$' AND t.relkind = 'r'
+                   AND cardinality(t.cols) = 0 THEN 'drop (a table without columns)'
+              WHEN t.tbl ~ '^traffic_(stats_)?(minute|hour)$'
+                   AND (t.part_key = 'bucket_ms bigint' OR t.cols @> s.cols) THEN 'abort: check it by hand'
+              ELSE 'keep: not a table of the statistics'
+            END AS reset
+       FROM candidate t CROSS JOIN statistics s
+   ), listed AS (
+     SELECT v.oid, v.reset FROM verdict v
+     UNION ALL
+     SELECT i.inhrelid, 'drop as a partition of ' || v.oid::regclass::text
+       FROM verdict v JOIN pg_inherits i ON i.inhparent = v.oid
+      WHERE v.reset = 'drop with its partitions'
+   )
+   SELECT n.nspname::text AS schema_name, c.relname::text AS table_name, l.reset
+     FROM listed l JOIN pg_class c ON c.oid = l.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+    ORDER BY 1, 2;
    ```
 
-3. Jako właściciel tabel statystyk, w jednej transakcji: blokada doradcza
-   statystyk, usunięcie tabel `traffic_minute`, `traffic_hour`,
-   `traffic_stats_minute`, `traffic_stats_hour` z ich partycjami (także
-   pozostałych pod tymi nazwami tabel bez kolumn) i wpisów statystyk w
-   `schema_version` (ujemne wersje):
+3. Uruchomić jedną transakcję: blokada doradcza statystyk, usunięcie tego, co
+   podgląd oznaczył `drop`, i ujemnych wpisów w `schema_version`. Rola, która
+   ją uruchamia, potrzebuje:
+   - własności tabel, które usuwa (tabel statystyk i tabel bez kolumn).
+     Partycje PostgreSQL usuwa razem z ich tabelą bez osobnego sprawdzania
+     praw;
+   - `USAGE` na schemacie;
+   - `DELETE` oraz `SELECT (version)` (albo `SELECT`) na
+     `<schemat>.schema_version`: warunek `version < 0` czyta tę kolumnę. Gdy
+     tabela należy do właściciela dziennika, nadaje je on, np.
+     `GRANT SELECT (version), DELETE ON "<schemat>".schema_version TO <rola>`.
+
+   Najprościej: rola, która uruchomiła skrypt statystyk, z tymi prawami do
+   `schema_version`.
 
    ```sql
    BEGIN;
    SELECT pg_advisory_xact_lock(hashtext('<schemat>.traffic_stats'));
    DO $$
-   DECLARE t record;
+   DECLARE
+     statistics CONSTANT text[] := ARRAY['org_id text', 'instance_id text', 'kind text', 'subject text',
+       'node_id text', 'bucket_ms bigint', 'calls bigint', 'records bigint', 'errors bigint', 'bytes bigint',
+       'size_max bigint', 'dur_sum_us bigint', 'dur_max_us bigint', 'size_hist bytea', 'dur_hist bytea',
+       'hist_version smallint', 'shipped_at timestamp with time zone'];
+     tbl text; rel oid; rel_kind "char"; part_key text; cols text[];
    BEGIN
-     FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-              WHERE n.nspname = '<schemat>' AND c.relkind IN ('r', 'p')
-                AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$'
-     LOOP
-       EXECUTE format('DROP TABLE IF EXISTS %I.%I', '<schemat>', t.relname);
+     FOREACH tbl IN ARRAY ARRAY['traffic_minute', 'traffic_stats_minute', 'traffic_stats_minute_default',
+                                'traffic_hour', 'traffic_stats_hour', 'traffic_stats_hour_default'] LOOP
+       SELECT c.oid, c.relkind INTO rel, rel_kind
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = '<schemat>' AND c.relname = tbl AND NOT c.relispartition;
+       CONTINUE WHEN NOT FOUND;
+       SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod) INTO part_key
+         FROM pg_partitioned_table pt
+         JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[0]
+        WHERE pt.partrelid = rel AND pt.partstrat = 'r' AND pt.partnatts = 1;
+       cols := ARRAY(SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                       FROM pg_attribute a
+                      WHERE a.attrelid = rel AND a.attnum > 0 AND NOT a.attisdropped);
+       IF tbl !~ '_default$' AND part_key = 'bucket_ms bigint' AND cols @> statistics THEN
+         RAISE NOTICE 'dropping % with its partitions', rel::regclass;
+         EXECUTE format('DROP TABLE %s', rel::regclass);
+       ELSIF tbl ~ '^traffic_stats_' AND rel_kind = 'r' AND cardinality(cols) = 0 THEN
+         RAISE NOTICE 'dropping % (a table without columns)', rel::regclass;
+         EXECUTE format('DROP TABLE %s', rel::regclass);
+       ELSIF tbl !~ '_default$' AND (part_key = 'bucket_ms bigint' OR cols @> statistics) THEN
+         RAISE EXCEPTION '% looks like a table of the statistics but is not one: check it by hand; nothing was dropped', rel::regclass;
+       ELSE
+         RAISE NOTICE 'keeping %: not a table of the statistics', rel::regclass;
+       END IF;
      END LOOP;
    END $$;
-   DELETE FROM <schemat>.schema_version WHERE version < 0;
+   DELETE FROM "<schemat>".schema_version WHERE version < 0;
    COMMIT;
    ```
 
    Dziennik zostaje bez zmian: jego tabela, partycje, widok `<tabela>_json` i
-   jego wpis w `schema_version` (dodatnia wersja). Nie używać `CASCADE`. Gdy
-   `DROP` odmawia z powodu własnego obiektu zależnego (np. widoku na tabeli
-   statystyk), usunąć najpierw ten obiekt. Cała transakcja cofa się wtedy bez
-   zmian.
+   jego wpis w `schema_version` (dodatnia wersja), także gdy nosi nazwę
+   statystyk. Nie używać `CASCADE` i nie usuwać obiektów dziennika. Gdy
+   `DROP` odmawia z powodu obiektu zależnego od tabeli statystyk (np. własnego
+   widoku na niej), cała transakcja cofa się bez zmian. Taki obiekt należy do
+   administratora, który decyduje, co z nim zrobić.
 4. W trybie `external` uruchomić skrypt ponownie. W trybie `managed` nody same
    założą schemat przy pierwszym połączeniu.
 5. Uruchomić nody.
@@ -1403,6 +1525,13 @@ zakres ze wspólnej bazy, więc tej historii nie pokaże. Node, którego nie
 zatrzymano, traci razem z historią to, co wysłał przed usunięciem. To, co
 próbuje wysłać później, czeka w jego pliku (`table_missing`) i idzie do bazy po
 ponownym uruchomieniu skryptu.
+
+**Tabele, których procedura nie usuwa.** Samodzielna tabela o nazwie partycji
+statystyk (np. odłączona partycja `traffic_minute_default` albo tabela
+`traffic_minute_pYYYYMMDD`, gdy partycja tego dnia leży w innym schemacie)
+zostaje z danymi. Podgląd pokazuje ją jako `keep`. Gdy skrypt po procedurze
+nadal odmawia z jej powodu, administrator sprawdza, co zawiera, i sam zmienia
+jej nazwę albo ją usuwa.
 
 **Partycja o innej nazwie.** Gdy jedynym powodem odmowy jest nazwa partycji
 starej tabeli, a partycja obejmuje dokładnie jeden dzień UTC w schemacie swojej

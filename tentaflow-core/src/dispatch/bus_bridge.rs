@@ -209,6 +209,16 @@ fn check_config(config: &BridgeConfig) -> Result<(), ProtocolError> {
     })
 }
 
+/// A journal may not take a table under a name of the traffic statistics; one
+/// that already writes to such a table keeps it (`journal::check_table_name`).
+fn check_journal_table(
+    config: &BridgeConfig,
+    previous: Option<&BridgeConfig>,
+) -> Result<(), ProtocolError> {
+    journal::check_table_name(config, previous)
+        .map_err(|e| invalid(format!("{}: {} ({})", e.field, e.message, e.code)))
+}
+
 fn json_text(map: &Map<String, Value>) -> String {
     if map.is_empty() {
         String::new()
@@ -1539,6 +1549,7 @@ pub(super) async fn bridge_create_v1(
     })
     .await?;
     let config = config_from_wire(&wire, &default_environment)?;
+    check_journal_table(&config, None)?;
     let confirmed = check_unencrypted_confirmed(&config, None, confirm_unencrypted)?;
     require_new_rights(ctx, &g, &[], &config.routes).await?;
     require_content_rules(ctx, &g, None, &[], &config).await?;
@@ -1718,8 +1729,9 @@ pub(super) async fn bridge_update_v1(
         )));
     }
     let config = config_from_wire(&wire, &row.environment)?;
-    let confirmed =
-        check_unencrypted_confirmed(&config, Some(&config_of_row(&row)?), confirm_unencrypted)?;
+    let stored = config_of_row(&row)?;
+    check_journal_table(&config, Some(&stored))?;
+    let confirmed = check_unencrypted_confirmed(&config, Some(&stored), confirm_unencrypted)?;
     let (_, secrets_cleared) =
         apply_config(ctx, &g, &row, config, expected_updated_at_ms, confirmed).await?;
     Ok(BusPayload::BridgeUpdateResponse {

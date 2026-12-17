@@ -15123,6 +15123,7 @@
         "table_missing": "The statistics tables are missing in the database. Run the prepared SQL script.",
         "stats_schema_newer": "The statistics tables were made by a newer version. Update this node.",
         "stats_schema_conflict": "The statistics tables in the database are not in a layout this version moves on its own (for example, an interrupted migration left data under both the old and the new names). Nothing was changed. The SQL script says what to repair.",
+        "stats_name_taken": "In the schema of the statistics another table (for example a message journal of that name) holds a name the statistics need. The statistics never move, rename or drop a table that is not theirs. Nothing was changed. Choose a connection with another schema for the statistics, or give that table another name.",
         "partition_missing": "The database has no partition for the next day. Run the maintenance script.",
         "stats_maintenance_failed": "Maintenance of the statistics tables in the database failed.",
         "buffer_overrun": "The database was away longer than the buffer can hold. The oldest unsent statistics were lost.",
@@ -20706,7 +20707,8 @@
       "invalid": {
         "in_qos2_unsupported": "An inbound route does not support the confirmation \"exactly once\".",
         "route_id_required": "The route has no identifier. Refresh the page.",
-        "full_content_topic_mismatch": "The confirmation to store the full content names another topic than the route. Confirm it again."
+        "full_content_topic_mismatch": "The confirmation to store the full content names another topic than the route. Confirm it again.",
+        "table_reserved": "This table name belongs to the traffic statistics (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version and names made from them, such as traffic_minute_default). Choose another name for the journal table."
       },
       "server_says": "The server says: {detail}",
       "topic_used_by_bridge": "Topic {topic} cannot be deleted: it has a route in bridge {bridge}. Remove the route first.",

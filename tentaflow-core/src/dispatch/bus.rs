@@ -8096,6 +8096,128 @@ mod tests {
             .expect("back to the files");
     }
 
+    /// Round 6 review, B1: the statistics refuse a schema where another table
+    /// holds a name they need, so a PostgreSQL journal may not take one (nor
+    /// `schema_version`, nor a name made from one), on a new bridge or by a
+    /// change of its schema or table. A journal that already writes to such a
+    /// table (stored by an earlier build) keeps it through a change of
+    /// something else.
+    #[tokio::test]
+    async fn a_journal_may_not_take_a_name_of_the_traffic_statistics_one_that_has_it_keeps_it() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (admin, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let endpoint = |schema: &str, table: &str, retention: u32| {
+            format!(
+                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","schema":"{schema}","table":"{table}","retention_days":{retention}}}"#
+            )
+        };
+        let journal = |name: String, endpoint: String| {
+            let mut wire = bridge_wire(&name, &topic);
+            wire.kind = "message_log".to_string();
+            wire.endpoint_json = endpoint;
+            wire.auth_json = r#"{"mechanism":"scram_sha_256","username":"journal"}"#.to_string();
+            wire.routes[0].external_json = "{}".to_string();
+            wire
+        };
+        let reserved = |result: Result<BusPayload, ProtocolError>, label: &str| {
+            let error = result.expect_err(label);
+            assert!(
+                error.message.starts_with("bus.bridge_invalid")
+                    && error.message.contains("table: ")
+                    && error.message.ends_with("(table_reserved)"),
+                "{label}: {}",
+                error.message
+            );
+        };
+        for table in [
+            "traffic_minute",
+            "traffic_hour",
+            "traffic_stats_minute",
+            "traffic_stats_hour",
+            "schema_version",
+            "traffic_minute_default",
+            "traffic_stats_hour_p20261217",
+        ] {
+            reserved(
+                bridge::bridge_create_v1(
+                    &admin,
+                    inst,
+                    journal(format!("r-{}", &tag[..8]), endpoint("tentabus", table, 30)),
+                    false,
+                )
+                .await,
+                table,
+            );
+        }
+        let created = detail_of_response(
+            bridge::bridge_create_v1(
+                &admin,
+                inst,
+                journal(
+                    format!("j-{}", &tag[..8]),
+                    endpoint("tentabus", "traffic_minutes", 30),
+                ),
+                false,
+            )
+            .await
+            .expect("a name the statistics do not need"),
+        );
+
+        // An earlier build stored the journal under a name of the statistics.
+        let stored = endpoint("tentabus", "traffic_stats_minute", 30);
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE bus_bridges SET endpoint_json = ?1 WHERE bridge_id = ?2",
+                rusqlite::params![stored, created.bridge_id],
+            )
+            .unwrap();
+        let update = |endpoint: String, updated_at_ms: i64| {
+            let mut wire = created.config.clone();
+            wire.endpoint_json = endpoint;
+            bridge::bridge_update_v1(
+                &admin,
+                inst,
+                created.bridge_id.clone(),
+                wire,
+                updated_at_ms,
+                false,
+            )
+        };
+        reserved(
+            update(
+                endpoint("other", "traffic_stats_minute", 30),
+                created.updated_at_ms,
+            )
+            .await,
+            "the same table in another schema is a new table",
+        );
+        reserved(
+            update(
+                endpoint("tentabus", "traffic_hour", 30),
+                created.updated_at_ms,
+            )
+            .await,
+            "another name of the statistics",
+        );
+        let kept = detail_of_response(
+            update(
+                endpoint("tentabus", "traffic_stats_minute", 7),
+                created.updated_at_ms,
+            )
+            .await
+            .expect("the journal keeps the table it writes to"),
+        );
+        let saved: serde_json::Value = serde_json::from_str(&kept.config.endpoint_json).unwrap();
+        assert_eq!(saved["table"], "traffic_stats_minute");
+        assert_eq!(saved["retention_days"], 7);
+    }
+
     /// The four rows, the recording switch and the audit entry are one write:
     /// when the fourth row or the audit entry cannot be written, every value
     /// stays as it was and nothing is recorded as changed.

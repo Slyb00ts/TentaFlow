@@ -15123,6 +15123,7 @@
         "table_missing": "Faltan las tablas de estadísticas en la base. Ejecute el script SQL preparado.",
         "stats_schema_newer": "Las tablas de estadísticas las creó una versión más reciente. Actualice este node.",
         "stats_schema_conflict": "Las tablas de estadísticas de la base no tienen una estructura que esta versión migre por sí misma (por ejemplo, una migración interrumpida dejó datos con el nombre antiguo y el nuevo). No se cambió nada. El script SQL indica qué reparar.",
+        "stats_name_taken": "En el esquema de las estadísticas otra tabla (por ejemplo, un registro de mensajes con ese nombre) ocupa un nombre que necesitan las estadísticas. Las estadísticas nunca mueven, renombran ni eliminan una tabla ajena. No se cambió nada. Elija para las estadísticas una conexión con otro esquema o cambie el nombre de esa tabla.",
         "partition_missing": "Falta en la base la partición del día siguiente. Ejecute el script de mantenimiento.",
         "stats_maintenance_failed": "Falló el mantenimiento de las tablas de estadísticas en la base.",
         "buffer_overrun": "La base estuvo inaccesible más tiempo del que cabe en el búfer. Las estadísticas más antiguas sin enviar se perdieron.",
@@ -20706,7 +20707,8 @@
       "invalid": {
         "in_qos2_unsupported": "Una ruta entrante no admite la confirmación \"exactamente una vez\".",
         "route_id_required": "La ruta no tiene identificador. Actualice la página.",
-        "full_content_topic_mismatch": "La confirmación para guardar el contenido completo se refiere a otro topic que el de la ruta. Confírmela de nuevo."
+        "full_content_topic_mismatch": "La confirmación para guardar el contenido completo se refiere a otro topic que el de la ruta. Confírmela de nuevo.",
+        "table_reserved": "Este nombre de tabla pertenece a las estadísticas de tráfico (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version y los nombres derivados, como traffic_minute_default). Elija otro nombre para la tabla del registro."
       },
       "server_says": "El servidor indica: {detail}",
       "topic_used_by_bridge": "El tema {topic} no se puede eliminar: tiene una ruta en el puente {bridge}. Elimine primero la ruta.",

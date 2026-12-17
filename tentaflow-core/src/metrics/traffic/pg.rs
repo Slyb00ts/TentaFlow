@@ -60,6 +60,15 @@
 //               build of layout 1 that connects refuses the schema
 //               (`stats_schema_newer`), and any of its statements fails,
 //               whatever the mode and however old its connection.
+//   Identity    a table counts as one of the statistics by its layout
+//               (partitioned by range on `bucket_ms` bigint alone, with every
+//               column of the statistics), never by its name alone: the table
+//               of a message journal may have one of these names. A name the
+//               statistics need held by a table that is not theirs
+//               (`stats_name_taken`, SQLSTATE `TFS03`) refuses the schema with
+//               nothing changed; such a table is never moved, renamed or
+//               dropped, and the way out is another schema for the statistics
+//               or another name for that table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -104,6 +113,27 @@ pub const HOUR_TABLE: &str = "traffic_hour";
 const LAYOUT_1_TABLES: [(&str, &str); 2] = [
     ("traffic_stats_minute", MINUTE_TABLE),
     ("traffic_stats_hour", HOUR_TABLE),
+];
+/// The columns of a table of the statistics, the same in layout 1 and in this
+/// one (`table_ddl`), with their types as `format_type` writes them.
+const STATS_COLUMNS: [(&str, &str); 17] = [
+    ("org_id", "text"),
+    ("instance_id", "text"),
+    ("kind", "text"),
+    ("subject", "text"),
+    ("node_id", "text"),
+    ("bucket_ms", "bigint"),
+    ("calls", "bigint"),
+    ("records", "bigint"),
+    ("errors", "bigint"),
+    ("bytes", "bigint"),
+    ("size_max", "bigint"),
+    ("dur_sum_us", "bigint"),
+    ("dur_max_us", "bigint"),
+    ("size_hist", "bytea"),
+    ("dur_hist", "bytea"),
+    ("hist_version", "smallint"),
+    ("shipped_at", "timestamp with time zone"),
 ];
 
 fn table_name(table: ShipTable) -> &'static str {
@@ -305,11 +335,13 @@ CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
 }
 
 /// SQLSTATEs the migration raises itself (`migration_error`): a schema of a
-/// newer layout, and one this build does not move on its own (a history
-/// under both the old and the new names, a partition named another way,
-/// tables not as this layout has them).
+/// newer layout, one this build does not move on its own (a history under
+/// both the old and the new names, a partition named another way, tables not
+/// as this layout has them), and a name of the statistics a table that is not
+/// theirs holds.
 const STATE_NEWER: &str = "TFS01";
 const STATE_CONFLICT: &str = "TFS02";
+const STATE_NAME_TAKEN: &str = "TFS03";
 
 /// The HINT of a refused schema (`TFS02`): the statistics of the schema are
 /// dropped and made again, never repaired by hand (decision 15 of the plan).
@@ -318,6 +350,13 @@ const RESET_HINT: &str = "Stop every node that writes statistics to this schema 
 its partitions, drop the objects of the statistics in one transaction as docs/BUS_MOSTKI.md, section \
 Odmowa TFS02, shows (the journal and its tables stay), and run the script again. The history of the \
 statistics in this schema is lost.";
+
+/// The HINT of a name of the statistics a table that is not theirs holds
+/// (`TFS03`): nothing of the statistics is there to drop, the names must part.
+/// Plain ASCII without quotes, as `RESET_HINT`.
+const NAME_TAKEN_HINT: &str = "The statistics never move, rename or drop a table that is not theirs. Keep \
+the statistics in another schema (choose for them a journal bridge of another schema), or give that table \
+another name (for a message journal: the table in the settings of its bridge), and run the script again.";
 
 /// The last day whose `YYYYMMDD` has four digits of year, in milliseconds.
 const LAST_DAY_MS: i64 = 2_932_896 * DAY_MS;
@@ -332,28 +371,123 @@ fn lock_name(schema: &str) -> String {
     format!("{schema}.traffic_stats")
 }
 
-/// `pg_class.relkind` of `table` in `schema` (NULL when there is none), as SQL.
-fn relkind_sql(schema: &str, table: &str) -> String {
+/// The OID of the relation `table` of `schema` (NULL when there is none), as
+/// SQL.
+fn oid_sql(schema: &str, table: &str) -> String {
     format!(
-        "(SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+        "(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE n.nspname = '{}' AND c.relname = '{table}')",
         literal(schema)
     )
 }
 
+/// Whether the relation of `oid` (SQL, NULL: none) has every column of the
+/// statistics, as SQL.
+fn stats_columns_sql(oid: &str) -> String {
+    let wanted: Vec<String> = STATS_COLUMNS
+        .iter()
+        .map(|(name, kind)| format!("('{name}', '{kind}')"))
+        .collect();
+    format!(
+        "(NOT EXISTS (SELECT 1 FROM (VALUES {}) AS want(name, kind) WHERE NOT EXISTS \
+         (SELECT 1 FROM pg_attribute a WHERE a.attrelid = {oid} AND a.attname = want.name \
+         AND NOT a.attisdropped AND format_type(a.atttypid, a.atttypmod) = want.kind)))",
+        wanted.join(", ")
+    )
+}
+
+/// Whether the relation of `oid` (SQL, NULL: none) is a table of the
+/// statistics, of layout 1 or this one: partitioned by range on `bucket_ms`
+/// (bigint) alone, with every column of the statistics. The table of a
+/// journal is partitioned on `published_at`, so one under a name of the
+/// statistics is never taken for theirs.
+fn stats_table_sql(oid: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM pg_partitioned_table pt JOIN pg_attribute k \
+         ON k.attrelid = pt.partrelid AND k.attnum = pt.partattrs[0] \
+         WHERE pt.partrelid = {oid} AND pt.partstrat = 'r' AND pt.partnatts = 1 \
+         AND k.attname = 'bucket_ms' AND format_type(k.atttypid, k.atttypmod) = 'bigint') \
+         AND {})",
+        stats_columns_sql(oid)
+    )
+}
+
+/// Whether the relation of `oid` (SQL, NULL: none) is a plain table without
+/// columns that is no partition: what the move of layout 1 leaves under the
+/// old names (`layout_1_moved`).
+fn fence_sql(oid: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM pg_class f WHERE f.oid = {oid} AND f.relkind = 'r' \
+         AND NOT f.relispartition AND NOT EXISTS (SELECT 1 FROM pg_attribute a \
+         WHERE a.attrelid = f.oid AND a.attnum > 0 AND NOT a.attisdropped))"
+    )
+}
+
+/// The names of the statistics in `schema` that a relation which is not
+/// theirs holds, as a SQL expression of type `text[]` (`<schema>.<name>`;
+/// empty: none). Theirs is: under `traffic_minute` and `traffic_hour` a table
+/// of the statistics (`stats_table_sql`); under the names of layout 1 the
+/// same, or a table without columns the move left; under the `_default` of
+/// each a table with the columns of the statistics (a partition, or one that
+/// was detached, which `problems_sql` refuses), or a table without columns
+/// under the old names. Anything else (the table of a journal, its view, a
+/// table of the administrator) is never moved, renamed or dropped, so the
+/// schema is refused.
+fn foreign_sql(schema: &str) -> String {
+    let lit = literal(schema);
+    let mut checks = Vec::new();
+    for (old, new) in LAYOUT_1_TABLES {
+        for (name, layout_1) in [(new, false), (old, true)] {
+            for (table, parent) in [(name.to_string(), true), (format!("{name}_default"), false)] {
+                let oid = oid_sql(schema, &table);
+                let mut theirs = if parent {
+                    stats_table_sql(&oid)
+                } else {
+                    stats_columns_sql(&oid)
+                };
+                if layout_1 {
+                    theirs = format!("({theirs} OR {})", fence_sql(&oid));
+                }
+                checks.push(format!(
+                    "CASE WHEN {oid} IS NOT NULL AND NOT {theirs} THEN '{lit}.{table}' END"
+                ));
+            }
+        }
+    }
+    format!("array_remove(ARRAY[{}]::text[], NULL)", checks.join(", "))
+}
+
+/// Refuses, before anything changes, a schema where a table that is not of
+/// the statistics holds a name they need (`foreign_sql`).
+fn foreign_refused(schema: &str) -> String {
+    format!(
+        r#"DO $tf$
+DECLARE taken text[] := {foreign};
+BEGIN
+  IF cardinality(taken) > 0 THEN
+    RAISE EXCEPTION 'a table that is not one of the traffic statistics holds a name they need: %; nothing was changed', array_to_string(taken, ', ')
+      USING ERRCODE = '{STATE_NAME_TAKEN}', HINT = '{NAME_TAKEN_HINT}';
+  END IF;
+END $tf$;
+"#,
+        foreign = foreign_sql(schema),
+    )
+}
+
 /// What keeps `schema` from being one of this layout, as a SQL expression of
-/// type `text[]` (empty: nothing): both tables partitioned, each with its
-/// DEFAULT partition, and no name of layout 1 holding a table with columns,
-/// which would be a history a run that stopped halfway left behind. Read when
-/// a node opens the history, and by the migration before it records the
-/// layout.
+/// type `text[]` (empty: nothing): both tables of the statistics
+/// (`stats_table_sql`), each with its DEFAULT partition, and no name of
+/// layout 1 holding a table of the statistics, which would be a history a run
+/// that stopped halfway left behind. Read when a node opens the history, and
+/// by the migration before it records the layout. A name a table that is not
+/// of the statistics holds is `foreign_sql`.
 fn problems_sql(schema: &str) -> String {
     let lit = literal(schema);
     let mut checks = Vec::new();
     for table in [MINUTE_TABLE, HOUR_TABLE] {
         checks.push(format!(
-            "CASE WHEN {} IS DISTINCT FROM 'p' THEN '{table} is not a partitioned table' END",
-            relkind_sql(schema, table)
+            "CASE WHEN NOT {} THEN '{table} is not a partitioned table of the statistics' END",
+            stats_table_sql(&oid_sql(schema, table))
         ));
         checks.push(format!(
             "CASE WHEN NOT EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent \
@@ -365,10 +499,8 @@ fn problems_sql(schema: &str) -> String {
     }
     for (old, _) in LAYOUT_1_TABLES {
         checks.push(format!(
-            "CASE WHEN EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
-             WHERE n.nspname = '{lit}' AND c.relname = '{old}') \
-             THEN '{old} still has columns (a history of layout 1)' END"
+            "CASE WHEN {} THEN '{old} is still a table of the statistics (a history of layout 1)' END",
+            stats_table_sql(&oid_sql(schema, old))
         ));
     }
     format!("array_remove(ARRAY[{}]::text[], NULL)", checks.join(", "))
@@ -405,7 +537,9 @@ END $tf$;
 /// day of a partition from its name and drops it by that day, so a partition
 /// in another schema, of a range that is not the UTC day of its name (a name
 /// of no date, another day, more than a day), or whose new name another table
-/// holds is not moved.
+/// holds is not moved. Only a table of the statistics (`stats_table_sql`)
+/// moves: the migration refused any other one under the old name before
+/// (`foreign_refused`), and one without columns is what an earlier move left.
 fn layout_1_moved(schema: &str, (old, new): (&str, &str)) -> String {
     let lit = literal(schema);
     let old_full = quoted(schema, old);
@@ -418,10 +552,10 @@ fn layout_1_moved(schema: &str, (old, new): (&str, &str)) -> String {
         r#"DO $tf$
 DECLARE part record; span text[]; first_ms bigint; named text; target text;
 BEGIN
-  IF {old_kind} IS DISTINCT FROM 'p' THEN
+  IF NOT {old_is_stats} THEN
     RETURN;
   END IF;
-  IF {new_kind} IS NOT NULL THEN
+  IF {new_oid} IS NOT NULL THEN
     RAISE EXCEPTION 'both {lit}.{old} (layout 1) and {lit}.{new} exist: an earlier run stopped halfway or a test build left them; nothing was changed'
       USING ERRCODE = '{STATE_CONFLICT}', HINT = '{RESET_HINT}';
   END IF;
@@ -464,8 +598,8 @@ BEGIN
   ALTER INDEX IF EXISTS {old_index} RENAME TO "{new}_time";
 END $tf$;
 "#,
-        old_kind = relkind_sql(schema, old),
-        new_kind = relkind_sql(schema, new),
+        old_is_stats = stats_table_sql(&oid_sql(schema, old)),
+        new_oid = oid_sql(schema, new),
         cut = old.len() + 1,
         old_index = quoted(schema, &format!("{old}_time")),
     );
@@ -514,6 +648,7 @@ fn migration(schema: &str, with_schema: bool, partitions_from: Option<i64>) -> S
         literal(&lock_name(schema))
     );
     sql.push_str(&newer_refused(schema));
+    sql.push_str(&foreign_refused(schema));
     if with_schema {
         sql.push_str(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n"));
     }
@@ -584,13 +719,17 @@ pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String
          -- goes on after an error), and it can run again. Run it on its own, not inside an open\n\
          -- transaction. It refuses a schema of a newer layout (SQLSTATE TFS01), a schema it does\n\
          -- not move on its own (TFS02: a history under both the old and the new names, a partition\n\
-         -- of the older layout that is not the UTC day its name says, or in another schema) and a\n\
-         -- role of the bridge that would lack a right it grants (42501); the error and its hint\n\
-         -- say what to do. Tables of the older layout (traffic_stats_minute, traffic_stats_hour)\n\
-         -- move with their rows and partitions to traffic_minute and traffic_hour; tables without\n\
-         -- columns stay under the old names, so a node of an older build reads nothing. Rows the\n\
-         -- DEFAULT partition holds for a day the script makes a partition for move into that\n\
-         -- partition: generate the script again right before running it.\n\
+         -- of the older layout that is not the UTC day its name says, or in another schema), a\n\
+         -- name of the statistics held by a table that is not theirs, such as a message journal\n\
+         -- (TFS03: it never moves, renames or drops such a table) and a role of the bridge that\n\
+         -- would lack a right it grants (42501); the error and its hint say what to do. A table\n\
+         -- counts as one of the statistics by its layout (partitioned by range on bucket_ms bigint,\n\
+         -- with their columns), not by its name. Tables of the older layout (traffic_stats_minute,\n\
+         -- traffic_stats_hour) move with their rows and partitions to traffic_minute and\n\
+         -- traffic_hour; tables without columns stay under the old names, so a node of an older\n\
+         -- build reads nothing. Rows the DEFAULT partition holds for a day the script makes a\n\
+         -- partition for move into that partition: generate the script again right before\n\
+         -- running it.\n\
          BEGIN;\n",
     );
     script.push_str(&migration(schema, true, Some(day_of_ms(today_ms))));
@@ -661,8 +800,39 @@ fn migration_error(error: &tokio_postgres::Error) -> DriverError {
             );
             schema_conflict()
         }
+        STATE_NAME_TAKEN => {
+            tracing::warn!(
+                detail = db.message(),
+                "traffic statistics: a table that is not theirs holds a name they need"
+            );
+            name_taken()
+        }
         _ => crate::pg::map_error(error),
     }
+}
+
+/// A name of the statistics a table that is not theirs holds (`foreign_sql`):
+/// no reset helps, the names must part.
+fn name_taken() -> DriverError {
+    DriverError::config(
+        "stats_name_taken",
+        "a table that is not one of the statistics (a message journal of that name, a table of the \
+         administrator) holds a name they need; nothing was changed: keep the statistics in another \
+         schema, or give that table another name",
+    )
+}
+
+/// Refuses a schema where a table that is not of the statistics holds a name
+/// they need (`foreign_sql`), whatever else it holds.
+fn refuse_foreign(foreign: &[String]) -> Result<(), DriverError> {
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    tracing::warn!(
+        tables = ?foreign,
+        "traffic statistics: tables that are not theirs hold names they need"
+    );
+    Err(name_taken())
 }
 
 fn newer_layout() -> DriverError {
@@ -764,6 +934,9 @@ struct Shape {
     versions_readable: bool,
     /// What `problems_sql` finds.
     problems: Vec<String>,
+    /// The names of the statistics tables that are not theirs hold
+    /// (`foreign_sql`).
+    foreign: Vec<String>,
 }
 
 /// One connection to the shared history.
@@ -823,6 +996,7 @@ impl PgHistory {
         } else {
             None
         };
+        refuse_foreign(&shape.foreign)?;
         if shape.problems.is_empty() && layout == Some(STATS_SCHEMA_VERSION) {
             return Ok(());
         }
@@ -845,8 +1019,9 @@ impl PgHistory {
                      to_regclass($2::text) IS NOT NULL AND to_regclass($3::text) IS NOT NULL, \
                      to_regclass($4::text) IS NOT NULL, {}, \
                      CASE WHEN to_regclass($4::text) IS NOT NULL \
-                     THEN has_column_privilege($4::text, 'version', 'SELECT') ELSE false END",
-                    problems_sql(&self.target.schema)
+                     THEN has_column_privilege($4::text, 'version', 'SELECT') ELSE false END, {}",
+                    problems_sql(&self.target.schema),
+                    foreign_sql(&self.target.schema)
                 ),
                 &[
                     &self.target.schema,
@@ -862,6 +1037,7 @@ impl PgHistory {
             versions: row.get(2),
             problems: row.get(3),
             versions_readable: row.get(4),
+            foreign: row.get(5),
         })
     }
 
@@ -891,12 +1067,17 @@ impl PgHistory {
     /// `external`: the schema is one the script of this layout made, as it
     /// made it. A newer layout is refused; a history a run that stopped
     /// halfway left under both names is a conflict, not a schema to write to.
-    /// A `schema_version` the role may not read (the journal made it, the
+    /// A name of the statistics a table that is not theirs holds is refused
+    /// whatever the role may read: running the script would not help. A
+    /// `schema_version` the role may not read (the journal made it, the
     /// script of this layout grants the read) is a script that has not run
     /// while the tables are missing, and a right missing when they are there.
     async fn check_tables(&self) -> Result<(), DriverError> {
         let shape = self.shape().await?;
-        if shape.versions && !shape.versions_readable {
+        let readable = shape.versions && shape.versions_readable;
+        let layout = if readable { self.layout().await? } else { None };
+        refuse_foreign(&shape.foreign)?;
+        if shape.versions && !readable {
             return Err(if shape.tables {
                 DriverError::config(
                     "permission_denied",
@@ -909,11 +1090,6 @@ impl PgHistory {
                 )
             });
         }
-        let layout = if shape.versions {
-            self.layout().await?
-        } else {
-            None
-        };
         if !shape.tables {
             return Err(DriverError::config(
                 "table_missing",
