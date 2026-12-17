@@ -3851,6 +3851,9 @@ pub(crate) fn tts_request_to_initial_envelope(
     use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
     let mut env = FlowEnvelope::empty();
     env.payload = FlowValue::Text(request.input.clone());
+    // A speech request always wants audio; without the flag the tts node is a
+    // text pass-through and the caller gets back the text it sent.
+    env.set_output_audio(true);
     env.meta.insert(
         "tts_model".into(),
         serde_json::Value::String(request.model.clone()),
@@ -5331,6 +5334,28 @@ mod tests {
             .await
             .expect_err("no dispatcher");
         assert!(matches!(err, ExecutorError::FlowDispatcherUnavailable));
+    }
+
+    /// Regression: a speech request seeded its flow without `output_audio`, so
+    /// the tts node passed the text through and every TTS preview and
+    /// `/v1/audio/speech` call failed with "non-Audio payload kind: Text".
+    #[test]
+    fn a_speech_request_asks_its_flow_for_audio() {
+        let request = crate::api::openai::types::TTSRequest {
+            model: "voice".into(),
+            input: "hello".into(),
+            voice: String::new(),
+            response_format: None,
+            speed: None,
+            language: None,
+        };
+        let (env, _) = tts_request_to_initial_envelope(
+            &request,
+            None,
+            crate::flow_engine::dispatcher::FlowOrigin::Api,
+            crate::flow_engine::dispatcher::FlowActor::api_key("key-1", None),
+        );
+        assert!(env.wants_output_audio());
     }
 
     // RAG C2: per-target `dispatch_rerank_blocking` tests. Embedded has no
