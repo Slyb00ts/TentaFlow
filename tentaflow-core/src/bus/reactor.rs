@@ -2804,6 +2804,49 @@ mod tests {
         assert!((320..=480).contains(&waits[0]), "{waits:?}");
         assert!((640..=960).contains(&waits[1]), "{waits:?}");
         assert_eq!(scripted.calls.lock().unwrap().len(), 2);
+
+        // At most once, the failed record was committed at fetch and is not
+        // delivered again: no pause holds up the records after it.
+        let config = ConsumeConfig::from_config(&json!({
+            "instance_id": "tentabus-00000001", "service_account": TEST_KEY_UID, "topic": "orders.retry", "group": "g2", "max_wait_ms": 20, "on_error": "dlq", "commit_mode": "at_most_once"
+        }))
+        .unwrap();
+        scripted
+            .fail_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let after = run_cycle(
+            &svc,
+            "flow-2",
+            &config,
+            &dispatch,
+            &status,
+            &mut ConsumerSlot::None,
+        )
+        .await;
+        assert!(matches!(after, AfterFailure::Continue));
+        assert_eq!(scripted.calls.lock().unwrap().len(), 3);
+    }
+
+    /// The loop waits the longer of the two pauses one cycle can ask for: a
+    /// dead letter that could not be written (`ERROR_BACKOFF`) and the retry
+    /// pause of records still under their attempts (TB-05 O-8).
+    #[tokio::test(start_paused = true)]
+    async fn a_cycle_with_an_unwritten_dead_letter_and_a_retry_waits_the_longer_pause() {
+        for (dlq_unavailable, retry_ms, waited) in [
+            (true, 8_000, Duration::from_secs(8)),
+            (true, 500, ERROR_BACKOFF),
+            (false, 500, Duration::from_millis(500)),
+            (false, 0, Duration::ZERO),
+        ] {
+            let start = tokio::time::Instant::now();
+            let after = after_failures(dlq_unavailable, Duration::from_millis(retry_ms));
+            assert!(continue_after(after).await);
+            assert_eq!(
+                start.elapsed(),
+                waited,
+                "dead letter unwritten: {dlq_unavailable}, retry pause {retry_ms} ms"
+            );
+        }
     }
 
     /// F4 B7 review R1 P2-2: the flow reads through the reader's field-policy

@@ -371,25 +371,82 @@ static void test_tls_options_are_stored_and_validated(void) {
 
 static void test_retry_delay(void) {
     /* 429 and 503 retry; Retry-After is honoured, 1 s when absent. */
-    CHECK(tb_retry_delay_ms(429, 3, 0, 0) == 3000);
-    CHECK(tb_retry_delay_ms(503, -1, 0, 0) == 1000);
-    CHECK(tb_retry_delay_ms(503, 0, 2, 0) == 0);
+    CHECK(tb_retry_delay_ms(429, "rate_limit_error", 3, 0, 0) == 3000);
+    CHECK(tb_retry_delay_ms(503, "bus_not_leader", -1, 0, 0) == 1000);
+    CHECK(tb_retry_delay_ms(503, NULL, 0, 2, 0) == 0);
     /* one wait is capped at 30 s */
-    CHECK(tb_retry_delay_ms(429, 120, 0, 0) == 30000);
-    CHECK(tb_retry_delay_ms(429, 9223372036854775L, 0, 0) == 30000);
+    CHECK(tb_retry_delay_ms(429, NULL, 120, 0, 0) == 30000);
+    CHECK(tb_retry_delay_ms(429, NULL, 9223372036854775L, 0, 0) == 30000);
     /* at most 5 retries */
-    CHECK(tb_retry_delay_ms(503, 1, 4, 0) == 1000);
-    CHECK(tb_retry_delay_ms(503, 1, 5, 0) == -1);
-    CHECK(tb_retry_delay_ms(503, 1, -1, 0) == -1);
+    CHECK(tb_retry_delay_ms(503, NULL, 1, 4, 0) == 1000);
+    CHECK(tb_retry_delay_ms(503, NULL, 1, 5, 0) == -1);
+    CHECK(tb_retry_delay_ms(503, NULL, 1, -1, 0) == -1);
     /* 504 only for an idempotent request (a commit) */
-    CHECK(tb_retry_delay_ms(504, -1, 0, 0) == -1);
-    CHECK(tb_retry_delay_ms(504, -1, 0, 1) == 1000);
+    CHECK(tb_retry_delay_ms(504, NULL, -1, 0, 0) == -1);
+    CHECK(tb_retry_delay_ms(504, NULL, -1, 0, 1) == 1000);
     /* never for the rest */
     long never[] = {0, 200, 400, 401, 403, 404, 409, 411, 413, 500, 502};
     for (size_t i = 0; i < sizeof never / sizeof never[0]; i++) {
-        CHECK(tb_retry_delay_ms(never[i], 1, 0, 0) == -1);
-        CHECK(tb_retry_delay_ms(never[i], 1, 0, 1) == -1);
+        CHECK(tb_retry_delay_ms(never[i], NULL, 1, 0, 0) == -1);
+        CHECK(tb_retry_delay_ms(never[i], NULL, 1, 0, 1) == -1);
     }
+    /* A partly stored publish is never repeated whole, whatever status and
+     * Retry-After it came with (also the 503 / 429 of an older node). */
+    long any[] = {500, 503, 429, 504};
+    for (size_t i = 0; i < sizeof any / sizeof any[0]; i++) {
+        CHECK(tb_retry_delay_ms(any[i], "bus_partially_published", 1, 0, 0) == -1);
+        CHECK(tb_retry_delay_ms(any[i], "bus_partially_published", 1, 0, 1) == -1);
+    }
+}
+
+static void test_partial_publish(void) {
+    tb_error err;
+    tb_partial_publish p;
+    /* Partition 0 stored, 1 not, 2 in doubt, one record sent to the DLQ. */
+    tb_parse_error(500,
+                   "{\"error\":{\"type\":\"bus_partially_published\",\"code\":\"bus_partially_published\","
+                   "\"message\":\"m\",\"cause\":\"bus_not_leader\",\"cause_status\":503,"
+                   "\"acked\":[{\"partition\":0,\"base_offset\":41,\"accepted\":2}],\"uncertain\":[2],"
+                   "\"record_partitions\":[0,1,0,2,null,1]}}",
+                   -1, &err);
+    CHECK(tb_retry_delay_ms(err.http_status, err.code, err.retry_after_s, 0, 0) == -1);
+    CHECK(tb_parse_partial_publish(&err, 6, &p) == TB_OK);
+    CHECK(p.count == 6 && p.cause_status == 503 && p.cause && strcmp(p.cause, "bus_not_leader") == 0);
+    tb_record_fate want[] = {TB_RECORD_STORED,    TB_RECORD_NOT_STORED, TB_RECORD_STORED,
+                             TB_RECORD_UNCERTAIN, TB_RECORD_DIVERTED,   TB_RECORD_NOT_STORED};
+    for (size_t i = 0; i < 6; i++) CHECK(p.fates[i] == want[i]);
+    /* the records not stored may go again, by the cause */
+    CHECK(tb_retry_delay_ms(p.cause_status, p.cause, -1, 0, 0) == 1000);
+    tb_partial_publish_clear(&p);
+
+    /* A placement that does not match the records sent: every record is in doubt. */
+    CHECK(tb_parse_partial_publish(&err, 5, &p) == TB_OK);
+    for (size_t i = 0; i < 5; i++) CHECK(p.fates[i] == TB_RECORD_UNCERTAIN);
+    tb_partial_publish_clear(&p);
+    tb_error_clear(&err);
+
+    tb_parse_error(500,
+                   "{\"error\":{\"code\":\"bus_partially_published\",\"cause\":\"internal_error\","
+                   "\"cause_status\":500,\"acked\":[{\"partition\":1,\"base_offset\":0,\"accepted\":1}],"
+                   "\"uncertain\":[],\"record_partitions\":[]}}",
+                   -1, &err);
+    CHECK(tb_parse_partial_publish(&err, 2, &p) == TB_OK);
+    CHECK(p.fates[0] == TB_RECORD_UNCERTAIN && p.fates[1] == TB_RECORD_UNCERTAIN);
+    CHECK(tb_retry_delay_ms(p.cause_status, p.cause, -1, 0, 0) == -1);
+    tb_partial_publish_clear(&p);
+    tb_error_clear(&err);
+
+    /* Any other error is no partial publish. */
+    tb_parse_error(503, "{\"error\":{\"code\":\"bus_not_leader\"}}", 1, &err);
+    CHECK(tb_parse_partial_publish(&err, 1, &p) == TB_ERR_ARG);
+    CHECK(p.fates == NULL && p.cause == NULL);
+    tb_error_clear(&err);
+    tb_parse_error(500, "<html>", -1, &err);
+    free(err.code);
+    err.code = strdup("bus_partially_published");
+    CHECK(tb_parse_partial_publish(&err, 1, &p) == TB_ERR_PARSE);
+    tb_error_clear(&err);
+    CHECK(tb_parse_partial_publish(NULL, 1, &p) == TB_ERR_ARG);
 }
 
 int main(void) {
@@ -407,6 +464,7 @@ int main(void) {
     test_commit_declares_content_length();
     test_tls_options_are_stored_and_validated();
     test_retry_delay();
+    test_partial_publish();
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

@@ -831,6 +831,53 @@ async fn a_password_that_has_not_reached_this_node_yet_is_awaited_not_refused() 
     sup.close(Duration::from_secs(1)).await;
 }
 
+/// A bridge row stamped by a writer whose clock runs ahead of this node's
+/// waits no longer than `secret_wait` from when this supervisor first saw it
+/// wait, and a password that arrives during the wait starts the bridge on the
+/// same supervisor (TB-05 O-10).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_password_wait_ends_by_the_local_clock_or_when_the_password_arrives() {
+    let fx = Fixture::new(&[("t.login", 1)], vec![RouteSpec::out("t.login")], true);
+    let set_row = |sql: &str| {
+        let conn = fx.db.write().expect("db");
+        conn.execute(sql, []).expect("update bridge");
+    };
+    set_row(r#"UPDATE bus_bridges SET auth_json = '{"username":"u"}'"#);
+    let detail_of = |sup: &BridgeSupervisor| {
+        let (_, snapshot) = sup.snapshots().remove(0);
+        (snapshot.state, snapshot.detail.unwrap_or_default())
+    };
+
+    // Changed "ten minutes from now" by this node's clock.
+    set_row(
+        "UPDATE bus_bridges SET updated_at_ms = CAST(strftime('%s','now') AS INTEGER) * 1000 + 600000",
+    );
+    let short = SupervisorConfig {
+        secret_wait: Duration::from_millis(300),
+        ..super::test_support::fast_supervisor_config()
+    };
+    let sup = fx.supervisor_with(short);
+    sup.reconcile_once().await;
+    assert_eq!(detail_of(&sup).0, BridgeState::Idle);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    sup.reconcile_once().await;
+    let (state, detail) = detail_of(&sup);
+    assert_eq!(state, BridgeState::AccessRefused);
+    assert_eq!(detail, "~secret_missing secret=password");
+    sup.close(Duration::from_secs(1)).await;
+
+    // The password reaches this node while the bridge waits for it.
+    set_row("UPDATE bus_bridges SET updated_at_ms = CAST(strftime('%s','now') AS INTEGER) * 1000");
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert_eq!(detail_of(&sup).0, BridgeState::Idle);
+    set_secret(&fx, "S3CRET-PASSWORD-0a17");
+    sup.reconcile_once().await;
+    assert!(eventually(WAIT, || !sup.running_pumps().is_empty()).await);
+    assert_ne!(detail_of(&sup).0, BridgeState::AccessRefused);
+    sup.close(Duration::from_secs(1)).await;
+}
+
 // ---------------------------------------------------------------------------
 // engine pieces
 // ---------------------------------------------------------------------------

@@ -13635,7 +13635,7 @@ pub fn peek(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     mod leader_balance_tests;
@@ -15780,6 +15780,9 @@ mod tests {
         /// as a leader does that hands the partition over while a write waits.
         preflight_hand_over: parking_lot::Mutex<Option<(ReplError, PartitionRole)>>,
         await_outcome: parking_lot::Mutex<AckOutcome>,
+        /// Overrides `await_outcome` for single partitions.
+        partition_awaits:
+            parking_lot::Mutex<std::collections::HashMap<u32, Result<AckOutcome, ReplError>>>,
         #[allow(clippy::type_complexity)]
         note_offset_commit_calls: parking_lot::Mutex<Vec<(String, String, String, u32, u64, u32)>>,
         note_dlq_handled_calls: parking_lot::Mutex<Vec<(String, String, u32, u64)>>,
@@ -15849,6 +15852,7 @@ mod tests {
                     required: 1,
                     hw: 0,
                 }),
+                partition_awaits: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 note_offset_commit_calls: parking_lot::Mutex::new(Vec::new()),
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
@@ -15887,8 +15891,8 @@ mod tests {
         fn set_preflight_err(&self, err: Option<ReplError>) {
             *self.preflight_err.lock() = err;
         }
-        fn set_await_outcome(&self, outcome: AckOutcome) {
-            *self.await_outcome.lock() = outcome;
+        fn set_partition_await(&self, partition: u32, outcome: Result<AckOutcome, ReplError>) {
+            self.partition_awaits.lock().insert(partition, outcome);
         }
         fn set_local_node_id(&self, id: &str) {
             *self.local_node_id.lock() = id.to_string();
@@ -16039,12 +16043,15 @@ mod tests {
             &self,
             _org: &str,
             _topic: &str,
-            _partition: u32,
+            partition: u32,
             _next_offset: u64,
             _acks: topics::Acks,
             _timeout: Duration,
         ) -> Result<AckOutcome, ReplError> {
-            Ok(*self.await_outcome.lock())
+            match self.partition_awaits.lock().get(&partition) {
+                Some(outcome) => outcome.clone(),
+                None => Ok(*self.await_outcome.lock()),
+            }
         }
         fn note_offset_commit(
             &self,
@@ -16258,36 +16265,76 @@ mod tests {
         assert_eq!(part.log_end_offset(), 0);
     }
 
+    /// A partition group is acknowledged only once its replicas confirmed it.
+    /// One whose wait timed out or failed is on the leader's disk without that
+    /// confirmation (and without its dedup keys and producer sequence): it is
+    /// `uncertain`, never `acked`, so a caller does not count it as stored and
+    /// a client is not told to skip it as stored. A failure of the wait is
+    /// never passed on as the plain refusal it maps to, which says nothing was
+    /// written. On its own, a timeout says the outcome is unknown.
     #[test]
-    fn publish_returns_ack_timeout_wrapped_in_partial_publish_with_record_landed() {
+    fn a_partition_is_acked_only_after_its_replicas_confirmed_it() {
         let (_tmp, svc) = test_service();
         let ctx = test_ctx("org-1");
-        one_partition_topic(&svc, &ctx, "orders.repl-ack-timeout");
-        open_leader_writes(&svc, &ctx, "orders.repl-ack-timeout", 0);
+        let topic = "orders.repl-ack-timeout";
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        open_leader_writes(&svc, &ctx, topic, 0);
+        open_leader_writes(&svc, &ctx, topic, 1);
         let coord = FakeCoordinator::leader(1);
-        coord.set_await_outcome(AckOutcome {
-            acked_nodes: 1,
-            required: 2,
-            hw: 0,
-        });
-        svc.set_replication(coord);
-
-        let err = svc
-            .publish(
+        coord.set_partition_await(
+            1,
+            Ok(AckOutcome {
+                acked_nodes: 1,
+                required: 2,
+                hw: 0,
+            }),
+        );
+        svc.set_replication(coord.clone());
+        let publish = |partition: Option<u32>, count: usize| {
+            svc.publish(
                 &ctx,
-                "orders.repl-ack-timeout",
+                topic,
                 PublishBatch {
-                    partition: Some(0),
+                    partition,
                     producer: None,
-                    records: vec![record("x")],
+                    records: (0..count).map(|n| record(&format!("r{n}"))).collect(),
                 },
             )
-            .unwrap_err();
-        match err {
-            BusServiceError::PartialPublish { acked, source } => {
-                assert_eq!(acked.len(), 1, "the record IS already on the leader's disk");
-                assert_eq!(acked[0].partition, 0);
-                assert_eq!(acked[0].accepted, 1);
+            .unwrap_err()
+        };
+        let log_end = |partition| {
+            svc.partition_stats(&ctx, topic, partition)
+                .unwrap()
+                .log_end_offset
+        };
+
+        // Keyless records take turns: 0, 1, 0. Partition 0 is confirmed,
+        // partition 1 times out after its append.
+        match publish(None, 3) {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                placement,
+                source,
+            } => {
+                assert_eq!(
+                    acked
+                        .iter()
+                        .map(|a| (a.partition, a.base_offset, a.accepted))
+                        .collect::<Vec<_>>(),
+                    vec![(0, 0, 2)],
+                    "only the confirmed partition is acked"
+                );
+                assert_eq!(uncertain, vec![1]);
+                assert_eq!(placement, vec![Some(0), Some(1), Some(0)]);
                 assert!(
                     matches!(
                         *source,
@@ -16301,14 +16348,48 @@ mod tests {
             }
             other => panic!("expected PartialPublish{{AckTimeout}}, got {other:?}"),
         }
+        assert_eq!(log_end(1), 1, "the uncertain record is on the leader's disk");
 
-        // The record really did land: a fresh read (no coordinator gating
-        // reads here since this test only exercises `publish`) confirms one
-        // record on disk at offset 0.
-        let stats = svc
-            .partition_stats(&ctx, "orders.repl-ack-timeout", 0)
-            .unwrap();
-        assert_eq!(stats.log_end_offset, 1);
+        // Alone, the timed-out partition is an unknown outcome as such.
+        let alone = publish(Some(1), 1);
+        assert!(
+            matches!(
+                alone,
+                BusServiceError::AckTimeout {
+                    acked: 1,
+                    required: 2
+                }
+            ),
+            "unexpected error: {alone:?}"
+        );
+        assert_eq!(log_end(1), 2);
+
+        // A wait that fails maps to "not the leader", which on its own says
+        // nothing was written: after the append it is uncertain instead.
+        coord.set_partition_await(
+            1,
+            Err(ReplError::EpochFenced {
+                have: 2,
+                requested: 1,
+            }),
+        );
+        match publish(Some(1), 1) {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                source,
+                ..
+            } => {
+                assert!(acked.is_empty());
+                assert_eq!(uncertain, vec![1]);
+                assert!(
+                    matches!(*source, BusServiceError::NotLeader { .. }),
+                    "unexpected source: {source:?}"
+                );
+            }
+            other => panic!("expected PartialPublish{{NotLeader}}, got {other:?}"),
+        }
+        assert_eq!(log_end(1), 3);
     }
 
     /// A `bus_groups` row as `open_consumer` would leave it, written
@@ -16370,6 +16451,23 @@ mod tests {
             }),
             then_roles: Vec::new(),
         }
+    }
+
+    /// The coordinator of a REST publish test (`api::bus_rest`): this node
+    /// leads every partition in term 1 except `remote`, led by `node-b`, which
+    /// answers what is handed to it with `answer`.
+    pub(crate) fn rest_publish_coordinator(
+        remote: &[u32],
+        answer: &BusServiceError,
+    ) -> Arc<dyn ReplicationCoordinator> {
+        let coord = FakeCoordinator::leader(1);
+        if !remote.is_empty() {
+            for partition in remote {
+                coord.set_partition_role(*partition, follower_of("node-b", 1));
+            }
+            coord.script_forwarding(vec![answered_with(answer)]);
+        }
+        coord
     }
 
     fn forwarding_service(topic: &str, partitions: u32) -> (tempfile::TempDir, BusService) {

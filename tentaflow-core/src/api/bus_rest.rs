@@ -2046,6 +2046,11 @@ mod tests {
 
         /// A general key holding exactly `actions` on `orders` in `org-1`.
         fn key(&self, actions: &[&str]) -> String {
+            self.key_on(TOPIC, actions)
+        }
+
+        /// A general key holding exactly `actions` on `topic` in `org-1`.
+        fn key_on(&self, topic: &str, actions: &[&str]) -> String {
             let (_, uid) = crate::db::repository::create_api_key(
                 &self.state.db,
                 &format!("verifier-{}", uuid::Uuid::new_v4()),
@@ -2056,7 +2061,7 @@ mod tests {
                 60,
             )
             .unwrap();
-            let resource_id = topic_acl_resource_id(self.instance.as_str(), ORG, TOPIC);
+            let resource_id = topic_acl_resource_id(self.instance.as_str(), ORG, topic);
             for action in actions {
                 assert!(crate::db::repository::resource_permissions::set_topic_rule(
                     &self.state.db,
@@ -2143,6 +2148,10 @@ mod tests {
                 .await
                 .expect("request task");
                 let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get("Retry-After")
+                    .map(|v| v.to_str().unwrap().to_string());
                 let bytes = resp
                     .into_body()
                     .collect()
@@ -2151,6 +2160,7 @@ mod tests {
                     .to_bytes();
                 Reply {
                     status,
+                    retry_after,
                     json: serde_json::from_slice(&bytes).expect("json body"),
                 }
             })
@@ -2192,6 +2202,10 @@ mod tests {
                         .await
                         .expect("request task");
                 let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get("Retry-After")
+                    .map(|v| v.to_str().unwrap().to_string());
                 let bytes = resp
                     .into_body()
                     .collect()
@@ -2200,6 +2214,7 @@ mod tests {
                     .to_bytes();
                 Reply {
                     status,
+                    retry_after,
                     json: serde_json::from_slice(&bytes).expect("json body"),
                 }
             })
@@ -2225,6 +2240,7 @@ mod tests {
 
     struct Reply {
         status: StatusCode,
+        retry_after: Option<String>,
         json: serde_json::Value,
     }
 
@@ -2426,52 +2442,135 @@ mod tests {
         assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 3);
     }
 
-    /// A publish that failed after part of its batch landed answers with the
-    /// status and `Retry-After` of the failure, so a client retries one that
-    /// passes, and names what landed; it was a 500 `internal_error` for a
-    /// leader that was not ready yet (TB-05 O-5).
-    #[tokio::test]
-    async fn a_partly_applied_publish_answers_like_its_cause_and_names_what_landed() {
-        let partial = |source: BusServiceError| BusServiceError::PartialPublish {
-            acked: vec![bus::PartitionAck {
-                partition: 0,
-                base_offset: 41,
-                accepted: 3,
-            }],
-            source: Box::new(source),
-        };
-        let body = |resp: Response<OpenAIBody>| async move {
-            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
-        };
-
-        let passing = map_bus_error(&partial(BusServiceError::NotLeader {
+    /// A publish refused after one partition landed is a 500 without
+    /// `Retry-After`, which no client of `clients/bus` repeats: they repeat a
+    /// 429 or 503 by its status alone and would store the landed partition
+    /// again. The refusal's own status is in the body, with what landed and
+    /// where each record went. The same refusals before anything was written
+    /// keep their status and `Retry-After` (TB-05 O-5).
+    #[test]
+    fn a_publish_refused_after_a_partition_landed_is_a_500_no_client_repeats() {
+        let topic = "orders.split";
+        let not_leader = BusServiceError::NotLeader {
             leader_node_id: Some("node-b".to_string()),
-            leader_epoch: 7,
-        }));
-        assert_eq!(passing.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(passing.headers()["Retry-After"], "1");
-        let json = body(passing).await;
-        assert_eq!(json["error"]["code"], PARTIALLY_PUBLISHED);
-        assert_eq!(json["error"]["cause"], "bus_not_leader");
-        assert_eq!(
-            json["error"]["acked"],
-            serde_json::json!([{"partition": 0, "base_offset": 41, "accepted": 3}])
-        );
-        assert!(
-            !json.to_string().contains("node-b"),
-            "no topology in the answer: {json}"
-        );
+            leader_epoch: 1,
+        };
+        let throttled = BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        };
+        struct Case<'a> {
+            /// Partitions led by `node-b`, which answers with `answer`.
+            remote: &'a [u32],
+            answer: &'a BusServiceError,
+            /// Partitions this node takes writes for; the others refuse them
+            /// as a leader handing them over does (`NotLeader`).
+            open: &'a [u32],
+            status: StatusCode,
+            retry_after: Option<&'a str>,
+            /// `cause` and `cause_status` of a partly applied publish.
+            cause: Option<(&'a str, u16)>,
+        }
+        let cases = [
+            Case {
+                remote: &[],
+                answer: &not_leader,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("bus_not_leader", 503)),
+            },
+            Case {
+                remote: &[1],
+                answer: &throttled,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("rate_limit_error", 429)),
+            },
+            Case {
+                remote: &[],
+                answer: &not_leader,
+                open: &[],
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                retry_after: Some("1"),
+                cause: None,
+            },
+            Case {
+                remote: &[0, 1],
+                answer: &throttled,
+                open: &[],
+                status: StatusCode::TOO_MANY_REQUESTS,
+                retry_after: Some("2"),
+                cause: None,
+            },
+        ];
+        for (n, case) in cases.iter().enumerate() {
+            let fx = key_fixture(&format!("cccc700{n}"));
+            let admin = fx.user_ctx("u-admin");
+            fx.svc
+                .create_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        partitions: Some(2),
+                        content_type: Some("application/json".to_string()),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("create topic");
+            // A partition handle is opened with the right to read the topic.
+            fx.grant("u-admin", "bus.read");
+            for partition in case.open {
+                fx.svc
+                    .local_partition(&admin, topic, *partition)
+                    .expect("partition")
+                    .open_leader_writes();
+            }
+            fx.svc.set_replication(bus::tests::rest_publish_coordinator(
+                case.remote,
+                case.answer,
+            ));
+            let writer = fx.key_on(topic, &["write"]);
+            // Keyless records take turns: partitions 0, 1, 0.
+            let body = [1, 2, 3]
+                .map(|id| ndjson(&format!(r#"{{"id":{id}}}"#)))
+                .join("\n");
 
-        let unknown = map_bus_error(&partial(BusServiceError::AckTimeout {
-            acked: 1,
-            required: 2,
-        }));
-        assert_eq!(unknown.status(), StatusCode::GATEWAY_TIMEOUT);
-        assert!(unknown.headers().get("Retry-After").is_none());
-        let json = body(unknown).await;
-        assert_eq!(json["error"]["code"], PARTIALLY_PUBLISHED);
-        assert_eq!(json["error"]["cause"], "bus_ack_timeout");
-        assert_eq!(json["error"]["acked"][0]["accepted"], 3);
+            let reply = fx.send_to(
+                fx.instance.as_str(),
+                topic,
+                "POST",
+                key_principal(&writer),
+                &format!("org_id={ORG}"),
+                &body,
+            );
+            assert_eq!(reply.status, case.status, "case {n}: {}", reply.json);
+            assert_eq!(reply.retry_after.as_deref(), case.retry_after, "case {n}");
+            let error = &reply.json["error"];
+            match case.cause {
+                Some((cause, cause_status)) => {
+                    assert_eq!(error["code"], PARTIALLY_PUBLISHED, "case {n}");
+                    assert_eq!(error["cause"], cause, "case {n}");
+                    assert_eq!(error["cause_status"], cause_status, "case {n}");
+                    assert_eq!(
+                        error["acked"],
+                        serde_json::json!([{"partition": 0, "base_offset": 0, "accepted": 2}]),
+                        "case {n}"
+                    );
+                    assert_eq!(error["uncertain"], serde_json::json!([]), "case {n}");
+                    assert_eq!(
+                        error["record_partitions"],
+                        serde_json::json!([0, 1, 0]),
+                        "case {n}"
+                    );
+                    assert!(
+                        !reply.json.to_string().contains("node-b"),
+                        "case {n}: no topology in the answer: {}",
+                        reply.json
+                    );
+                }
+                None => assert_ne!(error["code"], PARTIALLY_PUBLISHED, "case {n}"),
+            }
+        }
     }
 }

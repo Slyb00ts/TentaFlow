@@ -233,16 +233,42 @@ var transport = await Fail(() => down.ConsumeAsync(target, "g", 1, 0));
 Eq(0, transport.HttpStatus, "transport status"); Eq("client_transport", transport.Code, "transport code");
 
 // ---- retry policy -----------------------------------------------------------
-Eq(3000, RetryPolicy.RetryDelayMs(429, 3, 0, false), "429 honours Retry-After");
-Eq(7000, RetryPolicy.RetryDelayMs(503, 7, 2, false), "503 honours Retry-After");
-Eq(1000, RetryPolicy.RetryDelayMs(503, -1, 0, false), "absent Retry-After waits 1 s");
-Eq(30000, RetryPolicy.RetryDelayMs(429, 3600, 0, false), "one wait is capped at 30 s");
-Eq(1000, RetryPolicy.RetryDelayMs(503, 1, 4, false), "fifth retry still allowed");
-Eq(-1, RetryPolicy.RetryDelayMs(503, 1, 5, false), "gives up after 5 retries");
+Eq(3000, RetryPolicy.RetryDelayMs(429, "rate_limit_error", 3, 0, false), "429 honours Retry-After");
+Eq(7000, RetryPolicy.RetryDelayMs(503, "bus_not_leader", 7, 2, false), "503 honours Retry-After");
+Eq(1000, RetryPolicy.RetryDelayMs(503, null, -1, 0, false), "absent Retry-After waits 1 s");
+Eq(30000, RetryPolicy.RetryDelayMs(429, "", 3600, 0, false), "one wait is capped at 30 s");
+Eq(1000, RetryPolicy.RetryDelayMs(503, "", 1, 4, false), "fifth retry still allowed");
+Eq(-1, RetryPolicy.RetryDelayMs(503, "", 1, 5, false), "gives up after 5 retries");
 foreach (var status in new[] { 400, 401, 403, 404, 409, 413, 500, 502 })
-    Eq(-1, RetryPolicy.RetryDelayMs(status, 1, 0, true), $"no retry for {status}");
-Eq(-1, RetryPolicy.RetryDelayMs(504, 1, 0, false), "504 is not retried for a publish or read");
-Eq(1000, RetryPolicy.RetryDelayMs(504, 1, 0, true), "504 is retried for a commit");
+    Eq(-1, RetryPolicy.RetryDelayMs(status, "", 1, 0, true), $"no retry for {status}");
+Eq(-1, RetryPolicy.RetryDelayMs(504, "", 1, 0, false), "504 is not retried for a publish or read");
+Eq(1000, RetryPolicy.RetryDelayMs(504, "", 1, 0, true), "504 is retried for a commit");
+foreach (var status in new[] { 500, 503, 429, 504 })
+{
+    Eq(-1, RetryPolicy.RetryDelayMs(status, PartialPublish.Code, 1, 0, false), $"a partly stored publish is final, {status}");
+    Eq(-1, RetryPolicy.RetryDelayMs(status, PartialPublish.Code, 1, 0, true), $"a partly stored publish is final, {status}");
+}
+
+// ---- a partly stored publish ----------------------------------------------------
+// Partition 0 stored, 1 not, 2 in doubt, one record sent to the DLQ.
+var partly = TentaBusException.FromResponse(500,
+    "{\"error\":{\"type\":\"bus_partially_published\",\"code\":\"bus_partially_published\"," +
+    "\"message\":\"m\",\"cause\":\"rate_limit_error\",\"cause_status\":429," +
+    "\"acked\":[{\"partition\":0,\"base_offset\":41,\"accepted\":2}],\"uncertain\":[2]," +
+    "\"record_partitions\":[0,1,0,2,null]}}", null);
+Eq(-1, RetryPolicy.RetryDelayMs(partly.HttpStatus, partly.Code, partly.RetryAfterSeconds, 0, false), "the 500 itself is final");
+var fates = PartialPublish.From(partly, 5)!;
+Eq("rate_limit_error", fates.Cause, "cause");
+Eq(429, fates.CauseStatus, "cause status");
+Eq("Stored,NotStored,Stored,Uncertain,Diverted", string.Join(",", fates.Fates), "fates");
+Eq(1000, RetryPolicy.RetryDelayMs(fates.CauseStatus, fates.Cause, -1, 0, false), "the records not stored may go again");
+Eq("Uncertain,Uncertain,Uncertain,Uncertain", string.Join(",", PartialPublish.From(partly, 4)!.Fates),
+    "a placement that does not match the records sent leaves all in doubt");
+var unreadable = new TentaBusException(500, "", PartialPublish.Code, "", -1, "<html>");
+Eq("Uncertain,Uncertain", string.Join(",", PartialPublish.From(unreadable, 2)!.Fates), "an unreadable body leaves all in doubt");
+Eq(0, PartialPublish.From(unreadable, 2)!.CauseStatus, "and nothing to retry by");
+Check(PartialPublish.From(TentaBusException.FromResponse(503, "{\"error\":{\"code\":\"bus_not_leader\"}}", "1"), 1) is null,
+    "any other error is no partial publish");
 
 // ---- TLS ----------------------------------------------------------------------
 (X509Certificate2 Cert, string Pem) NewSelfSigned(string name)

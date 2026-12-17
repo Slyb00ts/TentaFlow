@@ -3,7 +3,7 @@
 // Description: "Ponów", "Ponów wszystkie" and "Odrzuć" reach the node that
 // leads the unprocessed messages: a node that does not lead them refuses
 // (`bus.not_leader`, naming the leader) and the action is sent on to the
-// named node, once per node, never in a loop.
+// named node, each named node at most once, never in a loop.
 // =============================================================================
 
 import './_test-setup.js';
@@ -26,7 +26,7 @@ test('a refusal of a node that does not lead the messages sends the action on to
   assert.deepEqual(answer, { retried: 7, failed: 0, skippedRejected: 0 });
 });
 
-test('a refusal naming no leader, another error and a leader that refuses in turn end with the error, sent at most once per node', async () => {
+test('a refusal naming no leader, another error and a leader that refuses in turn end with the error, each named node sent to at most once', async () => {
   const calls = (fail) => {
     const sent = [];
     return { sent, run: () => atPartitionLeader(async (node) => { sent.push(node); throw fail(node); }) };
@@ -39,7 +39,8 @@ test('a refusal naming no leader, another error and a leader that refuses in tur
   await assert.rejects(denied.run(), /permission_denied/);
   assert.deepEqual(denied.sent, [null]);
 
-  // Partitions led by two nodes: each one names the other.
+  // Partitions led by two nodes, the page served by node-a: each one names the other. The first send carries no id,
+  // so node-a is asked once more by its id. The bound is the set of explicit targets: three sends, then the refusal.
   const split = calls((node) => refusal('not_leader', node === 'node-b' ? 'node-a' : 'node-b'));
   await assert.rejects(split.run(), /leader_node_id=node-b/);
   assert.deepEqual(split.sent, [null, 'node-b', 'node-a']);
@@ -50,4 +51,19 @@ test('the leader is read from the refusals that come before any change, not from
   assert.equal(refusalLeader(new Error(`protocol error Conflict: bus.dlq_retry_source_not_leader: 'wyniki'/2 leader_node_id=${LEADER}`)), LEADER);
   assert.equal(refusalLeader(new Error('protocol error Conflict: bus.not_leader: epoch=4')), null);
   assert.equal(refusalLeader(new Error(`bus.not_enough_replicas: leader_node_id=${LEADER}`)), null);
+  // The HTTP-style shim throws the server's message as it is.
+  assert.equal(refusalLeader(new Error(`bus.not_leader: leader_node_id=${LEADER} leader_epoch=4`)), LEADER);
+});
+
+test('a leader code quoted later in the message, as the cause of a change already made, is never sent on', async () => {
+  const quoted = [
+    `protocol error Internal: bus.partial_publish: 1 partition(s) already applied, 0 in doubt, before failing: bus.not_leader: leader_node_id=${LEADER} leader_epoch=4`,
+    `protocol error Conflict: retry of 'wyniki'/2 failed: bus.dlq_retry_source_not_leader: 'wyniki'/2 leader_node_id=${LEADER}`,
+    `bus.partial_publish: before failing: bus.not_leader: leader_node_id=${LEADER} leader_epoch=4`,
+  ];
+  for (const message of quoted) assert.equal(refusalLeader(new Error(message)), null, message);
+
+  const sent = [];
+  await assert.rejects(atPartitionLeader(async (node) => { sent.push(node); throw new Error(quoted[0]); }), /partial_publish/);
+  assert.deepEqual(sent, [null]);
 });
