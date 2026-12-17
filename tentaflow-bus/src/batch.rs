@@ -19,6 +19,19 @@
 // hardware-accelerated where available), computed over the *stored*
 // (post-compression) body - matching both the field name and PLAN §2.3's
 // "crc32c nad body".
+//
+// Version 2 (`MAGIC_COMPACTED`) keeps the version 1 layout and changes three
+// rules:
+// - `crc32c` covers the first 36 header bytes - every field but the CRC
+//   itself: `body_len`, `base_offset`, `record_count`, `last_offset_delta`,
+//   `base_timestamp_ms`, `magic_version`, `flags` and `producer_epoch` - and
+//   then the stored body, so nothing that places a record or an offset can
+//   change unnoticed;
+// - the batch spans `last_offset_delta + 1` offsets from `base_offset`, and
+//   `base_offset + last_offset_delta + 1` fits in a u64;
+// - the body holds exactly `record_count` records, from none to one per
+//   offset spanned, whose `offset_delta`s strictly increase and never exceed
+//   `last_offset_delta`, and nothing after the last one.
 
 use bytes::Bytes;
 use smallvec::SmallVec;
@@ -32,8 +45,32 @@ pub const BATCH_HEADER_LEN: usize = 40;
 /// itself (PLAN §2.3 record layout).
 pub const RECORD_FIXED_LEN: usize = 28;
 
-/// Only wire version this crate speaks.
+/// Wire version of every batch `BatchBuilder` produces: its records occupy
+/// every offset from `base_offset` through `base_offset +
+/// last_offset_delta`, so `record_count == last_offset_delta + 1`.
 pub const MAGIC_V1: u16 = 0x0001;
+
+/// Wire version of a batch `Partition::rewrite_sealed_segment` rewrote: the
+/// V1 layout with the replaced batch's `base_offset`, `last_offset_delta`,
+/// base timestamp and producer epoch, but only the records that survived.
+/// `record_count` runs from 0 (a header-only batch that still holds its
+/// offsets' place in the chain) to `last_offset_delta + 1`, and every record
+/// keeps its own `offset_delta`, so the offsets it leaves out are gaps.
+///
+/// A version of its own, not a flag bit: released builds ignore every flag
+/// bit but the codec's (`Codec::from_flags`), so a flagged batch would be
+/// read with the contiguous rule and a reader would silently skip the
+/// records past `base_offset + record_count`. Every released decoder
+/// refuses a version it does not know (`BusError::BadMagic`).
+///
+/// Its checksum covers the header too (the file header above): here the
+/// count and the span are independent, so a damaged count would hide
+/// records and a damaged span would move the next batch's offsets, and
+/// nothing in the records can tell an extended empty tail from a real one.
+pub const MAGIC_COMPACTED: u16 = 0x0002;
+
+/// Header bytes a version 2 checksum covers: every field before `crc32c`.
+const CHECKSUMMED_HEADER_LEN: usize = 36;
 
 const FLAG_CODEC_MASK: u16 = 0b0000_0000_0000_0011;
 // Bits 2-3 of the batch-level `flags` field are reserved by PLAN §2.3 for
@@ -92,10 +129,156 @@ impl BatchHeader {
         Codec::from_flags(self.flags)
     }
 
+    /// Whether this batch was rewritten with records left out
+    /// (`MAGIC_COMPACTED`).
+    pub fn is_compacted(&self) -> bool {
+        self.magic_version == MAGIC_COMPACTED
+    }
+
+    /// Header plus stored body, the bytes this batch takes on the wire and
+    /// on disk. `body_len` comes straight off the wire, so a 32-bit target
+    /// could see the sum overflow `usize`.
+    pub fn wire_len(&self) -> Result<usize> {
+        (self.body_len as usize)
+            .checked_add(BATCH_HEADER_LEN)
+            .ok_or(BusError::BatchTooLarge {
+                len: self.body_len as usize,
+            })
+    }
+
+    /// How many offsets this batch spans, whether or not a record still
+    /// sits at each of them.
+    pub fn offset_span(&self) -> u64 {
+        u64::from(self.last_offset_delta) + 1
+    }
+
     /// Next absolute offset after this batch - the value a partition's
-    /// `log_end_offset` advances to once the batch is durable.
+    /// `log_end_offset` advances to once the batch is durable. One rule for
+    /// both versions: a rewritten batch still spans the offsets of the
+    /// records it lost, so the next batch's `base_offset` still follows it.
+    /// Saturates instead of wrapping for a header `check_offsets` refuses,
+    /// so an unchecked one can only fail the offset chain, never wrap
+    /// around to an offset the log already holds.
     pub fn next_offset(&self) -> u64 {
-        self.base_offset + self.record_count as u64
+        self.base_offset.saturating_add(self.offset_span())
+    }
+
+    /// Whether the offsets this header claims can be: a V1 batch holds a
+    /// record at every offset it spans, a compacted one at most that many,
+    /// and no batch ends past `u64::MAX`. A V1 header is outside its
+    /// checksum (only the body is summed), so this is all that keeps a
+    /// corrupted count or delta from silently moving every later offset; a
+    /// compacted header is also covered by `verify_checksum`.
+    pub fn check_offsets(&self) -> Result<()> {
+        let count = u64::from(self.record_count);
+        let fits = if self.is_compacted() {
+            count <= self.offset_span()
+        } else {
+            count == self.offset_span()
+        };
+        if fits && self.base_offset.checked_add(self.offset_span()).is_some() {
+            Ok(())
+        } else {
+            Err(BusError::BatchOffsetsInvalid {
+                base_offset: self.base_offset,
+                record_count: self.record_count,
+                last_offset_delta: self.last_offset_delta,
+                magic_version: self.magic_version,
+            })
+        }
+    }
+
+    /// The write side of what recovery reads as a whole batch: exactly one
+    /// batch, offsets its header can hold, no empty V1 body and a checksum
+    /// that matches. Recovery cuts a batch failing any of these together
+    /// with every batch written after it, so each write path checks all of
+    /// them before a byte lands: a batch a restart would cut is refused,
+    /// never acknowledged.
+    pub fn check_whole_for_write(batch: &[u8]) -> Result<BatchHeader> {
+        let header = BatchHeader::decode(batch)?;
+        if header.wire_len()? != batch.len() {
+            return Err(BusError::BatchRecordsInvalid {
+                base_offset: header.base_offset,
+                magic_version: header.magic_version,
+                reason: "the bytes are not exactly one batch",
+            });
+        }
+        header.check_writable()?;
+        header.verify_checksum(&batch[BATCH_HEADER_LEN..])?;
+        Ok(header)
+    }
+
+    /// `check_offsets` plus what only the write paths can demand: a V1
+    /// batch always holds at least one record, so a V1 header with an
+    /// empty body describes no batch at all. Recovery reads exactly that
+    /// shape as a torn header and cuts it, together with every batch
+    /// written after it, so letting one in would let a later restart drop
+    /// acknowledged records. A compacted batch may legitimately be empty.
+    pub fn check_writable(&self) -> Result<()> {
+        self.check_offsets()?;
+        if !self.is_compacted() && self.body_len == 0 {
+            return Err(BusError::BatchRecordsInvalid {
+                base_offset: self.base_offset,
+                magic_version: self.magic_version,
+                reason: "a version 1 batch with an empty body holds no record",
+            });
+        }
+        Ok(())
+    }
+
+    /// The `crc32c` this header must carry for `stored_body`: the body's
+    /// alone for version 1, the released format; for version 2 every header
+    /// field before the checksum, then the body.
+    pub fn checksum(&self, stored_body: &[u8]) -> u32 {
+        crc32c::crc32c_append(self.checksum_seed(), stored_body)
+    }
+
+    /// Where `checksum` starts before the stored body: nothing summed yet
+    /// for version 1, the header fields for version 2. Folding the body in
+    /// with `crc32c::crc32c_append`, whole or piece by piece in order, gives
+    /// `checksum`.
+    pub(crate) fn checksum_seed(&self) -> u32 {
+        if self.is_compacted() {
+            let mut header = [0u8; BATCH_HEADER_LEN];
+            self.encode(&mut header);
+            crc32c::crc32c(&header[..CHECKSUMMED_HEADER_LEN])
+        } else {
+            0
+        }
+    }
+
+    pub fn verify_checksum(&self, stored_body: &[u8]) -> Result<()> {
+        let computed = self.checksum(stored_body);
+        if computed == self.crc32c {
+            Ok(())
+        } else {
+            Err(BusError::CrcMismatch {
+                expected: self.crc32c,
+                computed,
+            })
+        }
+    }
+
+    /// The header of the batch at the front of `raw`, once it can be trusted
+    /// to say which offsets the batch spans - all a reader skipping the
+    /// batch, or a leader feeding it on, goes by without decoding records:
+    /// `check_offsets` for both versions, and for a compacted batch the
+    /// checksum, which covers its header. A V1 header is outside its
+    /// checksum, so its body is left to `BatchView::parse`.
+    pub fn decode_checked(raw: &[u8]) -> Result<Self> {
+        let header = Self::decode(raw)?;
+        header.check_offsets()?;
+        if header.is_compacted() {
+            let end = header.wire_len()?;
+            let body = raw
+                .get(BATCH_HEADER_LEN..end)
+                .ok_or(BusError::TruncatedBatch {
+                    needed: end,
+                    available: raw.len(),
+                })?;
+            header.verify_checksum(body)?;
+        }
+        Ok(header)
     }
 
     pub fn encode(&self, out: &mut [u8; BATCH_HEADER_LEN]) {
@@ -134,7 +317,7 @@ impl BatchHeader {
             producer_epoch: u32::from_le_bytes(buf[32..36].try_into().unwrap()),
             crc32c: u32::from_le_bytes(buf[36..40].try_into().unwrap()),
         };
-        if header.magic_version != MAGIC_V1 {
+        if header.magic_version != MAGIC_V1 && header.magic_version != MAGIC_COMPACTED {
             return Err(BusError::BadMagic(header.magic_version));
         }
         Ok(header)
@@ -358,44 +541,57 @@ impl BatchBuilder {
             Some(Codec::Lz4) => true,
             None => raw_len > LZ4_COMPRESS_THRESHOLD,
         };
-
-        let (codec, mut out): (Codec, Vec<u8>) = if want_compress {
-            let compressed =
-                lz4_flex::block::compress_prepend_size(&self.raw_body[BATCH_HEADER_LEN..]);
-            if compressed.len() < raw_len {
-                let mut out = Vec::with_capacity(BATCH_HEADER_LEN + compressed.len());
-                out.resize(BATCH_HEADER_LEN, 0);
-                out.extend_from_slice(&compressed);
-                (Codec::Lz4, out)
-            } else {
-                (Codec::None, self.raw_body)
-            }
-        } else {
-            (Codec::None, self.raw_body)
-        };
-
-        let body_len = out.len() - BATCH_HEADER_LEN;
-        if body_len > u32::MAX as usize {
-            return Err(BusError::BatchTooLarge { len: body_len });
-        }
-
-        let crc32c = crc32c::crc32c(&out[BATCH_HEADER_LEN..]);
-        let header = BatchHeader {
-            body_len: body_len as u32,
-            base_offset: self.base_offset,
-            record_count: self.record_count,
-            last_offset_delta: self.last_offset_delta,
-            base_timestamp_ms: self.base_timestamp_ms.unwrap_or(0),
-            magic_version: MAGIC_V1,
-            flags: codec as u16,
-            producer_epoch: self.producer_epoch,
-            crc32c,
-        };
-        let header_buf: &mut [u8; BATCH_HEADER_LEN] =
-            (&mut out[..BATCH_HEADER_LEN]).try_into().unwrap();
-        header.encode(header_buf);
-        Ok(Bytes::from(out))
+        seal_batch(
+            self.raw_body,
+            want_compress,
+            BatchHeader {
+                body_len: 0,
+                base_offset: self.base_offset,
+                record_count: self.record_count,
+                last_offset_delta: self.last_offset_delta,
+                base_timestamp_ms: self.base_timestamp_ms.unwrap_or(0),
+                magic_version: MAGIC_V1,
+                flags: 0,
+                producer_epoch: self.producer_epoch,
+                crc32c: 0,
+            },
+        )
     }
+}
+
+/// Finishes a batch buffer whose first `BATCH_HEADER_LEN` bytes are a
+/// reserved header slot and whose rest is the raw record body: lz4-compresses
+/// the body when `compress` is set and that actually shrinks it, then writes
+/// `header` into the slot with its `body_len`, codec bits and `crc32c` filled
+/// in from what is stored - the checksum last, since a version 2 one covers
+/// the other two. The returned `Bytes` is the exact buffer that goes to disk.
+fn seal_batch(raw: Vec<u8>, compress: bool, mut header: BatchHeader) -> Result<Bytes> {
+    let raw_len = raw.len() - BATCH_HEADER_LEN;
+    let (codec, mut out): (Codec, Vec<u8>) = if compress {
+        let compressed = lz4_flex::block::compress_prepend_size(&raw[BATCH_HEADER_LEN..]);
+        if compressed.len() < raw_len {
+            let mut out = Vec::with_capacity(BATCH_HEADER_LEN + compressed.len());
+            out.resize(BATCH_HEADER_LEN, 0);
+            out.extend_from_slice(&compressed);
+            (Codec::Lz4, out)
+        } else {
+            (Codec::None, raw)
+        }
+    } else {
+        (Codec::None, raw)
+    };
+
+    let body_len = out.len() - BATCH_HEADER_LEN;
+    if body_len > u32::MAX as usize {
+        return Err(BusError::BatchTooLarge { len: body_len });
+    }
+    header.body_len = body_len as u32;
+    header.flags = (header.flags & !FLAG_CODEC_MASK) | codec as u16;
+    header.crc32c = header.checksum(&out[BATCH_HEADER_LEN..]);
+    let header_buf: &mut [u8; BATCH_HEADER_LEN] =
+        (&mut out[..BATCH_HEADER_LEN]).try_into().unwrap();
+    header.encode(header_buf);
+    Ok(Bytes::from(out))
 }
 
 /// A parsed, CRC-validated, decompressed batch ready for record iteration.
@@ -410,7 +606,9 @@ pub struct BatchView {
 impl BatchView {
     /// Parses one batch (header + stored body) out of `raw`. `raw` may carry
     /// trailing bytes belonging to the next batch - only `body_len` bytes
-    /// after the header are consumed and CRC-checked.
+    /// after the header are consumed and CRC-checked. A compacted batch is
+    /// also checked record by record (`validate_records`): its offset range
+    /// is what readers skip by and what a follower's log end advances by.
     pub fn parse(raw: Bytes) -> Result<Self> {
         if raw.len() < BATCH_HEADER_LEN {
             return Err(BusError::TruncatedBatch {
@@ -419,14 +617,7 @@ impl BatchView {
             });
         }
         let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
-        // `body_len` is attacker/corruption-controlled input (it comes
-        // straight off the wire); a 32-bit target could see this overflow
-        // `usize`, hence the checked add below instead of a plain `+`.
-        let needed = (header.body_len as usize)
-            .checked_add(BATCH_HEADER_LEN)
-            .ok_or(BusError::BatchTooLarge {
-                len: header.body_len as usize,
-            })?;
+        let needed = header.wire_len()?;
         if raw.len() < needed {
             return Err(BusError::TruncatedBatch {
                 needed,
@@ -435,13 +626,8 @@ impl BatchView {
         }
         let stored_body = raw.slice(BATCH_HEADER_LEN..needed);
 
-        let computed = crc32c::crc32c(&stored_body);
-        if computed != header.crc32c {
-            return Err(BusError::CrcMismatch {
-                expected: header.crc32c,
-                computed,
-            });
-        }
+        header.verify_checksum(&stored_body)?;
+        header.check_offsets()?;
 
         let body = match header.codec()? {
             Codec::None => stored_body,
@@ -452,7 +638,45 @@ impl BatchView {
             }
         };
 
-        Ok(BatchView { header, body })
+        let view = BatchView { header, body };
+        if header.is_compacted() {
+            view.validate_records()?;
+        }
+        Ok(view)
+    }
+
+    /// Whether the body holds exactly the records the header promises:
+    /// `record_count` of them, their `offset_delta`s strictly increasing and
+    /// within `last_offset_delta` - for version 1 exactly 0, 1, 2, ... - and
+    /// no byte after the last one.
+    pub(crate) fn validate_records(&self) -> Result<()> {
+        let header = &self.header;
+        let invalid = |reason| BusError::BatchRecordsInvalid {
+            base_offset: header.base_offset,
+            magic_version: header.magic_version,
+            reason,
+        };
+        let mut iter = self.records();
+        let mut previous: Option<u32> = None;
+        let mut seen = 0u32;
+        while let Some(item) = iter.next_with_range() {
+            let delta = item?.0.offset_delta;
+            if previous.is_some_and(|p| delta <= p) {
+                return Err(invalid("record offsets do not strictly increase"));
+            }
+            if delta > header.last_offset_delta {
+                return Err(invalid("a record lies past the batch's last offset"));
+            }
+            if !header.is_compacted() && delta != seen {
+                return Err(invalid("a version 1 batch skips an offset"));
+            }
+            previous = Some(delta);
+            seen += 1;
+        }
+        if iter.pos != self.body.len() {
+            return Err(invalid("bytes follow the last record"));
+        }
+        Ok(())
     }
 
     /// Total on-wire length of this batch (header + stored body), i.e. what
@@ -482,13 +706,61 @@ impl BatchView {
     /// that need to resume reading from an exact offset should drive
     /// iteration through this helper on the first batch of a fetch result
     /// rather than `records()` directly, instead of re-deriving the filter
-    /// themselves.
+    /// themselves. In a compacted batch `from_offset` may name a removed
+    /// record; the first record yielded is then the next one still present.
     pub fn records_from(&self, from_offset: u64) -> impl Iterator<Item = Result<RecordView>> + '_ {
         let base = self.header.base_offset;
         self.records().filter(move |r| match r {
             Ok(rv) => base + rv.offset_delta as u64 >= from_offset,
             Err(_) => true,
         })
+    }
+
+    /// This batch without the records `keep` rejects, given each record's
+    /// absolute offset: `None` when it keeps them all, otherwise the
+    /// rewritten batch (`MAGIC_COMPACTED`) and how many records it lost.
+    /// Kept records are copied byte for byte, flags included, so a record
+    /// flag this build does not know survives the rewrite. The rewritten
+    /// batch keeps this one's offsets, timestamps, producer epoch and
+    /// codec choice; one that loses every record is a header-only batch.
+    /// A batch whose records do not match its header is refused first:
+    /// sealed again under a fresh, valid checksum, the damage would stick.
+    pub(crate) fn retain_records(
+        &self,
+        mut keep: impl FnMut(u64, &RecordView) -> bool,
+    ) -> Result<Option<(Bytes, u32)>> {
+        self.validate_records()?;
+        let base = self.header.base_offset;
+        let mut raw = Vec::with_capacity(BATCH_HEADER_LEN + self.body.len());
+        raw.resize(BATCH_HEADER_LEN, 0);
+        let mut kept = 0u32;
+        let mut removed = 0u32;
+        let mut iter = self.records();
+        while let Some(item) = iter.next_with_range() {
+            let (record, range) = item?;
+            if keep(base + u64::from(record.offset_delta), &record) {
+                raw.extend_from_slice(&self.body[range]);
+                kept += 1;
+            } else {
+                removed += 1;
+            }
+        }
+        if removed == 0 {
+            return Ok(None);
+        }
+        let compress = self.header.codec()? == Codec::Lz4;
+        let rewritten = seal_batch(
+            raw,
+            compress,
+            BatchHeader {
+                body_len: 0,
+                record_count: kept,
+                magic_version: MAGIC_COMPACTED,
+                crc32c: 0,
+                ..self.header
+            },
+        )?;
+        Ok(Some((rewritten, removed)))
     }
 }
 
@@ -515,9 +787,20 @@ impl<'a> Iterator for RecordIter<'a> {
     type Item = Result<RecordView>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_range()
+            .map(|item| item.map(|(record, _)| record))
+    }
+}
+
+impl<'a> RecordIter<'a> {
+    /// The next record together with its whole byte range in the
+    /// decompressed body, `rec_len` prefix included - what a rewrite copies
+    /// to keep the record.
+    fn next_with_range(&mut self) -> Option<Result<(RecordView, std::ops::Range<usize>)>> {
         if self.remaining == 0 {
             return None;
         }
+        let start = self.pos;
         let item = self.decode_one();
         if item.is_err() {
             // A malformed record poisons the rest of the iteration: `pos`
@@ -526,11 +809,9 @@ impl<'a> Iterator for RecordIter<'a> {
             // record header.
             self.remaining = 0;
         }
-        Some(item)
+        Some(item.map(|record| (record, start..self.pos)))
     }
-}
 
-impl<'a> RecordIter<'a> {
     /// Reads a `u32`/`u16` field at `p..p+width` if it fits within `buf`;
     /// otherwise reports a `TruncatedBatch` naming the field.
     fn checked_range(buf_len: usize, p: usize, len: usize, field: &'static str) -> Result<()> {
@@ -735,5 +1016,113 @@ mod tests {
         let view = BatchView::parse(Bytes::from(corrupted)).unwrap();
         let err = view.records().collect::<Result<Vec<_>>>().unwrap_err();
         assert!(matches!(err, BusError::RecordFieldOutOfBounds { .. }));
+    }
+
+    /// Version 1 stays as every existing log holds it: the checksum covers
+    /// the body alone.
+    #[test]
+    fn a_version_1_checksum_covers_the_body_only() {
+        let mut b = BatchBuilder::new(0, 1);
+        b.push(RecordInput::new(payload(8), 0)).unwrap();
+        let raw = b.build().unwrap();
+        let header = BatchHeader::decode(&raw).unwrap();
+        assert_eq!(header.magic_version, MAGIC_V1);
+        assert_eq!(header.crc32c, crc32c::crc32c(&raw[BATCH_HEADER_LEN..]));
+    }
+
+    /// Records 100 and 102 of three, as a rewrite leaves them: a version 2
+    /// batch over offsets 100-102.
+    fn compacted() -> Bytes {
+        let mut b = BatchBuilder::new(100, 1);
+        for ts in 0..3 {
+            b.push(RecordInput::new(payload(8), ts)).unwrap();
+        }
+        let view = BatchView::parse(b.build().unwrap()).unwrap();
+        let (raw, _) = view
+            .retain_records(|offset, _| offset != 101)
+            .unwrap()
+            .unwrap();
+        raw
+    }
+
+    /// `raw` changed by `edit` - header and stored body - and checksummed
+    /// again, as a buggy or forged copy would carry it.
+    fn resealed(raw: &Bytes, edit: impl FnOnce(&mut BatchHeader, &mut [u8])) -> Bytes {
+        let mut out = raw.to_vec();
+        let mut header = BatchHeader::decode(&out).unwrap();
+        edit(&mut header, &mut out[BATCH_HEADER_LEN..]);
+        header.crc32c = header.checksum(&out[BATCH_HEADER_LEN..]);
+        header.encode((&mut out[..BATCH_HEADER_LEN]).try_into().unwrap());
+        Bytes::from(out)
+    }
+
+    /// Every header field of a version 2 batch but the length and the
+    /// checksum itself is under its checksum: a damaged count, offset or
+    /// end is caught before anything trusts it.
+    #[test]
+    fn a_version_2_checksum_covers_the_header() {
+        let raw = compacted();
+        assert_eq!(
+            BatchView::parse(raw.clone()).unwrap().header().record_count,
+            2
+        );
+        for at in 4..36 {
+            let mut damaged = raw.to_vec();
+            damaged[at] ^= 0x01;
+            let err = BatchView::parse(Bytes::from(damaged)).err();
+            let expected = if (28..30).contains(&at) {
+                matches!(err, Some(BusError::BadMagic(_)))
+            } else {
+                matches!(err, Some(BusError::CrcMismatch { .. }))
+            };
+            assert!(expected, "header byte {at}: {err:?}");
+        }
+    }
+
+    /// A version 2 batch whose header disagrees with its records is refused
+    /// even with a matching checksum.
+    #[test]
+    fn a_checksummed_version_2_batch_must_agree_with_its_records() {
+        let raw = compacted();
+        let view = BatchView::parse(raw.clone()).unwrap();
+        assert_eq!(view.header().last_offset_delta, 2);
+        // Past the second record's `rec_len` prefix.
+        let second_delta_at = view.records().next_with_range().unwrap().unwrap().1.end + 4;
+
+        type Edit = Box<dyn FnOnce(&mut BatchHeader, &mut [u8])>;
+        let records_invalid = |e: &BusError| matches!(e, BusError::BatchRecordsInvalid { .. });
+        let cases: [(&str, Edit, fn(&BusError) -> bool); 5] = [
+            (
+                "fewer records claimed than held",
+                Box::new(|h, _| h.record_count = 1),
+                records_invalid,
+            ),
+            (
+                "more records claimed than held",
+                Box::new(|h, _| h.record_count = 3),
+                |e| matches!(e, BusError::TruncatedBatch { .. }),
+            ),
+            (
+                "a record past the last offset",
+                Box::new(|h, _| h.last_offset_delta = 1),
+                records_invalid,
+            ),
+            (
+                "record offsets out of order",
+                Box::new(move |_, body| {
+                    body[second_delta_at..second_delta_at + 4].copy_from_slice(&0u32.to_le_bytes())
+                }),
+                records_invalid,
+            ),
+            (
+                "offsets past the largest one",
+                Box::new(|h, _| h.base_offset = u64::MAX - 1),
+                |e| matches!(e, BusError::BatchOffsetsInvalid { .. }),
+            ),
+        ];
+        for (case, edit, expected) in cases {
+            let err = BatchView::parse(resealed(&raw, edit)).err();
+            assert!(err.as_ref().is_some_and(expected), "{case}: {err:?}");
+        }
     }
 }
