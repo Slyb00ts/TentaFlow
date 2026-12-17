@@ -2650,6 +2650,94 @@ mod tests {
         }
     }
 
+    /// A batch of a topic that drops a record whose `payload.id` it has seen:
+    /// two identical records X and then Y, which take turns on partitions 0,
+    /// 1 and 2. This node writes the first X and drops the second as its
+    /// duplicate; node-b, the leader of partition 2, throttles Y. The second
+    /// X is `duplicate`, not `not_stored`: a client sending it again could
+    /// reach a leader whose dedup store does not know its key and store it
+    /// twice (TB-05 O-5).
+    #[test]
+    fn a_duplicate_in_a_partly_applied_publish_is_never_reported_as_not_stored() {
+        let topic = "orders.dedup";
+        let fx = key_fixture("cccc7200");
+        let admin = fx.user_ctx("u-admin");
+        fx.svc
+            .create_topic(
+                &admin,
+                topic,
+                TopicOptions {
+                    partitions: Some(3),
+                    content_type: Some("application/json".to_string()),
+                    idempotency_key: Some("payload.id".to_string()),
+                    ..TopicOptions::default()
+                },
+            )
+            .expect("create topic");
+        fx.grant("u-admin", "bus.read");
+        for partition in [0, 1] {
+            fx.svc
+                .local_partition(&admin, topic, partition)
+                .expect("partition")
+                .open_leader_writes();
+        }
+        fx.svc.set_replication(bus::tests::rest_publish_coordinator(
+            &[2],
+            &BusServiceError::Throttled {
+                retry_after_ms: 2000,
+            },
+        ));
+        let writer = fx.key_on(topic, &["write"]);
+        let body = [r#"{"id":"x"}"#, r#"{"id":"x"}"#, r#"{"id":"y"}"#]
+            .map(ndjson)
+            .join("\n");
+
+        let reply = fx.send_to(
+            fx.instance.as_str(),
+            topic,
+            "POST",
+            key_principal(&writer),
+            &format!("org_id={ORG}"),
+            &body,
+        );
+        assert_eq!(
+            reply.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            reply.json
+        );
+        assert_eq!(reply.retry_after, None);
+        let error = &reply.json["error"];
+        assert_eq!(error["code"], PARTIALLY_PUBLISHED);
+        assert_eq!(error["cause"], "rate_limit_error");
+        assert_eq!(error["cause_status"], 429);
+        assert_eq!(
+            error["acked"],
+            serde_json::json!([{"partition": 0, "base_offset": 0, "accepted": 1}])
+        );
+        assert_eq!(error["record_partitions"], serde_json::json!([0, null, 2]));
+        assert_eq!(
+            error["record_states"],
+            serde_json::json!(["stored", "duplicate", "not_stored"])
+        );
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../clients/bus/test/answers/dedup.json"))
+                .unwrap();
+        assert_eq!(
+            reply.json, recorded,
+            "the answer differs from the one recorded in clients/bus/test/answers"
+        );
+        let stored: Vec<u64> = (0..3)
+            .map(|p| {
+                fx.svc
+                    .local_partition(&admin, topic, p)
+                    .unwrap()
+                    .log_end_offset()
+            })
+            .collect();
+        assert_eq!(stored, vec![1, 0, 0], "one X, on partition 0");
+    }
+
     /// A batch of a `validation = dlq` topic: its second record breaks the
     /// schema and is written to the dead-letter topic, then the topic itself
     /// refuses partition 1 (`open: [0]`), or every partition (`open: []`).

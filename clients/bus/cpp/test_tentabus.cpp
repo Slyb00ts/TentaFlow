@@ -78,6 +78,8 @@ int main() {
              {RecordFate::Stored, RecordFate::Uncertain, RecordFate::Stored}},
             {"dlq.json", "bus_not_leader", 503,
              {RecordFate::Stored, RecordFate::Diverted, RecordFate::NotStored}},
+            {"dedup.json", "rate_limit_error", 429,
+             {RecordFate::Stored, RecordFate::Duplicate, RecordFate::NotStored}},
         };
         for (const Case& c : cases) {
             std::ifstream in(std::string("../test/answers/") + c.file, std::ios::binary);

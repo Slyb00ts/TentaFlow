@@ -11,8 +11,9 @@ each payload tag to one is answered with the recorded node answer
 `answers/<answer>.json` (500 `bus_partially_published`, one state per record
 sent in `error.record_states`), and the records are kept as that answer says:
 a `stored` or `uncertain` record in the topic, a `dlq` record in
-`__dlq.partial.<answer>`, a `not_stored` record nowhere. Later publishes store
-everything (test/partial_publish.sh).
+`__dlq.partial.<answer>`, a `not_stored` or `duplicate` record nowhere (a
+duplicate stands for a copy stored before, which the fake does not hold).
+Later publishes store everything (test/partial_publish.sh).
 
 Usage: fake_node.py <port> <api_key> <org_id> <instance_id>
 """

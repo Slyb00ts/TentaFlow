@@ -13,6 +13,10 @@
 #                      topic's DLQ is not sent again, only the not stored one
 #                      (PUBLISHED 2, DLQ 1; the topic holds 2 records and
 #                      __dlq.partial.dlq 1, not 2).
+#   partial.dedup      stored, duplicate, not_stored (cause 429): the record the
+#                      topic's idempotency key dropped as a duplicate is not
+#                      sent again, only the not stored one (PUBLISHED 2,
+#                      DUPLICATE 1; the topic holds 2 records, not 3).
 # Builds the clients unless SKIP_BUILD=1; INTEROP_LANGS selects a subset.
 set -u
 cd "$(dirname "$0")/.."
@@ -84,6 +88,8 @@ for lang in "${LANGS[@]}"; do
     "left the uncertain record to the caller (nothing sent twice)"
   check "$lang" "$tag" dlq 0 $'PUBLISHED 2\nDLQ 1' 2 1 \
     "did not send the record in the DLQ again (one copy)"
+  check "$lang" "$tag" dedup 0 $'PUBLISHED 2\nDUPLICATE 1' 2 0 \
+    "did not send the duplicate again (no second copy)"
 done
 
 if [ "$FAILED" -eq 0 ]; then

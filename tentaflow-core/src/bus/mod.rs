@@ -17178,6 +17178,300 @@ pub(crate) mod tests {
         assert_eq!(records_in(&a, topic), 1);
     }
 
+    /// `topic` of `partitions` partitions on `svc` that drops a record whose
+    /// `payload.id` it has seen (`idempotency_key`), taking writes as leader
+    /// on `open`.
+    fn dedup_topic(svc: &BusService, topic: &str, partitions: u32, open: &[u32]) {
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(partitions),
+                idempotency_key: Some("payload.id".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for partition in open {
+            open_leader_writes(svc, &ctx, topic, *partition);
+        }
+    }
+
+    /// The `id` of every record in the logs of `topic` on `svc`, sorted.
+    fn ids_in(svc: &BusService, topic: &str) -> Vec<String> {
+        let ctx = test_ctx("org-1");
+        let partitions = svc.topic_config("org-1", topic).unwrap().partitions;
+        let mut ids = Vec::new();
+        for partition in 0..partitions {
+            let part = svc.local_partition(&ctx, topic, partition).unwrap();
+            part.set_high_watermark(part.log_end_offset());
+            for batch in part.open_reader().fetch_from_offset(0, 1 << 20).unwrap() {
+                for record in batch.records() {
+                    let payload: serde_json::Value =
+                        serde_json::from_slice(&record.unwrap().payload).unwrap();
+                    ids.push(payload["id"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        ids.sort();
+        ids
+    }
+
+    /// The layout of the review of TB-05 O-5. Four partitions: A leads 0 and
+    /// 1, B leads 2 and 3, and the topic drops a record whose `payload.id`
+    /// it has seen. Two identical records X and then Y go to A without a
+    /// key: X to 0, X to 1, Y to 2. A writes the first X and drops the second
+    /// as its duplicate; B refuses Y as its quota does. The second X is a
+    /// duplicate, never a record to send again: the loop of the client
+    /// examples sends Y alone, which lands on 3, and the topic holds one X.
+    /// Told `not_stored`, X would go to B with Y, and B, whose dedup store
+    /// does not know its key, would store it a second time.
+    #[test]
+    fn a_duplicate_dropped_within_the_call_is_never_sent_again_by_the_client_loop() {
+        let topic = "orders.dedup";
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dedup_topic(&a, topic, 4, &[0, 1]);
+        dedup_topic(&b, topic, 4, &[2, 3]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(2, follower_of("node-b", 1));
+        coord.set_partition_role(3, follower_of("node-b", 1));
+        // B refuses the first write it is handed, as its quota does, then
+        // takes every write as `relay_to` delivers it.
+        let throttle = Arc::new(AtomicBool::new(true));
+        let peer = Arc::clone(&b);
+        coord.add_forward_peer(
+            "node-b",
+            Arc::new(move |mut request: ProduceForward| {
+                if throttle.swap(false, Ordering::SeqCst) {
+                    return ProduceForwardReply {
+                        result: None,
+                        error: Some(replication::forward::error_to_wire(
+                            &BusServiceError::QuotaExceeded {
+                                retry_after_ms: 1000,
+                            },
+                        )),
+                    };
+                }
+                request.topic_generation = 0;
+                request.partitions = 0;
+                peer.publish_forwarded("node-a", request)
+            }),
+        );
+        a.set_replication(coord.clone());
+
+        let x = || record(r#"{"id":"x"}"#);
+        let y = || record(r#"{"id":"y"}"#);
+        // The loop of the client examples: send, then send again only the
+        // records whose state is `not_stored`.
+        let mut pending = vec![x(), x(), y()];
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            match fwd_publish(&a, topic, None, pending.clone()) {
+                Ok(_) => {
+                    pending.clear();
+                    break;
+                }
+                Err(err) => {
+                    let (acked, uncertain, states) = partial_outcome(err);
+                    pending = pending
+                        .into_iter()
+                        .zip(&states)
+                        .filter(|(_, state)| **state == RecordState::NotStored)
+                        .map(|(r, _)| r)
+                        .collect();
+                    answers.push((acked, uncertain, states));
+                }
+            }
+        }
+        assert!(pending.is_empty(), "the loop ended with records unsent");
+        let mut ids = ids_in(&a, topic);
+        ids.extend(ids_in(&b, topic));
+        let copies = |id: &str| ids.iter().filter(|stored| *stored == id).count();
+        assert_eq!(copies("x"), 1, "X after the retry of the loop: {ids:?}");
+        assert_eq!(copies("y"), 1, "Y after the retry of the loop: {ids:?}");
+        assert_eq!(
+            answers,
+            vec![(
+                vec![0],
+                Vec::new(),
+                vec![
+                    RecordState::Stored,
+                    RecordState::Duplicate,
+                    RecordState::NotStored,
+                ],
+            )]
+        );
+        let targets: Vec<Vec<u32>> = coord
+            .forward_calls
+            .lock()
+            .iter()
+            .map(|(_, request)| request.groups.iter().map(|g| g.partition).collect())
+            .collect();
+        assert_eq!(targets, vec![vec![2], vec![3]], "only Y is sent again");
+        assert_eq!(ids_in(&a, topic), vec!["x"]);
+        assert_eq!(ids_in(&b, topic), vec!["y"]);
+    }
+
+    /// A leader that took a forwarded request says which of its records it
+    /// dropped as duplicates, and the call reports them as such when it
+    /// fails: after the leader stored the rest of its request and another
+    /// leader refused, after the leader itself failed later in its request,
+    /// and for a leader of v0.6.0-beta, which names no record but says how
+    /// many it dropped. A leads 0; the records a, X, X, c go to 0, 1, 2 and
+    /// 3.
+    #[test]
+    fn a_duplicate_a_forwarded_leader_dropped_is_reported_as_such() {
+        let topic = "orders.dedup-fwd";
+        let throttled = BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        };
+        // B leads `b_leads` and takes writes for `b_open`, or answers
+        // `b_reply`; C leads the other partitions of 1 to 3 and refuses.
+        let send = |b_leads: &[u32], b_open: &[u32], b_reply: Option<ProduceForwardReply>| {
+            let (_tmp_a, a) = test_service();
+            let (_tmp_b, b) = test_service();
+            let b = Arc::new(b);
+            dedup_topic(&a, topic, 4, &[0]);
+            dedup_topic(&b, topic, 4, b_open);
+            b.set_replication(FakeCoordinator::leader(1));
+            let coord = FakeCoordinator::leader(1);
+            for partition in 1..4 {
+                let leader = if b_leads.contains(&partition) {
+                    "node-b"
+                } else {
+                    "node-c"
+                };
+                coord.set_partition_role(partition, follower_of(leader, 1));
+            }
+            let mut script = Vec::new();
+            match b_reply {
+                Some(reply) => script.push(ForwardStep {
+                    reply: Ok(reply),
+                    then_roles: Vec::new(),
+                }),
+                None => relay_to(&coord, "node-b", &b),
+            }
+            script.push(answered_with(&throttled));
+            coord.script_forwarding(script);
+            a.set_replication(coord.clone());
+            let err = fwd_publish(
+                &a,
+                topic,
+                None,
+                vec![
+                    record(r#"{"id":"a"}"#),
+                    record(r#"{"id":"x"}"#),
+                    record(r#"{"id":"x"}"#),
+                    record(r#"{"id":"c"}"#),
+                ],
+            )
+            .unwrap_err();
+            let calls = coord.forward_calls.lock().len();
+            (
+                partial_outcome(err),
+                calls,
+                ids_in(&a, topic),
+                ids_in(&b, topic),
+            )
+        };
+        let reported = vec![
+            RecordState::Stored,
+            RecordState::Stored,
+            RecordState::Duplicate,
+            RecordState::NotStored,
+        ];
+
+        // B stores X on 1 and drops X on 2; C refuses c.
+        let ((acked, uncertain, states), calls, on_a, on_b) = send(&[1, 2], &[1, 2], None);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 2, "B, then C");
+        assert_eq!((on_a, on_b), (vec!["a".to_string()], vec!["x".to_string()]));
+
+        // B stores X on 1, drops X on 2 and refuses c on 3, which it leads
+        // but takes no writes for. Its partition 1 landed: it is not asked
+        // again.
+        let ((acked, uncertain, states), calls, on_a, on_b) = send(&[1, 2, 3], &[1, 2], None);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 1, "B is not asked again");
+        assert_eq!((on_a, on_b), (vec!["a".to_string()], vec!["x".to_string()]));
+
+        // B on v0.6.0-beta stored X on 1, dropped X on 2 and names neither.
+        let old = ProduceForwardReply {
+            result: Some(replication::frames::ForwardResult {
+                duplicate: false,
+                accepted: 1,
+                deduplicated: 1,
+                partitions: vec![replication::frames::ForwardAck {
+                    partition: 1,
+                    base_offset: 0,
+                    accepted: 1,
+                }],
+                schema_rejected: 0,
+                schema_dropped: 0,
+                fenced: 0,
+                diverted: None,
+            }),
+            error: None,
+        };
+        let ((acked, uncertain, states), calls, _, _) = send(&[1, 2], &[], Some(old));
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 2, "B, then C");
+    }
+
+    /// A dedup store that cannot be opened fails the call before the
+    /// quarantine copy of a record the schema rejects is written: the call
+    /// answers its own error with nothing written anywhere, not an
+    /// `internal_error` after a copy landed in the DLQ unannounced.
+    #[test]
+    fn a_dedup_store_that_cannot_open_fails_the_call_before_any_quarantine_copy() {
+        let topic = "orders.checked-dedup";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        dlq_checked_topic(&svc, topic, 1, &[0]);
+        svc.update_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                idempotency_key: Some("payload.id".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Another holder of `dedup.bin`: the store's open meets its lock.
+        let dir = topics::topic_dir(&svc.bus_dir, "org-1", topic);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dedup.bin");
+        let _holder = dedup::MmapDedupStore::open(&path, dedup::DedupConfig::default()).unwrap();
+
+        let err = fwd_publish(
+            &svc,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            !matches!(err, BusServiceError::PartialPublish { .. }),
+            "nothing was written: {err:?}"
+        );
+        assert_eq!(records_in(&svc, &dlq_topic), 0, "no quarantine copy");
+        assert_eq!(records_in(&svc, topic), 0);
+    }
+
     /// The answer of a leader of the released v0.6.0-beta, which lists a
     /// partition in `acked` before its replicas confirm it and knows neither
     /// `uncertain` nor `diverted`, encoded as that version encodes it.

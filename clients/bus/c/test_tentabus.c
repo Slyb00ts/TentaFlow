@@ -484,6 +484,12 @@ static void test_partial_publish(void) {
     tb_record_fate dlq[] = {TB_RECORD_STORED, TB_RECORD_DIVERTED, TB_RECORD_NOT_STORED};
     check_answer("dlq.json", 3, dlq, "bus_not_leader", 503);
 
+    /* The second record carries the key of the first and was dropped as its
+     * duplicate; the third was throttled: only the third may go again. */
+    tb_record_fate dedup[] = {TB_RECORD_STORED, TB_RECORD_DUPLICATE, TB_RECORD_NOT_STORED};
+    check_answer("dedup.json", 3, dedup, "rate_limit_error", 429);
+    CHECK(tb_error_retry_delay_ms(429, "rate_limit_error", -1, 0, 0) == 1000);
+
     /* An answer without `record_states` (no server sends one now): nothing is
      * known of any record. */
     tb_error err;

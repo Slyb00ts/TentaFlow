@@ -266,6 +266,7 @@ foreach (var (file, cause, causeStatus, want) in new[]
     ("split.json", "bus_not_leader", 503, "Stored,NotStored,Stored"),
     ("uncertain.json", "bus_ack_timeout", 504, "Stored,Uncertain,Stored"),
     ("dlq.json", "bus_not_leader", 503, "Stored,Diverted,NotStored"),
+    ("dedup.json", "rate_limit_error", 429, "Stored,Duplicate,NotStored"),
 })
 {
     var partly = TentaBusException.FromResponse(500, File.ReadAllText(Path.Combine(answers, file)), null);

@@ -235,11 +235,13 @@ public final class ClientTests {
         PartialPublish.Fate notStored = PartialPublish.Fate.NOT_STORED;
         PartialPublish.Fate uncertain = PartialPublish.Fate.UNCERTAIN;
         PartialPublish.Fate diverted = PartialPublish.Fate.DIVERTED;
+        PartialPublish.Fate duplicate = PartialPublish.Fate.DUPLICATE;
         record Case(String file, String cause, int causeStatus, List<PartialPublish.Fate> fates) { }
         List<Case> cases = List.of(
                 new Case("split.json", "bus_not_leader", 503, List.of(stored, notStored, stored)),
                 new Case("uncertain.json", "bus_ack_timeout", 504, List.of(stored, uncertain, stored)),
-                new Case("dlq.json", "bus_not_leader", 503, List.of(stored, diverted, notStored)));
+                new Case("dlq.json", "bus_not_leader", 503, List.of(stored, diverted, notStored)),
+                new Case("dedup.json", "rate_limit_error", 429, List.of(stored, duplicate, notStored)));
         for (Case c : cases) {
             TentaBusException e = recordedAnswer(c.file());
             eq(PartialPublish.CODE, e.code(), c.file() + ": code");
