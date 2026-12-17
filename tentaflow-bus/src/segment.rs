@@ -18,7 +18,9 @@ use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::batch::{BatchHeader, BATCH_HEADER_LEN};
+use bytes::Bytes;
+
+use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN};
 use crate::error::{BusError, Result};
 
 pub fn log_path(dir: &Path, base_offset: u64) -> PathBuf {
@@ -65,45 +67,117 @@ fn remove_if_present(path: &Path) -> Result<bool> {
     }
 }
 
+/// `try_exists`, not `exists`: a failure to read the metadata must stop
+/// the caller, not pass for a missing file.
+fn exists(path: &Path) -> Result<bool> {
+    path.try_exists().map_err(|e| BusError::io(path, e))
+}
+
+/// Renames `from` over `to`. Where `to` is open elsewhere - a reader still
+/// on an old segment log - this works on Unix, where open handles keep the
+/// old file. On Windows it depends on the filesystem: std asks for POSIX
+/// rename semantics, which NTFS offers since Windows 10 1607 and which need
+/// every open handle to allow deletion (std opens files that way); without
+/// them the rename fails, and the caller treats that like any other failed
+/// rename.
 fn rename(from: &Path, to: &Path) -> Result<()> {
-    std::fs::rename(from, to).map_err(|e| BusError::io(from, e))
-}
-
-/// The durable steps of a segment rewrite, in the order they happen.
-/// `Committed` is the commit point: an interruption before it leaves the
-/// old segment, one after it the rewritten one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RewriteStep {
-    /// Log and offset index written and fsynced under `.cleaned` names.
-    Cleaned,
-    /// Index renamed to `.oidx.swap`.
-    IndexStaged,
-    /// Log renamed to `.log.swap` and the rename made durable.
-    Committed,
-    /// Index renamed over the old one.
-    IndexInstalled,
-    /// Log renamed over the old one.
-    LogInstalled,
+    #[cfg(test)]
+    let fault = faults::before(dir_of(from), faults::Op::Rename { from, to })?;
+    std::fs::rename(from, to).map_err(|e| BusError::io(from, e))?;
+    #[cfg(test)]
+    faults::after(fault);
+    Ok(())
 }
 
 #[cfg(test)]
-thread_local! {
-    /// The step after which a rewrite on this thread stops dead, leaving
-    /// the directory as a process killed right there would.
-    pub(crate) static INTERRUPT_REWRITE_AFTER: std::cell::Cell<Option<RewriteStep>> =
-        const { std::cell::Cell::new(None) };
+fn dir_of(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new(""))
 }
 
+/// Test-only failure injection for the file operations whose order makes
+/// segment rewrites and deletions crash-safe. A hook belongs to one
+/// partition directory, so tests running in parallel stay apart, and it
+/// reaches the writer thread's operations too.
 #[cfg(test)]
-pub(crate) fn rewrite_interrupted(step: RewriteStep) -> Option<BusError> {
-    INTERRUPT_REWRITE_AFTER
-        .with(|at| at.get() == Some(step))
-        .then(|| BusError::io(PathBuf::new(), std::io::Error::other("rewrite interrupted")))
+pub(crate) mod faults {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use crate::error::{BusError, Result};
+
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) enum Op<'a> {
+        Rename { from: &'a Path, to: &'a Path },
+        SyncDir,
+        RemoveLog(&'a Path),
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Fault {
+        None,
+        /// The operation fails with an I/O error without running; the
+        /// process goes on.
+        Fail,
+        /// The process dies right before the operation.
+        CrashBefore,
+        /// The process dies right after it, before anything makes it
+        /// durable.
+        CrashAfter,
+    }
+
+    /// The unwind payload of a simulated crash: unwinding skips every error
+    /// path the way a dead process would.
+    pub(crate) struct Crash;
+
+    type Hook = Box<dyn for<'a> FnMut(Op<'a>) -> Fault + Send>;
+
+    static HOOKS: Mutex<Vec<(PathBuf, Hook)>> = Mutex::new(Vec::new());
+
+    pub(crate) fn set(dir: &Path, hook: impl for<'a> FnMut(Op<'a>) -> Fault + Send + 'static) {
+        let mut hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        hooks.retain(|(d, _)| d != dir);
+        hooks.push((dir.to_path_buf(), Box::new(hook)));
+    }
+
+    pub(crate) fn clear(dir: &Path) {
+        let mut hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        hooks.retain(|(d, _)| d != dir);
+    }
+
+    /// Asks the hook of `dir` about `op` before it runs: an `Err` to return
+    /// instead, an unwind for a crash before it, otherwise the fault `after`
+    /// applies once it ran.
+    pub(crate) fn before(dir: &Path, op: Op<'_>) -> Result<Fault> {
+        let fault = {
+            let mut hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+            hooks
+                .iter_mut()
+                .find(|(d, _)| d == dir)
+                .map_or(Fault::None, |(_, hook)| hook(op))
+        };
+        match fault {
+            Fault::Fail => Err(BusError::io(dir, std::io::Error::other("injected failure"))),
+            Fault::CrashBefore => std::panic::resume_unwind(Box::new(Crash)),
+            other => Ok(other),
+        }
+    }
+
+    pub(crate) fn after(fault: Fault) {
+        if fault == Fault::CrashAfter {
+            std::panic::resume_unwind(Box::new(Crash));
+        }
+    }
 }
 
-#[cfg(not(test))]
-pub(crate) fn rewrite_interrupted(_step: RewriteStep) -> Option<BusError> {
-    None
+/// Why `install_rewrite` left a rewrite uninstalled.
+pub(crate) enum InstallFailure {
+    /// The segment is as it was before the rewrite, now and after any crash.
+    NotInstalled(BusError),
+    /// The rewrite's log reached its swap name without the directory fsync
+    /// that makes the commit durable, or a failed rename might have run
+    /// and could not be undone durably: whether an open finds the old
+    /// segment or the rewritten one is unknown until one runs.
+    Uncertain(BusError),
 }
 
 /// Moves a rewrite of segment `base_offset`, written and fsynced under its
@@ -114,45 +188,57 @@ pub(crate) fn rewrite_interrupted(_step: RewriteStep) -> Option<BusError> {
 /// any order, and a log that got there alone would meet the old index. An
 /// earlier rewrite of the segment still waiting to be moved into place goes
 /// in first, or this one's staged index would pair with that one's log.
-/// A failure before the commit point removes the rewrite and returns the
-/// error, leaving the segment as it was. After it the rewrite stands: a
-/// failure to finish is only logged, and the next open (`settle_rewrites`),
-/// or a truncate reopening the segment for writing, finishes it.
-pub(crate) fn install_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
+/// Before the commit point a failure removes the rewrite and leaves the
+/// segment as it was. Once the commit is durable the rewrite stands: a
+/// failure to finish is only logged, and whatever touches the segment's
+/// files next - the next open (`settle_rewrites`), a truncate reopening it
+/// for writing, a deletion, the next rewrite - finishes it first.
+pub(crate) fn install_rewrite(
+    dir: &Path,
+    base_offset: u64,
+) -> std::result::Result<(), InstallFailure> {
     let log = log_path(dir, base_offset);
     let oidx = offset_index_path(dir, base_offset);
-    let abandon = |err: BusError| {
-        if let Err(e) = discard_rewrite(dir, base_offset) {
-            tracing::warn!(
-                path = %log.display(), error = %e,
-                "failed to remove an abandoned segment rewrite; the next open removes it"
-            );
-        }
-        err
-    };
     if let Err(e) = finish_rewrite(dir, base_offset) {
-        // Only this rewrite's files go: the earlier one stands.
+        // Only this rewrite's files go: the earlier one is committed and
+        // stands.
         for path in [&log, &oidx] {
             let _ = remove_if_present(&cleaned_path(path));
         }
-        return Err(e);
+        return Err(InstallFailure::NotInstalled(e));
     }
-    rename(&cleaned_path(&oidx), &swap_path(&oidx))
-        .and_then(|()| fsync_dir(dir))
-        .map_err(abandon)?;
-    if let Some(interrupted) = rewrite_interrupted(RewriteStep::IndexStaged) {
-        return Err(interrupted);
+    if let Err(e) = rename(&cleaned_path(&oidx), &swap_path(&oidx)).and_then(|()| fsync_dir(dir)) {
+        // Without `.log.swap` every open discards what is left of this.
+        if let Err(cleanup) = discard_rewrite(dir, base_offset) {
+            tracing::warn!(
+                path = %log.display(), error = %cleanup,
+                "failed to remove an abandoned segment rewrite; the next open removes it"
+            );
+        }
+        return Err(InstallFailure::NotInstalled(e));
     }
-    rename(&cleaned_path(&log), &swap_path(&log))
-        .and_then(|()| fsync_dir(dir))
-        .map_err(abandon)?;
-    if let Some(interrupted) = rewrite_interrupted(RewriteStep::Committed) {
-        return Err(interrupted);
+    if let Err(e) = rename(&cleaned_path(&log), &swap_path(&log)) {
+        // A failed rename normally did not happen. If it did, `.log.swap`
+        // commits the rewrite on the next open, so only a durable removal
+        // leaves the segment certainly as it was.
+        return Err(match discard_rewrite(dir, base_offset) {
+            Ok(()) => InstallFailure::NotInstalled(e),
+            Err(cleanup) => {
+                tracing::error!(
+                    path = %log.display(), error = %cleanup,
+                    "failed to remove a segment rewrite whose commit rename failed"
+                );
+                InstallFailure::Uncertain(e)
+            }
+        });
     }
+    // The commit rename ran. Undoing it now could itself fail halfway, so a
+    // failed barrier is reported as it is: undecided until an open settles it.
+    fsync_dir(dir).map_err(InstallFailure::Uncertain)?;
     if let Err(e) = finish_rewrite(dir, base_offset) {
         tracing::warn!(
             path = %log.display(), error = %e,
-            "segment rewrite committed but not yet moved into place; the next open finishes it"
+            "segment rewrite committed but not yet moved into place; it is finished before its files are used again"
         );
     }
     Ok(())
@@ -168,30 +254,27 @@ pub(crate) fn install_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
 pub(crate) fn finish_rewrite(dir: &Path, base_offset: u64) -> Result<bool> {
     let log = log_path(dir, base_offset);
     let log_swap = swap_path(&log);
-    if !log_swap.exists() {
+    if !exists(&log_swap)? {
         return Ok(false);
     }
     let oidx = offset_index_path(dir, base_offset);
     let oidx_swap = swap_path(&oidx);
-    if oidx_swap.exists() {
+    if exists(&oidx_swap)? {
         rename(&oidx_swap, &oidx)?;
-        fsync_dir(dir)?;
     }
-    if let Some(interrupted) = rewrite_interrupted(RewriteStep::IndexInstalled) {
-        return Err(interrupted);
-    }
+    // Also when the index was already in place: an earlier attempt may have
+    // renamed it and then failed this very barrier, leaving that rename
+    // still free to reach the disk after the log's.
+    fsync_dir(dir)?;
     rename(&log_swap, &log)?;
-    if let Some(interrupted) = rewrite_interrupted(RewriteStep::LogInstalled) {
-        return Err(interrupted);
-    }
     fsync_dir(dir)?;
     Ok(true)
 }
 
 /// Removes every file a rewrite of segment `base_offset` may have left,
-/// committed or not, durably when there was any. For a segment that is
-/// being deleted: a leftover `<base>.log.swap` would otherwise bring the
-/// deleted segment back on the next open.
+/// committed or not, durably when there was any. Only for a rewrite that
+/// never reached its commit point, or one already finished: removing a
+/// waiting `<base>.log.swap` would bring back the log it replaces.
 pub(crate) fn discard_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
     let mut removed_any = false;
     for path in [
@@ -205,6 +288,24 @@ pub(crate) fn discard_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
         fsync_dir(dir)?;
     }
     Ok(())
+}
+
+/// Deletes every file of segment `base_offset`, for retention or a truncate
+/// dropping the whole segment. A committed rewrite is finished first:
+/// removed before the old log, its `.log.swap` would let a crash in between
+/// bring that log back, records the rewrite removed included. The log goes
+/// last, after its indexes, so no index outlives it to be picked up by a
+/// segment created later at the same offset. Not made durable here: a
+/// deletion a crash undoes brings back only the segment as it stood.
+pub(crate) fn delete_segment_files(dir: &Path, base_offset: u64) -> Result<()> {
+    finish_rewrite(dir, base_offset)?;
+    discard_rewrite(dir, base_offset)?;
+    remove_if_present(&offset_index_path(dir, base_offset))?;
+    remove_if_present(&time_index_path(dir, base_offset))?;
+    let log = log_path(dir, base_offset);
+    #[cfg(test)]
+    faults::before(dir, faults::Op::RemoveLog(&log))?;
+    std::fs::remove_file(&log).map_err(|e| BusError::io(&log, e))
 }
 
 /// Brings every interrupted segment rewrite in `dir` to one end before the
@@ -377,11 +478,33 @@ fn preallocate_file(_file: &File, _len: u64) -> std::io::Result<()> {
 /// `sync_all` on the file only guarantees the file's own bytes/metadata,
 /// not that the containing directory recorded the name - a crash right
 /// after a confirmed `fsync_batch` append could otherwise make the whole
-/// segment file disappear on reboot even though its data was flushed.
-fn fsync_dir(dir: &Path) -> Result<()> {
+/// segment file disappear on reboot even though its data was flushed. Also
+/// the barrier that orders renames on disk (`install_rewrite`).
+pub(crate) fn fsync_dir(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    faults::before(dir, faults::Op::SyncDir)?;
+    sync_dir_entries(dir)
+}
+
+#[cfg(not(windows))]
+fn sync_dir_entries(dir: &Path) -> Result<()> {
     File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(|e| BusError::io(dir, e))
+}
+
+/// Windows has no documented way to flush a directory's entries: a
+/// directory opens only with `FILE_FLAG_BACKUP_SEMANTICS` (`CreateFileW`),
+/// which the plain `File::open` above lacks, so it fails there, and
+/// `FlushFileBuffers` is documented for files. Nothing is done instead of
+/// failing every segment roll. NTFS logs every metadata change, renames and
+/// creations included, in one sequential journal, so a rename never
+/// survives a crash without the ones made before it - the order these
+/// barriers keep elsewhere - but the latest ones can still be lost. Not
+/// verified on Windows hardware.
+#[cfg(windows)]
+fn sync_dir_entries(_dir: &Path) -> Result<()> {
+    Ok(())
 }
 
 /// Segment roll thresholds - first one crossed wins (PLAN §2.3).
@@ -441,77 +564,131 @@ pub struct TruncateBoundary {
     pub new_next_offset: u64,
 }
 
+/// What a scan found at one position of a segment.
+enum Scanned {
+    /// A whole batch, header and stored body, whose checksum matches.
+    Batch(BatchHeader, Vec<u8>),
+    /// No such batch: a torn write, unused preallocated space, or damage,
+    /// with the reason for an error that refuses to cut it.
+    Unreadable(BusError),
+}
+
+/// Reads the batch at `pos` of the segment file, `len` bytes long. `Err`
+/// only when a read fails: a failed read says nothing about what the bytes
+/// hold, so no caller may cut on it.
+fn read_batch_at(file: &File, path: &Path, pos: u64, len: u64) -> Result<Scanned> {
+    let left = len - pos;
+    if left < BATCH_HEADER_LEN as u64 {
+        return Ok(Scanned::Unreadable(BusError::TruncatedBatch {
+            needed: BATCH_HEADER_LEN,
+            available: left as usize,
+        }));
+    }
+    let mut raw = vec![0u8; BATCH_HEADER_LEN];
+    pread_exact(file, pos, &mut raw).map_err(|e| BusError::io(path, e))?;
+    let header = match BatchHeader::decode(&raw) {
+        Ok(header) => header,
+        Err(e) => return Ok(Scanned::Unreadable(e)),
+    };
+    let total = BATCH_HEADER_LEN as u64 + u64::from(header.body_len);
+    if total > left {
+        return Ok(Scanned::Unreadable(BusError::TruncatedBatch {
+            needed: total as usize,
+            available: left as usize,
+        }));
+    }
+    raw.resize(total as usize, 0);
+    pread_exact(
+        file,
+        pos + BATCH_HEADER_LEN as u64,
+        &mut raw[BATCH_HEADER_LEN..],
+    )
+    .map_err(|e| BusError::io(path, e))?;
+    Ok(match header.verify_checksum(&raw[BATCH_HEADER_LEN..]) {
+        Ok(()) => Scanned::Batch(header, raw),
+        Err(e) => Scanned::Unreadable(e),
+    })
+}
+
+/// What a whole, checksummed batch found at `expected` must also be to
+/// belong to the log: offsets its header can hold, the next link of the
+/// offset chain and, when compacted, records matching its header. Failing
+/// any of these is damage no torn write explains, so the caller refuses
+/// instead of cutting.
+fn check_scanned(header: &BatchHeader, raw: Vec<u8>, path: &Path, expected: u64) -> Result<()> {
+    header.check_offsets()?;
+    if header.base_offset != expected {
+        // Cutting the file back here would silently drop records that may
+        // have been acknowledged - see `BusError::SegmentOffsetMismatch`.
+        return Err(BusError::SegmentOffsetMismatch {
+            path: path.to_path_buf(),
+            expected_offset: expected,
+            found_offset: header.base_offset,
+        });
+    }
+    if header.is_compacted() {
+        BatchView::parse(Bytes::from(raw))?;
+    }
+    Ok(())
+}
+
 /// Scans a segment file (`base_offset` is this segment's own, `full_len` its
-/// current on-disk length) from byte 0 to find the last batch boundary at
-/// or before `target_offset` - the largest valid `log_end_offset` that does
-/// not exceed `target_offset`. Reuses the same self-validating offset-chain
-/// and CRC walk `Segment::open_active_with_recovery` performs: batches are
-/// atomic append units, so a `target_offset` that falls *inside* a batch
-/// (rather than exactly on its boundary) discards that whole batch, never a
-/// partial one - the stop condition below is on `next_offset() >
-/// target_offset`, not `base_offset >= target_offset`, precisely to keep a
-/// straddling batch out of the retained region instead of half-keeping it.
+/// current length) from byte 0 to find the last batch boundary at or before
+/// `target_offset` - the largest valid `log_end_offset` that does not
+/// exceed `target_offset`. Batches are atomic append units, so a
+/// `target_offset` that falls *inside* a batch (rather than exactly on its
+/// boundary) discards that whole batch, never a partial one - the stop
+/// condition below is on `next_offset() > target_offset`, not `base_offset
+/// >= target_offset`, precisely to keep a straddling batch out of the
+/// retained region instead of half-keeping it. A compacted batch is cut by
+/// the offsets it spans, not by the records it still holds.
+///
+/// Every batch it reads must be whole and valid, the one it stops at too,
+/// since that one's header decides where the cut lands: the segment was
+/// whole before the truncate began, so anything else is damage, and
+/// stopping early would report a lower boundary as if it were the cut, and
+/// make the caller drop acknowledged records. Errors instead; so does a
+/// failed read.
 ///
 /// A free function taking a plain `&File` (rather than a `&Segment` method)
 /// so `Partition`'s writer-thread truncate handler can call it against
 /// either the still-open active segment or a freshly reopened previously-
-/// sealed one without needing a `Segment` in both cases up front. Never
-/// fails: an I/O error or a decode failure partway through is treated the
-/// same as reaching a boundary - stop and report what was validated so
-/// far - matching `open_active_with_recovery`'s own tolerant scan.
+/// sealed one without needing a `Segment` in both cases up front.
 pub fn scan_truncate_boundary(
     file: &File,
+    path: &Path,
     base_offset: u64,
     full_len: u64,
     target_offset: u64,
-) -> TruncateBoundary {
+) -> Result<TruncateBoundary> {
     let mut pos: u64 = 0;
     let mut expected_offset = base_offset;
     let mut batch_count: u32 = 0;
-    loop {
-        if pos + BATCH_HEADER_LEN as u64 > full_len {
-            break;
-        }
-        let mut hdr_buf = [0u8; BATCH_HEADER_LEN];
-        if pread_exact(file, pos, &mut hdr_buf).is_err() {
-            break;
-        }
-        let header = match BatchHeader::decode(&hdr_buf) {
-            Ok(h) => h,
-            Err(_) => break,
+    while pos < full_len {
+        let (header, raw) = match read_batch_at(file, path, pos, full_len)? {
+            Scanned::Batch(header, raw) => (header, raw),
+            Scanned::Unreadable(cause) => {
+                return Err(BusError::SegmentCorrupt {
+                    path: path.to_path_buf(),
+                    file_pos: pos,
+                    source: Box::new(cause),
+                })
+            }
         };
-        if header.base_offset != expected_offset || header.check_offsets().is_err() {
-            break;
-        }
-        let total = BATCH_HEADER_LEN as u64 + header.body_len as u64;
-        if pos + total > full_len {
-            break;
-        }
+        let total = raw.len() as u64;
+        check_scanned(&header, raw, path, expected_offset)?;
         if header.next_offset() > target_offset {
-            // This batch (and everything after it) is past the cut -
-            // stop *before* including it, even though its own
-            // `base_offset` may still be `< target_offset`. A compacted
-            // batch is cut by the offsets it spans, not by the records it
-            // still holds: one whose remaining records all lie below
-            // `target_offset` but whose span reaches past it goes whole.
-            break;
-        }
-        let mut body_buf = vec![0u8; header.body_len as usize];
-        if pread_exact(file, pos + BATCH_HEADER_LEN as u64, &mut body_buf).is_err() {
-            break;
-        }
-        if crc32c::crc32c(&body_buf) != header.crc32c {
             break;
         }
         expected_offset = header.next_offset();
         batch_count += 1;
         pos += total;
     }
-    TruncateBoundary {
+    Ok(TruncateBoundary {
         new_len: pos,
         new_batch_count: batch_count,
         new_next_offset: expected_offset,
-    }
+    })
 }
 
 /// An append-only segment file. Owned exclusively by the partition's single
@@ -645,28 +822,36 @@ impl Segment {
 
     /// Opens the active (last) segment, scanning it from byte 0 to find the
     /// last batch with an intact header, an offset chain consistent with
-    /// this segment's `base_offset`, and a matching body CRC, then
+    /// this segment's `base_offset`, and a matching checksum, then
     /// truncates anything after it. This is the crash-recovery path from
     /// PLAN §2.2: "otwarcie partycji skanuje ogon ostatniego segmentu, ucina
     /// po ostatnim batchu z poprawnym CRC". A full-segment scan is bounded
     /// and cheap here (segments cap at 1 GiB / 100k batches) and only runs
     /// once at startup, never on the append hot path.
     ///
-    /// Chain validation: the batch header's 36 non-CRC bytes
-    /// (including `base_offset`/`record_count`) are not themselves checksum
-    /// -protected (PLAN §2.3: "crc32c nad body" only). A single corrupted
-    /// bit in `base_offset` with a coincidentally-valid body CRC would
-    /// otherwise be accepted as-is, producing an offset index entry that
-    /// points anywhere and can underflow every offset-delta computation
-    /// downstream. The scan tracks `expected`, starting at this segment's
-    /// own `base_offset`, and requires each accepted batch's
-    /// `header.base_offset == expected`, then advances `expected` to that
-    /// batch's `next_offset()` - turning an unprotected header into a
-    /// self-validating chain and stopping recovery exactly where a
-    /// corrupted-but-CRC-valid batch would otherwise start. A compacted
-    /// batch (`MAGIC_COMPACTED`) advances the chain by the offsets it spans,
-    /// not by the records it still holds, so a segment whose tail was
-    /// truncated back into a rewritten region recovers like any other.
+    /// Chain validation: a V1 batch header's 36 non-CRC bytes (including
+    /// `base_offset`/`record_count`) are not themselves checksum-protected
+    /// (PLAN §2.3: "crc32c nad body" only). A single corrupted bit in
+    /// `base_offset` with a valid body CRC would otherwise be accepted
+    /// as-is, producing an offset index entry that points anywhere and can
+    /// underflow every offset-delta computation downstream. The scan tracks
+    /// `expected`, starting at this segment's own `base_offset`, and
+    /// requires each accepted batch's `header.base_offset == expected`, then
+    /// advances `expected` to that batch's `next_offset()` - turning an
+    /// unprotected header into a self-validating chain. A whole,
+    /// checksummed batch that breaks it is refused (`check_scanned`), never
+    /// cut. A compacted batch (`MAGIC_COMPACTED`) advances the chain by the
+    /// offsets it spans, not by the records it still holds, so a segment
+    /// whose tail was truncated back into a rewritten region recovers like
+    /// any other; its checksum covers its header, so a damaged header shows
+    /// up as a mismatch.
+    ///
+    /// Only bytes no acknowledgement can rest on are cut. `durable_floor`
+    /// is the offset below which the partition already reported records
+    /// durable: bytes that fail to read back as a batch and would take any
+    /// of those offsets with them are damage, not a torn write, and the
+    /// open fails (`BusError::SegmentCorrupt`) with the file left as it is.
+    /// A read that fails is never a reason to cut either.
     ///
     /// Returns the recovered segment plus every batch found intact, so the
     /// caller can rebuild that segment's sparse index from the scan instead
@@ -674,6 +859,7 @@ impl Segment {
     pub fn open_active_with_recovery(
         dir: &Path,
         base_offset: u64,
+        durable_floor: u64,
     ) -> Result<(Self, Vec<RecoveredBatch>)> {
         let path = log_path(dir, base_offset);
         let file = OpenOptions::new()
@@ -686,43 +872,17 @@ impl Segment {
         let mut pos: u64 = 0;
         let mut expected_offset = base_offset;
         let mut recovered = Vec::new();
-        loop {
-            if pos + BATCH_HEADER_LEN as u64 > full_len {
-                break;
-            }
-            let mut hdr_buf = [0u8; BATCH_HEADER_LEN];
-            if pread_exact(&file, pos, &mut hdr_buf).is_err() {
-                break;
-            }
-            let header = match BatchHeader::decode(&hdr_buf) {
-                Ok(h) => h,
-                Err(_) => break, // not a valid batch boundary - stop here
+        let mut unreadable = None;
+        while pos < full_len {
+            let (header, raw) = match read_batch_at(&file, &path, pos, full_len)? {
+                Scanned::Batch(header, raw) => (header, raw),
+                Scanned::Unreadable(cause) => {
+                    unreadable = Some(cause);
+                    break;
+                }
             };
-            let total = BATCH_HEADER_LEN as u64 + header.body_len as u64;
-            if pos + total > full_len {
-                break; // declared body_len runs past EOF: torn write
-            }
-            let mut body_buf = vec![0u8; header.body_len as usize];
-            if pread_exact(&file, pos + BATCH_HEADER_LEN as u64, &mut body_buf).is_err() {
-                break;
-            }
-            if crc32c::crc32c(&body_buf) != header.crc32c {
-                break; // header landed intact, body is torn/corrupt
-            }
-            // A whole batch whose count does not fit its span: refused for
-            // the same reason as the chain break below.
-            header.check_offsets()?;
-            if header.base_offset != expected_offset {
-                // A whole, checksummed batch at the wrong offset is not a
-                // torn write, and cutting the file back here would silently
-                // drop records that may have been acknowledged - see
-                // `BusError::SegmentOffsetMismatch`.
-                return Err(BusError::SegmentOffsetMismatch {
-                    path,
-                    expected_offset,
-                    found_offset: header.base_offset,
-                });
-            }
+            let total = raw.len() as u64;
+            check_scanned(&header, raw, &path, expected_offset)?;
             expected_offset = header.next_offset();
             recovered.push(RecoveredBatch {
                 file_pos: pos,
@@ -731,11 +891,19 @@ impl Segment {
             pos += total;
         }
 
-        if pos != full_len {
+        if let Some(cause) = unreadable {
+            if expected_offset < durable_floor {
+                return Err(BusError::SegmentCorrupt {
+                    path,
+                    file_pos: pos,
+                    source: Box::new(cause),
+                });
+            }
             tracing::warn!(
                 path = %path.display(),
                 valid_len = pos,
                 on_disk_len = full_len,
+                error = %cause,
                 "truncating segment tail after the last valid batch (torn write, corruption, or unused preallocated space)"
             );
             file.set_len(pos).map_err(|e| BusError::io(&path, e))?;
@@ -951,7 +1119,7 @@ mod tests {
         assert_eq!(on_disk_len_before_recovery, good_len + torn_len as u64);
 
         let (recovered_seg, recovered_batches) =
-            Segment::open_active_with_recovery(&dir, 0).unwrap();
+            Segment::open_active_with_recovery(&dir, 0, 0).unwrap();
 
         assert_eq!(recovered_batches.len(), 2);
         assert_eq!(recovered_batches[0].file_pos, 0);
@@ -1003,7 +1171,7 @@ mod tests {
             good_len + wrong_chain_batch.len() as u64
         };
 
-        match Segment::open_active_with_recovery(&dir, 0) {
+        match Segment::open_active_with_recovery(&dir, 0, 0) {
             Err(BusError::SegmentOffsetMismatch {
                 expected_offset,
                 found_offset,

@@ -96,7 +96,7 @@ use crate::index::{
     floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
     TimeEntry, TimeIndex,
 };
-use crate::segment::{self, RewriteStep, RollPolicy, Segment};
+use crate::segment::{self, InstallFailure, RollPolicy, Segment};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -424,12 +424,14 @@ struct PartitionState {
     /// gets a specific `WriterPoisoned` instead of the generic
     /// `WriterClosed` a dropped channel would otherwise report.
     poisoned: AtomicBool,
-    /// Set once by a group-commit fsync failure that straddled a segment
-    /// roll (see `BusError::PartitionPoisoned`). Checked by every
-    /// operation that reads or advances committed state, alongside
-    /// `poisoned` - kept as a separate flag because the cause (and the
-    /// caller-facing error) is different: the writer thread here is not
-    /// panicking, it is refusing to risk reusing an offset.
+    /// Set once when this handle's view may no longer match the disk (see
+    /// `BusError::PartitionPoisoned`): a group-commit fsync failure that
+    /// straddled a segment roll, a truncate that failed partway, or a
+    /// rewrite commit of unknown durability. Checked by every operation
+    /// that reads or advances committed state, alongside `poisoned` - kept
+    /// as a separate flag because the cause (and the caller-facing error) is
+    /// different: the writer thread here is not panicking, it is refusing
+    /// to act on a state it cannot vouch for.
     fsync_poisoned: AtomicBool,
     /// Completed fsyncs of the active segment by the writer - per group
     /// under the per-batch policies, per timer tick under `FsyncInterval`.
@@ -772,6 +774,18 @@ fn append_one(
         }
     };
 
+    // Checked before anything lands: a local batch's header was checked at
+    // its placeholder offset, not at the one it was given.
+    let next_offset =
+        base_offset
+            .checked_add(header.offset_span())
+            .ok_or(BusError::BatchOffsetsInvalid {
+                base_offset,
+                record_count: header.record_count,
+                last_offset_delta: header.last_offset_delta,
+                magic_version: header.magic_version,
+            })?;
+
     // The first record of a new epoch: its table entry goes to disk BEFORE
     // the record does (`epochs.rs`), so a crash in between claims at most
     // the one record that was about to land.
@@ -830,7 +844,6 @@ fn append_one(
         return Err(e);
     }
 
-    let next_offset = base_offset + header.offset_span();
     let desc = Arc::clone(
         state
             .segments
@@ -1270,16 +1283,24 @@ fn truncate_boundary_delta_u32(
 
 /// Executes `WriterCommand::Truncate` (M2, PLAN-M2 §1a) on the writer
 /// thread - serialized against every append by construction (M2-R3), since
-/// both travel the same channel. Refuses to discard anything at or below
-/// `high_watermark` (`TruncateBelowHighWatermark`: those records may
-/// already be visible to a consumer). Otherwise finds the batch boundary
-/// at or before `to_offset` (which may land inside the still-open active
-/// segment, or inside an already-sealed one - `segment::
-/// scan_truncate_boundary`'s doc on why a straddling batch is dropped
-/// whole), deletes every segment entirely past that boundary, and
-/// truncates the boundary segment itself, promoting it to the new active
-/// segment if it was not already one. Returns the resulting
-/// `log_end_offset`.
+/// both travel the same channel. Finds the batch boundary at or before
+/// `to_offset` (which may land inside the still-open active segment, or
+/// inside an already-sealed one - `segment::scan_truncate_boundary`'s doc
+/// on why a straddling batch is dropped whole), deletes every segment
+/// entirely past that boundary, and truncates the boundary segment itself,
+/// promoting it to the new active segment if it was not already one.
+/// Returns the resulting `log_end_offset`.
+///
+/// Nothing at or below `committed_offset` is ever cut, nor, unless
+/// `reset_hw`, anything at or below `high_watermark`
+/// (`TruncateBelowCommitted`/`TruncateBelowHighWatermark`). Checked
+/// against the boundary the cut really lands on, before anything changes:
+/// a batch straddling `to_offset` goes whole, so the cut can land below a
+/// `to_offset` that passed. A truncate refused that way, or because the
+/// scan met damage, leaves the log and the partition as they were. One
+/// that fails once it began deleting or cutting leaves disk and memory
+/// apart, so it poisons the partition (`BusError::PartitionPoisoned`) and
+/// the writer stops until a reopen recovers from disk.
 fn truncate(
     dir: &Path,
     state: &PartitionState,
@@ -1308,15 +1329,6 @@ fn truncate(
         // Nothing to discard - the request is already satisfied.
         return Ok(leo);
     }
-    // The epoch table first (`epochs.rs`): a crash after this but before the
-    // cut leaves it describing fewer records than the log - an older last
-    // epoch, never one whose records are gone. A failed write refuses the
-    // truncate instead of cutting under a table that would overstate.
-    let trimmed = state.epochs.read().truncated_to(to_offset);
-    if let Some(trimmed) = trimmed {
-        write_epochs(dir, &trimmed)?;
-        *state.epochs.write() = trimmed;
-    }
 
     let mut segments = state.segments.write();
     let target_idx = segments
@@ -1324,94 +1336,81 @@ fn truncate(
         .saturating_sub(1);
     let target_base = segments[target_idx].base_offset;
     let target_was_active = target_idx == segments.len() - 1;
-    if !target_was_active {
-        // The sealed segment about to be reopened for writing is read from
-        // its files below: a rewrite of it that committed but was not moved
-        // into place yet (`segment::install_rewrite`) goes in first, or the
-        // new index would meet the old log. Before anything is deleted, so
-        // a failure here leaves the log as it was.
-        segment::finish_rewrite(dir, target_base)?;
-    }
 
-    // Delete every segment strictly after the target one - file, both
-    // index siblings, and the live descriptor - highest `base_offset`
-    // first, so a crash mid-loop never leaves a higher-numbered segment
-    // on disk whose predecessor is already gone. This always includes the
-    // *previous* active segment whenever `target_idx` lands on an
-    // already-sealed segment. A rewrite left beside a deleted segment goes
-    // too, before its log: a `.log.swap` would bring the segment back on
-    // the next open.
-    while segments.len() > target_idx + 1 {
-        let desc = segments
-            .pop()
-            .expect("segments.len() > target_idx + 1 checked by the loop condition");
-        let _ = std::fs::remove_file(segment::offset_index_path(dir, desc.base_offset));
-        let _ = std::fs::remove_file(segment::time_index_path(dir, desc.base_offset));
-        segment::discard_rewrite(dir, desc.base_offset)?;
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
-    }
-
-    let new_leo = if target_was_active {
+    // Where the cut lands, read before anything changes.
+    let (boundary, reopened) = if target_was_active {
+        let active = &handles.active_segment;
         let boundary = segment::scan_truncate_boundary(
-            handles.active_segment.file(),
+            active.file(),
+            active.path(),
             target_base,
-            handles.active_segment.len(),
+            active.len(),
             to_offset,
-        );
-        handles.active_segment.truncate_to_boundary(&boundary)?;
-        let new_len_u32 = truncate_boundary_len_u32(&boundary)?;
-        let new_delta_u32 = truncate_boundary_delta_u32(&boundary, target_base)?;
-        handles
-            .active_offset_index
-            .truncate_to_file_pos(new_len_u32)?;
-        handles
-            .active_time_index
-            .truncate_to_offset_delta(new_delta_u32)?;
-        segments[target_idx]
-            .len
-            .store(boundary.new_len, Ordering::Release);
-        // The file's own content/length just changed underneath any
-        // reader that had already cached an fd for it; force a reopen so
-        // a subsequent `PartitionReader::reader_file()` picks it up (reads
-        // are bounded by `desc.len`, which is already updated above, so
-        // this is a belt-and-suspenders reset, not a correctness gap on
-        // its own).
-        *segments[target_idx].reader_fd.lock() = None;
-        boundary.new_next_offset
+        )?;
+        (boundary, None)
     } else {
-        // `target_idx` was a sealed (read-only) segment until now; every
-        // segment after it - including the old active one - was just
-        // deleted above. Reopen it for writing and rebuild fresh index
-        // handles to promote it to the new active segment.
-        let mut reopened = Segment::reopen_for_write(dir, target_base)?;
+        // The sealed segment about to be reopened for writing is read from
+        // its files: a rewrite of it that committed but was not moved into
+        // place yet (`segment::install_rewrite`) goes in first, or the new
+        // index would meet the old log.
+        segment::finish_rewrite(dir, target_base)?;
+        let reopened = Segment::reopen_for_write(dir, target_base)?;
         let boundary = segment::scan_truncate_boundary(
             reopened.file(),
+            reopened.path(),
             target_base,
             reopened.len(),
             to_offset,
-        );
-        reopened.truncate_to_boundary(&boundary)?;
-        let new_len_u32 = truncate_boundary_len_u32(&boundary)?;
-        let new_delta_u32 = truncate_boundary_delta_u32(&boundary, target_base)?;
-        let mut oidx = OffsetIndex::open_or_create(segment::offset_index_path(dir, target_base))?;
-        let mut tidx = TimeIndex::open_or_create(segment::time_index_path(dir, target_base))?;
-        oidx.truncate_to_file_pos(new_len_u32)?;
-        tidx.truncate_to_offset_delta(new_delta_u32)?;
-
-        segments[target_idx] = Arc::new(SegmentDescriptor {
-            base_offset: target_base,
-            log_path: segment::log_path(dir, target_base),
-            len: Arc::new(AtomicU64::new(boundary.new_len)),
-            offset_entries: oidx.shared(),
-            time_entries: tidx.shared(),
-            reader_fd: Mutex::new(None),
-        });
-
-        handles.active_segment = reopened;
-        handles.active_offset_index = oidx;
-        handles.active_time_index = tidx;
-        boundary.new_next_offset
+        )?;
+        let oidx = OffsetIndex::open_or_create(segment::offset_index_path(dir, target_base))?;
+        let tidx = TimeIndex::open_or_create(segment::time_index_path(dir, target_base))?;
+        (boundary, Some((reopened, oidx, tidx)))
     };
+    let new_leo = boundary.new_next_offset;
+    if new_leo < committed {
+        return Err(BusError::TruncateBelowCommitted {
+            committed,
+            to: new_leo,
+        });
+    }
+    if !reset_hw {
+        let hw = state.high_watermark.load(Ordering::Acquire);
+        if new_leo < hw {
+            return Err(BusError::TruncateBelowHighWatermark { hw, to: new_leo });
+        }
+    }
+    let index_cut = (
+        truncate_boundary_len_u32(&boundary)?,
+        truncate_boundary_delta_u32(&boundary, target_base)?,
+    );
+
+    // The epoch table first (`epochs.rs`): a crash after this but before the
+    // cut leaves it describing fewer records than the log - an older last
+    // epoch, never one whose records are gone. A failed write refuses the
+    // truncate instead of cutting under a table that would overstate.
+    let trimmed = state.epochs.read().truncated_to(new_leo);
+    if let Some(trimmed) = trimmed {
+        write_epochs(dir, &trimmed)?;
+        *state.epochs.write() = trimmed;
+    }
+
+    let cut = cut_log(
+        dir,
+        handles,
+        &mut segments,
+        target_idx,
+        reopened,
+        &boundary,
+        index_cut,
+    );
+    if let Err(e) = cut {
+        state.fsync_poisoned.store(true, Ordering::Release);
+        tracing::error!(
+            path = %dir.display(), error = %e,
+            "truncate failed partway; the partition stops until it is reopened"
+        );
+        return Err(e);
+    }
     drop(segments);
 
     // Counted before the new `log_end_offset` is published, so a reader that
@@ -1423,18 +1422,11 @@ fn truncate(
     // AFTER the truncation, never before, and `fetch_min` rather than a plain
     // store: `Partition::set_high_watermark` raises the same cell with
     // `fetch_max` from other threads, and only this ordering composes
-    // correctly in both interleavings. Clamped to `new_leo` rather than to
-    // `to_offset` because a batch straddling the truncation point is dropped
-    // whole, so `new_leo` can land below `to_offset`.
+    // correctly in both interleavings.
     if reset_hw {
         state.high_watermark.fetch_min(new_leo, Ordering::AcqRel);
     }
     state.committed_offset.fetch_min(new_leo, Ordering::AcqRel);
-    // A batch straddling `to_offset` went whole, so the log may end below
-    // it. The cut is done by now, so a failed write is reported, not
-    // returned: the caller must not take a done cut for a refused one, and
-    // `Partition::open` trims the file on the next start.
-    trim_epochs_to(dir, state, new_leo, None);
 
     // Rare and critical, like a leader-epoch change (PLAN-M2 §1a: "fix leo
     // + index + watch, persist meta") - persisted synchronously rather
@@ -1449,6 +1441,78 @@ fn truncate(
     }
 
     Ok(new_leo)
+}
+
+/// The changing half of `truncate`, once the cut is known to keep all it
+/// must: deletes every segment after the boundary one, then cuts the
+/// boundary segment back, promoting it to active when `reopened` (its
+/// writable file and indexes) says it was sealed. `index_cut` is the
+/// boundary as the offset and time indexes count it: file position and
+/// offset delta.
+fn cut_log(
+    dir: &Path,
+    handles: &mut WriterHandles,
+    segments: &mut Vec<Arc<SegmentDescriptor>>,
+    target_idx: usize,
+    reopened: Option<(Segment, OffsetIndex, TimeIndex)>,
+    boundary: &segment::TruncateBoundary,
+    (new_len_u32, new_delta_u32): (u32, u32),
+) -> Result<()> {
+    // Highest `base_offset` first, so a crash mid-loop never leaves a
+    // higher-numbered segment on disk whose predecessor is already gone.
+    // This always includes the *previous* active segment whenever the
+    // boundary lies in an already-sealed segment. A descriptor leaves the
+    // list only once its files are gone.
+    if segments.len() > target_idx + 1 {
+        while segments.len() > target_idx + 1 {
+            let base_offset = segments[segments.len() - 1].base_offset;
+            segment::delete_segment_files(dir, base_offset)?;
+            segments.pop();
+        }
+        // Durable before the cut: a shortened segment followed after a
+        // crash by a later one it no longer leads into would not open.
+        segment::fsync_dir(dir)?;
+    }
+
+    let target_base = segments[target_idx].base_offset;
+    match reopened {
+        None => {
+            handles.active_segment.truncate_to_boundary(boundary)?;
+            handles
+                .active_offset_index
+                .truncate_to_file_pos(new_len_u32)?;
+            handles
+                .active_time_index
+                .truncate_to_offset_delta(new_delta_u32)?;
+            segments[target_idx]
+                .len
+                .store(boundary.new_len, Ordering::Release);
+            // The file's own content/length just changed underneath any
+            // reader that had already cached an fd for it; force a reopen so
+            // a subsequent `PartitionReader::reader_file()` picks it up (reads
+            // are bounded by `desc.len`, which is already updated above, so
+            // this is a belt-and-suspenders reset, not a correctness gap on
+            // its own).
+            *segments[target_idx].reader_fd.lock() = None;
+        }
+        Some((mut reopened, mut oidx, mut tidx)) => {
+            reopened.truncate_to_boundary(boundary)?;
+            oidx.truncate_to_file_pos(new_len_u32)?;
+            tidx.truncate_to_offset_delta(new_delta_u32)?;
+            segments[target_idx] = Arc::new(SegmentDescriptor {
+                base_offset: target_base,
+                log_path: segment::log_path(dir, target_base),
+                len: Arc::new(AtomicU64::new(boundary.new_len)),
+                offset_entries: oidx.shared(),
+                time_entries: tidx.shared(),
+                reader_fd: Mutex::new(None),
+            });
+            handles.active_segment = reopened;
+            handles.active_offset_index = oidx;
+            handles.active_time_index = tidx;
+        }
+    }
+    Ok(())
 }
 
 /// A sealed segment written again under its `.cleaned` names
@@ -1468,12 +1532,14 @@ struct Rewritten {
 /// index to `<base>.oidx.cleaned`, both fsynced. `None`, with nothing
 /// written, when `keep` rejects no record - the new log is only started at
 /// the first batch that changes, with everything before it copied as it is.
-/// The segment's offset chain is checked on the way, so a corrupt segment is
+/// The segment's offset chain is checked on the way, through to
+/// `segment_end`, the next segment's base offset, so a corrupt segment is
 /// refused rather than written again under a fresh index. Anything written
 /// is removed again if this fails.
 fn write_rewrite(
     dir: &Path,
     desc: &SegmentDescriptor,
+    segment_end: u64,
     mut keep: impl FnMut(u64, &RecordView) -> bool,
 ) -> Result<Option<Rewritten>> {
     let log_cleaned = segment::cleaned_path(&desc.log_path);
@@ -1536,6 +1602,23 @@ fn write_rewrite(
             new_pos += bytes.len() as u64;
             pos += total;
         }
+        if pos != old_len {
+            return Err(BusError::SegmentCorrupt {
+                path: desc.log_path.clone(),
+                file_pos: pos,
+                source: Box::new(BusError::TruncatedBatch {
+                    needed: BATCH_HEADER_LEN,
+                    available: (old_len - pos) as usize,
+                }),
+            });
+        }
+        if expected != segment_end {
+            return Err(BusError::SegmentOffsetMismatch {
+                path: segment::log_path(dir, segment_end),
+                expected_offset: expected,
+                found_offset: segment_end,
+            });
+        }
         let Some(file) = out else {
             return Ok(None);
         };
@@ -1584,6 +1667,28 @@ fn start_rewritten_log(path: &Path, old: &File, old_path: &Path, prefix_len: u64
         at += n as u64;
     }
     Ok(file)
+}
+
+/// What a follower checks of a replicated batch's bytes before they are
+/// written and acknowledged - on the calling thread, since the bytes cannot
+/// change. They must be exactly one batch, since they are written as they
+/// are. A compacted batch is also checked whole, checksum over header and
+/// body and records against the header: the follower's log end advances by
+/// the range it claims, and a later batch would take any offset it hides.
+fn check_replicated_batch(batch: &Bytes) -> Result<()> {
+    let header = BatchHeader::decode(batch)?;
+    let len = header.wire_len()?;
+    if batch.len() != len {
+        return Err(BusError::BatchRecordsInvalid {
+            base_offset: header.base_offset,
+            magic_version: header.magic_version,
+            reason: "the replicated bytes are not exactly one batch",
+        });
+    }
+    if header.is_compacted() {
+        BatchView::parse(batch.clone())?;
+    }
+    Ok(())
 }
 
 /// What `writer_loop`'s dispatch of one drained group/command decided:
@@ -1697,7 +1802,9 @@ fn drain_append_group(
 
 /// Runs `truncate` wrapped in the same `catch_unwind` defense-in-depth
 /// `run_append_group` applies to appends, and sends its result (or
-/// `WriterPoisoned` on a caught panic) to `resp`.
+/// `WriterPoisoned` on a caught panic) to `resp`. A truncate that failed
+/// partway poisoned the partition; the writer stops with it, since its
+/// segment list and file handles may no longer describe the disk.
 fn handle_truncate_command(
     dir: &Path,
     state: &PartitionState,
@@ -1719,8 +1826,13 @@ fn handle_truncate_command(
             LoopControl::Stop
         }
         Ok(r) => {
+            let stop = r.is_err() && state.fsync_poisoned.load(Ordering::Acquire);
             let _ = resp.send(r);
-            LoopControl::Continue
+            if stop {
+                LoopControl::Stop
+            } else {
+                LoopControl::Continue
+            }
         }
     }
 }
@@ -2112,7 +2224,9 @@ impl Partition {
     /// holds segments, every segment but the last is trusted as sealed;
     /// the last one is rescanned from byte 0 and truncated at the last
     /// batch with a valid, chain-consistent header and CRC (PLAN §2.2
-    /// crash recovery).
+    /// crash recovery) - never below what the partition already reported
+    /// durable under an fsync policy, where it refuses to open instead
+    /// (`BusError::SegmentCorrupt`).
     pub fn open(
         dir: impl AsRef<Path>,
         roll_policy: RollPolicy,
@@ -2152,6 +2266,24 @@ impl Partition {
         // Before any segment file is read: a sealed segment a crash caught
         // mid-rewrite is either the old one or the rewritten one again.
         segment::settle_rewrites(&dir)?;
+
+        let persisted_meta = crate::meta::read_meta(&dir);
+        // The offset below which this partition already reported records
+        // durable, so recovery must not cut there. Under the fsync policies
+        // every persisted watermark and committed offset was at or below a
+        // fsynced log end (both are clamped to the published log end, which
+        // moves only after the group's fsync), so bytes below it that no
+        // longer read back are damage, not a torn write. `Os` and
+        // `FsyncInterval` acknowledge before the fsync, and a crash may
+        // legitimately take what they reported. A partition switched from
+        // one of those to an fsync policy carries that older, looser
+        // watermark into its first open under the new one.
+        let durable_floor = match durability {
+            Durability::FsyncBatch | Durability::FsyncBatchFull => {
+                persisted_meta.map_or(0, |m| m.high_watermark.max(m.committed_offset.unwrap_or(0)))
+            }
+            Durability::Os | Durability::FsyncInterval(_) => 0,
+        };
 
         let base_offsets = list_segment_base_offsets(&dir)?;
         let mut segments_state: Vec<Arc<SegmentDescriptor>> = Vec::new();
@@ -2214,7 +2346,8 @@ impl Partition {
                     });
                 }
             }
-            let (seg, recovered) = Segment::open_active_with_recovery(&dir, last_base)?;
+            let (seg, recovered) =
+                Segment::open_active_with_recovery(&dir, last_base, durable_floor)?;
             let mut oidx =
                 OffsetIndex::open_or_create(segment::offset_index_path(&dir, last_base))?;
             let mut tidx = TimeIndex::open_or_create(segment::time_index_path(&dir, last_base))?;
@@ -2297,7 +2430,6 @@ impl Partition {
         // clamps to `leo` before every persist) still cannot make
         // `high_watermark` exceed `log_end_offset` on open. `leo_hint` is
         // never read into `log_end_offset` at all - see `meta.rs`'s doc.
-        let persisted_meta = crate::meta::read_meta(&dir);
         let initial_hw = match persisted_meta {
             Some(m) => m.high_watermark.min(log_end_offset),
             None => log_end_offset,
@@ -2793,6 +2925,7 @@ impl Partition {
         record_epoch: u32,
     ) -> Result<AppendResult> {
         self.check_replicated_preconditions(expected_base_offset, leader_epoch)?;
+        check_replicated_batch(&batch)?;
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
         let (resp_tx, resp_rx) = oneshot::channel();
         match tx.try_send(WriterCommand::AppendReplicated {
@@ -2829,6 +2962,7 @@ impl Partition {
         record_epoch: u32,
     ) -> Result<AppendResult> {
         self.check_replicated_preconditions(expected_base_offset, leader_epoch)?;
+        check_replicated_batch(&batch)?;
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
         let (resp_tx, resp_rx) = oneshot::channel();
         match tx.try_send(WriterCommand::AppendReplicated {
@@ -3109,10 +3243,11 @@ impl Partition {
     /// currently sealed (PLAN §2.5 "nigdy: aktywny segment"): the caller
     /// (retention.rs) is expected to have already filtered by
     /// `sealed_segments()`, but this is re-checked here so a caller bug can
-    /// never corrupt live data. The log file is unlinked last, after both
-    /// index files, so a crash mid-delete never leaves an index pointing at
-    /// data whose log file already vanished while the reverse (orphaned
-    /// index files after the log is gone) is merely inert litter.
+    /// never corrupt live data. The files go in the order
+    /// `segment::delete_segment_files` gives, a pending rewrite finished
+    /// first so a crash cannot bring back what it removed, and the segment
+    /// leaves the list only once its log is gone: a failure on the way
+    /// leaves it listed, as it still is on disk, and retention tries again.
     pub fn delete_sealed_segment(&self, base_offset: u64) -> Result<()> {
         if self.inner.state.detached.load(Ordering::Acquire) {
             return Err(BusError::PartitionDetached);
@@ -3137,18 +3272,8 @@ impl Partition {
                 reason: "refusing to delete the active segment",
             });
         }
-        let desc = segments.remove(idx);
-        let dir = desc
-            .log_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        let _ = std::fs::remove_file(segment::offset_index_path(&dir, desc.base_offset));
-        let _ = std::fs::remove_file(segment::time_index_path(&dir, desc.base_offset));
-        // A committed rewrite not yet moved into place would bring the
-        // deleted segment back on the next open.
-        segment::discard_rewrite(&dir, desc.base_offset)?;
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
+        segment::delete_segment_files(&self.inner.dir, base_offset)?;
+        segments.remove(idx);
         Ok(())
     }
 
@@ -3181,6 +3306,12 @@ impl Partition {
     /// `BusError::SegmentNotRewritable` comes back. A reader that took its
     /// snapshot of the segment list before the install keeps reading the old
     /// file. One rewrite at a time per partition.
+    ///
+    /// A failure before the commit point leaves the segment as it was. One
+    /// that leaves the commit's durability unknown poisons the partition
+    /// (`BusError::PartitionPoisoned`): until an open settles it, neither
+    /// the old nor the rewritten segment can be taken for what a restart
+    /// finds, and a caller retrying the rewrite would see it done.
     pub fn rewrite_sealed_segment(
         &self,
         base_offset: u64,
@@ -3198,7 +3329,7 @@ impl Partition {
         }
         let _serial = self.inner.rewrite_lock.lock();
         let dir = &self.inner.dir;
-        let desc = {
+        let (desc, segment_end) = {
             let segments = state.segments.read();
             let idx = segments
                 .iter()
@@ -3213,21 +3344,17 @@ impl Partition {
                     reason: "refusing to rewrite the active segment",
                 });
             }
-            Arc::clone(&segments[idx])
+            (Arc::clone(&segments[idx]), segments[idx + 1].base_offset)
         };
         let len_before = desc.len.load(Ordering::Acquire);
 
-        let Some(rewritten) = write_rewrite(dir, &desc, keep)? else {
+        let Some(rewritten) = write_rewrite(dir, &desc, segment_end, keep)? else {
             return Ok(RewriteOutcome {
                 removed_records: 0,
                 len_before,
                 len_after: len_before,
             });
         };
-        if let Some(interrupted) = segment::rewrite_interrupted(RewriteStep::Cleaned) {
-            return Err(interrupted);
-        }
-
         let mut segments = state.segments.write();
         let still_sealed = segments
             .iter()
@@ -3241,7 +3368,18 @@ impl Partition {
                 reason: "the segment was deleted or reopened for writing while it was rewritten",
             });
         };
-        segment::install_rewrite(dir, base_offset)?;
+        match segment::install_rewrite(dir, base_offset) {
+            Ok(()) => {}
+            Err(InstallFailure::NotInstalled(e)) => return Err(e),
+            Err(InstallFailure::Uncertain(e)) => {
+                state.fsync_poisoned.store(true, Ordering::Release);
+                tracing::error!(
+                    path = %desc.log_path.display(), error = %e,
+                    "segment rewrite committed without a durable directory entry; the partition stops until it is reopened"
+                );
+                return Err(e);
+            }
+        }
         segments[idx] = Arc::new(SegmentDescriptor {
             base_offset,
             log_path: desc.log_path.clone(),
@@ -3574,7 +3712,10 @@ impl PartitionReader {
                 let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
                 if header.next_offset() <= want_offset {
                     // The index floor landed on/before a batch that ends
-                    // before the requested offset - keep scanning forward.
+                    // before the requested offset - keep scanning forward,
+                    // once its header may be believed: a damaged end would
+                    // skip records at or past `want_offset` unseen.
+                    BatchHeader::decode_checked(&raw)?;
                     pos += total;
                     continue;
                 }
@@ -3746,7 +3887,9 @@ impl PartitionReader {
             let mut pos = start_pos;
             while pos + BATCH_HEADER_LEN as u64 <= seg_len {
                 let (raw, total) = readbuf.read_batch(&file, &desc.log_path, pos, seg_len)?;
-                let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
+                // Skipped or sent on by its header alone, which must hold:
+                // the follower's log end advances by the range it claims.
+                let header = BatchHeader::decode_checked(&raw)?;
                 if header.next_offset() <= want_offset {
                     pos += total;
                     continue;
@@ -4356,50 +4499,227 @@ mod tests {
         record_offsets(&batches, 0)
     }
 
-    /// A process killed at any step of a rewrite opens again to one whole
-    /// segment - the old one before the commit point, the rewritten one from
-    /// it on, never the new index over the old log - with nothing of the
-    /// rewrite left in the directory and the log end and appends unchanged.
-    #[test]
-    fn a_rewrite_interrupted_at_any_step_opens_as_the_old_or_the_new_segment() {
-        let all: Vec<u64> = (0..12).collect();
-        let kept: Vec<u64> = all
-            .iter()
-            .copied()
-            .filter(|o| !REMOVED.contains(o))
-            .collect();
-        for (step, committed) in [
-            (RewriteStep::Cleaned, false),
-            (RewriteStep::IndexStaged, false),
-            (RewriteStep::Committed, true),
-            (RewriteStep::IndexInstalled, true),
-            (RewriteStep::LogInstalled, true),
-        ] {
-            let dir = temp_dir("partition-rewrite-interrupted");
-            {
-                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
-                segment::INTERRUPT_REWRITE_AFTER.with(|at| at.set(Some(step)));
-                let _ = remove_from_segment_zero(&part);
-                segment::INTERRUPT_REWRITE_AFTER.with(|at| at.set(None));
-            }
+    fn kept_offsets() -> Vec<u64> {
+        (0..12).filter(|o| !REMOVED.contains(o)).collect()
+    }
 
-            let part = open_three_batches_per_segment(&dir);
-            let leftovers: Vec<String> = std::fs::read_dir(&dir)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .filter(|name| name.ends_with(".cleaned") || name.ends_with(".swap"))
-                .collect();
-            assert!(leftovers.is_empty(), "{step:?}: {leftovers:?}");
-            let expected = if committed { &kept } else { &all };
-            assert_eq!(&served_offsets(&part), expected, "{step:?}");
-            // Reached through the offset index, which lands mid-batch when
-            // it does not belong to the log.
-            let from_three = part.open_reader().fetch_from_offset(3, 1).unwrap();
-            assert_eq!(from_three[0].header().base_offset, 3, "{step:?}");
-            assert_eq!(part.log_end_offset(), 12, "{step:?}");
-            let next = part.append_batch(three_record_batch()).unwrap();
-            assert_eq!(next.base_offset, 12, "{step:?}");
+    /// Runs `run` until the crash the fault hook already set on `dir`
+    /// injects, then removes the hook. `run` owns what dies with the
+    /// process; any other panic is passed on.
+    fn run_until_crash(dir: &Path, run: impl FnOnce()) {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        segment::faults::clear(dir);
+        match outcome {
+            Ok(()) => panic!("no crash was injected"),
+            Err(payload) if payload.is::<segment::faults::Crash>() => {}
+            Err(payload) => std::panic::resume_unwind(payload),
         }
+    }
+
+    /// How a simulated crash meets the rename it interrupts.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum RenameCrash {
+        /// The process dies right before the rename.
+        Before,
+        /// It dies right after it, and the rename had reached the disk.
+        AfterKept,
+        /// It dies right after it, before a directory fsync, and the rename
+        /// never reached the disk.
+        AfterLost,
+    }
+
+    /// Runs `run` until it crashes at the rename of `from` onto `to`, then
+    /// leaves `dir` as the disk holds it after that crash.
+    fn crash_at_rename(dir: &Path, from: &Path, to: &Path, crash: RenameCrash, run: impl FnOnce()) {
+        // A lost rename leaves at its target what the rename replaced.
+        let replaced = temp_dir("partition-crash-replaced").join("target");
+        let (hook_from, hook_to, hook_replaced) =
+            (from.to_path_buf(), to.to_path_buf(), replaced.clone());
+        let mut fired = false;
+        segment::faults::set(dir, move |op| match op {
+            segment::faults::Op::Rename { from, to }
+                if !fired && from == hook_from && to == hook_to =>
+            {
+                fired = true;
+                if to.exists() {
+                    std::fs::copy(to, &hook_replaced).unwrap();
+                }
+                match crash {
+                    RenameCrash::Before => segment::faults::Fault::CrashBefore,
+                    RenameCrash::AfterKept | RenameCrash::AfterLost => {
+                        segment::faults::Fault::CrashAfter
+                    }
+                }
+            }
+            _ => segment::faults::Fault::None,
+        });
+        run_until_crash(dir, run);
+        if crash == RenameCrash::AfterLost {
+            std::fs::rename(to, from).unwrap();
+            if replaced.exists() {
+                std::fs::copy(&replaced, to).unwrap();
+            }
+        }
+    }
+
+    /// The renames moving a rewrite of segment 0 into place, in order, each
+    /// with whether the rewrite is committed once that rename is on disk.
+    fn rewrite_renames(dir: &Path) -> Vec<(PathBuf, PathBuf, bool)> {
+        let log = log_path(dir, 0);
+        let oidx = segment::offset_index_path(dir, 0);
+        vec![
+            (
+                segment::cleaned_path(&oidx),
+                segment::swap_path(&oidx),
+                false,
+            ),
+            (segment::cleaned_path(&log), segment::swap_path(&log), true),
+            (segment::swap_path(&oidx), oidx.clone(), true),
+            (segment::swap_path(&log), log, true),
+        ]
+    }
+
+    /// Opens `dir` and checks it holds one whole segment 0 - the old one, or
+    /// the rewritten one when `committed` - never the new index over the old
+    /// log, with nothing of the rewrite left and the log end and appends
+    /// unchanged.
+    fn assert_opens_whole(dir: &Path, committed: bool, case: &str) {
+        let part = open_three_batches_per_segment(dir);
+        let leftovers: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".cleaned") || name.ends_with(".swap"))
+            .collect();
+        assert!(leftovers.is_empty(), "{case}: {leftovers:?}");
+        let expected = if committed {
+            kept_offsets()
+        } else {
+            (0..12).collect()
+        };
+        assert_eq!(served_offsets(&part), expected, "{case}");
+        // Reached through the offset index, which lands mid-batch when it
+        // does not belong to the log.
+        let from_three = part.open_reader().fetch_from_offset(3, 1).unwrap();
+        assert_eq!(from_three[0].header().base_offset, 3, "{case}");
+        assert_eq!(part.log_end_offset(), 12, "{case}");
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, 12, "{case}");
+    }
+
+    /// A process killed at any rename of a rewrite - before it, or after it
+    /// with the rename on disk or lost with the missing directory fsync -
+    /// opens again to the old segment before the commit point and to the
+    /// rewritten one from it on.
+    #[test]
+    fn a_rewrite_interrupted_at_any_rename_opens_as_the_old_or_the_new_segment() {
+        for crash in [
+            RenameCrash::Before,
+            RenameCrash::AfterKept,
+            RenameCrash::AfterLost,
+        ] {
+            let mut committed_before = false;
+            for step in 0..4 {
+                let dir = temp_dir("partition-rewrite-interrupted");
+                let (from, to, committed_after) = rewrite_renames(&dir).swap_remove(step);
+                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+                crash_at_rename(&dir, &from, &to, crash, move || {
+                    let _ = remove_from_segment_zero(&part);
+                });
+                let committed = if crash == RenameCrash::AfterKept {
+                    committed_after
+                } else {
+                    committed_before
+                };
+                let case = format!("{crash:?} the rename onto {}", to.display());
+                assert_opens_whole(&dir, committed, &case);
+                committed_before = committed_after;
+            }
+        }
+    }
+
+    /// An open finishing a committed rewrite, itself killed at either of
+    /// the renames moving it into place, finishes it on the next open.
+    #[test]
+    fn an_interrupted_recovery_still_finishes_the_committed_rewrite() {
+        for crash in [
+            RenameCrash::Before,
+            RenameCrash::AfterKept,
+            RenameCrash::AfterLost,
+        ] {
+            for step in [2, 3] {
+                let dir = temp_dir("partition-recovery-interrupted");
+                // Killed right after the commit point: the rewrite waits as
+                // `.log.swap`, its index staged as `.oidx.swap`.
+                let (from, to, _) = rewrite_renames(&dir).swap_remove(2);
+                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+                crash_at_rename(&dir, &from, &to, RenameCrash::Before, move || {
+                    let _ = remove_from_segment_zero(&part);
+                });
+
+                let (from, to, _) = rewrite_renames(&dir).swap_remove(step);
+                crash_at_rename(&dir, &from, &to, crash, || {
+                    let _ = open_three_batches_per_segment(&dir);
+                });
+                let case = format!("recovery: {crash:?} the rename onto {}", to.display());
+                assert_opens_whole(&dir, true, &case);
+            }
+        }
+    }
+
+    /// Whoever finishes a rewrite syncs the directory between moving its
+    /// index and its log into place, also when the index already is: an
+    /// earlier attempt may have moved it and failed that very fsync, and a
+    /// rename no fsync covered may reach the disk after a later one.
+    #[test]
+    fn finishing_a_rewrite_syncs_the_directory_before_moving_its_log() {
+        let dir = temp_dir("partition-rewrite-barrier");
+        let log = log_path(&dir, 0);
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+            let oidx = segment::offset_index_path(&dir, 0);
+            let mut index_moved = false;
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::Rename { to, .. } if to == oidx => {
+                    index_moved = true;
+                    segment::faults::Fault::None
+                }
+                segment::faults::Op::SyncDir if index_moved => {
+                    index_moved = false;
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            // Past its commit point the rewrite stands, moved into place or
+            // not.
+            remove_from_segment_zero(&part).unwrap();
+            segment::faults::clear(&dir);
+            assert!(segment::swap_path(&log).exists());
+            assert_eq!(served_offsets(&part), kept_offsets());
+        }
+
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&trace);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| {
+            seen.lock().push(match op {
+                segment::faults::Op::Rename { to, .. } if to == hook_log => "log moved",
+                segment::faults::Op::SyncDir => "directory synced",
+                _ => "other",
+            });
+            segment::faults::Fault::None
+        });
+        let part = open_three_batches_per_segment(&dir);
+        segment::faults::clear(&dir);
+        let trace = trace.lock().clone();
+        let moved = trace
+            .iter()
+            .position(|&op| op == "log moved")
+            .expect("the open finished the rewrite");
+        assert!(
+            moved > 0 && trace[moved - 1] == "directory synced",
+            "{trace:?}"
+        );
+        assert_eq!(served_offsets(&part), kept_offsets());
     }
 
     /// A read from a removed offset starts at the next record still there:
@@ -4545,6 +4865,120 @@ mod tests {
         .unwrap();
         assert_eq!(follower.log_end_offset(), 12);
         assert_eq!(served_offsets(&follower), [0, 2, 3, 9, 10, 11]);
+    }
+
+    /// A rewrite committed but not yet moved into place leaves the old log
+    /// under the segment's name. Deleting the segment then finishes the
+    /// rewrite before removing anything: a crash before the log goes too
+    /// must not bring back the old log and the records the rewrite removed.
+    #[test]
+    fn deleting_a_segment_with_an_unfinished_rewrite_never_brings_back_removed_records() {
+        let dir = temp_dir("partition-delete-unfinished-rewrite");
+        let log = log_path(&dir, 0);
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::Rename { to, .. } if to == hook_log => {
+                segment::faults::Fault::Fail
+            }
+            _ => segment::faults::Fault::None,
+        });
+        remove_from_segment_zero(&part).unwrap();
+        segment::faults::clear(&dir);
+        assert!(segment::swap_path(&log).exists());
+
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::RemoveLog(path) if path == hook_log => {
+                segment::faults::Fault::CrashBefore
+            }
+            _ => segment::faults::Fault::None,
+        });
+        run_until_crash(&dir, move || {
+            let _ = part.delete_sealed_segment(0);
+        });
+
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), kept_offsets());
+        part.delete_sealed_segment(0).unwrap();
+        drop(part);
+        let part = open_three_batches_per_segment(&dir);
+        let reader = part.open_reader();
+        assert!(matches!(
+            reader.fetch_from_offset(0, usize::MAX),
+            Err(BusError::OffsetOutOfRange { earliest: 9, .. })
+        ));
+        let rest = reader.fetch_from_offset(9, usize::MAX).unwrap();
+        assert_eq!(record_offsets(&rest, 9), [9, 10, 11]);
+    }
+
+    /// A failed fsync of the commit rename leaves it unknown whether an open
+    /// after a crash finds the rewrite: the partition takes no writes or
+    /// rewrites until an open settles it.
+    #[test]
+    fn a_rewrite_whose_commit_may_not_be_durable_stops_the_partition() {
+        let dir = temp_dir("partition-rewrite-uncertain");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+            let log_swap = segment::swap_path(&log_path(&dir, 0));
+            let mut committing = false;
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::Rename { to, .. } if to == log_swap => {
+                    committing = true;
+                    segment::faults::Fault::None
+                }
+                segment::faults::Op::SyncDir if committing => {
+                    committing = false;
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            assert!(remove_from_segment_zero(&part).is_err());
+            segment::faults::clear(&dir);
+            assert!(matches!(
+                part.append_batch(three_record_batch()),
+                Err(BusError::PartitionPoisoned)
+            ));
+            assert!(matches!(
+                remove_from_segment_zero(&part),
+                Err(BusError::PartitionPoisoned)
+            ));
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), kept_offsets());
+        assert_eq!(
+            part.append_batch(three_record_batch()).unwrap().base_offset,
+            12
+        );
+    }
+
+    /// A truncate failing after it began deleting segments leaves a log the
+    /// writer's list of segments no longer describes: the partition stops
+    /// instead of writing on, and an open finds the log whole.
+    #[test]
+    fn a_truncate_failing_partway_stops_the_partition() {
+        let dir = temp_dir("partition-truncate-partway");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            let log_nine = log_path(&dir, 9);
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::RemoveLog(path) if path == log_nine => {
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            assert!(part.truncate_to_offset_for_leader_authority(6).is_err());
+            segment::faults::clear(&dir);
+            assert!(matches!(
+                part.append_batch(three_record_batch()),
+                Err(BusError::PartitionPoisoned)
+            ));
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.log_end_offset(), 12);
+        assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>());
+        assert_eq!(part.truncate_to_offset_for_leader_authority(6).unwrap(), 6);
+        assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
     }
 
     // ===== Runtime-safety regression: sync writer API called from inside a
