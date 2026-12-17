@@ -485,12 +485,17 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::PartialPublish {
             acked,
             uncertain,
+            records,
             source,
-            ..
         } => ProtocolError::internal(format!(
-            "bus.partial_publish: {} partition(s) already applied, {} in doubt, before failing: {source}",
+            "bus.partial_publish: {} partition(s) already applied, {} in doubt, {} record(s) sent \
+             to the DLQ, before failing: {source}",
             acked.len(),
-            uncertain.len()
+            uncertain.len(),
+            records
+                .iter()
+                .filter(|fate| **fate == bus::RecordPlace::Quarantined)
+                .count()
         )),
         // WHY: dedicated variant (follow-up toru P, task 6) replacing the
         // earlier `InvalidArgument(MAX_GROUPS_EXCEEDED_PREFIX)` workaround -

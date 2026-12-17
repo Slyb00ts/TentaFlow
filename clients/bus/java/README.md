@@ -86,15 +86,19 @@ absent, one wait capped at 30 s) or -1 when the status is final; at most
 repeating a publish after it may store the records twice, even on a topic with an
 idempotency key. The code `bus_partially_published` is never retried, whatever
 its status. The example's publish, consume and commit calls do this and print
-`RETRY status=N wait_ms=M` on stderr.
+`RETRY status=N wait_ms=M` on stderr. The overload of earlier releases without
+`code` is kept, marked `@Deprecated`; it goes by the status alone.
 
-A publish whose records span several partitions can fail after some partitions
-stored their records: 500 `bus_partially_published` without `Retry-After`.
-`PartialPublish.of(exception, count)` gives the fate of each of the `count`
-records sent (`STORED`, `NOT_STORED`, `UNCERTAIN`, `DIVERTED` to the DLQ), plus
-`cause()` and `causeStatus()` of the step that failed. Send only the
-`NOT_STORED` records again, and only when `Retry.delayMs(causeStatus, cause, -1,
-retriesDone, false)` allows it; the example does this and prints `PARTIAL ...` on
-stderr. `UNCERTAIN` records are left to the caller: sending them again may store
-them twice, and the topic's idempotency key does not cover them (the example
-prints `UNCERTAIN n` and exits with 5).
+A publish can fail after part of it was stored: some partitions stored their
+records, or a record the topic schema rejected was written to the topic's DLQ.
+The node answers 500 `bus_partially_published` without `Retry-After`.
+`PartialPublish.of(exception, count)` reads `error.record_states` into the fate
+of each of the `count` records sent (`STORED`, `NOT_STORED`, `UNCERTAIN`,
+`DIVERTED` to the DLQ), plus `cause()` and `causeStatus()` of the step that
+failed. Send only the `NOT_STORED` records again, and only when
+`Retry.delayMs(causeStatus, cause, -1, retriesDone, false)` allows it; the
+example does this and prints `PARTIAL ...` on stderr. A `DIVERTED` record is
+never sent again: its copy is in the DLQ (the example prints `DLQ n`).
+`UNCERTAIN` records are left to the caller: sending them again may store them
+twice, and the topic's idempotency key does not cover them (the example prints
+`UNCERTAIN n` and exits with 5).

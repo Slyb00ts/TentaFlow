@@ -79,15 +79,16 @@ public final class Example {
                     payload.getBytes(StandardCharsets.UTF_8)));
         }
         // 429/503 repeat the call. A 500 bus_partially_published is never repeated
-        // whole: the records of acknowledged partitions are stored, so only the
-        // records no node stored are sent again, when the cause allows a retry.
-        // Records of uncertain partitions are not sent again: they may or may not
-        // be stored, sending them again may store them twice (the topic's
+        // whole: stored records and records sent to the topic's DLQ are not sent
+        // again; only the records no node stored are, when the cause allows a
+        // retry. Uncertain records are not sent again: they may or may not be
+        // stored, sending them again may store them twice (the topic's
         // idempotency key does not cover them), so they are left to the caller.
         boolean create = System.getenv("TENTABUS_CREATE") != null;
         List<BusRecord> pending = recs;
         long stored = 0;
         int uncertain = 0;
+        int diverted = 0;
         for (int done = 0; ; done++) {
             long wait;
             try {
@@ -104,11 +105,11 @@ public final class Example {
                             case STORED -> stored++;
                             case UNCERTAIN -> uncertain++;
                             case NOT_STORED -> resend.add(pending.get(i));
-                            case DIVERTED -> { }
+                            case DIVERTED -> diverted++;
                         }
                     }
-                    System.err.println("PARTIAL stored=" + stored + " resend=" + resend.size() + " uncertain="
-                            + uncertain + " cause=" + partial.cause());
+                    System.err.println("PARTIAL stored=" + stored + " resend=" + resend.size() + " dlq="
+                            + diverted + " uncertain=" + uncertain + " cause=" + partial.cause());
                     pending = resend;
                     if (pending.isEmpty()) break;
                     wait = Retry.delayMs(partial.causeStatus(), partial.cause(), -1, done, false);
@@ -129,6 +130,7 @@ public final class Example {
             }
         }
         System.out.println("PUBLISHED " + stored);
+        if (diverted > 0) System.out.println("DLQ " + diverted);
         if (uncertain > 0) { // the caller decides: check them, or send them again and accept duplicates
             System.out.println("UNCERTAIN " + uncertain);
             return 5;

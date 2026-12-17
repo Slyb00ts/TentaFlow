@@ -63,12 +63,23 @@ error (`retry_after`); the examples wait that long (1 s when absent, at most
 unknown, and a repeat may store the records twice even on a topic with an
 idempotency key.
 
-A publish whose records span several partitions can fail after some partitions
-stored their records: 500 `bus_partially_published` without `Retry-After`. The
-retry policies never repeat it. Each library reads the error into one fate per
-record sent (stored, not stored, uncertain, diverted to the DLQ) from
-`error.acked`, `error.uncertain` and `error.record_partitions`, and the examples
-send again only the records no node stored, when `error.cause_status` is 429 or
-503. Uncertain records are left to the caller: sending them again may store them
+A publish can fail after part of it was stored: some partitions stored their
+records, or a record the topic schema rejected was written to the topic's DLQ.
+The node then answers 500 `bus_partially_published` without `Retry-After`, and
+the retry policies never repeat it. Each library reads the error into one fate
+per record sent (stored, not stored, uncertain, diverted to the DLQ) from
+`error.record_states`, and the examples send again only the records no node
+stored, when `error.cause_status` is 429 or 503. A record in the DLQ is never
+sent again (that would write a second copy; the examples print `DLQ n`).
+Uncertain records are left to the caller: sending them again may store them
 twice, and the topic's idempotency key does not cover them. See
 `docs/BUS_REST_INTEGRACJA.md` (Polish) for the full contract.
+
+The retry helper of earlier releases, which goes by the status alone, is kept
+for compatibility and marked deprecated (in C it keeps its old name
+`tb_retry_delay_ms`; the form that takes the error code is
+`tb_error_retry_delay_ms`).
+
+`test/partial_publish.sh` runs every example against `test/fake_node.py`,
+which replays the answers in `test/answers` recorded from a node by
+`tentaflow-core`'s REST tests.

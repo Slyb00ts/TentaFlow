@@ -153,17 +153,24 @@ inline tb_target ToC(const Target& t) {
 // honoured (1 s when absent, one wait capped at 30 s).
 inline long RetryDelayMs(long status, const std::string& code, long retry_after_s, int attempt,
                          bool idempotent) {
-    return tb_retry_delay_ms(status, code.empty() ? nullptr : code.c_str(), retry_after_s, attempt,
-                             idempotent ? 1 : 0);
+    return tb_error_retry_delay_ms(status, code.empty() ? nullptr : code.c_str(), retry_after_s,
+                                   attempt, idempotent ? 1 : 0);
+}
+
+// The form of earlier releases, by the status alone: it cannot tell a partly
+// stored publish (500, or 503 / 429 from an older node) from a plain refusal.
+[[deprecated("pass the error code: RetryDelayMs(status, code, retry_after_s, attempt, idempotent)")]]
+inline long RetryDelayMs(long status, long retry_after_s, int attempt, bool idempotent) {
+    return RetryDelayMs(status, std::string(), retry_after_s, attempt, idempotent);
 }
 
 // What became of one record of a publish that failed with 500
 // `bus_partially_published`.
 enum class RecordFate {
-    Stored,     // its partition is in error.acked: never send it again
+    Stored,     // stored in the topic: never send it again
     NotStored,  // no node stored it: it may be sent again
-    Uncertain,  // stored or not, unknown: left to the caller
-    Diverted,   // rejected by the topic schema, sent to the DLQ
+    Uncertain,  // stored or not, in the topic or its DLQ, unknown: left to the caller
+    Diverted,   // rejected by the topic schema and stored in its DLQ: never send it again
 };
 
 struct PartialPublish {
@@ -172,12 +179,13 @@ struct PartialPublish {
     std::vector<RecordFate> fates;  // one per record of the call, in the order sent
 };
 
-// The fate of each of the `count` records a publish sent, when `e` is a
-// `bus_partially_published` error; std::nullopt for any other error. Send the
-// NotStored records again only when RetryDelayMs(cause_status, cause, ...)
-// allows it. Sending an Uncertain record again may store it twice, and the
-// topic's idempotency key does not cover it. A body that cannot be read, or a
-// placement that does not match `count`, makes every record Uncertain.
+// The fate of each of the `count` records a publish sent, read from the
+// node's `error.record_states`, when `e` is a `bus_partially_published` error;
+// std::nullopt for any other error. Send the NotStored records again only when
+// RetryDelayMs(cause_status, cause, ...) allows it. Never send a Diverted one
+// again: its copy is in the DLQ. Sending an Uncertain record again may store it
+// twice, and the topic's idempotency key does not cover it. A body that cannot
+// be read, or states that do not match `count`, make every record Uncertain.
 inline std::optional<PartialPublish> ParsePartialPublish(const Error& e, size_t count) {
     tb_error err{};
     err.http_status = e.http_status;

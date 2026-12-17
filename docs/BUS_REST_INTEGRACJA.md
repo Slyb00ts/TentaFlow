@@ -64,60 +64,88 @@ wysyłają `Content-Length`.
 ### Częściowo zapisana publikacja (`bus_partially_published`)
 
 Rekordy jednego wywołania trafiają do różnych partycji tematu: rekord z kluczem
-do partycji wyliczonej z klucza, rekord bez klucza po kolei do kolejnych. Zapis
-idzie partycja po partycji i może się nie udać w połowie, np. gdy lider oddaje
-prowadzenie partycji, gdy kolejka zapisu jest pełna albo gdy partycje prowadzą
-różne węzły. Część partycji ma już wtedy swoje rekordy, a reszta nie.
-Odpowiedź to zawsze **500 bez `Retry-After`** z kodem
-`bus_partially_published`, jakakolwiek była przyczyna, więc klienty
-ponawiające 429 i 503 nie powtórzą całego wywołania same:
+do partycji wyliczonej z klucza, rekord bez klucza po kolei do kolejnych. Na
+temacie z walidacją `dlq` rekord odrzucony przez schemat nie trafia do żadnej
+partycji tematu, tylko jego kopia do `__dlq.<temat>`. Zapis idzie partycja po
+partycji i może się nie udać w połowie, np. gdy lider oddaje prowadzenie
+partycji, gdy kolejka zapisu jest pełna albo gdy partycje prowadzą różne węzły.
+Część partycji ma już wtedy swoje rekordy, a reszta nie.
+
+Odpowiedź to **500 bez `Retry-After`** z kodem `bus_partially_published`,
+jakakolwiek była przyczyna, gdy przed błędem choć jedna partycja została
+zapisana albo mogła zostać zapisana, albo choć jeden rekord trafił do DLQ albo
+mógł trafić. Dotyczy to także wywołania, z którego w temacie nie zapisano nic,
+a do DLQ trafiła kopia odrzuconego rekordu. Klienty ponawiające 429 i 503 nie
+powtórzą więc całego wywołania same:
 
 ```json
 {"error":{"type":"bus_partially_published","code":"bus_partially_published",
-  "message":"publish partially applied before failing (bus_not_leader); resend only the records whose partition is in neither acked nor uncertain",
+  "message":"publish partially applied before failing (bus_not_leader); resend only the records whose state is not_stored",
   "cause":"bus_not_leader","cause_status":503,
-  "acked":[{"partition":0,"base_offset":41,"accepted":2}],
+  "acked":[{"partition":0,"base_offset":0,"accepted":1}],
   "uncertain":[],
-  "record_partitions":[0,1,0]}}
+  "record_partitions":[0,null,1],
+  "record_states":["stored","dlq","not_stored"]}}
 ```
 
 - `cause` i `cause_status` to kod i status, jakie dostałby sam krok, który się
   nie udał: np. `bus_not_leader` 503, `rate_limit_error` 429,
   `bus_ack_timeout` 504, `internal_error` 500. Status odpowiedzi zostaje 500,
-  a `cause_status` mówi, czy brakujące rekordy warto wysłać ponownie (429 i 503
-  tak, po odczekaniu).
-- `acked` wymienia partycje, których rekordy są zapisane i potwierdzone tak,
-  jak wymaga temat (`acks`): numer partycji, offset pierwszego rekordu
-  (`base_offset`) i liczbę rekordów (`accepted`). Odbiorcy je przeczytają. Tych
-  rekordów nie wysyła się ponownie.
-- `uncertain` wymienia partycje o nieznanym wyniku: lider mógł zapisać rekordy,
-  ale repliki nie potwierdziły ich w czasie albo lider stracił prowadzenie
-  w trakcie czekania. Rekordy mogą być w temacie albo zniknąć po zmianie
-  lidera.
-- `record_partitions` podaje partycję każdego rekordu wywołania, w kolejności
-  linii NDJSON. `null` oznacza rekord odrzucony przez schemat i skierowany do
-  DLQ. Pusta lista oznacza, że przydział nie jest znany: każdy rekord trzeba
-  wtedy traktować jak niepewny.
+  a `cause_status` mówi, czy rekordy `not_stored` warto wysłać ponownie (429
+  i 503 tak, po odczekaniu).
+- `record_states` podaje los każdego rekordu wywołania, w kolejności linii
+  NDJSON:
+  - `stored`: rekord jest w temacie, zapisany i potwierdzony tak, jak wymaga
+    temat (`acks`). Odbiorcy go przeczytają. Nie wysyła się go ponownie.
+  - `not_stored`: żaden węzeł go nie zapisał, ani w temacie, ani w DLQ. Należy
+    tu też rekord odrzucony przez schemat, którego kopii nie udało się zapisać
+    w DLQ (w udanej publikacji liczy go `schema_dropped`).
+  - `uncertain`: wynik nieznany. Rekord może być w temacie albo w DLQ, a może
+    nie być nigdzie. Lider mógł go zapisać, ale repliki nie potwierdziły zapisu
+    w czasie, lider stracił prowadzenie w trakcie czekania, nie przyszła
+    odpowiedź od lidera albo nie wiadomo, czy zapisała się jego kopia w DLQ.
+  - `dlq`: rekord odrzucony przez schemat, jego kopia jest w `__dlq.<temat>`.
+    Ponowne wysłanie zapisze tam drugą kopię.
+- `acked` wymienia partycje tematu z rekordami `stored`: numer partycji, offset
+  pierwszego rekordu (`base_offset`) i liczbę rekordów (`accepted`).
+- `uncertain` wymienia partycje tematu o nieznanym wyniku. Rekordy tych
+  partycji mają stan `uncertain`.
+- Obie listy dotyczą wyłącznie partycji samego tematu, nigdy partycji tematu
+  DLQ.
+- `record_partitions` podaje partycję tematu, do której trafił każdy rekord,
+  w tej samej kolejności. `null` oznacza rekord, który nie trafił do żadnej
+  partycji tematu albo o którym nie wiadomo, czy trafił: jego stan to `dlq`,
+  `not_stored` albo `uncertain`.
+
+W klastrze w trakcie aktualizacji węzeł w starszej wersji, który prowadzi część
+partycji, nie mówi, które rekordy skierował do DLQ, a partycję podaje jako
+zapisaną jeszcze przed potwierdzeniem replik. Rekordy wysłane do takiego węzła
+dostają wtedy stan `uncertain`: na temacie z walidacją `dlq` przy każdym
+błędzie, a na każdym temacie, gdy obok błędu podał zapisane partycje. Stan
+`uncertain` dostają też rekordy takiego węzła, gdy udany zapis skierował część
+z nich do DLQ, a błąd przyszedł od innego lidera.
 
 Jak nie zapisać rekordów dwa razy:
 
-1. Wyślij ponownie tylko rekordy, których partycji nie ma ani w `acked`, ani
-   w `uncertain` (i które nie mają `null` w `record_partitions`), gdy
-   `cause_status` to 429 albo 503. Tych rekordów żaden węzeł nie zapisał.
-   Klienty z `clients/bus` mają do tego pomocnik, a ich przykłady robią
-   właśnie to. Nowe wywołanie przydziela partycje od nowa: rekord z kluczem
-   trafi do tej samej partycji, rekord bez klucza może trafić do innej.
-2. Rekordy z partycji `uncertain` zostają do decyzji wywołującego. Ponowne
-   wysłanie może zapisać je drugi raz i **klucz idempotencji tematu ich nie
-   chroni**: wpis deduplikacji powstaje dopiero po potwierdzeniu przez repliki,
-   więc dla niepewnej partycji może go jeszcze nie być. Brak ponowienia może
-   oznaczać ich utratę. Do wyboru jest np. ponowne wysłanie z odrzucaniem
-   duplikatów u odbiorcy (po identyfikatorze w treści) albo zgłoszenie ich do
-   sprawdzenia.
-3. Powtórzenie całego wywołania (np. przez starszy klient) zapisze ponownie
-   rekordy partycji z `acked`. Temat z `idempotency_key` odrzuci je w swoim
-   oknie deduplikacji (`dedup_window_ms`), ale rekordy z `uncertain` może
-   zapisać drugi raz.
+1. Wyślij ponownie tylko rekordy o stanie `not_stored`, gdy `cause_status` to
+   429 albo 503. Tych rekordów żaden węzeł nie zapisał. Klienty z
+   `clients/bus` mają do tego pomocnik, a ich przykłady robią właśnie to. Nowe
+   wywołanie przydziela partycje od nowa: rekord z kluczem trafi do tej samej
+   partycji, rekord bez klucza może trafić do innej.
+2. Rekordów `dlq` nie wysyła się ponownie. Do tematu i tak nie trafią, a DLQ
+   dostałaby drugą kopię. Poprawiony rekord można wysłać jako nowy albo ponowić
+   go z ekranu DLQ.
+3. Rekordy `uncertain` zostają do decyzji wywołującego. Ponowne wysłanie może
+   zapisać je drugi raz i **klucz idempotencji tematu ich nie chroni**: wpis
+   deduplikacji powstaje dopiero po potwierdzeniu przez repliki, więc może go
+   jeszcze nie być. Brak ponowienia może oznaczać ich utratę. Do wyboru jest
+   np. ponowne wysłanie z odrzucaniem duplikatów u odbiorcy (po identyfikatorze
+   w treści) albo zgłoszenie ich do sprawdzenia.
+4. Powtórzenie całego wywołania (np. przez starszy klient) zapisze ponownie
+   rekordy `stored` i drugą kopię rekordów `dlq`. Temat z `idempotency_key`
+   odrzuci powtórzone rekordy `stored` w swoim oknie deduplikacji
+   (`dedup_window_ms`), ale rekordy `uncertain` może zapisać drugi raz, a kopii
+   w DLQ nie deduplikuje.
 
 504 `bus_ack_timeout` albo `bus_forward_outcome_unknown` bez
 `bus_partially_published` oznacza, że wynik całego wywołania nie jest znany.
@@ -267,10 +295,11 @@ nagłówkiem `Retry-After` (sekundy). Throttling samego busa to 429
 `Retry-After` (brak nagłówka: 1 s), i ponowić to samo żądanie, z górnym
 limitem prób (przykłady: do 5 prób i najwyżej 30 s jednego oczekiwania).
 Zwykłe 429 i 503 publikacji (bez `bus_partially_published`) to odmowa przed
-zapisem i można je powtórzyć. Po 504 zapis mógł się udać, a powtórzenie może
-zapisać rekordy drugi raz, także przy kluczu idempotencji. 500
-`bus_partially_published` nie jest ponawiany w całości: ponownie wysyła się
-tylko rekordy niezapisanych partycji, patrz „Częściowo zapisana publikacja”.
+zapisem, także przed zapisem kopii w DLQ, i można je powtórzyć. Po 504 zapis
+mógł się udać, a powtórzenie może zapisać rekordy drugi raz, także przy kluczu
+idempotencji. 500 `bus_partially_published` nie jest ponawiany w całości:
+ponownie wysyła się tylko rekordy o stanie `not_stored`, patrz „Częściowo
+zapisana publikacja”.
 Ponawianie odczytu w trybie `manual` i zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
 błędzie (`retry_after`), a przykłady go stosują.
 
@@ -283,6 +312,12 @@ w starszej wersji, odczyt z `commit=manual` i zatwierdzenie mogą odpowiadać
 zaktualizowane. Klient powtarza wywołanie. Nic nie zostało odczytane ani
 zatwierdzone. Tryb `auto` działa jak dotąd. Informacja o możliwościach węzła
 jest odświeżana po każdym ponownym połączeniu z nim.
+
+Publikacja przekazana do lidera w starszej wersji może skończyć się częściej
+niż zwykle odpowiedzią 500 `bus_partially_published` z rekordami `uncertain`:
+starszy węzeł nie mówi, które rekordy skierował do DLQ, ani które partycje
+potwierdziły repliki, gdy zapis się nie udał (patrz „Częściowo zapisana
+publikacja”).
 
 ## Limity w skrócie
 

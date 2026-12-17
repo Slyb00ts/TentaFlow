@@ -141,7 +141,8 @@ pub(super) fn bus_schemas() -> Value {
     json!({
         "BusError": {
             "description": "Standardowy błąd (schemat `Error`); przy `bus_partially_published` także `error.cause`, \
-                `error.cause_status`, `error.acked`, `error.uncertain` i `error.record_partitions`. `type` i `code` są \
+                `error.cause_status`, `error.acked`, `error.uncertain`, `error.record_partitions` i \
+                `error.record_states`. `type` i `code` są \
                 równe dla błędów handlera; brama /v1 (401/429) ma własne `code` (`missing_api_key`, \
                 `invalid_api_key`, `api_key_verification_unavailable`, `rate_limit_exceeded`). Klient \
                 powinien rozgałęzić się po `error.code`.",
@@ -158,15 +159,15 @@ pub(super) fn bus_schemas() -> Value {
                         "type": "integer",
                         "format": "int32",
                         "description": "Tylko przy `bus_partially_published`: status, jaki dostałby sam krok, \
-                            który zawiódł (np. 503, 429, 504, 500). Przy 429 i 503 rekordy partycji \
-                            spoza `acked` i `uncertain` można wysłać ponownie po odczekaniu."
+                            który zawiódł (np. 503, 429, 504, 500). Przy 429 i 503 rekordy o stanie \
+                            `not_stored` można wysłać ponownie po odczekaniu."
                     },
                     "acked": {
                         "type": "array",
-                        "description": "Tylko przy `bus_partially_published`: partycje, których rekordy są \
-                            zapisane i potwierdzone tak, jak wymaga temat (`acks`). Tych rekordów nie wysyła \
-                            się ponownie: powtórzenie całej paczki zapisze je drugi raz, chyba że temat \
-                            odrzuca powtórzenia po kluczu idempotencji.",
+                        "description": "Tylko przy `bus_partially_published`: partycje tematu, których rekordy \
+                            są zapisane i potwierdzone tak, jak wymaga temat (`acks`). Nigdy partycje tematu \
+                            DLQ. Tych rekordów nie wysyła się ponownie: powtórzenie całej paczki zapisze je \
+                            drugi raz, chyba że temat odrzuca powtórzenia po kluczu idempotencji.",
                         "items": { "type": "object",
                             "properties": {
                                 "partition": int32(),
@@ -178,18 +179,32 @@ pub(super) fn bus_schemas() -> Value {
                     "uncertain": {
                         "type": "array",
                         "items": int32(),
-                        "description": "Tylko przy `bus_partially_published`: partycje o nieznanym wyniku \
-                            (lider mógł zapisać rekordy bez potwierdzenia replik). Decyzja o ponowieniu \
-                            należy do wywołującego. Klucz idempotencji tematu nie chroni ponowienia: wpis \
-                            deduplikacji powstaje dopiero po potwierdzeniu, więc może go jeszcze nie być."
+                        "description": "Tylko przy `bus_partially_published`: partycje tematu o nieznanym \
+                            wyniku (lider mógł zapisać rekordy bez potwierdzenia replik, albo węzeł starszej \
+                            wersji podał partycję jako zapisaną obok błędu). Nigdy partycje tematu DLQ. \
+                            Decyzja o ponowieniu należy do wywołującego. Klucz idempotencji tematu nie \
+                            chroni ponowienia: wpis deduplikacji powstaje dopiero po potwierdzeniu, więc może \
+                            go jeszcze nie być."
                     },
                     "record_partitions": {
                         "type": "array",
                         "items": { "type": ["integer", "null"], "format": "int32" },
-                        "description": "Tylko przy `bus_partially_published`: partycja każdego rekordu \
-                            żądania, w kolejności linii NDJSON; `null` = rekord odrzucony przez schemat \
-                            i skierowany do DLQ. Pusta lista: przydział nieznany, każdy rekord jest \
-                            niepewny. Ponownie wysyła się tylko rekordy partycji spoza `acked` i `uncertain`."
+                        "description": "Tylko przy `bus_partially_published`: partycja tematu, do której \
+                            trafił każdy rekord żądania, w kolejności linii NDJSON. `null`: rekord nie \
+                            trafił do żadnej partycji tematu albo nie wiadomo, czy trafił (odrzucony przez \
+                            schemat, zob. `record_states`)."
+                    },
+                    "record_states": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["stored", "not_stored", "uncertain", "dlq"] },
+                        "description": "Tylko przy `bus_partially_published`: los każdego rekordu żądania, \
+                            w kolejności linii NDJSON. `stored`: zapisany w temacie i potwierdzony, nie \
+                            wysyłać ponownie. `not_stored`: żaden węzeł go nie zapisał (także rekord \
+                            odrzucony przez schemat, którego kopii w DLQ nie udało się zapisać), można \
+                            wysłać ponownie, gdy `cause_status` to 429 lub 503. `uncertain`: mógł zostać \
+                            zapisany w temacie albo w DLQ, ponowienie może go powielić, decyzja należy do \
+                            wywołującego. `dlq`: odrzucony przez schemat, jego kopia jest w \
+                            `__dlq.<temat>`; ponowne wysłanie zapisze drugą kopię."
                     }
                 } } } }
             ],
@@ -552,11 +567,11 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         (
             500,
             "Błąd wewnętrzny. `bus_partially_published` (bez `Retry-After`, jakakolwiek przyczyna): część \
-             paczki wielopartycyjnej jest zapisana (`error.acked`), część ma nieznany wynik \
-             (`error.uncertain`), a krok, który zawiódł, ma kod `error.cause` i status \
-             `error.cause_status`. Całej paczki nie ponawia się: przy `cause_status` 429 lub 503 wysyła się \
-             ponownie tylko rekordy, których partycja (`error.record_partitions`) nie jest ani w `acked`, \
-             ani w `uncertain`.",
+             paczki jest zapisana (`error.acked`), część ma nieznany wynik (`error.uncertain`) albo \
+             rekordy odrzucone przez schemat trafiły do DLQ, także gdy w temacie nic nie zapisano. Krok, \
+             który zawiódł, ma kod `error.cause` i status `error.cause_status`, a los każdego rekordu \
+             podaje `error.record_states`. Całej paczki nie ponawia się: przy `cause_status` 429 lub 503 \
+             wysyła się ponownie tylko rekordy o stanie `not_stored`.",
             &["internal_error", "bus_partially_published"],
         ),
         (
@@ -567,8 +582,8 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         (
             503,
             "Nic nie zapisano, ponowienie za chwilę jest bezpieczne (`Retry-After: 1`): brak lidera, za mało \
-             replik w sync, partycja niedostępna. Ten sam stan po zapisie części paczki to 500 \
-             `bus_partially_published`. `internal_error` (bez `Retry-After`): baza niedostępna albo \
+             replik w sync, partycja niedostępna. Ten sam stan po zapisie części paczki albo kopii \
+             rekordu w DLQ to 500 `bus_partially_published`. `internal_error` (bez `Retry-After`): baza niedostępna albo \
              instancja nie działa na tym węźle.",
             &[
                 "bus_not_leader",

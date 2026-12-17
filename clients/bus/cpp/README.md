@@ -68,18 +68,22 @@ capped at 30 s, at most 5 retries; 504 only when `idempotent`; never for
 its status. The example loops (publish, consume, commit) use it and log `RETRY
 status=N wait_ms=M` to stderr. A publish that ended in 504 is not retried: its
 outcome is unknown, and repeating it may store the records twice even on a topic
-with an idempotency key.
+with an idempotency key. The overload of earlier releases without `code` is kept,
+marked `[[deprecated]]`; it goes by the status alone.
 
-A publish whose records span several partitions can fail after some partitions
-stored their records: 500 `bus_partially_published` without `Retry-After`.
-`ParsePartialPublish(error, count)` gives the fate of each of the `count` records
-sent (`RecordFate::Stored`, `NotStored`, `Uncertain`, `Diverted` to the DLQ),
-plus `cause` and `cause_status` of the step that failed. Send only the
-`NotStored` records again, and only when `RetryDelayMs(cause_status, cause, -1,
-attempt, false)` allows it; the example does this and prints `PARTIAL ...` on
-stderr. `Uncertain` records are left to the caller: sending them again may
-store them twice, and the topic's idempotency key does not cover them (the
-example prints `UNCERTAIN n` and exits with 5).
+A publish can fail after part of it was stored: some partitions stored their
+records, or a record the topic schema rejected was written to the topic's DLQ.
+The node answers 500 `bus_partially_published` without `Retry-After`.
+`ParsePartialPublish(error, count)` reads `error.record_states` into the fate of
+each of the `count` records sent (`RecordFate::Stored`, `NotStored`,
+`Uncertain`, `Diverted` to the DLQ), plus `cause` and `cause_status` of the step
+that failed. Send only the `NotStored` records again, and only when
+`RetryDelayMs(cause_status, cause, -1, attempt, false)` allows it; the example
+does this and prints `PARTIAL ...` on stderr. A `Diverted` record is never sent
+again: its copy is in the DLQ (the example prints `DLQ n`). `Uncertain` records
+are left to the caller: sending them again may store them twice, and the topic's
+idempotency key does not cover them (the example prints `UNCERTAIN n` and exits
+with 5).
 
 Committing:
 

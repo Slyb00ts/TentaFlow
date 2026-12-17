@@ -2,19 +2,20 @@ package tentabus;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * A publish that failed with 500 {@code bus_partially_published}: part of the
- * records are stored, so the call is never repeated whole. Read from the error
- * body: the cause (the step that failed) and the fate of each record sent.
+ * records are stored, in the topic or in its dead-letter topic, so the call is
+ * never repeated whole. Read from the error body: the cause (the step that
+ * failed) and the state the node gives each record sent
+ * ({@code error.record_states}).
  *
  * <p>Send the {@link Fate#NOT_STORED} records again only when
  * {@link Retry#delayMs} allows it for {@link #causeStatus()} and
- * {@link #cause()}. Sending an {@link Fate#UNCERTAIN} record again may store it
+ * {@link #cause()}. Never send a {@link Fate#DIVERTED} record again: its copy
+ * is in the DLQ. Sending an {@link Fate#UNCERTAIN} record again may store it
  * twice, and the topic's idempotency key does not cover it.
  */
 public final class PartialPublish {
@@ -23,13 +24,13 @@ public final class PartialPublish {
 
     /** What became of one record of the call. */
     public enum Fate {
-        /** Its partition is in error.acked: never send it again. */
+        /** Stored in the topic: never send it again. */
         STORED,
         /** No node stored it: it may be sent again. */
         NOT_STORED,
-        /** Stored or not, unknown: left to the caller. */
+        /** Stored or not, in the topic or its DLQ, unknown: left to the caller. */
         UNCERTAIN,
-        /** Rejected by the topic schema and sent to the DLQ. */
+        /** Rejected by the topic schema and stored in its DLQ: never send it again. */
         DIVERTED
     }
 
@@ -46,8 +47,8 @@ public final class PartialPublish {
     /**
      * The fates of the {@code count} records a publish sent, when {@code e} is a
      * partly stored publish; null for any other error. A body that cannot be
-     * read, or a placement that does not match {@code count}, makes every
-     * record {@link Fate#UNCERTAIN}.
+     * read, or states that do not match {@code count}, make every record
+     * {@link Fate#UNCERTAIN}.
      */
     public static PartialPublish of(TentaBusException e, int count) {
         if (e == null || !CODE.equals(e.code())) return null;
@@ -59,29 +60,21 @@ public final class PartialPublish {
             if (root instanceof Map<?, ?> m && m.get("error") instanceof Map<?, ?> err) {
                 if (err.get("cause") instanceof String s) cause = s;
                 if (err.get("cause_status") instanceof Long l && l >= 0 && l < 1000) causeStatus = (int) (long) l;
-                Set<Long> acked = new HashSet<>();
-                if (err.get("acked") instanceof List<?> list)
-                    for (Object item : list)
-                        if (item instanceof Map<?, ?> ack && ack.get("partition") instanceof Long p) acked.add(p);
-                Set<Long> uncertain = new HashSet<>();
-                if (err.get("uncertain") instanceof List<?> list)
-                    for (Object item : list)
-                        if (item instanceof Long p) uncertain.add(p);
-                if (err.get("record_partitions") instanceof List<?> placed && placed.size() == count) {
-                    for (int i = 0; i < count; i++) {
-                        Object p = placed.get(i);
-                        if (p == null) fates.set(i, Fate.DIVERTED);
-                        else if (!(p instanceof Long partition)) fates.set(i, Fate.UNCERTAIN);
-                        else if (acked.contains(partition)) fates.set(i, Fate.STORED);
-                        else if (uncertain.contains(partition)) fates.set(i, Fate.UNCERTAIN);
-                        else fates.set(i, Fate.NOT_STORED);
-                    }
+                if (err.get("record_states") instanceof List<?> states && states.size() == count) {
+                    for (int i = 0; i < count; i++) fates.set(i, fate(states.get(i)));
                 }
             }
         } catch (IllegalArgumentException notJson) {
             // every record stays uncertain
         }
         return new PartialPublish(cause, causeStatus, fates);
+    }
+
+    private static Fate fate(Object state) {
+        if ("stored".equals(state)) return Fate.STORED;
+        if ("not_stored".equals(state)) return Fate.NOT_STORED;
+        if ("dlq".equals(state)) return Fate.DIVERTED;
+        return Fate.UNCERTAIN;
     }
 
     /** error.cause: the code of the step that failed; empty when absent. */

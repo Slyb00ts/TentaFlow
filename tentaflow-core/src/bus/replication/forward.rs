@@ -44,14 +44,14 @@ use crate::auth::actor::ActorKind;
 use crate::bus::instance::BusInstanceId;
 use crate::bus::replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ForwardAck,
-    ForwardError, ForwardGroup, ForwardProducer, ForwardRecord, ForwardResult, ProduceForward,
-    ProduceForwardReply, StatsQueryForward, StatsQueryReply,
+    ForwardDiversion, ForwardError, ForwardGroup, ForwardProducer, ForwardRecord, ForwardResult,
+    ProduceForward, ProduceForwardReply, StatsQueryForward, StatsQueryReply,
 };
 use crate::bus::topics::RESERVED_PREFIX;
 use crate::bus::{
     deny, dlq, in_doubt, producer::ProducerIdentity, write_may_have_landed, BusAction,
     BusCallContext, BusService, BusServiceError, PartitionAck, PartitionRole, PublishBatch,
-    PublishRecord, PublishResult, ReplicationCoordinator,
+    PublishRecord, PublishResult, RecordPlace, ReplicationCoordinator,
 };
 
 /// How long a publish waits for a partition with no known leader (an election
@@ -277,7 +277,33 @@ fn result_to_wire(r: &PublishResult) -> ForwardResult {
         schema_rejected: r.schema_rejected,
         schema_dropped: r.schema_dropped,
         fenced: r.fenced,
+        diverted: Some(diversions_to_wire(&r.records)),
     }
+}
+
+const FATE_QUARANTINED: &str = "quarantined";
+const FATE_DROPPED: &str = "dropped";
+const FATE_UNKNOWN: &str = "unknown";
+
+/// The records of a forwarded call that are not simply in the partition they
+/// were sent for, by their position in the request.
+fn diversions_to_wire(records: &[RecordPlace]) -> Vec<ForwardDiversion> {
+    records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, fate)| {
+            let fate = match fate {
+                RecordPlace::Partition(_) => return None,
+                RecordPlace::Quarantined => FATE_QUARANTINED,
+                RecordPlace::Dropped => FATE_DROPPED,
+                RecordPlace::Unknown => FATE_UNKNOWN,
+            };
+            Some(ForwardDiversion {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                fate: fate.to_string(),
+            })
+        })
+        .collect()
 }
 
 // ===== Errors ===============================================================
@@ -351,24 +377,28 @@ fn number(e: &ForwardError, i: usize) -> u64 {
 }
 
 /// The wire form of `err`. A `PartialPublish` is flattened to its source plus
-/// the partitions that landed and those that may have.
+/// the partitions that landed, those that may have and the records diverted
+/// on the way; any other error says that none did.
 pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
     use BusServiceError as E;
     let msg = err.to_string();
     let with = |code: &str, texts: Vec<String>, numbers: Vec<u64>| ForwardError {
         texts,
         numbers,
+        uncertain: Some(Vec::new()),
+        diverted: Some(Vec::new()),
         ..wire_error(code, msg.clone())
     };
     match err {
         E::PartialPublish {
             acked,
             uncertain,
+            records,
             source,
-            ..
         } => ForwardError {
             acked: acked.iter().map(ack_to_wire).collect(),
-            uncertain: uncertain.clone(),
+            uncertain: Some(uncertain.clone()),
+            diverted: Some(diversions_to_wire(records)),
             ..error_to_wire(source)
         },
         E::PermissionDenied { action, topic } => with(
@@ -555,113 +585,127 @@ pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
 /// passes. A `CODE_FORWARD_REFUSED`
 /// error never reaches here: `forward_to_leaders` separates it first.
 pub(crate) fn error_from_wire(e: ForwardError) -> BusServiceError {
+    let source = refusal_from_wire(&e);
+    let uncertain = e.uncertain.unwrap_or_default();
+    if e.acked.is_empty() && uncertain.is_empty() {
+        source
+    } else {
+        BusServiceError::PartialPublish {
+            acked: e.acked.into_iter().map(ack_from_wire).collect(),
+            uncertain,
+            records: Vec::new(),
+            source: Box::new(source),
+        }
+    }
+}
+
+/// The refusal a `ForwardError` carries, without the partitions it names.
+fn refusal_from_wire(e: &ForwardError) -> BusServiceError {
     use BusServiceError as E;
-    let source = match e.code.as_str() {
+    match e.code.as_str() {
         "bus.permission_denied" => E::PermissionDenied {
-            action: static_str(&text(&e, 0)),
-            topic: text(&e, 1),
+            action: static_str(&text(e, 0)),
+            topic: text(e, 1),
         },
         "bus.quota_exceeded" => E::QuotaExceeded {
-            retry_after_ms: number(&e, 0) as u32,
+            retry_after_ms: number(e, 0) as u32,
         },
         "bus.quota_request_too_large" => E::QuotaRequestTooLarge {
-            unit: static_str(&text(&e, 0)),
-            amount: number(&e, 0),
-            capacity: number(&e, 1),
+            unit: static_str(&text(e, 0)),
+            amount: number(e, 0),
+            capacity: number(e, 1),
         },
         "bus.max_bytes_total_exceeded" => E::MaxBytesTotalExceeded {
-            org_id: text(&e, 0),
-            max: number(&e, 0),
-            current: number(&e, 1),
-            requested: number(&e, 2),
+            org_id: text(e, 0),
+            max: number(e, 0),
+            current: number(e, 1),
+            requested: number(e, 2),
         },
         "bus.throttled" => E::Throttled {
-            retry_after_ms: number(&e, 0) as u32,
+            retry_after_ms: number(e, 0) as u32,
         },
         "bus.payload_too_large" => E::PayloadTooLarge {
-            len: number(&e, 0) as usize,
-            max_inline_bytes: number(&e, 1) as usize,
+            len: number(e, 0) as usize,
+            max_inline_bytes: number(e, 1) as usize,
         },
-        "bus.dedup_key_required" => E::DedupKeyRequired { topic: text(&e, 0) },
+        "bus.dedup_key_required" => E::DedupKeyRequired { topic: text(e, 0) },
         "bus.producer_fenced" => E::ProducerFenced {
-            current_epoch: number(&e, 0) as u32,
+            current_epoch: number(e, 0) as u32,
         },
         "bus.environment_mismatch" => E::EnvironmentMismatch {
-            topic_env: tentaflow_protocol::environment::NodeEnvironment::parse(&text(&e, 0))
+            topic_env: tentaflow_protocol::environment::NodeEnvironment::parse(&text(e, 0))
                 .unwrap_or_default(),
-            node_env: tentaflow_protocol::environment::NodeEnvironment::parse(&text(&e, 1))
+            node_env: tentaflow_protocol::environment::NodeEnvironment::parse(&text(e, 1))
                 .unwrap_or_default(),
         },
-        "bus.invalid_argument" => E::InvalidArgument(text(&e, 0)),
-        "bus.topic_not_found" => E::TopicNotFound { name: text(&e, 0) },
+        "bus.invalid_argument" => E::InvalidArgument(text(e, 0)),
+        "bus.topic_not_found" => E::TopicNotFound { name: text(e, 0) },
         "bus.not_leader" => E::NotLeader {
             leader_node_id: e.texts.first().cloned(),
-            leader_epoch: number(&e, 0) as u32,
+            leader_epoch: number(e, 0) as u32,
         },
         "bus.not_enough_replicas" => E::NotEnoughReplicas {
-            isr: number(&e, 0) as u32,
-            required: number(&e, 1) as u32,
+            isr: number(e, 0) as u32,
+            required: number(e, 1) as u32,
         },
         "bus.ack_timeout" => E::AckTimeout {
-            acked: number(&e, 0) as u32,
-            required: number(&e, 1) as u32,
+            acked: number(e, 0) as u32,
+            required: number(e, 1) as u32,
         },
         "bus.forward_outcome_unknown" => E::ForwardOutcomeUnknown {
-            leader_node_id: text(&e, 0),
+            leader_node_id: text(e, 0),
         },
-        "bus.partition_unavailable" => E::PartitionUnavailable {
-            reason: text(&e, 0),
-        },
+        "bus.partition_unavailable" => E::PartitionUnavailable { reason: text(e, 0) },
         "bus.field_not_allowed" => E::FieldNotAllowed {
-            topic: text(&e, 0),
+            topic: text(e, 0),
             fields: e.texts.iter().skip(1).cloned().collect(),
         },
         "bus.required_field_missing" => E::RequiredFieldMissing {
-            topic: text(&e, 0),
+            topic: text(e, 0),
             fields: e.texts.iter().skip(1).cloned().collect(),
         },
         "bus.field_policy_payload_malformed" => E::FieldPolicyPayloadMalformed {
-            topic: text(&e, 0),
-            format: static_str(&text(&e, 1)),
+            topic: text(e, 0),
+            format: static_str(&text(e, 1)),
         },
-        "bus.field_policy_changed" => E::FieldPolicyChanged { topic: text(&e, 0) },
+        "bus.field_policy_changed" => E::FieldPolicyChanged { topic: text(e, 0) },
         "bus.key_needs_topic_wide_rule" => E::KeyNeedsTopicWideRule {
-            topic: text(&e, 0),
-            direction: static_str(&text(&e, 1)),
+            topic: text(e, 0),
+            direction: static_str(&text(e, 1)),
         },
-        "bus.journal_rule_conceals_nothing" => E::JournalRuleConcealsNothing { topic: text(&e, 0) },
+        "bus.journal_rule_conceals_nothing" => E::JournalRuleConcealsNothing { topic: text(e, 0) },
         "bus.schema_violation" => E::SchemaViolation {
-            topic: text(&e, 0),
-            subject: text(&e, 1),
-            version: number(&e, 0) as u32,
-            detail: text(&e, 2),
+            topic: text(e, 0),
+            subject: text(e, 1),
+            version: number(e, 0) as u32,
+            detail: text(e, 2),
         },
         "bus.schema_not_found" => E::SchemaNotFound {
-            subject: text(&e, 0),
+            subject: text(e, 0),
         },
         "bus.partition_poisoned" => E::PartitionPoisoned {
-            topic: text(&e, 0),
-            partition: number(&e, 0) as u32,
+            topic: text(e, 0),
+            partition: number(e, 0) as u32,
         },
         "bus.offset_out_of_range" => E::OffsetOutOfRange {
-            topic: text(&e, 0),
-            partition: number(&e, 0) as u32,
-            requested: number(&e, 1),
-            earliest: number(&e, 2),
-            latest: number(&e, 3),
+            topic: text(e, 0),
+            partition: number(e, 0) as u32,
+            requested: number(e, 1),
+            earliest: number(e, 2),
+            latest: number(e, 3),
         },
         "bus.group_not_found" => E::GroupNotFound {
-            group: text(&e, 0),
-            topic: text(&e, 1),
+            group: text(e, 0),
+            topic: text(e, 1),
         },
         "bus.group_paused" => E::GroupPaused {
-            group: text(&e, 0),
-            topic: text(&e, 1),
+            group: text(e, 0),
+            topic: text(e, 1),
         },
         "bus.max_groups_exceeded" => E::MaxGroupsExceeded {
-            org_id: text(&e, 0),
-            max: number(&e, 0) as u32,
-            current: number(&e, 1) as u32,
+            org_id: text(e, 0),
+            max: number(e, 0) as u32,
+            current: number(e, 1) as u32,
         },
         // `bus.remote_error`, and a code a newer build sent: the leader
         // failed in a way this node cannot name. Not a state that passes.
@@ -673,16 +717,6 @@ pub(crate) fn error_from_wire(e: ForwardError) -> BusServiceError {
                 );
             }
             E::RemoteFailure
-        }
-    };
-    if e.acked.is_empty() && e.uncertain.is_empty() {
-        source
-    } else {
-        E::PartialPublish {
-            acked: e.acked.into_iter().map(ack_from_wire).collect(),
-            uncertain: e.uncertain,
-            placement: Vec::new(),
-            source: Box::new(source),
         }
     }
 }
@@ -907,6 +941,18 @@ pub(in crate::bus) struct ForwardJob<'a> {
     /// (`BusService::forwarded_topic_config`).
     pub topic_generation: u64,
     pub partitions: u32,
+    /// The topic's schema validation diverts rejected records to its
+    /// dead-letter topic (`validation = dlq`): a leader that does not say
+    /// which records it diverted may have diverted any of them.
+    pub diverts: bool,
+}
+
+/// The records of a publish for one partition led elsewhere, with the
+/// position each sat at in the call.
+pub(in crate::bus) struct ForeignGroup {
+    pub partition: u32,
+    pub records: Vec<PublishRecord>,
+    pub at: Vec<usize>,
 }
 
 /// The totals the forwarded groups add to the publish's own.
@@ -924,6 +970,8 @@ pub(in crate::bus) struct ForwardTotals {
 struct PendingGroup {
     partition: u32,
     records: Vec<PublishRecord>,
+    /// The position in the call of each of `records`.
+    at: Vec<usize>,
     /// How many times it was sent to a leader so far.
     sends: u8,
     /// The leader that answered `NotLeader` for it (or could not be reached
@@ -1007,16 +1055,15 @@ fn group_size(records: &[PublishRecord]) -> usize {
 /// one request, before any of the call has been appended. Several groups for
 /// one leader are split across requests; one group is not, because it is one
 /// partition's append.
-pub(in crate::bus) fn ensure_forwardable(
-    groups: &[(u32, Vec<PublishRecord>)],
-) -> Result<(), BusServiceError> {
-    for (partition, records) in groups {
-        let size = group_size(records);
+pub(in crate::bus) fn ensure_forwardable(groups: &[ForeignGroup]) -> Result<(), BusServiceError> {
+    for group in groups {
+        let size = group_size(&group.records);
         if size > REQUEST_BUDGET {
             return Err(BusServiceError::InvalidArgument(format!(
-                "the {} records for partition {partition} take about {size} bytes, more than \
+                "the {} records for partition {} take about {size} bytes, more than \
                  the {REQUEST_BUDGET} a write handed to the partition's leader may carry",
-                records.len()
+                group.records.len(),
+                group.partition
             )));
         }
     }
@@ -1063,12 +1110,18 @@ impl BusService {
     /// ends as `ForwardOutcomeUnknown` and is NOT retried: the leader may
     /// have appended it. The first failure ends the call: groups already
     /// delivered stay in `acks` for the caller's `PartialPublish`.
+    ///
+    /// What a leader says of the records it diverted to the dead-letter topic
+    /// goes into `fates`, by their position in the call, whether the request
+    /// landed or not; a request whose records may have been diverted is
+    /// never sent again.
     pub(in crate::bus) fn forward_to_leaders(
         &self,
         coordinator: &Arc<dyn ReplicationCoordinator>,
         job: &ForwardJob<'_>,
-        foreign: Vec<(u32, Vec<PublishRecord>)>,
+        foreign: Vec<ForeignGroup>,
         acks: &mut Vec<PartitionAck>,
+        fates: &mut [RecordPlace],
     ) -> Result<ForwardTotals, BusServiceError> {
         let mut deadline = Instant::now() + LEADER_WAIT;
         if let Some(limit) = job.deadline {
@@ -1078,9 +1131,10 @@ impl BusService {
         let mut totals = ForwardTotals::default();
         let mut pending: Vec<PendingGroup> = foreign
             .into_iter()
-            .map(|(partition, records)| PendingGroup {
-                partition,
-                records,
+            .map(|group| PendingGroup {
+                partition: group.partition,
+                records: group.records,
+                at: group.at,
                 sends: 0,
                 refused_by: None,
                 target_unaware: false,
@@ -1118,7 +1172,14 @@ impl BusService {
                             PublishSource::LocalOnly,
                             None,
                         );
-                        absorb_local(outcome, group.partition, acks, &mut totals)?;
+                        absorb_local(
+                            outcome,
+                            group.partition,
+                            &group.at,
+                            acks,
+                            fates,
+                            &mut totals,
+                        )?;
                     }
                     Route::Remote { leader, epoch }
                         if group.refused_by.as_deref() != Some(leader.as_str()) =>
@@ -1149,6 +1210,7 @@ impl BusService {
                         &leader,
                         chunk,
                         acks,
+                        fates,
                         &mut totals,
                         &mut last_refusal,
                     )? {
@@ -1192,6 +1254,7 @@ impl BusService {
         leader: &str,
         mut groups: Vec<PendingGroup>,
         acks: &mut Vec<PartitionAck>,
+        fates: &mut [RecordPlace],
         totals: &mut ForwardTotals,
         last_refusal: &mut Option<BusServiceError>,
     ) -> Result<Sent, BusServiceError> {
@@ -1287,8 +1350,18 @@ impl BusService {
                     return Err(fallback);
                 }
             };
+        // Each record of the request, in the order the leader numbers them:
+        // its position in the call and the partition it was sent for.
+        let request: Vec<(usize, u32)> = groups
+            .iter()
+            .flat_map(|g| g.at.iter().map(move |&at| (at, g.partition)))
+            .collect();
         match classify_reply(reply) {
-            Reply::Landed(result) => {
+            Reply::Landed(mut result) => {
+                // A leader that does not name what it diverted, and diverted
+                // some, may have diverted any of them.
+                let unnamed = result.schema_rejected + result.schema_dropped > 0;
+                note_diversions(result.diverted.take(), unnamed, &request, fates);
                 absorb_remote(result, acks, totals);
                 Ok(Sent::Done)
             }
@@ -1299,18 +1372,24 @@ impl BusService {
                 );
                 Err(fallback)
             }
-            Reply::Failed(err) => {
-                let landed = err.acked.clone();
-                let decoded = error_from_wire(err);
-                let (not_leader, mut uncertain, source) = match decoded {
-                    BusServiceError::PartialPublish {
-                        uncertain, source, ..
-                    } => (false, uncertain, *source),
-                    other => (
-                        matches!(other, BusServiceError::NotLeader { .. }),
-                        Vec::new(),
-                        other,
-                    ),
+            Reply::Failed(mut err) => {
+                let source = refusal_from_wire(&err);
+                let mut landed = std::mem::take(&mut err.acked);
+                // A leader that does not say what it diverted, on a topic that
+                // diverts, may have diverted any record before it failed.
+                let diverted = note_diversions(err.diverted.take(), job.diverts, &request, fates);
+                let mut uncertain = match err.uncertain.take() {
+                    Some(uncertain) => uncertain,
+                    // A leader that predates `uncertain` lists a partition in
+                    // `acked` before its replicas confirmed it: next to a
+                    // failure, the last one may never have been. Every group
+                    // of the request is in doubt; what other leaders
+                    // confirmed is not.
+                    None if !landed.is_empty() => {
+                        landed.clear();
+                        groups.iter().map(|g| g.partition).collect()
+                    }
+                    None => Vec::new(),
                 };
                 // An unknown outcome the leader answered on its own names no
                 // partition: any group of the request it did not confirm may
@@ -1322,7 +1401,13 @@ impl BusService {
                         .filter(|p| !landed.iter().any(|a| a.partition == *p))
                         .collect();
                 }
-                let retryable = not_leader && landed.is_empty();
+                // Sent again only when none of it is anywhere: a record whose
+                // dead letter was written, or may have been, would be written
+                // a second time.
+                let retryable = matches!(source, BusServiceError::NotLeader { .. })
+                    && landed.is_empty()
+                    && uncertain.is_empty()
+                    && !diverted;
                 // What the refusal says depends on where its epoch falls among
                 // the epochs the groups were routed at (it names one
                 // partition's, the first the leader found wanting):
@@ -1477,6 +1562,53 @@ fn classify_reply(reply: ProduceForwardReply) -> Reply {
     }
 }
 
+/// Puts what a leader said of the records of its request it diverted into
+/// `fates` (`request`: the position in the call and the partition of each
+/// record of the request, in the leader's order), after setting every record
+/// of the request back to its partition. A leader that does not say
+/// (`None`) may have diverted any of them when `unnamed` holds; a list that
+/// names a record the request does not hold says nothing of which. Returns
+/// whether a record of the request was, or may have been, written to the
+/// dead-letter topic.
+fn note_diversions(
+    diverted: Option<Vec<ForwardDiversion>>,
+    unnamed: bool,
+    request: &[(usize, u32)],
+    fates: &mut [RecordPlace],
+) -> bool {
+    for &(at, partition) in request {
+        fates[at] = RecordPlace::Partition(partition);
+    }
+    let named = match diverted {
+        Some(list) if list.iter().all(|d| (d.index as usize) < request.len()) => list,
+        Some(_) => {
+            for &(at, _) in request {
+                fates[at] = RecordPlace::Unknown;
+            }
+            return true;
+        }
+        None => {
+            if unnamed {
+                for &(at, _) in request {
+                    fates[at] = RecordPlace::Unknown;
+                }
+            }
+            return unnamed;
+        }
+    };
+    let mut written = false;
+    for d in named {
+        let fate = match d.fate.as_str() {
+            FATE_QUARANTINED => RecordPlace::Quarantined,
+            FATE_DROPPED => RecordPlace::Dropped,
+            _ => RecordPlace::Unknown,
+        };
+        written |= fate != RecordPlace::Dropped;
+        fates[request[d.index as usize].0] = fate;
+    }
+    written
+}
+
 fn absorb_remote(result: ForwardResult, acks: &mut Vec<PartitionAck>, totals: &mut ForwardTotals) {
     totals.accepted += result.accepted;
     totals.deduplicated += result.deduplicated;
@@ -1488,17 +1620,28 @@ fn absorb_remote(result: ForwardResult, acks: &mut Vec<PartitionAck>, totals: &m
 }
 
 /// Folds the local re-run of the group of `partition` that turned out to be led
-/// here into the publish's own totals; its failure is the publish's failure,
-/// with the partitions it landed before failing kept in `acks` and those that
-/// may have landed carried by the error (`in_doubt`).
+/// here (its records at positions `at` of the call) into the publish's own
+/// totals and `fates`; its failure is the publish's failure, with the
+/// partitions it landed before failing kept in `acks` and those that may have
+/// landed carried by the error (`in_doubt`).
 fn absorb_local(
     outcome: Result<PublishResult, BusServiceError>,
     partition: u32,
+    at: &[usize],
     acks: &mut Vec<PartitionAck>,
+    fates: &mut [RecordPlace],
     totals: &mut ForwardTotals,
 ) -> Result<(), BusServiceError> {
+    let mut note = |records: &[RecordPlace]| {
+        if records.len() == at.len() {
+            for (&position, fate) in at.iter().zip(records) {
+                fates[position] = *fate;
+            }
+        }
+    };
     match outcome {
         Ok(r) => {
+            note(&r.records);
             totals.accepted += r.accepted;
             totals.deduplicated += r.deduplicated;
             totals.duplicate |= r.duplicate;
@@ -1511,9 +1654,10 @@ fn absorb_local(
         Err(BusServiceError::PartialPublish {
             acked,
             uncertain,
+            records,
             source,
-            ..
         }) => {
+            note(&records);
             acks.extend(acked);
             Err(in_doubt(uncertain, *source))
         }

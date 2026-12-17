@@ -42,4 +42,16 @@ public final class Retry {
         if (retryAfterSeconds < 0) return DEFAULT_WAIT_MS;
         return Math.min(MAX_WAIT_MS, retryAfterSeconds >= MAX_WAIT_MS / 1000 ? MAX_WAIT_MS : retryAfterSeconds * 1000);
     }
+
+    /**
+     * The form of earlier releases, by the status alone: it cannot tell a
+     * partly stored publish (500, or 503 / 429 from an older node) from a plain
+     * refusal.
+     *
+     * @deprecated pass the error code: {@link #delayMs(int, String, long, int, boolean)}
+     */
+    @Deprecated
+    public static long delayMs(int status, long retryAfterSeconds, int retriesDone, boolean isCommit) {
+        return delayMs(status, "", retryAfterSeconds, retriesDone, isCommit);
+    }
 }

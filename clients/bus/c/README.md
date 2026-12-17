@@ -77,7 +77,7 @@ production node (the example prints a warning when `TENTABUS_INSECURE=1`).
 HTTP 429 `rate_limit_exceeded` (per-key limit) and 503 (`bus_not_leader`,
 `bus_not_enough_replicas`, `bus_partition_unavailable`; nothing was applied)
 carry `Retry-After`; a commit that answers 504 may be repeated because it is
-idempotent. `tb_retry_delay_ms(status, code, retry_after_s, attempt,
+idempotent. `tb_error_retry_delay_ms(status, code, retry_after_s, attempt,
 idempotent)` returns how long to wait before retry number `attempt` (0 = first)
 or -1 for "do not retry": 1 s when no `Retry-After` is given, one wait capped
 at 30 s, at most 5 retries; 504 only when `idempotent`; never for
@@ -85,19 +85,25 @@ at 30 s, at most 5 retries; 504 only when `idempotent`; never for
 its status. The example loops (publish, consume, commit) use it and log `RETRY
 status=N wait_ms=M` to stderr. A publish that ended in 504 is not retried: its
 outcome is unknown, and repeating it may store the records twice even on a
-topic with an idempotency key.
+topic with an idempotency key. `tb_retry_delay_ms(status, retry_after_s,
+attempt, idempotent)` of earlier releases keeps its signature and answer: it
+goes by the status alone and cannot tell a partly stored publish from a plain
+503, so new code calls `tb_error_retry_delay_ms`.
 
-A publish whose records span several partitions can fail after some partitions
-stored their records: 500 `bus_partially_published` without `Retry-After`.
-`tb_parse_partial_publish(err, count, &out)` gives the fate of each of the
-`count` records sent (`TB_RECORD_STORED`, `TB_RECORD_NOT_STORED`,
-`TB_RECORD_UNCERTAIN`, `TB_RECORD_DIVERTED` to the DLQ), plus `cause` and
-`cause_status` of the step that failed. Send only the `TB_RECORD_NOT_STORED`
-records again, and only when `tb_retry_delay_ms(out.cause_status, out.cause,
--1, attempt, 0)` allows it; the example does this and prints `PARTIAL ...` on
-stderr. `TB_RECORD_UNCERTAIN` records are left to the caller: sending them
-again may store them twice, and the topic's idempotency key does not cover
-them (the example prints `UNCERTAIN n` and exits with 5).
+A publish can fail after part of it was stored: some partitions stored their
+records, or a record the topic schema rejected was written to the topic's DLQ.
+The node answers 500 `bus_partially_published` without `Retry-After`.
+`tb_parse_partial_publish(err, count, &out)` reads `error.record_states` into
+the fate of each of the `count` records sent (`TB_RECORD_STORED`,
+`TB_RECORD_NOT_STORED`, `TB_RECORD_UNCERTAIN`, `TB_RECORD_DIVERTED` to the
+DLQ), plus `cause` and `cause_status` of the step that failed. Send only the
+`TB_RECORD_NOT_STORED` records again, and only when
+`tb_error_retry_delay_ms(out.cause_status, out.cause, -1, attempt, 0)` allows
+it; the example does this and prints `PARTIAL ...` on stderr. A
+`TB_RECORD_DIVERTED` record is never sent again: its copy is in the DLQ (the
+example prints `DLQ n`). `TB_RECORD_UNCERTAIN` records are left to the caller:
+sending them again may store them twice, and the topic's idempotency key does
+not cover them (the example prints `UNCERTAIN n` and exits with 5).
 
 Committing:
 

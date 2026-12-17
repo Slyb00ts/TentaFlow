@@ -130,7 +130,9 @@ use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::expr;
 use crate::metrics::traffic::{self, StatsCell};
 use instance::BusInstanceId;
-use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
+use replication::forward::{
+    ForeignGroup, ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource,
+};
 use replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
     ProduceForwardReply, StatsQueryForward, StatsQueryReply,
@@ -1035,8 +1037,9 @@ pub enum BusServiceError {
         "partition '{topic}'/{partition} is poisoned by a group-commit fsync failure and accepts no further writes until it is reopened"
     )]
     PartitionPoisoned { topic: String, partition: u32 },
-    /// A multi-partition `publish` (per-record routing) failed partway, after
-    /// a partition group of the call was written or may have been.
+    /// A `publish` failed partway, after a partition group of the call was
+    /// written or may have been, or after records of it were diverted to the
+    /// dead-letter topic.
     ///
     /// `acked` lists the groups whose write met the topic's `acks`: in the
     /// leader's log and confirmed by the replicas `acks` requires (including
@@ -1047,20 +1050,22 @@ pub enum BusServiceError {
     /// to another leader got no answer. Neither the dedup keys nor the
     /// producer sequence of an uncertain group were recorded, so a resend
     /// with the same idempotency key can store it twice. Every other
-    /// partition of the call holds none of its records.
+    /// partition of the call holds none of its records. Both lists name
+    /// partitions of the call's topic only, never of its dead-letter topic.
     ///
-    /// `placement` is the partition each record of the call was routed to,
-    /// by its position in the call (`None`: schema validation diverted it to
-    /// the dead-letter topic); empty when not known, as in the error a
-    /// forwarded leader answers. With nothing in `acked`, an unknown outcome
-    /// (`AckTimeout`, `ForwardOutcomeUnknown`) is returned on its own: it
-    /// already says the call may have landed. See `PublishResult`'s doc for
-    /// how narrow "a retry is safe" is without a producer identity or dedup.
+    /// `records` is what became of each record of the call, by its position
+    /// in the call (`record_states` tells a client); empty in the error a
+    /// forwarded leader's frame is read into, until the node that forwarded
+    /// the call fills in its own. With nothing in `acked` and no record
+    /// diverted, an unknown outcome (`AckTimeout`, `ForwardOutcomeUnknown`)
+    /// is returned on its own: it already says the call may have landed. See
+    /// `PublishResult`'s doc for how narrow "a retry is safe" is without a
+    /// producer identity or dedup.
     #[error("publish partially applied before failing: {source}")]
     PartialPublish {
         acked: Vec<PartitionAck>,
         uncertain: Vec<u32>,
-        placement: Vec<Option<u32>>,
+        records: Vec<RecordPlace>,
         #[source]
         source: Box<BusServiceError>,
     },
@@ -1528,8 +1533,8 @@ fn write_may_have_landed(e: &BusServiceError) -> bool {
 
 /// `source`, met after the groups of `uncertain` partitions may have been
 /// written: carried as a `PartialPublish` with nothing in `acked` until the
-/// publish that wrote the rest of its call adds what it holds (`wrap_err` in
-/// `publish_routed_body`).
+/// publish that wrote the rest of its call adds what it holds
+/// (`partial_publish`).
 fn in_doubt(uncertain: Vec<u32>, source: BusServiceError) -> BusServiceError {
     if uncertain.is_empty() {
         return source;
@@ -1537,8 +1542,80 @@ fn in_doubt(uncertain: Vec<u32>, source: BusServiceError) -> BusServiceError {
     BusServiceError::PartialPublish {
         acked: Vec::new(),
         uncertain,
-        placement: Vec::new(),
+        records: Vec::new(),
         source: Box::new(source),
+    }
+}
+
+/// The error a publish answers for `err`, met once the groups in `acks` were
+/// written and with `records` the fate of each record of its call. Wrapped in
+/// `PartialPublish` once a group landed, may have (the `uncertain` an error
+/// carries, `in_doubt`) or a record was diverted to the dead-letter topic: a
+/// caller must be able to tell "nothing happened" from "some of this
+/// happened", and which of its records went where, and must not repeat a
+/// call whose dead letters were written. Passed through unchanged when
+/// nothing landed anywhere: a failure before any write keeps its own,
+/// simpler type, and so does an unknown outcome with nothing acked and
+/// nothing diverted, which says itself that the call may have landed.
+fn partial_publish(
+    acks: &[PartitionAck],
+    records: &[RecordPlace],
+    err: BusServiceError,
+) -> BusServiceError {
+    let (uncertain, source) = match err {
+        BusServiceError::PartialPublish {
+            uncertain, source, ..
+        } => (uncertain, *source),
+        other => (Vec::new(), other),
+    };
+    if acks.is_empty()
+        && !records.iter().any(diverted_somewhere)
+        && (uncertain.is_empty() || write_may_have_landed(&source))
+    {
+        source
+    } else {
+        BusServiceError::PartialPublish {
+            acked: acks.to_vec(),
+            uncertain,
+            records: records.to_vec(),
+            source: Box::new(source),
+        }
+    }
+}
+
+/// The refusal at the root of `err`, without the partitions a
+/// `PartialPublish` around it names.
+fn root_cause(err: BusServiceError) -> BusServiceError {
+    match err {
+        BusServiceError::PartialPublish { source, .. } => root_cause(*source),
+        other => other,
+    }
+}
+
+/// What became of each of the `count` quarantine copies a dead-letter
+/// publish that failed with `err` was writing, by position: written
+/// (`Quarantined`), not written (`Dropped`) or not known (`Unknown`). The
+/// dead-letter topic is never validated, so a copy is never diverted again;
+/// one that seems to be is not known.
+fn quarantine_copy_fates(err: &BusServiceError, count: usize) -> Vec<RecordPlace> {
+    match err {
+        BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            records,
+            ..
+        } if records.len() == count => record_states(acked, uncertain, records)
+            .into_iter()
+            .map(|state| match state {
+                RecordState::Stored => RecordPlace::Quarantined,
+                RecordState::NotStored => RecordPlace::Dropped,
+                RecordState::Uncertain | RecordState::Dlq => RecordPlace::Unknown,
+            })
+            .collect(),
+        // Some copies landed or may have, and which is not said.
+        BusServiceError::PartialPublish { .. } => vec![RecordPlace::Unknown; count],
+        e if write_may_have_landed(e) => vec![RecordPlace::Unknown; count],
+        _ => vec![RecordPlace::Dropped; count],
     }
 }
 
@@ -2215,6 +2292,81 @@ pub struct PartitionAck {
     pub accepted: u32,
 }
 
+/// What became of one record of a `publish` call, by its position in the
+/// call (`PublishResult::records`, `BusServiceError::PartialPublish`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordPlace {
+    /// Routed to this partition of the topic: stored once the partition is
+    /// acknowledged, in doubt while it is uncertain, not written otherwise.
+    Partition(u32),
+    /// Diverted by the topic's schema validation, with its quarantine copy
+    /// written to the dead-letter topic. It never goes to the topic itself,
+    /// and sending it again writes a second copy.
+    Quarantined,
+    /// Diverted by the topic's schema validation, with its quarantine copy
+    /// not written (`PublishResult::schema_dropped`): stored nowhere.
+    Dropped,
+    /// Not known: diverted with a quarantine copy that may or may not have
+    /// been written, or handed to a leader that does not say what became of
+    /// its records although it may have diverted some.
+    Unknown,
+}
+
+/// The state a client is told of one record of a partly applied publish
+/// (`record_states`), derived from its `RecordPlace` and the partitions that
+/// were acknowledged or are in doubt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordState {
+    /// In the topic, confirmed as its `acks` requires.
+    Stored,
+    /// Written nowhere: it may be sent again.
+    NotStored,
+    /// Maybe written, maybe not: sending it again may store it twice.
+    Uncertain,
+    /// Its quarantine copy is in the dead-letter topic.
+    Dlq,
+}
+
+impl RecordState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RecordState::Stored => "stored",
+            RecordState::NotStored => "not_stored",
+            RecordState::Uncertain => "uncertain",
+            RecordState::Dlq => "dlq",
+        }
+    }
+}
+
+/// The state of each record of a partly applied publish. A partition both
+/// acknowledged and uncertain counts as uncertain: a record is never called
+/// stored on a guess.
+pub fn record_states(
+    acked: &[PartitionAck],
+    uncertain: &[u32],
+    records: &[RecordPlace],
+) -> Vec<RecordState> {
+    records
+        .iter()
+        .map(|fate| match *fate {
+            RecordPlace::Partition(p) if uncertain.contains(&p) => RecordState::Uncertain,
+            RecordPlace::Partition(p) if acked.iter().any(|a| a.partition == p) => {
+                RecordState::Stored
+            }
+            RecordPlace::Partition(_) | RecordPlace::Dropped => RecordState::NotStored,
+            RecordPlace::Quarantined => RecordState::Dlq,
+            RecordPlace::Unknown => RecordState::Uncertain,
+        })
+        .collect()
+}
+
+/// Whether a record of this fate was written somewhere, or may have been,
+/// outside the source topic: a call holding one must never be repeated
+/// whole, even with nothing acknowledged in the topic.
+fn diverted_somewhere(fate: &RecordPlace) -> bool {
+    matches!(fate, RecordPlace::Quarantined | RecordPlace::Unknown)
+}
+
 /// Result of a `publish` call (PLAN §6.1).
 ///
 /// A batch can span more than one partition (per-record routing, decision
@@ -2234,7 +2386,7 @@ pub struct PartitionAck {
 /// that never sets `producer` - a retry after any failure (including a
 /// `PartialPublish`) blindly re-appends every record the caller resends,
 /// producing DUPLICATES in the log, not idempotent no-ops. In that default
-/// configuration, `PartialPublish.acked`, `uncertain` and `placement` are the
+/// configuration, `PartialPublish.acked`, `uncertain` and `records` are the
 /// ONLY source of truth for "what already landed"; they must be inspected
 /// before deciding what (if anything) is safe to resend. Neither layer covers
 /// an `uncertain` partition: its keys and sequence are recorded only once its
@@ -2283,6 +2435,11 @@ pub struct PublishResult {
     /// written nor dead-lettered, and not an error, so the caller
     /// acknowledges them to its source.
     pub fenced: u32,
+    /// What became of each record of the call, by its position in it: the
+    /// partition it was routed to, or its quarantine. A leader that took a
+    /// forwarded call reports the diverted ones to the node that forwarded
+    /// it, which may still fail the call and must then say where they went.
+    pub records: Vec<RecordPlace>,
 }
 
 impl PublishResult {
@@ -7459,15 +7616,17 @@ impl BusService {
         // batch is still refused as a whole.
         let coordinator = self.replication();
         let mut tags: Option<Vec<u32>> = preassigned;
-        let mut foreign: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
+        let mut foreign: Vec<ForeignGroup> = Vec::new();
         // Where each record kept here sat in the batch as it arrived (a split
         // for forwarding shrinks the batch; fates are told per original record).
         let mut kept_index: Option<Vec<usize>> = None;
-        // The partition of each record of the call, by its position in the
-        // call (`None` once schema validation diverts it to the DLQ): a partly
-        // applied publish names it, so its caller can tell which records were
-        // written (`PartialPublish::placement`).
-        let mut placement: Vec<Option<u32>> = vec![None; batch.records.len()];
+        // What became of each record of the call, by its position in the
+        // call: a partly applied publish names it, so its caller can tell
+        // which records were written and where (`PartialPublish::records`).
+        // Every record gets its partition below before anything is written;
+        // a record schema validation diverts is `Unknown` until its
+        // quarantine copy is written or known not to be.
+        let mut fates: Vec<RecordPlace> = vec![RecordPlace::Unknown; batch.records.len()];
         if tags.is_none() {
             if let Some(coordinator) = &coordinator {
                 if source.may_forward() && coordinator.can_forward_publish() {
@@ -7482,7 +7641,7 @@ impl BusService {
                         .zip(assigned)
                         .enumerate()
                     {
-                        placement[original] = Some(partition);
+                        fates[original] = RecordPlace::Partition(partition);
                         let here = *led_here.entry(partition).or_insert_with(|| {
                             matches!(
                                 coordinator.role(&ctx.org_id, topic, partition),
@@ -7494,9 +7653,16 @@ impl BusService {
                             kept_tags.push(partition);
                             kept_at.push(original);
                         } else {
-                            match foreign.iter_mut().find(|(p, _)| *p == partition) {
-                                Some((_, recs)) => recs.push(record),
-                                None => foreign.push((partition, vec![record])),
+                            match foreign.iter_mut().find(|g| g.partition == partition) {
+                                Some(group) => {
+                                    group.records.push(record);
+                                    group.at.push(original);
+                                }
+                                None => foreign.push(ForeignGroup {
+                                    partition,
+                                    records: vec![record],
+                                    at: vec![original],
+                                }),
                             }
                         }
                     }
@@ -7519,6 +7685,8 @@ impl BusService {
         let mut schema_rejected: u32 = 0;
         let mut schema_dropped: u32 = 0;
         let mut pending_quarantine: Vec<PublishRecord> = Vec::new();
+        // The position in the call of each record in `pending_quarantine`.
+        let mut quarantine_at: Vec<usize> = Vec::new();
         if cfg.validation != topics::ValidationMode::Off {
             let subject = cfg
                 .schema_id
@@ -7540,6 +7708,7 @@ impl BusService {
             let mut kept_at: Vec<usize> = Vec::with_capacity(batch.records.len());
             let record_tags = tags.take();
             let mut violations: Vec<PublishRecord> = Vec::new();
+            let mut violation_at: Vec<usize> = Vec::new();
             // One allowance for the whole batch: per-record budgets would let
             // N hostile records cost N times the per-document cap.
             let mut work = schema_registry::ValidationBudget::for_batch(
@@ -7636,8 +7805,9 @@ impl BusService {
                                     dlq::mark_bridge_rejected(&mut copy, bridge_reason);
                                     dlq::note_bridge_rejection(original);
                                 }
-                                placement[original] = None;
+                                fates[original] = RecordPlace::Unknown;
                                 violations.push(copy);
+                                violation_at.push(original);
                             }
                             topics::ValidationMode::Off => {
                                 unreachable!("guarded by the `cfg.validation != Off` check above")
@@ -7647,6 +7817,7 @@ impl BusService {
                 }
             }
             pending_quarantine = violations;
+            quarantine_at = violation_at;
             batch.records = kept;
             tags = record_tags.map(|_| kept_tags);
             kept_index = Some(kept_at);
@@ -7658,6 +7829,8 @@ impl BusService {
                         topic,
                         &cfg,
                         std::mem::take(&mut pending_quarantine),
+                        &quarantine_at,
+                        &mut fates,
                         quarantine_partition,
                         source,
                     )?;
@@ -7670,6 +7843,7 @@ impl BusService {
                     schema_rejected,
                     schema_dropped,
                     fenced: 0,
+                    records: fates,
                 });
             }
         }
@@ -7693,7 +7867,7 @@ impl BusService {
             for r in batch
                 .records
                 .iter()
-                .chain(foreign.iter().flat_map(|(_, recs)| recs.iter()))
+                .chain(foreign.iter().flat_map(|g| g.records.iter()))
             {
                 compute_idempotency_dedup_key(expr_text, r, topic)?;
             }
@@ -7715,7 +7889,8 @@ impl BusService {
         };
         let mut groups: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
         for (index, (record, partition)) in batch.records.into_iter().zip(assigned).enumerate() {
-            placement[kept_index.as_ref().map_or(index, |at| at[index])] = Some(partition);
+            fates[kept_index.as_ref().map_or(index, |at| at[index])] =
+                RecordPlace::Partition(partition);
             match groups.iter_mut().find(|(p, _)| *p == partition) {
                 Some((_, recs)) => recs.push(record),
                 None => groups.push((partition, vec![record])),
@@ -7803,6 +7978,8 @@ impl BusService {
                 topic,
                 &cfg,
                 std::mem::take(&mut pending_quarantine),
+                &quarantine_at,
+                &mut fates,
                 quarantine_partition,
                 source,
             )?;
@@ -7848,33 +8025,9 @@ impl BusService {
         let mut total_deduplicated = 0u32;
         let mut total_fenced = 0u32;
         let mut any_replay = false;
-        // Wraps an error observed partway through the loop below in
-        // `PartialPublish` once a partition group of this call landed
-        // (`acks`) or may have (the `uncertain` an error carries, `in_doubt`):
-        // a caller must be able to tell "nothing happened" from "some of this
-        // happened", and which of its records went where. Passed through
-        // unchanged when nothing landed: a failure before any write keeps its
-        // own, simpler type, and so does an unknown outcome with nothing
-        // acked, which says itself that the call may have landed.
-        let wrap_err = |acks: &[PartitionAck], err: BusServiceError| -> BusServiceError {
-            let (uncertain, source) = match err {
-                BusServiceError::PartialPublish {
-                    uncertain, source, ..
-                } => (uncertain, *source),
-                other => (Vec::new(), other),
-            };
-            if acks.is_empty() && (uncertain.is_empty() || write_may_have_landed(&source)) {
-                source
-            } else {
-                BusServiceError::PartialPublish {
-                    acked: acks.to_vec(),
-                    uncertain,
-                    placement: placement.clone(),
-                    source: Box::new(source),
-                }
-            }
-        };
-
+        // An error met partway through the loop below goes through
+        // `partial_publish`, with the groups written so far and the fate of
+        // every record of the call.
         for (partition, mut records) in groups {
             // Layer 1, per-record mode (PLAN-M5 18.5, variant B): the records
             // of a bridge's source stream carry their source number, and the
@@ -7898,7 +8051,7 @@ impl BusService {
                 match self
                     .producer_seq
                     .stream_state(&ctx.org_id, topic, partition, identity)
-                    .map_err(|e| wrap_err(&acks, e))?
+                    .map_err(|e| partial_publish(&acks, &fates, e))?
                 {
                     producer::StreamState::Fenced { .. } => {
                         total_fenced += records.len() as u32;
@@ -7973,7 +8126,7 @@ impl BusService {
                 let outcome = self
                     .producer_seq
                     .check(&ctx.org_id, topic, partition, identity)
-                    .map_err(|e| wrap_err(&acks, e))?;
+                    .map_err(|e| partial_publish(&acks, &fates, e))?;
                 match outcome {
                     producer::CheckOutcome::Duplicate { original_offset } => {
                         any_replay = true;
@@ -7985,8 +8138,9 @@ impl BusService {
                         continue;
                     }
                     producer::CheckOutcome::Fenced { current_epoch } => {
-                        return Err(wrap_err(
+                        return Err(partial_publish(
                             &acks,
+                            &fates,
                             BusServiceError::ProducerFenced { current_epoch },
                         ));
                     }
@@ -8027,7 +8181,7 @@ impl BusService {
                     let key = match compute_idempotency_dedup_key(expr_text, &r, topic) {
                         Ok(k) => k,
                         Err(e) => {
-                            return Err(wrap_err(&acks, e));
+                            return Err(partial_publish(&acks, &fates, e));
                         }
                     };
                     if seen_this_call.contains(&key) || store.contains(&key, now) {
@@ -8100,15 +8254,15 @@ impl BusService {
                 rec = rec.with_header("tf.env", node_env.as_str());
                 builder
                     .push(rec)
-                    .map_err(|e| wrap_err(&acks, BusServiceError::Engine(e)))?;
+                    .map_err(|e| partial_publish(&acks, &fates, BusServiceError::Engine(e)))?;
             }
             let wire = builder
                 .build()
-                .map_err(|e| wrap_err(&acks, BusServiceError::Engine(e)))?;
+                .map_err(|e| partial_publish(&acks, &fates, BusServiceError::Engine(e)))?;
 
             let part = self
                 .partition_handle(&ctx.org_id, topic, partition, &cfg)
-                .map_err(|e| wrap_err(&acks, e))?;
+                .map_err(|e| partial_publish(&acks, &fates, e))?;
             // PLAN §7.1 `max_bytes`: the exact number of bytes this append
             // is about to add to the active segment file. `Partition::
             // append_batch` writes this buffer verbatim (the leader path's
@@ -8159,7 +8313,7 @@ impl BusService {
                     None => part.append_batch(wire),
                 },
             }
-            .map_err(|e| wrap_err(&acks, map_engine_error(e, topic, partition)))?;
+            .map_err(|e| partial_publish(&acks, &fates, map_engine_error(e, topic, partition)))?;
             // Credited HERE, not after the loop: these bytes are durably on
             // this leader's disk from this point on, so a later failure in
             // this same call (`await_acks`, the producer-sequence record)
@@ -8188,8 +8342,9 @@ impl BusService {
                         self.publish_ack_timeout,
                     )
                     .map_err(|e| {
-                        wrap_err(
+                        partial_publish(
                             &acks,
+                            &fates,
                             in_doubt(
                                 vec![partition],
                                 map_repl_error(coordinator, &ctx.org_id, topic, partition, e),
@@ -8197,8 +8352,9 @@ impl BusService {
                         )
                     })?;
                 if outcome.acked_nodes < outcome.required {
-                    return Err(wrap_err(
+                    return Err(partial_publish(
                         &acks,
+                        &fates,
                         in_doubt(
                             vec![partition],
                             BusServiceError::AckTimeout {
@@ -8249,12 +8405,12 @@ impl BusService {
                                 append.base_offset,
                                 cfg.partitions,
                             )
-                            .map_err(|e| wrap_err(&acks, e))?;
+                            .map_err(|e| partial_publish(&acks, &fates, e))?;
                     }
                 } else {
                     self.producer_seq
                         .record(&ctx.org_id, topic, partition, identity, append.base_offset)
-                        .map_err(|e| wrap_err(&acks, e))?;
+                        .map_err(|e| partial_publish(&acks, &fates, e))?;
                 }
             }
         }
@@ -8271,10 +8427,11 @@ impl BusService {
                 deadline: source.deadline(),
                 topic_generation: cfg.generation,
                 partitions: cfg.partitions,
+                diverts: cfg.validation == topics::ValidationMode::Dlq,
             };
             forwarded = self
-                .forward_to_leaders(coordinator, &job, foreign, &mut acks)
-                .map_err(|e| wrap_err(&acks, e))?;
+                .forward_to_leaders(coordinator, &job, foreign, &mut acks, &mut fates)
+                .map_err(|e| partial_publish(&acks, &fates, e))?;
         }
 
         // The rate of the topic is what its leader appended: records written
@@ -8306,6 +8463,7 @@ impl BusService {
             schema_rejected: schema_rejected + forwarded.schema_rejected,
             schema_dropped: schema_dropped + forwarded.schema_dropped,
             fenced: total_fenced + forwarded.fenced,
+            records: fates,
         })
     }
 
@@ -10284,19 +10442,25 @@ impl BusService {
     // ---- DLQ (PLAN §3.3) --------------------------------------------------
 
     /// Writes the quarantine copies of the records the schema of `topic`
-    /// rejected (`validation = dlq`) to its dead-letter topic, and returns
-    /// how many were diverted and how many were dropped.
+    /// rejected (`validation = dlq`) to its dead-letter topic, sets the fate
+    /// of each in `fates` (they sit at positions `at` of the call), and
+    /// returns how many were diverted and how many were dropped.
     ///
     /// Called once the append of the valid records is admitted
     /// (`preflight`, quota), not before: a publish refused for its leader or
     /// its quota would otherwise leave copies behind that the retry writes
-    /// again. An `Err` is the publish failing, with nothing else written.
+    /// again. An `Err` is the publish failing before anything of `topic` was
+    /// written: as such when no copy was written either, as a
+    /// `PartialPublish` naming every record's fate when a copy may have been.
+    #[allow(clippy::too_many_arguments)]
     fn quarantine_violations(
         &self,
         ctx: &BusCallContext,
         topic: &str,
         cfg: &topics::TopicConfig,
         violations: Vec<PublishRecord>,
+        at: &[usize],
+        fates: &mut [RecordPlace],
         quarantine_partition: Option<u32>,
         source: PublishSource<'_>,
     ) -> Result<(u32, u32), BusServiceError> {
@@ -10382,54 +10546,75 @@ impl BusService {
                 quarantine_source,
             )
         });
-        match dlq_result {
-            // Counted only once the quarantine copies are written: a
-            // record whose copy failed was dropped, not diverted, and a
-            // caller (`dlq_retry`) must be able to tell the two apart.
-            Ok(_) => Ok((violation_count as u32, 0)),
-            // The copy may have landed: counting it as dropped would
-            // have the caller resend what is already there, and counting
-            // it as diverted would have `dlq_retry` settle a record that
-            // may exist nowhere. The publish fails, with nothing else
-            // written yet, and says so.
-            Err(e) if write_may_have_landed(&e) => {
-                tracing::error!(
-                    org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
-                    violation_count, error = %e,
-                    "the quarantine copy of schema-violating records may or may not \
-                     have been written; failing the publish"
-                );
-                self.audit_windowed(
-                    ctx,
-                    "bus.schema.dlq_write_unconfirmed",
-                    Some(topic),
-                    Some(&format!(
-                        "dlq_topic={dlq_topic} violation_count={violation_count} error={e}"
-                    )),
-                );
-                Err(e)
-            }
-            Err(e) => {
-                self.schema_dlq_write_failures_total
-                    .fetch_add(1, Ordering::Relaxed);
-                tracing::error!(
-                    org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
-                    violation_count, error = %e,
-                    "failed to write schema-violation records to DLQ; the \
-                     violating records are dropped, valid records in this \
-                     batch still publish"
-                );
-                self.audit_windowed(
-                    ctx,
-                    "bus.schema.dlq_write_failed",
-                    Some(topic),
-                    Some(&format!(
-                        "dlq_topic={dlq_topic} violation_count={violation_count} error={e}"
-                    )),
-                );
-                Ok((0, violation_count as u32))
+        // Counted only once the quarantine copies are written: a record whose
+        // copy failed was dropped, not diverted, and a caller (`dlq_retry`)
+        // must be able to tell the two apart.
+        let (copies, failure) = match dlq_result {
+            Ok(_) => (vec![RecordPlace::Quarantined; violation_count], None),
+            Err(e) => (quarantine_copy_fates(&e, violation_count), Some(e)),
+        };
+        let (mut rejected, mut dropped, mut unknown) = (0u32, 0u32, 0u32);
+        for (&position, fate) in at.iter().zip(copies) {
+            fates[position] = fate;
+            match fate {
+                RecordPlace::Quarantined => rejected += 1,
+                RecordPlace::Dropped => dropped += 1,
+                _ => unknown += 1,
             }
         }
+        let Some(e) = failure else {
+            return Ok((rejected, 0));
+        };
+        if unknown > 0 {
+            // A copy may have landed: counting it as dropped would have the
+            // caller resend what is already there, and counting it as
+            // diverted would have `dlq_retry` settle a record that may exist
+            // nowhere. The publish fails, with nothing of `topic` written yet,
+            // naming the fate of each record; the partitions of the
+            // dead-letter topic are not the topic's and stay out of it.
+            tracing::error!(
+                org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
+                violation_count, unknown, error = %e,
+                "the quarantine copy of schema-violating records may or may not \
+                 have been written; failing the publish"
+            );
+            self.audit_windowed(
+                ctx,
+                "bus.schema.dlq_write_unconfirmed",
+                Some(topic),
+                Some(&format!(
+                    "dlq_topic={dlq_topic} violation_count={violation_count} \
+                     unknown={unknown} error={e}"
+                )),
+            );
+            return Err(BusServiceError::PartialPublish {
+                acked: Vec::new(),
+                uncertain: Vec::new(),
+                records: fates.to_vec(),
+                source: Box::new(root_cause(e)),
+            });
+        }
+        if dropped > 0 {
+            self.schema_dlq_write_failures_total
+                .fetch_add(1, Ordering::Relaxed);
+            tracing::error!(
+                org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
+                violation_count, dropped, error = %e,
+                "failed to write schema-violation records to DLQ; the \
+                 violating records are dropped, valid records in this \
+                 batch still publish"
+            );
+            self.audit_windowed(
+                ctx,
+                "bus.schema.dlq_write_failed",
+                Some(topic),
+                Some(&format!(
+                    "dlq_topic={dlq_topic} violation_count={violation_count} \
+                     dropped={dropped} error={e}"
+                )),
+            );
+        }
+        Ok((rejected, dropped))
     }
 
     /// Waits, up to `DLQ_PLACEMENT_WAIT`, until every partition of the DLQ
@@ -16322,7 +16507,7 @@ pub(crate) mod tests {
             BusServiceError::PartialPublish {
                 acked,
                 uncertain,
-                placement,
+                records,
                 source,
             } => {
                 assert_eq!(
@@ -16334,7 +16519,14 @@ pub(crate) mod tests {
                     "only the confirmed partition is acked"
                 );
                 assert_eq!(uncertain, vec![1]);
-                assert_eq!(placement, vec![Some(0), Some(1), Some(0)]);
+                assert_eq!(
+                    records,
+                    vec![
+                        RecordPlace::Partition(0),
+                        RecordPlace::Partition(1),
+                        RecordPlace::Partition(0)
+                    ]
+                );
                 assert!(
                     matches!(
                         *source,
@@ -16436,6 +16628,7 @@ pub(crate) mod tests {
                     schema_rejected: 0,
                     schema_dropped: 0,
                     fenced: 0,
+                    diverted: Some(Vec::new()),
                 }),
                 error: None,
             }),

@@ -12,7 +12,8 @@
  * names, 1 s when it names none, at most 5 times; a retry is logged to stderr.
  * A publish that failed with 500 bus_partially_published is never repeated
  * whole: only the records no node stored are sent again (when its cause was a
- * 429 or 503), and records of uncertain partitions are left to the caller.
+ * 429 or 503), records sent to the DLQ are not, and uncertain records are left
+ * to the caller.
  *
  * Usage: example [publish|consume|reread|badkey|record-schema|schema-register|schema-get] ...
  * Without arguments it publishes a small batch and reads it back.
@@ -55,7 +56,8 @@ static void apply_tls_env(tb_client *c) {
 /* After a failed call: true (and the wait done) when it is to be repeated. */
 static int backoff(tb_status st, tb_error *err, int *attempt, int idempotent) {
     if (st != TB_ERR_HTTP) return 0;
-    long ms = tb_retry_delay_ms(err->http_status, err->code, err->retry_after_s, *attempt, idempotent);
+    long ms = tb_error_retry_delay_ms(err->http_status, err->code, err->retry_after_s, *attempt,
+                                      idempotent);
     if (ms < 0) return 0;
     fprintf(stderr, "RETRY status=%ld wait_ms=%ld\n", err->http_status, ms);
     tb_error_clear(err);
@@ -66,14 +68,17 @@ static int backoff(tb_status st, tb_error *err, int *attempt, int idempotent) {
 }
 
 /* Publishes `recs` (n >= 1), repeating 429 and 503. A 500 bus_partially_published
- * is never repeated whole: the records of acknowledged partitions are stored, so
- * only the records no node stored are sent again, when the cause allows a retry.
- * Records of uncertain partitions are not sent again: they may or may not be
- * stored, sending them again may store them twice (the topic's idempotency key
- * does not cover them), so they are left to the caller and counted in
- * *uncertain. res->published counts the stored records of every attempt. */
+ * is never repeated whole: only the records no node stored are sent again, when
+ * the cause allows a retry. Records rejected by the topic schema whose copy is
+ * in the DLQ are not sent again (that would write a second copy) and are
+ * counted in *diverted. Uncertain records are not sent again either: they may
+ * or may not be stored, sending them again may store them twice (the topic's
+ * idempotency key does not cover them), so they are left to the caller and
+ * counted in *uncertain. res->published counts the stored records of every
+ * attempt. */
 static tb_status publish_retrying(tb_client *c, const tb_target *t, const tb_record_in *recs, size_t n,
-                                  int create, tb_publish_result *res, size_t *uncertain, tb_error *err) {
+                                  int create, tb_publish_result *res, size_t *diverted, size_t *uncertain,
+                                  tb_error *err) {
     tb_record_in *pending = malloc(n * sizeof *pending);
     if (!pending) return TB_ERR_MEMORY;
     memcpy(pending, recs, n * sizeof *pending);
@@ -81,6 +86,7 @@ static tb_status publish_retrying(tb_client *c, const tb_target *t, const tb_rec
     uint32_t stored = 0;
     int attempt = 0;
     tb_status st;
+    *diverted = 0;
     *uncertain = 0;
     for (;;) {
         st = tb_publish(c, t, pending, left, create, NULL, res, err);
@@ -96,13 +102,14 @@ static tb_status publish_retrying(tb_client *c, const tb_target *t, const tb_rec
         size_t keep = 0;
         for (size_t i = 0; i < left; i++) {
             if (partial.fates[i] == TB_RECORD_STORED) stored++;
+            if (partial.fates[i] == TB_RECORD_DIVERTED) (*diverted)++;
             if (partial.fates[i] == TB_RECORD_UNCERTAIN) (*uncertain)++;
             if (partial.fates[i] == TB_RECORD_NOT_STORED) pending[keep++] = pending[i];
         }
-        long ms = tb_retry_delay_ms(partial.cause_status, partial.cause, -1, attempt, 0);
+        long ms = tb_error_retry_delay_ms(partial.cause_status, partial.cause, -1, attempt, 0);
         long cause_status = partial.cause_status;
-        fprintf(stderr, "PARTIAL stored=%u resend=%zu uncertain=%zu cause=%s\n", stored, keep, *uncertain,
-                partial.cause ? partial.cause : "");
+        fprintf(stderr, "PARTIAL stored=%u resend=%zu dlq=%zu uncertain=%zu cause=%s\n", stored, keep,
+                *diverted, *uncertain, partial.cause ? partial.cause : "");
         tb_partial_publish_clear(&partial);
         left = keep;
         if (left == 0) { /* nothing left to send: the rest is stored or the caller's */
@@ -183,13 +190,14 @@ static int cmd_publish(tb_client *c, const tb_target *t, const char *tag, int co
     }
     tb_publish_result res;
     tb_error err;
-    size_t uncertain = 0;
+    size_t diverted = 0, uncertain = 0;
     tb_status st = publish_retrying(c, t, recs, (size_t)count, getenv("TENTABUS_CREATE") != NULL, &res,
-                                    &uncertain, &err);
+                                    &diverted, &uncertain, &err);
     int rc = 0;
     if (st == TB_OK) {
         printf("PUBLISHED %u\n", res.published);
         tb_publish_result_clear(&res);
+        if (diverted) printf("DLQ %zu\n", diverted); /* rejected by the schema, kept in the DLQ */
         if (uncertain) { /* the caller decides: check them, or send them again and accept duplicates */
             printf("UNCERTAIN %zu\n", uncertain);
             rc = 5;

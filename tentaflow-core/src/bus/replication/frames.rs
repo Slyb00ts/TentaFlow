@@ -820,6 +820,19 @@ pub struct ForwardAck {
     pub accepted: u32,
 }
 
+/// A record of a forwarded publish the leader's schema validation took out
+/// of its partition (`PublishResult::records`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardDiversion {
+    /// Its position in the request: the groups in order, the records of
+    /// each group in order.
+    pub index: u32,
+    /// `quarantined` (its copy is in the dead-letter topic), `dropped` (its
+    /// copy was not written) or `unknown`; a value this build does not know
+    /// reads as `unknown`.
+    pub fate: String,
+}
+
 /// `PublishResult` of a forwarded publish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardResult {
@@ -833,6 +846,10 @@ pub struct ForwardResult {
     /// (`PublishResult::fenced`); `0` from a leader that predates it.
     #[serde(default)]
     pub fenced: u32,
+    /// The records schema validation diverted. `None` from a leader that
+    /// predates it, which says how many it diverted but not which.
+    #[serde(default)]
+    pub diverted: Option<Vec<ForwardDiversion>>,
 }
 
 /// A refused or failed forwarded publish. `code` is the stable
@@ -849,14 +866,23 @@ pub struct ForwardError {
     pub texts: Vec<String>,
     #[serde(default)]
     pub numbers: Vec<u64>,
-    /// Partitions that landed before the failure (`PartialPublish`).
+    /// Partitions that landed before the failure (`PartialPublish`). A
+    /// leader that predates `uncertain` lists a partition here before its
+    /// replicas confirmed it, so next to a failure its last entry may never
+    /// have been confirmed.
     #[serde(default)]
     pub acked: Vec<ForwardAck>,
     /// Partitions that may hold their records without the confirmation their
-    /// `acks` requires (`PartialPublish::uncertain`); empty from a leader that
-    /// predates it.
+    /// `acks` requires (`PartialPublish::uncertain`). `None` from a leader
+    /// that predates it, whose `acked` therefore proves nothing: told apart
+    /// from `Some` of an empty list, which says every partition in `acked`
+    /// was confirmed.
     #[serde(default)]
-    pub uncertain: Vec<u32>,
+    pub uncertain: Option<Vec<u32>>,
+    /// The records schema validation diverted before the failure, as in
+    /// `ForwardResult::diverted`; `None` from a leader that predates it.
+    #[serde(default)]
+    pub diverted: Option<Vec<ForwardDiversion>>,
 }
 
 /// The leader's answer to `ProduceForward`: exactly one of the two is set.

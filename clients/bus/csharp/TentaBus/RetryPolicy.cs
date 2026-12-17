@@ -28,4 +28,12 @@ public static class RetryPolicy
         if (retryAfterSeconds < 0) return DefaultWaitMs;
         return (int)Math.Min(retryAfterSeconds * 1000L, MaxWaitMs);
     }
+
+    /// <summary>
+    /// The form of earlier releases, by the status alone: it cannot tell a partly stored
+    /// publish (500, or 503 / 429 from an older node) from a plain refusal.
+    /// </summary>
+    [Obsolete("Pass the error code: RetryDelayMs(status, code, retryAfterSeconds, attempt, isCommit).")]
+    public static int RetryDelayMs(int status, long retryAfterSeconds, int attempt, bool isCommit) =>
+        RetryDelayMs(status, "", retryAfterSeconds, attempt, isCommit);
 }

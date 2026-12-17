@@ -224,19 +224,25 @@ tb_status tb_schema_get(tb_client *c, const char *org_id, const char *instance_i
  * error code `code` (may be NULL), or -1 when it must not be retried: 429 and
  * 503 are retried (nothing was applied); 504 only when `idempotent` (a commit);
  * everything else never, and `bus_partially_published` never whatever its
- * status (part of the publish is stored: see tb_parse_partial_publish); at most
- * 5 retries. `retry_after_s` (-1 when absent) is honoured, default 1 s, one wait
- * capped at 30 s. */
-long tb_retry_delay_ms(long status, const char *code, long retry_after_s, int attempt,
-                       int idempotent);
+ * status (part of the publish is stored or in the DLQ: see
+ * tb_parse_partial_publish); at most 5 retries. `retry_after_s` (-1 when
+ * absent) is honoured, default 1 s, one wait capped at 30 s. */
+long tb_error_retry_delay_ms(long status, const char *code, long retry_after_s, int attempt,
+                             int idempotent);
+
+/* Deprecated: kept with its signature and behaviour for callers built against
+ * earlier releases. It decides by `status` alone, so it would repeat a
+ * `bus_partially_published` an older node answered with 429 or 503; use
+ * tb_error_retry_delay_ms, which also takes the error code. */
+long tb_retry_delay_ms(long status, long retry_after_s, int attempt, int idempotent);
 
 /* What became of one record of a publish that failed with 500
  * `bus_partially_published` (see tb_parse_partial_publish). */
 typedef enum {
-    TB_RECORD_STORED = 0,     /* its partition is in error.acked: never send it again */
-    TB_RECORD_NOT_STORED = 1, /* no node stored it: it may be sent again */
-    TB_RECORD_UNCERTAIN = 2,  /* stored or not, unknown: left to the caller */
-    TB_RECORD_DIVERTED = 3    /* rejected by the topic schema, sent to the DLQ */
+    TB_RECORD_STORED = 0,     /* in the topic and confirmed: never send it again */
+    TB_RECORD_NOT_STORED = 1, /* no node stored it, nor its DLQ copy: it may be sent again */
+    TB_RECORD_UNCERTAIN = 2,  /* stored or not, in the topic or the DLQ, unknown: left to the caller */
+    TB_RECORD_DIVERTED = 3    /* rejected by the topic schema, its copy is in the DLQ: never send it again */
 } tb_record_fate;
 
 typedef struct tb_partial_publish {
@@ -247,15 +253,16 @@ typedef struct tb_partial_publish {
 } tb_partial_publish;
 void tb_partial_publish_clear(tb_partial_publish *p);
 
-/* The fate of each of the `count` records a publish sent, from the error of a
- * `bus_partially_published` answer (error.acked, error.uncertain and
- * error.record_partitions). Records whose partition is in neither list were not
- * stored by any node; send them again only when tb_retry_delay_ms() allows it
- * for cause_status and cause. Sending an uncertain record again may store it
- * twice, and the topic's idempotency key does not cover it. When
- * record_partitions does not hold `count` entries every record is
- * TB_RECORD_UNCERTAIN. TB_ERR_ARG when `err` is no partial publish,
- * TB_ERR_PARSE when its body is not the documented JSON. */
+/* The fate of each of the `count` records a publish sent, from the
+ * error.record_states of a `bus_partially_published` answer ("stored",
+ * "not_stored", "uncertain", "dlq"). Send the TB_RECORD_NOT_STORED records
+ * again only when tb_error_retry_delay_ms() allows it for cause_status and
+ * cause. Sending an uncertain record again may store it twice, and the
+ * topic's idempotency key does not cover it; sending a diverted one again
+ * writes a second DLQ copy. When record_states does not hold `count` entries
+ * every record is TB_RECORD_UNCERTAIN, and so is an entry this client does
+ * not know. TB_ERR_ARG when `err` is no partial publish, TB_ERR_PARSE when its
+ * body is not the documented JSON. */
 tb_status tb_parse_partial_publish(const tb_error *err, size_t count, tb_partial_publish *out);
 
 char *tb_base64_encode(const void *data, size_t len);

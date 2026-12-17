@@ -82,11 +82,13 @@
 //   step failed. Whatever failed, the status is 500, which no client of
 //   `clients/bus` repeats: repeating the whole batch stores the `acked`
 //   partitions again. `error.cause` is the code of the failed step and
-//   `error.cause_status` the status it has on its own; `error.
-//   record_partitions` is the partition of each record of the request, in
-//   order (`null`: diverted to the dead-letter topic by schema validation).
-//   Records of a partition in neither list were not written and may be sent
-//   again; whether to resend the uncertain ones is the caller's choice.
+//   `error.cause_status` the status it has on its own. A batch whose schema
+//   validation wrote a record to the dead-letter topic fails the same way,
+//   even with nothing of the topic written. `error.record_partitions` is the
+//   partition of each record of the request, in order (`null`: not routed
+//   to one), and `error.record_states` what became of it: `stored`,
+//   `not_stored` (may be sent again), `uncertain` (the caller's choice) or
+//   `dlq` (its copy is in the dead-letter topic: never sent again).
 // =============================================================================
 
 use crate::api::openai::server::{OpenAIBody, V1PeerIp};
@@ -319,19 +321,21 @@ pub(crate) fn error_response(
 /// maps the same registry errors the WS surface does.
 pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
     match e {
-        // Part of a multi-partition batch is in the log, or may be. The answer
-        // is a 500 without `Retry-After` whatever step failed: the client
-        // libraries of `clients/bus` already deployed repeat a 429 or 503 by
-        // its status alone, and repeating the whole batch stores the `acked`
-        // partitions again. The body says what failed (`cause` and the status
-        // it has on its own, `cause_status`), which partitions hold their
-        // records (`acked`) or may (`uncertain`), and the partition of each
-        // record of the request (`record_partitions`), so a client resends
-        // exactly the records of the other partitions.
+        // Part of the batch is in the log, or may be, or went to the topic's
+        // dead-letter topic. The answer is a 500 without `Retry-After`
+        // whatever step failed: the client libraries of `clients/bus` already
+        // deployed repeat a 429 or 503 by its status alone, and repeating the
+        // whole batch stores the `acked` partitions again and writes a second
+        // copy of each dead letter. The body says what failed (`cause` and the
+        // status it has on its own, `cause_status`), which partitions hold
+        // their records (`acked`) or may (`uncertain`), and for each record of
+        // the request its partition (`record_partitions`, `null` when it was
+        // not routed to one) and what became of it (`record_states`), so a
+        // client resends exactly the records no node stored.
         BusServiceError::PartialPublish {
             acked,
             uncertain,
-            placement,
+            records,
             source,
         } => {
             let cause = rest_error(source);
@@ -340,7 +344,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
                     "type": PARTIALLY_PUBLISHED,
                     "message": format!(
                         "publish partially applied before failing ({}); resend only the records \
-                         whose partition is in neither acked nor uncertain",
+                         whose state is not_stored",
                         cause.code
                     ),
                     "code": PARTIALLY_PUBLISHED,
@@ -355,7 +359,17 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
                         }))
                         .collect::<Vec<_>>(),
                     "uncertain": uncertain,
-                    "record_partitions": placement,
+                    "record_partitions": records
+                        .iter()
+                        .map(|fate| match fate {
+                            bus::RecordPlace::Partition(p) => Some(*p),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    "record_states": bus::record_states(acked, uncertain, records)
+                        .into_iter()
+                        .map(bus::RecordState::as_str)
+                        .collect::<Vec<_>>(),
                 }
             });
             json_response(
