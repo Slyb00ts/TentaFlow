@@ -2746,6 +2746,50 @@ mod tests {
         assert_eq!(records.len(), 1, "halted cycle must not commit");
     }
 
+    /// A failed run whose record is still under its delivery attempts is
+    /// delivered again only after the retry pause of its topic, doubled per
+    /// attempt: five attempts went by in 27 ms while a partition had too few
+    /// in-sync replicas (TB-05 O-8).
+    #[tokio::test]
+    async fn a_failed_record_is_delivered_again_after_the_retry_pause_of_its_topic() {
+        let (_dir, svc) = test_bus_service();
+        let ctx = test_ctx("org-default");
+        create_topic(
+            &svc,
+            &ctx,
+            "orders.retry",
+            TopicOptions {
+                max_delivery_attempts: Some(5),
+                retry_backoff_ms: Some(400),
+                ..Default::default()
+            },
+        )
+        .await;
+        publish_one(&svc, &ctx, "orders.retry", r#"{"id":1}"#).await;
+        let scripted = Arc::new(ScriptedDispatch::new());
+        let dispatch: Arc<dyn ReactorFlowDispatch> = scripted.clone();
+        let config = ConsumeConfig::from_config(&json!({
+            "instance_id": "tentabus-00000001", "service_account": TEST_KEY_UID, "topic": "orders.retry", "group": "g1", "max_wait_ms": 20, "on_error": "dlq"
+        }))
+        .unwrap();
+        let (status, mut slot) = (StatusStore::default(), ConsumerSlot::None);
+
+        let mut waits = Vec::new();
+        for _ in 0..2 {
+            scripted
+                .fail_next
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            match run_cycle(&svc, "flow-1", &config, &dispatch, &status, &mut slot).await {
+                AfterFailure::Redeliver(wait) => waits.push(wait.as_millis()),
+                _ => panic!("a record under its attempts waits before it is delivered again"),
+            }
+        }
+        // 400 ms, then 800 ms, each within the 20% jitter.
+        assert!((320..=480).contains(&waits[0]), "{waits:?}");
+        assert!((640..=960).contains(&waits[1]), "{waits:?}");
+        assert_eq!(scripted.calls.lock().unwrap().len(), 2);
+    }
+
     /// F4 B7 review R1 P2-2: the flow reads through the reader's field-policy
     /// rule (masked and hashed), but the DLQ keeps the record AS PUBLISHED -
     /// otherwise "retry" would republish `*************111` and a hash as the

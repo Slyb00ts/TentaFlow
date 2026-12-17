@@ -2413,4 +2413,53 @@ mod tests {
         );
         assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 3);
     }
+
+    /// A publish that failed after part of its batch landed answers with the
+    /// status and `Retry-After` of the failure, so a client retries one that
+    /// passes, and names what landed; it was a 500 `internal_error` for a
+    /// leader that was not ready yet (TB-05 O-5).
+    #[tokio::test]
+    async fn a_partly_applied_publish_answers_like_its_cause_and_names_what_landed() {
+        let partial = |source: BusServiceError| BusServiceError::PartialPublish {
+            acked: vec![bus::PartitionAck {
+                partition: 0,
+                base_offset: 41,
+                accepted: 3,
+            }],
+            source: Box::new(source),
+        };
+        let body = |resp: Response<OpenAIBody>| async move {
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+
+        let passing = map_bus_error(&partial(BusServiceError::NotLeader {
+            leader_node_id: Some("node-b".to_string()),
+            leader_epoch: 7,
+        }));
+        assert_eq!(passing.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(passing.headers()["Retry-After"], "1");
+        let json = body(passing).await;
+        assert_eq!(json["error"]["code"], PARTIALLY_PUBLISHED);
+        assert_eq!(json["error"]["cause"], "bus_not_leader");
+        assert_eq!(
+            json["error"]["acked"],
+            serde_json::json!([{"partition": 0, "base_offset": 41, "accepted": 3}])
+        );
+        assert!(
+            !json.to_string().contains("node-b"),
+            "no topology in the answer: {json}"
+        );
+
+        let unknown = map_bus_error(&partial(BusServiceError::AckTimeout {
+            acked: 1,
+            required: 2,
+        }));
+        assert_eq!(unknown.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert!(unknown.headers().get("Retry-After").is_none());
+        let json = body(unknown).await;
+        assert_eq!(json["error"]["code"], PARTIALLY_PUBLISHED);
+        assert_eq!(json["error"]["cause"], "bus_ack_timeout");
+        assert_eq!(json["error"]["acked"][0]["accepted"], 3);
+    }
 }

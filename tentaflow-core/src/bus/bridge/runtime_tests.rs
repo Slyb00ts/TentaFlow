@@ -18,6 +18,7 @@ use super::driver::mock::SendScript;
 use super::driver::{AckToken, DriverError, InMessage};
 use super::mapping::{HOPS_HEADER, ORIGIN_HEADER};
 use super::status::BridgeState;
+use super::supervisor::{BridgeSupervisor, SupervisorConfig};
 use super::test_support::{admin_ctx, eventually, Fixture, Roles, RouteSpec, INSTANCE, ORG};
 use super::{pump_in, pump_out};
 
@@ -147,6 +148,29 @@ async fn a_failed_send_never_moves_the_offset_and_the_batch_is_retried() {
     assert!(fx.driver.send_calls() >= 2, "the failed call was repeated");
     assert!(eventually(WAIT, || fx.committed(0, "t.retry", 0) == 3).await);
     assert!(stats.errors.load(Ordering::Relaxed) >= 1);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// Nothing is read while the external system cannot be reached, yet the
+/// backlog of the route must follow the topic: the status and the exporter
+/// showed 0 through a whole database outage (TB-05 O-1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_backlog_of_a_route_follows_the_topic_while_the_external_system_is_down() {
+    let fx = Fixture::new(&[("t.down", 1)], vec![RouteSpec::out("t.down")], true);
+    fx.factory
+        .fail_connects(DriverError::transient("connection_refused", "down"), 10_000);
+    fx.publish("t.down", Some(0), &["m0", "m1", "m2"]);
+    let env = fx.pump_env(0, fx.connection());
+    let (cancel, stats) = (env.cancel.clone(), env.stats.clone());
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || stats.lag.load(Ordering::Relaxed) == 3).await);
+    fx.publish("t.down", Some(0), &["m3", "m4"]);
+    assert!(eventually(WAIT, || stats.lag.load(Ordering::Relaxed) == 5).await);
+    assert_eq!(stats.state().0, BridgeState::Reconnecting);
+    assert!(fx.driver.sent().is_empty());
 
     cancel.cancel();
     task.await.expect("pump ends");
@@ -738,6 +762,72 @@ async fn a_bridge_of_another_environment_never_pumps() {
     assert!(sup.running_pumps().is_empty());
     assert_eq!(sup.snapshots()[0].1.state, BridgeState::EnvironmentMismatch);
     assert!(fx.driver.sent().is_empty());
+    sup.close(Duration::from_secs(1)).await;
+}
+
+/// The bridge row replicates to the other nodes before its secrets do: a node
+/// that has the bridge and not yet its password waits for it, and says a
+/// login refusal only once the wait is over or the password was cleared.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_password_that_has_not_reached_this_node_yet_is_awaited_not_refused() {
+    let fx = Fixture::new(&[("t.login", 1)], vec![RouteSpec::out("t.login")], true);
+    let set_row = |sql: &str| {
+        let conn = fx.db.write().expect("db");
+        conn.execute(sql, []).expect("update bridge");
+    };
+    set_row(r#"UPDATE bus_bridges SET auth_json = '{"username":"u"}'"#);
+    let detail_of = |sup: &BridgeSupervisor| {
+        let (_, snapshot) = sup.snapshots().remove(0);
+        (snapshot.state, snapshot.detail.unwrap_or_default())
+    };
+
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let (state, detail) = detail_of(&sup);
+    assert_eq!(state, BridgeState::Idle);
+    assert_eq!(detail, "~secret_awaited secret=password");
+    assert!(sup.running_pumps().is_empty());
+    sup.close(Duration::from_secs(1)).await;
+
+    let no_wait = SupervisorConfig {
+        secret_wait: Duration::ZERO,
+        ..super::test_support::fast_supervisor_config()
+    };
+    let sup = fx.supervisor_with(no_wait);
+    sup.reconcile_once().await;
+    let (state, detail) = detail_of(&sup);
+    assert_eq!(state, BridgeState::AccessRefused);
+    assert_eq!(detail, "~secret_missing secret=password");
+    sup.close(Duration::from_secs(1)).await;
+
+    // A bridge left unchanged for longer than the wait (a node restarted
+    // long after the bridge was saved) has nothing to wait for.
+    set_row("UPDATE bus_bridges SET updated_at_ms = 0");
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert_eq!(detail_of(&sup).0, BridgeState::AccessRefused);
+    sup.close(Duration::from_secs(1)).await;
+
+    // A cleared password is known here: it is missing at once, however
+    // recent the change of the bridge.
+    set_row("UPDATE bus_bridges SET updated_at_ms = CAST(strftime('%s','now') AS INTEGER) * 1000");
+    super::store::secret_clear(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        "password",
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("clear");
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let (state, detail) = detail_of(&sup);
+    assert_eq!(state, BridgeState::AccessRefused);
+    assert_eq!(detail, "~secret_missing secret=password");
     sup.close(Duration::from_secs(1)).await;
 }
 
