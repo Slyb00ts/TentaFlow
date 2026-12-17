@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import tentabus.Models.*;
+import tentabus.PartialPublish;
 import tentabus.Retry;
 import tentabus.TentaBusClient;
 import tentabus.TentaBusException;
@@ -22,7 +23,9 @@ import tentabus.TlsOptions;
  * for https nodes with a self-signed certificate TENTABUS_CA_FILE (PEM) or,
  * for development only, TENTABUS_INSECURE=1.
  * 429 and 503 (and 504 of a commit) are repeated after Retry-After, up to
- * {@link Retry#MAX_RETRIES} times.
+ * {@link Retry#MAX_RETRIES} times. A publish that failed with 500
+ * bus_partially_published is never repeated whole: only the records no node
+ * stored are sent again, and records of uncertain partitions are left to the caller.
  */
 public final class Example {
     private static final String LANG = "java";
@@ -48,7 +51,7 @@ public final class Example {
             try {
                 return call.get();
             } catch (TentaBusException e) {
-                long wait = Retry.delayMs(e.httpStatus(), e.retryAfterSeconds(), done, isCommit);
+                long wait = Retry.delayMs(e.httpStatus(), e.code(), e.retryAfterSeconds(), done, isCommit);
                 if (wait < 0) throw e;
                 System.err.println("RETRY status=" + e.httpStatus() + " wait_ms=" + wait);
                 try {
@@ -75,14 +78,62 @@ public final class Example {
                     List.of(new Header("lang", LANG.getBytes(StandardCharsets.UTF_8))),
                     payload.getBytes(StandardCharsets.UTF_8)));
         }
-        try {
-            PublishResult r = withRetry(false, () -> c.publish(t, recs, System.getenv("TENTABUS_CREATE") != null, null));
-            System.out.println("PUBLISHED " + r.published());
-            return 0;
-        } catch (TentaBusException e) {
-            printError(e);
-            return 1;
+        // 429/503 repeat the call. A 500 bus_partially_published is never repeated
+        // whole: the records of acknowledged partitions are stored, so only the
+        // records no node stored are sent again, when the cause allows a retry.
+        // Records of uncertain partitions are not sent again: they may or may not
+        // be stored, sending them again may store them twice (the topic's
+        // idempotency key does not cover them), so they are left to the caller.
+        boolean create = System.getenv("TENTABUS_CREATE") != null;
+        List<BusRecord> pending = recs;
+        long stored = 0;
+        int uncertain = 0;
+        for (int done = 0; ; done++) {
+            long wait;
+            try {
+                stored += c.publish(t, pending, create, null).published();
+                break;
+            } catch (TentaBusException e) {
+                PartialPublish partial = PartialPublish.of(e, pending.size());
+                if (partial == null) {
+                    wait = Retry.delayMs(e.httpStatus(), e.code(), e.retryAfterSeconds(), done, false);
+                } else {
+                    List<BusRecord> resend = new ArrayList<>();
+                    for (int i = 0; i < pending.size(); i++) {
+                        switch (partial.fates().get(i)) {
+                            case STORED -> stored++;
+                            case UNCERTAIN -> uncertain++;
+                            case NOT_STORED -> resend.add(pending.get(i));
+                            case DIVERTED -> { }
+                        }
+                    }
+                    System.err.println("PARTIAL stored=" + stored + " resend=" + resend.size() + " uncertain="
+                            + uncertain + " cause=" + partial.cause());
+                    pending = resend;
+                    if (pending.isEmpty()) break;
+                    wait = Retry.delayMs(partial.causeStatus(), partial.cause(), -1, done, false);
+                }
+                if (wait < 0) {
+                    printError(e);
+                    return 1;
+                }
+                System.err.println("RETRY status=" + (partial == null ? e.httpStatus() : partial.causeStatus())
+                        + " wait_ms=" + wait);
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    printError(e);
+                    return 1;
+                }
+            }
         }
+        System.out.println("PUBLISHED " + stored);
+        if (uncertain > 0) { // the caller decides: check them, or send them again and accept duplicates
+            System.out.println("UNCERTAIN " + uncertain);
+            return 5;
+        }
+        return 0;
     }
 
     private static String offsetsLine(List<PartitionOffset> offsets) {

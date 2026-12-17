@@ -79,9 +79,22 @@ reads `TENTABUS_CA_FILE` (PEM path) and, for development only, `TENTABUS_INSECUR
 
 A node answers 429 `rate_limit_exceeded` (per-key limit) and 503 (no leader, too
 few replicas, cluster upgrade) with `Retry-After`; nothing was done, so repeat the
-request after that many seconds. `Retry.delayMs(status, retryAfterSeconds,
+request after that many seconds. `Retry.delayMs(status, code, retryAfterSeconds,
 retriesDone, isCommit)` returns the wait in milliseconds (1 s when the header is
 absent, one wait capped at 30 s) or -1 when the status is final; at most
-`Retry.MAX_RETRIES` (5) retries. A 504 is retried only for a commit (idempotent).
-The example's publish, consume and commit calls do this and print
+`Retry.MAX_RETRIES` (5) retries. A 504 is retried only for a commit (idempotent):
+repeating a publish after it may store the records twice, even on a topic with an
+idempotency key. The code `bus_partially_published` is never retried, whatever
+its status. The example's publish, consume and commit calls do this and print
 `RETRY status=N wait_ms=M` on stderr.
+
+A publish whose records span several partitions can fail after some partitions
+stored their records: 500 `bus_partially_published` without `Retry-After`.
+`PartialPublish.of(exception, count)` gives the fate of each of the `count`
+records sent (`STORED`, `NOT_STORED`, `UNCERTAIN`, `DIVERTED` to the DLQ), plus
+`cause()` and `causeStatus()` of the step that failed. Send only the
+`NOT_STORED` records again, and only when `Retry.delayMs(causeStatus, cause, -1,
+retriesDone, false)` allows it; the example does this and prints `PARTIAL ...` on
+stderr. `UNCERTAIN` records are left to the caller: sending them again may store
+them twice, and the topic's idempotency key does not cover them (the example
+prints `UNCERTAIN n` and exits with 5).

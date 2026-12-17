@@ -64,43 +64,65 @@ wysyłają `Content-Length`.
 ### Częściowo zapisana publikacja (`bus_partially_published`)
 
 Rekordy jednego wywołania trafiają do różnych partycji tematu: rekord z kluczem
-do partycji wyliczonej z klucza, rekord bez klucza po kolei do kolejnych. Gdy
-partycje prowadzą różne węzły (stan przejściowy, np. po awarii), zapis idzie
-partycja po partycji i może się nie udać w połowie. Część partycji ma już wtedy
-swoje rekordy, a reszta nie, i odpowiedź ma kod `bus_partially_published`:
+do partycji wyliczonej z klucza, rekord bez klucza po kolei do kolejnych. Zapis
+idzie partycja po partycji i może się nie udać w połowie, np. gdy lider oddaje
+prowadzenie partycji, gdy kolejka zapisu jest pełna albo gdy partycje prowadzą
+różne węzły. Część partycji ma już wtedy swoje rekordy, a reszta nie.
+Odpowiedź to zawsze **500 bez `Retry-After`** z kodem
+`bus_partially_published`, jakakolwiek była przyczyna, więc klienty
+ponawiające 429 i 503 nie powtórzą całego wywołania same:
 
 ```json
 {"error":{"type":"bus_partially_published","code":"bus_partially_published",
-  "message":"publish partially applied before failing: ...",
-  "cause":"bus_not_leader",
-  "acked":[{"partition":0,"base_offset":41,"accepted":3}]}}
+  "message":"publish partially applied before failing (bus_not_leader); resend only the records whose partition is in neither acked nor uncertain",
+  "cause":"bus_not_leader","cause_status":503,
+  "acked":[{"partition":0,"base_offset":41,"accepted":2}],
+  "uncertain":[],
+  "record_partitions":[0,1,0]}}
 ```
 
-- `cause` to kod kroku, który się nie udał. Status HTTP i `Retry-After` są
-  takie jak dla tego kodu: 503 z `Retry-After: 1`, gdy lider albo repliki nie
-  są jeszcze gotowe (`bus_not_leader`, `bus_not_enough_replicas`,
-  `bus_partition_unavailable`), 504 bez `Retry-After`, gdy wynik kroku nie jest
-  znany (`bus_forward_outcome_unknown`, `bus_ack_timeout`), 500 przy błędzie
-  serwera (`internal_error`).
-- `acked` wymienia partycje, które mają już swoje rekordy: numer partycji,
-  offset pierwszego zapisanego rekordu (`base_offset`) i liczbę rekordów
-  (`accepted`). Rekordy tych partycji są w temacie i odbiorcy je przeczytają.
+- `cause` i `cause_status` to kod i status, jakie dostałby sam krok, który się
+  nie udał: np. `bus_not_leader` 503, `rate_limit_error` 429,
+  `bus_ack_timeout` 504, `internal_error` 500. Status odpowiedzi zostaje 500,
+  a `cause_status` mówi, czy brakujące rekordy warto wysłać ponownie (429 i 503
+  tak, po odczekaniu).
+- `acked` wymienia partycje, których rekordy są zapisane i potwierdzone tak,
+  jak wymaga temat (`acks`): numer partycji, offset pierwszego rekordu
+  (`base_offset`) i liczbę rekordów (`accepted`). Odbiorcy je przeczytają. Tych
+  rekordów nie wysyła się ponownie.
+- `uncertain` wymienia partycje o nieznanym wyniku: lider mógł zapisać rekordy,
+  ale repliki nie potwierdziły ich w czasie albo lider stracił prowadzenie
+  w trakcie czekania. Rekordy mogą być w temacie albo zniknąć po zmianie
+  lidera.
+- `record_partitions` podaje partycję każdego rekordu wywołania, w kolejności
+  linii NDJSON. `null` oznacza rekord odrzucony przez schemat i skierowany do
+  DLQ. Pusta lista oznacza, że przydział nie jest znany: każdy rekord trzeba
+  wtedy traktować jak niepewny.
 
 Jak nie zapisać rekordów dwa razy:
 
-1. **Klucz idempotencji tematu.** Gdy temat ma `idempotency_key` (wyrażenie CEL
-   po stabilnym polu rekordu, np. kluczu albo identyfikatorze w treści),
-   powtórzenie całego wywołania jest bezpieczne: temat odrzuca rekordy, które
-   już ma (w swoim oknie deduplikacji, `dedup_window_ms`). To jedyna droga, przy
-   której klient może ponawiać bez zastanowienia. Biblioteki z `clients/bus`
-   ponawiają 503 same, więc wysyłający przez nie do tematu bez klucza
-   idempotencji powinien go ustawić.
-2. **Bez klucza idempotencji** powtórzenie całego wywołania zapisze ponownie
-   rekordy partycji z `acked`. Klient REST nie wyśle samych brakujących
-   rekordów: nie wybiera partycji, a rekordy bez klucza rozchodzą się po kolei.
-   Do wyboru jest wtedy powtórzenie całości i odrzucanie duplikatów u odbiorcy
-   (np. po identyfikatorze w treści) albo brak powtórzenia i uznanie wywołania
-   za zapisane tylko w części.
+1. Wyślij ponownie tylko rekordy, których partycji nie ma ani w `acked`, ani
+   w `uncertain` (i które nie mają `null` w `record_partitions`), gdy
+   `cause_status` to 429 albo 503. Tych rekordów żaden węzeł nie zapisał.
+   Klienty z `clients/bus` mają do tego pomocnik, a ich przykłady robią
+   właśnie to. Nowe wywołanie przydziela partycje od nowa: rekord z kluczem
+   trafi do tej samej partycji, rekord bez klucza może trafić do innej.
+2. Rekordy z partycji `uncertain` zostają do decyzji wywołującego. Ponowne
+   wysłanie może zapisać je drugi raz i **klucz idempotencji tematu ich nie
+   chroni**: wpis deduplikacji powstaje dopiero po potwierdzeniu przez repliki,
+   więc dla niepewnej partycji może go jeszcze nie być. Brak ponowienia może
+   oznaczać ich utratę. Do wyboru jest np. ponowne wysłanie z odrzucaniem
+   duplikatów u odbiorcy (po identyfikatorze w treści) albo zgłoszenie ich do
+   sprawdzenia.
+3. Powtórzenie całego wywołania (np. przez starszy klient) zapisze ponownie
+   rekordy partycji z `acked`. Temat z `idempotency_key` odrzuci je w swoim
+   oknie deduplikacji (`dedup_window_ms`), ale rekordy z `uncertain` może
+   zapisać drugi raz.
+
+504 `bus_ack_timeout` albo `bus_forward_outcome_unknown` bez
+`bus_partially_published` oznacza, że wynik całego wywołania nie jest znany.
+Powtórzenie może zapisać rekordy drugi raz, także na temacie z kluczem
+idempotencji, z tego samego powodu co dla `uncertain`.
 
 ## Odczyt: dwa tryby dostarczania
 
@@ -244,10 +266,12 @@ nagłówkiem `Retry-After` (sekundy). Throttling samego busa to 429
 `rate_limit_error`. Klient powinien na 429 i 503 odczekać tyle, ile podaje
 `Retry-After` (brak nagłówka: 1 s), i ponowić to samo żądanie, z górnym
 limitem prób (przykłady: do 5 prób i najwyżej 30 s jednego oczekiwania).
-Ponawianie publikacji wymaga klucza idempotencji albo tożsamości producenta
-(po 504 zapis mógł się udać, a po 503 `bus_partially_published` część rekordów
-już jest w temacie, patrz „Częściowo zapisana publikacja”); ponawianie odczytu
-w trybie `manual` i zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
+Zwykłe 429 i 503 publikacji (bez `bus_partially_published`) to odmowa przed
+zapisem i można je powtórzyć. Po 504 zapis mógł się udać, a powtórzenie może
+zapisać rekordy drugi raz, także przy kluczu idempotencji. 500
+`bus_partially_published` nie jest ponawiany w całości: ponownie wysyła się
+tylko rekordy niezapisanych partycji, patrz „Częściowo zapisana publikacja”.
+Ponawianie odczytu w trybie `manual` i zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
 błędzie (`retry_after`), a przykłady go stosują.
 
 ## Aktualizacja klastra (wersje mieszane)

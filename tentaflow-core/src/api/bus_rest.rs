@@ -56,31 +56,37 @@
 // request to the node that does, so both verbs work on any node.
 //
 // * 503 with `Retry-After: 1` - nothing was written or consumed, so repeating
-//   in a moment is safe (a commit of a topic split between leaders and
-//   `bus_partially_published` are the exceptions, below): `bus_not_leader`,
-//   `bus_not_enough_replicas`, `bus_partition_unavailable` (no leader at the
-//   moment, too few in-sync replicas, no assignment yet; also a topic whose
-//   partitions are led by several nodes, which is transient). The body is
-//   fixed text: no node ids, epochs or reasons.
+//   in a moment is safe (a commit of a topic split between leaders is the
+//   exception, below): `bus_not_leader`, `bus_not_enough_replicas`,
+//   `bus_partition_unavailable` (no leader at the moment, too few in-sync
+//   replicas, no assignment yet; also a topic whose partitions are led by
+//   several nodes, which is transient). The body is fixed text: no node ids,
+//   epochs or reasons.
 // * 504 without `Retry-After` - the request left this node and may have taken
 //   effect: `bus_forward_outcome_unknown` (no answer from the leader) and
 //   `bus_ack_timeout` (replicas did not acknowledge in time). A write may or
-//   may not be in the log: publish with an idempotency key or a producer
-//   identity before repeating it. An automatic (`commit=auto`) read may have
-//   consumed and committed records the caller never saw: it is at-most-once
-//   when its reply is lost; a manual read commits nothing and is simply
-//   repeated. A commit (idempotent) is repeated with the same body; for a
-//   topic split between leaders a 503 or 504 may have applied part of it, and
-//   repeating the whole body is safe.
+//   may not be in the log, and a repeat may store it twice even with an
+//   idempotency key: the key is recorded only once the replicas confirm the
+//   write. An automatic (`commit=auto`) read may have consumed and committed
+//   records the caller never saw: it is at-most-once when its reply is lost;
+//   a manual read commits nothing and is simply repeated. A commit
+//   (idempotent) is repeated with the same body; for a topic split between
+//   leaders a 503 or 504 may have applied part of it, and repeating the whole
+//   body is safe.
 // * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
-// * `bus_partially_published` with `error.acked` and `error.cause` - part of
-//   a multi-partition batch landed before a later partition failed. Status
-//   and `Retry-After` are those of the failure in `cause` (503 with
-//   `Retry-After: 1` for a leader or replicas that are not ready yet, 504 for
-//   an unknown outcome, 500 for a fault). `acked` names the partitions that
-//   hold their records: resending the whole batch stores those again unless
-//   the topic drops repeats by its idempotency key.
+// * 500 `bus_partially_published` without `Retry-After` - a partition group
+//   of the batch landed (`error.acked`: in the log and confirmed as the
+//   topic's `acks` requires) or may have (`error.uncertain`: the replicas did
+//   not confirm it, or the leader it went to did not answer) before another
+//   step failed. Whatever failed, the status is 500, which no client of
+//   `clients/bus` repeats: repeating the whole batch stores the `acked`
+//   partitions again. `error.cause` is the code of the failed step and
+//   `error.cause_status` the status it has on its own; `error.
+//   record_partitions` is the partition of each record of the request, in
+//   order (`null`: diverted to the dead-letter topic by schema validation).
+//   Records of a partition in neither list were not written and may be sent
+//   again; whether to resend the uncertain ones is the caller's choice.
 // =============================================================================
 
 use crate::api::openai::server::{OpenAIBody, V1PeerIp};
@@ -313,22 +319,33 @@ pub(crate) fn error_response(
 /// maps the same registry errors the WS surface does.
 pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
     match e {
-        // Part of a multi-partition batch is already in the log. The answer is
-        // the one of the step that failed (its status and `Retry-After`, its
-        // code as `cause`) under a code of its own, with `acked` naming what
-        // landed: resending the whole batch stores those records again unless
-        // the topic drops repeats by its idempotency key.
-        BusServiceError::PartialPublish { acked, source } => {
+        // Part of a multi-partition batch is in the log, or may be. The answer
+        // is a 500 without `Retry-After` whatever step failed: the client
+        // libraries of `clients/bus` already deployed repeat a 429 or 503 by
+        // its status alone, and repeating the whole batch stores the `acked`
+        // partitions again. The body says what failed (`cause` and the status
+        // it has on its own, `cause_status`), which partitions hold their
+        // records (`acked`) or may (`uncertain`), and the partition of each
+        // record of the request (`record_partitions`), so a client resends
+        // exactly the records of the other partitions.
+        BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            placement,
+            source,
+        } => {
             let cause = rest_error(source);
             let body = serde_json::json!({
                 "error": {
                     "type": PARTIALLY_PUBLISHED,
                     "message": format!(
-                        "publish partially applied before failing: {}",
-                        cause.message
+                        "publish partially applied before failing ({}); resend only the records \
+                         whose partition is in neither acked nor uncertain",
+                        cause.code
                     ),
                     "code": PARTIALLY_PUBLISHED,
                     "cause": cause.code,
+                    "cause_status": cause.status.as_u16(),
                     "acked": acked
                         .iter()
                         .map(|a| serde_json::json!({
@@ -337,18 +354,21 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
                             "accepted": a.accepted,
                         }))
                         .collect::<Vec<_>>(),
+                    "uncertain": uncertain,
+                    "record_partitions": placement,
                 }
             });
-            with_retry_after(
-                json_response(cause.status, serde_json::to_vec(&body).unwrap_or_default()),
-                cause.retry_after_secs,
+            json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::to_vec(&body).unwrap_or_default(),
             )
         }
         other => rest_error(other).into_response(),
     }
 }
 
-/// `error.code` of a publish that failed after part of its batch landed.
+/// `error.code` of a publish that failed after part of its batch landed or
+/// may have.
 const PARTIALLY_PUBLISHED: &str = "bus_partially_published";
 
 /// What a refusal of the bus answers over REST.
@@ -371,19 +391,13 @@ impl RestError {
     }
 
     fn into_response(self) -> Response<OpenAIBody> {
-        with_retry_after(
-            error_response(self.status, self.code, self.message),
-            self.retry_after_secs,
-        )
+        let mut resp = error_response(self.status, self.code, self.message);
+        if let Some(secs) = self.retry_after_secs {
+            resp.headers_mut()
+                .insert("Retry-After", secs.to_string().parse().unwrap());
+        }
+        resp
     }
-}
-
-fn with_retry_after(mut resp: Response<OpenAIBody>, secs: Option<u64>) -> Response<OpenAIBody> {
-    if let Some(secs) = secs {
-        resp.headers_mut()
-            .insert("Retry-After", secs.to_string().parse().unwrap());
-    }
-    resp
 }
 
 fn rest_error(e: &BusServiceError) -> RestError {
@@ -542,15 +556,13 @@ fn retryable_unavailable(code: &'static str, e: &BusServiceError) -> RestError {
     }
 }
 
-/// 504 for a write that may have landed, with the advice that makes a retry
-/// safe. No `Retry-After`.
+/// 504 for a request that may have taken effect. No `Retry-After`.
 fn outcome_unknown(code: &'static str, e: &BusServiceError) -> RestError {
     RestError::new(
         StatusCode::GATEWAY_TIMEOUT,
         code,
         format!(
-            "{}. Before retrying, publish with an idempotency key or a producer identity so a \
-             repeat cannot store it twice",
+            "{}. A repeated write may be stored twice, even with an idempotency key",
             client_message(e)
         ),
     )

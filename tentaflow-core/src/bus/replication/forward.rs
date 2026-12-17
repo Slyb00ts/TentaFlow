@@ -49,9 +49,9 @@ use crate::bus::replication::frames::{
 };
 use crate::bus::topics::RESERVED_PREFIX;
 use crate::bus::{
-    deny, dlq, producer::ProducerIdentity, BusAction, BusCallContext, BusService, BusServiceError,
-    PartitionAck, PartitionRole, PublishBatch, PublishRecord, PublishResult,
-    ReplicationCoordinator,
+    deny, dlq, in_doubt, producer::ProducerIdentity, write_may_have_landed, BusAction,
+    BusCallContext, BusService, BusServiceError, PartitionAck, PartitionRole, PublishBatch,
+    PublishRecord, PublishResult, ReplicationCoordinator,
 };
 
 /// How long a publish waits for a partition with no known leader (an election
@@ -351,7 +351,7 @@ fn number(e: &ForwardError, i: usize) -> u64 {
 }
 
 /// The wire form of `err`. A `PartialPublish` is flattened to its source plus
-/// the partitions that landed.
+/// the partitions that landed and those that may have.
 pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
     use BusServiceError as E;
     let msg = err.to_string();
@@ -361,8 +361,14 @@ pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
         ..wire_error(code, msg.clone())
     };
     match err {
-        E::PartialPublish { acked, source } => ForwardError {
+        E::PartialPublish {
+            acked,
+            uncertain,
+            source,
+            ..
+        } => ForwardError {
             acked: acked.iter().map(ack_to_wire).collect(),
+            uncertain: uncertain.clone(),
             ..error_to_wire(source)
         },
         E::PermissionDenied { action, topic } => with(
@@ -669,11 +675,13 @@ pub(crate) fn error_from_wire(e: ForwardError) -> BusServiceError {
             E::RemoteFailure
         }
     };
-    if e.acked.is_empty() {
+    if e.acked.is_empty() && e.uncertain.is_empty() {
         source
     } else {
         E::PartialPublish {
             acked: e.acked.into_iter().map(ack_from_wire).collect(),
+            uncertain: e.uncertain,
+            placement: Vec::new(),
             source: Box::new(source),
         }
     }
@@ -1110,7 +1118,7 @@ impl BusService {
                             PublishSource::LocalOnly,
                             None,
                         );
-                        absorb_local(outcome, acks, &mut totals)?;
+                        absorb_local(outcome, group.partition, acks, &mut totals)?;
                     }
                     Route::Remote { leader, epoch }
                         if group.refused_by.as_deref() != Some(leader.as_str()) =>
@@ -1251,9 +1259,12 @@ impl BusService {
                         leader = %node, topic = job.topic, %reason,
                         "publish: a forwarded write got no answer; its outcome is unknown"
                     );
-                    return Err(BusServiceError::ForwardOutcomeUnknown {
-                        leader_node_id: leader.to_string(),
-                    });
+                    return Err(in_doubt(
+                        groups.iter().map(|g| g.partition).collect(),
+                        BusServiceError::ForwardOutcomeUnknown {
+                            leader_node_id: leader.to_string(),
+                        },
+                    ));
                 }
                 Err(ForwardUnavailable::NotSent { reason, .. })
                     if groups.iter().all(|g| g.sends < 2) && !led_by_target() =>
@@ -1291,10 +1302,26 @@ impl BusService {
             Reply::Failed(err) => {
                 let landed = err.acked.clone();
                 let decoded = error_from_wire(err);
-                let (not_leader, source) = match decoded {
-                    BusServiceError::PartialPublish { source, .. } => (false, *source),
-                    other => (matches!(other, BusServiceError::NotLeader { .. }), other),
+                let (not_leader, mut uncertain, source) = match decoded {
+                    BusServiceError::PartialPublish {
+                        uncertain, source, ..
+                    } => (false, uncertain, *source),
+                    other => (
+                        matches!(other, BusServiceError::NotLeader { .. }),
+                        Vec::new(),
+                        other,
+                    ),
                 };
+                // An unknown outcome the leader answered on its own names no
+                // partition: any group of the request it did not confirm may
+                // be the one in its log.
+                if uncertain.is_empty() && write_may_have_landed(&source) {
+                    uncertain = groups
+                        .iter()
+                        .map(|g| g.partition)
+                        .filter(|p| !landed.iter().any(|a| a.partition == *p))
+                        .collect();
+                }
                 let retryable = not_leader && landed.is_empty();
                 // What the refusal says depends on where its epoch falls among
                 // the epochs the groups were routed at (it names one
@@ -1337,7 +1364,7 @@ impl BusService {
                     return Ok(Sent::Again(groups));
                 }
                 acks.extend(landed.into_iter().map(ack_from_wire));
-                Err(source)
+                Err(in_doubt(uncertain, source))
             }
         }
     }
@@ -1460,11 +1487,13 @@ fn absorb_remote(result: ForwardResult, acks: &mut Vec<PartitionAck>, totals: &m
     acks.extend(result.partitions.into_iter().map(ack_from_wire));
 }
 
-/// Folds the local re-run of a group that turned out to be led here into the
-/// publish's own totals; its failure is the publish's failure, with the
-/// partitions it landed before failing kept in `acks`.
+/// Folds the local re-run of the group of `partition` that turned out to be led
+/// here into the publish's own totals; its failure is the publish's failure,
+/// with the partitions it landed before failing kept in `acks` and those that
+/// may have landed carried by the error (`in_doubt`).
 fn absorb_local(
     outcome: Result<PublishResult, BusServiceError>,
+    partition: u32,
     acks: &mut Vec<PartitionAck>,
     totals: &mut ForwardTotals,
 ) -> Result<(), BusServiceError> {
@@ -1479,10 +1508,17 @@ fn absorb_local(
             acks.extend(r.partitions);
             Ok(())
         }
-        Err(BusServiceError::PartialPublish { acked, source }) => {
+        Err(BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            source,
+            ..
+        }) => {
             acks.extend(acked);
-            Err(*source)
+            Err(in_doubt(uncertain, *source))
         }
+        // An unknown outcome of the re-run names no partition on its own.
+        Err(e) if write_may_have_landed(&e) => Err(in_doubt(vec![partition], e)),
         Err(e) => Err(e),
     }
 }

@@ -1667,7 +1667,12 @@ impl CycleCtx<'_> {
                     match outcome {
                         Ok(DlqOutcome::Retry { backoff_ms, .. }) => {
                             all_dead_lettered = false;
-                            retry_in_ms = retry_in_ms.max(backoff_ms);
+                            // `AtMostOnce` committed the record at fetch: it
+                            // is not delivered again, so a pause would only
+                            // hold up the records after it.
+                            if !self.at_most_once() {
+                                retry_in_ms = retry_in_ms.max(backoff_ms);
+                            }
                         }
                         Ok(_) => {}
                         Err(e) => {
@@ -2104,10 +2109,21 @@ async fn run_cycle_in(
         })
         .max()
         .unwrap_or(0);
-    if dlq_unavailable {
+    after_failures(
+        dlq_unavailable,
+        Duration::from_millis(u64::from(retry_in_ms)),
+    )
+}
+
+/// What the loop does after a cycle whose units failed without a halt: a dead
+/// letter that could not be written pauses it `ERROR_BACKOFF`, records still
+/// under their delivery attempts wait their retry pause, and when both
+/// happened in one cycle the longer wait wins.
+fn after_failures(dlq_unavailable: bool, retry: Duration) -> AfterFailure {
+    if dlq_unavailable && retry <= ERROR_BACKOFF {
         AfterFailure::Backoff
-    } else if retry_in_ms > 0 {
-        AfterFailure::Redeliver(Duration::from_millis(u64::from(retry_in_ms)))
+    } else if !retry.is_zero() {
+        AfterFailure::Redeliver(retry)
     } else {
         AfterFailure::Continue
     }

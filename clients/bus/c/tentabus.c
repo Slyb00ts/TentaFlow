@@ -689,6 +689,66 @@ tb_status tb_parse_error(long http_status, const char *body, long retry_after_s,
     return TB_ERR_HTTP;
 }
 
+void tb_partial_publish_clear(tb_partial_publish *p) {
+    if (!p) return;
+    free(p->cause);
+    free(p->fates);
+    memset(p, 0, sizeof *p);
+}
+
+/* Whether `list` (a JSON array) names `partition`, as its items or as the
+ * `field` of its objects when `field` is not NULL. */
+static int partition_listed(const jnode *list, long long partition, const char *field) {
+    if (!list || list->t != J_ARR) return 0;
+    for (size_t k = 0; k < list->n; k++) {
+        long long v;
+        const jnode *item = field ? jget(list->items[k], field) : list->items[k];
+        if (jint(item, 0xFFFFFFFFLL, &v) && v == partition) return 1;
+    }
+    return 0;
+}
+
+tb_status tb_parse_partial_publish(const tb_error *err, size_t count, tb_partial_publish *out) {
+    if (!out) return TB_ERR_ARG;
+    memset(out, 0, sizeof *out);
+    if (!err || !err->code || strcmp(err->code, "bus_partially_published") != 0) return TB_ERR_ARG;
+    jnode *root = err->body ? jparse(err->body) : NULL;
+    const jnode *e = jget(root, "error");
+    tb_status st = TB_ERR_PARSE;
+    long long v;
+    if (!e || e->t != J_OBJ) goto done;
+    if (jint(jget(e, "cause_status"), 999, &v)) out->cause_status = (long)v;
+    if (!dup_opt(jstr(jget(e, "cause")), &out->cause)) {
+        st = TB_ERR_MEMORY;
+        goto done;
+    }
+    if (count > 0 && !(out->fates = malloc(count * sizeof *out->fates))) {
+        st = TB_ERR_MEMORY;
+        goto done;
+    }
+    out->count = count;
+    const jnode *placed = jget(e, "record_partitions");
+    int known = placed && placed->t == J_ARR && placed->n == count;
+    for (size_t i = 0; i < count; i++) {
+        const jnode *p = known ? placed->items[i] : NULL;
+        if (!p || (p->t != J_NULL && !jint(p, 0xFFFFFFFFLL, &v)))
+            out->fates[i] = TB_RECORD_UNCERTAIN;
+        else if (p->t == J_NULL)
+            out->fates[i] = TB_RECORD_DIVERTED;
+        else if (partition_listed(jget(e, "acked"), v, "partition"))
+            out->fates[i] = TB_RECORD_STORED;
+        else if (partition_listed(jget(e, "uncertain"), v, NULL))
+            out->fates[i] = TB_RECORD_UNCERTAIN;
+        else
+            out->fates[i] = TB_RECORD_NOT_STORED;
+    }
+    st = TB_OK;
+done:
+    if (st != TB_OK) tb_partial_publish_clear(out);
+    jfree(root);
+    return st;
+}
+
 /* ---- result parsing ------------------------------------------------------- */
 
 void tb_publish_result_clear(tb_publish_result *r) {
@@ -958,8 +1018,11 @@ void tb_client_tls_settings(const tb_client *c, const char **ca_file, int *insec
     if (insecure) *insecure = c ? c->insecure : 0;
 }
 
-long tb_retry_delay_ms(long status, long retry_after_s, int attempt, int idempotent) {
+long tb_retry_delay_ms(long status, const char *code, long retry_after_s, int attempt,
+                       int idempotent) {
     if (attempt < 0 || attempt >= 5) return -1;
+    /* Part of the publish is stored: repeating all of it would store that twice. */
+    if (code && strcmp(code, "bus_partially_published") == 0) return -1;
     if (status != 429 && status != 503 && !(status == 504 && idempotent)) return -1;
     long ms = retry_after_s >= 0 ? retry_after_s * 1000 : 1000;
     return ms > 30000 ? 30000 : ms;

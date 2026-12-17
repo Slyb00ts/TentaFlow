@@ -482,9 +482,15 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::PartitionPoisoned { topic, partition } => ProtocolError::internal(
             format!("bus.partition_poisoned: '{topic}'/{partition}"),
         ),
-        BusServiceError::PartialPublish { acked, source } => ProtocolError::internal(format!(
-            "bus.partial_publish: {} partition(s) already applied before failing: {source}",
-            acked.len()
+        BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            source,
+            ..
+        } => ProtocolError::internal(format!(
+            "bus.partial_publish: {} partition(s) already applied, {} in doubt, before failing: {source}",
+            acked.len(),
+            uncertain.len()
         )),
         // WHY: dedicated variant (follow-up toru P, task 6) replacing the
         // earlier `InvalidArgument(MAX_GROUPS_EXCEEDED_PREFIX)` workaround -

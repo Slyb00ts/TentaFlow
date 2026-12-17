@@ -60,13 +60,26 @@ production node (the example prints a warning when `TENTABUS_INSECURE=1`).
 HTTP 429 `rate_limit_exceeded` (per-key limit) and 503 (`bus_not_leader`,
 `bus_not_enough_replicas`, `bus_partition_unavailable`; nothing was applied)
 carry `Retry-After` (`Error::retry_after_s`); a commit that answers 504 may be
-repeated because it is idempotent. `RetryDelayMs(status, retry_after_s, attempt,
-idempotent)` returns how long to wait before retry number `attempt` (0 = first)
-or -1 for "do not retry": 1 s when no `Retry-After` is given, one wait capped at
-30 s, at most 5 retries; 504 only when `idempotent`; never for 400/403/404/409.
-The example loops (publish, consume, commit) use it and log `RETRY status=N
-wait_ms=M` to stderr. A publish that ended in 504 is not retried: its outcome is
-unknown.
+repeated because it is idempotent. `RetryDelayMs(status, code, retry_after_s,
+attempt, idempotent)` returns how long to wait before retry number `attempt` (0 =
+first) or -1 for "do not retry": 1 s when no `Retry-After` is given, one wait
+capped at 30 s, at most 5 retries; 504 only when `idempotent`; never for
+400/403/404/409/500, and never for the code `bus_partially_published` whatever
+its status. The example loops (publish, consume, commit) use it and log `RETRY
+status=N wait_ms=M` to stderr. A publish that ended in 504 is not retried: its
+outcome is unknown, and repeating it may store the records twice even on a topic
+with an idempotency key.
+
+A publish whose records span several partitions can fail after some partitions
+stored their records: 500 `bus_partially_published` without `Retry-After`.
+`ParsePartialPublish(error, count)` gives the fate of each of the `count` records
+sent (`RecordFate::Stored`, `NotStored`, `Uncertain`, `Diverted` to the DLQ),
+plus `cause` and `cause_status` of the step that failed. Send only the
+`NotStored` records again, and only when `RetryDelayMs(cause_status, cause, -1,
+attempt, false)` allows it; the example does this and prints `PARTIAL ...` on
+stderr. `Uncertain` records are left to the caller: sending them again may
+store them twice, and the topic's idempotency key does not cover them (the
+example prints `UNCERTAIN n` and exits with 5).
 
 Committing:
 

@@ -7072,6 +7072,7 @@ fn repl_error_to_wire(e: &ReplError) -> ForwardError {
         texts,
         numbers,
         acked: Vec::new(),
+        uncertain: Vec::new(),
     }
 }
 

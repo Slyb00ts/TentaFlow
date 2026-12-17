@@ -852,6 +852,11 @@ pub struct ForwardError {
     /// Partitions that landed before the failure (`PartialPublish`).
     #[serde(default)]
     pub acked: Vec<ForwardAck>,
+    /// Partitions that may hold their records without the confirmation their
+    /// `acks` requires (`PartialPublish::uncertain`); empty from a leader that
+    /// predates it.
+    #[serde(default)]
+    pub uncertain: Vec<u32>,
 }
 
 /// The leader's answer to `ProduceForward`: exactly one of the two is set.

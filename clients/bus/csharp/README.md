@@ -91,8 +91,20 @@ it removes protection against a man in the middle. The example reads
 `bus_partition_unavailable`) mean nothing was done, so any request can simply be
 repeated after the `Retry-After` the exception carries (`RetryAfterSeconds`, -1
 when absent). `504 bus_forward_outcome_unknown` may have been carried out: only a
-commit (idempotent) is repeated. `RetryPolicy.RetryDelayMs(status,
+commit (idempotent) is repeated; repeating a publish may store the records twice,
+even on a topic with an idempotency key. `RetryPolicy.RetryDelayMs(status, code,
 retryAfterSeconds, attempt, isCommit)` makes that decision (wait the header value,
-1 s when absent, at most 30 s, at most 5 retries; -1 = do not retry). The example
-wraps publish, consume and commit in that loop and logs `RETRY status=.. wait_ms=..`
-to stderr.
+1 s when absent, at most 30 s, at most 5 retries; -1 = do not retry; never for the
+code `bus_partially_published`, whatever its status). The example wraps publish,
+consume and commit in that loop and logs `RETRY status=.. wait_ms=..` to stderr.
+
+A publish whose records span several partitions can fail after some partitions
+stored their records: 500 `bus_partially_published` without `Retry-After`.
+`PartialPublish.From(exception, count)` gives the fate of each of the `count`
+records sent (`RecordFate.Stored`, `NotStored`, `Uncertain`, `Diverted` to the
+DLQ), plus `Cause` and `CauseStatus` of the step that failed. Send only the
+`NotStored` records again, and only when `RetryPolicy.RetryDelayMs(CauseStatus,
+Cause, -1, attempt, false)` allows it; the example does this and prints
+`PARTIAL ...` on stderr. `Uncertain` records are left to the caller: sending them
+again may store them twice, and the topic's idempotency key does not cover them
+(the example prints `UNCERTAIN n` and exits with 5).

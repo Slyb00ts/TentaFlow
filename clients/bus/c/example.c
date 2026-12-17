@@ -10,6 +10,9 @@
  * its own CA); TENTABUS_INSECURE=1 turns verification off (DEVELOPMENT ONLY).
  * 429 and 503 (and 504 of a commit) are retried after the Retry-After the node
  * names, 1 s when it names none, at most 5 times; a retry is logged to stderr.
+ * A publish that failed with 500 bus_partially_published is never repeated
+ * whole: only the records no node stored are sent again (when its cause was a
+ * 429 or 503), and records of uncertain partitions are left to the caller.
  *
  * Usage: example [publish|consume|reread|badkey|record-schema|schema-register|schema-get] ...
  * Without arguments it publishes a small batch and reads it back.
@@ -52,7 +55,7 @@ static void apply_tls_env(tb_client *c) {
 /* After a failed call: true (and the wait done) when it is to be repeated. */
 static int backoff(tb_status st, tb_error *err, int *attempt, int idempotent) {
     if (st != TB_ERR_HTTP) return 0;
-    long ms = tb_retry_delay_ms(err->http_status, err->retry_after_s, *attempt, idempotent);
+    long ms = tb_retry_delay_ms(err->http_status, err->code, err->retry_after_s, *attempt, idempotent);
     if (ms < 0) return 0;
     fprintf(stderr, "RETRY status=%ld wait_ms=%ld\n", err->http_status, ms);
     tb_error_clear(err);
@@ -62,12 +65,61 @@ static int backoff(tb_status st, tb_error *err, int *attempt, int idempotent) {
     return 1;
 }
 
+/* Publishes `recs` (n >= 1), repeating 429 and 503. A 500 bus_partially_published
+ * is never repeated whole: the records of acknowledged partitions are stored, so
+ * only the records no node stored are sent again, when the cause allows a retry.
+ * Records of uncertain partitions are not sent again: they may or may not be
+ * stored, sending them again may store them twice (the topic's idempotency key
+ * does not cover them), so they are left to the caller and counted in
+ * *uncertain. res->published counts the stored records of every attempt. */
 static tb_status publish_retrying(tb_client *c, const tb_target *t, const tb_record_in *recs, size_t n,
-                                  int create, tb_publish_result *res, tb_error *err) {
+                                  int create, tb_publish_result *res, size_t *uncertain, tb_error *err) {
+    tb_record_in *pending = malloc(n * sizeof *pending);
+    if (!pending) return TB_ERR_MEMORY;
+    memcpy(pending, recs, n * sizeof *pending);
+    size_t left = n;
+    uint32_t stored = 0;
     int attempt = 0;
     tb_status st;
-    do st = tb_publish(c, t, recs, n, create, NULL, res, err);
-    while (backoff(st, err, &attempt, 0));
+    *uncertain = 0;
+    for (;;) {
+        st = tb_publish(c, t, pending, left, create, NULL, res, err);
+        if (st == TB_OK) {
+            res->published += stored;
+            break;
+        }
+        tb_partial_publish partial;
+        if (st != TB_ERR_HTTP || tb_parse_partial_publish(err, left, &partial) != TB_OK) {
+            if (backoff(st, err, &attempt, 0)) continue;
+            break;
+        }
+        size_t keep = 0;
+        for (size_t i = 0; i < left; i++) {
+            if (partial.fates[i] == TB_RECORD_STORED) stored++;
+            if (partial.fates[i] == TB_RECORD_UNCERTAIN) (*uncertain)++;
+            if (partial.fates[i] == TB_RECORD_NOT_STORED) pending[keep++] = pending[i];
+        }
+        long ms = tb_retry_delay_ms(partial.cause_status, partial.cause, -1, attempt, 0);
+        long cause_status = partial.cause_status;
+        fprintf(stderr, "PARTIAL stored=%u resend=%zu uncertain=%zu cause=%s\n", stored, keep, *uncertain,
+                partial.cause ? partial.cause : "");
+        tb_partial_publish_clear(&partial);
+        left = keep;
+        if (left == 0) { /* nothing left to send: the rest is stored or the caller's */
+            tb_error_clear(err);
+            memset(res, 0, sizeof *res);
+            res->published = stored;
+            st = TB_OK;
+            break;
+        }
+        if (ms < 0) break;
+        fprintf(stderr, "RETRY status=%ld wait_ms=%ld\n", cause_status, ms);
+        tb_error_clear(err);
+        struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+        nanosleep(&ts, NULL);
+        attempt++;
+    }
+    free(pending);
     return st;
 }
 
@@ -131,11 +183,17 @@ static int cmd_publish(tb_client *c, const tb_target *t, const char *tag, int co
     }
     tb_publish_result res;
     tb_error err;
-    tb_status st = publish_retrying(c, t, recs, (size_t)count, getenv("TENTABUS_CREATE") != NULL, &res, &err);
+    size_t uncertain = 0;
+    tb_status st = publish_retrying(c, t, recs, (size_t)count, getenv("TENTABUS_CREATE") != NULL, &res,
+                                    &uncertain, &err);
     int rc = 0;
     if (st == TB_OK) {
         printf("PUBLISHED %u\n", res.published);
         tb_publish_result_clear(&res);
+        if (uncertain) { /* the caller decides: check them, or send them again and accept duplicates */
+            printf("UNCERTAIN %zu\n", uncertain);
+            rc = 5;
+        }
     } else {
         print_error(st, &err);
         tb_error_clear(&err);

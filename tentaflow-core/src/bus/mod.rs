@@ -1035,17 +1035,32 @@ pub enum BusServiceError {
         "partition '{topic}'/{partition} is poisoned by a group-commit fsync failure and accepts no further writes until it is reopened"
     )]
     PartitionPoisoned { topic: String, partition: u32 },
-    /// A multi-partition `publish` (per-record routing) failed
-    /// on a LATER partition group after at least one EARLIER group had
-    /// already been durably appended - `acked` lists exactly what already
-    /// landed (including a partition where the append itself succeeded but
-    /// a later bookkeeping step, e.g. `producer_seq.record`, failed on it;
-    /// `acked` is populated right after the append, not after every
-    /// downstream step). See `PublishResult`'s doc for how narrow "a retry
-    /// is safe" actually is without a producer identity or dedup enabled.
+    /// A multi-partition `publish` (per-record routing) failed partway, after
+    /// a partition group of the call was written or may have been.
+    ///
+    /// `acked` lists the groups whose write met the topic's `acks`: in the
+    /// leader's log and confirmed by the replicas `acks` requires (including
+    /// a partition where a later bookkeeping step, e.g.
+    /// `producer_seq.record`, failed after that). `uncertain` lists the
+    /// partitions that may hold their records without that confirmation: the
+    /// replica wait failed or timed out after the append, or a write handed
+    /// to another leader got no answer. Neither the dedup keys nor the
+    /// producer sequence of an uncertain group were recorded, so a resend
+    /// with the same idempotency key can store it twice. Every other
+    /// partition of the call holds none of its records.
+    ///
+    /// `placement` is the partition each record of the call was routed to,
+    /// by its position in the call (`None`: schema validation diverted it to
+    /// the dead-letter topic); empty when not known, as in the error a
+    /// forwarded leader answers. With nothing in `acked`, an unknown outcome
+    /// (`AckTimeout`, `ForwardOutcomeUnknown`) is returned on its own: it
+    /// already says the call may have landed. See `PublishResult`'s doc for
+    /// how narrow "a retry is safe" is without a producer identity or dedup.
     #[error("publish partially applied before failing: {source}")]
     PartialPublish {
         acked: Vec<PartitionAck>,
+        uncertain: Vec<u32>,
+        placement: Vec<Option<u32>>,
         #[source]
         source: Box<BusServiceError>,
     },
@@ -1504,8 +1519,26 @@ fn max_groups_exceeded(org_id: &str, max: u32, current: u32) -> BusServiceError 
 fn write_may_have_landed(e: &BusServiceError) -> bool {
     match e {
         BusServiceError::ForwardOutcomeUnknown { .. } | BusServiceError::AckTimeout { .. } => true,
-        BusServiceError::PartialPublish { source, .. } => write_may_have_landed(source),
+        BusServiceError::PartialPublish {
+            uncertain, source, ..
+        } => !uncertain.is_empty() || write_may_have_landed(source),
         _ => false,
+    }
+}
+
+/// `source`, met after the groups of `uncertain` partitions may have been
+/// written: carried as a `PartialPublish` with nothing in `acked` until the
+/// publish that wrote the rest of its call adds what it holds (`wrap_err` in
+/// `publish_routed_body`).
+fn in_doubt(uncertain: Vec<u32>, source: BusServiceError) -> BusServiceError {
+    if uncertain.is_empty() {
+        return source;
+    }
+    BusServiceError::PartialPublish {
+        acked: Vec::new(),
+        uncertain,
+        placement: Vec::new(),
+        source: Box::new(source),
     }
 }
 
@@ -2201,9 +2234,11 @@ pub struct PartitionAck {
 /// that never sets `producer` - a retry after any failure (including a
 /// `PartialPublish`) blindly re-appends every record the caller resends,
 /// producing DUPLICATES in the log, not idempotent no-ops. In that default
-/// configuration, `PartialPublish.acked` is the ONLY source of truth for
-/// "what already landed"; it must be inspected before deciding what (if
-/// anything) is safe to resend.
+/// configuration, `PartialPublish.acked`, `uncertain` and `placement` are the
+/// ONLY source of truth for "what already landed"; they must be inspected
+/// before deciding what (if anything) is safe to resend. Neither layer covers
+/// an `uncertain` partition: its keys and sequence are recorded only once its
+/// replicas confirmed the write.
 #[derive(Debug, Clone)]
 pub struct PublishResult {
     /// `true` only when the ENTIRE request was a producer-sequence replay
@@ -3371,8 +3406,9 @@ pub struct BusInitConfig {
     pub partition_handle_lru: Option<usize>,
     /// M2 (PLAN-M2 §1e): how long `publish` blocks in `await_acks` for a
     /// target partition's `acks` policy to be satisfied before returning
-    /// `BusServiceError::AckTimeout` (still wrapped in `PartialPublish` -
-    /// see `publish`'s own comment on that call site). Unused whenever no
+    /// `BusServiceError::AckTimeout` (wrapped in `PartialPublish`, with the
+    /// partition in `uncertain`, when another group of the call landed - see
+    /// `publish`'s own comment on that call site). Unused whenever no
     /// coordinator is installed (`replication` is `None`) - RF=1's publish
     /// path never calls `await_acks` at all. PLAN-M2's own default is 30 s
     /// (`DEFAULT_PUBLISH_ACK_TIMEOUT`); every test in this file that never
@@ -7427,6 +7463,11 @@ impl BusService {
         // Where each record kept here sat in the batch as it arrived (a split
         // for forwarding shrinks the batch; fates are told per original record).
         let mut kept_index: Option<Vec<usize>> = None;
+        // The partition of each record of the call, by its position in the
+        // call (`None` once schema validation diverts it to the DLQ): a partly
+        // applied publish names it, so its caller can tell which records were
+        // written (`PartialPublish::placement`).
+        let mut placement: Vec<Option<u32>> = vec![None; batch.records.len()];
         if tags.is_none() {
             if let Some(coordinator) = &coordinator {
                 if source.may_forward() && coordinator.can_forward_publish() {
@@ -7441,6 +7482,7 @@ impl BusService {
                         .zip(assigned)
                         .enumerate()
                     {
+                        placement[original] = Some(partition);
                         let here = *led_here.entry(partition).or_insert_with(|| {
                             matches!(
                                 coordinator.role(&ctx.org_id, topic, partition),
@@ -7495,6 +7537,7 @@ impl BusService {
             let compiled = &resolved.compiled;
             let mut kept: Vec<PublishRecord> = Vec::with_capacity(batch.records.len());
             let mut kept_tags: Vec<u32> = Vec::new();
+            let mut kept_at: Vec<usize> = Vec::with_capacity(batch.records.len());
             let record_tags = tags.take();
             let mut violations: Vec<PublishRecord> = Vec::new();
             // One allowance for the whole batch: per-record budgets would let
@@ -7505,6 +7548,7 @@ impl BusService {
             );
             for (index, mut r) in std::mem::take(&mut batch.records).into_iter().enumerate() {
                 let tag = record_tags.as_ref().map(|t| t[index]);
+                let original = kept_index.as_ref().map_or(index, |at| at[index]);
                 // A document the check gave up on is quarantined or warned
                 // about like a violation, but under its own reason: it is
                 // not known to be invalid.
@@ -7533,6 +7577,7 @@ impl BusService {
                         r.schema_id = resolved.schema_ref_id;
                         kept.push(r);
                         kept_tags.extend(tag);
+                        kept_at.push(original);
                     }
                     Err((reason, detail)) => {
                         // A check that gave up is not a violation: it has
@@ -7566,6 +7611,7 @@ impl BusService {
                                 );
                                 kept.push(r);
                                 kept_tags.extend(tag);
+                                kept_at.push(original);
                             }
                             topics::ValidationMode::Dlq => {
                                 tracing::warn!(
@@ -7588,10 +7634,9 @@ impl BusService {
                                             reason.as_str()
                                         };
                                     dlq::mark_bridge_rejected(&mut copy, bridge_reason);
-                                    dlq::note_bridge_rejection(
-                                        kept_index.as_ref().map_or(index, |at| at[index]),
-                                    );
+                                    dlq::note_bridge_rejection(original);
                                 }
+                                placement[original] = None;
                                 violations.push(copy);
                             }
                             topics::ValidationMode::Off => {
@@ -7604,6 +7649,7 @@ impl BusService {
             pending_quarantine = violations;
             batch.records = kept;
             tags = record_tags.map(|_| kept_tags);
+            kept_index = Some(kept_at);
             if batch.records.is_empty() && foreign.is_empty() {
                 // Nothing is left to append, so nothing to wait for first.
                 if !pending_quarantine.is_empty() {
@@ -7668,7 +7714,8 @@ impl BusService {
             None => self.resolve_partitions(&ctx.org_id, topic, &cfg, &batch),
         };
         let mut groups: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
-        for (record, partition) in batch.records.into_iter().zip(assigned) {
+        for (index, (record, partition)) in batch.records.into_iter().zip(assigned).enumerate() {
+            placement[kept_index.as_ref().map_or(index, |at| at[index])] = Some(partition);
             match groups.iter_mut().find(|(p, _)| *p == partition) {
                 Some((_, recs)) => recs.push(record),
                 None => groups.push((partition, vec![record])),
@@ -7802,19 +7849,28 @@ impl BusService {
         let mut total_fenced = 0u32;
         let mut any_replay = false;
         // Wraps an error observed partway through the loop below in
-        // `PartialPublish` whenever an EARLIER partition group in this same
-        // call already landed durably (`acks` non-empty) - a caller must be
-        // able to tell "nothing happened" from "some of this already
-        // happened". Passed through unchanged when `acks` is still
-        // empty, so a failure on the very first group keeps its original,
-        // simpler error type exactly as before.
+        // `PartialPublish` once a partition group of this call landed
+        // (`acks`) or may have (the `uncertain` an error carries, `in_doubt`):
+        // a caller must be able to tell "nothing happened" from "some of this
+        // happened", and which of its records went where. Passed through
+        // unchanged when nothing landed: a failure before any write keeps its
+        // own, simpler type, and so does an unknown outcome with nothing
+        // acked, which says itself that the call may have landed.
         let wrap_err = |acks: &[PartitionAck], err: BusServiceError| -> BusServiceError {
-            if acks.is_empty() {
-                err
+            let (uncertain, source) = match err {
+                BusServiceError::PartialPublish {
+                    uncertain, source, ..
+                } => (uncertain, *source),
+                other => (Vec::new(), other),
+            };
+            if acks.is_empty() && (uncertain.is_empty() || write_may_have_landed(&source)) {
+                source
             } else {
                 BusServiceError::PartialPublish {
                     acked: acks.to_vec(),
-                    source: Box::new(err),
+                    uncertain,
+                    placement: placement.clone(),
+                    source: Box::new(source),
                 }
             }
         };
@@ -8110,34 +8166,16 @@ impl BusService {
             // must not make the org's storage counter forget them.
             self.add_org_stored_bytes(&ctx.org_id, appended_segment_bytes);
 
-            // Record the ack IMMEDIATELY once the append is durable, before
-            // either the dedup-key commit or the producer-sequence record
-            // below - both of those can still fail, and a caller reading
-            // `PartialPublish.acked` (or a later `PartialPublish` on a LATER
-            // partition group) needs to see every partition that actually
-            // has the data on disk, not just the ones where every
-            // downstream bookkeeping step also succeeded.
-            let accepted = records.len() as u32;
-            total_accepted += accepted;
-            total_accepted_bytes += records.iter().map(|r| r.payload.len() as u64).sum::<u64>();
-            acks.push(PartitionAck {
-                partition,
-                base_offset: append.base_offset,
-                accepted,
-            });
-
             // M2 (PLAN-M2 §1e): block until enough replicas have
-            // acknowledged `next_offset` to satisfy `cfg.acks` - AFTER
-            // `acks.push` above, not before, so a timeout here is reported
-            // through the exact same `wrap_err`/`PartialPublish` machinery
-            // every other mid-loop failure uses: the record for THIS
-            // partition group is already in `acked` (it is durably on this
-            // leader's disk - `append_batch` above already returned `Ok`),
-            // so `AckTimeout` gets wrapped in `PartialPublish` whenever
-            // `acks` is non-empty, which by construction it always is at
-            // this point (this group's own entry was just pushed). `None`
-            // (no coordinator) skips this entirely - RF=1's publish path
+            // acknowledged `next_offset` to satisfy `cfg.acks`. The group
+            // goes into `acked` only once that holds: a wait that fails or
+            // times out leaves the records on this leader's disk without the
+            // confirmation `acks` promises, and without the dedup keys and
+            // producer sequence recorded below, so a resend can store them
+            // twice. Such a partition is reported as `uncertain` instead.
+            // `None` (no coordinator) skips the wait - RF=1's publish path
             // never blocks here, exactly like M1.
+            let accepted = records.len() as u32;
             if let Some(coordinator) = &coordinator {
                 let next_offset = append.base_offset + accepted as u64;
                 let outcome = coordinator
@@ -8152,24 +8190,42 @@ impl BusService {
                     .map_err(|e| {
                         wrap_err(
                             &acks,
-                            map_repl_error(coordinator, &ctx.org_id, topic, partition, e),
+                            in_doubt(
+                                vec![partition],
+                                map_repl_error(coordinator, &ctx.org_id, topic, partition, e),
+                            ),
                         )
                     })?;
                 if outcome.acked_nodes < outcome.required {
                     return Err(wrap_err(
                         &acks,
-                        BusServiceError::AckTimeout {
-                            acked: outcome.acked_nodes,
-                            required: outcome.required,
-                        },
+                        in_doubt(
+                            vec![partition],
+                            BusServiceError::AckTimeout {
+                                acked: outcome.acked_nodes,
+                                required: outcome.required,
+                            },
+                        ),
                     ));
                 }
             }
 
-            // Only now, after the append is durable, commit the dedup
-            // keys and the producer sequence - ordering unchanged
-            // from before: `record` has always come after a successful
-            // append.
+            // Recorded before the dedup-key commit and the producer-sequence
+            // record below: both can still fail, and a caller reading
+            // `PartialPublish.acked` must see every partition whose write met
+            // `acks`, not just the ones where every bookkeeping step after it
+            // also succeeded.
+            total_accepted += accepted;
+            total_accepted_bytes += records.iter().map(|r| r.payload.len() as u64).sum::<u64>();
+            acks.push(PartitionAck {
+                partition,
+                base_offset: append.base_offset,
+                accepted,
+            });
+
+            // Only now, after the write met `acks`, commit the dedup keys and
+            // the producer sequence: a key recorded for a write that may still
+            // be lost would drop its resend as a repeat.
             if let Some(store) = &dedup_handle {
                 if !pending_keys.is_empty() {
                     let now = now_ms();

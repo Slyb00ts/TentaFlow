@@ -6,7 +6,9 @@
 // (default manual; --commit on the consume command overrides it).
 // TLS: TENTABUS_CA_FILE (PEM of the node's CA or self-signed certificate) and, for
 // development only, TENTABUS_INSECURE=1 (no certificate verification at all).
-// 429/503 (and 504 for a commit) are retried up to 5 times, waiting Retry-After.
+// 429/503 (and 504 for a commit) are retried up to 5 times, waiting Retry-After. A publish
+// that failed with 500 bus_partially_published is never repeated whole: only the records no
+// node stored are sent again, and records of uncertain partitions are left to the caller.
 using System.Diagnostics;
 using System.Text;
 using TentaBus;
@@ -49,7 +51,7 @@ static async Task<T> WithRetry<T>(Func<Task<T>> call, bool isCommit = false)
         }
         catch (TentaBusException e)
         {
-            var wait = RetryPolicy.RetryDelayMs(e.HttpStatus, e.RetryAfterSeconds, attempt, isCommit);
+            var wait = RetryPolicy.RetryDelayMs(e.HttpStatus, e.Code, e.RetryAfterSeconds, attempt, isCommit);
             if (wait < 0) throw;
             Console.Error.WriteLine($"RETRY status={e.HttpStatus} wait_ms={wait}");
             await Task.Delay(wait);
@@ -93,9 +95,68 @@ async Task<int> Publish(string tag, int count)
             new[] { new BusHeader("lang", Encoding.UTF8.GetBytes(Lang)) }));
     }
 
+    // 429/503 repeat the call. A 500 bus_partially_published is never repeated whole: the
+    // records of acknowledged partitions are stored, so only the records no node stored are
+    // sent again, when the cause allows a retry. Records of uncertain partitions are not sent
+    // again: they may or may not be stored, sending them again may store them twice (the
+    // topic's idempotency key does not cover them), so they are left to the caller.
     var create = Environment.GetEnvironmentVariable("TENTABUS_CREATE") is not null;
-    var result = await WithRetry(() => client.PublishAsync(target, records, create));
-    Console.WriteLine($"PUBLISHED {result.Published}");
+    IReadOnlyList<BusRecord> pending = records;
+    long stored = 0;
+    var uncertain = 0;
+    for (var attempt = 0; ; attempt++)
+    {
+        int wait;
+        try
+        {
+            stored += (await client.PublishAsync(target, pending, create)).Published;
+            break;
+        }
+        catch (TentaBusException e)
+        {
+            var partial = PartialPublish.From(e, pending.Count);
+            if (partial is null)
+            {
+                wait = RetryPolicy.RetryDelayMs(e.HttpStatus, e.Code, e.RetryAfterSeconds, attempt, false);
+            }
+            else
+            {
+                var resend = new List<BusRecord>();
+                for (var i = 0; i < pending.Count; i++)
+                {
+                    switch (partial.Fates[i])
+                    {
+                        case RecordFate.Stored: stored++; break;
+                        case RecordFate.Uncertain: uncertain++; break;
+                        case RecordFate.NotStored: resend.Add(pending[i]); break;
+                    }
+                }
+
+                Console.Error.WriteLine($"PARTIAL stored={stored} resend={resend.Count} uncertain={uncertain} cause={partial.Cause}");
+                pending = resend;
+                if (pending.Count == 0) break;
+                wait = RetryPolicy.RetryDelayMs(partial.CauseStatus, partial.Cause, -1, attempt, false);
+            }
+
+            if (wait < 0)
+            {
+                PrintError(e);
+                return 1;
+            }
+
+            Console.Error.WriteLine($"RETRY status={partial?.CauseStatus ?? e.HttpStatus} wait_ms={wait}");
+            await Task.Delay(wait);
+        }
+    }
+
+    Console.WriteLine($"PUBLISHED {stored}");
+    if (uncertain > 0)
+    {
+        // the caller decides: check them, or send them again and accept duplicates
+        Console.WriteLine($"UNCERTAIN {uncertain}");
+        return 5;
+    }
+
     return 0;
 }
 

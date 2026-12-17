@@ -11,7 +11,9 @@ package tentabus;
  *   <li>504 only for a commit: its outcome is unknown, but a commit is
  *       idempotent, so repeating the same body is safe. For a publish or a read
  *       a 504 is not retried here.</li>
- *   <li>Everything else (400, 403, 404, 409, local failures) is final.</li>
+ *   <li>Everything else (400, 403, 404, 409, local failures) is final, and so
+ *       is {@code bus_partially_published} whatever its status: part of the
+ *       publish is stored, see {@link PartialPublish}.</li>
  * </ul>
  */
 public final class Retry {
@@ -26,13 +28,15 @@ public final class Retry {
 
     /**
      * @param status        HTTP status of the refused attempt (0 for a local failure)
+     * @param code          error.code of the answer (may be null or empty)
      * @param retryAfterSeconds the Retry-After header, -1 when absent
      * @param retriesDone   retries already made (0 for the first refusal)
      * @param isCommit      true for the idempotent commit call
      * @return milliseconds to wait before the next attempt, or -1 for "do not retry"
      */
-    public static long delayMs(int status, long retryAfterSeconds, int retriesDone, boolean isCommit) {
+    public static long delayMs(int status, String code, long retryAfterSeconds, int retriesDone, boolean isCommit) {
         if (retriesDone >= MAX_RETRIES) return -1;
+        if (PartialPublish.CODE.equals(code)) return -1;
         boolean transientStatus = status == 429 || status == 503 || (isCommit && status == 504);
         if (!transientStatus) return -1;
         if (retryAfterSeconds < 0) return DEFAULT_WAIT_MS;
