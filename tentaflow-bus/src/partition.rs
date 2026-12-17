@@ -4142,6 +4142,8 @@ mod tests {
             "recovery must discard the unused preallocated tail, got {recovered_len}"
         );
         assert_eq!(part.active_segment_len(), recovered_len);
+        // Only zeros were cut, if anything: nothing saved beside the log.
+        assert!(cut_files(&dir).is_empty());
     }
 
     /// Crash-recovery through the full `Partition::open` path (not just
@@ -5096,6 +5098,7 @@ mod tests {
             Err(e) => panic!("{e}"),
         }
         assert_eq!(std::fs::read(&log).unwrap(), damaged_log);
+        assert!(cut_files(&dir).is_empty());
     }
 
     /// The batches of segment 0 once record 4 is gone, as a leader sends
@@ -5158,6 +5161,21 @@ mod tests {
     /// Where a batch header keeps its body length and its version.
     const BODY_LEN_AT: u64 = 0;
     const MAGIC_AT: u64 = 28;
+
+    /// The files crash recovery saved cut bytes in, in `dir`.
+    fn cut_files(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.contains(".log.cut-"))
+            })
+            .collect();
+        found.sort();
+        found
+    }
 
     /// Damage inside the log above the persisted floor is cut like a torn
     /// append when that floor lags the acknowledgements (owner decision 10):
@@ -5323,6 +5341,256 @@ mod tests {
                 std::fs::write(&log, &intact).unwrap();
             }
         }
+    }
+
+    /// A partition durable through offset 9, three batches of three records
+    /// each fsynced, whose `partition.meta` says so: watermark and committed
+    /// offset 9. Returns the log as it stands.
+    fn durable_through_nine(dir: &Path) -> Vec<u8> {
+        let part = Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        for _ in 0..3 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        assert_eq!(part.high_watermark(), 9);
+        assert_eq!(part.set_committed_offset(9), 9);
+        part.flush_meta().unwrap();
+        drop(part);
+        std::fs::read(log_path(dir, 0)).unwrap()
+    }
+
+    /// What a power cut can leave of two appends a group wrote before their
+    /// common fsync, after a log of `durable` bytes: batch A at 9, five
+    /// records over about five pages, missing a page in the middle, then
+    /// batch B at 14, whole or only its first 60 bytes. Neither was
+    /// acknowledged. Returns those bytes and where B starts in them.
+    fn torn_group(durable: &[u8], whole_b: bool) -> (Vec<u8>, usize) {
+        let mut noise = 0x2545_F491_4F6C_DD1Du64;
+        let mut a = crate::batch::BatchBuilder::new(9, 1).with_codec(crate::batch::Codec::None);
+        for _ in 0..5 {
+            let payload: Vec<u8> = (0..4000)
+                .map(|_| {
+                    noise ^= noise << 13;
+                    noise ^= noise >> 7;
+                    noise ^= noise << 17;
+                    noise as u8
+                })
+                .collect();
+            a.push(RecordInput::new(Bytes::from(payload), 1_000))
+                .unwrap();
+        }
+        let mut tail = a.build().unwrap().to_vec();
+        let b_at = tail.len();
+        // The third page of the file never reached the disk.
+        let page = 4096;
+        assert!(durable.len() < 2 * page && durable.len() + b_at > 3 * page);
+        tail[2 * page - durable.len()..3 * page - durable.len()].fill(0);
+        let mut b = crate::batch::BatchBuilder::new(14, 1);
+        for i in 0..3u8 {
+            b.push(RecordInput::new(Bytes::from(vec![i + 1; 64]), 1_000))
+                .unwrap();
+        }
+        let b = b.build().unwrap();
+        tail.extend_from_slice(if whole_b { &b } else { &b[..60] });
+        (tail, b_at)
+    }
+
+    /// A group commit torn by a power cut on a healthy disk - batch A with a
+    /// page missing, then a fragment of batch B or all of it - reopens at
+    /// the persisted floor instead of refusing, whatever the fsync policy.
+    /// The cut bytes are kept beside the segment, exactly; the report says
+    /// whether an intact batch followed; the saved file is never taken for
+    /// a segment, and the next open finds nothing more to cut.
+    #[test]
+    fn a_torn_group_commit_opens_at_the_floor_and_keeps_the_cut_bytes() {
+        for whole_b in [false, true] {
+            for durability in [Durability::FsyncBatch, Durability::Os] {
+                let case = format!("whole B {whole_b}, {durability:?}");
+                let dir = temp_dir("partition-torn-group");
+                let durable = durable_through_nine(&dir);
+                let (tail, b_at) = torn_group(&durable, whole_b);
+                let log = log_path(&dir, 0);
+                std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 9, "{case}");
+                assert_eq!(std::fs::read(&log).unwrap(), durable, "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.segment_base_offset, 0, "{case}");
+                assert_eq!(report.segment_path, log, "{case}");
+                assert_eq!(report.cut_file_pos, durable.len() as u64, "{case}");
+                assert_eq!(report.cut_offset, 9, "{case}");
+                assert_eq!(report.cut_bytes, tail.len() as u64, "{case}");
+                assert_eq!(report.saved_bytes, tail.len() as u64, "{case}");
+                assert!(
+                    report.cause.contains("batch CRC mismatch"),
+                    "{case}: {}",
+                    report.cause
+                );
+                let found = whole_b.then_some(IntactBatch {
+                    file_pos: (durable.len() + b_at) as u64,
+                    base_offset: 14,
+                });
+                assert_eq!(report.intact_batch_beyond_cut, found, "{case}");
+                assert!(report.search_complete, "{case}");
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(std::fs::read(&side_file).unwrap(), tail, "{case}");
+                assert_eq!(cut_files(&dir), [side_file.clone()], "{case}");
+                assert_eq!(served_offsets(&part), (0..9).collect::<Vec<_>>(), "{case}");
+                let landed = part.append_batch(three_record_batch()).unwrap();
+                assert_eq!(landed.base_offset, 9, "{case}");
+                assert_eq!(landed.file_pos, durable.len() as u64, "{case}");
+                drop(part);
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}, reopened: {e}"));
+                assert!(part.recovery_report().is_none(), "{case}");
+                assert_eq!(part.log_end_offset(), 12, "{case}");
+                assert!(part.sealed_segments().is_empty(), "{case}");
+                assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>(), "{case}");
+                assert_eq!(std::fs::read(&side_file).unwrap(), tail, "{case}");
+            }
+        }
+    }
+
+    /// The same torn group under watermarks persisted past it: the records
+    /// of A were reported durable, so the damage is below the floor and the
+    /// open refuses, the log left byte for byte and nothing saved beside it.
+    #[test]
+    fn a_torn_group_commit_below_the_persisted_floor_is_refused() {
+        let dir = temp_dir("partition-torn-group-below-floor");
+        let durable = durable_through_nine(&dir);
+        let (tail, _) = torn_group(&durable, true);
+        let log = log_path(&dir, 0);
+        std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+        crate::meta::write_meta(
+            &dir,
+            &crate::meta::PartitionMeta {
+                high_watermark: 14,
+                leader_epoch: 0,
+                leo_hint: 17,
+                committed_offset: Some(14),
+            },
+        )
+        .unwrap();
+        let before = std::fs::read(&log).unwrap();
+
+        match Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8) {
+            Ok(part) => panic!("opened at {} below the floor", part.log_end_offset()),
+            Err(BusError::SegmentCorrupt {
+                file_pos, source, ..
+            }) => {
+                assert_eq!(file_pos, durable.len() as u64);
+                assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), before);
+        assert!(cut_files(&dir).is_empty());
+    }
+
+    /// A tail of nothing but zeros - written, or space the file was extended
+    /// over, as a preallocation that moves the file size leaves - is cut
+    /// with nothing saved: no reader could have served any of it. The cut
+    /// is still reported.
+    #[test]
+    fn a_zero_tail_is_cut_without_a_side_file() {
+        for extended in [false, true] {
+            let case = if extended { "extended" } else { "written" };
+            let dir = temp_dir("partition-zero-tail");
+            let durable = durable_through_nine(&dir);
+            let log = log_path(&dir, 0);
+            let zeros: u64 = if extended { 64 << 20 } else { 256 << 10 };
+            if extended {
+                File::options()
+                    .write(true)
+                    .open(&log)
+                    .unwrap()
+                    .set_len(durable.len() as u64 + zeros)
+                    .unwrap();
+            } else {
+                let tail = vec![0u8; zeros as usize];
+                std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+            }
+
+            let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8)
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(part.log_end_offset(), 9, "{case}");
+            assert_eq!(std::fs::read(&log).unwrap(), durable, "{case}");
+            let report = part.recovery_report().cloned().expect("a cut is reported");
+            assert_eq!(report.cut_file_pos, durable.len() as u64, "{case}");
+            assert_eq!(report.cut_bytes, zeros, "{case}");
+            assert_eq!(report.side_file, None, "{case}");
+            assert_eq!(report.saved_bytes, 0, "{case}");
+            assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
+            assert!(cut_files(&dir).is_empty(), "{case}");
+        }
+    }
+
+    /// The bytes recovery saved from a segment go with that segment,
+    /// whether retention deletes it or a truncate drops it whole; what was
+    /// saved from another segment stays, and does not disturb an open.
+    #[test]
+    fn deleting_a_segment_deletes_the_bytes_recovery_saved_from_it() {
+        use std::io::Write;
+        let torn = vec![0x5A; 100];
+        let append_torn = |log: &Path| {
+            let file = File::options().append(true).open(log).unwrap();
+            (&file).write_all(&torn).unwrap();
+        };
+        let other_cut_file = |dir: &Path, base: u64| {
+            let path = dir.join(format!("{base:020}.log.cut-1-1"));
+            std::fs::write(&path, b"saved earlier").unwrap();
+            path
+        };
+
+        // Retention: segment 0, cut on open, rolls and is deleted.
+        let dir = temp_dir("partition-cut-file-retention");
+        {
+            let part = open_three_batches_per_segment(&dir);
+            for _ in 0..3 {
+                part.append_batch(three_record_batch()).unwrap();
+            }
+            assert!(part.sealed_segments().is_empty());
+        }
+        append_torn(&log_path(&dir, 0));
+        let part = open_three_batches_per_segment(&dir);
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the torn bytes are saved");
+        assert_eq!(std::fs::read(&side_file).unwrap(), torn);
+        part.append_batch(three_record_batch()).unwrap();
+        let sealed: Vec<u64> = part
+            .sealed_segments()
+            .iter()
+            .map(|s| s.base_offset)
+            .collect();
+        assert_eq!(sealed, [0]);
+        let kept = other_cut_file(&dir, 9);
+        part.delete_sealed_segment(0).unwrap();
+        assert!(!log_path(&dir, 0).exists());
+        assert_eq!(cut_files(&dir), [kept]);
+        drop(part);
+
+        // Truncate: active segment 9, cut on open, is dropped by a truncate
+        // into segment 0.
+        let dir = temp_dir("partition-cut-file-truncate");
+        drop(open_with_one_sealed_segment(&dir, HwTracking::Manual));
+        append_torn(&log_path(&dir, 9));
+        let kept = other_cut_file(&dir, 0);
+        let part = open_three_batches_per_segment(&dir);
+        part.set_hw_tracking(HwTracking::Manual);
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the torn bytes are saved");
+        assert_eq!(std::fs::read(&side_file).unwrap(), torn);
+        assert_eq!(part.log_end_offset(), 12);
+        assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+        assert!(!log_path(&dir, 9).exists());
+        assert_eq!(cut_files(&dir), [kept]);
+        assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
     }
 
     /// A rewrite committed but not yet moved into place leaves the old log

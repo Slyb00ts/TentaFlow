@@ -1646,6 +1646,29 @@ mod tests {
         );
     }
 
+    /// Space a file was only extended over is a hole the filesystem
+    /// reports, so the zero test of a legacy preallocated tail costs a call
+    /// instead of reading it: here 64 MiB past one batch leaves no more to
+    /// read than the rest of the batch's own block.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_tail_never_written_is_skipped_without_a_read() {
+        let dir = temp_dir("segment-hole-tail");
+        let first = build_batch(0, 4);
+        let path = log_path(&dir, 0);
+        std::fs::write(&path, &first).unwrap();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let len = first.len() as u64 + (64 << 20);
+        file.set_len(len).unwrap();
+        let regions = data_regions(&file, first.len() as u64, len);
+        let to_read: u64 = regions.iter().map(|(start, end)| end - start).sum();
+        assert!(to_read < 1 << 20, "{regions:?}");
+    }
+
     /// Past a header nothing can be read from, the cut takes everything,
     /// however many search windows it spans, and saves it byte for byte
     /// first. What follows only decides the report: an intact batch further
