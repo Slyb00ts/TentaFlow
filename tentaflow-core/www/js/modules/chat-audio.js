@@ -1,77 +1,13 @@
 // =============================================================================
 // File: modules/chat-audio.js - AudioPipeline (mic VAD + STT + LLM streaming +
 // TTS + barge-in) for Chat audio mode. Owns the user microphone + AudioContext;
-// emits user utterances to chat.js, consumes assistant deltas back, queues TTS
-// sentence-by-sentence. Caller drives the LLM stream subscription itself -
+// emits user utterances to chat.js and plays the TTS audio chunks of the answer
+// gaplessly. Caller drives the LLM stream subscription itself -
 // AudioPipeline does not import ApiBinary so it stays UI-only.
 // =============================================================================
 
-// SentenceBuffer akumuluje tokeny streamingu z LLM i wypluwa kompletne zdania
-// dopiero gdy wykryje sygnal konca (kropka, !, ?, … z whitespace lub EOL z
-// nastepnym duza litera). Skroty (np. tj. dr. mr. inc. itp.) i liczby z
-// kropka (3.14) nie powinny byc rozpoznawane jako koniec zdania - heurystyka
-// na bazie blacklisty + sasiadujacej cyfry. drain() flushuje reszte na koniec
-// streamu (np. zdanie bez konczacej interpunkcji).
 import { PCM_WORKLET_SRC, floatToWav, rmsOf } from '../lib/mic-capture.js';
 import { FaceSpeechAnalyser } from '../lib/face-speech.js';
-
-const SENTENCE_END_RE = /[.!?…]/g;
-const ABBREV_BLOCKLIST = /\b(np|tj|dr|mr|mrs|ms|inc|etc|por|str|vs|ok|tzn|prof|sb|im|tj)$/i;
-const MIN_SENTENCE_CHARS = 4;
-
-export class SentenceBuffer {
-  constructor() {
-    this.buf = '';
-  }
-
-  push(token) {
-    if (typeof token !== 'string' || token.length === 0) return [];
-    this.buf += token;
-    return this._flushSentences();
-  }
-
-  _flushSentences() {
-    const out = [];
-    let lastEnd = 0;
-    SENTENCE_END_RE.lastIndex = 0;
-    let m;
-    while ((m = SENTENCE_END_RE.exec(this.buf)) !== null) {
-      const idx = m.index;
-      const next = this.buf[idx + 1];
-      // Wymagamy whitespace/EOL/EOF za znakiem konca - w przeciwnym razie
-      // mozemy byc w srodku liczby (3.14) albo URLa.
-      if (next !== undefined && !/\s/.test(next)) continue;
-      const before = this.buf.slice(lastEnd, idx);
-      // Nie tnij na skrótach typu „np.", „dr." - sprawdzamy tylko gdy znak to
-      // kropka (skróty z ! lub ? sa pomijalne).
-      if (m[0] === '.' && ABBREV_BLOCKLIST.test(before)) continue;
-      const sentence = this.buf.slice(lastEnd, idx + 1).trim();
-      if (sentence.length >= MIN_SENTENCE_CHARS) {
-        out.push(sentence);
-        lastEnd = idx + 1;
-      }
-    }
-    if (lastEnd > 0) this.buf = this.buf.slice(lastEnd);
-    return out;
-  }
-
-  drain() {
-    const rest = this.buf.trim();
-    this.buf = '';
-    return rest.length >= 1 ? [rest] : [];
-  }
-
-  reset() {
-    this.buf = '';
-  }
-}
-
-// The same split the TTS queue uses, so the transcript shows sentence k while
-// the k-th audio chunk plays.
-export function splitSentences(text) {
-  const buf = new SentenceBuffer();
-  return [...buf.push(String(text || '')), ...buf.drain()];
-}
 
 // Parametry akustyczne. Komentarze WHY:
 // - DEFAULT_RMS_THRESHOLD: 0.012 to RMS dla cichego pokoju z mikrofonem
@@ -134,8 +70,8 @@ export class AudioPipeline {
     this.onUtteranceAudio = opts.onUtteranceAudio || (() => {});
     this.onStateChange = opts.onStateChange || (() => {});
     // Live transcript hooks: the VAD edge (the user started / stopped talking)
-    // and every scheduled TTS chunk with its real audio duration, so the UI can
-    // follow the sentence being spoken without guessing from text length alone.
+    // and every scheduled TTS chunk with its text and real audio duration, so
+    // the UI can follow the words being spoken.
     this.onVadChange = opts.onVadChange || (() => {});
     this.onPlaybackChunk = opts.onPlaybackChunk || (() => {});
     this.onError = opts.onError || (() => {});
@@ -179,8 +115,7 @@ export class AudioPipeline {
     // Barge-in
     this.bargeInSpeechMs = 0;
 
-    // LLM stream + TTS queue
-    this.sentenceBuf = new SentenceBuffer();
+    // TTS queue
     // Surowe chunki audio (WAV bytes) z flow. Planujemy je na osi czasu
     // AudioContext (gapless) zamiast <audio>+onended (zawodne: latencja grafu,
     // niepewny onended -> nakladanie + leak RAF).
@@ -190,7 +125,6 @@ export class AudioPipeline {
     this.ttsNextStartTime = 0; // kursor planowania na audioCtx.currentTime
     this.ttsPumping = false; // serializacja decode'u kolejki
     this.ttsGen = 0; // bump przy stop/barge-in - porzuca chunk dekodowany w locie
-    this.ttsChunkIndex = 0; // kolejnosc chunka w biezacej odpowiedzi (== zdanie w transkrypcie)
     this.ttsGain = null; // master gain (mute speakera) -> analyser -> destination
     this.ttsAbortController = null;
     this.sttAbortController = null;
@@ -286,7 +220,6 @@ export class AudioPipeline {
     this._abortStt();
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
 
     if (this.workletNode) {
@@ -331,7 +264,6 @@ export class AudioPipeline {
     this._abortStt();
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
     this.bargeInAbort();
     this._resetVad();
@@ -344,7 +276,6 @@ export class AudioPipeline {
   interruptBot() {
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
     this.bargeInAbort();
     this._setState(STATES.LISTENING);
@@ -377,7 +308,6 @@ export class AudioPipeline {
       this._abortStt();
       this._stopActiveTts(true);
       this.ttsQueue = [];
-      this.sentenceBuf.reset();
       this.streamComplete = false;
       this._resetVad();
       this.faceHandle.setListenAmplitude(0);
@@ -422,12 +352,13 @@ export class AudioPipeline {
   // playAudioChunk dla każdego audio chunka i finishResponse na końcu stream'u.
   // Tekst trafia do bąbla po stronie chat.js, nie tutaj.
 
-  playAudioChunk(bytes, mime) {
+  // `text` is the slice of the answer the chunk speaks; the transcript follows it.
+  playAudioChunk(bytes, mime, text) {
     if (!bytes || bytes.length === 0) return;
     if (this.state === STATES.THINKING || this.state === STATES.TRANSCRIBING) {
       this._setState(STATES.SPEAKING);
     }
-    this._enqueueAudio({ bytes, mime: mime || 'audio/wav' });
+    this._enqueueAudio({ bytes, mime: mime || 'audio/wav', text: text || '' });
   }
 
   finishResponse() {
@@ -625,7 +556,6 @@ export class AudioPipeline {
     const wav = floatToWav(merged, this.frameSampleRate, 16000);
     this._setState(STATES.THINKING);
     this.streamComplete = false;
-    this.ttsChunkIndex = 0;
     this.onUtteranceAudio(wav, this.frameSampleRate >= 16000 ? 16000 : this.frameSampleRate);
   }
 
@@ -756,11 +686,10 @@ export class AudioPipeline {
         this.ttsNextStartTime = startAt + audioBuffer.duration;
         this.ttsSources.add(src);
         this.onPlaybackChunk({
-          index: this.ttsChunkIndex,
+          text: item.text,
           startsInMs: Math.max(0, (startAt - now) * 1000),
           durationMs: audioBuffer.duration * 1000,
         });
-        this.ttsChunkIndex += 1;
 
         this._setState(STATES.SPEAKING);
         this._startTtsAmpRaf();
@@ -796,7 +725,6 @@ export class AudioPipeline {
 
   _stopActiveTts(_drop) {
     this.ttsGen = (this.ttsGen + 1) | 0;
-    this.ttsChunkIndex = 0;
     if (this.ttsAbortController) {
       try { this.ttsAbortController.abort(); } catch { /* ignore */ }
       this.ttsAbortController = null;

@@ -1,0 +1,22 @@
+/* =============================================================================
+ * File: css/rules-cells.css
+ * Description: Rules screen styles for what a tf-table draws inside its shadow
+ * root, where rules.css does not reach. Linked with data-shadow-scope
+ * (js/components/shared-styles.js), so it never joins the document cascade.
+ * ========================================================================== */
+
+.rules-from-to { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rules-tok {
+  display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+  vertical-align: middle; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px;
+  background: var(--tf-bg-input, var(--bg-input)); border: 1px solid var(--tf-border, var(--border));
+  border-radius: 5px; padding: 1px 6px;
+}
+.rules-from-to .rules-tok:first-child { min-width: 0; flex: 0 1 auto; }
+.rules-from-to > :last-child { flex: none; max-width: 160px; }
+.rules-arrow { flex: none; width: 13px; height: 13px; color: var(--tf-text-3, var(--text-3)); }
+.rules-empty-target { font-size: 11.5px; font-style: italic; color: var(--tf-text-3, var(--text-3)); }
+/* An inactive rule fades, but its switch and buttons stay readable. */
+tr.rules-row--off .rules-from-to,
+tr.rules-row--off .tf-table__cell-sub,
+tr.rules-row--off tf-chip { opacity: .45; }

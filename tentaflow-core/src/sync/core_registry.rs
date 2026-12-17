@@ -41,6 +41,8 @@ pub enum CoreSyncResourceKind {
     ResourcePermission,
     FlowVersion,
     PiiRule,
+    SttCorrection,
+    TtsReadingRule,
     ComplianceDataCategory,
     ComplianceProcessingActivity,
     ComplianceLegalBasis,
@@ -606,6 +608,27 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "pii",
+    },
+    // Speech text rules: STT corrections and TTS reading rules. One rule set
+    // for the whole mesh, edited by admins on any node, so both are LWW. The
+    // usage counter of a correction is node-local and is not a field here.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::SttCorrection,
+        table_name: "stt_corrections",
+        resource_type: "core.stt_correction",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "speech",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::TtsReadingRule,
+        table_name: "tts_cleaning_rules",
+        resource_type: "core.tts_reading_rule",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "speech",
     },
     // Compliance config (GDPR/RODO catalog). Seeded per-org and editable by
     // org_admin/dpo on any node, so each table is LWW. Runtime AI-audit event

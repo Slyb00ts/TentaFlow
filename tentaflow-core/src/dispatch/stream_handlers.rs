@@ -524,6 +524,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                         mime: a.mime,
                         sample_rate: a.sample_rate,
                         bytes: a.bytes_delta,
+                        text: a.text,
                     }
                 }
                 Err(e) => {

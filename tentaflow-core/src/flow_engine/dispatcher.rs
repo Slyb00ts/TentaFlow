@@ -2631,6 +2631,7 @@ fn wrap_blocking_as_stream(
                     mime,
                     sample_rate,
                     finish_reason: Some(finish),
+                    text: None,
                 }))
             }
             other => {

@@ -39,6 +39,27 @@ const SENTENCE_TERMINATORS: &[char] = &['.', '!', '?', '…', ';', '\n'];
 /// Maks znaków bufora przed forced flush gdy zdanie nie ma terminatora.
 const DEFAULT_MAX_BUFFER_CHARS: usize = 1000;
 
+/// Byte length of the longest prefix of `buffer` that ends a sentence: a
+/// terminator followed by whitespace, or a newline. A terminator with nothing
+/// after it yet is not an end: model tokens cut "mamom.pl" or "3.14" after the
+/// dot, and synthesizing at that point spoke half a word in each chunk.
+fn sentence_prefix_len(buffer: &str) -> usize {
+    let mut end = 0;
+    let mut chars = buffer.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\n' {
+            end = i + 1;
+        } else if SENTENCE_TERMINATORS.contains(&c) {
+            if let Some(&(_, next)) = chars.peek() {
+                if next.is_whitespace() {
+                    end = i + c.len_utf8();
+                }
+            }
+        }
+    }
+    end
+}
+
 pub struct TtsNodeAdapter;
 
 impl TtsNodeAdapter {
@@ -160,9 +181,10 @@ impl NodeAdapter for TtsNodeAdapter {
             }
         };
 
+        let language = Self::pick_optional_str(node, envelope, "language");
         let cleaned = ctx
             .tts_cleaning
-            .clean(&text)
+            .clean(&text, language.as_deref())
             .await
             .map_err(|e| anyhow!("tts adapter cleaning: {e}"))?;
 
@@ -171,7 +193,7 @@ impl NodeAdapter for TtsNodeAdapter {
             text: cleaned,
             voice: Self::pick_optional_str(node, envelope, "voice"),
             format: Self::pick_optional_str(node, envelope, "format"),
-            language: Self::pick_optional_str(node, envelope, "language"),
+            language,
             speed: Self::pick_optional_f32(node, envelope, "speed"),
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
@@ -382,6 +404,7 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
                                     mime: format.clone().unwrap_or_else(|| "audio/wav".into()),
                                     sample_rate: None,
                                     finish_reason: Some(FinishReason::Stop),
+                                    text: None,
                                 };
                                 return Some((
                                     Ok(EnvelopeDelta::Audio(final_chunk)),
@@ -395,14 +418,16 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
                                 let idx = chunk.choice_index;
                                 let buffer = buffers.entry(idx).or_default();
                                 buffer.push_str(&chunk.text_delta);
-                                let has_terminator = chunk
-                                    .text_delta
-                                    .chars()
-                                    .any(|c| SENTENCE_TERMINATORS.contains(&c));
                                 let over_cap = buffer.len() >= max_chars;
                                 let has_finish = chunk.finish_reason.is_some();
-                                if has_terminator || over_cap || has_finish {
-                                    let drained = std::mem::take(buffer);
+                                let ready = if over_cap || has_finish {
+                                    buffer.len()
+                                } else {
+                                    sentence_prefix_len(buffer)
+                                };
+                                if ready > 0 {
+                                    let rest = buffer.split_off(ready);
+                                    let drained = std::mem::replace(buffer, rest);
                                     if drained.is_empty() {
                                         continue;
                                     }
@@ -498,7 +523,7 @@ async fn synthesize_chunk(
         return Ok(None);
     }
     let cleaned = cleaning
-        .clean(text)
+        .clean(text, language.as_deref())
         .await
         .map_err(|e| anyhow!("tts streaming cleaning: {e}"))?;
     if cleaned.trim().is_empty() {
@@ -538,5 +563,21 @@ async fn synthesize_chunk(
         } else {
             None
         },
+        text: Some(text.to_string()),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sentence_prefix_len;
+
+    /// A dot the model's tokens put at the end of a delta inside a word
+    /// ("Mamy-mamom." + "pl") was spoken as two halves in two audio chunks.
+    #[test]
+    fn a_sentence_ends_only_where_whitespace_follows_its_terminator() {
+        assert_eq!(sentence_prefix_len("Strona Mamy-mamom."), 0);
+        let text = "Strona Mamy-mamom.pl, ok. Dalej";
+        assert_eq!(&text[..sentence_prefix_len(text)], "Strona Mamy-mamom.pl, ok.");
+        assert_eq!(sentence_prefix_len("Lista:\n- jeden"), "Lista:\n".len());
+    }
 }

@@ -182,20 +182,6 @@ fn row_to_pii_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbPiiRule> {
     })
 }
 
-/// Mapowanie wiersza na DbFastPathPattern
-fn row_to_fast_path_pattern(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbFastPathPattern> {
-    Ok(DbFastPathPattern {
-        id: row.get(0)?,
-        module: row.get(1)?,
-        pattern_type: row.get(2)?,
-        pattern: row.get(3)?,
-        match_type: row.get(4)?,
-        result_json: row.get(5)?,
-        is_active: row.get(6)?,
-        priority: row.get(7)?,
-    })
-}
-
 /// Mapowanie wiersza na DbTtsCleaningRule
 fn row_to_tts_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbTtsCleaningRule> {
     Ok(DbTtsCleaningRule {
@@ -206,6 +192,9 @@ fn row_to_tts_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbTtsCleaningRul
         language: row.get(4)?,
         is_active: row.get(5)?,
         priority: row.get(6)?,
+        match_mode: row.get(7)?,
+        case_insensitive: row.get(8)?,
+        description: row.get(9)?,
     })
 }
 
@@ -6382,6 +6371,32 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     emitted += 1;
                 }
             }
+            K::SttCorrection => {
+                for row in select_stt_corrections(&tx)? {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        row.id.clone(),
+                        Insert,
+                        stt_correction_changed_fields(&stt_write_of(&row)),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+            }
+            K::TtsReadingRule => {
+                for row in select_tts_rules(&tx)? {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        row.id.clone(),
+                        Insert,
+                        tts_rule_changed_fields(&tts_write_of(&row)),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+            }
             K::ComplianceDataCategory => {
                 let mut stmt = tx.prepare(
                     "SELECT category_id, org_id, slug, name_translations, description_translations, \
@@ -11616,112 +11631,39 @@ pub fn list_model_pricing(
     Ok(rows)
 }
 
-// --- Fast Path Patterns ---
-
-const FAST_PATH_COLS: &str =
-    "id, module, pattern_type, pattern, match_type, result_json, is_active, priority";
-
-pub fn list_fast_path_patterns(
-    pool: &DbPool,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns ORDER BY module, priority DESC LIMIT ?1 OFFSET ?2",
-        FAST_PATH_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![limit, offset], row_to_fast_path_pattern)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-pub fn list_fast_path_patterns_by_module(
-    pool: &DbPool,
-    module: &str,
-) -> Result<Vec<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns WHERE module = ?1 AND is_active = 1 ORDER BY priority DESC", FAST_PATH_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![module], row_to_fast_path_pattern)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-pub fn get_fast_path_pattern(pool: &DbPool, id: i64) -> Result<Option<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns WHERE id = ?1",
-        FAST_PATH_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![id], row_to_fast_path_pattern)
-        .optional()?;
-    Ok(result)
-}
-
-pub fn create_fast_path_pattern(
-    pool: &DbPool,
-    module: &str,
-    pattern_type: &str,
-    pattern: &str,
-    match_type: &str,
-    result_json: &str,
-    priority: i64,
-) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO fast_path_patterns (module, pattern_type, pattern, match_type, result_json, priority) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![module, pattern_type, pattern, match_type, result_json, priority],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-pub fn update_fast_path_pattern(pool: &DbPool, params: &UpdateFastPathPattern<'_>) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE fast_path_patterns SET module = ?2, pattern_type = ?3, pattern = ?4, match_type = ?5, result_json = ?6, is_active = ?7, priority = ?8 WHERE id = ?1",
-        rusqlite::params![params.id, params.module, params.pattern_type, params.pattern, params.match_type, params.result_json, params.is_active, params.priority],
-    )?;
-    Ok(())
-}
-
-pub fn delete_fast_path_pattern(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM fast_path_patterns WHERE id = ?1",
-        rusqlite::params![id],
-    )?;
-    Ok(())
-}
-
 // --- TTS Cleaning Rules ---
 
-const TTS_RULE_COLS: &str = "id, rule_type, pattern, replacement, language, is_active, priority";
+const TTS_RULE_COLS: &str = "id, rule_type, pattern, replacement, language, is_active, priority, match_mode, case_insensitive, description";
 
-pub fn list_tts_cleaning_rules(
-    pool: &DbPool,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<DbTtsCleaningRule>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules ORDER BY priority LIMIT ?1 OFFSET ?2",
-        TTS_RULE_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![limit, offset], row_to_tts_rule)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
+/// Replicated field set of a `tts_cleaning_rules` row.
+fn tts_rule_changed_fields(
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
+    use crate::sync::ledger::FieldValue;
+    let mut fields = BTreeMap::new();
+    fields.insert("rule_type".to_string(), field_string(rule.rule_type));
+    fields.insert("pattern".to_string(), field_string(rule.pattern));
+    fields.insert("replacement".to_string(), field_string(rule.replacement));
+    fields.insert("match_mode".to_string(), field_string(rule.match_mode));
+    fields.insert(
+        "case_insensitive".to_string(),
+        FieldValue::Bool(rule.case_insensitive),
+    );
+    fields.insert("language".to_string(), field_string(rule.language));
+    fields.insert(
+        "description".to_string(),
+        field_optional_string(rule.description),
+    );
+    fields.insert("priority".to_string(), FieldValue::I64(rule.priority));
+    fields.insert("is_active".to_string(), FieldValue::Bool(rule.is_active));
+    fields
 }
 
-pub fn list_tts_cleaning_rules_active(pool: &DbPool) -> Result<Vec<DbTtsCleaningRule>> {
+/// Every rule, in the order the cleaner applies them (highest priority first).
+pub fn list_tts_cleaning_rules(pool: &DbPool) -> Result<Vec<DbTtsCleaningRule>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules WHERE is_active = 1 ORDER BY priority",
+        "SELECT {} FROM tts_cleaning_rules ORDER BY priority DESC, id",
         TTS_RULE_COLS
     ))?;
     let rows = stmt
@@ -11730,49 +11672,348 @@ pub fn list_tts_cleaning_rules_active(pool: &DbPool) -> Result<Vec<DbTtsCleaning
     Ok(rows)
 }
 
-pub fn get_tts_cleaning_rule(pool: &DbPool, id: i64) -> Result<Option<DbTtsCleaningRule>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules WHERE id = ?1",
-        TTS_RULE_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![id], row_to_tts_rule)
-        .optional()?;
-    Ok(result)
+/// Another rule of the same type already reading this text. The table has no
+/// UNIQUE index on purpose: two nodes adding the same rule at once must both
+/// replicate (a duplicate is harmless), so the check lives on the write path.
+fn tts_rule_duplicate(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<bool> {
+    Ok(tx
+        .query_row(
+            "SELECT 1 FROM tts_cleaning_rules WHERE rule_type = ?1 AND pattern = ?2 AND id <> ?3",
+            rusqlite::params![rule.rule_type, rule.pattern, id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
+/// Returns `None` when a rule of the same type already has this pattern.
 pub fn create_tts_cleaning_rule(
     pool: &DbPool,
-    rule_type: &str,
-    pattern: &str,
-    replacement: Option<&str>,
-    language: &str,
-    priority: i64,
-) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO tts_cleaning_rules (rule_type, pattern, replacement, language, priority) VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![rule_type, pattern, replacement, language, priority],
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<Option<String>> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    if tts_rule_duplicate(&tx, &id, rule)? {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO tts_cleaning_rules (id, rule_type, pattern, replacement, match_mode, case_insensitive, language, description, priority, is_active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![id, rule.rule_type, rule.pattern, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
     )?;
-    Ok(conn.last_insert_rowid())
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id.clone(),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        tts_rule_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(Some(id))
 }
 
-pub fn update_tts_cleaning_rule(pool: &DbPool, params: &UpdateTtsCleaningRule<'_>) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE tts_cleaning_rules SET rule_type = ?2, pattern = ?3, replacement = ?4, language = ?5, is_active = ?6, priority = ?7 WHERE id = ?1",
-        rusqlite::params![params.id, params.rule_type, params.pattern, params.replacement, params.language, params.is_active, params.priority],
-    )?;
-    Ok(())
+/// What an update of a speech rule found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleUpdate {
+    Saved,
+    NotFound,
+    Duplicate,
 }
 
-pub fn delete_tts_cleaning_rule(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
+pub fn update_tts_cleaning_rule(
+    pool: &DbPool,
+    id: &str,
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<RuleUpdate> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    if tts_rule_duplicate(&tx, id, rule)? {
+        return Ok(RuleUpdate::Duplicate);
+    }
+    let changed = tx.execute(
+        "UPDATE tts_cleaning_rules SET rule_type = ?2, pattern = ?3, replacement = ?4, match_mode = ?5, case_insensitive = ?6, language = ?7, description = ?8, priority = ?9, is_active = ?10 WHERE id = ?1",
+        rusqlite::params![id, rule.rule_type, rule.pattern, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
+    )?;
+    if changed == 0 {
+        return Ok(RuleUpdate::NotFound);
+    }
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id.to_string(),
+        crate::sync::runtime::SqlWriteAction::Update,
+        tts_rule_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(RuleUpdate::Saved)
+}
+
+pub fn delete_tts_cleaning_rule(pool: &DbPool, id: &str) -> Result<bool> {
+    delete_speech_rule(
+        pool,
         "DELETE FROM tts_cleaning_rules WHERE id = ?1",
-        rusqlite::params![id],
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id,
+    )
+}
+
+fn delete_speech_rule(
+    pool: &DbPool,
+    sql: &str,
+    kind: crate::sync::core_registry::CoreSyncResourceKind,
+    id: &str,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(sql, rusqlite::params![id])?;
+    if changed > 0 {
+        let mut fields = BTreeMap::new();
+        fields.insert("id".to_string(), field_string(id));
+        record_core_capture_tx(
+            &tx,
+            kind,
+            id.to_string(),
+            crate::sync::runtime::SqlWriteAction::Delete,
+            fields,
+            None,
+        )?;
+    }
+    tx.commit()?;
+    Ok(changed > 0)
+}
+
+// --- STT Corrections ---
+
+const STT_CORRECTION_COLS: &str = "id, heard, replacement, match_mode, case_insensitive, language, description, priority, is_active, use_count, last_used_at";
+
+/// Replicated field set of an `stt_corrections` row. The usage counter and
+/// its timestamp are what THIS node transcribed, so they never travel.
+fn stt_correction_changed_fields(
+    rule: &SttCorrectionWrite<'_>,
+) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
+    use crate::sync::ledger::FieldValue;
+    let mut fields = BTreeMap::new();
+    fields.insert("heard".to_string(), field_string(rule.heard));
+    fields.insert("replacement".to_string(), field_string(rule.replacement));
+    fields.insert("match_mode".to_string(), field_string(rule.match_mode));
+    fields.insert(
+        "case_insensitive".to_string(),
+        FieldValue::Bool(rule.case_insensitive),
+    );
+    fields.insert("language".to_string(), field_string(rule.language));
+    fields.insert(
+        "description".to_string(),
+        field_optional_string(rule.description),
+    );
+    fields.insert("priority".to_string(), FieldValue::I64(rule.priority));
+    fields.insert("is_active".to_string(), FieldValue::Bool(rule.is_active));
+    fields
+}
+
+fn row_to_stt_correction(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbSttCorrection> {
+    Ok(DbSttCorrection {
+        id: row.get(0)?,
+        heard: row.get(1)?,
+        replacement: row.get(2)?,
+        match_mode: row.get(3)?,
+        case_insensitive: row.get(4)?,
+        language: row.get(5)?,
+        description: row.get(6)?,
+        priority: row.get(7)?,
+        is_active: row.get(8)?,
+        use_count: row.get(9)?,
+        last_used_at: row.get(10)?,
+    })
+}
+
+/// Every correction, in the order they are applied (highest priority first).
+pub fn list_stt_corrections(pool: &DbPool) -> Result<Vec<DbSttCorrection>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {} FROM stt_corrections ORDER BY priority DESC, created_at, id",
+        STT_CORRECTION_COLS
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_stt_correction)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn create_stt_correction(pool: &DbPool, rule: &SttCorrectionWrite<'_>) -> Result<String> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO stt_corrections (id, heard, replacement, match_mode, case_insensitive, language, description, priority, is_active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![id, rule.heard, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
     )?;
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+        id.clone(),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        stt_correction_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Returns false when no correction has `id`.
+pub fn update_stt_correction(
+    pool: &DbPool,
+    id: &str,
+    rule: &SttCorrectionWrite<'_>,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE stt_corrections SET heard = ?2, replacement = ?3, match_mode = ?4, case_insensitive = ?5, language = ?6, description = ?7, priority = ?8, is_active = ?9, updated_at = datetime('now') WHERE id = ?1",
+        rusqlite::params![id, rule.heard, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
+    )?;
+    if changed > 0 {
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+            id.to_string(),
+            crate::sync::runtime::SqlWriteAction::Update,
+            stt_correction_changed_fields(rule),
+            None,
+        )?;
+    }
+    tx.commit()?;
+    Ok(changed > 0)
+}
+
+pub fn delete_stt_correction(pool: &DbPool, id: &str) -> Result<bool> {
+    delete_speech_rule(
+        pool,
+        "DELETE FROM stt_corrections WHERE id = ?1",
+        crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+        id,
+    )
+}
+
+/// Settings key marking that the speech rules written before they replicated
+/// were captured.
+const SPEECH_RULES_LEDGER_BACKFILL_KEY: &str = "speech_rules_ledger_backfill";
+
+/// One-shot capture of the STT corrections and TTS reading rules an upgraded
+/// node already holds, so they reach its peers. A factory TTS rule still
+/// equal to what migration 231 wrote is skipped: every node has that same row
+/// under the same id, and capturing it again at upgrade time would let a late
+/// upgrader overwrite a peer's newer edit of it.
+pub fn backfill_speech_rule_captures(pool: &DbPool) -> Result<usize> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let done: Option<String> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            rusqlite::params![SPEECH_RULES_LEDGER_BACKFILL_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if done.is_some() {
+        return Ok(0);
+    }
+    let mut emitted = 0usize;
+    for row in select_stt_corrections(&tx)? {
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+            row.id.clone(),
+            crate::sync::runtime::SqlWriteAction::Insert,
+            stt_correction_changed_fields(&stt_write_of(&row)),
+            None,
+        )?;
+        emitted += 1;
+    }
+    for row in select_tts_rules(&tx)? {
+        if crate::db::migrations::is_factory_tts_rule(&row) {
+            continue;
+        }
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+            row.id.clone(),
+            crate::sync::runtime::SqlWriteAction::Insert,
+            tts_rule_changed_fields(&tts_write_of(&row)),
+            None,
+        )?;
+        emitted += 1;
+    }
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')",
+        rusqlite::params![SPEECH_RULES_LEDGER_BACKFILL_KEY],
+    )?;
+    tx.commit()?;
+    Ok(emitted)
+}
+
+fn select_stt_corrections(tx: &rusqlite::Transaction<'_>) -> Result<Vec<DbSttCorrection>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {STT_CORRECTION_COLS} FROM stt_corrections"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_stt_correction)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn select_tts_rules(tx: &rusqlite::Transaction<'_>) -> Result<Vec<DbTtsCleaningRule>> {
+    let mut stmt = tx.prepare(&format!("SELECT {TTS_RULE_COLS} FROM tts_cleaning_rules"))?;
+    let rows = stmt
+        .query_map([], row_to_tts_rule)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn stt_write_of(row: &DbSttCorrection) -> SttCorrectionWrite<'_> {
+    SttCorrectionWrite {
+        heard: &row.heard,
+        replacement: &row.replacement,
+        match_mode: &row.match_mode,
+        case_insensitive: row.case_insensitive,
+        language: &row.language,
+        description: row.description.as_deref(),
+        priority: row.priority,
+        is_active: row.is_active,
+    }
+}
+
+fn tts_write_of(row: &DbTtsCleaningRule) -> TtsCleaningRuleWrite<'_> {
+    TtsCleaningRuleWrite {
+        rule_type: &row.rule_type,
+        pattern: &row.pattern,
+        replacement: row.replacement.as_deref().unwrap_or(""),
+        match_mode: &row.match_mode,
+        case_insensitive: row.case_insensitive,
+        language: &row.language,
+        description: row.description.as_deref(),
+        priority: row.priority,
+        is_active: row.is_active,
+    }
+}
+
+/// Adds the hits of one transcription to each correction's usage counter.
+pub fn record_stt_correction_hits(pool: &DbPool, hits: &[(String, u64)]) -> Result<()> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE stt_corrections SET use_count = use_count + ?2, last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1",
+        )?;
+        for (id, count) in hits {
+            stmt.execute(rusqlite::params![id, *count as i64])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 

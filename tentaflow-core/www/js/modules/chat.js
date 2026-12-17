@@ -934,7 +934,7 @@ function sendVoiceUtterance(wav, sampleRate) {
           conv.updatedAt = Date.now();
           onStreamTick();
         } else if (body._variant === 'FlowInvokeChunkBody.Audio') {
-          audioPipeline?.playAudioChunk(body.bytes, body.mime);
+          audioPipeline?.playAudioChunk(body.bytes, body.mime, body.text);
         }
       },
       onEnd: (end) => {

@@ -34,7 +34,6 @@ pub mod org_history;
 pub mod org_structure;
 pub mod org_structure_cover;
 pub mod org_structure_handover;
-pub mod pii;
 pub mod profiling;
 pub mod processes;
 pub mod project_studio;
@@ -47,6 +46,7 @@ pub mod storage;
 pub mod stream;
 pub mod tentanas;
 pub mod tentavm;
+pub mod text_rules;
 pub mod tentaquant;
 pub mod token_usage;
 pub mod types;
@@ -388,7 +388,6 @@ pub use message_body::{
     DeploymentSummary,
     EngineRecommendRequest,
     EngineRecommendResponse,
-    FastPathPattern,
     FlowCreateRequest,
     FlowDetail,
     FlowExecutionSummary,
@@ -693,7 +692,6 @@ pub use message_body::{
     NimContainerEntry,
     OrganizationInfo,
     PermissionEntry,
-    PiiRule,
     PromptDetail,
     PromptSummary,
     ProtocolError,
@@ -823,7 +821,6 @@ pub use message_body::{
     TranslatePayload,
     TranslateRequest,
     TranslateResponse,
-    TtsRule,
     UserInfo,
     UserOAuthAccountRow,
     UsersListResponse,
@@ -869,7 +866,9 @@ pub use model_metrics::{
     ModelMetricsFilterWire, ModelMetricsPayload, ModelMetricsRowWire, ModelNodeServiceRowWire,
     ModelPricingWire,
 };
-pub use pii::PiiRulePayload;
+pub use text_rules::{
+    PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,
+};
 pub use profiling::{
     ClockSamples, CollectorRunInfo, CollectorStatus, CounterKind, DriftReport, EventCategory,
     EventPayload, Frame, GpuTargets, GpuVendor, PowerDomain, ProfileReportV2, ProfileScope,

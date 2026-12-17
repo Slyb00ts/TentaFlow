@@ -271,6 +271,14 @@ fn init_sync_ledger(db: &DbPool, mesh_security: &Arc<MeshSecurity>) {
         Ok(_) => {}
         Err(e) => error!("Sync Ledger model alias backfill failed: {}", e),
     }
+    match db::repository::backfill_speech_rule_captures(db) {
+        Ok(captured) if captured > 0 => info!(
+            "Sync Ledger captured {} speech rules that predate their replication",
+            captured
+        ),
+        Ok(_) => {}
+        Err(e) => error!("Sync Ledger speech rule backfill failed: {}", e),
+    }
     match crate::sync::core_capture::drain_pending_core_captures(db, 1000) {
         Ok(drained) => info!("Sync Ledger drained {} pending core captures", drained),
         Err(e) => error!("Sync Ledger core capture drain failed: {}", e),
