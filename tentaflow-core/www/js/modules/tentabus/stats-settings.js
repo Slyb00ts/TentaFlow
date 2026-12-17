@@ -9,6 +9,7 @@ import { I18n } from '/js/i18n.js';
 import { patchHtml, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes } from '/js/modules/tentabus/format.js';
 import { openChangeWindow } from '/js/modules/tentabus/windows.js';
+import { missingNodeLine } from '/js/modules/tentabus/stats-model.js';
 import { namesTaken, TC } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-select.js';
@@ -123,7 +124,7 @@ function healthHtml(settings, ctx) {
   if (settings.storage !== 'postgres') return '';
   const nodes = settings.nodes || [];
   const problems = nodes.flatMap((n) => (n.alarms || []).map((a) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${ctx.alarmText(a)}`));
-  for (const n of settings.nodesMissing || []) problems.push(`${n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '-'}: ${T(`stats.node_missing.${n.reason || 'unreachable'}`)}`);
+  for (const n of settings.nodesMissing || []) problems.push(missingNodeLine(n, n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '-', T));
   if (problems.length) return `<tf-alert tone="warning" title="${escapeAttr(S('health_bad'))}" message="${escapeAttr(problems.join(' '))}"></tf-alert>`;
   const backlog = nodes.reduce((sum, n) => sum + Number(n.backlogRows), 0);
   return `<tf-alert tone="success" title="${escapeAttr(S('health_ok'))}" message="${escapeAttr(S('health_ok_text', { count: fmtCount(backlog), n: backlog }))}"></tf-alert>`;

@@ -800,6 +800,8 @@ fn node_wire(
         node_id: node_id.to_string(),
         node_label: labels.get(node_id).cloned().unwrap_or_default(),
         reason,
+        peer_version: None,
+        required_version: None,
     }
 }
 
@@ -812,7 +814,16 @@ fn missing_wire(
     missing
         .iter()
         .filter(|m| asked.is_empty() || asked.contains(&m.node_id))
-        .map(|m| node_wire(&m.node_id, labels, Some(m.reason.clone())))
+        .map(|m| {
+            let mut wire = node_wire(&m.node_id, labels, Some(m.reason.clone()));
+            // A node that refused the question for its version says which
+            // one it speaks: the GUI names the node to update.
+            if let Some(version) = m.version {
+                wire.peer_version = Some(version);
+                wire.required_version = Some(crate::metrics::traffic::cluster::WIRE_VERSION);
+            }
+            wire
+        })
         .collect()
 }
 
@@ -927,11 +938,11 @@ fn unknown_membership(access: &Access, (from_ms, to_ms): (i64, i64)) -> BusStats
         from_ms,
         to_ms,
         history: "nodes".to_string(),
-        nodes_missing: vec![StatsNodeWire {
-            node_id: String::new(),
-            node_label: String::new(),
-            reason: Some("membership_unknown".to_string()),
-        }],
+        nodes_missing: vec![node_wire(
+            "",
+            &HashMap::new(),
+            Some("membership_unknown".to_string()),
+        )],
         topics_visible: access.topics_visible,
         topics_total: access.topics_total,
         error: Some("membership_unknown".to_string()),
@@ -974,13 +985,7 @@ fn second_round(
             Some(second)
         }
         Err(reason) => {
-            add_missing(
-                &mut first.nodes_missing,
-                vec![NodeMissing {
-                    node_id: String::new(),
-                    reason: reason.to_string(),
-                }],
-            );
+            add_missing(&mut first.nodes_missing, vec![NodeMissing::new("", reason)]);
             first
                 .traffic_error
                 .get_or_insert_with(|| reason.to_string());
@@ -1345,11 +1350,11 @@ async fn settings_answer(
         cancel: CancellationToken::new(),
     };
     let Ok(answer) = g.svc.stats_cluster_query(ctx.state.db.clone(), asked).await else {
-        view.nodes_missing = vec![StatsNodeWire {
-            node_id: String::new(),
-            node_label: String::new(),
-            reason: Some("membership_unknown".to_string()),
-        }];
+        view.nodes_missing = vec![node_wire(
+            "",
+            &HashMap::new(),
+            Some("membership_unknown".to_string()),
+        )];
         return Ok(view);
     };
     let labels = labels_of(ctx, &answer);
@@ -1775,13 +1780,7 @@ async fn cluster_rates(
             )
             .await;
         let Ok(answer) = answer else {
-            return (
-                None,
-                vec![NodeMissing {
-                    node_id: String::new(),
-                    reason: "membership_unknown".to_string(),
-                }],
-            );
+            return (None, vec![NodeMissing::new("", "membership_unknown")]);
         };
         for rate in answer.rates {
             rates.insert(rate.topic, (rate.records_per_s, rate.bytes_per_s));
@@ -3345,10 +3344,7 @@ mod tests {
             nodes_answered: parts(answered),
             nodes_missing: missing
                 .iter()
-                .map(|node| NodeMissing {
-                    node_id: node.to_string(),
-                    reason: "no_answer".to_string(),
-                })
+                .map(|node| NodeMissing::new(*node, "no_answer"))
                 .collect(),
             rates: Vec::new(),
             bridges: Vec::new(),
