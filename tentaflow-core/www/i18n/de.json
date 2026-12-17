@@ -15259,6 +15259,8 @@
         "max": "Max. Dauer"
       },
       "incomplete": "unvollständig",
+      "sizes": "Die mittlere Größe zählt jede erfasste Veröffentlichung, auch abgelehnte (Bytes durch Datensätze). Maximum, p50 und p95 betreffen nur angenommene Datensätze.",
+      "sizes_marker": "* Mittelwert über dem Maximum: Die Zeile hat abgelehnte Veröffentlichungen, die größer sind als die angenommenen, der Mittelwert ist also kein Fehler.",
       "total": "Gesamt",
       "steps_title": "Ablaufschritte: {name}",
       "empty_title": "Keine Daten in diesem Zeitraum",
@@ -15287,6 +15289,7 @@
         "file_name": "Dateiname",
         "preview": "Vorschau der ersten Zeilen",
         "units": "Zeiten in Millisekunden, Größen in KB und Bytes. Beim Semikolon stehen die Zahlen mit Dezimalkomma.",
+        "sizes": "Größe Ø KB sind die Bytes aller erfassten Veröffentlichungen, auch abgelehnter, geteilt durch ihre Anzahl. Größe max., p50 und p95 betreffen nur angenommene Datensätze, daher kann der Mittelwert das Maximum übersteigen.",
         "zabbix": "Zur Überwachung nutze Zabbix.",
         "download": "Herunterladen",
         "semicolon": "Semikolon (;)",

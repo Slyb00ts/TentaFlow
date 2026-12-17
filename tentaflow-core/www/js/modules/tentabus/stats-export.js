@@ -50,6 +50,7 @@ export function openStatsExport({ answer, filters, instanceLabel, names, nodeNam
       <div class="tb-stats-label">${escapeHtml(S('preview'))}</div>
       <pre class="tb-stats-preview" data-role="preview"></pre>
       <div class="tb-stats-note">${escapeHtml(S('units'))}</div>
+      <div class="tb-stats-note">${escapeHtml(S('sizes'))}</div>
       <div class="tb-stats-note" data-role="source" role="status"></div>
       <div data-role="error"></div>
     </div>

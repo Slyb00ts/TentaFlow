@@ -15259,6 +15259,8 @@
         "max": "Max time"
       },
       "incomplete": "incomplete",
+      "sizes": "The average size counts every publish counted, refused ones included (bytes over records). Max, p50 and p95 cover accepted records only.",
+      "sizes_marker": "* Average above max: the row has refused publishes larger than the accepted ones, so the average is not an error.",
       "total": "Total",
       "steps_title": "Flow steps: {name}",
       "empty_title": "No data in this period",
@@ -15287,6 +15289,7 @@
         "file_name": "File name",
         "preview": "Preview of the first rows",
         "units": "Times are in milliseconds, sizes in KB and bytes. With a semicolon the numbers use a decimal comma.",
+        "sizes": "Size avg KB is the bytes of every publish counted, refused ones included, divided by their number. Size max, p50 and p95 cover accepted records only, so the average can exceed the maximum.",
         "zabbix": "For monitoring use Zabbix.",
         "download": "Download",
         "semicolon": "Semicolon (;)",
