@@ -1818,9 +1818,13 @@ Node, który nie prowadzi partycji trasy, nie zwiększa jej liczników. Obraz ca
 siatki to suma po nodach, którą Zabbix liczy per host.
 
 Wyzwalacz w szablonie, osobny dla każdej instancji busa: „TentaBus <instancja>: bridge
-not running for more than 5 minutes” (priorytet wysoki), wyrażenie
-`min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],5m)>0`. Szczegóły
-pojedynczego mostka są w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku” i audycie.
+not running for more than {$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}” (priorytet wysoki), wyrażenie
+`min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR})>0`.
+Makro `{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}` ma w szablonie wartość `5m`. Przy dzienniku
+komunikatów, gdzie już kilka minut bez bazy jest istotne, ustaw na hoście krótszy czas,
+np. `1m` (pozycje są czytane co minutę, więc krótszy czas niż `1m` to jedna próbka).
+Szczegóły pojedynczego mostka są w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku”
+i audycie.
 
 Szablon jest w formacie XML Zabbiksa 6.0 i importuje się do 6.0 bez zmian (Konfiguracja -
 Szablony - Import albo `configuration.import` w API). Sprawdzone na Zabbiksie 6.0.49.
@@ -1867,7 +1871,8 @@ obecny szablon, a potem drugi raz go zaimportowałem do pustego Zabbiksa.
   - Obok nich reguła wykrywania tworzy pozycje i wyzwalacze dla każdej instancji. Dzieje się
     to po pierwszej wartości pozycji `tentaflow_metrics_raw`, czyli najpóźniej po minucie.
   - Przy jednej instancji jeden problem z mostkiem daje wtedy dwa zdarzenia: ze starego
-    wyzwalacza i z „TentaBus <instancja>: bridge not running for more than 5 minutes”.
+    wyzwalacza i z „TentaBus <instancja>: bridge not running for more than 5m” (wartość
+    makra `{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}`).
 - **Import z włączonym „Usuń brakujące”**:
   - Stare pozycje i stary wyzwalacz znikają od razu z szablonu i ze wszystkich hostów.
     Pozycje dla instancji i pozycje węzła zostają nietknięte.
