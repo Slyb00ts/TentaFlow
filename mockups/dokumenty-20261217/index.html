@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Dokumenty · mockupy i plan (index)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/dokumenty.css?v=1">
+<style>
+  .ix { max-width: 960px; margin: 0 auto; padding: 40px 24px 60px; }
+  .ix h2 { font-size: 16px; margin: 30px 0 8px; }
+  .ix p, .ix li { color: var(--text-2); font-size: 13.5px; line-height: 1.7; }
+  .ix ul, .ix ol { padding-left: 20px; }
+  .ix code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text); }
+  .ix .layers { display: grid; gap: 8px; margin-top: 10px; }
+  .ix .layer { display: grid; grid-template-columns: 190px 1fr; gap: 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); font-size: 13px; color: var(--text-2); }
+  .ix .layer b { color: var(--text); }
+  .ix table.dk-map td, .ix table.dk-map th { font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="ix">
+  <h1 style="font-size:26px;margin-bottom:6px">Dokumenty - mockupy i plan do akceptacji</h1>
+  <p style="margin-bottom:22px">
+    Tworzenie plików <strong>DOCX, PPTX, XLSX i PDF</strong> na każdym węźle, także na iPhonie i Androidzie, z wyglądem,
+    o którym decyduje klient. Szablon należy do <strong>celu</strong> (raport miesięczny, prezentacja firmowa, oferta,
+    protokół…), a jeden cel może mieć szablony w kilku formatach. Mockupy są statyczne, dane klienta są fikcyjne.
+  </p>
+
+  <div style="display:grid;gap:12px">
+    <a class="section-card" href="d01-szablony.html" style="display:block;color:var(--text);margin:0">
+      <strong>D01 · Lista celów i szablonów</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Nowy ekran „Dokumenty” w sekcji Workflows. Każdy cel pokazuje formaty, w jakich ma szablon,
+        powiązany skill, grupy z dostępem i liczbę wygenerowanych plików. Format bez szablonu korzysta z brand kitu.</div>
+    </a>
+    <a class="section-card" href="d02-raport-docx.html" style="display:block;color:var(--text);margin:0">
+      <strong>D02 · Cel z szablonem Word</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Wgrany .dotx z wersjami, raport tego, co system w nim znalazł (style, nagłówek, stopka, strona tytułowa,
+        spis treści) i czego brakuje, skill opisujący treść oraz podgląd na przykładowych danych z tego samego silnika.</div>
+    </a>
+    <a class="section-card" href="d03-prezentacja-pptx.html" style="display:block;color:var(--text);margin:0">
+      <strong>D03 · Cel z szablonem PowerPoint</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Układy z wzorca .potx przypisane do ról slajdów. Model wybiera rolę, nie rysuje slajdu,
+        więc slajdy zawsze są na układach klienta. Rola bez układu pokazuje, czym zostanie zastąpiona.</div>
+    </a>
+    <a class="section-card" href="d04-brand-kit.html" style="display:block;color:var(--text);margin:0">
+      <strong>D04 · Brand kit</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Logo, kolory, czcionki z potwierdzeniem licencji, stopka prawna, formaty liczb i dat.
+        Podgląd na PDF, slajdzie i arkuszu.</div>
+    </a>
+    <a class="section-card" href="d05-czat.html" style="display:block;color:var(--text);margin:0">
+      <strong>D05 · Dokument w czacie i na telefonie</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Agent zbiera dane, wywołuje <code>core.document_create</code> i oddaje plik z przyciskami
+        Pobierz / Podgląd / Zapisz w projekcie / Także PDF. Na iPhonie ten sam plik, wygenerowany lokalnie, idzie do arkusza udostępniania.</div>
+    </a>
+  </div>
+
+  <h2>Jak to działa - warstwy</h2>
+  <div class="layers">
+    <div class="layer"><b>Skill (co)</b><span>Sekcje, ton, źródła danych dla danego celu. Edytuje go klient, bez programisty. Zmiana treści nie wymaga zmiany szablonu.</span></div>
+    <div class="layer"><b>Specyfikacja dokumentu</b><span>Jeden neutralny format, który pisze model: nagłówki, akapity, listy, tabele, wykresy (dane + typ), obrazy, KPI, w PPTX także role slajdów i notatki.
+      Walidowana w Core; błąd wraca do modelu jako błąd narzędzia i model poprawia tylko to miejsce (ten sam wzór co <code>core.project_case_save</code>).</span></div>
+    <div class="layer"><b>Szablon + brand kit (jak)</b><span>Pliki klienta z Worda i PowerPointa oraz brand kit. Synchronizowane przez Sync Ledger na wszystkie węzły, także mobilne, jak reguły STT/TTS.</span></div>
+    <div class="layer"><b>Silnik w Core</b><span>Czysty Rust, ten sam kod na Linuksie, macOS, Windows, iOS i Androidzie. Bez LibreOffice, Pythona i przeglądarki headless.</span></div>
+    <div class="layer"><b>Wejścia</b><span>Narzędzie agenta <code>core.document_create</code>, blok flow „Dokument”, funkcja hosta dla addonów, API <code>/v1</code> dla systemów zewnętrznych (do decyzji).</span></div>
+  </div>
+
+  <h2>Technologia per format</h2>
+  <table class="dk-map">
+    <tr><th style="width:90px">Format</th><th>Jak</th><th style="width:260px">Ryzyko</th></tr>
+    <tr><td><span class="fmt xlsx">XLSX</span></td><td><code>rust_xlsxwriter</code> (już w projekcie). Style nagłówków, formaty liczb, szerokości, zamrożony wiersz, filtry, natywne wykresy Excela.</td><td>niskie</td></tr>
+    <tr><td><span class="fmt docx">DOCX</span></td><td>Własny zapis OOXML na kopii .dotx klienta (zip + quick-xml): zostają style, motyw, nagłówki, stopki, strona tytułowa; wstawiamy treść ze stylami z szablonu, pola <code>{tytul}</code> wypełniamy, spis treści oznaczamy do odświeżenia.</td><td>średnie: numeracja list, tabele z odmiennymi stylami</td></tr>
+    <tr><td><span class="fmt pptx">PPTX</span></td><td>Ten sam zapis OOXML na .potx: slajdy tworzone z układów wzorca, treść w placeholderach, tabele w stylu szablonu.</td><td>średnie: dopasowanie długiego tekstu do pola</td></tr>
+    <tr><td><span class="fmt pdf">PDF</span></td><td>Typst jako biblioteka (Rust): skład z brand kitu, osadzone czcionki, PDF/A. Zastąpi genpdf w generatorze RODO, żeby był jeden silnik PDF.</td><td>do sprawdzenia spike'iem: rozmiar binarki i build iOS/Android</td></tr>
+  </table>
+
+  <h2>Dlaczego nie addony do renderowania</h2>
+  <ul>
+    <li>Na telefonach addony działają w interpreterze wasmi z limitem paliwa: składanie wielostronicowego PDF lub PPTX byłoby wolne albo przerwane.</li>
+    <li>Każdy addon miałby własną kopię silnika i własne błędy; poprawka w jednym nie trafia do innych.</li>
+    <li>Addony dalej mają rolę: wołają funkcję hosta, żeby wygenerować dokument (np. CRM tworzy ofertę), i mogą dostarczać domyślne szablony swoich celów.</li>
+  </ul>
+
+  <h2>Trudne miejsca - mówię wprost</h2>
+  <ul>
+    <li><strong>PDF nie będzie wierną kopią DOCX.</strong> PDF powstaje z tej samej specyfikacji i brand kitu, nie z renderowania pliku Worda. Wygląda firmowo, ale nie co do piksela jak wydruk z Worda. Wierna konwersja wymaga LibreOffice, którego nie ma na telefonach.</li>
+    <li><strong>Wykresy</strong>: w XLSX natywne, w DOCX/PPTX na początku obraz w kolorach marki (edytowalny wykres Office to osobny etap).</li>
+    <li><strong>Czcionki firmowe</strong>: plik musi być wgrany, a licencja musi pozwalać na osadzanie i instalację na serwerach i telefonach. Bez pliku - zamiennik i ostrzeżenie w raporcie zgodności.</li>
+    <li><strong>Szablony robione „na oko”</strong> (formatowanie ręczne zamiast stylów) dadzą słabszy wynik. Raport zgodności (D02) mówi o tym, zanim klient zacznie generować.</li>
+    <li><strong>Podgląd stron</strong> DOCX/PPTX w panelu to render przez nasz PDF, a więc przybliżenie; pliku Worda w przeglądarce nie renderujemy.</li>
+  </ul>
+
+  <h2>Etapy</h2>
+  <ol>
+    <li><strong>Fundament</strong>: specyfikacja dokumentu, walidacja, <code>core.document_create</code>, blok flow, brand kit z synchronizacją, XLSX i PDF (spike Typst na iOS/Android na samym początku), zapis pliku i karta w czacie.</li>
+    <li><strong>DOCX</strong> na .dotx, ekran celów i szablonów, raport zgodności, podgląd.</li>
+    <li><strong>PPTX</strong> na .potx i mapowanie układów na role.</li>
+    <li><strong>Skille celów, funkcja hosta dla addonów</strong>, domyślne cele dostarczane z systemem (dokument ogólny, notatka, protokół).</li>
+  </ol>
+
+  <h2>Do decyzji</h2>
+  <ul>
+    <li><strong>Gdzie lądują pliki.</strong> Propozycja: zawsze jako załącznik czatu lub wynik flow (z historią w zakładce „Wygenerowane”), a „Zapisz w projekcie” dodaje go do bazy wiedzy projektu. Czy wygenerowane pliki też mają się synchronizować między węzłami, czy zostają na węźle, który je zrobił?</li>
+    <li><strong>API zewnętrzne</strong> (<code>POST /v1/documents</code>) już w etapie 1, czy później?</li>
+    <li><strong>Kto edytuje szablony</strong>: proponuję <code>org_admin</code> i nowe uprawnienie <code>documents.templates</code>; generowanie według grup z „Dostępne dla”.</li>
+  </ul>
+</div>
+</body>
+</html>

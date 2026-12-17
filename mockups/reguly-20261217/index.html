@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Reguły · mockupy (index)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/reguly.css?v=1">
+</head>
+<body>
+<div style="max-width:920px;margin:0 auto;padding:40px 24px">
+  <h1 style="font-size:26px;margin-bottom:6px">Reguły - mockupy do akceptacji</h1>
+  <p style="color:var(--text-2);margin-bottom:22px">
+    Jeden ekran dla trzech miejsc, w których system zmienia tekst: co <strong>usłyszał</strong> (STT),
+    co <strong>ukrywa przed modelem</strong> (PII) i jak to <strong>przeczyta głos</strong> (TTS). Każda
+    zakładka ma listę reguł i tester obok. Mockupy są statyczne.
+  </p>
+
+  <div style="display:grid;gap:12px">
+    <a class="section-card" href="r01-stt.html" style="display:block;color:var(--text);margin:0">
+      <strong>R01 · Rozpoznawanie mowy (STT) - nowe</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Korekty tego, co STT źle słyszy („tenta flow” → „TentaFlow”, „dżarwis” → „Jarvis”).
+        Tester: nagrywasz mikrofonem albo wgrywasz plik, widzisz surową transkrypcję i wynik po korektach.
+        Zaznaczenie słowa w transkrypcji od razu proponuje nową korektę.</div>
+    </a>
+    <a class="section-card" href="r02-tts.html" style="display:block;color:var(--text);margin:0">
+      <strong>R02 · Synteza mowy (TTS)</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Te same 30 reguł co dziś, ale z typem, sposobem dopasowania, włączaniem i edycją.
+        Tester pokazuje tekst dla głosu z zaznaczonymi zmianami i pozwala odsłuchać go wybranym głosem, także bez reguł.</div>
+    </a>
+    <a class="section-card" href="r03-pii.html" style="display:block;color:var(--text);margin:0">
+      <strong>R03 · Dane osobowe (PII)</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Dziś lista tylko do odczytu. Dochodzi dodawanie, edycja, włączanie i tester maskowania.</div>
+    </a>
+    <a class="section-card" href="r04-nowa-korekta.html" style="display:block;color:var(--text);margin:0">
+      <strong>R04 · Okno nowej korekty STT</strong>
+      <div style="color:var(--text-2);font-size:13px;margin-top:4px">Ten sam wzór okna dla wszystkich trzech typów reguł: pola, sposób dopasowania i podgląd na żywym przykładzie.</div>
+    </a>
+  </div>
+
+  <h2 style="font-size:16px;margin:30px 0 8px">Co jest dziś nie tak (sprawdzone w kodzie)</h2>
+  <ul style="color:var(--text-2);font-size:13.5px;line-height:1.75;padding-left:20px">
+    <li><strong>Reguły TTS podmieniają ciąg znaków także w środku słów.</strong> „r.” → „roku” zamienia „wieczór.” na
+      „wieczóroku”, „pl.” → „plac” psuje „mamom.pl.”, „ok.” łapie końcówkę „wok.”. Reguły będą dopasowywać całe słowa,
+      a „r.” tylko po liczbie.</li>
+    <li><strong>Ekran nie pozwala niczego sprawdzić.</strong> Przycisk odtwarzania czyta sam zamiennik, nie tekst po regułach,
+      i zawsze pierwszym modelem TTS z listy. Nie da się też wyłączyć ani edytować reguły - tylko dodać i usunąć.</li>
+    <li><strong>PII jest tylko do odczytu</strong>, choć reguły realnie maskują tekst w blokach „Filtr PII” we flow.</li>
+    <li><strong>Brak korekt STT</strong> - błędnie rozpoznane nazwy idą prosto do modelu.</li>
+    <li><strong>Wygląd</strong>: surowa tabela i inline style zamiast wzorców systemu (pasek narzędzi, tabela ze stopką, tf-*).</li>
+  </ul>
+
+  <h2 style="font-size:16px;margin:26px 0 8px">Fast-path - do usunięcia</h2>
+  <p style="color:var(--text-2);font-size:13.5px;line-height:1.7">
+    To pozostałość: tabela <code>fast_path_patterns</code> jest pusta, a w kodzie nie ma żadnego miejsca, które czyta wzorce podczas
+    rozmowy - jest tylko lista do podglądu i nieużywane funkcje zapisu. Usuwam zakładkę, wiadomości protokołu
+    <code>FastPathListRequest/Response</code>, funkcje i modele bazy, tłumaczenia oraz tabelę (migracja ją usuwa).
+  </p>
+
+  <h2 style="font-size:16px;margin:26px 0 8px">Do decyzji</h2>
+  <ol style="color:var(--text-2);font-size:13.5px;line-height:1.75;padding-left:20px">
+    <li>Korekty STT działają <strong>wszędzie</strong>, gdzie jest transkrypcja (chat głosowy, flow, Meeting Bot, API
+      <code>/v1/audio/transcriptions</code>) - czy API zewnętrzne też ma je dostawać?</li>
+    <li>Licznik „ostatnio użyta / ile razy” przy korektach STT - zostawić czy wyrzucić?</li>
+    <li>Nazwa w menu: zostaje „Reguły”, czy np. „Reguły głosu i danych”?</li>
+  </ol>
+</div>
+</body>
+</html>
