@@ -820,16 +820,18 @@ pub struct ForwardAck {
     pub accepted: u32,
 }
 
-/// A record of a forwarded publish the leader's schema validation took out
-/// of its partition (`PublishResult::records`).
+/// A record of a forwarded publish the leader did not write to its
+/// partition: taken out by schema validation, or dropped as a duplicate by
+/// the topic's idempotency key (`PublishResult::records`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardDiversion {
     /// Its position in the request: the groups in order, the records of
     /// each group in order.
     pub index: u32,
     /// `quarantined` (its copy is in the dead-letter topic), `dropped` (its
-    /// copy was not written) or `unknown`; a value this build does not know
-    /// reads as `unknown`.
+    /// copy was not written), `duplicate` (its key is already stored, or an
+    /// earlier record of the call carries it) or `unknown`; a value this
+    /// build does not know reads as `unknown`.
     pub fate: String,
 }
 
@@ -846,8 +848,9 @@ pub struct ForwardResult {
     /// (`PublishResult::fenced`); `0` from a leader that predates it.
     #[serde(default)]
     pub fenced: u32,
-    /// The records schema validation diverted. `None` from a leader that
-    /// predates it, which says how many it diverted but not which.
+    /// The records schema validation diverted or the idempotency key
+    /// dropped as duplicates. `None` from a leader that predates it, which
+    /// says how many it diverted or dropped but not which.
     #[serde(default)]
     pub diverted: Option<Vec<ForwardDiversion>>,
 }
@@ -879,8 +882,9 @@ pub struct ForwardError {
     /// was confirmed.
     #[serde(default)]
     pub uncertain: Option<Vec<u32>>,
-    /// The records schema validation diverted before the failure, as in
-    /// `ForwardResult::diverted`; `None` from a leader that predates it.
+    /// The records schema validation diverted or the idempotency key dropped
+    /// as duplicates before the failure, as in `ForwardResult::diverted`;
+    /// `None` from a leader that predates it.
     #[serde(default)]
     pub diverted: Option<Vec<ForwardDiversion>>,
 }

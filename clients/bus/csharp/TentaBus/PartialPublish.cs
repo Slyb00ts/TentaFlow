@@ -16,6 +16,12 @@ public enum RecordFate
 
     /// <summary>Rejected by the topic schema and stored in its DLQ: never send it again.</summary>
     Diverted,
+
+    /// <summary>
+    /// Dropped by the topic's idempotency key: its key is stored, or an earlier record of the
+    /// call carries it. Never send it again.
+    /// </summary>
+    Duplicate,
 }
 
 /// <summary>
@@ -25,9 +31,11 @@ public enum RecordFate
 /// record sent (<c>error.record_states</c>). Send the <see cref="RecordFate.NotStored"/>
 /// records again only when <see cref="RetryPolicy.RetryDelayMs(int, string?, long, int, bool)"/>
 /// allows it for <see cref="CauseStatus"/> and <see cref="Cause"/>. Never send a
-/// <see cref="RecordFate.Diverted"/> record again: its copy is in the DLQ. Sending a
-/// <see cref="RecordFate.Uncertain"/> record again may store it twice, and the topic's
-/// idempotency key does not cover it.
+/// <see cref="RecordFate.Diverted"/> record again: its copy is in the DLQ. Never send a
+/// <see cref="RecordFate.Duplicate"/> record again: a partition leader whose dedup store lacks
+/// its key may store it a second time (an earlier record of the call with the same key has its
+/// own fate). Sending a <see cref="RecordFate.Uncertain"/> record again may store it twice, and
+/// the topic's idempotency key does not cover it.
 /// </summary>
 public sealed class PartialPublish
 {
@@ -83,6 +91,7 @@ public sealed class PartialPublish
                                 "stored" => RecordFate.Stored,
                                 "not_stored" => RecordFate.NotStored,
                                 "dlq" => RecordFate.Diverted,
+                                "duplicate" => RecordFate.Duplicate,
                                 _ => RecordFate.Uncertain,
                             };
                     }

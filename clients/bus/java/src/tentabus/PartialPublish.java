@@ -15,8 +15,11 @@ import java.util.Map;
  * <p>Send the {@link Fate#NOT_STORED} records again only when
  * {@link Retry#delayMs} allows it for {@link #causeStatus()} and
  * {@link #cause()}. Never send a {@link Fate#DIVERTED} record again: its copy
- * is in the DLQ. Sending an {@link Fate#UNCERTAIN} record again may store it
- * twice, and the topic's idempotency key does not cover it.
+ * is in the DLQ. Never send a {@link Fate#DUPLICATE} record again: a partition
+ * leader whose dedup store lacks its key may store it a second time (an earlier
+ * record of the call with the same key has its own fate). Sending an
+ * {@link Fate#UNCERTAIN} record again may store it twice, and the topic's
+ * idempotency key does not cover it.
  */
 public final class PartialPublish {
     /** The error code of a partly stored publish. */
@@ -31,7 +34,12 @@ public final class PartialPublish {
         /** Stored or not, in the topic or its DLQ, unknown: left to the caller. */
         UNCERTAIN,
         /** Rejected by the topic schema and stored in its DLQ: never send it again. */
-        DIVERTED
+        DIVERTED,
+        /**
+         * Dropped by the topic's idempotency key: its key is stored, or an earlier
+         * record of the call carries it. Never send it again.
+         */
+        DUPLICATE
     }
 
     private final String cause;
@@ -74,6 +82,7 @@ public final class PartialPublish {
         if ("stored".equals(state)) return Fate.STORED;
         if ("not_stored".equals(state)) return Fate.NOT_STORED;
         if ("dlq".equals(state)) return Fate.DIVERTED;
+        if ("duplicate".equals(state)) return Fate.DUPLICATE;
         return Fate.UNCERTAIN;
     }
 

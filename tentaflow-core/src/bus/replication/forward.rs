@@ -284,9 +284,12 @@ fn result_to_wire(r: &PublishResult) -> ForwardResult {
 const FATE_QUARANTINED: &str = "quarantined";
 const FATE_DROPPED: &str = "dropped";
 const FATE_UNKNOWN: &str = "unknown";
+const FATE_DUPLICATE: &str = "duplicate";
 
 /// The records of a forwarded call that are not simply in the partition they
-/// were sent for, by their position in the request.
+/// were sent for, by their position in the request: diverted by schema
+/// validation or dropped as a duplicate. A sender that predates `duplicate`
+/// reads it as `unknown`, which it never sends again either.
 fn diversions_to_wire(records: &[RecordPlace]) -> Vec<ForwardDiversion> {
     records
         .iter()
@@ -297,6 +300,7 @@ fn diversions_to_wire(records: &[RecordPlace]) -> Vec<ForwardDiversion> {
                 RecordPlace::Quarantined => FATE_QUARANTINED,
                 RecordPlace::Dropped => FATE_DROPPED,
                 RecordPlace::Unknown => FATE_UNKNOWN,
+                RecordPlace::Duplicate => FATE_DUPLICATE,
             };
             Some(ForwardDiversion {
                 index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -1112,9 +1116,9 @@ impl BusService {
     /// delivered stay in `acks` for the caller's `PartialPublish`.
     ///
     /// What a leader says of the records it diverted to the dead-letter topic
-    /// goes into `fates`, by their position in the call, whether the request
-    /// landed or not; a request whose records may have been diverted is
-    /// never sent again.
+    /// or dropped as duplicates goes into `fates`, by their position in the
+    /// call, whether the request landed or not; a request whose records may
+    /// have been diverted is never sent again.
     pub(in crate::bus) fn forward_to_leaders(
         &self,
         coordinator: &Arc<dyn ReplicationCoordinator>,
@@ -1361,7 +1365,21 @@ impl BusService {
                 // A leader that does not name what it diverted, and diverted
                 // some, may have diverted any of them.
                 let unnamed = result.schema_rejected + result.schema_dropped > 0;
+                let named = result.diverted.is_some();
                 note_diversions(result.diverted.take(), unnamed, &request, fates);
+                if !named && result.deduplicated > 0 {
+                    // A leader that predates naming them (v0.6.0-beta) took
+                    // the request whole: a partition of it with no ack had
+                    // every record dropped (as a duplicate, of a fenced
+                    // stream or diverted), none to send again.
+                    for &(at, partition) in &request {
+                        if fates[at] == RecordPlace::Partition(partition)
+                            && !result.partitions.iter().any(|a| a.partition == partition)
+                        {
+                            fates[at] = RecordPlace::Duplicate;
+                        }
+                    }
+                }
                 absorb_remote(result, acks, totals);
                 Ok(Sent::Done)
             }
@@ -1378,6 +1396,9 @@ impl BusService {
                 // A leader that does not say what it diverted, on a topic that
                 // diverts, may have diverted any record before it failed.
                 let diverted = note_diversions(err.diverted.take(), job.diverts, &request, fates);
+                let duplicates = request
+                    .iter()
+                    .any(|&(at, _)| fates[at] == RecordPlace::Duplicate);
                 let mut uncertain = match err.uncertain.take() {
                     Some(uncertain) => uncertain,
                     // A leader that predates `uncertain` lists a partition in
@@ -1403,11 +1424,13 @@ impl BusService {
                 }
                 // Sent again only when none of it is anywhere: a record whose
                 // dead letter was written, or may have been, would be written
-                // a second time.
+                // a second time, and a duplicate the leader dropped would be
+                // stored by a next leader whose dedup store lacks its key.
                 let retryable = matches!(source, BusServiceError::NotLeader { .. })
                     && landed.is_empty()
                     && uncertain.is_empty()
-                    && !diverted;
+                    && !diverted
+                    && !duplicates;
                 // What the refusal says depends on where its epoch falls among
                 // the epochs the groups were routed at (it names one
                 // partition's, the first the leader found wanting):
@@ -1562,14 +1585,14 @@ fn classify_reply(reply: ProduceForwardReply) -> Reply {
     }
 }
 
-/// Puts what a leader said of the records of its request it diverted into
-/// `fates` (`request`: the position in the call and the partition of each
-/// record of the request, in the leader's order), after setting every record
-/// of the request back to its partition. A leader that does not say
-/// (`None`) may have diverted any of them when `unnamed` holds; a list that
-/// names a record the request does not hold says nothing of which. Returns
-/// whether a record of the request was, or may have been, written to the
-/// dead-letter topic.
+/// Puts what a leader said of the records of its request it diverted or
+/// dropped as duplicates into `fates` (`request`: the position in the call
+/// and the partition of each record of the request, in the leader's order),
+/// after setting every record of the request back to its partition. A leader
+/// that does not say (`None`) may have diverted any of them when `unnamed`
+/// holds; a list that names a record the request does not hold says nothing
+/// of which. Returns whether a record of the request was, or may have been,
+/// written to the dead-letter topic.
 fn note_diversions(
     diverted: Option<Vec<ForwardDiversion>>,
     unnamed: bool,
@@ -1601,9 +1624,10 @@ fn note_diversions(
         let fate = match d.fate.as_str() {
             FATE_QUARANTINED => RecordPlace::Quarantined,
             FATE_DROPPED => RecordPlace::Dropped,
+            FATE_DUPLICATE => RecordPlace::Duplicate,
             _ => RecordPlace::Unknown,
         };
-        written |= fate != RecordPlace::Dropped;
+        written |= matches!(fate, RecordPlace::Quarantined | RecordPlace::Unknown);
         fates[request[d.index as usize].0] = fate;
     }
     written

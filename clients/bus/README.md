@@ -64,14 +64,19 @@ unknown, and a repeat may store the records twice even on a topic with an
 idempotency key.
 
 A publish can fail after part of it was stored: some partitions stored their
-records, or a record the topic schema rejected was written to the topic's DLQ.
-The node then answers 500 `bus_partially_published` without `Retry-After`, and
-the retry policies never repeat it. Each library reads the error into one fate
-per record sent (stored, not stored, uncertain, diverted to the DLQ) from
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node then
+answers 500 `bus_partially_published` without `Retry-After`, and the retry
+policies never repeat it. Each library reads the error into one fate per record
+sent (stored, not stored, uncertain, diverted to the DLQ, duplicate) from
 `error.record_states`, and the examples send again only the records no node
 stored, when `error.cause_status` is 429 or 503. A record in the DLQ is never
-sent again (that would write a second copy; the examples print `DLQ n`).
-Uncertain records are left to the caller: sending them again may store them
+sent again (that would write a second copy; the examples print `DLQ n`), and
+neither is a duplicate: its key is already stored or an earlier record of the
+call carries it, and a resend can reach a partition leader whose dedup store
+lacks the key and store it twice (the examples print `DUPLICATE n`). A library
+of an earlier release reads `duplicate` as uncertain and does not send it
+again either. Uncertain records are left to the caller: sending them again may store them
 twice, and the topic's idempotency key does not cover them. See
 `docs/BUS_REST_INTEGRACJA.md` (Polish) for the full contract.
 

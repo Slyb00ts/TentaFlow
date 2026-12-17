@@ -1550,13 +1550,16 @@ fn in_doubt(uncertain: Vec<u32>, source: BusServiceError) -> BusServiceError {
 /// The error a publish answers for `err`, met once the groups in `acks` were
 /// written and with `records` the fate of each record of its call. Wrapped in
 /// `PartialPublish` once a group landed, may have (the `uncertain` an error
-/// carries, `in_doubt`) or a record was diverted to the dead-letter topic: a
-/// caller must be able to tell "nothing happened" from "some of this
-/// happened", and which of its records went where, and must not repeat a
-/// call whose dead letters were written. Passed through unchanged when
-/// nothing landed anywhere: a failure before any write keeps its own,
-/// simpler type, and so does an unknown outcome with nothing acked and
-/// nothing diverted, which says itself that the call may have landed.
+/// carries, `in_doubt`), a record was diverted to the dead-letter topic or
+/// one was dropped as a duplicate: a caller must be able to tell "nothing
+/// happened" from "some of this happened", and which of its records went
+/// where, and must not repeat a call whose dead letters were written, nor
+/// send a duplicate again, which a leader whose dedup store does not know
+/// its key would store. Passed through unchanged when nothing landed
+/// anywhere and nothing was found a duplicate: a failure before any write
+/// keeps its own, simpler type, and so does an unknown outcome with nothing
+/// acked and nothing diverted, which says itself that the call may have
+/// landed.
 fn partial_publish(
     acks: &[PartitionAck],
     records: &[RecordPlace],
@@ -1569,7 +1572,9 @@ fn partial_publish(
         other => (Vec::new(), other),
     };
     if acks.is_empty()
-        && !records.iter().any(diverted_somewhere)
+        && !records
+            .iter()
+            .any(|fate| diverted_somewhere(fate) || *fate == RecordPlace::Duplicate)
         && (uncertain.is_empty() || write_may_have_landed(&source))
     {
         source
@@ -1595,8 +1600,9 @@ fn root_cause(err: BusServiceError) -> BusServiceError {
 /// What became of each of the `count` quarantine copies a dead-letter
 /// publish that failed with `err` was writing, by position: written
 /// (`Quarantined`), not written (`Dropped`) or not known (`Unknown`). The
-/// dead-letter topic is never validated, so a copy is never diverted again;
-/// one that seems to be is not known.
+/// dead-letter topic is never validated and has no idempotency key, so a
+/// copy is never diverted again nor dropped as a duplicate; one that seems
+/// to be is not known.
 fn quarantine_copy_fates(err: &BusServiceError, count: usize) -> Vec<RecordPlace> {
     match err {
         BusServiceError::PartialPublish {
@@ -1609,7 +1615,9 @@ fn quarantine_copy_fates(err: &BusServiceError, count: usize) -> Vec<RecordPlace
             .map(|state| match state {
                 RecordState::Stored => RecordPlace::Quarantined,
                 RecordState::NotStored => RecordPlace::Dropped,
-                RecordState::Uncertain | RecordState::Dlq => RecordPlace::Unknown,
+                RecordState::Uncertain | RecordState::Dlq | RecordState::Duplicate => {
+                    RecordPlace::Unknown
+                }
             })
             .collect(),
         // Some copies landed or may have, and which is not said.
@@ -2310,6 +2318,13 @@ pub enum RecordPlace {
     /// been written, or handed to a leader that does not say what became of
     /// its records although it may have diverted some.
     Unknown,
+    /// Dropped by the topic's idempotency key (`dedup.rs`): its key is
+    /// already in the dedup store, or an earlier record of the same call
+    /// carries it and stands for it. Not written by this call, and never to
+    /// be sent again: on a topic whose partitions have several leaders a
+    /// resend can land at one whose store does not know the key and be
+    /// stored a second time.
+    Duplicate,
 }
 
 /// The state a client is told of one record of a partly applied publish
@@ -2325,6 +2340,9 @@ pub enum RecordState {
     Uncertain,
     /// Its quarantine copy is in the dead-letter topic.
     Dlq,
+    /// Dropped as a duplicate of a record already stored or of an earlier
+    /// record of the same call, which has its own state: never sent again.
+    Duplicate,
 }
 
 impl RecordState {
@@ -2334,6 +2352,7 @@ impl RecordState {
             RecordState::NotStored => "not_stored",
             RecordState::Uncertain => "uncertain",
             RecordState::Dlq => "dlq",
+            RecordState::Duplicate => "duplicate",
         }
     }
 }
@@ -2356,6 +2375,7 @@ pub fn record_states(
             RecordPlace::Partition(_) | RecordPlace::Dropped => RecordState::NotStored,
             RecordPlace::Quarantined => RecordState::Dlq,
             RecordPlace::Unknown => RecordState::Uncertain,
+            RecordPlace::Duplicate => RecordState::Duplicate,
         })
         .collect()
 }
@@ -2436,9 +2456,10 @@ pub struct PublishResult {
     /// acknowledges them to its source.
     pub fenced: u32,
     /// What became of each record of the call, by its position in it: the
-    /// partition it was routed to, or its quarantine. A leader that took a
-    /// forwarded call reports the diverted ones to the node that forwarded
-    /// it, which may still fail the call and must then say where they went.
+    /// partition it was routed to, its quarantine, or its drop as a
+    /// duplicate. A leader that took a forwarded call reports the diverted
+    /// and the duplicate ones to the node that forwarded it, which may still
+    /// fail the call and must then say where they went.
     pub records: Vec<RecordPlace>,
 }
 
@@ -7887,13 +7908,19 @@ impl BusService {
             Some(tags) => tags,
             None => self.resolve_partitions(&ctx.org_id, topic, &cfg, &batch),
         };
-        let mut groups: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
+        // Each group keeps the position in the call of each of its records:
+        // a record the loop below drops as a duplicate is told as such by
+        // that position, never as one of its partition.
+        let mut groups: Vec<(u32, Vec<PublishRecord>, Vec<usize>)> = Vec::new();
         for (index, (record, partition)) in batch.records.into_iter().zip(assigned).enumerate() {
-            fates[kept_index.as_ref().map_or(index, |at| at[index])] =
-                RecordPlace::Partition(partition);
-            match groups.iter_mut().find(|(p, _)| *p == partition) {
-                Some((_, recs)) => recs.push(record),
-                None => groups.push((partition, vec![record])),
+            let position = kept_index.as_ref().map_or(index, |at| at[index]);
+            fates[position] = RecordPlace::Partition(partition);
+            match groups.iter_mut().find(|(p, _, _)| *p == partition) {
+                Some((_, recs, at)) => {
+                    recs.push(record);
+                    at.push(position);
+                }
+                None => groups.push((partition, vec![record], vec![position])),
             }
         }
 
@@ -7909,7 +7936,7 @@ impl BusService {
         // term must not land in a log that meanwhile belongs to the next.
         let mut admitted_epochs: Vec<(u32, u32)> = Vec::new();
         if let Some(coordinator) = &coordinator {
-            for (partition, _) in &groups {
+            for (partition, _, _) in &groups {
                 let epoch = coordinator
                     .preflight(&ctx.org_id, topic, *partition, cfg.acks)
                     .map_err(|e| {
@@ -7920,10 +7947,10 @@ impl BusService {
             }
         }
 
-        let total_records: u32 = groups.iter().map(|(_, recs)| recs.len() as u32).sum();
+        let total_records: u32 = groups.iter().map(|(_, recs, _)| recs.len() as u32).sum();
         let total_bytes: u64 = groups
             .iter()
-            .flat_map(|(_, recs)| recs.iter())
+            .flat_map(|(_, recs, _)| recs.iter())
             .map(|r| r.payload.len() as u64)
             .sum();
         // PLAN §7.1 `max_bytes`: the org-wide STORAGE ceiling, checked
@@ -7968,6 +7995,17 @@ impl BusService {
             return Err(e);
         }
 
+        // Layer 2's persistent store is per-topic, not per-partition, so it
+        // is opened once and shared across every group below. Opened before
+        // the quarantine copies are written: a store that cannot be opened
+        // fails the call with nothing written anywhere, never after a copy
+        // landed in the DLQ with no word of it in the answer.
+        let dedup_handle = if cfg.idempotency_key.is_some() {
+            Some(self.dedup_store(&ctx.org_id, topic, &cfg)?)
+        } else {
+            None
+        };
+
         // The append is admitted: the leader and the ISR are there and the
         // quota is paid. Only now do the violating records go to the DLQ, so
         // a call refused above never leaves quarantine copies behind that its
@@ -7985,13 +8023,6 @@ impl BusService {
             )?;
         }
 
-        // Layer 2's persistent store is per-topic, not per-partition, so it
-        // is opened once and shared across every group below.
-        let dedup_handle = if cfg.idempotency_key.is_some() {
-            Some(self.dedup_store(&ctx.org_id, topic, &cfg)?)
-        } else {
-            None
-        };
         // Catches a duplicate key appearing MORE THAN ONCE within this same
         // call, across groups sharing the same dedup store: two-phase
         // dedup (see below) only commits a key to the persistent store
@@ -8028,7 +8059,7 @@ impl BusService {
         // An error met partway through the loop below goes through
         // `partial_publish`, with the groups written so far and the fate of
         // every record of the call.
-        for (partition, mut records) in groups {
+        for (partition, mut records, mut at) in groups {
             // Layer 1, per-record mode (PLAN-M5 18.5, variant B): the records
             // of a bridge's source stream carry their source number, and the
             // group drops each one the stream's mark on THIS partition
@@ -8077,17 +8108,29 @@ impl BusService {
                         let mut high = last_seq;
                         let mut regressed = 0u64;
                         let before = records.len();
-                        records.retain(|r| match r.seq {
-                            Some(seq) if high.is_some_and(|high| seq <= high) => {
-                                regressed += u64::from(high != last_seq);
-                                false
+                        // `retain` visits the records once, in order: the
+                        // positions of those kept are kept alongside.
+                        let mut positions = at.iter();
+                        let mut kept_at = Vec::with_capacity(at.len());
+                        records.retain(|r| {
+                            let position = positions.next().copied();
+                            let keep = match r.seq {
+                                Some(seq) if high.is_some_and(|high| seq <= high) => {
+                                    regressed += u64::from(high != last_seq);
+                                    false
+                                }
+                                Some(seq) => {
+                                    high = Some(seq);
+                                    true
+                                }
+                                None => true,
+                            };
+                            if keep {
+                                kept_at.extend(position);
                             }
-                            Some(seq) => {
-                                high = Some(seq);
-                                true
-                            }
-                            None => true,
+                            keep
                         });
+                        at = kept_at;
                         if regressed > 0 {
                             self.stream_seq_regressions_total
                                 .fetch_add(regressed, Ordering::Relaxed);
@@ -8177,7 +8220,7 @@ impl BusService {
                     .as_deref()
                     .expect("dedup_handle implies cfg.idempotency_key is set");
                 let mut kept = Vec::with_capacity(records.len());
-                for r in records {
+                for (r, position) in records.into_iter().zip(at.iter().copied()) {
                     let key = match compute_idempotency_dedup_key(expr_text, &r, topic) {
                         Ok(k) => k,
                         Err(e) => {
@@ -8185,6 +8228,10 @@ impl BusService {
                         }
                     };
                     if seen_this_call.contains(&key) || store.contains(&key, now) {
+                        // Told by its position, whatever becomes of the
+                        // rest of its group: a duplicate is never one to
+                        // send again (`RecordPlace::Duplicate`).
+                        fates[position] = RecordPlace::Duplicate;
                         total_deduplicated += 1;
                     } else {
                         seen_this_call.insert(key.clone());

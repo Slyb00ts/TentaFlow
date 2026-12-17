@@ -84,11 +84,15 @@
 //   partitions again. `error.cause` is the code of the failed step and
 //   `error.cause_status` the status it has on its own. A batch whose schema
 //   validation wrote a record to the dead-letter topic fails the same way,
-//   even with nothing of the topic written. `error.record_partitions` is the
-//   partition of each record of the request, in order (`null`: not routed
-//   to one), and `error.record_states` what became of it: `stored`,
-//   `not_stored` (may be sent again), `uncertain` (the caller's choice) or
-//   `dlq` (its copy is in the dead-letter topic: never sent again).
+//   even with nothing of the topic written, and so does a failing batch with
+//   a record the topic's idempotency key dropped as a duplicate.
+//   `error.record_partitions` is the partition of each record of the
+//   request, in order (`null`: not routed to one, or dropped as a
+//   duplicate), and `error.record_states` what became of it: `stored`,
+//   `not_stored` (may be sent again), `uncertain` (the caller's choice),
+//   `dlq` (its copy is in the dead-letter topic: never sent again) or
+//   `duplicate` (its key is already stored, or an earlier record of the
+//   request carries it: never sent again).
 // =============================================================================
 
 use crate::api::openai::server::{OpenAIBody, V1PeerIp};
@@ -330,8 +334,9 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         // status it has on its own, `cause_status`), which partitions hold
         // their records (`acked`) or may (`uncertain`), and for each record of
         // the request its partition (`record_partitions`, `null` when it was
-        // not routed to one) and what became of it (`record_states`), so a
-        // client resends exactly the records no node stored.
+        // not routed to one or was dropped as a duplicate) and what became of
+        // it (`record_states`), so a client resends exactly the records no
+        // node stored and that are no duplicates.
         BusServiceError::PartialPublish {
             acked,
             uncertain,

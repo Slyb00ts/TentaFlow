@@ -725,6 +725,8 @@ tb_status tb_parse_partial_publish(const tb_error *err, size_t count, tb_partial
             out->fates[i] = TB_RECORD_NOT_STORED;
         else if (state && strcmp(state, "dlq") == 0)
             out->fates[i] = TB_RECORD_DIVERTED;
+        else if (state && strcmp(state, "duplicate") == 0)
+            out->fates[i] = TB_RECORD_DUPLICATE;
         else
             out->fates[i] = TB_RECORD_UNCERTAIN;
     }

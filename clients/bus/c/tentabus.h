@@ -242,7 +242,9 @@ typedef enum {
     TB_RECORD_STORED = 0,     /* in the topic and confirmed: never send it again */
     TB_RECORD_NOT_STORED = 1, /* no node stored it, nor its DLQ copy: it may be sent again */
     TB_RECORD_UNCERTAIN = 2,  /* stored or not, in the topic or the DLQ, unknown: left to the caller */
-    TB_RECORD_DIVERTED = 3    /* rejected by the topic schema, its copy is in the DLQ: never send it again */
+    TB_RECORD_DIVERTED = 3,   /* rejected by the topic schema, its copy is in the DLQ: never send it again */
+    TB_RECORD_DUPLICATE = 4   /* dropped by the topic's idempotency key, its key is stored or an earlier
+                                 record of the call carries it: never send it again */
 } tb_record_fate;
 
 typedef struct tb_partial_publish {
@@ -255,11 +257,14 @@ void tb_partial_publish_clear(tb_partial_publish *p);
 
 /* The fate of each of the `count` records a publish sent, from the
  * error.record_states of a `bus_partially_published` answer ("stored",
- * "not_stored", "uncertain", "dlq"). Send the TB_RECORD_NOT_STORED records
- * again only when tb_error_retry_delay_ms() allows it for cause_status and
- * cause. Sending an uncertain record again may store it twice, and the
+ * "not_stored", "uncertain", "dlq", "duplicate"). Send the TB_RECORD_NOT_STORED
+ * records again only when tb_error_retry_delay_ms() allows it for cause_status
+ * and cause. Sending an uncertain record again may store it twice, and the
  * topic's idempotency key does not cover it; sending a diverted one again
- * writes a second DLQ copy. When record_states does not hold `count` entries
+ * writes a second DLQ copy; sending a duplicate again can reach a partition
+ * leader whose dedup store lacks its key and store it a second time (an
+ * earlier record of the call with the same key has its own fate). When
+ * record_states does not hold `count` entries
  * every record is TB_RECORD_UNCERTAIN, and so is an entry this client does
  * not know. TB_ERR_ARG when `err` is no partial publish, TB_ERR_PARSE when its
  * body is not the documented JSON. */

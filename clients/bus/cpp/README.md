@@ -72,15 +72,19 @@ with an idempotency key. The overload of earlier releases without `code` is kept
 marked `[[deprecated]]`; it goes by the status alone.
 
 A publish can fail after part of it was stored: some partitions stored their
-records, or a record the topic schema rejected was written to the topic's DLQ.
-The node answers 500 `bus_partially_published` without `Retry-After`.
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node answers
+500 `bus_partially_published` without `Retry-After`.
 `ParsePartialPublish(error, count)` reads `error.record_states` into the fate of
 each of the `count` records sent (`RecordFate::Stored`, `NotStored`,
-`Uncertain`, `Diverted` to the DLQ), plus `cause` and `cause_status` of the step
+`Uncertain`, `Diverted` to the DLQ, `Duplicate`), plus `cause` and `cause_status` of the step
 that failed. Send only the `NotStored` records again, and only when
 `RetryDelayMs(cause_status, cause, -1, attempt, false)` allows it; the example
 does this and prints `PARTIAL ...` on stderr. A `Diverted` record is never sent
-again: its copy is in the DLQ (the example prints `DLQ n`). `Uncertain` records
+again: its copy is in the DLQ (the example prints `DLQ n`). Nor is a `Duplicate`
+record: its key is already stored or an earlier record of the call carries it,
+and a resend can reach a partition leader whose dedup store lacks the key (the
+example prints `DUPLICATE n`). `Uncertain` records
 are left to the caller: sending them again may store them twice, and the topic's
 idempotency key does not cover them (the example prints `UNCERTAIN n` and exits
 with 5).

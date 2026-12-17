@@ -171,6 +171,8 @@ enum class RecordFate {
     NotStored,  // no node stored it: it may be sent again
     Uncertain,  // stored or not, in the topic or its DLQ, unknown: left to the caller
     Diverted,   // rejected by the topic schema and stored in its DLQ: never send it again
+    Duplicate,  // dropped by the topic's idempotency key, its key is stored or an earlier
+                // record of the call carries it: never send it again
 };
 
 struct PartialPublish {
@@ -183,7 +185,10 @@ struct PartialPublish {
 // node's `error.record_states`, when `e` is a `bus_partially_published` error;
 // std::nullopt for any other error. Send the NotStored records again only when
 // RetryDelayMs(cause_status, cause, ...) allows it. Never send a Diverted one
-// again: its copy is in the DLQ. Sending an Uncertain record again may store it
+// again: its copy is in the DLQ. Never send a Duplicate one again: a partition
+// leader whose dedup store lacks its key may store it a second time (an earlier
+// record of the call with the same key has its own fate). Sending an Uncertain
+// record again may store it
 // twice, and the topic's idempotency key does not cover it. A body that cannot
 // be read, or states that do not match `count`, make every record Uncertain.
 inline std::optional<PartialPublish> ParsePartialPublish(const Error& e, size_t count) {
@@ -208,6 +213,7 @@ inline std::optional<PartialPublish> ParsePartialPublish(const Error& e, size_t 
             case TB_RECORD_STORED: out.fates.push_back(RecordFate::Stored); break;
             case TB_RECORD_NOT_STORED: out.fates.push_back(RecordFate::NotStored); break;
             case TB_RECORD_DIVERTED: out.fates.push_back(RecordFate::Diverted); break;
+            case TB_RECORD_DUPLICATE: out.fates.push_back(RecordFate::Duplicate); break;
             default: out.fates.push_back(RecordFate::Uncertain); break;
         }
     }

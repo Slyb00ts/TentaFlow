@@ -79,8 +79,10 @@ public final class Example {
                     payload.getBytes(StandardCharsets.UTF_8)));
         }
         // 429/503 repeat the call. A 500 bus_partially_published is never repeated
-        // whole: stored records and records sent to the topic's DLQ are not sent
-        // again; only the records no node stored are, when the cause allows a
+        // whole: stored records, records sent to the topic's DLQ and records the
+        // topic's idempotency key dropped as duplicates (another partition
+        // leader may not know their key) are not sent again; only the records
+        // no node stored are, when the cause allows a
         // retry. Uncertain records are not sent again: they may or may not be
         // stored, sending them again may store them twice (the topic's
         // idempotency key does not cover them), so they are left to the caller.
@@ -89,6 +91,7 @@ public final class Example {
         long stored = 0;
         int uncertain = 0;
         int diverted = 0;
+        int duplicates = 0;
         for (int done = 0; ; done++) {
             long wait;
             try {
@@ -106,10 +109,12 @@ public final class Example {
                             case UNCERTAIN -> uncertain++;
                             case NOT_STORED -> resend.add(pending.get(i));
                             case DIVERTED -> diverted++;
+                            case DUPLICATE -> duplicates++;
                         }
                     }
                     System.err.println("PARTIAL stored=" + stored + " resend=" + resend.size() + " dlq="
-                            + diverted + " uncertain=" + uncertain + " cause=" + partial.cause());
+                            + diverted + " duplicate=" + duplicates + " uncertain=" + uncertain
+                            + " cause=" + partial.cause());
                     pending = resend;
                     if (pending.isEmpty()) break;
                     wait = Retry.delayMs(partial.causeStatus(), partial.cause(), -1, done, false);
@@ -131,6 +136,7 @@ public final class Example {
         }
         System.out.println("PUBLISHED " + stored);
         if (diverted > 0) System.out.println("DLQ " + diverted);
+        if (duplicates > 0) System.out.println("DUPLICATE " + duplicates);
         if (uncertain > 0) { // the caller decides: check them, or send them again and accept duplicates
             System.out.println("UNCERTAIN " + uncertain);
             return 5;

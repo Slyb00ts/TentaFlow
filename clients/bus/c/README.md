@@ -91,17 +91,21 @@ goes by the status alone and cannot tell a partly stored publish from a plain
 503, so new code calls `tb_error_retry_delay_ms`.
 
 A publish can fail after part of it was stored: some partitions stored their
-records, or a record the topic schema rejected was written to the topic's DLQ.
-The node answers 500 `bus_partially_published` without `Retry-After`.
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node answers
+500 `bus_partially_published` without `Retry-After`.
 `tb_parse_partial_publish(err, count, &out)` reads `error.record_states` into
 the fate of each of the `count` records sent (`TB_RECORD_STORED`,
 `TB_RECORD_NOT_STORED`, `TB_RECORD_UNCERTAIN`, `TB_RECORD_DIVERTED` to the
-DLQ), plus `cause` and `cause_status` of the step that failed. Send only the
+DLQ, `TB_RECORD_DUPLICATE`), plus `cause` and `cause_status` of the step that failed. Send only the
 `TB_RECORD_NOT_STORED` records again, and only when
 `tb_error_retry_delay_ms(out.cause_status, out.cause, -1, attempt, 0)` allows
 it; the example does this and prints `PARTIAL ...` on stderr. A
 `TB_RECORD_DIVERTED` record is never sent again: its copy is in the DLQ (the
-example prints `DLQ n`). `TB_RECORD_UNCERTAIN` records are left to the caller:
+example prints `DLQ n`). Nor is a `TB_RECORD_DUPLICATE` record: its key is
+already stored or an earlier record of the call carries it, and a resend can
+reach a partition leader whose dedup store lacks the key (the example prints
+`DUPLICATE n`). `TB_RECORD_UNCERTAIN` records are left to the caller:
 sending them again may store them twice, and the topic's idempotency key does
 not cover them (the example prints `UNCERTAIN n` and exits with 5).
 

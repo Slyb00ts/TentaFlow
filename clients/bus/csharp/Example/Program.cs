@@ -96,8 +96,9 @@ async Task<int> Publish(string tag, int count)
     }
 
     // 429/503 repeat the call. A 500 bus_partially_published is never repeated whole: stored
-    // records and records sent to the topic's DLQ are not sent again; only the records no node
-    // stored are, when the cause allows a retry. Uncertain records are not sent again: they may
+    // records, records sent to the topic's DLQ and records the topic's idempotency key dropped
+    // as duplicates (another partition leader may not know their key) are not sent again; only
+    // the records no node stored are, when the cause allows a retry. Uncertain records are not sent again: they may
     // or may not be stored, sending them again may store them twice (the topic's idempotency
     // key does not cover them), so they are left to the caller.
     var create = Environment.GetEnvironmentVariable("TENTABUS_CREATE") is not null;
@@ -105,6 +106,7 @@ async Task<int> Publish(string tag, int count)
     long stored = 0;
     var uncertain = 0;
     var diverted = 0;
+    var duplicates = 0;
     for (var attempt = 0; ; attempt++)
     {
         int wait;
@@ -130,11 +132,12 @@ async Task<int> Publish(string tag, int count)
                         case RecordFate.Stored: stored++; break;
                         case RecordFate.Uncertain: uncertain++; break;
                         case RecordFate.Diverted: diverted++; break;
+                        case RecordFate.Duplicate: duplicates++; break;
                         case RecordFate.NotStored: resend.Add(pending[i]); break;
                     }
                 }
 
-                Console.Error.WriteLine($"PARTIAL stored={stored} resend={resend.Count} dlq={diverted} uncertain={uncertain} cause={partial.Cause}");
+                Console.Error.WriteLine($"PARTIAL stored={stored} resend={resend.Count} dlq={diverted} duplicate={duplicates} uncertain={uncertain} cause={partial.Cause}");
                 pending = resend;
                 if (pending.Count == 0) break;
                 wait = RetryPolicy.RetryDelayMs(partial.CauseStatus, partial.Cause, -1, attempt, false);
@@ -153,6 +156,7 @@ async Task<int> Publish(string tag, int count)
 
     Console.WriteLine($"PUBLISHED {stored}");
     if (diverted > 0) Console.WriteLine($"DLQ {diverted}");
+    if (duplicates > 0) Console.WriteLine($"DUPLICATE {duplicates}");
     if (uncertain > 0)
     {
         // the caller decides: check them, or send them again and accept duplicates

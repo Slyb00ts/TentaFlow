@@ -90,15 +90,18 @@ its status. The example's publish, consume and commit calls do this and print
 `code` is kept, marked `@Deprecated`; it goes by the status alone.
 
 A publish can fail after part of it was stored: some partitions stored their
-records, or a record the topic schema rejected was written to the topic's DLQ.
-The node answers 500 `bus_partially_published` without `Retry-After`.
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node answers
+500 `bus_partially_published` without `Retry-After`.
 `PartialPublish.of(exception, count)` reads `error.record_states` into the fate
 of each of the `count` records sent (`STORED`, `NOT_STORED`, `UNCERTAIN`,
-`DIVERTED` to the DLQ), plus `cause()` and `causeStatus()` of the step that
+`DIVERTED` to the DLQ, `DUPLICATE`), plus `cause()` and `causeStatus()` of the step that
 failed. Send only the `NOT_STORED` records again, and only when
 `Retry.delayMs(causeStatus, cause, -1, retriesDone, false)` allows it; the
 example does this and prints `PARTIAL ...` on stderr. A `DIVERTED` record is
-never sent again: its copy is in the DLQ (the example prints `DLQ n`).
-`UNCERTAIN` records are left to the caller: sending them again may store them
+never sent again: its copy is in the DLQ (the example prints `DLQ n`). Nor is a
+`DUPLICATE` record: its key is already stored or an earlier record of the call
+carries it, and a resend can reach a partition leader whose dedup store lacks
+the key (the example prints `DUPLICATE n`). `UNCERTAIN` records are left to the caller: sending them again may store them
 twice, and the topic's idempotency key does not cover them (the example prints
 `UNCERTAIN n` and exits with 5).

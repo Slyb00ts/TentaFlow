@@ -74,7 +74,8 @@ Część partycji ma już wtedy swoje rekordy, a reszta nie.
 Odpowiedź to **500 bez `Retry-After`** z kodem `bus_partially_published`,
 jakakolwiek była przyczyna, gdy przed błędem choć jedna partycja została
 zapisana albo mogła zostać zapisana, albo choć jeden rekord trafił do DLQ albo
-mógł trafić. Dotyczy to także wywołania, z którego w temacie nie zapisano nic,
+mógł trafić, albo klucz idempotencji tematu pominął choć jeden rekord jako
+powtórzenie. Dotyczy to także wywołania, z którego w temacie nie zapisano nic,
 a do DLQ trafiła kopia odrzuconego rekordu. Klienty ponawiające 429 i 503 nie
 powtórzą więc całego wywołania same:
 
@@ -106,6 +107,10 @@ powtórzą więc całego wywołania same:
     odpowiedź od lidera albo nie wiadomo, czy zapisała się jego kopia w DLQ.
   - `dlq`: rekord odrzucony przez schemat, jego kopia jest w `__dlq.<temat>`.
     Ponowne wysłanie zapisze tam drugą kopię.
+  - `duplicate`: klucz idempotencji tematu pominął rekord jako powtórzenie.
+    Ten klucz jest już zapisany w oknie deduplikacji albo niesie go
+    wcześniejszy rekord tego samego wywołania, który ma własny stan. To
+    wywołanie go nie zapisało i nie wysyła się go ponownie.
 - `acked` wymienia partycje tematu z rekordami `stored`: numer partycji, offset
   pierwszego rekordu (`base_offset`) i liczbę rekordów (`accepted`).
 - `uncertain` wymienia partycje tematu o nieznanym wyniku. Rekordy tych
@@ -114,8 +119,9 @@ powtórzą więc całego wywołania same:
   DLQ.
 - `record_partitions` podaje partycję tematu, do której trafił każdy rekord,
   w tej samej kolejności. `null` oznacza rekord, który nie trafił do żadnej
-  partycji tematu albo o którym nie wiadomo, czy trafił: jego stan to `dlq`,
-  `not_stored` albo `uncertain`.
+  partycji tematu, o którym nie wiadomo, czy trafił, albo pominięty jako
+  powtórzenie: jego stan to `dlq`, `not_stored`, `uncertain` albo
+  `duplicate`.
 
 W klastrze w trakcie aktualizacji węzeł w starszej wersji, który prowadzi część
 partycji, nie mówi, które rekordy skierował do DLQ, a partycję podaje jako
@@ -123,7 +129,11 @@ zapisaną jeszcze przed potwierdzeniem replik. Rekordy wysłane do takiego węz�
 dostają wtedy stan `uncertain`: na temacie z walidacją `dlq` przy każdym
 błędzie, a na każdym temacie, gdy obok błędu podał zapisane partycje. Stan
 `uncertain` dostają też rekordy takiego węzła, gdy udany zapis skierował część
-z nich do DLQ, a błąd przyszedł od innego lidera.
+z nich do DLQ, a błąd przyszedł od innego lidera. Taki węzeł nie mówi też,
+które rekordy pominął jako powtórzenia. Po jego udanym zapisie rekordy
+partycji, której nie podał jako zapisanej, dostają stan `duplicate`. Po jego
+błędzie, gdy nie podał żadnej zapisanej partycji, pominięty przez niego rekord
+może dostać stan `not_stored`.
 
 Jak nie zapisać rekordów dwa razy:
 
@@ -135,13 +145,18 @@ Jak nie zapisać rekordów dwa razy:
 2. Rekordów `dlq` nie wysyła się ponownie. Do tematu i tak nie trafią, a DLQ
    dostałaby drugą kopię. Poprawiony rekord można wysłać jako nowy albo ponowić
    go z ekranu DLQ.
-3. Rekordy `uncertain` zostają do decyzji wywołującego. Ponowne wysłanie może
+3. Rekordów `duplicate` nie wysyła się ponownie. Magazyn deduplikacji należy
+   do lidera partycji, więc rekord bez klucza partycjonowania wysłany jeszcze
+   raz może trafić do partycji innego lidera, który tego klucza nie zna, i
+   zostać zapisany drugi raz. Gdy ten klucz niesie wcześniejszy rekord tego
+   samego wywołania, o ponowieniu decyduje stan tamtego rekordu.
+4. Rekordy `uncertain` zostają do decyzji wywołującego. Ponowne wysłanie może
    zapisać je drugi raz i **klucz idempotencji tematu ich nie chroni**: wpis
    deduplikacji powstaje dopiero po potwierdzeniu przez repliki, więc może go
    jeszcze nie być. Brak ponowienia może oznaczać ich utratę. Do wyboru jest
    np. ponowne wysłanie z odrzucaniem duplikatów u odbiorcy (po identyfikatorze
    w treści) albo zgłoszenie ich do sprawdzenia.
-4. Powtórzenie całego wywołania (np. przez starszy klient) zapisze ponownie
+5. Powtórzenie całego wywołania (np. przez starszy klient) zapisze ponownie
    rekordy `stored` i drugą kopię rekordów `dlq`. Temat z `idempotency_key`
    odrzuci powtórzone rekordy `stored` w swoim oknie deduplikacji
    (`dedup_window_ms`), ale rekordy `uncertain` może zapisać drugi raz, a kopii
