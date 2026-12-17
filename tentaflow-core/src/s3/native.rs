@@ -306,9 +306,58 @@ mod volume_location_tests {
         Engine::open(cfg, Arc::new(platform)).unwrap()
     }
 
+    const RESULT: &[u8] = b"wynik badania";
+
+    /// A bucket with one object under legal hold, as a running instance
+    /// writes it.
+    async fn write_result(vol: &std::path::Path, registry: &std::path::Path, instance: &str) {
+        let e = engine(vol, registry, instance);
+        e.create_bucket("wyniki", &Default::default(), true)
+            .await
+            .unwrap();
+        let p = tentaflow_s3::store::engine::PutParams {
+            content_length: Some(RESULT.len() as u64),
+            content_md5: None,
+            checksum: Default::default(),
+            meta: Default::default(),
+            cond: tentaflow_s3::store::meta::WriteCond::None,
+            lock: tentaflow_s3::store::lock::LockRequest {
+                retention: None,
+                legal_hold: Some(true),
+            },
+            tags: Vec::new(),
+            actor: None,
+            sse: Default::default(),
+        };
+        let body: tentaflow_s3::store::io::BodyStream = Box::pin(futures::stream::iter(vec![Ok(
+            bytes::Bytes::from_static(RESULT),
+        )]));
+        e.put_object("wyniki", "k", body, p).await.unwrap();
+        e.close();
+    }
+
+    async fn read_result(
+        vol: &std::path::Path,
+        registry: &std::path::Path,
+        instance: &str,
+    ) -> Vec<u8> {
+        use futures::StreamExt;
+        let e = engine(vol, registry, instance);
+        let mut o = e
+            .get_object("wyniki", "k", Default::default())
+            .await
+            .unwrap_or_else(|err| panic!("{}: {err}", vol.display()));
+        let mut got = Vec::new();
+        let mut s = o.body.take().unwrap();
+        while let Some(c) = s.next().await {
+            got.extend_from_slice(&c.unwrap());
+        }
+        e.close();
+        got
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_uninstall_never_removes_a_volume_in_the_data_directory() {
-        use futures::StreamExt;
         let elsewhere = tempfile::tempdir().unwrap();
         for case in ["equal", "nested", "other_org", "separate"] {
             let db = db();
@@ -339,32 +388,7 @@ mod volume_location_tests {
             )
             .unwrap();
             // What the instance wrote while it ran on that path.
-            let data = b"wynik badania".to_vec();
-            {
-                let e = engine(&vol, &registry, &instance);
-                e.create_bucket("wyniki", &Default::default(), true)
-                    .await
-                    .unwrap();
-                let p = tentaflow_s3::store::engine::PutParams {
-                    content_length: Some(data.len() as u64),
-                    content_md5: None,
-                    checksum: Default::default(),
-                    meta: Default::default(),
-                    cond: tentaflow_s3::store::meta::WriteCond::None,
-                    lock: tentaflow_s3::store::lock::LockRequest {
-                        retention: None,
-                        legal_hold: Some(true),
-                    },
-                    tags: Vec::new(),
-                    actor: None,
-                    sse: Default::default(),
-                };
-                let body: tentaflow_s3::store::io::BodyStream = Box::pin(futures::stream::iter(
-                    vec![Ok(bytes::Bytes::from(data.clone()))],
-                ));
-                e.put_object("wyniki", "k", body, p).await.unwrap();
-                e.close();
-            }
+            write_result(&vol, &registry, &instance).await;
             for f in ["access_log.db", "token.key"] {
                 std::fs::write(data_dir.join(f), b"x").unwrap();
             }
@@ -384,18 +408,11 @@ mod volume_location_tests {
                 "{case}"
             );
             assert_eq!(other_org_dir.exists(), case == "other_org", "{case}");
-            let e = engine(&vol, &registry, &instance);
-            let mut o = e
-                .get_object("wyniki", "k", Default::default())
-                .await
-                .unwrap_or_else(|err| panic!("{case}: {err}"));
-            let mut got = Vec::new();
-            let mut s = o.body.take().unwrap();
-            while let Some(c) = s.next().await {
-                got.extend_from_slice(&c.unwrap());
-            }
-            assert_eq!(got, data, "{case}");
-            e.close();
+            assert_eq!(
+                read_result(&vol, &registry, &instance).await,
+                RESULT,
+                "{case}"
+            );
             let _ = std::fs::remove_dir_all(&data_dir);
             let _ = std::fs::remove_dir_all(&other_org_dir);
         }
@@ -421,10 +438,11 @@ mod volume_location_tests {
         let set = |instance: &str, vol: &std::path::Path| {
             super::super::set_node_settings(&db, instance, &node, &settings(vol), "u-admin")
         };
+        let err = set(a, &data_dir.join("../..")).unwrap_err();
+        assert!(format!("{err:#}").contains("'..'"), "{err:#}");
         for vol in [
             data_dir.clone(),
             data_dir.join("volume"),
-            data_dir.join("../.."),
             crate::paths::tentaflow_home().to_path_buf(),
             crate::paths::orgs_dir().join("org-x/addons/s3-other/vol"),
             crate::addon::bundled::packages_root().join("s3/1.0.0/vol"),
@@ -438,6 +456,152 @@ mod volume_location_tests {
         let err = set(b, &tmp.path().join("vol-a/inner")).unwrap_err();
         assert!(format!("{err:#}").contains(a), "{err:#}");
         set(b, &tmp.path().join("vol-b")).unwrap();
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Review S3-6-4 B5, the other direction: a storage category moving
+    /// from `old` to `new` is refused when either path overlaps the volume
+    /// an instance's settings name on this node, also through a link, and
+    /// when `new` holds or lies in any volume tree, whatever the settings
+    /// say. Links below `new` are not followed.
+    #[test]
+    fn a_category_move_never_carries_or_lands_in_a_volume() {
+        let db = db();
+        let instance = "s3-0000b5cc";
+        install(&db, instance);
+        let node = super::super::local_node_id();
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        let vol = t.join("srv/volume");
+        std::fs::create_dir_all(&vol).unwrap();
+        super::super::set_node_settings(&db, instance, &node, &settings(&vol), "u-admin").unwrap();
+        let check = |old: &std::path::Path, new: &std::path::Path| {
+            super::super::check_category_move(&db, old, new)
+        };
+        let free = t.join("models");
+        check(&free, &t.join("models-new")).unwrap();
+        let mut settled = vec![
+            (t.join("srv"), free.clone()),
+            (free.clone(), t.join("srv")),
+            (free.clone(), vol.join("models")),
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(t.join("srv"), t.join("link")).unwrap();
+            settled.push((free.clone(), t.join("link/volume/models")));
+            settled.push((t.join("link"), free.clone()));
+        }
+        for (old, new) in settled {
+            let err = check(&old, &new).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(instance),
+                "{old:?} -> {new:?}: {err:#}"
+            );
+        }
+
+        let orphan = t.join("area/deep/orphan");
+        std::fs::create_dir_all(orphan.join(".tfs3")).unwrap();
+        for new in [t.join("area"), orphan.clone(), orphan.join("models")] {
+            let err = check(&free, &new).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("holds or lies in an S3 volume"),
+                "{new:?}: {err:#}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(t.join("clean")).unwrap();
+            std::os::unix::fs::symlink(t.join("area"), t.join("clean/to-area")).unwrap();
+            check(&free, &t.join("clean")).unwrap();
+        }
+    }
+
+    /// Review S3-6-4 B5, the layout it gives: A is the data directory of an
+    /// installed WASM addon, a link outside the platform directories points
+    /// to A/sub and the volume path is `<link>/../volume`, which the system
+    /// resolves into A. Settings and the start refuse it before anything is
+    /// written. A volume already in A from when such a path was admitted
+    /// outlives A's uninstall after the settings moved elsewhere; the rest
+    /// of A goes.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_volume_reaching_another_addon_through_a_link_is_refused_and_kept() {
+        let db = db();
+        let suffix = &uuid::Uuid::new_v4().simple().to_string()[..6];
+        let instance = format!("s3-b5l{suffix}");
+        let addon = format!("wasm-b5l{suffix}");
+        install(&db, &instance);
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, package_id, package_version, \
+                 runtime, is_enabled, manifest_json) \
+                 VALUES (?1, 'm', '1.0.0', 'm', '1.0.0', 'wasm', 1, ?2)",
+                rusqlite::params![
+                    addon,
+                    "[addon]\nid = \"m\"\nname = \"M\"\nversion = \"1.0.0\"\n\
+                     wasm_file = \"addon.wasm\"\n"
+                ],
+            )
+            .unwrap();
+        let a =
+            crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, &addon)
+                .unwrap();
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::write(a.join("sub/state.json"), b"{}").unwrap();
+        let srv = tempfile::tempdir().unwrap();
+        let link = srv.path().join("link");
+        std::os::unix::fs::symlink(a.join("sub"), &link).unwrap();
+        let vol = link.join("../volume");
+        let node = super::super::local_node_id();
+        let data_dir = super::super::instance_data_dir(&instance).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let registry = srv.path().join("registry");
+        std::fs::create_dir_all(&registry).unwrap();
+
+        let err =
+            super::super::set_node_settings(&db, &instance, &node, &settings(&vol), "u-admin")
+                .unwrap_err();
+        assert!(format!("{err:#}").contains("'..'"), "{err:#}");
+        // Settings stored before the check, by an older version.
+        let key = super::super::settings_key(&node);
+        let store = |v: &std::path::Path| {
+            crate::db::repository::upsert_addon_config_value(
+                &db,
+                &instance,
+                &key,
+                &serde_json::to_string(&settings(v)).unwrap(),
+                false,
+                None,
+            )
+            .unwrap()
+        };
+        store(&vol);
+        let err = super::super::start(&db, &instance, &data_dir).unwrap_err();
+        assert!(format!("{err:#}").contains("'..'"), "{err:#}");
+        assert!(!a.join("volume").exists(), "the refused start wrote into A");
+        // The same place written without `..`, through the link's target.
+        let err = super::super::set_node_settings(
+            &db,
+            &instance,
+            &node,
+            &settings(&a.join("volume")),
+            "u-admin",
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("overlaps"), "{err:#}");
+
+        // The volume an older version let the instance write into A.
+        write_result(&a.join("volume"), &registry, &instance).await;
+        store(&srv.path().join("volume-new"));
+        crate::addon::lifecycle::uninstall_instance(&addon, &db).unwrap();
+        assert!(!a.join("sub").exists(), "the rest of A is removed");
+        assert!(a.join("volume/.tfs3/format.json").is_file());
+        assert_eq!(
+            read_result(&a.join("volume"), &registry, &instance).await,
+            RESULT
+        );
+        let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

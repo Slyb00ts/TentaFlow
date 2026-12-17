@@ -581,7 +581,7 @@ pub fn build_for_peer(
             Vec::new()
         }
     };
-    let s3_purged_instances = match s3_purged_instances(security) {
+    let s3_purged_instances = match s3_purged_instances(security, peer_node_id) {
         Ok(ids) => ids,
         Err(e) => {
             warn!(peer = %peer_node_id, "shared secrets: s3 purges not sent: {e}");
@@ -607,11 +607,35 @@ pub fn build_for_peer(
 /// Most purges one frame carries or one ingest applies.
 const MAX_S3_PURGES: usize = 4096;
 
-/// The removed S3 instances whose keys were purged here or reached this
-/// node as purged (audit S3-6-3 N29).
-fn s3_purged_instances(security: &MeshSecurity) -> Result<Vec<String>> {
-    let mut ids = repository::s3::s3_removed_instance_purges(&security.db)?;
-    ids.truncate(MAX_S3_PURGES);
+/// Where the next frame from this node to a peer continues the purge list,
+/// by (this node, peer). A list longer than one frame goes out a page at a
+/// time and starts over once its end was sent (review S3-6-4): every purge
+/// reaches every peer, however many there are.
+static S3_PURGE_CURSORS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The next page of removed S3 instances whose keys were purged here or
+/// reached this node as purged (audit S3-6-3 N29), for `peer_node_id`.
+fn s3_purged_instances(security: &MeshSecurity, peer_node_id: &str) -> Result<Vec<String>> {
+    let pair = (security.ed25519_public_key_hex(), peer_node_id.to_string());
+    let mut cursors = S3_PURGE_CURSORS.lock().unwrap_or_else(|e| e.into_inner());
+    let after = cursors.get(&pair).cloned().unwrap_or_default();
+    let page = |after: &str| {
+        repository::s3::s3_removed_instance_purges_page(&security.db, after, MAX_S3_PURGES)
+    };
+    let mut ids = page(&after)?;
+    if ids.is_empty() && !after.is_empty() {
+        ids = page("")?;
+    }
+    match ids.last() {
+        Some(last) if ids.len() == MAX_S3_PURGES => {
+            cursors.insert(pair, last.clone());
+        }
+        _ => {
+            cursors.remove(&pair);
+        }
+    }
     Ok(ids)
 }
 
@@ -626,7 +650,7 @@ pub fn build_bridge_secrets_for_peer(
     let bus_bridge_secrets = bridge_secret_entries(security, peer_node_id)?;
     let s3_key_secrets = s3_key_secret_entries(security, peer_node_id)?;
     let s3_instance_keys = s3_instance_key_entries(security, peer_node_id)?;
-    let s3_purged_instances = s3_purged_instances(security)?;
+    let s3_purged_instances = s3_purged_instances(security, peer_node_id)?;
     Ok((!bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
         || !s3_instance_keys.is_empty()
@@ -1283,7 +1307,7 @@ mod tests {
         assert!(audit.contains(&origin_id), "{audit}");
         // The receiver passes it on.
         assert_eq!(
-            repository::s3::s3_removed_instance_purges(&receiver.db).unwrap(),
+            repository::s3::s3_removed_instance_purges_page(&receiver.db, "", 10).unwrap(),
             vec![S3_INSTANCE.to_string()]
         );
         // A node where an instance of that id is installed keeps its keys.
@@ -1293,6 +1317,42 @@ mod tests {
             .unwrap();
         assert_eq!(ingest(&third, &origin_id, payload, now_ms()).unwrap(), 0);
         assert_eq!(s3_keys(&third).len(), 1);
+    }
+
+    /// Review S3-6-4: a purge list longer than one frame goes to a peer a
+    /// page per frame, the next page in the next frame, and starts over
+    /// once its end was sent: no purge is left out for good.
+    #[test]
+    fn a_long_purge_list_reaches_a_peer_page_by_page() {
+        let (origin, receiver) = (node(), node());
+        trust(&origin, &receiver, true);
+        let peer = receiver.ed25519_public_key_hex();
+        let total = MAX_S3_PURGES + 1;
+        {
+            let mut conn = origin.db.write().unwrap();
+            let tx = conn.transaction().unwrap();
+            for i in 0..total {
+                tx.execute(
+                    "INSERT INTO s3_removed_instance_purges (instance_id, purged_at, purged_by) \
+                     VALUES (?1, 1, 'u')",
+                    [format!("s3-{i:08}")],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let first = build_for_peer(&origin, &peer).unwrap().expect("payload");
+        assert_eq!(first.s3_purged_instances.len(), MAX_S3_PURGES);
+        assert_eq!(first.s3_purged_instances[0], "s3-00000000");
+        let second = build_bridge_secrets_for_peer(&origin, &peer)
+            .unwrap()
+            .expect("payload");
+        assert_eq!(
+            second.s3_purged_instances,
+            vec![format!("s3-{:08}", total - 1)]
+        );
+        let third = build_for_peer(&origin, &peer).unwrap().expect("payload");
+        assert_eq!(third.s3_purged_instances, first.s3_purged_instances);
     }
 
     /// Review S3-6-3 W10: a held copy repaired between the read and the

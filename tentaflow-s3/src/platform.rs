@@ -264,6 +264,18 @@ pub trait Platform: Send + Sync + 'static {
         Ok(record)
     }
 
+    /// Read-only: the refusal [`Platform::adopt_bucket`] would give for
+    /// `record` now, asked before the engine opens the orphan's database
+    /// as a writer, so a refused adoption changes nothing on the volume
+    /// (audit S3-6-4 N35). The adoption decides again. The default refuses
+    /// a name registered here.
+    async fn check_adopt(&self, record: &BucketRecord, _moved_from: Option<&str>) -> Result<()> {
+        if self.get_bucket(&record.name).await?.is_some() {
+            return Err(Error::BucketAlreadyExists);
+        }
+        Ok(())
+    }
+
     /// 32-byte key sealing listing continuation tokens of this instance.
     fn token_key(&self) -> [u8; 32];
 
@@ -719,6 +731,14 @@ impl Platform for StaticPlatform {
         g.insert(record.name.clone(), record.clone());
         self.persist(&g)?;
         Ok(record)
+    }
+
+    async fn check_adopt(&self, record: &BucketRecord, _moved_from: Option<&str>) -> Result<()> {
+        let g = self.buckets.read();
+        if g.contains_key(&record.name) || g.values().any(|b| b.bucket_id == record.bucket_id) {
+            return Err(Error::BucketAlreadyExists);
+        }
+        Ok(())
     }
 
     async fn delete_bucket(&self, name: &str) -> Result<()> {

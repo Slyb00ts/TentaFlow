@@ -29,6 +29,10 @@
 //! checked before it becomes a path ([`is_bucket_id`], [`is_data_id`],
 //! [`is_upload_id`], [`part_file_name`]): a database copied in from
 //! elsewhere cannot name a file outside the volume (audit S3-6-3 N21).
+//! The volume's own directories and files above are real directories and
+//! files, never symbolic links ([`check_layout`], at every open and every
+//! sweeper pass): a link among them, restored from a crafted copy, would
+//! lead removals and listings outside the volume (audit S3-6-4 N33).
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -122,8 +126,10 @@ impl Volume {
     /// existing one (another instance's volume is refused). With
     /// `expect_initialized` (the instance already keeps buckets on this
     /// volume) a missing identity file is refused too: the path is then not
-    /// the volume. The identity is settled before any directory or file is
-    /// created.
+    /// the volume. The refusals are settled before any directory or file is
+    /// created; the identity of a new volume is written only under the
+    /// volume lock, so of two first starts on one empty directory only the
+    /// one holding the lock writes it.
     pub fn open(
         root: &Path,
         durability: Durability,
@@ -132,30 +138,23 @@ impl Volume {
     ) -> Result<Arc<Self>> {
         let sys = root.join(".tfs3");
         let fpath = sys.join("format.json");
+        check_layout(root)?;
+        check_identity(
+            root,
+            read_format(&fpath)?.as_ref(),
+            ids.as_ref(),
+            expect_initialized,
+        )?;
+        let lock = lock_volume(&sys)?;
+        // Read again under the lock: a first start or a claim elsewhere may
+        // have written the identity since.
         let format = match read_format(&fpath)? {
             Some(f) => {
-                if let Some((instance, _)) = &ids {
-                    if &f.instance_id != instance {
-                        return Err(Error::VolumeIdentity(format!(
-                            "the volume at {} belongs to instance {}, not {instance}; \
-                             claim it (S3VolumeClaim) to restore it into this instance",
-                            root.display(),
-                            f.instance_id
-                        )));
-                    }
-                }
+                check_identity(root, Some(&f), ids.as_ref(), expect_initialized)?;
                 f
             }
-            None if expect_initialized => {
-                return Err(Error::VolumeIdentity(format!(
-                    "{} has no identity file although the instance keeps buckets on this \
-                     node: the volume is not mounted or not unlocked, or volume_path \
-                     changed; nothing was written to the path",
-                    root.display()
-                )));
-            }
             None => {
-                fs::create_dir_all(&sys)?;
+                check_identity(root, None, ids.as_ref(), expect_initialized)?;
                 let (instance_id, node_id) =
                     ids.unwrap_or_else(|| (random_hex(16), random_hex(16)));
                 let f = FormatFile {
@@ -168,18 +167,6 @@ impl Volume {
                 f
             }
         };
-        let lock = lock_volume(&sys)?;
-        // A claim may have changed the identity between the read above and
-        // the lock: read it again under the lock.
-        match read_format(&fpath)? {
-            Some(f) if f.instance_id == format.instance_id => {}
-            _ => {
-                return Err(Error::VolumeIdentity(format!(
-                    "the identity of the volume at {} changed while it was opened",
-                    root.display()
-                )))
-            }
-        }
         for d in [
             sys.join("meta"),
             sys.join("tmp").join("mpu"),
@@ -218,7 +205,8 @@ impl Volume {
             readers,
             lock: Mutex::new(Some(lock)),
         });
-        // Leftovers of removals interrupted by a crash.
+        // Leftovers of removals interrupted by a crash. `trash/` is a real
+        // directory (checked above), and the deleter never follows a link.
         if let Ok(rd) = fs::read_dir(vol.sys.join("trash")) {
             for e in rd.flatten() {
                 vol.remove_later(e.path());
@@ -229,6 +217,12 @@ impl Volume {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// [`check_layout`] of this volume: the sweeper asks before every pass,
+    /// since the volume may change while the engine runs.
+    pub fn check_layout(&self) -> Result<()> {
+        check_layout(&self.root)
     }
 
     pub fn format(&self) -> &FormatFile {
@@ -570,10 +564,11 @@ fn run_deleter(rx: std::sync::mpsc::Receiver<PathBuf>, readers: Readers) {
                 queue.push_back((Instant::now() + DELETE_GRACE, p));
                 continue;
             }
-            let r = if p.is_dir() {
-                fs::remove_dir_all(&p)
-            } else {
-                fs::remove_file(&p)
+            // A link is removed itself, never what it points at.
+            let r = match fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&p),
+                Ok(_) => fs::remove_file(&p),
+                Err(e) => Err(e),
             };
             if let Err(e) = r {
                 if e.kind() != io::ErrorKind::NotFound {
@@ -705,6 +700,80 @@ fn write_format(root: &Path, path: &Path, f: &FormatFile) -> Result<()> {
     Ok(())
 }
 
+/// Refuses an identity that does not let `ids` open the volume: one naming
+/// another instance, or none while the instance keeps buckets here.
+fn check_identity(
+    root: &Path,
+    held: Option<&FormatFile>,
+    ids: Option<&(String, String)>,
+    expect_initialized: bool,
+) -> Result<()> {
+    match (held, ids) {
+        (Some(f), Some((instance, _))) if &f.instance_id != instance => {
+            Err(Error::VolumeIdentity(format!(
+                "the volume at {} belongs to instance {}, not {instance}; \
+                 claim it (S3VolumeClaim) to restore it into this instance",
+                root.display(),
+                f.instance_id
+            )))
+        }
+        (None, _) if expect_initialized => Err(Error::VolumeIdentity(format!(
+            "{} has no identity file although the instance keeps buckets on this \
+             node: the volume is not mounted or not unlocked, or volume_path \
+             changed; nothing was written to the path",
+            root.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The volume's own directories, and its identity and lock files, as far
+/// as they exist, are real directories and regular files (audit S3-6-4
+/// N33). A symbolic link among them would make the engine list, write and
+/// remove wherever it points: `.tfs3/trash` pointing at the node's data
+/// directory would have the deleter empty it. Refused with the path named;
+/// nothing is created or changed.
+pub fn check_layout(root: &Path) -> Result<()> {
+    let sys = root.join(".tfs3");
+    let dirs = [
+        sys.clone(),
+        sys.join("meta"),
+        sys.join("tmp"),
+        sys.join("tmp").join("mpu"),
+        sys.join("trash"),
+        sys.join("tombstones"),
+        root.join("data"),
+    ];
+    let files = [sys.join("format.json"), sys.join("lock")];
+    let wanted = dirs
+        .iter()
+        .map(|p| (p, true))
+        .chain(files.iter().map(|p| (p, false)));
+    for (p, dir) in wanted {
+        let ok = match fs::symlink_metadata(p) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(Error::VolumeIdentity(format!(
+                    "{} cannot be checked: {e}",
+                    p.display()
+                )))
+            }
+            Ok(m) if dir => m.is_dir(),
+            Ok(m) => m.is_file(),
+        };
+        if !ok {
+            return Err(Error::VolumeIdentity(format!(
+                "{} is a symbolic link or not a {}: the volume is refused; replace it \
+                 with a real {} (a copy restored with its links, plan section 18.3)",
+                p.display(),
+                if dir { "directory" } else { "file" },
+                if dir { "directory" } else { "file" },
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The identity of the volume at `root`, `None` when it has none.
 pub fn identity(root: &Path) -> Result<Option<FormatFile>> {
     read_format(&root.join(".tfs3").join("format.json"))
@@ -716,6 +785,7 @@ pub fn identity(root: &Path) -> Result<Option<FormatFile>> {
 /// locks stay as they are. No engine may run on the volume meanwhile.
 pub fn claim(root: &Path, from: &str, to: (String, String)) -> Result<FormatFile> {
     let path = root.join(".tfs3").join("format.json");
+    check_layout(root)?;
     let Some(_) = read_format(&path)? else {
         return Err(Error::VolumeIdentity(format!(
             "{} has no identity file: nothing to claim",
@@ -868,16 +938,19 @@ pub fn open_data_file(path: &Path) -> io::Result<File> {
 }
 
 /// Takes `.tfs3/lock` exclusively, or refuses: another engine (or a claim)
-/// holds the volume.
+/// holds the volume. A link in the lock's place is refused, never followed
+/// to create or lock a file elsewhere (audit S3-6-4 N33).
 fn lock_volume(sys: &Path) -> Result<File> {
     fs::create_dir_all(sys)?;
     let path = sys.join("lock");
-    let f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)?;
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    let f = o.open(&path)?;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;

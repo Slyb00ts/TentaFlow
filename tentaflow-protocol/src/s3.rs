@@ -360,6 +360,16 @@ pub struct S3HostAnnouncement {
     pub seen_at_ms: i64,
 }
 
+/// A key or bucket of the instance recorded for another organization than
+/// the instance's (owner decision P20): the S3 API refuses such a key, and
+/// a platform administrator cleans them up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3ForeignOrgEntry {
+    /// The access key id, or the bucket name.
+    pub name: String,
+    pub org_id: String,
+}
+
 /// A bucket tree or database on the volume that no bucket of the instance
 /// owns (owner decision P12): left in place and reported, never deleted
 /// automatically.
@@ -466,6 +476,15 @@ pub enum S3Payload {
         /// relative to the volume: reported, never removed (review D5).
         #[serde(default)]
         volume_foreign: Vec<String>,
+        /// Keys of another organization than the instance's, which the S3
+        /// API refuses (owner decision P20); for a platform administrator
+        /// only, empty for anyone else.
+        #[serde(default)]
+        foreign_org_keys: Vec<S3ForeignOrgEntry>,
+        /// Buckets of another organization than the instance's (P20); for a
+        /// platform administrator only, empty for anyone else.
+        #[serde(default)]
+        foreign_org_buckets: Vec<S3ForeignOrgEntry>,
     },
     NodeSettingsSetRequest {
         instance_id: String,
@@ -869,14 +888,16 @@ pub enum S3Payload {
     /// Registers an orphan again under its own bucket id, so its objects
     /// still decrypt and its legal holds, retention and versions stay.
     /// `name`: `None` = the name its database recorded. `s3.admin` and
-    /// organization admin. Public access to the bucket is blocked in full;
-    /// an administrator lifts the block after reviewing its policy.
+    /// organization admin. Public access to the bucket is blocked in full
+    /// and a policy its database holds is removed, its text kept in the
+    /// audit log; an administrator sets them again after review.
     VolumeOrphanAdoptRequest {
         instance_id: String,
         bucket_id: String,
         name: Option<String>,
-        /// Owner: a service key's identity; `None` = the recorded owner,
-        /// else the caller.
+        /// Owner: a service key's identity; `None` = the owner of the
+        /// bucket's registration, else the caller. Never the owner the
+        /// bucket's database recorded.
         owner_access_key_id: Option<String>,
         /// The bucket name typed again; `<name>@<node>` when another node
         /// registered the bucket (`S3VolumeOrphan::registered_on`), which

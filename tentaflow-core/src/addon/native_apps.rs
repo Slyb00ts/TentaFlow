@@ -671,7 +671,10 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
 /// whose hooks say `keeps_unknown_data`, only an empty directory goes: one
 /// that still holds files the app does not own (an S3 volume placed there)
 /// is kept, logged and reported in the uninstall dialog (review S3-6-3 B5).
-/// `Ok(false)` = kept.
+/// For any other app everything goes except an S3 volume found in the
+/// directory, whatever any settings say now (review S3-6-4 B5): a volume
+/// path that reached it through a link was admitted before. `Ok(false)` =
+/// kept.
 pub fn remove_instance_data_dir(
     addon_id: &str,
     dir: &std::path::Path,
@@ -680,28 +683,63 @@ pub fn remove_instance_data_dir(
     match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
         Err(e) => return Err(e),
+        Ok(m) if !m.is_dir() => {
+            std::fs::remove_file(dir)?;
+            return Ok(true);
+        }
         Ok(_) => {}
     }
-    if !keeps_unknown_data {
-        std::fs::remove_dir_all(dir)?;
-        return Ok(true);
-    }
-    match std::fs::remove_dir(dir) {
-        Ok(()) => Ok(true),
-        Err(e)
-            if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
-                || e.kind() == std::io::ErrorKind::AlreadyExists =>
-        {
-            tracing::warn!(
-                "native app '{addon_id}' teardown: data directory {} kept, it holds files \
-                 the app does not own",
-                dir.display()
-            );
-            teardown_status::warn(addon_id, "data_dir_kept");
-            Ok(false)
+    let removed = if keeps_unknown_data {
+        match std::fs::remove_dir(dir) {
+            Ok(()) => true,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                    || e.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                false
+            }
+            Err(e) => return Err(e),
         }
-        Err(e) => Err(e),
+    } else {
+        remove_all_but_volumes(dir)?
+    };
+    if !removed {
+        tracing::warn!(
+            "app '{addon_id}' teardown: data directory {} kept, it holds files \
+             the app does not own",
+            dir.display()
+        );
+        teardown_status::warn(addon_id, "data_dir_kept");
     }
+    Ok(removed)
+}
+
+/// The system directory of an S3 volume (tentaflow-s3's layout), named here
+/// because the native apps also build where tentaflow-s3 does not.
+const S3_VOLUME_MARKER: &str = ".tfs3";
+
+/// Removes `dir` recursively without following links, except every
+/// directory holding [`S3_VOLUME_MARKER`] and the directories leading to
+/// it. A marker that cannot be checked counts as there. `Ok(false)` =
+/// something was kept.
+fn remove_all_but_volumes(dir: &std::path::Path) -> std::io::Result<bool> {
+    let marker = std::fs::symlink_metadata(dir.join(S3_VOLUME_MARKER));
+    if !matches!(marker, Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    let mut kept = false;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            kept |= !remove_all_but_volumes(&entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    if !kept {
+        std::fs::remove_dir(dir)?;
+    }
+    Ok(!kept)
 }
 
 /// Plan for apps whose whole instance state lives in the data dir (their own

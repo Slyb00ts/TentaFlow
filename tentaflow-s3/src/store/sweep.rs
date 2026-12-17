@@ -59,11 +59,13 @@ fn real_dir(e: &fs::DirEntry) -> bool {
     e.file_type().is_ok_and(|t| t.is_dir())
 }
 
+/// Removes a file or tree; a symbolic link is removed itself, never what
+/// it points at.
 fn remove_any(path: &Path) -> bool {
-    let r = if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+    let r = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) => Err(e),
     };
     r.is_ok()
 }
@@ -140,6 +142,10 @@ impl Engine {
         let listed: HashSet<String> = live.iter().map(|(_, id)| id.clone()).collect();
         let vol = self.volume().clone();
         let mut rep = tokio::task::spawn_blocking(move || -> Result<SweepReport> {
+            // The volume's own directories may have become links since it
+            // opened: nothing is listed or removed through one (audit
+            // S3-6-4 N33).
+            vol.check_layout()?;
             let mut rep = SweepReport::default();
             let live_ids: HashSet<&str> = listed.iter().map(|id| id.as_str()).collect();
             // Only a tree whose delete committed may go; anything else
@@ -162,7 +168,8 @@ impl Engine {
             // 1. tmp/<rand>
             for e in fs::read_dir(vol.tmp_dir())?.flatten() {
                 let p = e.path();
-                if p.is_file() && older_than(&p, min_age) && remove_any(&p) {
+                let file = e.file_type().is_ok_and(|t| t.is_file());
+                if file && older_than(&p, min_age) && remove_any(&p) {
                     rep.tmp_files += 1;
                 }
             }
@@ -277,7 +284,11 @@ impl Engine {
                 let Some(id) = name.strip_suffix(".deleted").filter(|id| is_bucket_id(id)) else {
                     continue;
                 };
-                let left = |p: std::path::PathBuf| fs::symlink_metadata(p).is_ok();
+                // Only a tree known to be gone lets the mark go: one that
+                // cannot be checked may still be there (review S3-6-4).
+                let left = |p: std::path::PathBuf| {
+                    !matches!(fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                };
                 let trees_left = ["", "-wal", "-shm"]
                     .iter()
                     .any(|sfx| left(vol.meta_dir().join(format!("{id}.db{sfx}"))))

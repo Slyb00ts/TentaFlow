@@ -271,6 +271,11 @@ pub fn start_migration(
             "nowa ścieżka nie może być wewnątrz obecnej (ani odwrotnie)",
         ));
     }
+    // An S3 volume must neither move with a category nor receive one
+    // (review S3-6-4 B5): checked before the new directory is created.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    crate::s3::check_category_move(&deps.db, &old_dir, &new_dir)
+        .map_err(|e| bad(format!("{e:#}")))?;
     std::fs::create_dir_all(&new_dir)
         .map_err(|e| bad(format!("utworzenie '{}': {}", new_dir.display(), e)))?;
 

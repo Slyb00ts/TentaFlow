@@ -52,10 +52,10 @@
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
-    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3HostAnnouncement,
-    S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PublicAccessBlock, S3QuotaInfo,
-    S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings, S3SpaceSpec, S3UnreadableSettings,
-    S3VolumeOrphan,
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3ForeignOrgEntry,
+    S3HostAnnouncement, S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PublicAccessBlock,
+    S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings, S3SpaceSpec,
+    S3UnreadableSettings, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -257,6 +257,20 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
             seen_at_ms,
         })
         .collect();
+    // Owner decision P20: what the S3 API refuses, for a platform
+    // administrator to clean up.
+    let (foreign_org_keys, foreign_org_buckets) =
+        if super::SessionAuthKind::Admin.session_satisfies(&ctx.session) {
+            let entry = |(name, org_id): (String, String)| S3ForeignOrgEntry { name, org_id };
+            let (keys, buckets) =
+                repo::s3_foreign_org_entries(&ctx.state.db, instance_id).map_err(db_err)?;
+            (
+                keys.into_iter().map(entry).collect(),
+                buckets.into_iter().map(entry).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
     Ok(S3Payload::NodeStatusResponse {
         instance_id: instance_id.to_string(),
         node_id,
@@ -275,6 +289,8 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
         volume_orphans,
         new_hosts,
         volume_foreign,
+        foreign_org_keys,
+        foreign_org_buckets,
     })
 }
 
@@ -1686,14 +1702,14 @@ fn volume_orphans(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, 
 
 /// The owner subject and organization an adopted bucket is registered
 /// with: the service key the caller names, else the registration's own
-/// owner, else the owner its database recorded, else the caller. A
-/// registration keeps its owner (review W15): naming another key for it is
-/// refused, not ignored.
+/// owner, else the caller. The owner and organization the bucket's
+/// database recorded are never used: the copy on the volume is untrusted
+/// input (audit S3-6-4 N34). A registration keeps its owner (review W15):
+/// naming another key for it is refused, not ignored.
 fn adoption_owner(
     ctx: &HandlerContext,
     instance_id: &str,
     held: Option<&repo::DbS3Bucket>,
-    recorded: Option<&tentaflow_s3::BucketRecord>,
     owner_access_key_id: Option<&str>,
 ) -> Result<(String, String), ProtocolError> {
     match owner_access_key_id {
@@ -1711,16 +1727,31 @@ fn adoption_owner(
             }
             Ok((key.subject(), key.org_id))
         }
-        None => Ok(match (held, recorded) {
-            (Some(h), _) => (h.owner_subject(), h.org_id.clone()),
-            (None, Some(r)) => (
-                r.owner_id.clone(),
-                r.tenant
-                    .clone()
-                    .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string()),
-            ),
-            (None, None) => (format!("user:{}", user_id(ctx)?), org_of(ctx)?.to_string()),
+        None => Ok(match held {
+            Some(h) => (h.owner_subject(), h.org_id.clone()),
+            None => (format!("user:{}", user_id(ctx)?), org_of(ctx)?.to_string()),
         }),
+    }
+}
+
+/// The record an orphan is registered with. Only the creation time comes
+/// from the copy's database; the owner, the organization and the archive
+/// mark never do (audit S3-6-4 N34): a registration keeps its own archive
+/// mark, a new one starts without.
+fn adoption_record(
+    name: String,
+    bucket_id: &str,
+    (owner_id, tenant): (String, String),
+    recorded: Option<&tentaflow_s3::BucketRecord>,
+) -> tentaflow_s3::BucketRecord {
+    tentaflow_s3::BucketRecord {
+        name,
+        bucket_id: bucket_id.to_string(),
+        owner_id,
+        created_ms: recorded
+            .map_or_else(|| chrono::Utc::now().timestamp_millis(), |r| r.created_ms),
+        compliance_archive: false,
+        tenant: Some(tenant),
     }
 }
 
@@ -1773,29 +1804,14 @@ fn volume_orphan_adopt(
             None
         }
     };
-    let (owner_id, tenant) = adoption_owner(
-        ctx,
-        instance_id,
-        held.as_ref(),
-        recorded.as_ref(),
-        owner_access_key_id,
-    )?;
+    let (owner_id, tenant) = adoption_owner(ctx, instance_id, held.as_ref(), owner_access_key_id)?;
     if tenant != org_of(ctx)? {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             "the bucket belongs to another organization",
         ));
     }
-    let record = tentaflow_s3::BucketRecord {
-        name,
-        bucket_id: bucket_id.to_string(),
-        owner_id,
-        created_ms: recorded
-            .as_ref()
-            .map_or_else(|| chrono::Utc::now().timestamp_millis(), |r| r.created_ms),
-        compliance_archive: recorded.as_ref().is_some_and(|r| r.compliance_archive),
-        tenant: Some(tenant),
-    };
+    let record = adoption_record(name, bucket_id, (owner_id, tenant), recorded.as_ref());
     let principal = caller_principal(ctx)?;
     let record = block_on(run.engine.adopt_orphan(
         record,
@@ -1896,7 +1912,23 @@ fn volume_claim(
     let settings = app::node_settings(&ctx.state.db, instance_id, &node_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::bad_request("set the node settings (volume) first"))?;
-    let root = std::path::Path::new(&settings.volume_path);
+    // The location is checked before anything on the volume changes: the
+    // start after the claim would refuse it anyway, with the identity
+    // already rewritten (review S3-6-4 B5). The claim works on the resolved
+    // directory, as the engine does.
+    let data_dir =
+        crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
+            .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
+    app::validate_settings(&settings).map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let root = app::check_volume_location(
+        &ctx.state.db,
+        instance_id,
+        &node_id,
+        &data_dir,
+        &settings.volume_path,
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let root = root.as_path();
     let held = tentaflow_s3::store::volume::identity(root)
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?
         .ok_or_else(|| {
@@ -1950,9 +1982,6 @@ fn volume_claim(
     .map_err(db_err)?;
     tentaflow_s3::store::volume::claim(root, &held.instance_id, (instance_id.to_string(), node_id))
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-    let data_dir =
-        crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
-            .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
     let (running, error) =
         match super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, &data_dir)) {
             Ok(running) => (running, None),
@@ -3130,6 +3159,60 @@ mod tests {
         ]
     }
 
+    /// Owner decision P20: keys and buckets of the instance recorded for
+    /// another organization than the instance's are listed in the node
+    /// status for a platform administrator, and for nobody else.
+    #[test]
+    fn the_node_status_lists_another_organization_for_platform_admins() {
+        let (state, inst, admin) = instance();
+        let (foreign, _) = keys::create(
+            &state.db,
+            &state.settings_cipher,
+            &inst,
+            "org-2",
+            &tentaflow_protocol::s3::S3KeySpec {
+                kind: "user".into(),
+                name: "left over".into(),
+                project_id: None,
+                scope: Default::default(),
+                expires_at_ms: None,
+            },
+            Some(admin.as_str()),
+            &admin,
+            None,
+        )
+        .unwrap();
+        repo::s3_bucket_insert(&state.db, &bucket_row(&inst, "ours", "org-1"), None, None).unwrap();
+        let mut theirs = bucket_row(&inst, "theirs", "org-2");
+        theirs.bucket_id = "00000000000000000000000000000b20".into();
+        repo::s3_bucket_insert(&state.db, &theirs, None, None).unwrap();
+        let status = |c: &HandlerContext| match send(
+            c,
+            S3Payload::NodeStatusRequest {
+                instance_id: inst.clone(),
+            },
+        )
+        .unwrap()
+        {
+            S3Payload::NodeStatusResponse {
+                foreign_org_keys,
+                foreign_org_buckets,
+                ..
+            } => (foreign_org_keys, foreign_org_buckets),
+            other => panic!("{other:?}"),
+        };
+        let platform = ctx_in(&state, &admin, false, "org-1", Some("admin"));
+        let entry = |name: &str| S3ForeignOrgEntry {
+            name: name.into(),
+            org_id: "org-2".into(),
+        };
+        assert_eq!(
+            status(&platform),
+            (vec![entry(&foreign.access_key_id)], vec![entry("theirs")])
+        );
+        assert_eq!(status(&ctx(&state, &admin, true)), (vec![], vec![]));
+    }
+
     /// Owner decision P16 (audit S3-6-3 N23, N31): an instance belongs to
     /// the organization it was installed in. Every request of a member of
     /// another organization is refused before its handler runs, also with
@@ -3239,29 +3322,26 @@ mod tests {
         assert!(audit(&state, "s3.bucket.adopt").is_empty());
     }
 
-    /// Audit S3-6-3 N22: a volume whose identity names an instance that is
-    /// still installed (it may run on it, here or on a node that sees the
-    /// same path) is not claimed: that instance has to be removed first.
-    #[test]
-    fn a_volume_of_an_installed_instance_is_not_claimed() {
-        let (state, inst, admin) = instance();
-        let other = test_support::install_app_instance(&state, PACKAGE_ID, "b", &[]);
-        let dir = tempfile::tempdir().unwrap();
-        let volume = dir.path().join("volume");
+    /// A volume whose identity file names `holder`.
+    fn volume_held_by(volume: &std::path::Path, holder: &str) {
         std::fs::create_dir_all(volume.join(".tfs3")).unwrap();
         std::fs::write(
             volume.join(".tfs3").join("format.json"),
             serde_json::to_string(&tentaflow_s3::store::volume::FormatFile {
                 format: tentaflow_s3::store::volume::FORMAT_VERSION,
-                instance_id: other.clone(),
+                instance_id: holder.to_string(),
                 node_id: "node-x".into(),
                 created_ms: 1,
             })
             .unwrap(),
         )
         .unwrap();
+    }
+
+    /// Stores this node's settings for `inst` as they are, unchecked.
+    fn volume_settings(state: &AppState, inst: &str, volume_path: &str) {
         let settings = tentaflow_protocol::s3::S3NodeSettings {
-            volume_path: volume.display().to_string(),
+            volume_path: volume_path.to_string(),
             bind: "127.0.0.1:0".into(),
             plain_bind: None,
             region: "us-east-1".into(),
@@ -3273,13 +3353,65 @@ mod tests {
         };
         repository::upsert_addon_config_value(
             &state.db,
-            &inst,
+            inst,
             &format!("{}{}", repo::S3_NODE_SETTINGS_PREFIX, app::local_node_id()),
             &serde_json::to_string(&settings).unwrap(),
             false,
             None,
         )
         .unwrap();
+    }
+
+    /// Review S3-6-4 B5: the claim checks the volume location before it
+    /// rewrites the identity file; a refused location leaves the volume as
+    /// it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_checks_the_volume_location_first() {
+        let (state, inst, admin) = instance();
+        let data_dir = app::instance_data_dir(&inst).unwrap();
+        let volume = data_dir.join("volume");
+        volume_held_by(&volume, "s3-gone00b5");
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&data_dir, &link).unwrap();
+        let both = ctx(&state, &admin, true);
+        for path in [link.join("volume"), link.join("volume/../volume")] {
+            volume_settings(&state, &inst, &path.display().to_string());
+            let e = send(
+                &both,
+                S3Payload::VolumeClaimRequest {
+                    instance_id: inst.clone(),
+                    confirm: "s3-gone00b5".into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.code, ProtocolErrorCode::BadRequest, "{e:?}");
+            assert!(
+                e.message.contains("overlaps") || e.message.contains("'..'"),
+                "{}",
+                e.message
+            );
+        }
+        assert!(audit(&state, "s3.volume.claim").is_empty());
+        let held = tentaflow_s3::store::volume::identity(&volume)
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.instance_id, "s3-gone00b5");
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Audit S3-6-3 N22: a volume whose identity names an instance that is
+    /// still installed (it may run on it, here or on a node that sees the
+    /// same path) is not claimed: that instance has to be removed first.
+    #[test]
+    fn a_volume_of_an_installed_instance_is_not_claimed() {
+        let (state, inst, admin) = instance();
+        let other = test_support::install_app_instance(&state, PACKAGE_ID, "b", &[]);
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("volume");
+        volume_held_by(&volume, &other);
+        volume_settings(&state, &inst, &volume.display().to_string());
         let both = ctx(&state, &admin, true);
         let e = send(
             &both,
@@ -3357,7 +3489,7 @@ mod tests {
         assert_eq!(purged, 1);
         assert_eq!(node_id, app::local_node_id());
         assert_eq!(
-            repo::s3_removed_instance_purges(&state.db).unwrap(),
+            repo::s3_removed_instance_purges_page(&state.db, "", 10).unwrap(),
             vec![gone.to_string()]
         );
         // A user with neither role is refused outright.
@@ -3562,12 +3694,18 @@ mod tests {
             details.contains("\"previous_home_node\":\"node-1\""),
             "{details}"
         );
+        assert!(
+            details.contains("\"owner_source\":\"registration\""),
+            "{details}"
+        );
     }
 
     /// Review W15: an adopted registration keeps its owner. Naming another
     /// service key for it is refused rather than silently ignored; naming
     /// its own owner, or none, keeps it. A bucket without a registration
-    /// takes the service key named, never a person's key.
+    /// takes the service key named, never a person's key, else the caller;
+    /// the owner, organization and archive mark the copied database names
+    /// are never registered (audit S3-6-4 N34).
     #[test]
     fn an_adoption_refuses_another_owner_for_a_registration() {
         let (state, inst, admin) = instance();
@@ -3603,25 +3741,48 @@ mod tests {
         held.owner_kind = kind.into();
         held.owner_id = id.into();
 
-        let err =
-            adoption_owner(&c, &inst, Some(&held), None, Some(&other.access_key_id)).unwrap_err();
+        let err = adoption_owner(&c, &inst, Some(&held), Some(&other.access_key_id)).unwrap_err();
         assert_eq!(err.code, ProtocolErrorCode::BadRequest, "{err:?}");
         assert!(err.message.contains("keeps its owner"), "{err:?}");
         assert_eq!(
-            adoption_owner(&c, &inst, Some(&held), None, Some(&owner.access_key_id)).unwrap(),
+            adoption_owner(&c, &inst, Some(&held), Some(&owner.access_key_id)).unwrap(),
             (owner.subject(), owner.org_id.clone())
         );
         assert_eq!(
-            adoption_owner(&c, &inst, Some(&held), None, None).unwrap(),
+            adoption_owner(&c, &inst, Some(&held), None).unwrap(),
             (owner.subject(), "org-1".to_string())
         );
         assert_eq!(
-            adoption_owner(&c, &inst, None, None, Some(&other.access_key_id)).unwrap(),
+            adoption_owner(&c, &inst, None, Some(&other.access_key_id)).unwrap(),
             (other.subject(), other.org_id.clone())
         );
+        // Without a registration and a key named, the caller: never the
+        // owner the copied database recorded (audit S3-6-4 N34).
+        assert_eq!(
+            adoption_owner(&c, &inst, None, None).unwrap(),
+            (format!("user:{admin}"), "org-1".to_string())
+        );
+        let copied = tentaflow_s3::BucketRecord {
+            name: "data".into(),
+            bucket_id: ORPHAN.into(),
+            owner_id: "user:u-mallory".into(),
+            created_ms: 7,
+            compliance_archive: true,
+            tenant: Some("org-2".into()),
+        };
+        let record = adoption_record(
+            "data".into(),
+            ORPHAN,
+            adoption_owner(&c, &inst, None, None).unwrap(),
+            Some(&copied),
+        );
+        assert_eq!(record.owner_id, format!("user:{admin}"));
+        assert_eq!(record.tenant.as_deref(), Some("org-1"));
+        assert!(!record.compliance_archive);
+        assert_eq!(record.created_ms, 7);
         let mine = own_key(&c, &inst, "mine");
         assert_eq!(
-            adoption_owner(&c, &inst, None, None, Some(&mine))
+            adoption_owner(&c, &inst, None, Some(&mine))
                 .unwrap_err()
                 .code,
             ProtocolErrorCode::BadRequest

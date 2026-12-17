@@ -2439,6 +2439,9 @@ struct PausedRegistry {
     pause_create: bool,
     /// The next bucket list waits once it was taken.
     pause_list: std::sync::atomic::AtomicBool,
+    /// Adoptions are refused as a registry refuses a bucket id another
+    /// instance registered.
+    refuse_adopt: bool,
 }
 
 impl PausedRegistry {
@@ -2449,7 +2452,16 @@ impl PausedRegistry {
             release: tokio::sync::Semaphore::new(0),
             pause_create,
             pause_list: Default::default(),
+            refuse_adopt: false,
         }
+    }
+
+    fn refused<T>(&self) -> Option<crate::error::Result<T>> {
+        self.refuse_adopt.then(|| {
+            Err(crate::error::Error::AccessDenied(
+                "the bucket id is registered in another instance".into(),
+            ))
+        })
     }
 }
 
@@ -2493,6 +2505,33 @@ impl crate::platform::Platform for PausedRegistry {
     }
     async fn delete_bucket(&self, name: &str) -> crate::error::Result<()> {
         self.inner.delete_bucket(name).await
+    }
+    async fn check_adopt(
+        &self,
+        record: &crate::platform::BucketRecord,
+        moved_from: Option<&str>,
+    ) -> crate::error::Result<()> {
+        match self.refused() {
+            Some(r) => r,
+            None => self.inner.check_adopt(record, moved_from).await,
+        }
+    }
+    // The registration itself goes through `create_bucket`, as by default,
+    // so it pauses like a create.
+    async fn adopt_bucket(
+        &self,
+        record: crate::platform::BucketRecord,
+        principal: Option<&Principal>,
+        moved_from: Option<&str>,
+    ) -> crate::error::Result<crate::platform::BucketRecord> {
+        let _ = (principal, moved_from);
+        match self.refused() {
+            Some(r) => r,
+            None => {
+                self.create_bucket(record.clone()).await?;
+                Ok(record)
+            }
+        }
     }
     fn token_key(&self) -> [u8; 32] {
         self.inner.token_key()
@@ -3134,7 +3173,8 @@ async fn a_bucket_with_undelivered_audit_entries_is_not_deleted() {
 /// marked untrusted. The policy and Public Access Block it brings are
 /// reported, and public access is blocked in full before the bucket is
 /// registered. A registration the platform refuses leaves the database's
-/// own record as it was.
+/// own record as it was. Audit S3-6-4 N34: the policy it brings never takes
+/// effect: it is removed, its text kept in the audit log for review.
 #[tokio::test]
 async fn an_adopted_bucket_brings_untrusted_audit_and_no_public_access() {
     use super::security::PublicAccessBlock;
@@ -3203,7 +3243,48 @@ async fn an_adopted_bucket_brings_untrusted_audit_and_no_public_access() {
         .any(|a| a.action == "s3.volume.adopt.public_access_block"));
     let cfg = e.bucket_settings("c").await.unwrap().unwrap();
     assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
+    assert!(cfg.policy.is_none());
+    let set_aside: Vec<_> = audited
+        .iter()
+        .filter(|a| a.action == "s3.volume.adopt.policy_set_aside")
+        .collect();
+    assert_eq!(set_aside.len(), 1, "{audited:?}");
+    assert_eq!(set_aside[0].details["previous_policy"], policy);
+    assert_eq!(set_aside[0].details["policy_len"], policy.len());
     assert_eq!(outbox_len(&e, &b.bucket_id), 0);
+    e.close();
+}
+
+/// Audit S3-6-4 N35: the platform is asked before the orphan's database is
+/// opened as a writer. A registration it refuses (here a bucket id another
+/// instance registered) leaves the database byte for byte as it was, its
+/// waiting audit entries and its policy included.
+#[tokio::test]
+async fn a_refused_adoption_leaves_the_database_untouched() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let (e, platform) = open_platform(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        platform.fail_audit(true);
+        e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+            .await
+            .unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let platform = Arc::new(PausedRegistry {
+        refuse_adopt: true,
+        ..PausedRegistry::new(false)
+    });
+    let e = Engine::open(EngineConfig::new(dir.path().join("vol")), platform).unwrap();
+    let db = e.volume().meta_dir().join(format!("{}.db", b.bucket_id));
+    let before = std::fs::read(&db).unwrap();
+    let err = e.adopt_orphan(b.clone(), None, None).await.unwrap_err();
+    assert!(err.to_string().contains("another instance"), "{err}");
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+    assert_eq!(summary_of(&e, &b.bucket_id).audit_pending, 1);
     e.close();
 }
 
@@ -3377,6 +3458,116 @@ async fn one_engine_at_a_time_holds_a_volume() {
     Engine::open(cfg(&vol, "s3-b"), platform()).unwrap().close();
 }
 
+/// Review S3-6-4: the identity of a new volume is written only under the
+/// volume lock. A first start on an empty directory another start holds
+/// is refused before it writes anything.
+#[cfg(unix)]
+#[test]
+fn a_new_volume_gets_its_identity_only_under_the_lock() {
+    use std::os::fd::AsRawFd;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    std::fs::create_dir_all(vol.join(".tfs3")).unwrap();
+    let held = std::fs::File::create(vol.join(".tfs3").join("lock")).unwrap();
+    // SAFETY: plain syscall on a descriptor owned by `held`.
+    assert_eq!(
+        unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let platform =
+        Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap());
+    let mut cfg = EngineConfig::new(&vol);
+    cfg.ids = Some(("s3-a".into(), "node-1".into()));
+    assert!(matches!(
+        Engine::open(cfg, platform),
+        Err(Error::VolumeIdentity(_))
+    ));
+    assert!(!vol.join(".tfs3").join("format.json").exists());
+}
+
+/// Audit S3-6-4 N33: the volume's own directories are real ones. A
+/// `.tfs3/trash` or `.tfs3/meta` that is a symbolic link refuses the open
+/// before anything is listed or removed through it; a `.tfs3/tmp` that
+/// becomes one while the engine runs stops the sweeper. What the links
+/// point at stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn links_among_the_volume_directories_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let sys = vol.join(".tfs3");
+    open(dir.path(), 5 << 20).close();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("sub")).unwrap();
+    std::fs::write(elsewhere.join("precious"), b"x").unwrap();
+    std::fs::write(elsewhere.join("sub").join("also"), b"y").unwrap();
+    age_tree(&elsewhere, Duration::from_secs(7 * 24 * 3600));
+    let swap = |name: &str| {
+        let real = sys.join(format!("{name}.real"));
+        std::fs::rename(sys.join(name), &real).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, sys.join(name)).unwrap();
+        move || {
+            std::fs::remove_file(real.with_extension("")).unwrap();
+            std::fs::rename(&real, real.with_extension("")).unwrap();
+        }
+    };
+    let intact = || {
+        assert_eq!(std::fs::read(elsewhere.join("precious")).unwrap(), b"x");
+        assert_eq!(
+            std::fs::read(elsewhere.join("sub").join("also")).unwrap(),
+            b"y"
+        );
+    };
+    for name in ["trash", "meta"] {
+        let undo = swap(name);
+        let platform =
+            Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap());
+        match Engine::open(EngineConfig::new(&vol), platform) {
+            Err(Error::VolumeIdentity(m)) => assert!(m.contains(name), "{m}"),
+            other => panic!("{name}: {:?}", other.map(|_| ())),
+        }
+        intact();
+        undo();
+    }
+    let e = open(dir.path(), 5 << 20);
+    let undo = swap("tmp");
+    assert!(matches!(
+        e.sweep(Duration::ZERO).await,
+        Err(Error::VolumeIdentity(_))
+    ));
+    intact();
+    undo();
+    e.sweep(Duration::ZERO).await.unwrap();
+    e.close();
+}
+
+/// Review S3-6-4: the sweeper lets a committed delete mark go only when
+/// every tree of the bucket is known to be gone; a tree that cannot be
+/// checked keeps the mark.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_delete_mark_stays_while_a_tree_cannot_be_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.delete_bucket("b").await.unwrap();
+    // As a removal left it when it stopped after its trees went.
+    e.volume().commit_delete(&b.bucket_id).unwrap();
+    let meta = e.volume().meta_dir();
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let r = e.sweep(Duration::ZERO).await;
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o700)).unwrap();
+    r.unwrap();
+    assert_eq!(
+        e.volume().delete_mark(&b.bucket_id).unwrap(),
+        Some(super::volume::DeleteMark::Committed)
+    );
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(e.volume().delete_mark(&b.bucket_id).unwrap(), None);
+    e.close();
+}
+
 /// Review S3-6-3 D6: a sweep that listed a bucket which is then deleted
 /// and created again under the same name (another id) records nothing of
 /// the old id in the new bucket's database.
@@ -3446,8 +3637,9 @@ async fn a_forged_outbox_row_reaches_the_log_only_as_untrusted() {
 /// Review S3-6-3 D7: a bucket database of S3-6 before its fixes (schema
 /// v5: no record of its registration, no audit outbox, no bound policy
 /// principals) found on a volume is registered again under a name given
-/// by hand; its legal hold, its policy and an open upload come along, the
-/// database moves to the current schema and the upload completes.
+/// by hand; its legal hold and an open upload come along, its policy is set
+/// aside with its text in the audit log (audit S3-6-4 N34), the database
+/// moves to the current schema and the upload completes.
 #[tokio::test]
 async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
     use super::meta::schema;
@@ -3484,7 +3676,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
         )
         .unwrap();
     }
-    let e = open(dir.path(), min);
+    let (e, platform) = open_platform(dir.path(), min);
     let o = e.orphans().await.unwrap().pop().unwrap();
     assert!(o.error.is_none(), "{o:?}");
     let sum = o.summary.clone().unwrap();
@@ -3500,7 +3692,14 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
     assert_eq!(read_all(&e, "b", "held").await, held);
     assert!(e.get_object_legal_hold("b", "held", None).await.unwrap());
     let cfg = e.bucket_settings("b").await.unwrap().unwrap();
-    assert!(cfg.object_lock && cfg.policy.is_some(), "{cfg:?}");
+    assert!(cfg.object_lock && cfg.policy.is_none(), "{cfg:?}");
+    let audited = platform.audited();
+    let set_aside: Vec<_> = audited
+        .iter()
+        .filter(|a| a.action == "s3.volume.adopt.policy_set_aside")
+        .collect();
+    assert_eq!(set_aside.len(), 1, "{audited:?}");
+    assert_eq!(set_aside[0].details["previous_policy"], policy);
     finish_upload(&e, "open", &upload, &[etag]).await;
     assert_eq!(read_all(&e, "b", "open").await, part);
     {

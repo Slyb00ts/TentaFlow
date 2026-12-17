@@ -78,6 +78,15 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     if s.volume_path.is_empty() || !Path::new(&s.volume_path).is_absolute() {
         bail!("volume_path must be an absolute path");
     }
+    // The system resolves a symbolic link before the `..` after it, so
+    // `/srv/link/../volume` is not `/srv/volume`: no check by name would see
+    // where the volume really goes (review S3-6-4 B5).
+    if Path::new(&s.volume_path)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        bail!("volume_path must not contain '..'");
+    }
     s.bind
         .parse::<SocketAddr>()
         .map_err(|_| anyhow!("bind must be ip:port"))?;
@@ -114,42 +123,54 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     Ok(())
 }
 
-/// `p` made absolute and free of symbolic links as far as it exists: the
-/// real path of its longest existing ancestor, with the rest appended
-/// (`.` and `..` resolved by name first).
-fn real_path(p: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut lexical = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                lexical.pop();
-            }
-            other => lexical.push(other.as_os_str()),
-        }
-    }
-    let mut existing = lexical.clone();
+/// `p` as the system resolves it: the real path of its longest existing
+/// ancestor (every symbolic link in it followed, `..` after a link taken
+/// from the link's target), with the missing rest appended. Refused when a
+/// component is there but does not resolve (a dangling link, no
+/// permission, not a directory): where the path leads is then not known.
+fn resolve(p: &Path) -> Result<PathBuf> {
+    use std::io::ErrorKind;
+    let mut existing = p.to_path_buf();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&existing) {
-            let mut out = real;
-            for part in rest.iter().rev() {
-                out.push(part);
+        match std::fs::canonicalize(&existing) {
+            Ok(mut out) => {
+                for part in rest.iter().rev() {
+                    if part == ".." {
+                        out.pop();
+                    } else {
+                        out.push(part);
+                    }
+                }
+                return Ok(out);
             }
-            return out;
+            // Also the answer for a dangling link: only a name that is not
+            // there at all is a missing tail.
+            Err(e) if e.kind() == ErrorKind::NotFound => match std::fs::symlink_metadata(&existing)
+            {
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => bail!("{} cannot be checked: {e}", existing.display()),
+                Ok(_) => bail!(
+                    "{} is there but does not resolve (a dangling symbolic link)",
+                    existing.display()
+                ),
+            },
+            Err(e) => bail!("{} cannot be resolved: {e}", existing.display()),
         }
-        match (
-            existing.file_name().map(|n| n.to_os_string()),
-            existing.parent(),
-        ) {
+        match (existing.file_name(), existing.parent()) {
             (Some(name), Some(parent)) => {
-                rest.push(name);
+                rest.push(name.to_os_string());
                 existing = parent.to_path_buf();
             }
-            _ => return lexical,
+            _ => bail!("{} cannot be resolved", p.display()),
         }
     }
+}
+
+/// [`resolve`] for a directory the platform or another instance uses: as
+/// it is written when it does not resolve.
+fn real_path(p: &Path) -> PathBuf {
+    resolve(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// The directories the platform removes or moves on its own: TENTAFLOW_HOME,
@@ -188,17 +209,25 @@ fn overlap(a: &Path, b: &Path) -> bool {
 /// platform removes or moves on its own (an uninstall removes the instance
 /// data directory recursively; storage moves migrate category directories),
 /// or another S3 instance's volume on this node (review S3-6-3 B5, audit
-/// N22). Paths are compared as written and with the real paths of their
-/// existing parts, so a symbolic link does not hide an overlap.
+/// N22). Paths are compared as written and as the system resolves them
+/// (review S3-6-4 B5), so neither a symbolic link nor a `..` after one
+/// hides an overlap; a path that does not resolve is refused. Returns the
+/// resolved path: the engine works there, not through the links.
 pub fn check_volume_location(
     db: &DbPool,
     instance_id: &str,
     node_id: &str,
     instance_data_dir: &Path,
     volume_path: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let vol = Path::new(volume_path);
-    let vol_real = real_path(vol);
+    if vol
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        bail!("volume_path must not contain '..'");
+    }
+    let vol_real = resolve(vol).with_context(|| format!("volume_path {volume_path}"))?;
     let clash = |other: &Path| overlap(vol, other) || overlap(&vol_real, &real_path(other));
     for (dir, what) in removed_by_the_platform(instance_data_dir) {
         if clash(&dir) {
@@ -209,21 +238,102 @@ pub fn check_volume_location(
             );
         }
     }
-    for other in repo::s3_installed_instances(db)? {
+    for (other, other_path) in configured_volumes(db, node_id)? {
         if other == instance_id {
             continue;
         }
-        if let Some(s) = node_settings(db, &other, node_id)? {
-            if clash(Path::new(&s.volume_path)) {
+        if clash(Path::new(&other_path)) {
+            bail!(
+                "volume_path {volume_path} overlaps the volume of instance {other} \
+                 ({other_path}) on this node"
+            );
+        }
+    }
+    Ok(vol_real)
+}
+
+/// The volume path of every installed instance with settings for `node_id`.
+fn configured_volumes(db: &DbPool, node_id: &str) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for instance in repo::s3_installed_instances(db)? {
+        if let Some(s) = node_settings(db, &instance, node_id)? {
+            out.push((instance, s.volume_path));
+        }
+    }
+    Ok(out)
+}
+
+/// The other direction of [`check_volume_location`] (review S3-6-4 B5): a
+/// storage category moving from `old` to `new` must neither carry nor cover
+/// nor land inside an S3 volume of this node, the one its settings name or
+/// any volume tree (`.tfs3`) at, above or below `new`, whatever the
+/// settings say: a later move would take the volume along and remove its
+/// source, and the category's own clean-ups would reach it.
+pub fn check_category_move(db: &DbPool, old: &Path, new: &Path) -> Result<()> {
+    let node = local_node_id();
+    let (old_real, new_real) = (real_path(old), real_path(new));
+    for (instance, volume) in configured_volumes(db, &node)? {
+        let v = Path::new(&volume);
+        let v_real = real_path(v);
+        for (dir, dir_real) in [(old, &old_real), (new, &new_real)] {
+            if overlap(v, dir) || overlap(&v_real, dir_real) {
                 bail!(
-                    "volume_path {volume_path} overlaps the volume of instance {other} \
-                     ({}) on this node",
-                    s.volume_path
+                    "{} overlaps the volume of S3 instance {instance} ({volume}); \
+                     move the volume first",
+                    dir.display()
                 );
             }
         }
     }
+    if let Some(found) = volume_tree_around(&new_real)? {
+        bail!(
+            "{} holds or lies in an S3 volume ({}); choose another path",
+            new.display(),
+            found.display()
+        );
+    }
     Ok(())
+}
+
+/// Most directories [`volume_tree_around`] walks below a path before it
+/// gives up and refuses: a category does not move into a large tree.
+const VOLUME_SEARCH_MAX_DIRS: usize = 100_000;
+
+/// An S3 volume (a directory holding `.tfs3`) at `p`, in one of its
+/// ancestors or anywhere below it; links are not followed.
+fn volume_tree_around(p: &Path) -> Result<Option<PathBuf>> {
+    let is_volume = |d: &Path| std::fs::symlink_metadata(d.join(".tfs3")).is_ok();
+    if let Some(found) = p.ancestors().find(|a| is_volume(a)) {
+        return Ok(Some(found.to_path_buf()));
+    }
+    let mut stack = vec![p.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => bail!("{} cannot be searched for an S3 volume: {e}", dir.display()),
+        };
+        for e in entries {
+            let e = e?;
+            if !e.file_type()?.is_dir() {
+                continue;
+            }
+            let path = e.path();
+            if is_volume(&path) {
+                return Ok(Some(path));
+            }
+            seen += 1;
+            if seen > VOLUME_SEARCH_MAX_DIRS {
+                bail!(
+                    "{} holds too many directories to be searched for an S3 volume",
+                    p.display()
+                );
+            }
+            stack.push(path);
+        }
+    }
+    Ok(None)
 }
 
 /// The data directory of an instance on this node (where its access log
@@ -620,7 +730,9 @@ fn start_locked(
     validate_settings(&settings)?;
     // Settings stored before this check, or a path that changed meaning
     // since (a symbolic link, a moved category): refused at every start.
-    check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
+    // The engine works on the resolved directory, so a link changed later
+    // moves neither its lock nor its files (review S3-6-4 B5).
+    let root = check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
     let token_key = token_key(data_dir)?;
@@ -644,7 +756,7 @@ fn start_locked(
         token_key,
         Some(log.clone()),
     ));
-    let mut cfg = EngineConfig::new(&settings.volume_path);
+    let mut cfg = EngineConfig::new(&root);
     cfg.durability = match settings.durability.as_str() {
         "relaxed" => Durability::Relaxed,
         _ => Durability::Strict,

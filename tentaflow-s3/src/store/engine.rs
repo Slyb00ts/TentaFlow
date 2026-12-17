@@ -46,6 +46,7 @@ const OUTBOX_ACTIONS: &[&str] = &[
     "s3.lock.bypass",
     "s3.lifecycle.apply",
     "s3.volume.adopt.public_access_block",
+    "s3.volume.adopt.policy_set_aside",
 ];
 
 #[derive(Debug, Clone)]
@@ -816,13 +817,17 @@ impl Engine {
     /// the volume, or sits in a tree with symbolic links (audit S3-6-3
     /// N21). Audit entries waiting in the database's outbox were written
     /// wherever the volume was before: they are delivered marked as
-    /// untrusted before anything else (N25). Public access is blocked in
-    /// full before the bucket is registered, so a policy the volume brings
-    /// cannot open it before an administrator reviewed it (N30). Nothing
-    /// in the database names the bucket anew unless the platform
-    /// registered it (review W15). `moved_from`: the node the caller
-    /// confirmed the bucket moves from, when another node registered it
-    /// (audit S3-6-3 N24); the platform decides whether that is allowed.
+    /// untrusted before anything else (N25). A bucket policy the database
+    /// holds never takes effect: it is removed before the bucket is
+    /// registered, its full text kept in the audit entry
+    /// `s3.volume.adopt.policy_set_aside` for an administrator to review and
+    /// set again (audit S3-6-4 N34); public access is blocked in full as
+    /// well (N30). Nothing in the database names the bucket anew unless the
+    /// platform registered it (review W15). `moved_from`: the node the
+    /// caller confirmed the bucket moves from, when another node registered
+    /// it (audit S3-6-3 N24); the platform decides whether that is allowed,
+    /// and is asked before the database is opened as a writer, so a
+    /// refusal leaves it untouched (audit S3-6-4 N35).
     pub async fn adopt_orphan(
         &self,
         record: BucketRecord,
@@ -838,9 +843,7 @@ impl Engine {
             )));
         }
         orphan.refuse_untrusted()?;
-        if self.platform.get_bucket(&record.name).await?.is_some() {
-            return Err(Error::BucketAlreadyExists);
-        }
+        self.platform.check_adopt(&record, moved_from).await?;
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let (strict, gate, key) = (self.vol.strict(), self.gate.clone(), self.audit_key());
         let w = self.write_permit().await?;
@@ -851,8 +854,28 @@ impl Engine {
         .map_err(|e| Error::Internal(e.to_string()))??;
         drop(w);
         let h = Arc::new(BucketHandle::new(record.clone(), db));
+        let policy = orphan.summary.as_ref().and_then(|s| s.policy.clone());
         let prepared = async {
             self.deliver_untrusted_audit(&h).await?;
+            if let Some((sha256, len)) = &policy {
+                // Removed whether it parses or not; the writer keeps the
+                // stored document in the entry (`previous_policy`).
+                let ev = AuditEvent {
+                    action: "s3.volume.adopt.policy_set_aside".into(),
+                    principal: principal.cloned(),
+                    bucket: record.name.clone(),
+                    key: None,
+                    version_id: None,
+                    details: serde_json::json!({
+                        "bucket_id": record.bucket_id,
+                        "policy_sha256": sha256,
+                        "policy_len": len,
+                    }),
+                };
+                h.db.set_config_audited(ConfigChange::Policy(None), Some(ev))
+                    .await?;
+                h.settings_changed();
+            }
             let cfg = h.settings().await?;
             if cfg.public_access_block != Some(PublicAccessBlock::ALL) {
                 let ev = AuditEvent {
@@ -875,10 +898,10 @@ impl Engine {
                 )
                 .await?;
                 h.settings_changed();
-                // Delivered now, while it is known to be this engine's: an
-                // entry left behind would count as the volume's next time.
-                self.deliver_audit(&h).await?;
             }
+            // Delivered now, while they are known to be this engine's: an
+            // entry left behind would count as the volume's next time.
+            self.deliver_audit(&h).await?;
             // An interrupted delete's intent goes before the bucket can
             // take writes again.
             self.vol.clear_delete_marks(&record.bucket_id)

@@ -434,6 +434,43 @@ pub fn s3_instance_org(pool: &DbPool, instance_id: &str) -> Result<Option<String
         .optional()?)
 }
 
+/// Keys and buckets of an instance recorded for another organization than
+/// the instance's (owner decision P20), as (access key id or bucket name,
+/// organization). The system buckets (the access log archive) belong to no
+/// organization of a person and are left out. Empty when the instance is
+/// not installed here.
+#[allow(clippy::type_complexity)]
+pub fn s3_foreign_org_entries(
+    pool: &DbPool,
+    instance_id: &str,
+) -> Result<(Vec<(String, String)>, Vec<(String, String)>)> {
+    let Some(org) = s3_instance_org(pool, instance_id)? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let conn = acquire_read(pool)?;
+    let pairs = |sql: &str| -> Result<Vec<(String, String)>> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt
+            .query_map(rusqlite::params![instance_id, org], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    };
+    Ok((
+        pairs(
+            "SELECT access_key_id, org_id FROM s3_access_keys \
+             WHERE instance_id = ?1 AND org_id != ?2 ORDER BY access_key_id",
+        )?,
+        pairs(
+            "SELECT bucket, org_id FROM s3_buckets \
+             WHERE instance_id = ?1 AND org_id != ?2 \
+               AND NOT (owner_kind = 'key' AND owner_id = 'tentaflow-system') \
+             ORDER BY bucket",
+        )?,
+    ))
+}
+
 /// Records the organization the instance was installed in, unless one is
 /// recorded already: it never changes (owner decision P16). Replicated
 /// with the instance's settings.
@@ -616,6 +653,100 @@ pub enum BucketAdopt {
     HomeStillHosts(String),
 }
 
+/// What [`s3_bucket_adopt`] decides for a row before it writes anything.
+enum AdoptPlan {
+    Refused(BucketAdopt),
+    /// Registered on the adopting node already.
+    Keep(DbS3Bucket),
+    /// Registered on a node that left the instance, confirmed: moves here.
+    Move(DbS3Bucket),
+    /// Not registered: a new row.
+    Insert,
+}
+
+/// The checks of [`s3_bucket_adopt`], on a connection that writes nothing.
+fn adopt_plan(
+    conn: &rusqlite::Connection,
+    row: &DbS3Bucket,
+    moved_from: Option<&str>,
+) -> Result<AdoptPlan> {
+    let elsewhere: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_buckets WHERE bucket_id = ?1 AND instance_id != ?2)",
+        rusqlite::params![row.bucket_id, row.instance_id],
+        |r| r.get(0),
+    )?;
+    if elsewhere {
+        return Ok(AdoptPlan::Refused(BucketAdopt::RegisteredElsewhere(
+            "the bucket id is registered in another instance",
+        )));
+    }
+    let by_id = conn
+        .query_row(
+            &format!(
+                "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket_id = ?2"
+            ),
+            rusqlite::params![row.instance_id, row.bucket_id],
+            map_bucket_row,
+        )
+        .optional()?;
+    let taken: Option<String> = conn
+        .query_row(
+            "SELECT bucket_id FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2",
+            rusqlite::params![row.instance_id, row.bucket],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if taken.is_some_and(|id| id != row.bucket_id) {
+        return Ok(AdoptPlan::Refused(BucketAdopt::NameTaken));
+    }
+    Ok(match by_id {
+        Some(held) if held.bucket != row.bucket => AdoptPlan::Refused(
+            BucketAdopt::RegisteredElsewhere("the bucket id is registered under another name"),
+        ),
+        Some(held) if held.org_id != row.org_id => AdoptPlan::Refused(
+            BucketAdopt::RegisteredElsewhere("the bucket is registered for another organization"),
+        ),
+        Some(held) if held.home_node == row.home_node => AdoptPlan::Keep(held),
+        Some(held) => {
+            if moved_from != Some(held.home_node.as_str()) {
+                return Ok(AdoptPlan::Refused(BucketAdopt::MoveNotConfirmed(
+                    held.home_node,
+                )));
+            }
+            let hosts: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM addon_config WHERE addon_id = ?1 AND key = ?2)",
+                rusqlite::params![
+                    row.instance_id,
+                    format!("{S3_NODE_SETTINGS_PREFIX}{}", held.home_node)
+                ],
+                |r| r.get(0),
+            )?;
+            if hosts {
+                AdoptPlan::Refused(BucketAdopt::HomeStillHosts(held.home_node))
+            } else {
+                AdoptPlan::Move(held)
+            }
+        }
+        None => AdoptPlan::Insert,
+    })
+}
+
+/// The refusal [`s3_bucket_adopt`] would give `row` now, without writing:
+/// the engine asks before it opens the bucket's database as a writer
+/// (audit S3-6-4 N35). `None` = it would be adopted; the transaction that
+/// writes checks again.
+pub fn s3_bucket_adopt_refusal(
+    pool: &DbPool,
+    row: &DbS3Bucket,
+    moved_from: Option<&str>,
+) -> Result<Option<BucketAdopt>> {
+    let conn = acquire_read(pool)?;
+    Ok(match adopt_plan(&conn, row, moved_from)? {
+        AdoptPlan::Refused(why) => Some(why),
+        _ => None,
+    })
+}
+
 /// Registers again a bucket found on this node's volume (owner decision
 /// P12), with audit `s3.bucket.adopt` in the same transaction. A row with
 /// the same bucket id on another node of the instance moves to
@@ -633,62 +764,18 @@ pub fn s3_bucket_adopt(
     node_id: Option<&str>,
 ) -> Result<BucketAdopt> {
     let out = with_writer_tx(pool, |tx| {
-        let elsewhere: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM s3_buckets WHERE bucket_id = ?1 AND instance_id != ?2)",
-            rusqlite::params![row.bucket_id, row.instance_id],
-            |r| r.get(0),
-        )?;
-        if elsewhere {
-            return Ok(BucketAdopt::RegisteredElsewhere(
-                "the bucket id is registered in another instance",
-            ));
-        }
-        let by_id = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket_id = ?2"
-                ),
-                rusqlite::params![row.instance_id, row.bucket_id],
-                map_bucket_row,
-            )
-            .optional()?;
-        let taken: Option<String> = tx
-            .query_row(
-                "SELECT bucket_id FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2",
-                rusqlite::params![row.instance_id, row.bucket],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if taken.is_some_and(|id| id != row.bucket_id) {
-            return Ok(BucketAdopt::NameTaken);
-        }
-        let (stored, previous_home) = match by_id {
-            Some(held) if held.bucket != row.bucket => {
-                return Ok(BucketAdopt::RegisteredElsewhere(
-                    "the bucket id is registered under another name",
-                ))
-            }
-            Some(held) if held.org_id != row.org_id => {
-                return Ok(BucketAdopt::RegisteredElsewhere(
-                    "the bucket is registered for another organization",
-                ))
-            }
-            Some(held) if held.home_node == row.home_node => (held, None),
-            Some(mut held) => {
-                if moved_from != Some(held.home_node.as_str()) {
-                    return Ok(BucketAdopt::MoveNotConfirmed(held.home_node));
-                }
-                let hosts: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM addon_config WHERE addon_id = ?1 AND key = ?2)",
-                    rusqlite::params![
-                        row.instance_id,
-                        format!("{S3_NODE_SETTINGS_PREFIX}{}", held.home_node)
-                    ],
-                    |r| r.get(0),
-                )?;
-                if hosts {
-                    return Ok(BucketAdopt::HomeStillHosts(held.home_node));
-                }
+        let plan = adopt_plan(tx, row, moved_from)?;
+        // Where the owner comes from (audit S3-6-4 N34): a registration
+        // keeps its own; a new one takes the request's, never the owner the
+        // bucket's database recorded.
+        let owner_source = match plan {
+            AdoptPlan::Insert => "request",
+            _ => "registration",
+        };
+        let (stored, previous_home) = match plan {
+            AdoptPlan::Refused(why) => return Ok(why),
+            AdoptPlan::Keep(held) => (held, None),
+            AdoptPlan::Move(mut held) => {
                 let previous = std::mem::replace(&mut held.home_node, row.home_node.clone());
                 held.generation += 1;
                 held.updated_at = row.updated_at;
@@ -696,7 +783,7 @@ pub fn s3_bucket_adopt(
                 capture_bucket_tx(tx, &held, crate::sync::runtime::SqlWriteAction::Update)?;
                 (held, Some(previous))
             }
-            None => {
+            AdoptPlan::Insert => {
                 s3_bucket_upsert_tx(tx, row)?;
                 capture_bucket_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)?;
                 (row.clone(), None)
@@ -712,6 +799,7 @@ pub fn s3_bucket_adopt(
                 &serde_json::json!({
                     "bucket_id": stored.bucket_id,
                     "owner": stored.owner_subject(),
+                    "owner_source": owner_source,
                     "home_node": stored.home_node,
                     "previous_home_node": previous_home,
                 })
@@ -1698,15 +1786,25 @@ pub fn s3_removed_instance_list(pool: &DbPool) -> Result<Vec<DbS3RemovedInstance
     Ok(out)
 }
 
-/// The removed instances whose keys were purged here or by a peer: sent to
-/// every peer, which purges its copies too (audit S3-6-3 N29).
-pub fn s3_removed_instance_purges(pool: &DbPool) -> Result<Vec<String>> {
+/// The removed instances whose keys were purged here or by a peer, in id
+/// order after `after` (`""` = from the start), at most `limit`: sent to
+/// every peer, which purges its copies too (audit S3-6-3 N29), a page per
+/// frame (review S3-6-4).
+pub fn s3_removed_instance_purges_page(
+    pool: &DbPool,
+    after: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(
-        "SELECT instance_id FROM s3_removed_instance_purges ORDER BY instance_id",
+        "SELECT instance_id FROM s3_removed_instance_purges WHERE instance_id > ?1 \
+         ORDER BY instance_id LIMIT ?2",
     )?;
     let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
+        .query_map(
+            rusqlite::params![after, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| r.get::<_, String>(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
