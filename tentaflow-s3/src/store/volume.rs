@@ -33,6 +33,9 @@
 //! files, never symbolic links ([`check_layout`], at every open and every
 //! sweeper pass): a link among them, restored from a crafted copy, would
 //! lead removals and listings outside the volume (audit S3-6-4 N33).
+//! Leftovers are removed only under the names the engine gives them, and
+//! a delayed removal from `trash/` only while `trash/` is still the
+//! directory the volume opened with (audit S3-6-5 N41).
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -136,6 +139,29 @@ impl Volume {
         ids: Option<(String, String)>,
         expect_initialized: bool,
     ) -> Result<Arc<Self>> {
+        Self::open_inner(root, durability, ids, expect_initialized, DELETE_GRACE)
+    }
+
+    /// [`Volume::open`] whose delayed removals wait `grace` instead of
+    /// [`DELETE_GRACE`].
+    #[cfg(test)]
+    pub(crate) fn open_with_grace(
+        root: &Path,
+        durability: Durability,
+        ids: Option<(String, String)>,
+        expect_initialized: bool,
+        grace: Duration,
+    ) -> Result<Arc<Self>> {
+        Self::open_inner(root, durability, ids, expect_initialized, grace)
+    }
+
+    fn open_inner(
+        root: &Path,
+        durability: Durability,
+        ids: Option<(String, String)>,
+        expect_initialized: bool,
+        grace: Duration,
+    ) -> Result<Arc<Self>> {
         let sys = root.join(".tfs3");
         let fpath = sys.join("format.json");
         check_layout(root)?;
@@ -176,14 +202,16 @@ impl Volume {
         ] {
             fs::create_dir_all(&d)?;
         }
+        let trash = TrashDir::capture(&sys)?;
 
         let dir_sync = DirSyncer::start();
         let (dtx, drx) = std::sync::mpsc::channel::<PathBuf>();
         let readers: Readers = Arc::default();
         let r2 = readers.clone();
+        let t2 = trash.clone();
         thread::Builder::new()
             .name("tfs3-deleter".into())
-            .spawn(move || run_deleter(drx, r2))?;
+            .spawn(move || run_deleter(drx, r2, t2, grace))?;
         if durability == Durability::Relaxed {
             let r = root.to_path_buf();
             thread::Builder::new()
@@ -207,9 +235,19 @@ impl Volume {
         });
         // Leftovers of removals interrupted by a crash. `trash/` is a real
         // directory (checked above), and the deleter never follows a link.
-        if let Ok(rd) = fs::read_dir(vol.sys.join("trash")) {
+        // Only names `trash_tree` gives are removed: anyone writing to the
+        // volume's storage chooses the others (`master.key`), and they stay
+        // (audit S3-6-5 N41).
+        if let Ok(rd) = fs::read_dir(&trash.path) {
             for e in rd.flatten() {
-                vol.remove_later(e.path());
+                if e.file_name().to_str().is_some_and(is_random_name) {
+                    vol.remove_later(e.path());
+                } else {
+                    tracing::warn!(
+                        entry = %e.path().display(),
+                        "s3: an entry in .tfs3/trash this engine did not make is left in place"
+                    );
+                }
             }
         }
         Ok(vol)
@@ -542,7 +580,75 @@ impl Volume {
 /// Anything lost in a crash is an orphan for the sweeper.
 const DELETE_GRACE: Duration = Duration::from_secs(30);
 
-fn run_deleter(rx: std::sync::mpsc::Receiver<PathBuf>, readers: Readers) {
+/// A directory's device and inode.
+type DirId = (u64, u64);
+
+/// The device and inode of `p` when it is a real directory, `None` for a
+/// symbolic link or anything else (not followed).
+fn dir_id(p: &Path) -> io::Result<Option<DirId>> {
+    let m = fs::symlink_metadata(p)?;
+    if !m.is_dir() {
+        return Ok(None);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Some((m.dev(), m.ino())))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(Some((0, 0)))
+    }
+}
+
+/// `.tfs3` and `.tfs3/trash` as the volume opened them. The deleter
+/// removes an entry of `trash/` only while both are still those real
+/// directories: a `trash` (or `.tfs3`) swapped for a link during the
+/// grace period, by anyone writing to the volume's storage, never leads a
+/// removal outside the volume (audit S3-6-5 N41).
+#[derive(Clone)]
+struct TrashDir {
+    sys: PathBuf,
+    path: PathBuf,
+    ids: [DirId; 2],
+}
+
+impl TrashDir {
+    fn capture(sys: &Path) -> Result<Self> {
+        let path = sys.join("trash");
+        let id = |p: &Path| match dir_id(p) {
+            Ok(Some(id)) => Ok(id),
+            Ok(None) => Err(Error::VolumeIdentity(format!(
+                "{} is a symbolic link or not a directory: the volume is refused",
+                p.display()
+            ))),
+            Err(e) => Err(Error::VolumeIdentity(format!(
+                "{} cannot be checked: {e}",
+                p.display()
+            ))),
+        };
+        Ok(Self {
+            ids: [id(sys)?, id(&path)?],
+            sys: sys.to_path_buf(),
+            path,
+        })
+    }
+
+    /// `p` is an entry of `trash/`, and `.tfs3` or `trash` changed since
+    /// the open (or cannot be checked).
+    fn moved_under(&self, p: &Path) -> bool {
+        let same = |p: &Path, id: DirId| matches!(dir_id(p), Ok(Some(now)) if now == id);
+        p.parent() == Some(self.path.as_path())
+            && !(same(&self.sys, self.ids[0]) && same(&self.path, self.ids[1]))
+    }
+}
+
+fn run_deleter(
+    rx: std::sync::mpsc::Receiver<PathBuf>,
+    readers: Readers,
+    trash: TrashDir,
+    grace: Duration,
+) {
     use std::collections::VecDeque;
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Instant;
@@ -553,7 +659,7 @@ fn run_deleter(rx: std::sync::mpsc::Receiver<PathBuf>, readers: Readers) {
             .map(|(due, _)| due.saturating_duration_since(Instant::now()))
             .unwrap_or(Duration::from_secs(3600));
         match rx.recv_timeout(wait) {
-            Ok(p) => queue.push_back((Instant::now() + DELETE_GRACE, p)),
+            Ok(p) => queue.push_back((Instant::now() + grace, p)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) if queue.is_empty() => return,
             Err(RecvTimeoutError::Disconnected) => thread::sleep(wait),
@@ -561,7 +667,15 @@ fn run_deleter(rx: std::sync::mpsc::Receiver<PathBuf>, readers: Readers) {
         while queue.front().is_some_and(|(due, _)| *due <= Instant::now()) {
             let (_, p) = queue.pop_front().expect("front checked");
             if readers.lock().contains_key(&p) {
-                queue.push_back((Instant::now() + DELETE_GRACE, p));
+                queue.push_back((Instant::now() + grace, p));
+                continue;
+            }
+            if trash.moved_under(&p) {
+                tracing::warn!(
+                    path = %p.display(),
+                    "s3 deleter: .tfs3/trash is no longer the directory the volume opened \
+                     with; the entry is not removed"
+                );
                 continue;
             }
             // A link is removed itself, never what it points at.
@@ -863,6 +977,13 @@ fn lower_hex(s: &str) -> bool {
 ///
 /// [`Engine::create_bucket`]: super::engine::Engine::create_bucket
 pub fn is_bucket_id(s: &str) -> bool {
+    s.len() == 32 && lower_hex(s)
+}
+
+/// A name [`random_hex`]`(16)` gives: a temporary file in `tmp/`, a
+/// removed tree in `trash/`. Nothing else is removed there (audit S3-6-5
+/// N41).
+pub fn is_random_name(s: &str) -> bool {
     s.len() == 32 && lower_hex(s)
 }
 

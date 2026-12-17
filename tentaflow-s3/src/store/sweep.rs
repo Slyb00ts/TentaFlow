@@ -29,7 +29,10 @@ use std::time::{Duration, SystemTime};
 use rusqlite::OptionalExtension;
 
 use super::engine::Engine;
-use super::volume::{is_bucket_id, segment_name, DeleteMark};
+use super::volume::{
+    is_bucket_id, is_data_id, is_random_name, is_upload_id, part_file_name, segment_name,
+    DeleteMark,
+};
 use crate::error::Result;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -116,6 +119,7 @@ impl Engine {
     }
 
     pub async fn sweep(self: &std::sync::Arc<Self>, min_age: Duration) -> Result<SweepReport> {
+        self.volume().check_layout()?;
         let buckets = self.list_buckets().await?;
         let mut live: Vec<(String, String)> = Vec::new(); // (name, bucket_id)
         for b in &buckets {
@@ -165,11 +169,14 @@ impl Engine {
                 Ok(())
             };
 
+            // Only names this engine gives are removed below: whoever else
+            // writes to the volume chooses the others (audit S3-6-5 N41).
             // 1. tmp/<rand>
             for e in fs::read_dir(vol.tmp_dir())?.flatten() {
                 let p = e.path();
                 let file = e.file_type().is_ok_and(|t| t.is_file());
-                if file && older_than(&p, min_age) && remove_any(&p) {
+                let ours = e.file_name().to_str().is_some_and(is_random_name);
+                if file && ours && older_than(&p, min_age) && remove_any(&p) {
                     rep.tmp_files += 1;
                 }
             }
@@ -186,6 +193,9 @@ impl Engine {
                 }
                 for ue in fs::read_dir(be.path())?.flatten().filter(real_dir) {
                     let uid = ue.file_name().to_string_lossy().into_owned();
+                    if !is_upload_id(&uid) {
+                        continue;
+                    }
                     let referenced: Option<HashSet<String>> = db.read_blocking(|c| {
                         let exists = c
                             .query_row("SELECT 1 FROM uploads WHERE upload_id = ?1", [&uid], |_| {
@@ -222,7 +232,9 @@ impl Engine {
                         Some(set) => {
                             for pe in fs::read_dir(ue.path())?.flatten() {
                                 let p = pe.path();
-                                if !set.contains(pe.file_name().to_string_lossy().as_ref())
+                                let name = pe.file_name().to_string_lossy().into_owned();
+                                if part_file_name(&name) == Some(name.as_str())
+                                    && !set.contains(&name)
                                     && older_than(&p, min_age)
                                     && remove_any(&p)
                                 {
@@ -248,7 +260,10 @@ impl Engine {
                     for bb in fs::read_dir(aa.path())?.flatten().filter(real_dir) {
                         for f in fs::read_dir(bb.path())?.flatten() {
                             let name = f.file_name().to_string_lossy().into_owned();
-                            let data_id = name.trim_end_matches(".d").to_string();
+                            let data_id = name.strip_suffix(".d").unwrap_or(&name).to_string();
+                            if !is_data_id(&data_id) {
+                                continue;
+                            }
                             let known = db.read_blocking(|c| {
                                 Ok(c.query_row(
                                     "SELECT 1 FROM versions WHERE data_id = ?1",

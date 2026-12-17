@@ -443,7 +443,38 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 }
                 _ => None,
             };
+            // The column an audited security change writes, and the text it
+            // must hold afterwards.
+            let wanted = match (&change, &audit) {
+                (ConfigChange::Policy(p), Some(_)) => {
+                    Some(("policy", p.as_ref().map(|p| p.text.clone())))
+                }
+                (ConfigChange::PublicAccessBlock(p), Some(_)) => Some((
+                    "public_access_block",
+                    p.as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|e| Error::Internal(e.to_string()))?,
+                )),
+                _ => None,
+            };
             let cfg = set_config(tx, change)?;
+            if let Some((column, wanted)) = wanted {
+                // Read back in the same transaction: a schema that keeps
+                // another value (a database copied in from elsewhere, audit
+                // S3-6-5 N38) fails the change, and its entry never records
+                // what did not happen.
+                let stored: Option<String> = tx.query_row(
+                    &format!("SELECT {column} FROM bucket_config WHERE id = 1"),
+                    [],
+                    |r| r.get(0),
+                )?;
+                if stored != wanted {
+                    return Err(Error::Internal(format!(
+                        "the bucket database did not keep the new {column}; nothing was changed"
+                    )));
+                }
+            }
             if let Some(mut ev) = audit {
                 if let Some(old) = previous_policy {
                     // The document as it was stored, also one the parser

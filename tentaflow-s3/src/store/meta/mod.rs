@@ -221,6 +221,83 @@ fn configure(conn: &Connection, strict: bool) -> Result<()> {
     Ok(())
 }
 
+/// A bucket database is a regular file; a missing one means the bucket is
+/// gone.
+fn regular_file(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(()),
+        Ok(_) => Err(Error::Internal(format!(
+            "{} is not a regular file; the bucket database is not opened",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::NoSuchBucket),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Refuses a database whose schema holds anything this engine never
+/// creates: a trigger, a view, a virtual table (audit S3-6-5 N38). A
+/// trigger runs on the engine's own writes and could put back what an
+/// adoption removes; a view or virtual table answers for a table with
+/// whatever it was made to answer. Reads only.
+fn check_plain_schema(c: &Connection, path: &Path) -> Result<()> {
+    let mut st = c.prepare("SELECT name, sql FROM sqlite_master")?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        // No text: an index SQLite made for a constraint.
+        let Some(sql) = r.get::<_, Option<String>>(1)? else {
+            continue;
+        };
+        if !creates_table_or_index(&sql) {
+            let name: String = r.get(0)?;
+            return Err(Error::AccessDenied(format!(
+                "{} holds a schema object this engine never creates ({name}: a trigger, \
+                 view or virtual table); the database is not opened for writing",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the `CREATE` statement `sql` makes a plain table or an index,
+/// read as SQLite's tokenizer reads it (white space and comments between
+/// the words). The statement text, not the `type` column, decides what
+/// SQLite builds when it loads a schema, and a file from elsewhere may hold
+/// any text there; anything not understood here counts as something else.
+fn creates_table_or_index(sql: &str) -> bool {
+    let mut words: Vec<String> = Vec::new();
+    let mut rest = sql;
+    while words.len() < 3 {
+        rest = rest.trim_start_matches([' ', '\t', '\n', '\x0c', '\r']);
+        if let Some(r) = rest.strip_prefix("--") {
+            rest = r.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.split_once("*/").map_or("", |(_, r)| r);
+        } else {
+            let end = rest
+                .find(|c: char| {
+                    !(c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii())
+                })
+                .unwrap_or(rest.len());
+            if end == 0 {
+                break;
+            }
+            words.push(rest[..end].to_ascii_uppercase());
+            rest = &rest[end..];
+        }
+    }
+    let mut w = words.iter().map(String::as_str);
+    if w.next() != Some("CREATE") {
+        return false;
+    }
+    let mut next = w.next();
+    if matches!(next, Some("TEMP" | "TEMPORARY")) {
+        next = w.next();
+    }
+    matches!(next, Some("TABLE" | "INDEX" | "UNIQUE"))
+}
+
 /// What a bucket database holds, read without opening it for writing: a
 /// bucket found on the volume without its registration (owner decision
 /// P12) is reported with this, and refused for removal while any version
@@ -395,18 +472,22 @@ pub struct PendingAudit {
 impl MetaDb {
     /// Opens (creating and migrating if needed) a bucket database.
     pub fn open(path: &Path, strict: bool, gate: WriteGate, key: AuditKey) -> Result<Arc<Self>> {
-        Self::open_with(path, strict, gate, true, key)
+        Self::open_with(path, strict, gate, true, key, false)
     }
 
     /// `may_write = false` (the engine is quiesced) opens only a database
     /// that needs no migration and no reset of interrupted completes, and
-    /// answers `WritesPaused` otherwise.
+    /// answers `WritesPaused` otherwise. `plain_schema`: the database comes
+    /// from outside this node, and is refused before anything is written
+    /// to it unless its schema is made of plain tables and indexes
+    /// ([`check_plain_schema`]).
     fn open_with(
         path: &Path,
         strict: bool,
         gate: WriteGate,
         may_write: bool,
         audit_key: AuditKey,
+        plain_schema: bool,
     ) -> Result<Arc<Self>> {
         // A symbolic link in `meta/` (a volume copied in from elsewhere) is
         // never followed to another SQLite file (audit S3-6-3 N21).
@@ -414,6 +495,9 @@ impl MetaDb {
             path,
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        if plain_schema {
+            check_plain_schema(&conn, path)?;
+        }
         configure(&conn, strict)?;
         if !may_write {
             let current = schema::user_version(&conn)? == schema::head();
@@ -472,18 +556,24 @@ impl MetaDb {
         may_write: bool,
         audit_key: AuditKey,
     ) -> Result<Arc<Self>> {
-        match std::fs::symlink_metadata(path) {
-            Ok(m) if m.is_file() => {}
-            Ok(_) => {
-                return Err(Error::Internal(format!(
-                    "{} is not a regular file; the bucket database is not opened",
-                    path.display()
-                )))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NoSuchBucket),
-            Err(e) => return Err(e.into()),
-        }
-        Self::open_with(path, strict, gate, may_write, audit_key)
+        regular_file(path)?;
+        Self::open_with(path, strict, gate, may_write, audit_key, false)
+    }
+
+    /// Opens for writing the database of a bucket found on the volume
+    /// without its registration (an adoption): a file that came from
+    /// outside this node. A trigger in it could keep a value the adoption
+    /// removes (a bucket policy naming a key, audit S3-6-5 N38), so a schema
+    /// holding anything but plain tables and indexes is refused before the
+    /// first write.
+    pub fn open_orphan(
+        path: &Path,
+        strict: bool,
+        gate: WriteGate,
+        audit_key: AuditKey,
+    ) -> Result<Arc<Self>> {
+        regular_file(path)?;
+        Self::open_with(path, strict, gate, true, audit_key, true)
     }
 
     pub fn path(&self) -> &Path {

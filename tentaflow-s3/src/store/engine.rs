@@ -822,7 +822,11 @@ impl Engine {
     /// registered, its full text kept in the audit entry
     /// `s3.volume.adopt.policy_set_aside` for an administrator to review and
     /// set again (audit S3-6-4 N34); public access is blocked in full as
-    /// well (N30). Nothing in the database names the bucket anew unless the
+    /// well (N30). The database's schema is not trusted to keep these
+    /// changes (audit S3-6-5 N38): one holding a trigger, view or virtual
+    /// table is refused before the first write, each change is read back
+    /// with its audit entry, and both are read again before the
+    /// registration. Nothing in the database names the bucket anew unless the
     /// platform registered it (review W15). `moved_from`: the node the
     /// caller confirmed the bucket moves from, when another node registered
     /// it (audit S3-6-3 N24); the platform decides whether that is allowed,
@@ -847,11 +851,11 @@ impl Engine {
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let (strict, gate, key) = (self.vol.strict(), self.gate.clone(), self.audit_key());
         let w = self.write_permit().await?;
-        let db = tokio::task::spawn_blocking(move || {
-            MetaDb::open_existing(&path, strict, gate, true, key)
-        })
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))??;
+        // A schema with triggers, views or virtual tables is refused here,
+        // before the first write (audit S3-6-5 N38).
+        let db = tokio::task::spawn_blocking(move || MetaDb::open_orphan(&path, strict, gate, key))
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))??;
         drop(w);
         let h = Arc::new(BucketHandle::new(record.clone(), db));
         let policy = orphan.summary.as_ref().and_then(|s| s.policy.clone());
@@ -902,6 +906,18 @@ impl Engine {
             // Delivered now, while they are known to be this engine's: an
             // entry left behind would count as the volume's next time.
             self.deliver_audit(&h).await?;
+            // What the registration exposes is what the database holds,
+            // read again (not the cached settings): no policy and public
+            // access blocked in full, or no registration (audit S3-6-5 N38).
+            let held = h.db.config().await?;
+            if held.policy.is_some() || held.public_access_block != Some(PublicAccessBlock::ALL) {
+                return Err(Error::AccessDenied(format!(
+                    "the database of bucket {} still holds a bucket policy or less than a \
+                     full Public Access Block after the adoption removed them; it is not \
+                     registered",
+                    record.bucket_id
+                )));
+            }
             // An interrupted delete's intent goes before the bucket can
             // take writes again.
             self.vol.clear_delete_marks(&record.bucket_id)
