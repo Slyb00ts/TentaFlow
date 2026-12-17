@@ -15635,6 +15635,39 @@
         "key_refused": "Topik odrzuca klucz mostka „{key}\", bo ma zasady tylko dla wybranych. Nic z tego topiku nie trafia do dziennika. Dodaj zasadę dla klucza; mostek nadrobi zaległość, dopóki topik trzyma wiadomości."
       },
       "on_note_stopped": "Zapis jest włączony w ustawieniach, ale teraz stoi. Powód podaje ostrzeżenie powyżej."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Zezwól na połączenie bez szyfrowania",
+        "allow_desc": "Domyślnie wyłączone. Zaznacz tylko dla bazy w zaufanej sieci. Dopóki nie zaznaczysz, TentaBus odrzuca połączenie bez szyfrowania, także zapisane wcześniej.",
+        "off_disabled": "Niedostępne, dopóki nie zezwolisz niżej. Dziennik zawiera dane o ruchu, więc domyślnie płynie tylko szyfrowanym połączeniem.",
+        "off_allowed": "Hasło i dane dziennika płyną jawnym tekstem. Dozwolone przez administratora, zapisane w dzienniku audytu.",
+        "pill_disabled": "WYŁĄCZONE",
+        "pill_allowed": "ZEZWOLONE",
+        "warn_title": "To połączenie nie jest szyfrowane",
+        "warn": "Każdy, kto ma dostęp do sieci między TentaBus a bazą, może odczytać hasło i treść dziennika. Wybierz to tylko dla bazy w zaufanej sieci, na przykład na tym samym serwerze. Zmiana zapisze się w dzienniku audytu.",
+        "off_hint": "Połączenie bez szyfrowania jest wyłączone. Zezwolić na nie można w oknie „Zmień połączenie\".",
+        "off_value": "Bez szyfrowania, zezwolone przez administratora",
+        "off_by": "Hasło i dane dziennika płyną jawnym tekstem. Zezwolenie: {user}, {when}.",
+        "off_chip": "Niezalecane",
+        "not_allowed": "Połączenie bez szyfrowania jest wyłączone. Zaznacz „Zezwól na połączenie bez szyfrowania\" albo wybierz połączenie szyfrowane."
+      },
+      "table_names": {
+        "step": "Nazwy tabel",
+        "chip": "koliduje",
+        "detail": "W schemacie „{schema}\" stoi tabela {table}, która nie jest tabelą statystyk ruchu.",
+        "free": "Żadna tabela w schemacie nie zajmuje nazw, których potrzebują statystyki ruchu.",
+        "unknown": "Nie udało się sprawdzić nazw tabel. Statystyki same zgłoszą alarm, jeśli nazwa okaże się zajęta.",
+        "checking": "Sprawdzam, czy nazwy tabel statystyk są wolne w tej bazie...",
+        "collision_title": "Połączenie działa, ale nazwy tabel kolidują",
+        "collision": "W schemacie {schema} tej bazy stoi już tabela {table}, która nie jest tabelą statystyk ruchu. Dziennik zadziała, ale statystyki ruchu nie zapiszą się w tym schemacie, dopóki tej tabeli nie przeniesiesz. Jeśli statystyki mają korzystać z tego połączenia, wskaż inny schemat.",
+        "stats_title": "Nazwy tabel statystyk są zajęte w tej bazie",
+        "stats": "W schemacie {schema} tej bazy stoi już tabela {table}, która nie jest tabelą statystyk ruchu. Statystyki potrzebują tej nazwy i nie zapiszą się w tym schemacie, dopóki jej nie przeniesiesz. Wybierz połączenie z innym schematem albo zmień schemat mostka dziennika w jego ustawieniach. Nic tu nie zostanie zmienione ani usunięte."
+      },
+      "node_version": {
+        "older": "{node} odmówił odpowiedzi: ma wersję {version}, a ta funkcja wymaga co najmniej {required}. Zaktualizuj wszystkie nody tej instancji.",
+        "newer": "{node} odmówił odpowiedzi: ma nowszą wersję {version}, a node, z którego patrzysz, ma {required}. Zaktualizuj wszystkie nody tej instancji."
+      }
     }
   },
   "composer": {
