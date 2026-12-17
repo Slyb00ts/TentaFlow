@@ -12774,7 +12774,12 @@
       "transfer_blocked": "A consumer of this topic is paused, so leadership cannot be moved now. Resume the consumer and try again.",
       "transfer_outcome_unknown": "It is not known where the partition is led now. Refresh the page and check the nodes.",
       "transfer_refused": "The leading node refused the move.",
-      "node_without_forwarding": "The target node runs an older version of TentaFlow and cannot lead topics yet. Update it."
+      "node_without_forwarding": "The target node runs an older version of TentaFlow and cannot lead topics yet. Update it.",
+      "replica_plan_stale": "The copies of the partition changed since the plan was made, so nothing was changed. Refresh the view and add the copies again.",
+      "replica_removal_unsupported": "Adding copies can only add them. This change would remove an existing copy, so it was not made.",
+      "replica_audit_failed": "The change could not be written to the audit log, so it was not made. Try again.",
+      "replication_needs_mesh": "This node runs without a node mesh, so it keeps one copy only. A topic with 2 or more copies needs the mesh: configure it or set 1 copy.",
+      "dlq_guarantee_fixed": "A topic of unprocessed messages (__dlq.) always confirms a write on a majority of its copies. Its write guarantee and confirmation cannot be weakened."
     },
     "shell": {
       "instance": "Instance",
@@ -13746,8 +13751,8 @@
         "guarantee_hint_available": "A write is confirmed even when only part of the copies is working. During a network split a confirmed message can be lost.",
         "guarantee_hint_single": "The topic has one copy, so a write waits for the leading node only.",
         "guarantee_warning_title": "A confirmed message can be lost",
-        "guarantee_warning_text": "With this setting a node that lost its connection to the others keeps confirming writes. When the connection comes back and another node leads the partition, those messages are gone although the sender was told they were stored. Do not choose this for patient data such as HL7 messages.",
-        "impact_guarantee_majority": "Every write will wait until the message is on {q} of {rf} nodes. With fewer of them working, a write is refused with a request to try again instead of being confirmed.",
+        "guarantee_warning_text": "With this setting a node that lost its connection to the others keeps confirming writes. When the connection comes back and another node leads the partition, those messages are gone although the sender was told they were stored. This is so with 2 copies. With 3 or more copies a cut-off node stops confirming, but with the \"When the leading node has written it\" confirmation a message it did not copy yet is lost with it. With the \"When most copies have written it\" confirmation a write always waits for a majority of the partition's copies. Do not choose this for patient data such as HL7 messages.",
+        "impact_guarantee_majority": "Every write will wait until the message is on {q} of {rf} nodes. With fewer of them working, a write is refused with a request to try again instead of being confirmed. Each partition follows it once its leading node has received the new settings; until then it may still confirm the old way.",
         "impact_guarantee_available": "Writes will be confirmed even when only part of the copies is working. A message confirmed during a network split can be lost.",
         "saved_guarantee": "Write guarantee: {guarantee}.",
         "saved_title": "Writes and copies saved.",
@@ -13868,6 +13873,8 @@
       "fill_line": "Partition {partition}: new copy on {nodes}",
       "fill_some": "Partition {partition}: new copy on {nodes}; {count} {m|copy has|copies have|copies have} nowhere to go",
       "fill_none": "Partition {partition}: no node can take a copy now",
+      "fill_unplaced": "Partition {partition} has no assignment and no leading node: save the topic's settings on the node that should lead it",
+      "fill_refresh": "Partition {partition}: the environment of its leading node is not known yet. Refresh the view and try again",
       "fill_warning_title": "Until the new copy catches up",
       "fill_warning_text": "A new copy first fetches every kept message from the leading node - this loads the network and the disk. It counts toward confirmations only once it has caught up. With \"when every in-sync copy has written it\" or with the \"majority of the copies\" guarantee, writes to the topic may wait or be refused with a request to try again until then.",
       "fill_audit": "The change is written to the audit log of the leading node.",

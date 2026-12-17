@@ -96,10 +96,11 @@ export const REPLICATION_DOWN_STATES = ['mesh_failed', 'init_failed'];
 /**
  * The partitions of each topic that hold fewer copies than the topic is
  * configured with: `[{ topic, partitions: [{ partition, copies, configured,
- * leaderNodeId, replicas }] }]`, topics in name order, internal (`__`) topics
- * left out. A partition from a node that does not report the configured count
- * (`configuredReplicas` 0 or missing) is never short: an unknown is not a
- * shortage.
+ * leaderNodeId, leaderEpoch, replicas }] }]`, topics in name order, internal
+ * (`__`) topics left out. A partition with no assignment at all comes with no
+ * copy and no leader. A partition from a node that does not report the
+ * configured count (`configuredReplicas` 0 or missing) is never short: an
+ * unknown is not a shortage.
  */
 export function shortOfCopies(perTopic) {
   const out = [];
@@ -112,6 +113,7 @@ export function shortOfCopies(perTopic) {
         copies: (p.replicas || []).length,
         configured: Number(p.configuredReplicas),
         leaderNodeId: p.leaderNodeId || null,
+        leaderEpoch: Number(p.leaderEpoch) || 0,
         replicas: [...(p.replicas || [])],
       }));
     if (short.length) out.push({ topic, partitions: short });

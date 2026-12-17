@@ -117,12 +117,14 @@ test('a topic update sends the write guarantee only when it is set', { skip }, (
   assert.equal(unset.payload.TopicUpdateRequest.options.ack_guarantee ?? null, null);
 });
 
-test('"Uzupełnij kopie" sends the new copy set of one partition', { skip }, () => {
+test('"Uzupełnij kopie" sends the new copy set of one partition and the leader epoch it was planned at', { skip }, () => {
   const sent = sentEnvelope('busReassignRequest', {
-    instanceId: INSTANCE, topic: 'hl7.adt', partition: 2, replicas: ['a', 'b', 'c'],
+    instanceId: INSTANCE, topic: 'hl7.adt', partition: 2, replicas: ['a', 'b', 'c'], expectedLeaderEpoch: 7,
   });
   assert.equal(sent.instance_id, INSTANCE);
-  assert.deepEqual(sent.payload, { ReassignRequest: { topic: 'hl7.adt', partition: 2, replicas: ['a', 'b', 'c'] } });
+  assert.deepEqual(sent.payload, {
+    ReassignRequest: { topic: 'hl7.adt', partition: 2, replicas: ['a', 'b', 'c'], expected_leader_epoch: 7 },
+  });
 });
 
 test('the replica list carries the configured copies and the replication state, an older server neither', { skip }, () => {

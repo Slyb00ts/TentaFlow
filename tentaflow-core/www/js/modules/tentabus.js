@@ -2330,7 +2330,7 @@ function openFillCopiesWindow(topic) {
     nodes,
     fill: (entry) => busCall(
       'busReassignRequest',
-      { instanceId: requireInstanceId(instanceId), topic, partition: entry.partition, replicas: entry.replicas },
+      { instanceId: requireInstanceId(instanceId), topic, partition: entry.partition, replicas: entry.replicas, expectedLeaderEpoch: entry.leaderEpoch },
       entry.leaderNodeId && entry.leaderNodeId !== localId ? { targetNodeId: entry.leaderNodeId, timeoutMs: LEADER_WAIT_MS } : undefined,
     ),
     describeError: describeBusError,

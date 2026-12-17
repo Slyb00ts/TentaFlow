@@ -12774,7 +12774,12 @@
       "transfer_blocked": "Un consumidor de este topic está en pausa, así que ahora no se puede mover el rol de nodo principal. Reanuda el consumidor e inténtalo de nuevo.",
       "transfer_outcome_unknown": "No se sabe dónde se lleva ahora la partición. Actualiza la página y comprueba los nodos.",
       "transfer_refused": "El nodo principal rechazó el traslado.",
-      "node_without_forwarding": "El nodo de destino tiene una versión anterior de TentaFlow y aún no puede llevar topics. Actualízalo."
+      "node_without_forwarding": "El nodo de destino tiene una versión anterior de TentaFlow y aún no puede llevar topics. Actualízalo.",
+      "replica_plan_stale": "Las copias de la partición cambiaron desde que se preparó el plan, así que no se cambió nada. Actualice la vista y complete las copias de nuevo.",
+      "replica_removal_unsupported": "Completar copias solo puede añadirlas. Este cambio quitaría una copia existente, así que no se hizo.",
+      "replica_audit_failed": "El cambio no se pudo guardar en el registro de auditoría, así que no se hizo. Inténtelo de nuevo.",
+      "replication_needs_mesh": "Este node funciona sin red de nodes, así que guarda una sola copia. Un topic con 2 o más copias necesita la red: configúrela o ponga 1 copia.",
+      "dlq_guarantee_fixed": "Un topic de mensajes sin procesar (__dlq.) siempre confirma una escritura en la mayoría de sus copias. Su garantía de escritura y su confirmación no se pueden debilitar."
     },
     "shell": {
       "instance": "Instancia",
@@ -13746,8 +13751,8 @@
         "guarantee_hint_available": "Una escritura se confirma aunque solo funcione una parte de las copias. Durante una división de la red, un mensaje confirmado puede perderse.",
         "guarantee_hint_single": "El topic tiene una copia, así que la escritura solo espera al node principal.",
         "guarantee_warning_title": "Un mensaje confirmado puede perderse",
-        "guarantee_warning_text": "Con este ajuste, un node que perdió la conexión con los demás sigue confirmando escrituras. Cuando la conexión vuelve y otro node dirige la partición, esos mensajes desaparecen aunque el remitente recibió la confirmación. No lo elija para datos de pacientes, como mensajes HL7.",
-        "impact_guarantee_majority": "Cada escritura esperará a que el mensaje esté en {q} de {rf} nodes. Si funcionan menos, la escritura se rechazará pidiendo repetirla en lugar de confirmarse.",
+        "guarantee_warning_text": "Con este ajuste, un node que perdió la conexión con los demás sigue confirmando escrituras. Cuando la conexión vuelve y otro node dirige la partición, esos mensajes desaparecen aunque el remitente recibió la confirmación. Es así con 2 copias. Con 3 o más copias, un node aislado deja de confirmar, pero con la confirmación «Cuando la escribe el nodo principal» un mensaje que aún no copió se pierde con él. Con la confirmación «Cuando la escribe la mayoría de las copias» una escritura siempre espera a la mayoría de las copias de la partición. No lo elija para datos de pacientes, como mensajes HL7.",
+        "impact_guarantee_majority": "Cada escritura esperará a que el mensaje esté en {q} de {rf} nodes. Si funcionan menos, la escritura se rechazará pidiendo repetirla en lugar de confirmarse. Cada partición lo aplica en cuanto su node principal recibe los nuevos ajustes; hasta entonces puede seguir confirmando como antes.",
         "impact_guarantee_available": "Las escrituras se confirmarán aunque solo funcione una parte de las copias. Un mensaje confirmado durante una división de la red puede perderse.",
         "saved_guarantee": "Garantía de escritura: {guarantee}.",
         "saved_title": "Escritura y copias guardadas.",
@@ -13868,6 +13873,8 @@
       "fill_line": "Partición {partition}: nueva copia en {nodes}",
       "fill_some": "Partición {partition}: nueva copia en {nodes}; {count} {m|copia no tiene|copias no tienen|copias no tienen} dónde ir",
       "fill_none": "Partición {partition}: ningún node puede recibir una copia ahora",
+      "fill_unplaced": "Partición {partition}: no tiene asignación ni node principal. Guarde los ajustes del topic en el node que debe dirigirla",
+      "fill_refresh": "Partición {partition}: aún no se conoce el entorno de su node principal. Actualice la vista e inténtelo de nuevo",
       "fill_warning_title": "Hasta que la nueva copia se ponga al día",
       "fill_warning_text": "Una copia nueva primero descarga todos los mensajes conservados del node principal - esto carga la red y el disco. Cuenta para las confirmaciones solo cuando se pone al día. Con «cuando la escriben todas las copias sincronizadas» o con la garantía «mayoría de las copias», las escrituras en el topic pueden esperar hasta entonces o rechazarse pidiendo repetirlas.",
       "fill_audit": "El cambio se registra en el registro de auditoría del node principal.",

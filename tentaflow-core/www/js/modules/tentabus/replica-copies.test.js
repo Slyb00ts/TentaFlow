@@ -6,7 +6,9 @@
 // them and for a failed mesh or replication start, the "Uzupełnij kopie" plan
 // (nodes that answer, in the leader's environment, least loaded first) and its
 // window (a warning, one change per partition sent to the leading node, a
-// failure keeps the window open and says which partition).
+// failure keeps the window open and says which partition). The plan names the
+// leader epoch it was made at, and adds nothing to a partition with no leader
+// or whose leader's environment is not known yet (round 3, blocker 2).
 // =============================================================================
 
 import { window } from './_test-setup.js';
@@ -26,10 +28,10 @@ const closeAll = () => document.querySelectorAll('tf-window').forEach((w) => w.r
 
 const NOW = new Date(2026, 11, 17, 12, 0, 0).getTime();
 
-const part = (partition, replicas, configuredReplicas, leaderNodeId = replicas[0]) => ({ partition, replicas, isr: replicas, leaderNodeId, configuredReplicas });
+const part = (partition, replicas, configuredReplicas, leaderNodeId = replicas[0], leaderEpoch = 1) => ({ partition, replicas, isr: replicas, leaderNodeId, leaderEpoch, configuredReplicas });
 
 const perTopic = [
-  { topic: 'hl7-adt', partitions: [part(0, ['A'], 2), part(1, ['A', 'B'], 2), part(2, ['B'], 3)] },
+  { topic: 'hl7-adt', partitions: [part(0, ['A'], 2), part(1, ['A', 'B'], 2), part(2, ['B'], 3, 'B', 7)] },
   { topic: 'orders', partitions: [part(0, ['A', 'B'], 2)] },
   // A node that does not report the configured count: no verdict.
   { topic: 'legacy', partitions: [part(0, ['A'], 0), { partition: 1, replicas: ['A'], leaderNodeId: 'A' }] },
@@ -40,9 +42,17 @@ test('a partition is short of copies only against a configured count the node re
   assert.deepEqual(shortOfCopies(perTopic), [{
     topic: 'hl7-adt',
     partitions: [
-      { partition: 0, copies: 1, configured: 2, leaderNodeId: 'A', replicas: ['A'] },
-      { partition: 2, copies: 1, configured: 3, leaderNodeId: 'B', replicas: ['B'] },
+      { partition: 0, copies: 1, configured: 2, leaderNodeId: 'A', leaderEpoch: 1, replicas: ['A'] },
+      { partition: 2, copies: 1, configured: 3, leaderNodeId: 'B', leaderEpoch: 7, replicas: ['B'] },
     ],
+  }]);
+});
+
+test('a partition with no assignment at all is short of every copy', () => {
+  const rowless = { partition: 1, leaderNodeId: null, leaderEpoch: 0, replicas: [], isr: [], unavailableReason: 'no_assignment', configuredReplicas: 3 };
+  assert.deepEqual(shortOfCopies([{ topic: 'orders', partitions: [part(0, ['A', 'B', 'C'], 3), rowless] }]), [{
+    topic: 'orders',
+    partitions: [{ partition: 1, copies: 0, configured: 3, leaderNodeId: null, leaderEpoch: 0, replicas: [] }],
   }]);
 });
 
@@ -108,13 +118,54 @@ test('the plan adds copies on answering nodes of the leader\'s environment, leas
     { nodeId: 'T', environment: 'test', reachable: true, leaderCount: 0, followerCount: 0 },
   ];
   const plan = fillPlan([
-    { partition: 0, copies: 1, configured: 3, leaderNodeId: 'A', replicas: ['A'] },
-    { partition: 1, copies: 2, configured: 5, leaderNodeId: 'B', replicas: ['B', 'A'] },
+    { partition: 0, copies: 1, configured: 3, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] },
+    { partition: 1, copies: 2, configured: 5, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'] },
   ], nodes);
   assert.deepEqual(plan, [
-    { partition: 0, leaderNodeId: 'A', replicas: ['A', 'C', 'B'], added: ['C', 'B'], missing: 0 },
-    { partition: 1, leaderNodeId: 'B', replicas: ['B', 'A', 'C'], added: ['C'], missing: 2 },
+    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A', 'C', 'B'], added: ['C', 'B'], missing: 0, blocked: null },
+    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A', 'C'], added: ['C'], missing: 2, blocked: null },
   ]);
+});
+
+test('the plan adds nothing while the leader\'s environment is unknown, nor to a partition with no leader', () => {
+  const nodes = [
+    { nodeId: 'A', environment: 'prod', reachable: true },
+    { nodeId: 'T', environment: 'test', reachable: true },
+  ];
+  const plan = fillPlan([
+    // The leading node is not listed yet: any copy could land in the wrong environment.
+    { partition: 0, copies: 1, configured: 2, leaderNodeId: 'X', leaderEpoch: 3, replicas: ['X'] },
+    // A listed leader that does not report its environment is no better.
+    { partition: 1, copies: 1, configured: 2, leaderNodeId: 'B', leaderEpoch: 3, replicas: ['B'] },
+    { partition: 2, copies: 0, configured: 2, leaderNodeId: null, leaderEpoch: 0, replicas: [] },
+  ], [...nodes, { nodeId: 'B', reachable: true }]);
+  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.blocked, e.missing]), [
+    [0, [], 'leader_env_unknown', 1],
+    [1, [], 'leader_env_unknown', 1],
+    [2, [], 'unplaced', 2],
+  ]);
+});
+
+test('"Uzupełnij kopie" says why a partition waits and offers nothing to send', async () => {
+  closeAll();
+  const nodes = [{ nodeId: 'A', label: 'Serwer A', environment: 'prod' }];
+  openFillCopies({
+    topic: 'hl7-adt',
+    plan: [
+      { partition: 0, leaderNodeId: 'X', leaderEpoch: 3, replicas: ['X'], added: [], missing: 1, blocked: 'leader_env_unknown' },
+      { partition: 1, leaderNodeId: null, leaderEpoch: 0, replicas: [], added: [], missing: 2, blocked: 'unplaced' },
+    ],
+    nodes,
+    fill: async () => { throw new Error('nothing may be sent'); },
+    describeError: (e) => e.message,
+  });
+  await tick();
+  const win = document.querySelector('tf-window.tb-fill-window');
+  const text = norm(win.textContent);
+  assert.match(text, /Partycja 0: nie wiadomo jeszcze, w jakim środowisku jest jej node prowadzący\. Odśwież widok/);
+  assert.match(text, /Partycja 1 nie ma przydziału ani node.a prowadzącego/);
+  assert.ok(win.querySelector('[data-act="fill"]').hasAttribute('disabled'));
+  closeAll();
 });
 
 test('"Uzupełnij kopie" warns, sends one change per partition to its leader and keeps a failure on screen', async () => {

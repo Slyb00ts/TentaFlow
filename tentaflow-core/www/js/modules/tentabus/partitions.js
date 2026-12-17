@@ -403,29 +403,44 @@ export function openLeaderTransfer({ topic, partition, choices, blockedNote = ''
 // missing copies on nodes that answer, are in the leading node's environment
 // and do not hold one yet, the least loaded first. The partition's leading
 // node runs the change (`ReassignRequest`, audited as `bus.replica.reassign`):
-// only it may add members. A new copy first fetches every kept message and
-// counts toward confirmations only once it has caught up.
+// only it may add members. The change only ever adds copies, and names the
+// leader epoch it was planned at: the node refuses it if the copies changed
+// since. A new copy first fetches every kept message and counts toward
+// confirmations only once it has caught up.
 // ---------------------------------------------------------------------------
 
 /**
  * The copies to add, per short partition (`shortOfCopies(...)[i].partitions`):
- * `[{ partition, leaderNodeId, replicas, added, missing }]` - `replicas` the
- * new set (the current one, order kept, then `added`), `missing` the copies
- * no node can take now.
+ * `[{ partition, leaderNodeId, leaderEpoch, replicas, added, missing, blocked }]`
+ * - `replicas` the new set (the current one, order kept, then `added`),
+ * `missing` the copies no node can take now. `blocked` says why nothing is
+ * added: `'unplaced'` (no assignment, so no leader to run the change) or
+ * `'leader_env_unknown'` (the leading node is not among the listed nodes yet,
+ * so a copy could land in another environment; refresh first); `null` when
+ * the plan stands.
  */
 export function fillPlan(shortPartitions, nodes) {
   const list = nodes || [];
   const envOf = new Map(list.map((n) => [n.nodeId, n.environment || '']));
   const load = (n) => (Number(n.leaderCount) || 0) + (Number(n.followerCount) || 0);
   return (shortPartitions || []).map((p) => {
-    const env = envOf.get(p.leaderNodeId);
+    const env = p.leaderNodeId ? envOf.get(p.leaderNodeId) : undefined;
+    const blocked = !p.leaderNodeId ? 'unplaced' : !env ? 'leader_env_unknown' : null;
     const want = Math.max(0, Number(p.configured) - p.replicas.length);
-    const added = list
-      .filter((n) => n.reachable !== false && !p.replicas.includes(n.nodeId) && (env == null || (n.environment || '') === env))
+    const added = blocked ? [] : list
+      .filter((n) => n.reachable !== false && !p.replicas.includes(n.nodeId) && (n.environment || '') === env)
       .sort((a, b) => load(a) - load(b) || String(a.nodeId).localeCompare(String(b.nodeId)))
       .slice(0, want)
       .map((n) => n.nodeId);
-    return { partition: p.partition, leaderNodeId: p.leaderNodeId, replicas: [...p.replicas, ...added], added, missing: want - added.length };
+    return {
+      partition: p.partition,
+      leaderNodeId: p.leaderNodeId,
+      leaderEpoch: Number(p.leaderEpoch) || 0,
+      replicas: [...p.replicas, ...added],
+      added,
+      missing: want - added.length,
+      blocked,
+    };
   });
 }
 
@@ -450,6 +465,8 @@ export function openFillCopies({ topic, plan, nodes, fill, describeError, onDone
   win.setAttribute('initial-y', 'center');
   const lineOf = (e) => {
     const n = fmtCount(e.partition);
+    if (e.blocked === 'unplaced') return T('partitions.fill_unplaced', { partition: n });
+    if (e.blocked === 'leader_env_unknown') return T('partitions.fill_refresh', { partition: n });
     if (!e.added.length) return T('partitions.fill_none', { partition: n });
     const nodesText = new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(e.added.map(label));
     return e.missing > 0
