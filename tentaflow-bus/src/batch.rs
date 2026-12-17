@@ -192,13 +192,20 @@ impl BatchHeader {
     /// alone for version 1, the released format; for version 2 every header
     /// field before the checksum, then the body.
     pub fn checksum(&self, stored_body: &[u8]) -> u32 {
+        crc32c::crc32c_append(self.checksum_seed(), stored_body)
+    }
+
+    /// Where `checksum` starts before the stored body: nothing summed yet
+    /// for version 1, the header fields for version 2. Folding the body in
+    /// with `crc32c::crc32c_append`, whole or piece by piece in order, gives
+    /// `checksum`.
+    pub(crate) fn checksum_seed(&self) -> u32 {
         if self.is_compacted() {
             let mut header = [0u8; BATCH_HEADER_LEN];
             self.encode(&mut header);
-            let summed = crc32c::crc32c(&header[..CHECKSUMMED_HEADER_LEN]);
-            crc32c::crc32c_append(summed, stored_body)
+            crc32c::crc32c(&header[..CHECKSUMMED_HEADER_LEN])
         } else {
-            crc32c::crc32c(stored_body)
+            0
         }
     }
 

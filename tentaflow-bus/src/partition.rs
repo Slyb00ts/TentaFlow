@@ -2553,9 +2553,7 @@ impl Partition {
             .map_err(|e| BusError::io(&tmp, e))?;
         drop(file);
         std::fs::rename(&tmp, &path).map_err(|e| BusError::io(&path, e))?;
-        File::open(&self.inner.dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| BusError::io(&self.inner.dir, e))?;
+        segment::sync_dir_entries(&self.inner.dir)?;
         Ok(next)
     }
 

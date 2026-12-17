@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN};
+use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN, MAGIC_COMPACTED, MAGIC_V1};
 use crate::error::{BusError, Result};
 
 pub fn log_path(dir: &Path, base_offset: u64) -> PathBuf {
@@ -486,8 +486,12 @@ pub(crate) fn fsync_dir(dir: &Path) -> Result<()> {
     sync_dir_entries(dir)
 }
 
+/// Flushes `dir`'s entries, without the test fault hook `fsync_dir` adds:
+/// the one directory flush of this crate, so every file it renames into
+/// place (`partition.meta`, `partition.epochs`, the leader incarnation
+/// counter) gets the same Windows behavior as a segment roll.
 #[cfg(not(windows))]
-fn sync_dir_entries(dir: &Path) -> Result<()> {
+pub(crate) fn sync_dir_entries(dir: &Path) -> Result<()> {
     File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(|e| BusError::io(dir, e))
@@ -503,7 +507,7 @@ fn sync_dir_entries(dir: &Path) -> Result<()> {
 /// barriers keep elsewhere - but the latest ones can still be lost. Not
 /// verified on Windows hardware.
 #[cfg(windows)]
-fn sync_dir_entries(_dir: &Path) -> Result<()> {
+pub(crate) fn sync_dir_entries(_dir: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -630,6 +634,154 @@ fn check_scanned(header: &BatchHeader, raw: Vec<u8>, path: &Path, expected: u64)
         BatchView::parse(Bytes::from(raw))?;
     }
     Ok(())
+}
+
+/// Bytes `log_continues_past` reads at a time.
+const TAIL_SEARCH_WINDOW: usize = 1 << 20;
+
+/// Where a batch header keeps its version (`magic_version`, little-endian).
+const MAGIC_AT: usize = 28;
+
+/// Why the bytes from `pos` to `len`, where the batch the offset chain
+/// expects (`expected`) does not read back, cannot be what one interrupted
+/// append left, or `None` when they can and recovery may cut there.
+///
+/// Appends only ever add whole batches at the end of the file, so a crash
+/// leaves at most a prefix of the batches being written, possibly followed
+/// by zeros (preallocated or never written space). Anything else means the
+/// unreadable batch sits inside the log, and cutting it would take every
+/// later batch with it - acknowledged ones too, since the persisted
+/// watermarks that set the recovery floor are written lazily and can lag
+/// the acknowledgements. So recovery refuses, whatever the floor, when:
+///
+/// - the header at `pos` is sane (it decodes, its offsets can be and it
+///   continues the chain) and the extent it declares ends inside the file,
+///   yet a non-zero byte follows that extent: the batch was written whole
+///   and later damaged, not torn;
+/// - an intact batch (a known version, offsets the header can hold, none
+///   below `expected`, inside the file and with a matching checksum) starts
+///   anywhere past `pos`.
+///
+/// The second rule is what keeps a damaged length from passing mid-log
+/// damage off as a tail. A length is used only when the header is sane
+/// and the extent fits. A length that points past the end of the file
+/// while bytes remain after the header is ambiguous: it is exactly what a
+/// torn body looks like, the most common torn write, so refusing it would
+/// stop every such crash from recovering; but the length, or the header
+/// that carries it, may be damaged and hide the rest of the log. Neither
+/// reading says where the batch really ends, so the decision falls to what
+/// follows instead, conservatively: any intact batch past `pos` refuses.
+/// A torn append never leaves one after the damage, and when none is found
+/// every byte past `pos` is unreadable anyway, so the cut loses nothing a
+/// reader could have served. The search also runs inside a fitting extent,
+/// so a length damaged to swallow the rest of the file is caught as well.
+///
+/// Residual risk, the same as for version 1 batches before version 2
+/// existed: a damaged batch with nothing intact after it still reads as a
+/// torn tail. When the persisted watermarks lag the acknowledgements, its
+/// records may already have been acknowledged, and recovery drops them.
+///
+/// Errs the other way, refusing what was in fact a torn write, when a
+/// crash persisted two unsynced appends out of order, or when the torn
+/// batch's own records carry a whole batch at offsets from `expected` on.
+/// That costs availability, never acknowledged records. The search reads
+/// every byte past `pos` once (a legacy preallocated segment's unused
+/// space included), holds at most two windows in memory, and refuses
+/// rather than checksum more than about twice the bytes it searches.
+fn log_continues_past(
+    file: &File,
+    path: &Path,
+    pos: u64,
+    len: u64,
+    expected: u64,
+) -> Result<Option<&'static str>> {
+    const HEADER: u64 = BATCH_HEADER_LEN as u64;
+    if len - pos < HEADER {
+        return Ok(None);
+    }
+    let mut first = [0u8; BATCH_HEADER_LEN];
+    pread_exact(file, pos, &mut first).map_err(|e| BusError::io(path, e))?;
+    let claimed_end = BatchHeader::decode(&first)
+        .ok()
+        .filter(|h| h.base_offset == expected && h.check_offsets().is_ok())
+        .map(|h| pos + HEADER + u64::from(h.body_len))
+        .filter(|end| *end <= len);
+
+    let budget = 2 * (len - pos) + TAIL_SEARCH_WINDOW as u64;
+    let mut checksummed: u64 = 0;
+    let mut window = Vec::new();
+    let mut piece = Vec::new();
+    let mut at = pos;
+    while at < len {
+        // Every byte from `at` on once, plus enough of the next window for
+        // a header that starts in this one.
+        let read = (len - at).min((TAIL_SEARCH_WINDOW + BATCH_HEADER_LEN - 1) as u64) as usize;
+        window.resize(read, 0);
+        pread_exact(file, at, &mut window).map_err(|e| BusError::io(path, e))?;
+        let starts = read.min(TAIL_SEARCH_WINDOW);
+        if let Some(end) = claimed_end {
+            let from = end.saturating_sub(at).min(starts as u64) as usize;
+            if window[from..starts].iter().any(|b| *b != 0) {
+                return Ok(Some("data follows a whole damaged batch"));
+            }
+        }
+        // No header starting in this window can hold a version there.
+        if window.iter().all(|b| *b == 0) {
+            at += starts as u64;
+            continue;
+        }
+        for i in 0..starts {
+            let q = at + i as u64;
+            if q == pos || len - q < HEADER {
+                continue;
+            }
+            // Cheap filter first: most positions do not even hold a known
+            // version where a header keeps it.
+            let magic = u16::from_le_bytes([window[i + MAGIC_AT], window[i + MAGIC_AT + 1]]);
+            if magic != MAGIC_V1 && magic != MAGIC_COMPACTED {
+                continue;
+            }
+            let Ok(header) = BatchHeader::decode(&window[i..i + BATCH_HEADER_LEN]) else {
+                continue;
+            };
+            let body_len = u64::from(header.body_len);
+            if header.base_offset < expected
+                || header.check_offsets().is_err()
+                || body_len > len - q - HEADER
+            {
+                continue;
+            }
+            checksummed += body_len;
+            if checksummed > budget {
+                return Ok(Some(
+                    "too much past the damage to search for intact batches",
+                ));
+            }
+            // Summed piece by piece, so a candidate whose length is noise
+            // never needs its whole claimed body in memory.
+            let body_at = i + BATCH_HEADER_LEN;
+            let crc = if body_at as u64 + body_len <= read as u64 {
+                let stored = &window[body_at..body_at + body_len as usize];
+                crc32c::crc32c_append(header.checksum_seed(), stored)
+            } else {
+                let mut crc = header.checksum_seed();
+                let (mut from, end) = (q + HEADER, q + HEADER + body_len);
+                while from < end {
+                    let n = (end - from).min(TAIL_SEARCH_WINDOW as u64) as usize;
+                    piece.resize(n, 0);
+                    pread_exact(file, from, &mut piece).map_err(|e| BusError::io(path, e))?;
+                    crc = crc32c::crc32c_append(crc, &piece);
+                    from += n as u64;
+                }
+                crc
+            };
+            if crc == header.crc32c {
+                return Ok(Some("an intact batch follows the damage"));
+            }
+        }
+        at += starts as u64;
+    }
+    Ok(None)
 }
 
 /// Scans a segment file (`base_offset` is this segment's own, `full_len` its
@@ -846,12 +998,15 @@ impl Segment {
     /// any other; its checksum covers its header, so a damaged header shows
     /// up as a mismatch.
     ///
-    /// Only bytes no acknowledgement can rest on are cut. `durable_floor`
+    /// Only a torn tail is cut, and only above the floor. `durable_floor`
     /// is the offset below which the partition already reported records
     /// durable: bytes that fail to read back as a batch and would take any
     /// of those offsets with them are damage, not a torn write, and the
     /// open fails (`BusError::SegmentCorrupt`) with the file left as it is.
-    /// A read that fails is never a reason to cut either.
+    /// That floor comes from watermarks persisted lazily, so it can lag the
+    /// acknowledgements; above it, damage followed by more of the log is
+    /// refused the same way (`log_continues_past`), whatever the floor. A
+    /// read that fails is never a reason to cut either.
     ///
     /// Returns the recovered segment plus every batch found intact, so the
     /// caller can rebuild that segment's sparse index from the scan instead
@@ -892,7 +1047,19 @@ impl Segment {
         }
 
         if let Some(cause) = unreadable {
-            if expected_offset < durable_floor {
+            let refusal = if expected_offset < durable_floor {
+                Some("the cut would take offsets below the durable floor")
+            } else {
+                log_continues_past(&file, &path, pos, full_len, expected_offset)?
+            };
+            if let Some(reason) = refusal {
+                tracing::error!(
+                    path = %path.display(),
+                    file_pos = pos,
+                    durable_floor,
+                    error = %cause,
+                    "refusing to recover a segment damaged inside the log: {reason}"
+                );
                 return Err(BusError::SegmentCorrupt {
                     path,
                     file_pos: pos,
@@ -904,7 +1071,7 @@ impl Segment {
                 valid_len = pos,
                 on_disk_len = full_len,
                 error = %cause,
-                "truncating segment tail after the last valid batch (torn write, corruption, or unused preallocated space)"
+                "truncating segment tail after the last valid batch (torn write, damaged last batch, or unused preallocated space)"
             );
             file.set_len(pos).map_err(|e| BusError::io(&path, e))?;
             file.sync_all().map_err(|e| BusError::io(&path, e))?;
