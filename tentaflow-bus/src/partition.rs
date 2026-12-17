@@ -4299,6 +4299,254 @@ mod tests {
         assert_eq!(part.log_end_offset(), 2);
     }
 
+    fn three_record_batch() -> Bytes {
+        let mut b = crate::batch::BatchBuilder::new(0, 1);
+        for i in 0..3u8 {
+            b.push(RecordInput::new(Bytes::from(vec![i]), 1_000))
+                .unwrap();
+        }
+        b.build().unwrap()
+    }
+
+    fn open_three_batches_per_segment(dir: &Path) -> Partition {
+        let policy = RollPolicy {
+            max_batches: 3,
+            ..RollPolicy::default()
+        };
+        Partition::open(dir, policy, Durability::FsyncBatch, 8).unwrap()
+    }
+
+    /// Four batches of three records: offsets 0-8 in sealed segment 0
+    /// (batches at 0, 3 and 6), 9-11 in active segment 9.
+    fn open_with_one_sealed_segment(dir: &Path, hw: HwTracking) -> Partition {
+        let part = open_three_batches_per_segment(dir);
+        part.set_hw_tracking(hw);
+        for _ in 0..4 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        assert_eq!(part.sealed_segments().len(), 1);
+        part
+    }
+
+    /// What the tests below remove from segment 0: a gap inside the batch
+    /// at 0, the last two records of the batch at 3, and every record of the
+    /// batch at 6, which stays as a header-only batch.
+    const REMOVED: [u64; 6] = [1, 4, 5, 6, 7, 8];
+
+    fn remove_from_segment_zero(part: &Partition) -> Result<RewriteOutcome> {
+        part.rewrite_sealed_segment(0, |offset, _| !REMOVED.contains(&offset))
+    }
+
+    fn record_offsets(batches: &[BatchView], from: u64) -> Vec<u64> {
+        batches
+            .iter()
+            .flat_map(|b| {
+                let base = b.header().base_offset;
+                b.records_from(from)
+                    .map(move |r| base + u64::from(r.unwrap().offset_delta))
+            })
+            .collect()
+    }
+
+    /// Every record offset the partition serves. Raises the watermark to the
+    /// log end first, so a partition tracking it by hand reads the same.
+    fn served_offsets(part: &Partition) -> Vec<u64> {
+        part.set_high_watermark(part.log_end_offset());
+        let batches = part.open_reader().fetch_from_offset(0, usize::MAX).unwrap();
+        record_offsets(&batches, 0)
+    }
+
+    /// A process killed at any step of a rewrite opens again to one whole
+    /// segment - the old one before the commit point, the rewritten one from
+    /// it on, never the new index over the old log - with nothing of the
+    /// rewrite left in the directory and the log end and appends unchanged.
+    #[test]
+    fn a_rewrite_interrupted_at_any_step_opens_as_the_old_or_the_new_segment() {
+        let all: Vec<u64> = (0..12).collect();
+        let kept: Vec<u64> = all
+            .iter()
+            .copied()
+            .filter(|o| !REMOVED.contains(o))
+            .collect();
+        for (step, committed) in [
+            (RewriteStep::Cleaned, false),
+            (RewriteStep::IndexStaged, false),
+            (RewriteStep::Committed, true),
+            (RewriteStep::IndexInstalled, true),
+            (RewriteStep::LogInstalled, true),
+        ] {
+            let dir = temp_dir("partition-rewrite-interrupted");
+            {
+                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+                segment::INTERRUPT_REWRITE_AFTER.with(|at| at.set(Some(step)));
+                let _ = remove_from_segment_zero(&part);
+                segment::INTERRUPT_REWRITE_AFTER.with(|at| at.set(None));
+            }
+
+            let part = open_three_batches_per_segment(&dir);
+            let leftovers: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.ends_with(".cleaned") || name.ends_with(".swap"))
+                .collect();
+            assert!(leftovers.is_empty(), "{step:?}: {leftovers:?}");
+            let expected = if committed { &kept } else { &all };
+            assert_eq!(&served_offsets(&part), expected, "{step:?}");
+            // Reached through the offset index, which lands mid-batch when
+            // it does not belong to the log.
+            let from_three = part.open_reader().fetch_from_offset(3, 1).unwrap();
+            assert_eq!(from_three[0].header().base_offset, 3, "{step:?}");
+            assert_eq!(part.log_end_offset(), 12, "{step:?}");
+            let next = part.append_batch(three_record_batch()).unwrap();
+            assert_eq!(next.base_offset, 12, "{step:?}");
+        }
+    }
+
+    /// A read from a removed offset starts at the next record still there:
+    /// inside a batch, past a batch's trailing gap, and past a header-only
+    /// batch into the next segment. Removed offsets do not count toward
+    /// `max_records`, so a one-record fetch still reaches that record.
+    #[test]
+    fn reading_from_a_removed_offset_starts_at_the_next_record_present() {
+        let dir = temp_dir("partition-read-removed");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let outcome = remove_from_segment_zero(&part).unwrap();
+        assert_eq!(outcome.removed_records, 6);
+        assert!(outcome.len_after < outcome.len_before);
+
+        let reader = part.open_reader();
+        for (from, next) in [(1, 2), (4, 9), (6, 9), (8, 9)] {
+            let batches = reader
+                .fetch_from_offset_limited(from, usize::MAX, 1)
+                .unwrap();
+            let first = record_offsets(&batches, from).first().copied();
+            assert_eq!(first, Some(next), "reading from {from}");
+        }
+    }
+
+    /// A reader that listed the segments before a rewrite was installed
+    /// keeps reading the file and index it listed, not the new file through
+    /// the old index.
+    #[test]
+    fn a_reader_listing_from_before_a_rewrite_keeps_reading_the_old_segment() {
+        let dir = temp_dir("partition-rewrite-old-reader");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let reader = part.open_reader();
+        let listed = reader.state.segments.read().clone();
+        remove_from_segment_zero(&part).unwrap();
+
+        let batches = reader
+            .fetch_from_offset_with_snapshot(listed, 3, usize::MAX, usize::MAX)
+            .unwrap();
+        assert_eq!(record_offsets(&batches, 3), (3..12).collect::<Vec<_>>());
+    }
+
+    /// Retention ages a sealed segment by its log's mtime: a rewrite must
+    /// not make an old segment look new.
+    #[test]
+    fn a_rewrite_keeps_the_segments_age() {
+        let dir = temp_dir("partition-rewrite-age");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let a_year_ago = std::time::SystemTime::now() - Duration::from_secs(365 * 24 * 3600);
+        File::options()
+            .write(true)
+            .open(log_path(&dir, 0))
+            .unwrap()
+            .set_modified(a_year_ago)
+            .unwrap();
+        remove_from_segment_zero(&part).unwrap();
+
+        let modified = std::fs::metadata(log_path(&dir, 0))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(modified, a_year_ago);
+    }
+
+    /// A truncate landing inside a rewritten batch's span drops the batch
+    /// whole, its remaining records included, as for any batch straddling
+    /// the cut: the log ends where the batch began.
+    #[test]
+    fn truncating_inside_a_rewritten_batch_drops_the_whole_batch() {
+        let dir = temp_dir("partition-truncate-rewritten");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            remove_from_segment_zero(&part).unwrap();
+            // Record 3 survived; offsets 4 and 5 are the batch's gap.
+            assert_eq!(part.truncate_to_offset(5).unwrap(), 3);
+            assert_eq!(served_offsets(&part), [0, 2]);
+            let next = part.append_batch(three_record_batch()).unwrap();
+            assert_eq!(next.base_offset, 3);
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), [0, 2, 3, 4, 5]);
+    }
+
+    /// A log that ends in removed offsets still ends after them: the log
+    /// end, an open replaying the compacted batches of its active segment
+    /// and the next append all count the gap.
+    #[test]
+    fn a_log_ending_in_a_gap_ends_after_the_gap() {
+        let dir = temp_dir("partition-trailing-gap");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            remove_from_segment_zero(&part).unwrap();
+            // Cuts right after the batch at 3, which lost offsets 4 and 5:
+            // rewritten segment 0 becomes the active one, ending in that gap.
+            assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.log_end_offset(), 6);
+        assert_eq!(served_offsets(&part), [0, 2, 3]);
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, 6);
+        assert_eq!(served_offsets(&part), [0, 2, 3, 6, 7, 8]);
+    }
+
+    /// A follower catching up from a leader that rewrote a segment copies
+    /// the compacted batches as they are and replays them on open; a local
+    /// write claiming gaps is refused.
+    #[test]
+    fn a_follower_copies_and_replays_rewritten_batches() {
+        let leader_dir = temp_dir("partition-rewrite-leader");
+        let leader = open_with_one_sealed_segment(&leader_dir, HwTracking::FollowLeo);
+        remove_from_segment_zero(&leader).unwrap();
+        let raw = leader
+            .open_reader()
+            .fetch_raw_from_offset(0, usize::MAX)
+            .unwrap();
+        assert!(matches!(
+            leader.append_batch(raw[0].bytes.clone()),
+            Err(BusError::BadMagic(crate::batch::MAGIC_COMPACTED))
+        ));
+
+        let follower_dir = temp_dir("partition-rewrite-follower");
+        {
+            let follower = Partition::open(
+                &follower_dir,
+                RollPolicy::default(),
+                Durability::FsyncBatch,
+                8,
+            )
+            .unwrap();
+            follower.set_leader_epoch(1).unwrap();
+            for batch in &raw {
+                follower
+                    .append_replicated(batch.bytes.clone(), batch.base_offset, 1, 1)
+                    .unwrap();
+            }
+        }
+        let follower = Partition::open(
+            &follower_dir,
+            RollPolicy::default(),
+            Durability::FsyncBatch,
+            8,
+        )
+        .unwrap();
+        assert_eq!(follower.log_end_offset(), 12);
+        assert_eq!(served_offsets(&follower), [0, 2, 3, 9, 10, 11]);
+    }
+
     // ===== Runtime-safety regression: sync writer API called from inside a
     // Tokio task (bus::replication::follower's exact call shape) must never
     // panic with "Cannot block the current thread from within a runtime" -
