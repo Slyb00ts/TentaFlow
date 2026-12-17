@@ -8870,7 +8870,8 @@ mod tests {
     // ---- TB-05 S4: traffic statistics ---------------------------------------
 
     /// The query and the stream show a caller only the topics they may read,
-    /// and a stream whose connection is gone leaves its hub.
+    /// the first live answer of the stream has its series, and a stream whose
+    /// connection is gone leaves its hub.
     #[tokio::test]
     async fn traffic_statistics_hide_unreadable_topics_and_a_stream_ends_with_its_connection() {
         use crate::dispatch::subscription::{
@@ -8987,7 +8988,12 @@ mod tests {
             .map(|t| t.topic)
             .collect();
         assert_eq!(shown, [open.clone()]);
-        assert_eq!(subjects(&live.expect("live rows").rows), [open]);
+        let live = live.expect("live rows");
+        assert_eq!(subjects(&live.rows), [open.clone()]);
+        // TB-08 #7: the first live answer of a stream has the series of its
+        // rows, not only the answers after it.
+        assert!(!live.series.is_empty(), "the first live answer has no series");
+        assert!(live.series.iter().all(|p| p.subject[0] == open));
 
         assert_eq!(stats::watchers_of(&org_id, inst.as_str()), 1);
         drop(rx);

@@ -1508,6 +1508,12 @@ struct LiveFrame {
     /// `None` when the membership of the instance cannot be read.
     answer: Option<ClusterAnswer>,
     labels: HashMap<String, String>,
+    /// The series the question was asked for: those its watchers picked from
+    /// the answer before.
+    asked: Vec<SeriesKey>,
+    /// The answer of a second question, of the series one watcher picked
+    /// from `answer` when they were not asked ([`with_own_series`]).
+    series: Option<ClusterAnswer>,
 }
 
 /// What a hub has to give: the newest overview and the newest answer of every
@@ -1981,6 +1987,7 @@ async fn make(
                 if scope.wants_top_series() {
                     query.series_keys = picked;
                 }
+                let asked = query.series_keys.clone();
                 let answer = source.live(query, token).await;
                 let mut ids: HashSet<String> = HashSet::new();
                 if let Some(answer) = &answer {
@@ -1995,6 +2002,8 @@ async fn make(
                     range,
                     answer,
                     labels: source.labels(&ids),
+                    asked,
+                    series: None,
                 })))
             }
         }
@@ -2225,7 +2234,7 @@ fn event_for(
                     &frame.catalog,
                     access,
                     answer,
-                    answer,
+                    frame.series.as_ref().unwrap_or(answer),
                     &frame.labels,
                     frame.range,
                 );
@@ -2261,6 +2270,70 @@ fn event_for(
         snapshot_at_ms: overview.map(|frame| frame.at_ms),
     };
     (event, picked)
+}
+
+/// `frame` with the series of the top rows the watcher of `ctx` may see, when
+/// the hub did not ask for them: the hub asks a live question for the series
+/// its watchers picked from the answer before, which a watcher that just came
+/// has none of, so without them its charts stay empty for a round or two. They
+/// are asked here, on the cut of `frame`'s rows, so they add up with them.
+/// `frame` itself when it has them, when nothing is picked, when the second
+/// question fails or was not read from what the rows were (`same_reading`):
+/// the next round brings them.
+async fn with_own_series(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    frame: Arc<LiveFrame>,
+    cancel: CancellationToken,
+) -> Result<Arc<LiveFrame>, ProtocolError> {
+    if frame.answer.is_none() || !frame.scope.wants_top_series() {
+        return Ok(frame);
+    }
+    let (pick_ctx, pick_id, pick_frame) = (ctx.clone(), instance_id.to_string(), frame.clone());
+    let (g, picked) = run_blocking(move || {
+        let g = gate_read(&pick_ctx, &pick_id)?;
+        let access = Access::of(
+            &g.svc,
+            &bus_ctx(&g),
+            org_admin_now(&pick_ctx)?,
+            &pick_frame.catalog,
+        );
+        let picked = pick_frame
+            .answer
+            .as_ref()
+            .map(|answer| top_series(&visible_rows(answer, &pick_frame.catalog, &access)))
+            .unwrap_or_default();
+        Ok((g, picked))
+    })
+    .await?;
+    let Some(answer) = frame.answer.as_ref() else {
+        return Ok(frame);
+    };
+    if picked.iter().all(|key| frame.asked.contains(key)) {
+        return Ok(frame);
+    }
+    let query = frame.scope.query(&g.org_id, frame.range.0, frame.range.1);
+    let Some(series_query) = series_question(query, answer, picked) else {
+        return Ok(frame);
+    };
+    let Ok(series) = cluster_answer(&g, &ctx.state.db, series_query, cancel).await else {
+        return Ok(frame);
+    };
+    if !same_reading(answer, &series) {
+        return Ok(frame);
+    }
+    let mut answer = answer.clone();
+    let series = second_round(&mut answer, Ok(series));
+    Ok(Arc::new(LiveFrame {
+        at_ms: frame.at_ms,
+        catalog: frame.catalog.clone(),
+        scope: frame.scope.clone(),
+        range: frame.range,
+        answer: Some(answer),
+        labels: frame.labels.clone(),
+        asked: frame.asked.clone(),
+        series,
+    }))
 }
 
 /// An event that comes this much early still counts as a whole interval of a
@@ -2315,6 +2388,9 @@ async fn serve(
     // `at_ms` of the parts this watcher got last, and when it got an event.
     let (mut sent_overview, mut sent_live) = (None::<i64>, None::<i64>);
     let mut last_event_ms = None;
+    // Whether this watcher picked series of its live question already: its
+    // first answer gets them at once (`with_own_series`).
+    let mut picked_once = false;
     let mut wake: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
@@ -2372,6 +2448,14 @@ async fn serve(
         if let Some(frame) = &live {
             sent_live = Some(frame.at_ms);
         }
+        let live = match live {
+            Some(frame) if !picked_once => {
+                picked_once = true;
+                let cancel = sub.cancelled.child_token();
+                Some(with_own_series(&ctx, &instance_id, frame, cancel).await?)
+            }
+            other => other,
+        };
         let with_live = live.is_some();
         seq += 1;
         let (event_ctx, event_id) = (ctx.clone(), instance_id.clone());
