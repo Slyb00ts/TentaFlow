@@ -972,4 +972,112 @@ mod tests {
         let err = view.records().collect::<Result<Vec<_>>>().unwrap_err();
         assert!(matches!(err, BusError::RecordFieldOutOfBounds { .. }));
     }
+
+    /// Version 1 stays as every existing log holds it: the checksum covers
+    /// the body alone.
+    #[test]
+    fn a_version_1_checksum_covers_the_body_only() {
+        let mut b = BatchBuilder::new(0, 1);
+        b.push(RecordInput::new(payload(8), 0)).unwrap();
+        let raw = b.build().unwrap();
+        let header = BatchHeader::decode(&raw).unwrap();
+        assert_eq!(header.magic_version, MAGIC_V1);
+        assert_eq!(header.crc32c, crc32c::crc32c(&raw[BATCH_HEADER_LEN..]));
+    }
+
+    /// Records 100 and 102 of three, as a rewrite leaves them: a version 2
+    /// batch over offsets 100-102.
+    fn compacted() -> Bytes {
+        let mut b = BatchBuilder::new(100, 1);
+        for ts in 0..3 {
+            b.push(RecordInput::new(payload(8), ts)).unwrap();
+        }
+        let view = BatchView::parse(b.build().unwrap()).unwrap();
+        let (raw, _) = view
+            .retain_records(|offset, _| offset != 101)
+            .unwrap()
+            .unwrap();
+        raw
+    }
+
+    /// `raw` changed by `edit` - header and stored body - and checksummed
+    /// again, as a buggy or forged copy would carry it.
+    fn resealed(raw: &Bytes, edit: impl FnOnce(&mut BatchHeader, &mut [u8])) -> Bytes {
+        let mut out = raw.to_vec();
+        let mut header = BatchHeader::decode(&out).unwrap();
+        edit(&mut header, &mut out[BATCH_HEADER_LEN..]);
+        header.crc32c = header.checksum(&out[BATCH_HEADER_LEN..]);
+        header.encode((&mut out[..BATCH_HEADER_LEN]).try_into().unwrap());
+        Bytes::from(out)
+    }
+
+    /// Every header field of a version 2 batch but the length and the
+    /// checksum itself is under its checksum: a damaged count, offset or
+    /// end is caught before anything trusts it.
+    #[test]
+    fn a_version_2_checksum_covers_the_header() {
+        let raw = compacted();
+        assert_eq!(
+            BatchView::parse(raw.clone()).unwrap().header().record_count,
+            2
+        );
+        for at in 4..36 {
+            let mut damaged = raw.to_vec();
+            damaged[at] ^= 0x01;
+            let err = BatchView::parse(Bytes::from(damaged)).err();
+            let expected = if (28..30).contains(&at) {
+                matches!(err, Some(BusError::BadMagic(_)))
+            } else {
+                matches!(err, Some(BusError::CrcMismatch { .. }))
+            };
+            assert!(expected, "header byte {at}: {err:?}");
+        }
+    }
+
+    /// A version 2 batch whose header disagrees with its records is refused
+    /// even with a matching checksum.
+    #[test]
+    fn a_checksummed_version_2_batch_must_agree_with_its_records() {
+        let raw = compacted();
+        let view = BatchView::parse(raw.clone()).unwrap();
+        assert_eq!(view.header().last_offset_delta, 2);
+        // Past the second record's `rec_len` prefix.
+        let second_delta_at = view.records().next_with_range().unwrap().unwrap().1.end + 4;
+
+        type Edit = Box<dyn FnOnce(&mut BatchHeader, &mut [u8])>;
+        let records_invalid = |e: &BusError| matches!(e, BusError::BatchRecordsInvalid { .. });
+        let cases: [(&str, Edit, fn(&BusError) -> bool); 5] = [
+            (
+                "fewer records claimed than held",
+                Box::new(|h, _| h.record_count = 1),
+                records_invalid,
+            ),
+            (
+                "more records claimed than held",
+                Box::new(|h, _| h.record_count = 3),
+                |e| matches!(e, BusError::TruncatedBatch { .. }),
+            ),
+            (
+                "a record past the last offset",
+                Box::new(|h, _| h.last_offset_delta = 1),
+                records_invalid,
+            ),
+            (
+                "record offsets out of order",
+                Box::new(move |_, body| {
+                    body[second_delta_at..second_delta_at + 4].copy_from_slice(&0u32.to_le_bytes())
+                }),
+                records_invalid,
+            ),
+            (
+                "offsets past the largest one",
+                Box::new(|h, _| h.base_offset = u64::MAX - 1),
+                |e| matches!(e, BusError::BatchOffsetsInvalid { .. }),
+            ),
+        ];
+        for (case, edit, expected) in cases {
+            let err = BatchView::parse(resealed(&raw, edit)).err();
+            assert!(err.as_ref().is_some_and(expected), "{case}: {err:?}");
+        }
+    }
 }

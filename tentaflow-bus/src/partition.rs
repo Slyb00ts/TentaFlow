@@ -4503,6 +4503,21 @@ mod tests {
         (0..12).filter(|o| !REMOVED.contains(o)).collect()
     }
 
+    /// Where the batch header keeps its record count and the delta of its
+    /// last offset.
+    const RECORD_COUNT_AT: u64 = 12;
+    const LAST_OFFSET_DELTA_AT: u64 = 16;
+
+    /// Writes `value` over the little-endian `u32` at byte `pos` of `path`,
+    /// as damage on disk or a forged copy would, and returns what was there.
+    fn overwrite_u32(path: &Path, pos: u64, value: u32) -> u32 {
+        let file = File::options().read(true).write(true).open(path).unwrap();
+        let mut old = [0u8; 4];
+        segment::pread_exact(&file, pos, &mut old).unwrap();
+        segment::pwrite_all(&file, pos, &value.to_le_bytes()).unwrap();
+        u32::from_le_bytes(old)
+    }
+
     /// Runs `run` until the crash the fault hook already set on `dir`
     /// injects, then removes the hook. `run` owns what dies with the
     /// process; any other panic is passed on.
@@ -4867,6 +4882,196 @@ mod tests {
         assert_eq!(served_offsets(&follower), [0, 2, 3, 9, 10, 11]);
     }
 
+    /// The log as files and lengths, to show an error changed nothing.
+    fn log_files(dir: &Path) -> Vec<(String, u64)> {
+        let mut files: Vec<(String, u64)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".log"))
+            .map(|e| {
+                let name = e.file_name().into_string().unwrap();
+                (name, e.metadata().unwrap().len())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Three batches of three records in the active segment (log end 9),
+    /// or `open_with_one_sealed_segment`'s layout (log end 12), so a cut
+    /// lands either in the active segment or in a sealed one reopened for
+    /// writing.
+    fn open_for_truncate(dir: &Path, sealed: bool) -> (Partition, u64) {
+        if sealed {
+            return (open_with_one_sealed_segment(dir, HwTracking::Manual), 12);
+        }
+        let part = Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        part.set_hw_tracking(HwTracking::Manual);
+        for _ in 0..3 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        (part, 9)
+    }
+
+    /// A truncate never cuts below what a majority holds. The cut lands on
+    /// a batch boundary, which is checked against the committed offset
+    /// before anything changes, not only the offset asked for; and a batch
+    /// whose header is damaged stops the truncate instead of passing for
+    /// the end of the log. Either way the log, its later segments included,
+    /// stays as it was and still takes appends at its end.
+    #[test]
+    fn a_truncate_never_cuts_below_the_committed_offset() {
+        for sealed in [false, true] {
+            // Offset 7 lies inside the batch at 6: the cut would land at 6.
+            let dir = temp_dir("partition-truncate-boundary-committed");
+            let (part, leo) = open_for_truncate(&dir, sealed);
+            part.set_committed_offset(7);
+            let files = log_files(&dir);
+            let refused = part.truncate_to_offset_for_leader_authority(7);
+            assert!(
+                matches!(
+                    refused,
+                    Err(BusError::TruncateBelowCommitted {
+                        committed: 7,
+                        to: 6
+                    })
+                ),
+                "sealed {sealed}: {refused:?}"
+            );
+            assert_log_kept(&part, &dir, &files, leo, 7);
+
+            // The first batch claims offsets 0-3 for its three records.
+            let dir = temp_dir("partition-truncate-damaged-header");
+            let (part, leo) = open_for_truncate(&dir, sealed);
+            part.set_committed_offset(6);
+            assert_eq!(
+                overwrite_u32(&log_path(&dir, 0), LAST_OFFSET_DELTA_AT, 3),
+                2
+            );
+            let files = log_files(&dir);
+            let refused = part.truncate_to_offset_for_leader_authority(6);
+            assert!(
+                matches!(refused, Err(BusError::BatchOffsetsInvalid { .. })),
+                "sealed {sealed}: {refused:?}"
+            );
+            assert_log_kept(&part, &dir, &files, leo, 6);
+        }
+    }
+
+    fn assert_log_kept(
+        part: &Partition,
+        dir: &Path,
+        files: &[(String, u64)],
+        leo: u64,
+        committed: u64,
+    ) {
+        assert_eq!(log_files(dir), files);
+        assert_eq!(part.log_end_offset(), leo);
+        assert_eq!(part.committed_offset(), committed);
+        part.set_high_watermark(leo);
+        let read = part.open_reader().fetch_from_offset(3, usize::MAX).unwrap();
+        assert_eq!(record_offsets(&read, 3), (3..leo).collect::<Vec<_>>());
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, leo);
+    }
+
+    /// A compacted batch's checksum covers its header: a damaged record
+    /// count or end offset is refused - by a read, a second rewrite and a
+    /// follower - instead of hiding the records past the count or letting a
+    /// read skip records the batch still holds.
+    #[test]
+    fn a_compacted_batch_with_a_damaged_header_is_refused() {
+        let dir = temp_dir("partition-compacted-damaged");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        remove_from_segment_zero(&part).unwrap();
+        let log = log_path(&dir, 0);
+        // The batch at 0 holds records 0 and 2 over offsets 0-2. Claiming
+        // one record hides record 2; ending at offset 1 makes a read from 2
+        // skip the batch, and with it record 2.
+        for (field_at, damaged, read_from) in
+            [(RECORD_COUNT_AT, 1, 0), (LAST_OFFSET_DELTA_AT, 1, 2)]
+        {
+            let original = overwrite_u32(&log, field_at, damaged);
+            let damaged_log = std::fs::read(&log).unwrap();
+            let case = format!("header byte {field_at} set to {damaged}");
+
+            let read = part.open_reader().fetch_from_offset(read_from, usize::MAX);
+            assert!(
+                matches!(read, Err(BusError::CrcMismatch { .. })),
+                "{case}: {:?}",
+                read.map(|b| record_offsets(&b, read_from))
+            );
+
+            let rewrite = part.rewrite_sealed_segment(0, |offset, _| offset != 2);
+            assert!(
+                matches!(rewrite, Err(BusError::CrcMismatch { .. })),
+                "{case}"
+            );
+            assert_eq!(std::fs::read(&log).unwrap(), damaged_log, "{case}");
+
+            let batch_len = BATCH_HEADER_LEN
+                + u32::from_le_bytes(damaged_log[..4].try_into().unwrap()) as usize;
+            let copy = Bytes::copy_from_slice(&damaged_log[..batch_len]);
+            let follower_dir = temp_dir("partition-compacted-damaged-follower");
+            let follower = Partition::open(
+                &follower_dir,
+                RollPolicy::default(),
+                Durability::FsyncBatch,
+                8,
+            )
+            .unwrap();
+            follower.set_leader_epoch(1).unwrap();
+            let replicated = follower.append_replicated(copy, 0, 1, 1);
+            assert!(
+                matches!(replicated, Err(BusError::CrcMismatch { .. })),
+                "{case}"
+            );
+            assert_eq!(follower.log_end_offset(), 0, "{case}");
+
+            assert_eq!(overwrite_u32(&log, field_at, original), damaged);
+        }
+        assert_eq!(served_offsets(&part), kept_offsets());
+    }
+
+    /// A log ending in a compacted batch whose end offset was damaged does
+    /// not open shorter than what was durably acknowledged: the next append
+    /// would reuse the offset of an acknowledged record. The open refuses
+    /// and leaves the file for repair.
+    #[test]
+    fn an_open_refuses_a_log_damaged_below_what_was_acknowledged() {
+        let dir = temp_dir("partition-trailing-compacted-damaged");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            part.rewrite_sealed_segment(0, |offset, _| offset != 4)
+                .unwrap();
+            // Segment 0 becomes the active one again, ending in the batch at
+            // 3, which now holds records 3 and 5.
+            assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+            assert_eq!(part.set_high_watermark(6), 6);
+            assert_eq!(part.set_committed_offset(6), 6);
+            part.flush_meta().unwrap();
+        }
+        let log = log_path(&dir, 0);
+        let first_len = {
+            let bytes = std::fs::read(&log).unwrap();
+            (BATCH_HEADER_LEN + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize) as u64
+        };
+        assert_eq!(overwrite_u32(&log, first_len + LAST_OFFSET_DELTA_AT, 1), 2);
+        let damaged_log = std::fs::read(&log).unwrap();
+
+        match Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8) {
+            Ok(_) => panic!("opened a log damaged below its acknowledged end"),
+            Err(BusError::SegmentCorrupt {
+                file_pos, source, ..
+            }) => {
+                assert_eq!(file_pos, first_len);
+                assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), damaged_log);
+    }
+
     /// A rewrite committed but not yet moved into place leaves the old log
     /// under the segment's name. Deleting the segment then finishes the
     /// rewrite before removing anything: a crash before the log goes too
@@ -4979,6 +5184,69 @@ mod tests {
         assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>());
         assert_eq!(part.truncate_to_offset_for_leader_authority(6).unwrap(), 6);
         assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
+    }
+
+    /// After a restart every offset of a rewritten log reads its own record
+    /// - same key and payload - or, for a removed one, the next record still
+    /// there, through the indexes rebuilt or read from disk; an LZ4 batch
+    /// stays compressed through the rewrite.
+    #[test]
+    fn after_a_restart_every_offset_reads_its_record_or_the_next_one_kept() {
+        let dir = temp_dir("partition-rewrite-restart-reads");
+        let payload = |offset: u64| Bytes::from(format!("payload-{offset}-").repeat(16));
+        {
+            let part = open_three_batches_per_segment(&dir);
+            for base in [0u64, 3, 6, 9] {
+                let mut b = crate::batch::BatchBuilder::new(0, 1);
+                if base == 3 {
+                    b = b.with_codec(crate::batch::Codec::Lz4);
+                }
+                for offset in base..base + 3 {
+                    let record = RecordInput::new(payload(offset), 1_000)
+                        .with_key(Bytes::from(format!("key-{offset}")));
+                    b.push(record).unwrap();
+                }
+                let appended = part.append_batch(b.build().unwrap()).unwrap();
+                assert_eq!(appended.base_offset, base);
+            }
+            remove_from_segment_zero(&part).unwrap();
+            part.flush_meta().unwrap();
+        }
+
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.high_watermark(), 12);
+        let kept = kept_offsets();
+        let reader = part.open_reader();
+        for from in 0..12 {
+            let batches = reader
+                .fetch_from_offset_limited(from, usize::MAX, 1)
+                .unwrap();
+            let (offset, record) = batches
+                .iter()
+                .flat_map(|b| {
+                    let base = b.header().base_offset;
+                    b.records_from(from).map(move |r| {
+                        let r = r.unwrap();
+                        (base + u64::from(r.offset_delta), r)
+                    })
+                })
+                .next()
+                .unwrap_or_else(|| panic!("nothing read from {from}"));
+            let expected = kept.iter().copied().find(|&o| o >= from).unwrap();
+            assert_eq!(offset, expected, "reading from {from}");
+            let key = format!("key-{offset}");
+            assert_eq!(
+                record.key.as_deref(),
+                Some(key.as_bytes()),
+                "reading from {from}"
+            );
+            assert_eq!(record.payload, payload(offset), "reading from {from}");
+        }
+        let at_three = reader.fetch_from_offset(3, 1).unwrap();
+        let header = at_three[0].header();
+        assert_eq!(header.base_offset, 3);
+        assert!(header.is_compacted());
+        assert_eq!(header.codec().unwrap(), crate::batch::Codec::Lz4);
     }
 
     // ===== Runtime-safety regression: sync writer API called from inside a
