@@ -22,6 +22,10 @@
 //         with the data dropped, raw `publish_each_quarantining` of the same records) (K-D7).
 //         Informative rows: lz4, SCRAM, TLS (SASL_SSL), batch 10 000, a TentaBus topic of
 //         6 partitions, 64 source partitions in, RSS and the p99 latency of out.
+//   G-PG1 PostgreSQL message journal (PLAN-TB05 section 4.2, part pg1): rows a second one
+//         leader writes at the default batch of 500 rows, metadata mode, 1 and 4 partitions.
+//         Informative: the plan's target is >= 5000 rows/s per leader, printed with the
+//         number, never a verdict.
 //   G-A1  AMQP, 1 KiB (section 17.10; the parts a1out, a1in and the raw ceiling a1ceil, below):
 //         out with confirms >= 80 percent of the raw lapin 1 x 1 publisher measured in the
 //         same run (see "Ratio gates"); in with prefetch 500 >= 30 000 msg/s
@@ -58,6 +62,7 @@
 //                                                 only the RabbitMQ of the `amqp` compose profile
 //   TENTAFLOW_BRIDGE_PERF_N=200000               messages per throughput run
 //   k1out,k1in are the Kafka ones and need only the Kafka of the `kafka` compose profile
+//   pg1 needs only the PostgreSQL of the `postgres` compose profile (TENTAFLOW_BRIDGE_TEST_PG_*)
 //   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80; G-K1 out 0.25, in 0.50)
 //   TENTAFLOW_BRIDGE_K1_ONLY=none|lz4|scram|tls|batch10000|tb6|p64   one row (no verdict)
 //   TENTAFLOW_BRIDGE_K1_SKIP_CEILING=1           the bridge alone, for a profiler (no verdict)
@@ -75,6 +80,8 @@
 
 #[path = "../tests/bridges/common.rs"]
 mod common;
+#[path = "../tests/bridges/pg.rs"]
+mod pg;
 
 use std::time::{Duration, Instant};
 
@@ -2898,6 +2905,84 @@ fn alloc_counting_report(what: &str, begin: (u64, u64, u64), n: u64) {
 #[cfg(not(all(bridge_count_allocs, not(bridge_dhat))))]
 fn alloc_counting_report(_what: &str, _begin: (u64, u64, u64), _n: u64) {}
 
+/// G-PG1 (informative): `n` records preloaded into `partitions` partitions of one
+/// topic, all led by this node, written by one journal route into the
+/// PostgreSQL of tests/bridges at the default batch of 500 rows; the rate is
+/// taken by `timed` from the route's delivered count, and the table must then
+/// hold exactly `n` rows.
+async fn measure_journal_pg(n: u64, partitions: u32) -> Result<Run, String> {
+    let rig = Rig::new();
+    let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let topic = format!("perf.{run}.log");
+    rig.topic(&topic, partitions);
+    let schema = pg::unique_schema();
+    let server = pg::server_addr();
+    let bridge = rig.create_bridge(
+        BridgeDef::message_log_pg(
+            &format!("pgperf-{run}"),
+            &format!("{}:{}", pg::host_name(), server.port()),
+            &pg::database(),
+            &schema,
+            &pg::user(),
+            &pg::password(),
+            &pg::ca_pem(),
+        )
+        .route(RouteDef::journal_out(&topic)),
+    );
+    let per_partition = n / u64::from(partitions);
+    for partition in 0..partitions {
+        let mut next = 0;
+        while next < per_partition {
+            let end = (next + 50_000).min(per_partition);
+            rig.publish_seq(&topic, partition, next..end, SIZE, &[], false);
+            next = end;
+        }
+    }
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    let total = per_partition * u64::from(partitions);
+    let result = timed(
+        total,
+        Some("tf-bridge-pg-server"),
+        || route_msgs(&sup, &bridge, 0),
+        Duration::from_secs(600),
+    )
+    .await;
+    sup.close(Duration::from_secs(5)).await;
+    let admin = pg::admin().await;
+    let rows = pg::scalar(
+        &admin,
+        &format!("SELECT count(*) FROM \"{schema}\".\"message_log\""),
+    )
+    .await;
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+    let run = result?;
+    if rows != total as i64 {
+        return Err(format!("the journal holds {rows} rows of {total}"));
+    }
+    Ok(run)
+}
+
+async fn journal_pg(n: u64) {
+    for partitions in [1u32, 4] {
+        match measure_journal_pg(n, partitions).await {
+            Ok(run) => println!(
+                "G-PG1 informative - journal PostgreSQL, metadata, batch 500, {partitions} partition(s): {:.0} rows/s (target >= 5000 rows/s per leader: {}) - {}",
+                run.rate,
+                if run.rate >= 5000.0 { "met" } else { "missed" },
+                run.show()
+            ),
+            Err(e) => println!(
+                "G-PG1 informative - journal PostgreSQL, {partitions} partition(s): not measured: {e}"
+            ),
+        }
+    }
+}
+
 fn main() {
     // The same arena cap as the server binary, so the soak measures what
     // production runs.
@@ -3003,6 +3088,16 @@ fn main() {
             if wants("a1chan") {
                 a1_channels(a, n).await;
             }
+        }
+        if wants("pg1") {
+            println!(
+                "bus_bridge_perf: PostgreSQL {} (container tf-bridge-pg-server), n={n}, pid {}, cpus {}, load {}",
+                pg::server_addr(),
+                std::process::id(),
+                allowed_cpu_list(),
+                load_average()
+            );
+            journal_pg(n).await;
         }
         if let Some(k) = &kafka {
             if wants("k1out") {

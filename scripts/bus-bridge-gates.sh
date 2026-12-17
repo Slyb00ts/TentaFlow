@@ -155,6 +155,8 @@ perf_parts() {
             [[ "$protocol" == "amqp" ]] && out+="${out:+,}$part"
         elif [[ "$part" == k1* ]]; then
             [[ "$protocol" == "kafka" ]] && out+="${out:+,}$part"
+        elif [[ "$part" == pg* ]]; then
+            [[ "$protocol" == "postgres" ]] && out+="${out:+,}$part"
         else
             [[ "$protocol" == "mqtt" ]] && out+="${out:+,}$part"
         fi
@@ -417,7 +419,8 @@ kafka_env() {
 # for 30 seconds (tests/bus_bridge_pg_chaos.rs). The shared history of the traffic
 # statistics (TB-05 S2p) has its own two: tests/traffic_stats_pg.rs (`tests`) and
 # the server away for two minutes, tests/traffic_stats_pg_chaos.rs (`chaos`).
-# There is no `perf` stage yet.
+# `perf` is G-PG1 of bus_bridge_perf: rows a second of one leader at the batch
+# of 500 (PLAN-TB05 section 4.2), informative, no verdict.
 stage_postgres() {
     export TENTAFLOW_BRIDGE_TEST_PG_ADDR="127.0.0.1:${BRIDGE_PORT_PG:-19432}"
     export TENTAFLOW_BRIDGE_TEST_PG_PROXY_ADDR="127.0.0.1:${BRIDGE_PORT_PG_PROXY:-19433}"
@@ -461,7 +464,9 @@ stage_postgres() {
                     "$ROOT/tentaflow-core/tests/traffic_stats_pg_chaos.rs" 0
                 ;;
             perf)
-                record "bridge: postgres $stage (not written yet)" BLOCKED
+                run_stage "bridge: postgres journal throughput G-PG1 (bus_bridge_perf)" 1 \
+                    env "TENTAFLOW_BRIDGE_PERF_ONLY=pg1" \
+                    cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
                 ;;
             *)
                 record "bridge: unknown stage '$stage'" FAIL
