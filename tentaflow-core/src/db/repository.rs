@@ -25212,6 +25212,13 @@ pub struct DbBusTopic {
     /// update; `None` for a topic created before v176.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// `majority` | `available` (migration v232, `topics::AckGuarantee`).
+    /// `None` only in a row from a peer on a build before v232, which must
+    /// leave the stored value alone (`core_materializer::apply_bus_topic`):
+    /// that build cannot change it, and a new topic from it gets the column
+    /// default, `majority`.
+    #[serde(default)]
+    pub ack_guarantee: Option<String>,
 }
 
 fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
@@ -25243,6 +25250,7 @@ fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
         generation: row.get::<_, i64>(24)? as u64,
         description: Some(row.get(25)?),
         created_by: row.get(26)?,
+        ack_guarantee: Some(row.get(27)?),
     })
 }
 
@@ -25250,7 +25258,8 @@ const BUS_TOPIC_COLUMNS: &str = "instance_id, org_id, name, partitions, retentio
     retention_bytes, cleanup_policy, delivery, idempotency_key, dedup_window_ms, \
     max_delivery_attempts, retry_backoff_ms, schema_id, validation, content_type, \
     replication_factor, acks, durability, max_inline_bytes, compression, environment, \
-    created_at_ms, updated_at_ms, durability_class, generation, description, created_by";
+    created_at_ms, updated_at_ms, durability_class, generation, description, created_by, \
+    ack_guarantee";
 
 /// Builds the `core.bus_topic` capture for one `bus_topics` row: the composite
 /// resource id and the one-field `row_json` payload. Split out of
@@ -25407,7 +25416,7 @@ fn bus_topic_insert(
             &format!(
                 "INSERT INTO bus_topics ({BUS_TOPIC_COLUMNS}) VALUES \
                  (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
-                  ?23,?24,?25,?26,?27)"
+                  ?23,?24,?25,?26,?27,COALESCE(?28,'majority'))"
             ),
             rusqlite::params![
                 row.instance_id,
@@ -25437,6 +25446,7 @@ fn bus_topic_insert(
                 row.generation as i64,
                 row.description.as_deref().unwrap_or_default(),
                 row.created_by,
+                row.ack_guarantee,
             ],
         )?;
         let removed = delete_topic_rules_tx(tx, &row.instance_id, &row.org_id, &row.name)?;
@@ -25531,7 +25541,8 @@ pub fn bus_topic_update_checked(
          max_delivery_attempts=?11, retry_backoff_ms=?12, schema_id=?13, validation=?14, \
          content_type=?15, replication_factor=?16, acks=?17, durability=?18, \
          max_inline_bytes=?19, compression=?20, environment=?21, updated_at_ms=?22, \
-         durability_class=?23, description=COALESCE(?24, description) \
+         durability_class=?23, description=COALESCE(?24, description), \
+         ack_guarantee=COALESCE(?26, ack_guarantee) \
          WHERE instance_id=?1 AND org_id=?2 AND name=?3 \
            AND NOT (?25 = 1 \
              AND EXISTS (SELECT 1 FROM bus_schema_subjects s \
@@ -25570,6 +25581,7 @@ pub fn bus_topic_update_checked(
             row.durability_class,
             row.description,
             i64::from(refuse_binary_under_rules),
+            row.ack_guarantee,
         ],
     )?;
     if changed == 0 && refuse_binary_under_rules {
@@ -28250,6 +28262,7 @@ pub mod bus_test_support {
                 generation INTEGER NOT NULL DEFAULT 0,
                 description TEXT NOT NULL DEFAULT '',
                 created_by TEXT,
+                ack_guarantee TEXT NOT NULL DEFAULT 'majority',
                 PRIMARY KEY (instance_id, org_id, name)
             );
             CREATE TABLE IF NOT EXISTS bus_groups (
@@ -28407,6 +28420,7 @@ mod bus_repository_tests {
             generation: 0,
             description: Some(String::new()),
             created_by: None,
+            ack_guarantee: None,
         }
     }
 

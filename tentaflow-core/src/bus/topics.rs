@@ -597,6 +597,79 @@ impl Acks {
     }
 }
 
+/// What a publish needs beyond its `acks` level before it is reported as a
+/// success (owner decision R3, 17.12.2026, after review finding B4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AckGuarantee {
+    /// Success only once a majority of EVERY replica the topic is configured
+    /// with holds the record (the larger of its replication factor and its
+    /// partition's replica set), never fewer because the in-sync set shrank.
+    /// With one of two nodes down a write is refused as retryable ("not
+    /// enough replicas"); three nodes keep writing with one down. Nothing
+    /// acknowledged is lost when the nodes reconnect after a network split.
+    /// The default of every topic, dead-letter topics included.
+    #[default]
+    Majority,
+    /// The earlier availability rule: the in-sync set as it stands decides,
+    /// and at two replicas a lone leader may acknowledge. A write
+    /// acknowledged that way is lost if the other node took the partition
+    /// over meanwhile and the two reconnect. Chosen per topic, deliberately.
+    Available,
+}
+
+impl AckGuarantee {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AckGuarantee::Majority => "majority",
+            AckGuarantee::Available => "available",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "majority" => Some(AckGuarantee::Majority),
+            "available" => Some(AckGuarantee::Available),
+            _ => None,
+        }
+    }
+}
+
+/// Everything a publish's success depends on for one topic: its `acks`
+/// level, its `AckGuarantee` and the replication factor it is configured
+/// with (`TopicConfig::write_rule`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteRule {
+    pub acks: Acks,
+    pub guarantee: AckGuarantee,
+    pub configured_rf: u32,
+}
+
+impl WriteRule {
+    /// `acks` alone, under the earlier availability rule: what a caller that
+    /// knows nothing of the guarantee asks for.
+    pub fn available(acks: Acks) -> Self {
+        Self {
+            acks,
+            guarantee: AckGuarantee::Available,
+            configured_rf: 0,
+        }
+    }
+
+    /// The copies a publish needs whatever its `acks` level, for a partition
+    /// whose replica set has `replicas` members: under `Majority` a majority
+    /// of the larger of that set and the configured replication factor (a
+    /// set placed short of it counts at its configured size), `0` under
+    /// `Available`.
+    pub fn copies_floor(&self, replicas: usize) -> u32 {
+        match self.guarantee {
+            AckGuarantee::Available => 0,
+            AckGuarantee::Majority => {
+                let configured = replicas.max(self.configured_rf as usize).max(1);
+                (configured / 2 + 1) as u32
+            }
+        }
+    }
+}
+
 /// Shortest/longest `ms` accepted by `DurabilityPolicy::FsyncInterval`
 /// (owner decision B): the writer thread
 /// fsyncs at most once per interval and an ACK returns after the write
@@ -828,6 +901,8 @@ pub struct TopicConfig {
     /// replication at all, so every batch's `high_watermark` already equals
     /// `log_end_offset` regardless of this value.
     pub acks: Acks,
+    /// R3: what a publish needs beyond `acks` (`AckGuarantee`).
+    pub ack_guarantee: AckGuarantee,
     pub durability: DurabilityPolicy,
     /// `Some(class)` when `durability` was last set by resolving that class
     /// (`DurabilityClass::resolve`) IN THIS PROCESS; `None` when
@@ -884,6 +959,8 @@ pub struct TopicOptions {
     pub content_type: Option<String>,
     pub replication_factor: Option<u32>,
     pub acks: Option<Acks>,
+    /// R3: `None` keeps the stored value on update, `Majority` on create.
+    pub ack_guarantee: Option<AckGuarantee>,
     /// Advanced override: an explicit policy always wins over
     /// `durability_class` below when both are set (owner decision B).
     pub durability: Option<DurabilityPolicy>,
@@ -974,6 +1051,7 @@ impl TopicConfig {
             acks: opts
                 .acks
                 .unwrap_or(Acks::default_for_rf(replication_factor)),
+            ack_guarantee: opts.ack_guarantee.unwrap_or_default(),
             durability,
             durability_class,
             max_inline_bytes: opts.max_inline_bytes.unwrap_or(DEFAULT_MAX_INLINE_BYTES),
@@ -1048,6 +1126,9 @@ impl TopicConfig {
         }
         if let Some(v) = opts.replication_factor {
             self.replication_factor = v.clamp(1, 7);
+        }
+        if let Some(v) = opts.ack_guarantee {
+            self.ack_guarantee = v;
         }
         if let Some(v) = opts.acks {
             self.acks = v;
@@ -1131,6 +1212,15 @@ impl TopicConfig {
     pub fn durability_explicit(&self) -> bool {
         self.durability_class.is_none()
     }
+
+    /// What a publish to this topic needs (`WriteRule`).
+    pub fn write_rule(&self) -> WriteRule {
+        WriteRule {
+            acks: self.acks,
+            guarantee: self.ack_guarantee,
+            configured_rf: self.replication_factor,
+        }
+    }
 }
 
 impl From<&TopicConfig> for DbBusTopic {
@@ -1153,6 +1243,7 @@ impl From<&TopicConfig> for DbBusTopic {
             content_type: c.content_type.clone(),
             replication_factor: c.replication_factor,
             acks: c.acks.as_str().to_string(),
+            ack_guarantee: Some(c.ack_guarantee.as_str().to_string()),
             durability: c.durability.to_wire_string(),
             max_inline_bytes: c.max_inline_bytes as i64,
             compression: c.compression.as_str().to_string(),
@@ -1197,6 +1288,12 @@ impl TryFrom<DbBusTopic> for TopicConfig {
             content_type: row.content_type,
             replication_factor: row.replication_factor,
             acks: Acks::parse(&row.acks).ok_or_else(|| bad("acks", &row.acks))?,
+            ack_guarantee: row
+                .ack_guarantee
+                .as_deref()
+                .map(|s| AckGuarantee::parse(s).ok_or_else(|| bad("ack_guarantee", s)))
+                .transpose()?
+                .unwrap_or_default(),
             durability: DurabilityPolicy::parse(&row.durability)
                 .ok_or_else(|| bad("durability", &row.durability))?,
             // NULL in the row means `durability` was an explicit override;
@@ -1774,6 +1871,95 @@ mod tests {
             updated.delivery,
             DeliveryMode::FireAndForget,
             "delivery left unset keeps whatever the row already stored"
+        );
+    }
+
+    // ---- R3: the write guarantee ---------
+
+    #[test]
+    fn the_copies_floor_is_a_majority_of_the_configured_copies_under_majority_only() {
+        let majority = |configured_rf| WriteRule {
+            acks: Acks::Leader,
+            guarantee: AckGuarantee::Majority,
+            configured_rf,
+        };
+        assert_eq!(majority(1).copies_floor(1), 1);
+        assert_eq!(majority(2).copies_floor(2), 2);
+        assert_eq!(majority(3).copies_floor(3), 2);
+        assert_eq!(majority(5).copies_floor(5), 3);
+        // A partition placed on fewer nodes counts at its configured size; a
+        // larger set (copies being added) at its own.
+        assert_eq!(majority(2).copies_floor(1), 2);
+        assert_eq!(majority(3).copies_floor(1), 2);
+        assert_eq!(majority(2).copies_floor(3), 2);
+        assert_eq!(majority(3).copies_floor(4), 3);
+        for replicas in 0..6 {
+            assert_eq!(WriteRule::available(Acks::All).copies_floor(replicas), 0);
+        }
+    }
+
+    /// A topic is created with `majority` unless told otherwise, keeps its
+    /// guarantee when an update leaves it out, and its write rule carries it
+    /// with the configured replication factor.
+    #[test]
+    fn the_write_guarantee_defaults_to_majority_and_survives_an_unrelated_update() {
+        let db = delivery_test_db();
+        let (created, _) = create_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                replication_factor: Some(3),
+                ..Default::default()
+            },
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create");
+        assert_eq!(created.ack_guarantee, AckGuarantee::Majority);
+        let available = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                ack_guarantee: Some(AckGuarantee::Available),
+                ..Default::default()
+            },
+            2_000,
+        )
+        .expect("switch to available");
+        assert_eq!(available.ack_guarantee, AckGuarantee::Available);
+        let kept = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "hl7.adt",
+            TopicOptions {
+                partitions: Some(created.partitions + 1),
+                ..Default::default()
+            },
+            3_000,
+        )
+        .expect("unrelated edit");
+        assert_eq!(kept.ack_guarantee, AckGuarantee::Available);
+        let loaded = get_topic(&db, "tentabus-00000001", "org-1", "hl7.adt")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(
+            loaded.write_rule(),
+            WriteRule {
+                acks: loaded.acks,
+                guarantee: AckGuarantee::Available,
+                configured_rf: 3,
+            }
+        );
+        let mut row = DbBusTopic::from(&loaded);
+        row.ack_guarantee = Some("sometimes".to_string());
+        assert!(
+            TopicConfig::try_from(row).is_err(),
+            "an unknown guarantee is a corrupt row, never a silent default"
         );
     }
 

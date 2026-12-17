@@ -134,6 +134,35 @@ fn fire_pre_wiring_hook(id: &BusInstanceId) {
     }
 }
 
+/// Test-only fault: the next `n` reads of an instance's assignments at the
+/// start of `init` fail, as a transient SQLite error would.
+#[cfg(test)]
+static INITIAL_READ_FAULTS: parking_lot::Mutex<Option<std::collections::HashMap<String, u32>>> =
+    parking_lot::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn fail_initial_assignment_reads(instance_id: &BusInstanceId, times: u32) {
+    INITIAL_READ_FAULTS
+        .lock()
+        .get_or_insert_with(Default::default)
+        .insert(instance_id.as_str().to_string(), times);
+}
+
+#[cfg(test)]
+fn take_initial_read_fault(instance_id: &BusInstanceId) -> bool {
+    let mut faults = INITIAL_READ_FAULTS.lock();
+    match faults
+        .as_mut()
+        .and_then(|f| f.get_mut(instance_id.as_str()))
+    {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Brings M2 replication up on this node: builds the production
 /// `ReplicationManager` wiring, installs the `ALPN_BUS` accept handler,
 /// replays this node's existing partition assignments, spawns the
@@ -267,6 +296,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     // no lease watchdog, no mesh-disconnect loop, no assignment poll, and
     // `set_replication`/`set_assignment_store` never called, that the
     // ledger's lease machinery has no way to supervise or reap.
+    #[cfg(test)]
+    if take_initial_read_fault(&cfg.instance_id) {
+        anyhow::bail!("injected failure reading the partition assignments");
+    }
     let initial = ledger_store.list_for_node(&instance_id, &cfg.local_node_id)?;
 
     router::register(&cfg.mesh, cfg.instance_id.clone(), Arc::clone(&manager)).await;
@@ -358,8 +391,11 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
             // A live krytyk pass on M2 found the registry never got its
             // first row on a real cluster even after the `local_node_id`
             // bootstrap fix landed, because this call was simply missing.
-            svc.set_replication(Arc::clone(&manager) as Arc<dyn ReplicationCoordinator>);
+            // The store first (W2): a topic created between the two calls
+            // finds the store whenever it finds the coordinator, so its
+            // placement is never proposed into nothing.
             svc.set_assignment_store(ledger_store.clone());
+            svc.set_replication(Arc::clone(&manager) as Arc<dyn ReplicationCoordinator>);
         }
         drop(registered);
         same_engine
@@ -385,6 +421,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
             cfg.instance_id
         );
     }
+    // W2: partitions that got no assignment while the store and the
+    // coordinator were missing (added or created meanwhile, or a failed
+    // proposal) are placed now, from their topic's own placement.
+    svc.place_unplaced_topics();
 
     Ok(manager)
 }

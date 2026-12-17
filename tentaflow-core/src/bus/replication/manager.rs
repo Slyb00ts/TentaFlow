@@ -70,7 +70,7 @@ use crate::bus::replication::frames::{
     TransferForwardReply,
 };
 use crate::bus::replication::stats_forward;
-use crate::bus::topics::Acks;
+use crate::bus::topics::{Acks, WriteRule};
 use crate::bus::{
     AckOutcome, NodeForwarding, PartitionReplicaInfo, PartitionRole, ReplError, ReplicaLagInfo,
     ReplicaNodeInfo, ReplicationCoordinator, ReplicationSnapshot, UnavailableReason,
@@ -439,6 +439,14 @@ pub trait LeaderHandle: Send + Sync {
     fn replica_ack_age(&self, node_id: &str) -> Option<Duration> {
         let _ = node_id;
         None
+    }
+    /// R3: the replicas every write on this partition needs before it
+    /// counts as acknowledged and before consumers see it, whatever its
+    /// `acks` level (`WriteRule::copies_floor`; `0` for none). Set from the
+    /// topic's rule on every publish; the default, for a handle that keeps no
+    /// watermark of its own, ignores it.
+    fn set_copies_floor(&self, copies: u32) {
+        let _ = copies;
     }
     /// How far the replica `node_id`, fed by this leader, has acknowledged;
     /// `None` when this leader has no stream to it, and the default for a
@@ -5633,6 +5641,17 @@ impl ReplicationCoordinator for ReplicationManager {
         partition: u32,
         acks: Acks,
     ) -> Result<u32, ReplError> {
+        self.preflight_rule(org, topic, partition, WriteRule::available(acks))
+    }
+
+    fn preflight_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        rule: WriteRule,
+    ) -> Result<u32, ReplError> {
+        let acks = rule.acks;
         let key: PartitionKey = (org.to_string(), topic.to_string(), partition);
         // Before the registry guard: a write held for a transfer waits here
         // and then sees the role the transfer left behind (not the leader,
@@ -5695,10 +5714,19 @@ impl ReplicationCoordinator for ReplicationManager {
         // the other levels need `availability_quorum` - the same majority at
         // RF ≥ 3, one surviving in-sync replica at RF ≤ 2.
         let rf = entry.assignment.replicas.len();
-        let required = match acks {
+        // R3: under `AckGuarantee::Majority` every level needs a majority of
+        // the whole configured set live in the in-sync set, never fewer
+        // because it shrank: a write the lone leader acknowledged would be
+        // lost when the other side of a split comes back with the partition.
+        let floor = rule.copies_floor(rf);
+        if let Some(handle) = entry.leader.as_ref() {
+            handle.set_copies_floor(floor);
+        }
+        let required = (match acks {
             Acks::Quorum => election::min_isr_required(rf),
             Acks::Leader | Acks::All => election::availability_quorum(rf),
-        } as u32;
+        } as u32)
+            .max(floor);
         let isr_len = live_isr.len() as u32;
         if isr_len < required {
             return Err(ReplError::NotEnoughReplicas {
@@ -5741,6 +5769,26 @@ impl ReplicationCoordinator for ReplicationManager {
         acks: Acks,
         timeout: Duration,
     ) -> Result<AckOutcome, ReplError> {
+        self.await_acks_rule(
+            org,
+            topic,
+            partition,
+            next_offset,
+            WriteRule::available(acks),
+            timeout,
+        )
+    }
+
+    fn await_acks_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        next_offset: u64,
+        rule: WriteRule,
+        timeout: Duration,
+    ) -> Result<AckOutcome, ReplError> {
+        let acks = rule.acks;
         let key: PartitionKey = (org.to_string(), topic.to_string(), partition);
         // The quorum wait can last `timeout` (30 s by default); holding the
         // shard's read guard that long would block every `get_mut` on the
@@ -5773,12 +5821,17 @@ impl ReplicationCoordinator for ReplicationManager {
         loop {
             let started = Instant::now();
             let remaining = deadline.saturating_duration_since(started);
+            // R3: never below the floor, also for a wait that began before
+            // the in-sync set shrank.
+            let floor = rule.copies_floor(wait.replicas);
+            wait.handle.set_copies_floor(floor);
             let required = required_acks(
                 acks,
                 wait.replicas,
                 wait.handle.isr().len(),
                 wait.handle.alone_cleared(),
-            );
+            )
+            .max(floor);
             let slice = match acks {
                 Acks::All => remaining.min(ACKS_ALL_ISR_RECHECK),
                 Acks::Leader | Acks::Quorum => remaining,
@@ -5788,6 +5841,18 @@ impl ReplicationCoordinator for ReplicationManager {
                 return Ok(outcome);
             }
             if Instant::now() >= deadline {
+                // R3: the copies are missing, not slow - the in-sync set is
+                // below the floor. Refused as retryable; the record is on
+                // fewer replicas than a success needs.
+                let isr_now = wait.handle.isr().len() as u32;
+                if floor > 0 && isr_now < floor {
+                    return Err(ReplError::NotEnoughReplicas {
+                        topic: topic.to_string(),
+                        partition,
+                        isr: isr_now,
+                        required: floor,
+                    });
+                }
                 // Refused for want of the follower, not for a slow one: the
                 // write is on this leader's log only, and nothing may call it
                 // acknowledged. The caller may send it again.
@@ -8008,6 +8073,7 @@ impl LedgerAdmission for SqliteLedgerAssignmentStore {
 mod tests {
     use super::*;
     use crate::bus::replication::frames::{ReplLeoReply, ReplTruncate};
+    use crate::bus::topics::AckGuarantee;
     use parking_lot::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use tokio::io::split;
@@ -10510,6 +10576,97 @@ mod tests {
         assert!(fx
             .manager
             .preflight("org", "orders", 0, Acks::Leader)
+            .is_ok());
+    }
+
+    /// R3: under the default guarantee a write needs a majority of ALL the
+    /// configured copies whatever its `acks`: at RF 2 with the follower out
+    /// of the in-sync set, even `acks=leader` - acknowledged on the leader's
+    /// append alone before - is refused up front as the retryable
+    /// `NotEnoughReplicas`, and one already appended is refused at its
+    /// deadline instead of being acknowledged short. A partition placed on
+    /// fewer nodes than its topic is configured with counts at the configured
+    /// size. Under `AckGuarantee::Available` the earlier rule stands.
+    #[tokio::test]
+    async fn the_majority_guarantee_refuses_a_write_short_of_a_majority_of_the_configured_copies() {
+        let fx = build("l");
+        let row = assignment("org", "orders", 0, "l", &["l", "f"], &["l"], 3);
+        fx.manager.apply_assignment(row).await;
+        let handle = fx.leader_factory.handles.lock()[0].clone();
+        handle.set_isr(vec!["l".to_string()]);
+        handle.set_alone_cleared(true);
+        let majority = |acks: Acks, configured_rf: u32| WriteRule {
+            acks,
+            guarantee: AckGuarantee::Majority,
+            configured_rf,
+        };
+        for acks in [Acks::Leader, Acks::Quorum, Acks::All] {
+            let refused = fx
+                .manager
+                .preflight_rule("org", "orders", 0, majority(acks, 2));
+            assert!(
+                matches!(
+                    refused,
+                    Err(ReplError::NotEnoughReplicas {
+                        isr: 1,
+                        required: 2,
+                        ..
+                    })
+                ),
+                "{acks:?} with one of two copies in sync: {refused:?}"
+            );
+        }
+        assert!(
+            fx.manager
+                .preflight_rule("org", "orders", 0, WriteRule::available(Acks::Leader))
+                .is_ok(),
+            "the availability rule takes an acks=leader write alone"
+        );
+
+        // Appended before the follower dropped out: refused at the deadline.
+        *handle.ack_hold.lock() = Duration::from_secs(5);
+        let manager = Arc::clone(&fx.manager);
+        let outcome = tokio::task::spawn_blocking(move || {
+            manager.await_acks_rule(
+                "org",
+                "orders",
+                0,
+                1,
+                majority(Acks::Leader, 2),
+                Duration::from_millis(300),
+            )
+        })
+        .await
+        .expect("join");
+        assert!(
+            matches!(
+                outcome,
+                Err(ReplError::NotEnoughReplicas {
+                    isr: 1,
+                    required: 2,
+                    ..
+                })
+            ),
+            "an acks=leader write with one copy must not be acknowledged: {outcome:?}"
+        );
+
+        // Placed on this node alone, configured with two copies.
+        let short = assignment("org", "orders", 1, "l", &["l"], &["l"], 3);
+        fx.manager.apply_assignment(short).await;
+        let short_handle = fx.leader_factory.handles.lock()[1].clone();
+        short_handle.set_isr(vec!["l".to_string()]);
+        assert!(matches!(
+            fx.manager
+                .preflight_rule("org", "orders", 1, majority(Acks::Leader, 2)),
+            Err(ReplError::NotEnoughReplicas {
+                isr: 1,
+                required: 2,
+                ..
+            })
+        ));
+        assert!(fx
+            .manager
+            .preflight_rule("org", "orders", 1, majority(Acks::Leader, 1))
             .is_ok());
     }
 

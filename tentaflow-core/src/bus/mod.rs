@@ -262,8 +262,11 @@ pub fn running_instances() -> Vec<Arc<BusService>> {
     instances().iter().map(|e| e.value().clone()).collect()
 }
 
-/// The mesh will not start on this node: every engine still waiting for its
-/// coordinator serves its partitions alone. Under `INIT_INSTANCE_LOCK`, so an
+/// This node was said to be a deliberate single node
+/// (`replication::router::set_mesh_expected(false)`): every engine still
+/// waiting for its coordinator serves its partitions alone. A configured mesh
+/// that failed to start never gets here (`router::note_mesh_start_failed`):
+/// its engines keep refusing. Under `INIT_INSTANCE_LOCK`, so an
 /// engine `init_instance` is constructing either is in the registry by now or
 /// reads the mesh as not expected.
 pub fn release_replication_waits() {
@@ -2904,6 +2907,31 @@ pub trait ReplicationCoordinator: Send + Sync {
         partition: u32,
         acks: topics::Acks,
     ) -> Result<u32, ReplError>;
+    /// R3: `preflight` under the topic's whole write rule (`acks`, its
+    /// `AckGuarantee`, its configured replication factor). The default
+    /// judges `acks` alone; the replication manager enforces the guarantee.
+    fn preflight_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        rule: topics::WriteRule,
+    ) -> Result<u32, ReplError> {
+        self.preflight(org, topic, partition, rule.acks)
+    }
+    /// R3: `await_acks` under the topic's whole write rule (see
+    /// `preflight_rule`).
+    fn await_acks_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        next_offset: u64,
+        rule: topics::WriteRule,
+        timeout: Duration,
+    ) -> Result<AckOutcome, ReplError> {
+        self.await_acks(org, topic, partition, next_offset, rule.acks, timeout)
+    }
     /// Blocks (up to `timeout`) until `next_offset` has been acknowledged
     /// by enough replicas to satisfy `acks`, or returns `AckOutcome`
     /// reporting how far it got.
@@ -4527,8 +4555,10 @@ impl BusService {
         }
     }
 
-    /// No coordinator is coming (the mesh did not start): this engine serves
-    /// its partitions alone again.
+    /// No coordinator is coming because this node is a deliberate single node
+    /// (`replication::router::set_mesh_expected(false)`): this engine serves
+    /// its partitions alone again. Never called for a configured mesh that
+    /// failed to start.
     pub fn release_replication_wait(&self) {
         let mut state = self.replication.write();
         if matches!(*state, ReplicationState::Awaiting) {
@@ -4545,6 +4575,13 @@ impl BusService {
     /// every other `self.replication.read()` this file adds in wave 2.
     pub fn replication(&self) -> Option<Arc<dyn ReplicationCoordinator>> {
         self.replication.read().coordinator().cloned()
+    }
+
+    /// Whether this engine refuses its partitions because its coordinator is
+    /// still awaited (`ReplicationState::Awaiting`): the diagnostics say so
+    /// instead of showing the engine as a single node.
+    pub fn awaits_replication(&self) -> bool {
+        matches!(*self.replication.read(), ReplicationState::Awaiting)
     }
 
     /// Who decides this node's role, for the role checks: unlike
@@ -6441,7 +6478,7 @@ impl BusService {
         // Same reason as `create_topic_audited`: an existing incarnation
         // passes straight through, a new one drops a deleted one's log first.
         self.ensure_topic_incarnation(&ctx.org_id, name, cfg.generation)?;
-        self.place_unplaced_partitions(&ctx.org_id, &cfg, env);
+        self.place_unplaced_partitions(&ctx.org_id, &cfg, env, true);
         Ok(cfg)
     }
 
@@ -6459,20 +6496,25 @@ impl BusService {
     /// node.
     /// Best-effort and silent on success: the caller's own audit row (or,
     /// for an internal topic, none) carries what changed.
+    ///
+    /// `lead_unplaced: false` (the pass after replication starts,
+    /// `place_unplaced_topics`) leaves a topic with nothing placed alone and
+    /// returns `false` for it; otherwise returns `true`.
     fn place_unplaced_partitions(
         &self,
         org_id: &str,
         cfg: &topics::TopicConfig,
         env: NodeEnvironment,
-    ) {
+        lead_unplaced: bool,
+    ) -> bool {
         let Some(store) = self.assignment_store() else {
-            return;
+            return true;
         };
         let Some(placement) = self.resolve_topic_placement(org_id, env) else {
-            return;
+            return true;
         };
         if placement.local_node_id.is_empty() {
-            return;
+            return true;
         }
         let existing = match store.list_for_topic(&self.instance_id, org_id, &cfg.name) {
             Ok(rows) => rows,
@@ -6482,14 +6524,14 @@ impl BusService {
                     "topic placement: cannot read existing partition assignments; \
                      leaving placement alone"
                 );
-                return;
+                return true;
             }
         };
         let missing: Vec<u32> = (0..cfg.partitions)
             .filter(|p| !existing.iter().any(|a| a.partition == *p))
             .collect();
         if missing.is_empty() {
-            return;
+            return true;
         }
         let source_rows = cfg
             .name
@@ -6540,6 +6582,7 @@ impl BusService {
                         ));
                     }
                 }
+                None if !lead_unplaced => return false,
                 None => {
                     let leader = &placement.local_node_id;
                     let others = placement_pool(leader, &placement.same_env, leader);
@@ -6555,6 +6598,63 @@ impl BusService {
             org_id, topic = %cfg.name, placed, missing = missing.len(),
             "placed partitions that had no assignment"
         );
+        true
+    }
+
+    /// W2: proposes an assignment for every partition of this engine's
+    /// topics that has none, once the assignment store and the coordinator
+    /// are installed (`replication::init`): partitions added or created while
+    /// the engine waited for them, or whose proposal failed. Each follows the
+    /// placement of its topic's other partitions (a dead-letter partition,
+    /// its source's), as `place_unplaced_partitions` does. Idempotent.
+    ///
+    /// A topic with nothing placed at all is not led by this node here: its
+    /// placement may still be on its way through the ledger from the node
+    /// that made it, and a proposal that won over it could cut that node's
+    /// copy. It is named in the log; any change of the topic's settings on
+    /// the node that should lead it places it (`update_topic`). Returns the
+    /// names of such topics.
+    pub fn place_unplaced_topics(&self) -> Vec<String> {
+        if self.assignment_store().is_none() {
+            return Vec::new();
+        }
+        let env = crate::services::environment::get_node_environment(&self.db);
+        let orgs = match crate::db::repository::bus_topic_org_ids(&self.db, &self.instance_id) {
+            Ok(orgs) => orgs,
+            Err(e) => {
+                tracing::warn!(
+                    instance = %self.instance_id, error = %e,
+                    "topic placement: cannot list the organizations with topics; \
+                     partitions without an assignment stay unplaced"
+                );
+                return Vec::new();
+            }
+        };
+        let mut unplaced = Vec::new();
+        for org_id in orgs {
+            let configs = match topics::list_topics(&self.db, &self.instance_id, &org_id) {
+                Ok(configs) => configs,
+                Err(e) => {
+                    tracing::warn!(
+                        org_id, error = %e,
+                        "topic placement: cannot list the topics; their partitions \
+                         without an assignment stay unplaced"
+                    );
+                    continue;
+                }
+            };
+            for cfg in configs {
+                if !self.place_unplaced_partitions(&org_id, &cfg, env, false) {
+                    tracing::warn!(
+                        org_id, topic = %cfg.name,
+                        "topic has no partition placed: not placed here, change its \
+                         settings on the node that should lead it"
+                    );
+                    unplaced.push(format!("{org_id}/{}", cfg.name));
+                }
+            }
+        }
+        unplaced
     }
 
     /// Admin-plane topic creation, audited as `bus.topic.create`. The
@@ -6703,6 +6803,17 @@ impl BusService {
             .authorize(ctx, BusAction::Admin, name)
             .map_err(|_| deny(BusAction::Admin, name))?;
         self.enforce_topic_resource_quota(&ctx.org_id, &opts)?;
+        // W2: while the coordinator is awaited no placement can be proposed,
+        // and nothing would place the topic's partitions later: they would
+        // stay without a leader, every write refused. Created once
+        // replication runs instead (retryable).
+        if matches!(self.replication_state(), ReplicationState::Awaiting) {
+            return Err(BusServiceError::PartitionUnavailable {
+                reason: "replication on this node has not started yet; create the topic \
+                         again once it runs"
+                    .to_string(),
+            });
+        }
         opts.created_by = ctx.actor.clone();
         let env = crate::services::environment::get_node_environment(&self.db);
 
@@ -6721,8 +6832,14 @@ impl BusService {
         if let Some(resolved) = self.resolve_topic_placement(&ctx.org_id, env) {
             let requested_rf = opts.replication_factor;
             if requested_rf.is_none() {
+                // R1: the factor the cluster gives it, peers that are down
+                // now included. Placement takes the reachable ones only
+                // (`build_replica_set`), so a shortfall stays visible against
+                // the stored factor - the console and Zabbix alarm on it and
+                // "Uzupełnij kopie" adds the missing replicas - instead of the
+                // factor being lowered to what was placed.
                 opts.replication_factor = Some(default_rf_for_nodes(healthy_node_count(
-                    resolved.same_env.len(),
+                    resolved.same_env.len() + resolved.unreachable.len(),
                 )));
             }
             if !resolved.local_node_id.is_empty() {
@@ -6855,11 +6972,11 @@ impl BusService {
         // failed when the topic was made has none either - any settings
         // change of the topic is the moment to place them all.
         let env = crate::services::environment::get_node_environment(&self.db);
-        self.place_unplaced_partitions(&ctx.org_id, &cfg, env);
+        self.place_unplaced_partitions(&ctx.org_id, &cfg, env, true);
         let durability_detail = match before {
             Some(b) => format!(
                 "partitions={}->{} durability={}->{} durability_class={}->{} \
-                 durability_explicit={}->{} description_changed={}",
+                 durability_explicit={}->{} description_changed={} ack_guarantee={}->{}",
                 b.partitions,
                 cfg.partitions,
                 b.durability.to_wire_string(),
@@ -6869,12 +6986,15 @@ impl BusService {
                 b.durability_explicit(),
                 cfg.durability_explicit(),
                 b.description != cfg.description,
+                b.ack_guarantee.as_str(),
+                cfg.ack_guarantee.as_str(),
             ),
             None => format!(
-                "durability={} durability_class={} durability_explicit={}",
+                "durability={} durability_class={} durability_explicit={} ack_guarantee={}",
                 cfg.durability.to_wire_string(),
                 cfg.durability_class().as_str(),
                 cfg.durability_explicit(),
+                cfg.ack_guarantee.as_str(),
             ),
         };
         let _ = crate::db::repository::log_audit(
@@ -7785,7 +7905,7 @@ impl BusService {
         if let Some(coordinator) = &coordinator {
             for (partition, _) in &groups {
                 let epoch = coordinator
-                    .preflight(&ctx.org_id, topic, *partition, cfg.acks)
+                    .preflight_rule(&ctx.org_id, topic, *partition, cfg.write_rule())
                     .map_err(|e| {
                         PREFLIGHT_REFUSED.with(|flag| flag.set(true));
                         map_repl_error(coordinator, &ctx.org_id, topic, *partition, e)
@@ -8237,12 +8357,12 @@ impl BusService {
             if let Some(coordinator) = &coordinator {
                 let next_offset = append.base_offset + accepted as u64;
                 let outcome = coordinator
-                    .await_acks(
+                    .await_acks_rule(
                         &ctx.org_id,
                         topic,
                         partition,
                         next_offset,
-                        cfg.acks,
+                        cfg.write_rule(),
                         self.publish_ack_timeout,
                     )
                     .map_err(|e| {
@@ -10720,7 +10840,7 @@ impl BusService {
     ) -> Result<(), BusServiceError> {
         self.ensure_topic_incarnation(org_id, &cfg.name, cfg.generation)?;
         let env = crate::services::environment::get_node_environment(&self.db);
-        self.place_unplaced_partitions(org_id, cfg, env);
+        self.place_unplaced_partitions(org_id, cfg, env, true);
         Ok(())
     }
 
@@ -12434,6 +12554,12 @@ impl replication::glue::PartitionProvider for BusService {
     fn topic_acks(&self, org: &str, topic: &str) -> Option<topics::Acks> {
         self.topic_config(org, topic).ok().map(|cfg| cfg.acks)
     }
+
+    fn topic_write_rule(&self, org: &str, topic: &str) -> Option<topics::WriteRule> {
+        self.topic_config(org, topic)
+            .ok()
+            .map(|cfg| cfg.write_rule())
+    }
 }
 
 /// Result of one `BusService::purge_org` call (GDPR/RODO).
@@ -14005,7 +14131,8 @@ mod tests {
     /// as if this node were alone - a record no leader wrote, with the
     /// committed offset moved to it. Until the coordinator is installed the
     /// engine appends, reads and commits nothing, and answers like a partition
-    /// mid-election; a node whose mesh will not start serves alone again.
+    /// mid-election - also after a failed mesh start (B1); only a node said to
+    /// be a deliberate single node serves alone again.
     #[test]
     fn an_engine_awaiting_its_coordinator_appends_reads_and_commits_nothing() {
         let (_tmp, svc) = test_service();
@@ -14085,6 +14212,52 @@ mod tests {
         );
         assert!(!svc.is_partition_leader("org-1", topic, 0));
 
+        // B1: a configured mesh that fails to start is not a single node.
+        // The router records the failure and asks for no release
+        // (`MeshStateCell::note_start_failed`; a private cell, so the
+        // engines of the other tests are not touched), and the engine keeps
+        // refusing: a write taken now would sit at an offset the leader
+        // fills with another record.
+        let mesh = replication::router::MeshStateCell::new();
+        assert!(
+            !mesh.set_expected(true),
+            "a configured mesh releases nothing"
+        );
+        assert_eq!(mesh.note_start_failed("QUIC bind failed", 1), 1);
+        assert_eq!(mesh.note_start_failed("QUIC bind failed", 2), 2);
+        assert!(mesh.get().expected(), "a failed mesh is still expected");
+        refused(
+            publish_one("after a failed mesh start").map(|_| ()),
+            "a publish after a failed mesh start",
+        );
+        assert_eq!(part.log_end_offset(), 1);
+        // W2: no topic is created meanwhile - nothing could place it.
+        let created = svc.create_topic(
+            &ctx,
+            "hl7.adt.created-while-waiting",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(created, Err(BusServiceError::PartitionUnavailable { .. })),
+            "a topic created while the coordinator is awaited: {created:?}"
+        );
+        assert!(topics::get_topic(
+            &svc.db,
+            svc.instance_id(),
+            "org-1",
+            "hl7.adt.created-while-waiting"
+        )
+        .unwrap()
+        .is_none());
+
+        // Only a node said to be a deliberate single node serves alone.
+        assert!(
+            mesh.set_expected(false),
+            "a deliberate single node releases"
+        );
         svc.release_replication_wait();
         publish_one("alone again").unwrap();
         assert_eq!(part.log_end_offset(), 2);

@@ -57,8 +57,8 @@ use tokio::time::Instant;
 use super::election::{availability_quorum, min_isr_required, LogPosition};
 use super::frames::{
     write_frame, FrameReader, ReplAck, ReplBatchHeader, ReplCodecError, ReplFrame, ReplGroup,
-    ReplHeartbeat, ReplHello, ReplOffsets, ReplProducerMark, ReplReject, ReplTruncate,
-    LOCAL_BUS_FEATURES,
+    ReplHeartbeat, ReplHello, ReplLeoQuery, ReplLeoReply, ReplOffsets, ReplProducerMark,
+    ReplReject, ReplTruncate, LOCAL_BUS_FEATURES,
 };
 use super::metrics::LeaderMetrics;
 use crate::bus::topics::Acks;
@@ -151,6 +151,15 @@ pub struct FollowerState {
     /// included; `None` until one arrives or from a follower that predates
     /// the field.
     pub log_epoch: Option<u32>,
+    /// B3: the agreed prefix of a follower told to cut its log (`Truncate`)
+    /// that has not yet shown the cut applied. Until it does, nothing it
+    /// acknowledges counts above this offset and its `log_epoch` is not
+    /// taken: an `Ack` sent before the cut reports the old tail, whose
+    /// length can equal this leader's log while its records differ. A
+    /// leadership transfer to it is refused meanwhile (`replica_progress`).
+    /// Lifted by the ordered reply to the `LeoQuery` sent right after the
+    /// `Truncate` (`confirm_cut`). `None`: nothing to wait for.
+    pub fence: Option<u64>,
 }
 
 /// Why `reconcile_follower` shrank a follower out of the ISR (PLAN-M2 §1b).
@@ -444,6 +453,9 @@ pub struct PartitionLeader {
     /// over this leader (`ReplicationManager::check_alone_rules`). Cleared by
     /// every shrink; `true` otherwise and at any other RF.
     alone_cleared: AtomicBool,
+    /// R3: replicas every record needs, whatever `acks`, before it counts
+    /// as acknowledged or moves `hw` (`set_copies_floor`); `0` for none.
+    copies_floor: AtomicU32,
     /// How many times the in-sync set has shrunk under this leader at RF 2.
     /// Guards the grant of `alone_cleared`: an acknowledgement is for the shrink
     /// it answered. Held while `alone_cleared` is withdrawn or granted on it.
@@ -522,6 +534,7 @@ impl PartitionLeader {
             // transfer's old leader, a restart's follower) that a standing
             // would turn on the writes committed here.
             alone_cleared: AtomicBool::new(replicas_len != 2),
+            copies_floor: AtomicU32::new(0),
             shrink_seq: parking_lot::Mutex::new(clock_ms() << 16),
             start_leo,
             fed: dashmap::DashSet::new(),
@@ -855,6 +868,17 @@ impl PartitionLeader {
         self.followers.get(node_id).map(|e| e.clone())
     }
 
+    /// What a leadership transfer may judge `node_id`'s catch-up by: the
+    /// offset it acknowledged and the bytes in flight to it. `None` with no
+    /// stream to it, and (B3) while it has not confirmed a cut: its log may
+    /// hold another record at an offset this one has, of the same length.
+    pub fn transfer_progress(&self, node_id: &str) -> Option<(u64, u64)> {
+        self.followers
+            .get(node_id)
+            .filter(|state| state.fence.is_none())
+            .map(|state| (state.leo, state.lag_bytes))
+    }
+
     /// Adds (or re-adds, after a reconnect) a follower to this partition's
     /// bookkeeping, starting in the ISR - a just-accepted `Hello` already
     /// proved the connection is live, and a genuinely far-behind follower
@@ -866,18 +890,32 @@ impl PartitionLeader {
     /// truncated a too-far-ahead `initial_leo` down to the authority offset,
     /// and the clamp here covers the remaining callers/tests.
     pub fn register_follower(&self, node_id: impl Into<String>, initial_leo: u64, initial_hw: u64) {
+        self.register_follower_fenced(node_id, initial_leo, initial_hw, None);
+    }
+
+    /// `register_follower` for a follower that was just told to cut its log
+    /// to `fence` and has not confirmed it yet (`FollowerState::fence`).
+    pub fn register_follower_fenced(
+        &self,
+        node_id: impl Into<String>,
+        initial_leo: u64,
+        initial_hw: u64,
+        fence: Option<u64>,
+    ) {
         let node_id = node_id.into();
         let own_leo = self.partition.log_end_offset();
         let own_hw = self.partition.high_watermark();
+        let cap = fence.unwrap_or(u64::MAX);
         self.followers.insert(
             node_id.clone(),
             FollowerState {
-                leo: initial_leo.min(own_leo),
-                hw: initial_hw.min(own_hw),
+                leo: initial_leo.min(own_leo).min(cap),
+                hw: initial_hw.min(own_hw).min(cap),
                 last_ack_at: Instant::now(),
                 in_isr: true,
                 lag_bytes: 0,
                 log_epoch: None,
+                fence,
             },
         );
         let isr_size = self.isr_size();
@@ -950,20 +988,71 @@ impl PartitionLeader {
     /// wedging the replica at its divergent tail forever. The extra
     /// records remain the truncate's problem (`run_follower_stream`'s
     /// truncate-on-reopen), never the watermark's.
+    ///
+    /// B3: while the follower has not confirmed a cut (`FollowerState::
+    /// fence`) its acknowledgements count only up to the agreed prefix and
+    /// its log epoch is not taken from them.
     pub fn record_ack(&self, node_id: &str, ack: &ReplAck, lag_bytes: u64) {
         let own_leo = self.partition.log_end_offset();
         let own_hw = self.partition.high_watermark();
         if let Some(mut fs) = self.followers.get_mut(node_id) {
-            fs.leo = fs.leo.max(ack.follower_leo.min(own_leo));
-            fs.hw = fs.hw.max(ack.follower_hw.min(own_hw));
+            let cap = fs.fence.unwrap_or(u64::MAX);
+            fs.leo = fs.leo.max(ack.follower_leo.min(own_leo).min(cap));
+            fs.hw = fs.hw.max(ack.follower_hw.min(own_hw).min(cap));
             fs.last_ack_at = Instant::now();
             fs.lag_bytes = lag_bytes;
-            if ack.follower_log_epoch.is_some() {
+            if ack.follower_log_epoch.is_some() && fs.fence.is_none() {
                 fs.log_epoch = ack.follower_log_epoch;
             }
         }
         self.reconcile_follower(node_id);
         self.recompute_hw();
+    }
+
+    /// B3: `node_id` is about to be told to cut its log to `to_offset` on a
+    /// running stream. What it acknowledged above that stops counting now,
+    /// and nothing above it counts until the cut is confirmed (`confirm_cut`).
+    pub fn fence_follower(&self, node_id: &str, to_offset: u64) {
+        if let Some(mut fs) = self.followers.get_mut(node_id) {
+            let fence = fs.fence.map_or(to_offset, |f| f.min(to_offset));
+            fs.fence = Some(fence);
+            fs.leo = fs.leo.min(fence);
+            fs.hw = fs.hw.min(fence);
+            fs.log_epoch = None;
+        }
+        self.recompute_hw();
+    }
+
+    /// B3: the follower answered the `LeoQuery` sent after its last `Truncate`
+    /// on this stream. The follower handles a stream's frames in order, so
+    /// the answer was written after the `Truncate` was handled, and every
+    /// `Ack` read after it describes the cut log. An answer naming this
+    /// leader's epoch shows the cut applied (a follower ignores a `Truncate`
+    /// only from an epoch below the one it follows, and refusing one ends the
+    /// stream); its position is taken as the follower's own. An answer naming
+    /// another epoch keeps the fence: the follower follows someone else.
+    /// `true` when the fence was lifted.
+    pub fn confirm_cut(&self, node_id: &str, reply: &ReplLeoReply) -> bool {
+        if reply.leader_epoch != self.epoch() {
+            return false;
+        }
+        let own_leo = self.partition.log_end_offset();
+        let own_hw = self.partition.high_watermark();
+        let lifted = match self.followers.get_mut(node_id) {
+            Some(mut fs) if fs.fence.is_some() => {
+                fs.fence = None;
+                fs.leo = fs.leo.max(reply.leo.min(own_leo));
+                fs.hw = fs.hw.max(reply.hw.min(own_hw));
+                fs.log_epoch = reply.log_epoch;
+                true
+            }
+            _ => false,
+        };
+        if lifted {
+            self.reconcile_follower(node_id);
+            self.recompute_hw();
+        }
+        lifted
     }
 
     /// Updates lag bookkeeping outside of an `Ack` (called right after the
@@ -1125,12 +1214,25 @@ impl PartitionLeader {
     /// consumer read. Replica reconciliation never relies on `hw` for that
     /// reason; it uses `committed_offset`, which is majority-derived for
     /// every level (`recompute_hw`).
+    ///
+    /// R3: never below the copies floor (`set_copies_floor`), whatever
+    /// `acks` says: under `AckGuarantee::Majority` consumers see only what a
+    /// majority of the configured set holds.
     fn required_for(&self, acks: Acks, isr_len: usize) -> u32 {
-        match acks {
+        let by_acks = match acks {
             Acks::Leader => 1,
             Acks::Quorum => self.min_isr,
             Acks::All if self.alone_blocked() => 2,
             Acks::All => (isr_len as u32).max(availability_quorum(self.replicas.len()) as u32),
+        };
+        by_acks.max(self.copies_floor.load(Ordering::SeqCst))
+    }
+
+    /// R3: sets the copies floor (`required_for`) from the topic's write
+    /// rule; a change recomputes `hw` at once.
+    pub fn set_copies_floor(&self, copies: u32) {
+        if self.copies_floor.swap(copies, Ordering::SeqCst) != copies {
+            self.recompute_hw();
         }
     }
 
@@ -1686,16 +1788,17 @@ where
         committed: ack.follower_committed.unwrap_or(ack.follower_hw),
     };
     let mut kept = follower_log.kept_end_in(&authority, leader.epoch_span(follower_log.epoch));
-    // While the follower still holds its old tail, its acknowledgements repeat
-    // its handshake position: a different one means the cut was applied.
-    let mut cut_unapplied = None;
     if let Some(to) = leader.previous_incarnation_cut(&follower_node_id, &follower_log) {
         kept = kept.min(to);
-        if kept < ack.follower_leo {
-            cut_unapplied = Some(ack.follower_leo);
-        }
     }
-    let follower_leo = if kept < ack.follower_leo {
+    // B3: sending the `Truncate` proves nothing about applying it. The
+    // follower is registered fenced at `kept` and the `LeoQuery` right behind
+    // the `Truncate` is the barrier: its ordered answer lifts the fence
+    // (`confirm_cut`). Every build of the follower answers a `LeoQuery` on
+    // the replication stream itself, so no feature bit is needed; one that
+    // answered nothing would stay counted at `kept` and no higher.
+    let mut cuts_unconfirmed: u32 = 0;
+    let (follower_leo, fence) = if kept < ack.follower_leo {
         write_frame(
             &mut writer,
             &ReplFrame::Truncate(ReplTruncate {
@@ -1704,15 +1807,22 @@ where
             }),
         )
         .await?;
-        kept
+        write_frame(
+            &mut writer,
+            &ReplFrame::LeoQuery(cut_barrier_query(&leader)),
+        )
+        .await?;
+        cuts_unconfirmed += 1;
+        (kept, Some(kept))
     } else {
-        ack.follower_leo
+        (ack.follower_leo, None)
     };
 
-    leader.register_follower(
+    leader.register_follower_fenced(
         follower_node_id.clone(),
         follower_leo,
         ack.follower_hw.min(follower_leo),
+        fence,
     );
 
     let reader_handle = leader.open_reader();
@@ -1826,11 +1936,31 @@ where
 
             frame = frames.next_frame() => {
                 match frame? {
-                    ReplFrame::Ack(a) => {
-                        if cut_unapplied.is_some_and(|held| a.follower_leo != held) {
-                            leader.note_cut_applied(&follower_node_id);
-                            cut_unapplied = None;
+                    ReplFrame::LeoReply(reply) => {
+                        if cuts_unconfirmed == 0 {
+                            tracing::debug!(
+                                follower = %follower_node_id,
+                                "replication: a LeoReply with no cut to confirm, ignored"
+                            );
+                            continue;
                         }
+                        cuts_unconfirmed -= 1;
+                        if cuts_unconfirmed == 0 {
+                            if leader.confirm_cut(&follower_node_id, &reply) {
+                                leader.note_cut_applied(&follower_node_id);
+                            } else {
+                                tracing::debug!(
+                                    follower = %follower_node_id,
+                                    reply_epoch = reply.leader_epoch,
+                                    leader_epoch = leader.epoch(),
+                                    "replication: the follower did not confirm the cut under \
+                                     this leader's epoch; its acknowledgements stay counted \
+                                     only up to the agreed prefix"
+                                );
+                            }
+                        }
+                    }
+                    ReplFrame::Ack(a) => {
                         let lag = inflight.ack(a.follower_leo);
                         leader.record_ack(&follower_node_id, &a, lag);
                         match a.groups_applied {
@@ -1897,10 +2027,15 @@ where
             to_offset = truncate_rx.recv(), if truncate_open => {
                 match to_offset {
                     Some(to_offset) => {
+                        // B3: fenced before the frame leaves, confirmed by the
+                        // ordered answer to the query right behind it.
+                        leader.fence_follower(&follower_node_id, to_offset);
                         write_frame(&mut writer, &ReplFrame::Truncate(ReplTruncate {
                             leader_epoch: leader.epoch(),
                             to_offset,
                         })).await?;
+                        write_frame(&mut writer, &ReplFrame::LeoQuery(cut_barrier_query(&leader))).await?;
+                        cuts_unconfirmed += 1;
                         last_frame_sent_at = Instant::now();
                     }
                     None => truncate_open = false,
@@ -1955,6 +2090,25 @@ where
                 }
             }
         }
+    }
+}
+
+/// B3: the query sent right behind a `Truncate` on a replication stream. The
+/// follower answers it in order (`follower.rs`'s `LeoQuery` arm), which is
+/// what proves the `Truncate` before it was handled. No candidate epoch and
+/// no shrink notice: it asks for the position only.
+fn cut_barrier_query(leader: &PartitionLeader) -> ReplLeoQuery {
+    ReplLeoQuery {
+        instance_id: leader.instance_id().to_string(),
+        org_id: leader.org_id().to_string(),
+        topic: leader.topic().to_string(),
+        partition: leader.partition_id(),
+        known_epoch: leader.epoch(),
+        candidate_epoch: None,
+        isr_shrink_epoch: None,
+        isr_shrink_generation: 0,
+        isr_shrink_seq: 0,
+        leaving_epoch: None,
     }
 }
 
@@ -2195,6 +2349,229 @@ mod tests {
         drop(foll_r);
         drop(foll_w);
         let _ = handle.await;
+    }
+
+    /// Reads frames off the follower's side until one matches, skipping the
+    /// heartbeats and offset frames a live stream interleaves.
+    async fn next_frame_where<R: AsyncRead + Unpin>(
+        reader: &mut R,
+        what: &str,
+        want: impl Fn(&ReplFrame) -> bool,
+    ) -> ReplFrame {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(reader))
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+                .expect("frame");
+            if want(&frame) {
+                return frame;
+            }
+        }
+    }
+
+    fn ack(leo: u64, log_epoch: u32) -> ReplAck {
+        ReplAck {
+            leader_epoch: TEST_EPOCH,
+            follower_leo: leo,
+            follower_hw: 0,
+            follower_log_epoch: Some(log_epoch),
+            groups_applied: None,
+        }
+    }
+
+    fn cut_confirmation(leo: u64, leader_epoch: u32, log_epoch: u32) -> ReplLeoReply {
+        ReplLeoReply {
+            leo,
+            hw: 0,
+            leader_epoch,
+            in_isr: true,
+            log_epoch: Some(log_epoch),
+            leading: false,
+            ineligible: false,
+            committed: Some(leo),
+            leader_alive: true,
+            promised_epoch: None,
+            promises: true,
+            bus_features: 0,
+            instance_unhosted: false,
+            log_known: true,
+            isr_shrink_acked: false,
+        }
+    }
+
+    /// B3 on a controlled stream (the review's scenario). The follower holds
+    /// the agreed prefix [0, 3) and its own unacknowledged X at 3, written
+    /// under the earlier term; the leader, a term later, holds the prefix
+    /// only. The leader cuts the follower to 3 and appends Y at 3. The
+    /// follower's periodic `Ack` from before it handled the cut still reports
+    /// leo 4, the same length as the leader's log with Y. Counted, it made
+    /// two copies of Y out of one: the waiting publish succeeded and the
+    /// committed offset moved to 4 while the follower held X. Now, until the
+    /// ordered answer to the query behind the cut arrives, that `Ack` counts
+    /// only up to 3, the publish is not acknowledged, nothing is committed,
+    /// and a transfer to the follower is refused. Once the cut is confirmed
+    /// and the follower acknowledges Y, the publish succeeds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ack_from_before_the_cut_counts_nothing_above_the_agreed_prefix() {
+        let part = temp_partition("cut-barrier");
+        part.set_hw_tracking(HwTracking::Manual);
+        part.set_leader_epoch(TEST_EPOCH - 1).unwrap();
+        for _ in 0..3 {
+            part.append_batch_async(one_record_batch(TEST_EPOCH - 1))
+                .await
+                .unwrap();
+        }
+        part.set_leader_epoch(TEST_EPOCH).unwrap();
+        let leader = make_leader(part, &["leader", "f1"], Acks::Quorum, fast_config());
+        let ((leader_r, leader_w), (mut foll_r, mut foll_w)) = split_duplex();
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let leader2 = leader.clone();
+        let stream = tokio::spawn(async move {
+            run_follower_stream(leader2, "f1".into(), leader_r, leader_w, None, None, rx).await
+        });
+
+        let _hello = read_frame(&mut foll_r).await.unwrap();
+        write_frame(
+            &mut foll_w,
+            &ReplFrame::HelloAck(ReplHelloAck {
+                accepted: true,
+                follower_leo: 4,
+                follower_hw: 3,
+                follower_epoch: TEST_EPOCH,
+                environment: NodeEnvironment::Prod,
+                reject: None,
+                follower_log_epoch: Some(TEST_EPOCH - 1),
+                follower_committed: Some(3),
+                bus_features: 0,
+            }),
+        )
+        .await
+        .unwrap();
+        match next_frame_where(&mut foll_r, "the cut", |f| {
+            matches!(f, ReplFrame::Truncate(_))
+        })
+        .await
+        {
+            ReplFrame::Truncate(t) => assert_eq!(t.to_offset, 3),
+            other => panic!("expected Truncate, got {other:?}"),
+        }
+        // The barrier right behind the cut. The follower holds both: it has
+        // not handled the cut yet.
+        match next_frame_where(&mut foll_r, "the barrier query", |f| {
+            !matches!(f, ReplFrame::Heartbeat(_) | ReplFrame::Offsets(_))
+        })
+        .await
+        {
+            ReplFrame::LeoQuery(q) => assert_eq!(q.candidate_epoch, None),
+            other => panic!("expected the LeoQuery behind the Truncate, got {other:?}"),
+        }
+
+        // Y at 3 on the leader, in its own term.
+        leader
+            .partition
+            .append_batch_async(one_record_batch(TEST_EPOCH))
+            .await
+            .unwrap();
+        assert_eq!(leader.log_end_offset(), 4);
+        // The follower's timer acks its old tail before it handles the cut.
+        let registered_at = leader.follower_state("f1").expect("registered").last_ack_at;
+        write_frame(&mut foll_w, &ReplFrame::Ack(ack(4, TEST_EPOCH - 1)))
+            .await
+            .unwrap();
+        let counted = || leader.follower_state("f1").map(|f| (f.leo, f.fence));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while leader
+            .follower_state("f1")
+            .is_some_and(|f| f.last_ack_at == registered_at)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the leader never read the follower's ack"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let leader3 = leader.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            leader3.await_acks_blocking(4, 2, Duration::from_millis(300))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            outcome.acked_nodes, 1,
+            "an ack of the old tail made Y look like two copies"
+        );
+        assert_eq!(counted(), Some((3, Some(3))));
+        assert!(
+            leader.committed_offset() < 4,
+            "committed moved to {} on an unconfirmed ack",
+            leader.committed_offset()
+        );
+        assert_eq!(
+            leader.transfer_progress("f1"),
+            None,
+            "a transfer to a follower that has not confirmed the cut"
+        );
+
+        // The follower handles the cut and answers the query, in order.
+        write_frame(
+            &mut foll_w,
+            &ReplFrame::LeoReply(cut_confirmation(3, TEST_EPOCH, TEST_EPOCH - 1)),
+        )
+        .await
+        .unwrap();
+        // Y reaches the follower, which acknowledges it.
+        match next_frame_where(&mut foll_r, "Y", |f| matches!(f, ReplFrame::Batch { .. })).await {
+            ReplFrame::Batch { header, .. } => assert_eq!(header.base_offset, 3),
+            other => panic!("expected Batch, got {other:?}"),
+        }
+        write_frame(&mut foll_w, &ReplFrame::Ack(ack(4, TEST_EPOCH)))
+            .await
+            .unwrap();
+        let leader4 = leader.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            leader4.await_acks_blocking(4, 2, Duration::from_secs(5))
+        })
+        .await
+        .unwrap();
+        assert_eq!(outcome.acked_nodes, 2, "{outcome:?}");
+        assert_eq!(leader.committed_offset(), 4);
+        assert_eq!(leader.transfer_progress("f1").map(|p| p.0), Some(4));
+
+        drop(foll_r);
+        drop(foll_w);
+        let _ = stream.await;
+    }
+
+    /// B3: an answer naming another leader epoch does not confirm the cut -
+    /// that follower follows someone else and its acks stay capped.
+    #[tokio::test]
+    async fn a_cut_answered_under_another_epoch_stays_fenced() {
+        let part = temp_partition("cut-other-epoch");
+        part.set_hw_tracking(HwTracking::Manual);
+        for _ in 0..3 {
+            part.append_batch_async(one_record_batch(TEST_EPOCH))
+                .await
+                .unwrap();
+        }
+        let leader = make_leader(part, &["leader", "f1"], Acks::Quorum, fast_config());
+        leader.register_follower_fenced("f1", 5, 0, Some(2));
+        assert_eq!(leader.follower_state("f1").map(|f| f.leo), Some(2));
+        leader.record_ack("f1", &ack(3, TEST_EPOCH), 0);
+        assert_eq!(leader.follower_state("f1").map(|f| f.leo), Some(2));
+        assert_eq!(leader.follower_state("f1").and_then(|f| f.log_epoch), None);
+        assert!(!leader.confirm_cut("f1", &cut_confirmation(2, TEST_EPOCH + 1, TEST_EPOCH)));
+        assert_eq!(leader.follower_state("f1").and_then(|f| f.fence), Some(2));
+        assert!(leader.confirm_cut("f1", &cut_confirmation(2, TEST_EPOCH, TEST_EPOCH)));
+        leader.record_ack("f1", &ack(3, TEST_EPOCH), 0);
+        assert_eq!(leader.follower_state("f1").map(|f| f.leo), Some(3));
+        // A later cut on the running stream fences again, and lowers what
+        // was counted.
+        leader.fence_follower("f1", 1);
+        let state = leader.follower_state("f1").expect("follower");
+        assert_eq!(
+            (state.leo, state.fence, state.log_epoch),
+            (1, Some(1), None)
+        );
     }
 
     /// `acks=all` over an ISR shrunk to the leader alone must not let `hw`

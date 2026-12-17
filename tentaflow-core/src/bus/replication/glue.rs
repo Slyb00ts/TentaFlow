@@ -178,6 +178,15 @@ pub trait PartitionProvider: Send + Sync {
     /// unknown to this node at spawn time - the caller falls back to
     /// `Acks::Quorum` (PLAN §7.1's own default for RF > 1).
     fn topic_acks(&self, org: &str, topic: &str) -> Option<Acks>;
+    /// R3: the topic's write rule (`TopicConfig::write_rule`); the leader's
+    /// copies floor starts from it, and every publish sets it again. `None`
+    /// when the topic is unknown here (and from a provider that does not
+    /// know rules): the floor then starts at none and the first publish sets
+    /// it.
+    fn topic_write_rule(&self, org: &str, topic: &str) -> Option<crate::bus::topics::WriteRule> {
+        let _ = (org, topic);
+        None
+    }
 }
 
 // ===== Leader-side glue ======================================================
@@ -348,6 +357,9 @@ impl GlueLeaderFactory {
             self.config.clone(),
             Arc::clone(&self.metrics),
         ));
+        if let Some(rule) = provider.topic_write_rule(&assignment.org_id, &assignment.topic) {
+            leader.set_copies_floor(rule.copies_floor(assignment.replicas.len()));
+        }
 
         // Two fsyncs: off the async task, and beside the stamp rather than in
         // front of the first dial (`seed_shrink_base` says why the short
@@ -842,13 +854,20 @@ impl LeaderHandle for GlueLeaderHandle {
             .map(|state| state.last_ack_at.elapsed())
     }
 
+    fn set_copies_floor(&self, copies: u32) {
+        self.0.leader.set_copies_floor(copies);
+    }
+
     fn replica_progress(&self, node_id: &str) -> Option<ReplicaProgress> {
+        // B3: a replica that has not confirmed a cut has no known position
+        // (`PartitionLeader::transfer_progress`), so a transfer to it is
+        // refused until it does.
         self.0
             .leader
-            .follower_state(node_id)
-            .map(|state| ReplicaProgress {
-                leo: state.leo,
-                in_flight_bytes: state.lag_bytes,
+            .transfer_progress(node_id)
+            .map(|(leo, in_flight_bytes)| ReplicaProgress {
+                leo,
+                in_flight_bytes,
             })
     }
 
@@ -1378,6 +1397,10 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
             match &exit {
                 Ok(FollowerExit::LeaseExpired) => {
                     task_lease_expired.store(true, Ordering::SeqCst);
+                    tracing::info!(
+                        leader = %node_id,
+                        "replication: follower stream ended: nothing came from the leader within its lease"
+                    );
                 }
                 Ok(FollowerExit::HelloRejected { reject, .. }) => {
                     // Surfaced via `FollowerRunner::last_hello_reject` for
@@ -1385,7 +1408,9 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                     // rejected Hello's own epoch tells the manager whether
                     // its own claim is now stale).
                     *task_last_reject.lock() = Some(reject.clone());
-                    tracing::debug!(
+                    // `info`: why a copy stopped following is what an
+                    // operator reads when its in-sync set shrinks (O-3).
+                    tracing::info!(
                         leader = %node_id,
                         reject = ?reject,
                         "replication: follower stream rejected the leader's Hello"
@@ -1417,8 +1442,13 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                     task_lease_expired.store(true, Ordering::SeqCst);
                     tracing::warn!(leader = %node_id, error = %e, "replication: follower stream error");
                 }
+                // A deleted topic ends its streams on purpose; every other
+                // end is a reason this copy stopped following (O-3).
+                Ok(FollowerExit::Detached) => {
+                    tracing::debug!(leader = %node_id, "replication: follower stream ended: partition detached");
+                }
                 Ok(other) => {
-                    tracing::debug!(leader = %node_id, exit = ?other, "replication: follower stream ended");
+                    tracing::info!(leader = %node_id, exit = ?other, "replication: follower stream ended");
                 }
             }
         });

@@ -1400,6 +1400,14 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
         ),
         (225, "s3_instance_keys", MigrationStep::Sql(S3_INSTANCE_KEYS)),
+        // 226-231 are held by work not on this branch (226-229 and the S3
+        // track's 230-231); this number was assigned to the replication
+        // round two. The ladder stays non-contiguous until they land.
+        (
+            232,
+            "bus_topic_ack_guarantee",
+            MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
+        ),
     ]
 }
 
@@ -2402,6 +2410,18 @@ CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
 const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
 ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
     CHECK(compliance_archive IN (0,1));
+"#;
+
+/// v232 - what a publish to a TentaBus topic needs beyond its `acks` level
+/// (owner decision R3, 17.12.2026). `majority`: success only once a majority
+/// of every replica the topic is configured with holds the record, never
+/// fewer because the in-sync set shrank - the default for every topic,
+/// existing ones included. `available`: the earlier rule, where at two
+/// replicas a lone leader may acknowledge (a write that can be lost when the
+/// nodes reconnect after a network split).
+const BUS_TOPIC_ACK_GUARANTEE: &str = r#"
+ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
+    CHECK(ack_guarantee IN ('majority','available'));
 "#;
 
 /// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md

@@ -68,8 +68,8 @@ use tentaflow_protocol::{
     BusHeaderWire, BusLagSampleWire, BusLeaderBlockerWire, BusLeaderLoadWire,
     BusLeaderMoveResultWire, BusLeaderMoveWire, BusMessagePreviewWire, BusMessagesBrowseResultWire,
     BusOffsetResetMode, BusPartitionInfoWire, BusPartitionOffsetWire, BusPartitionReplicaWire,
-    BusPayload, BusQuotaWire, BusReplicaLagWire, BusReplicaNodeWire, BusSchemaSubjectWire,
-    BusSchemaVersionWire, BusSubjectWire, BusTopicAccessWire,
+    BusPayload, BusQuotaWire, BusReplicaLagWire, BusReplicaNodeWire, BusReplicationStatusWire,
+    BusSchemaSubjectWire, BusSchemaVersionWire, BusSubjectWire, BusTopicAccessWire,
     BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
     BusTopicSummaryWire, MessageBody, ProtocolError, ProtocolErrorCode,
 };
@@ -763,6 +763,11 @@ fn topic_options_from_wire(w: BusTopicOptionsWire) -> Result<topics::TopicOption
         content_type: w.content_type,
         replication_factor: w.replication_factor,
         acks: parse_opt("acks", w.acks, topics::Acks::parse)?,
+        ack_guarantee: parse_opt(
+            "ack_guarantee",
+            w.ack_guarantee,
+            topics::AckGuarantee::parse,
+        )?,
         durability: parse_opt(
             "durability",
             durability_wire,
@@ -819,6 +824,7 @@ fn topic_config_to_wire(cfg: &topics::TopicConfig, labels: &SubjectLabels) -> Bu
         content_type: cfg.content_type.clone(),
         replication_factor: cfg.replication_factor,
         acks: cfg.acks.as_str().to_string(),
+        ack_guarantee: cfg.ack_guarantee.as_str().to_string(),
         durability: cfg.durability.to_wire_string(),
         durability_class: cfg.durability_class().as_str().to_string(),
         durability_explicit: cfg.durability_explicit(),
@@ -5348,7 +5354,55 @@ fn unavailable_reason_str(r: UnavailableReason) -> &'static str {
     }
 }
 
-fn partition_replica_wire(p: &PartitionReplicaInfo) -> BusPartitionReplicaWire {
+/// Whether bus replication runs on this node for the engine `svc`: the
+/// coordinator is installed (`up`), the configured mesh did not start
+/// (`mesh_failed`, B1), the mesh runs and this instance's replication did not
+/// start (`init_failed`, B2), it is still coming up (`starting`), or no mesh
+/// is configured (`standalone`).
+fn replication_status_wire(svc: &bus::BusService) -> BusReplicationStatusWire {
+    use crate::bus::replication::router::{self, MeshState};
+    if svc.replication().is_some() {
+        return BusReplicationStatusWire {
+            state: "up".to_string(),
+            ..Default::default()
+        };
+    }
+    let failed =
+        |state: &str, attempts: u32, last_error: &str, since_ms: i64| BusReplicationStatusWire {
+            state: state.to_string(),
+            failed_attempts: attempts,
+            last_error: last_error.to_string(),
+            failed_since_ms: since_ms,
+        };
+    match router::mesh_state() {
+        MeshState::Standalone => BusReplicationStatusWire {
+            state: "standalone".to_string(),
+            ..Default::default()
+        },
+        MeshState::Failed {
+            attempts,
+            last_error,
+            since_ms,
+        } => failed("mesh_failed", attempts, &last_error, since_ms),
+        MeshState::Starting | MeshState::Up => {
+            let init_failure = crate::bus::instance::BusInstanceId::parse(svc.instance_id())
+                .ok()
+                .and_then(|id| crate::bus::native::replication_init_failure(&id));
+            match init_failure {
+                Some(f) => failed("init_failed", f.attempts, &f.last_error, f.since_ms),
+                None => BusReplicationStatusWire {
+                    state: "starting".to_string(),
+                    ..Default::default()
+                },
+            }
+        }
+    }
+}
+
+fn partition_replica_wire(
+    p: &PartitionReplicaInfo,
+    configured_replicas: u32,
+) -> BusPartitionReplicaWire {
     BusPartitionReplicaWire {
         partition: p.partition,
         leader_node_id: p.leader_node_id.clone(),
@@ -5362,6 +5416,7 @@ fn partition_replica_wire(p: &PartitionReplicaInfo) -> BusPartitionReplicaWire {
             .unavailable_reason
             .map(|r| unavailable_reason_str(r).to_string()),
         preferred_leader_node_id: p.replicas.first().cloned(),
+        configured_replicas,
     }
 }
 
@@ -5630,16 +5685,37 @@ async fn replica_list_v1(
                     ..replica_node_wire(n)
                 })
                 .collect();
+            // R1: the replication factor each topic is configured with, so a
+            // partition placed on fewer nodes shows as short of copies.
+            let mut configured: std::collections::HashMap<String, u32> =
+                std::collections::HashMap::new();
             let partitions: Vec<BusPartitionReplicaWire> = snapshot
                 .partitions
                 .iter()
                 .filter(|p| svc.topic_access(&bctx_for_snapshot, &p.topic).0)
-                .map(partition_replica_wire)
+                .map(|p| {
+                    let rf = *configured.entry(p.topic.clone()).or_insert_with(|| {
+                        topics::get_topic(
+                            &db_for_snapshot,
+                            svc.instance_id(),
+                            &org_id_for_snapshot,
+                            &p.topic,
+                        )
+                        .ok()
+                        .flatten()
+                        .map(|cfg| cfg.replication_factor)
+                        .unwrap_or(0)
+                    });
+                    partition_replica_wire(p, rf)
+                })
                 .collect();
             return Ok((nodes, partitions));
         }
         // Honest RF=1 fallback (module doc above): this node is the sole
-        // replica for every partition of every topic in scope.
+        // replica for every partition of every topic in scope - unless its
+        // coordinator is still awaited (a configured mesh that is not up):
+        // then nothing is led here, and every partition says why (B1).
+        let awaiting = svc.awaits_replication();
         let env = crate::services::environment::get_node_environment(&db_for_snapshot);
         let topics_in_scope: Vec<topics::TopicConfig> = match &topic_for_snapshot {
             Some(name) => topics::get_topic(
@@ -5674,15 +5750,18 @@ async fn replica_list_v1(
                     .map_err(map_bus_error)?;
                 partitions_wire.push(BusPartitionReplicaWire {
                     partition,
-                    leader_node_id: Some(local_node_id_for_snapshot.clone()),
+                    leader_node_id: (!awaiting).then(|| local_node_id_for_snapshot.clone()),
                     leader_epoch: 0,
                     replicas: vec![local_node_id_for_snapshot.clone()],
                     isr: vec![local_node_id_for_snapshot.clone()],
                     lagging: Vec::new(),
                     high_watermark: stats.high_watermark,
                     log_end_offset: stats.high_watermark,
-                    unavailable_reason: None,
+                    unavailable_reason: awaiting.then(|| "replication_not_started".to_string()),
                     preferred_leader_node_id: Some(local_node_id_for_snapshot.clone()),
+                    // Configured beyond this node while it waits for the
+                    // rest of its mesh; one copy on a single node.
+                    configured_replicas: if awaiting { cfg.replication_factor } else { 1 },
                 });
             }
         }
@@ -5696,7 +5775,8 @@ async fn replica_list_v1(
             is_local: true,
             reachable: true,
             last_heartbeat_ms_ago: Some(0),
-            leader_count: partition_count,
+            // Nothing is led here while the coordinator is awaited.
+            leader_count: if awaiting { 0 } else { partition_count },
             follower_count: 0,
             isr_count: partition_count,
             forward_capable: true,
@@ -5726,10 +5806,12 @@ async fn replica_list_v1(
         .await?
     };
 
+    let replication = Some(replication_status_wire(&g.svc));
     Ok(BusPayload::ReplicaListResponse {
         nodes,
         partitions,
         failovers,
+        replication,
     })
 }
 

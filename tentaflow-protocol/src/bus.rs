@@ -123,6 +123,12 @@ pub struct BusTopicOptionsWire {
     /// `Some("")` clears it on update.
     #[serde(default)]
     pub description: Option<String>,
+    /// What a publish needs beyond `acks`: 'majority' (a majority of every
+    /// configured replica, the default) | 'available' (the earlier rule, a
+    /// lone leader may acknowledge at two replicas). Absent: the default on
+    /// create, unchanged on update. Appended; a server before it ignores it.
+    #[serde(default)]
+    pub ack_guarantee: Option<String>,
 }
 
 /// Full topic config as read back after create/update/detail - mirrors
@@ -184,6 +190,10 @@ pub struct BusTopicConfigWire {
     /// key's name). `None` when the author is unknown to this node.
     #[serde(default)]
     pub created_by_label: Option<String>,
+    /// 'majority' | 'available' (`BusTopicOptionsWire::ack_guarantee`).
+    /// Empty from a server before it, whose leaders apply the earlier rule.
+    #[serde(default)]
+    pub ack_guarantee: String,
 }
 
 /// One row of `TopicListResponse`. Deliberately narrower than
@@ -1320,6 +1330,32 @@ pub struct BusPartitionReplicaWire {
     /// and from a peer that does not report it. Appended.
     #[serde(default)]
     pub preferred_leader_node_id: Option<String>,
+    /// The replication factor the topic is configured with: a partition with
+    /// fewer `replicas` has fewer copies than wanted (it was placed while
+    /// nodes were out of reach). `0` from a peer that does not report it.
+    /// Appended.
+    #[serde(default)]
+    pub configured_replicas: u32,
+}
+
+/// Whether bus replication runs on the answering node (`ReplicaListResponse::
+/// replication`). A node whose mesh is configured keeps its replicated
+/// partitions unavailable until it does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusReplicationStatusWire {
+    /// `"standalone"` (no mesh configured: the node serves alone),
+    /// `"starting"` (the mesh is coming up), `"up"` (replication runs),
+    /// `"mesh_failed"` (the configured mesh did not start; retried) or
+    /// `"init_failed"` (the mesh runs, the replication of this instance did
+    /// not start; retried).
+    pub state: String,
+    /// Failed attempts so far, `0` unless a `*_failed` state.
+    pub failed_attempts: u32,
+    /// The last failure, empty unless a `*_failed` state.
+    pub last_error: String,
+    /// When the failures began (ms since the epoch), `0` unless a
+    /// `*_failed` state.
+    pub failed_since_ms: i64,
 }
 
 /// One failover event (M06 timeline) - sourced from `audit_log`'s
@@ -1719,6 +1755,10 @@ pub enum BusPayload {
         nodes: Vec<BusReplicaNodeWire>,
         partitions: Vec<BusPartitionReplicaWire>,
         failovers: Vec<BusFailoverEventWire>,
+        /// Whether replication runs on the answering node; `None` from a
+        /// node that does not report it. Appended.
+        #[serde(default)]
+        replication: Option<BusReplicationStatusWire>,
     },
 
     // ===== M2 replication (PLAN-M2 §1f) - `#[policy(Admin)]` (site admin

@@ -433,6 +433,14 @@ pub(crate) struct BusMetricsRollup {
     /// when it timed none.
     publish_latency_p95_us: u64,
     consume_latency_p95_us: u64,
+    /// R1: partitions this node leads that hold fewer copies than their topic
+    /// is configured with (placed while nodes were out of reach).
+    under_replicated_partitions: u64,
+    /// B1/B2: `1` while this instance's replicated partitions are refused
+    /// because its mesh is configured and its coordinator is not installed
+    /// (the mesh or the replication start failed and is retried, or is still
+    /// coming up), else `0`.
+    replication_unavailable: u64,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -496,6 +504,7 @@ pub(crate) fn collect_instance_bus_metrics(
             &[TrafficKind::Consume, TrafficKind::Fetch],
             Some(svc.instance_id()),
         ),
+        replication_unavailable: u64::from(svc.awaits_replication()),
         ..Default::default()
     };
 
@@ -516,9 +525,25 @@ pub(crate) fn collect_instance_bus_metrics(
         // exist.
         let mut hw_by_org_topic = HighWatermarksByOrgTopic::new();
 
+        let mut under_replicated = 0u64;
         for org in &orgs {
             let snapshot = coordinator.snapshot(org, None);
+            let configured: std::collections::HashMap<String, u32> =
+                crate::bus::topics::list_topics(db, svc.instance_id(), org)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|cfg| (cfg.name, cfg.replication_factor))
+                    .collect();
             for p in &snapshot.partitions {
+                // Counted where the partition is led, so a sum across the
+                // nodes counts it once.
+                if led_here(p, &snapshot.nodes)
+                    && configured
+                        .get(&p.topic)
+                        .is_some_and(|rf| p.replicas.len() < *rf as usize)
+                {
+                    under_replicated += 1;
+                }
                 let isr_len = p.isr.len() as u64;
                 isr_min = Some(isr_min.map_or(isr_len, |m| m.min(isr_len)));
                 leader_epoch_max = leader_epoch_max.max(p.leader_epoch as u64);
@@ -547,6 +572,7 @@ pub(crate) fn collect_instance_bus_metrics(
             }
         }
 
+        rollup.under_replicated_partitions = under_replicated;
         rollup.isr_size_min = isr_min.unwrap_or(0);
         rollup.isr_shrink_total = coordinator.isr_shrink_total();
         rollup.leader_epoch_max = leader_epoch_max;
@@ -1128,6 +1154,18 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             "tentaflow_bus_consume_latency_p95_us",
             instance,
             rollup.consume_latency_p95_us,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_under_replicated_partitions",
+            instance,
+            rollup.under_replicated_partitions,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_replication_unavailable",
+            instance,
+            rollup.replication_unavailable,
         );
         // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
         for (name, value) in bridge_metric_values(&rollup.bridges) {

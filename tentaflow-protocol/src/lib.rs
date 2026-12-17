@@ -69,9 +69,9 @@ pub use bus::{
     BusLeaderMoveResultWire, BusLeaderMoveWire, BusMessagePreviewWire, BusMessagesBrowseResultWire,
     BusOffsetResetMode, BusPartitionInfoWire, BusPartitionOffsetWire, BusPartitionReplicaWire,
     BusPayload, BusQuotaWire, BusRecordSchemaWire, BusReplicaLagWire, BusReplicaNodeWire,
-    BusSchemaSubjectWire, BusSchemaVersionWire, BusStatsSnapshotWire, BusSubjectWire,
-    BusTopicAccessWire, BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
-    BusTopicStatsWire, BusTopicSummaryWire,
+    BusReplicationStatusWire, BusSchemaSubjectWire, BusSchemaVersionWire, BusStatsSnapshotWire,
+    BusSubjectWire, BusTopicAccessWire, BusTopicConfigWire, BusTopicDlqSeriesWire,
+    BusTopicOptionsWire, BusTopicStatsWire, BusTopicSummaryWire,
 };
 pub use bus::{
     BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeCursorResetWire, BusBridgeDetailWire,
