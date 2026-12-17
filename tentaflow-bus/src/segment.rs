@@ -9,7 +9,10 @@
 // reader on the same fd - or this same struct used from a single writer
 // thread that never seeks - cannot race a cursor. Recovery only rescans the
 // *active* (last) segment: earlier segments were sealed by a clean roll
-// (fsynced, closed) and PLAN treats them as trustworthy without a scan.
+// (fsynced, closed) and PLAN treats them as trustworthy without a scan. A
+// sealed segment is changed only by a rewrite that drops records
+// (`Partition::rewrite_sealed_segment`), which replaces its log and offset
+// index whole through `.cleaned`/`.swap` siblings (`settle_rewrites`).
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -28,6 +31,235 @@ pub fn offset_index_path(dir: &Path, base_offset: u64) -> PathBuf {
 
 pub fn time_index_path(dir: &Path, base_offset: u64) -> PathBuf {
     dir.join(format!("{base_offset:020}.tidx"))
+}
+
+/// Name suffix of a rewritten segment file still being written: whatever
+/// carries it is discarded on open (`settle_rewrites`).
+const REWRITE_CLEANED: &str = ".cleaned";
+/// Name suffix of a rewritten segment file that is complete and durable.
+/// The log reaching `<base>.log.swap` is the rewrite's commit point: from
+/// then on an open finishes the swap instead of discarding it.
+const REWRITE_SWAP: &str = ".swap";
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Where a rewrite of `path` (a segment's `.log` or `.oidx`) is written.
+pub(crate) fn cleaned_path(path: &Path) -> PathBuf {
+    with_suffix(path, REWRITE_CLEANED)
+}
+
+/// Where a written rewrite of `path` waits to replace it.
+pub(crate) fn swap_path(path: &Path) -> PathBuf {
+    with_suffix(path, REWRITE_SWAP)
+}
+
+fn remove_if_present(path: &Path) -> Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(BusError::io(path, e)),
+    }
+}
+
+fn rename(from: &Path, to: &Path) -> Result<()> {
+    std::fs::rename(from, to).map_err(|e| BusError::io(from, e))
+}
+
+/// The durable steps of a segment rewrite, in the order they happen.
+/// `Committed` is the commit point: an interruption before it leaves the
+/// old segment, one after it the rewritten one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RewriteStep {
+    /// Log and offset index written and fsynced under `.cleaned` names.
+    Cleaned,
+    /// Index renamed to `.oidx.swap`.
+    IndexStaged,
+    /// Log renamed to `.log.swap` and the rename made durable.
+    Committed,
+    /// Index renamed over the old one.
+    IndexInstalled,
+    /// Log renamed over the old one.
+    LogInstalled,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The step after which a rewrite on this thread stops dead, leaving
+    /// the directory as a process killed right there would.
+    pub(crate) static INTERRUPT_REWRITE_AFTER: std::cell::Cell<Option<RewriteStep>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn rewrite_interrupted(step: RewriteStep) -> Option<BusError> {
+    INTERRUPT_REWRITE_AFTER
+        .with(|at| at.get() == Some(step))
+        .then(|| BusError::io(PathBuf::new(), std::io::Error::other("rewrite interrupted")))
+}
+
+#[cfg(not(test))]
+pub(crate) fn rewrite_interrupted(_step: RewriteStep) -> Option<BusError> {
+    None
+}
+
+/// Moves a rewrite of segment `base_offset`, written and fsynced under its
+/// `.cleaned` names, into place: the index is staged as `.oidx.swap`, the
+/// log renamed to `.log.swap` (the commit point), then both replace the old
+/// files (`finish_rewrite`). Each rename of the index is made durable
+/// before the log's: renames left to the filesystem may reach the disk in
+/// any order, and a log that got there alone would meet the old index. An
+/// earlier rewrite of the segment still waiting to be moved into place goes
+/// in first, or this one's staged index would pair with that one's log.
+/// A failure before the commit point removes the rewrite and returns the
+/// error, leaving the segment as it was. After it the rewrite stands: a
+/// failure to finish is only logged, and the next open (`settle_rewrites`),
+/// or a truncate reopening the segment for writing, finishes it.
+pub(crate) fn install_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
+    let log = log_path(dir, base_offset);
+    let oidx = offset_index_path(dir, base_offset);
+    let abandon = |err: BusError| {
+        if let Err(e) = discard_rewrite(dir, base_offset) {
+            tracing::warn!(
+                path = %log.display(), error = %e,
+                "failed to remove an abandoned segment rewrite; the next open removes it"
+            );
+        }
+        err
+    };
+    if let Err(e) = finish_rewrite(dir, base_offset) {
+        // Only this rewrite's files go: the earlier one stands.
+        for path in [&log, &oidx] {
+            let _ = remove_if_present(&cleaned_path(path));
+        }
+        return Err(e);
+    }
+    rename(&cleaned_path(&oidx), &swap_path(&oidx))
+        .and_then(|()| fsync_dir(dir))
+        .map_err(abandon)?;
+    if let Some(interrupted) = rewrite_interrupted(RewriteStep::IndexStaged) {
+        return Err(interrupted);
+    }
+    rename(&cleaned_path(&log), &swap_path(&log))
+        .and_then(|()| fsync_dir(dir))
+        .map_err(abandon)?;
+    if let Some(interrupted) = rewrite_interrupted(RewriteStep::Committed) {
+        return Err(interrupted);
+    }
+    if let Err(e) = finish_rewrite(dir, base_offset) {
+        tracing::warn!(
+            path = %log.display(), error = %e,
+            "segment rewrite committed but not yet moved into place; the next open finishes it"
+        );
+    }
+    Ok(())
+}
+
+/// Finishes a committed rewrite of segment `base_offset`, if one is waiting:
+/// its index and then its log replace the old ones. `Ok(false)` when no
+/// rewrite reached its commit point. Idempotent, so an open repeats it
+/// after a crash at any point in here. Index first, durably: until the log
+/// moves, `<base>.log.swap` still marks the swap as unfinished, so a crash
+/// between the two renames finishes on the next open instead of pairing the
+/// new index with the old log for good.
+pub(crate) fn finish_rewrite(dir: &Path, base_offset: u64) -> Result<bool> {
+    let log = log_path(dir, base_offset);
+    let log_swap = swap_path(&log);
+    if !log_swap.exists() {
+        return Ok(false);
+    }
+    let oidx = offset_index_path(dir, base_offset);
+    let oidx_swap = swap_path(&oidx);
+    if oidx_swap.exists() {
+        rename(&oidx_swap, &oidx)?;
+        fsync_dir(dir)?;
+    }
+    if let Some(interrupted) = rewrite_interrupted(RewriteStep::IndexInstalled) {
+        return Err(interrupted);
+    }
+    rename(&log_swap, &log)?;
+    if let Some(interrupted) = rewrite_interrupted(RewriteStep::LogInstalled) {
+        return Err(interrupted);
+    }
+    fsync_dir(dir)?;
+    Ok(true)
+}
+
+/// Removes every file a rewrite of segment `base_offset` may have left,
+/// committed or not, durably when there was any. For a segment that is
+/// being deleted: a leftover `<base>.log.swap` would otherwise bring the
+/// deleted segment back on the next open.
+pub(crate) fn discard_rewrite(dir: &Path, base_offset: u64) -> Result<()> {
+    let mut removed_any = false;
+    for path in [
+        log_path(dir, base_offset),
+        offset_index_path(dir, base_offset),
+    ] {
+        removed_any |= remove_if_present(&cleaned_path(&path))?;
+        removed_any |= remove_if_present(&swap_path(&path))?;
+    }
+    if removed_any {
+        fsync_dir(dir)?;
+    }
+    Ok(())
+}
+
+/// Brings every interrupted segment rewrite in `dir` to one end before the
+/// partition reads any segment (`Partition::open`): a rewrite whose log
+/// reached `<base>.log.swap` was committed and is finished
+/// (`finish_rewrite`); anything less - a `.cleaned` file, or an index staged
+/// as `.oidx.swap` without its log - never was, and is removed, leaving the
+/// segment as it was before the rewrite began.
+pub(crate) fn settle_rewrites(dir: &Path) -> Result<()> {
+    let mut committed = Vec::new();
+    let mut abandoned = Vec::new();
+    let rd = std::fs::read_dir(dir).map_err(|e| BusError::io(dir, e))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| BusError::io(dir, e))?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some(stem) = name.strip_suffix(".log.swap") {
+            if let Ok(base_offset) = stem.parse::<u64>() {
+                committed.push(base_offset);
+            }
+        } else if name.ends_with(REWRITE_CLEANED) || name.ends_with(".oidx.swap") {
+            abandoned.push(path);
+        }
+    }
+    for &base_offset in &committed {
+        tracing::warn!(
+            path = %log_path(dir, base_offset).display(),
+            "finishing a segment rewrite interrupted after its commit point"
+        );
+        finish_rewrite(dir, base_offset)?;
+    }
+    let mut removed_any = false;
+    for path in abandoned {
+        // The index a committed rewrite staged was just moved into place.
+        let staged_for_committed = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".oidx.swap"))
+            .and_then(|stem| stem.parse::<u64>().ok())
+            .is_some_and(|base| committed.contains(&base));
+        if staged_for_committed {
+            continue;
+        }
+        tracing::warn!(
+            path = %path.display(),
+            "discarding a segment rewrite interrupted before its commit point"
+        );
+        removed_any |= remove_if_present(&path)?;
+    }
+    if removed_any {
+        fsync_dir(dir)?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -248,7 +480,7 @@ pub fn scan_truncate_boundary(
             Ok(h) => h,
             Err(_) => break,
         };
-        if header.base_offset != expected_offset {
+        if header.base_offset != expected_offset || header.check_offsets().is_err() {
             break;
         }
         let total = BATCH_HEADER_LEN as u64 + header.body_len as u64;
@@ -258,7 +490,10 @@ pub fn scan_truncate_boundary(
         if header.next_offset() > target_offset {
             // This batch (and everything after it) is past the cut -
             // stop *before* including it, even though its own
-            // `base_offset` may still be `< target_offset`.
+            // `base_offset` may still be `< target_offset`. A compacted
+            // batch is cut by the offsets it spans, not by the records it
+            // still holds: one whose remaining records all lie below
+            // `target_offset` but whose span reaches past it goes whole.
             break;
         }
         let mut body_buf = vec![0u8; header.body_len as usize];
@@ -428,7 +663,10 @@ impl Segment {
     /// `header.base_offset == expected`, then advances `expected` to that
     /// batch's `next_offset()` - turning an unprotected header into a
     /// self-validating chain and stopping recovery exactly where a
-    /// corrupted-but-CRC-valid batch would otherwise start.
+    /// corrupted-but-CRC-valid batch would otherwise start. A compacted
+    /// batch (`MAGIC_COMPACTED`) advances the chain by the offsets it spans,
+    /// not by the records it still holds, so a segment whose tail was
+    /// truncated back into a rewritten region recovers like any other.
     ///
     /// Returns the recovered segment plus every batch found intact, so the
     /// caller can rebuild that segment's sparse index from the scan instead
@@ -471,6 +709,9 @@ impl Segment {
             if crc32c::crc32c(&body_buf) != header.crc32c {
                 break; // header landed intact, body is torn/corrupt
             }
+            // A whole batch whose count does not fit its span: refused for
+            // the same reason as the chain break below.
+            header.check_offsets()?;
             if header.base_offset != expected_offset {
                 // A whole, checksummed batch at the wrong offset is not a
                 // torn write, and cutting the file back here would silently

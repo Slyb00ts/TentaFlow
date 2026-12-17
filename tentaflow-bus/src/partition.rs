@@ -89,13 +89,14 @@ use parking_lot::{Mutex, RwLock};
 use std::sync::mpsc as std_mpsc;
 use tokio::sync::oneshot;
 
-use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN};
+use crate::batch::{BatchHeader, BatchView, RecordView, BATCH_HEADER_LEN};
 use crate::epochs::{read_epochs, write_epochs, EpochTable};
 use crate::error::{BusError, Result};
 use crate::index::{
-    floor_offset, floor_time, OffsetEntry, OffsetIndex, SharedEntries, TimeEntry, TimeIndex,
+    floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
+    TimeEntry, TimeIndex,
 };
-use crate::segment::{self, RollPolicy, Segment};
+use crate::segment::{self, RewriteStep, RollPolicy, Segment};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -180,7 +181,8 @@ pub struct AppendResult {
 /// `Partition::append_replicated`'s `expected_base_offset` argument (or,
 /// on the wire, `ReplBatchHeader::base_offset`, PLAN-M2 §1b) must equal
 /// for the *following* batch - i.e. this batch's own
-/// `base_offset + record_count`.
+/// `BatchHeader::next_offset()`. `record_count` is the records the batch
+/// holds, fewer than the offsets it spans in a compacted batch.
 #[derive(Debug, Clone)]
 pub struct RawBatch {
     pub base_offset: u64,
@@ -192,13 +194,26 @@ pub struct RawBatch {
 /// One sealed (rolled, immutable) segment's retention-relevant facts,
 /// returned by `Partition::sealed_segments` (M1 retention.rs, PLAN §2.5).
 /// Age is deliberately NOT tracked here - the caller derives it from
-/// `log_path`'s filesystem mtime, since a rolled segment is never written
-/// to again and its mtime is exactly the time its last batch landed.
+/// `log_path`'s filesystem mtime, since a rolled segment is never appended
+/// to again and a rewrite (`Partition::rewrite_sealed_segment`) keeps the
+/// mtime, so it is exactly the time its last batch landed.
 #[derive(Debug, Clone)]
 pub struct SealedSegmentInfo {
     pub base_offset: u64,
     pub len: u64,
     pub log_path: PathBuf,
+}
+
+/// What one `Partition::rewrite_sealed_segment` call removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewriteOutcome {
+    /// Records the filter rejected, now gone from the segment.
+    pub removed_records: u64,
+    /// The segment's log size in bytes before the rewrite.
+    pub len_before: u64,
+    /// The segment's log size in bytes after it (`len_before` when nothing
+    /// was removed and nothing was written).
+    pub len_after: u64,
 }
 
 /// One command on the writer thread's channel (M2, PLAN-M2 §1a). `Append`
@@ -686,6 +701,13 @@ fn append_one(
             // `BatchHeader::decode`'s own length check instead of
             // panicking at the slice expression itself.
             let header = BatchHeader::decode(&batch)?;
+            // Gaps are made only by `rewrite_sealed_segment`, in sealed
+            // segments: a local write is always contiguous, and one that
+            // claims otherwise would hand out offsets no record holds.
+            if header.is_compacted() {
+                return Err(BusError::BadMagic(header.magic_version));
+            }
+            header.check_offsets()?;
             // A write admitted as leader of `epoch` lands only while this
             // partition still recognizes that term. A newer leader's Hello
             // or a step-down raised it meanwhile: the write would sit in a
@@ -719,7 +741,10 @@ fn append_one(
             leader_epoch,
             record_epoch,
         } => {
+            // A compacted batch is accepted here: a leader that rewrote a
+            // sealed segment feeds it as it now is to a follower catching up.
             let header = BatchHeader::decode(&batch)?;
+            header.check_offsets()?;
             if header.base_offset != base_offset {
                 return Err(BusError::OffsetMismatch {
                     expected: base_offset,
@@ -805,7 +830,7 @@ fn append_one(
         return Err(e);
     }
 
-    let next_offset = base_offset + header.record_count as u64;
+    let next_offset = base_offset + header.offset_span();
     let desc = Arc::clone(
         state
             .segments
@@ -1299,19 +1324,30 @@ fn truncate(
         .saturating_sub(1);
     let target_base = segments[target_idx].base_offset;
     let target_was_active = target_idx == segments.len() - 1;
+    if !target_was_active {
+        // The sealed segment about to be reopened for writing is read from
+        // its files below: a rewrite of it that committed but was not moved
+        // into place yet (`segment::install_rewrite`) goes in first, or the
+        // new index would meet the old log. Before anything is deleted, so
+        // a failure here leaves the log as it was.
+        segment::finish_rewrite(dir, target_base)?;
+    }
 
     // Delete every segment strictly after the target one - file, both
     // index siblings, and the live descriptor - highest `base_offset`
     // first, so a crash mid-loop never leaves a higher-numbered segment
     // on disk whose predecessor is already gone. This always includes the
     // *previous* active segment whenever `target_idx` lands on an
-    // already-sealed segment.
+    // already-sealed segment. A rewrite left beside a deleted segment goes
+    // too, before its log: a `.log.swap` would bring the segment back on
+    // the next open.
     while segments.len() > target_idx + 1 {
         let desc = segments
             .pop()
             .expect("segments.len() > target_idx + 1 checked by the loop condition");
         let _ = std::fs::remove_file(segment::offset_index_path(dir, desc.base_offset));
         let _ = std::fs::remove_file(segment::time_index_path(dir, desc.base_offset));
+        segment::discard_rewrite(dir, desc.base_offset)?;
         std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
     }
 
@@ -1413,6 +1449,141 @@ fn truncate(
     }
 
     Ok(new_leo)
+}
+
+/// A sealed segment written again under its `.cleaned` names
+/// (`write_rewrite`), durable and not yet installed.
+struct Rewritten {
+    /// The new log, kept open: the installed descriptor reads through it,
+    /// whatever name the file has by then.
+    file: File,
+    len: u64,
+    /// One entry per batch, as the writer's `.oidx` keeps them.
+    offsets: Vec<OffsetEntry>,
+    removed: u64,
+}
+
+/// Reads sealed segment `desc` batch by batch and writes it again without
+/// the records `keep` rejects: the log to `<base>.log.cleaned`, its offset
+/// index to `<base>.oidx.cleaned`, both fsynced. `None`, with nothing
+/// written, when `keep` rejects no record - the new log is only started at
+/// the first batch that changes, with everything before it copied as it is.
+/// The segment's offset chain is checked on the way, so a corrupt segment is
+/// refused rather than written again under a fresh index. Anything written
+/// is removed again if this fails.
+fn write_rewrite(
+    dir: &Path,
+    desc: &SegmentDescriptor,
+    mut keep: impl FnMut(u64, &RecordView) -> bool,
+) -> Result<Option<Rewritten>> {
+    let log_cleaned = segment::cleaned_path(&desc.log_path);
+    let oidx_cleaned = segment::cleaned_path(&segment::offset_index_path(dir, desc.base_offset));
+    let written = (|| {
+        let old = desc.reader_file()?;
+        let old_len = desc.len.load(Ordering::Acquire);
+        let mut readbuf = ReadBuf::new();
+        let mut out: Option<File> = None;
+        let mut offsets = Vec::new();
+        let mut expected = desc.base_offset;
+        let (mut pos, mut new_pos, mut removed) = (0u64, 0u64, 0u64);
+        while pos + BATCH_HEADER_LEN as u64 <= old_len {
+            let (raw, total) = readbuf.read_batch(&old, &desc.log_path, pos, old_len)?;
+            let view = BatchView::parse(raw.clone())?;
+            let header = *view.header();
+            if header.base_offset != expected {
+                return Err(BusError::SegmentOffsetMismatch {
+                    path: desc.log_path.clone(),
+                    expected_offset: expected,
+                    found_offset: header.base_offset,
+                });
+            }
+            expected = header.next_offset();
+            let offset_delta =
+                u32::try_from(header.base_offset - desc.base_offset).map_err(|_| {
+                    BusError::PositionOverflow {
+                        field: "offset_delta",
+                        pos: header.base_offset - desc.base_offset,
+                    }
+                })?;
+            let file_pos = u32::try_from(new_pos).map_err(|_| BusError::PositionOverflow {
+                field: "file_pos",
+                pos: new_pos,
+            })?;
+            offsets.push(OffsetEntry {
+                offset_delta,
+                file_pos,
+            });
+
+            let bytes = match view.retain_records(&mut keep)? {
+                Some((rewritten, lost)) => {
+                    removed += u64::from(lost);
+                    if out.is_none() {
+                        out = Some(start_rewritten_log(
+                            &log_cleaned,
+                            &old,
+                            &desc.log_path,
+                            pos,
+                        )?);
+                    }
+                    rewritten
+                }
+                None => raw,
+            };
+            if let Some(out) = &out {
+                segment::pwrite_all(out, new_pos, &bytes)
+                    .map_err(|e| BusError::io(&log_cleaned, e))?;
+            }
+            new_pos += bytes.len() as u64;
+            pos += total;
+        }
+        let Some(file) = out else {
+            return Ok(None);
+        };
+        // Retention ages a sealed segment by its log's mtime
+        // (`SealedSegmentInfo`): the new log takes the old one's, or the
+        // rewrite would restart the segment's retention clock.
+        let modified = old
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| BusError::io(&desc.log_path, e))?;
+        file.set_modified(modified)
+            .map_err(|e| BusError::io(&log_cleaned, e))?;
+        file.sync_all().map_err(|e| BusError::io(&log_cleaned, e))?;
+        write_offset_index(&oidx_cleaned, &offsets)?;
+        Ok(Some(Rewritten {
+            file,
+            len: new_pos,
+            offsets,
+            removed,
+        }))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&log_cleaned);
+        let _ = std::fs::remove_file(&oidx_cleaned);
+    }
+    written
+}
+
+/// Creates the rewritten log at `path` holding the first `prefix_len` bytes
+/// of the old one - the batches before the first one a rewrite changes,
+/// which stay byte for byte where they were.
+fn start_rewritten_log(path: &Path, old: &File, old_path: &Path, prefix_len: u64) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| BusError::io(path, e))?;
+    let mut buf = vec![0u8; READAHEAD_BYTES];
+    let mut at = 0u64;
+    while at < prefix_len {
+        let n = (prefix_len - at).min(buf.len() as u64) as usize;
+        segment::pread_exact(old, at, &mut buf[..n]).map_err(|e| BusError::io(old_path, e))?;
+        segment::pwrite_all(&file, at, &buf[..n]).map_err(|e| BusError::io(path, e))?;
+        at += n as u64;
+    }
+    Ok(file)
 }
 
 /// What `writer_loop`'s dispatch of one drained group/command decided:
@@ -1812,6 +1983,9 @@ struct PartitionInner {
     /// Serialises `next_incarnation` among the handles of this partition; they
     /// share the temporary file it writes. Other partitions are unaffected.
     incarnation_lock: parking_lot::Mutex<()>,
+    /// One `rewrite_sealed_segment` at a time: two would write the same
+    /// `.cleaned` files.
+    rewrite_lock: parking_lot::Mutex<()>,
 }
 
 /// Upper bound `Drop for PartitionInner` waits for the writer thread to
@@ -1974,6 +2148,10 @@ impl Partition {
             std::fs::TryLockError::WouldBlock => BusError::PartitionLocked { path: dir.clone() },
             std::fs::TryLockError::Error(io_err) => BusError::io(&lock_path, io_err),
         })?;
+
+        // Before any segment file is read: a sealed segment a crash caught
+        // mid-rewrite is either the old one or the rewritten one again.
+        segment::settle_rewrites(&dir)?;
 
         let base_offsets = list_segment_base_offsets(&dir)?;
         let mut segments_state: Vec<Arc<SegmentDescriptor>> = Vec::new();
@@ -2201,6 +2379,7 @@ impl Partition {
                 _lock: lock_file,
                 dir: dir.clone(),
                 incarnation_lock: parking_lot::Mutex::new(()),
+                rewrite_lock: parking_lot::Mutex::new(()),
             }),
         })
     }
@@ -2966,8 +3145,116 @@ impl Partition {
             .unwrap_or_default();
         let _ = std::fs::remove_file(segment::offset_index_path(&dir, desc.base_offset));
         let _ = std::fs::remove_file(segment::time_index_path(&dir, desc.base_offset));
+        // A committed rewrite not yet moved into place would bring the
+        // deleted segment back on the next open.
+        segment::discard_rewrite(&dir, desc.base_offset)?;
         std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
         Ok(())
+    }
+
+    /// Rewrites one sealed segment without the records `keep` rejects -
+    /// called with each record's absolute offset - so no reader, later open
+    /// or follower fetching the segment sees them again.
+    ///
+    /// Offsets do not move. Every batch stays, its kept records at their own
+    /// offsets; one that loses records becomes a compacted batch
+    /// (`batch::MAGIC_COMPACTED`) that still spans the offsets it lost, and
+    /// one that loses all of them stays as a header-only batch.
+    /// `log_end_offset`, `high_watermark`, `committed_offset` and the epoch
+    /// table are untouched, and a reader asking for a removed offset gets
+    /// the next record still present. Nothing is written when `keep` rejects
+    /// no record.
+    ///
+    /// Crash-safe: the new log and offset index are written and fsynced
+    /// beside the old ones, then committed and moved into place
+    /// (`segment::install_rewrite`); an open after a crash at any point
+    /// finds either the old segment or the rewritten one
+    /// (`segment::settle_rewrites`). The time index stays: every batch keeps
+    /// its base offset and timestamp. So does the log's mtime, which
+    /// retention reads as the segment's age (`SealedSegmentInfo`).
+    ///
+    /// The segment is read and written again on the calling thread, so a
+    /// rewrite of a whole segment never holds up appends. Only the install,
+    /// a few renames, runs under the segment-list lock that rolls, truncates
+    /// and retention deletes take too, after checking that the segment is
+    /// still the sealed one that was read - otherwise nothing changes and
+    /// `BusError::SegmentNotRewritable` comes back. A reader that took its
+    /// snapshot of the segment list before the install keeps reading the old
+    /// file. One rewrite at a time per partition.
+    pub fn rewrite_sealed_segment(
+        &self,
+        base_offset: u64,
+        keep: impl FnMut(u64, &RecordView) -> bool,
+    ) -> Result<RewriteOutcome> {
+        let state = &self.inner.state;
+        if state.detached.load(Ordering::Acquire) {
+            return Err(BusError::PartitionDetached);
+        }
+        if state.poisoned.load(Ordering::Acquire) {
+            return Err(BusError::WriterPoisoned);
+        }
+        if state.fsync_poisoned.load(Ordering::Acquire) {
+            return Err(BusError::PartitionPoisoned);
+        }
+        let _serial = self.inner.rewrite_lock.lock();
+        let dir = &self.inner.dir;
+        let desc = {
+            let segments = state.segments.read();
+            let idx = segments
+                .iter()
+                .position(|d| d.base_offset == base_offset)
+                .ok_or(BusError::SegmentNotRewritable {
+                    base_offset,
+                    reason: "not a known segment of this partition",
+                })?;
+            if idx + 1 == segments.len() {
+                return Err(BusError::SegmentNotRewritable {
+                    base_offset,
+                    reason: "refusing to rewrite the active segment",
+                });
+            }
+            Arc::clone(&segments[idx])
+        };
+        let len_before = desc.len.load(Ordering::Acquire);
+
+        let Some(rewritten) = write_rewrite(dir, &desc, keep)? else {
+            return Ok(RewriteOutcome {
+                removed_records: 0,
+                len_before,
+                len_after: len_before,
+            });
+        };
+        if let Some(interrupted) = segment::rewrite_interrupted(RewriteStep::Cleaned) {
+            return Err(interrupted);
+        }
+
+        let mut segments = state.segments.write();
+        let still_sealed = segments
+            .iter()
+            .position(|d| Arc::ptr_eq(d, &desc))
+            .filter(|&idx| idx + 1 < segments.len());
+        let Some(idx) = still_sealed else {
+            drop(segments);
+            segment::discard_rewrite(dir, base_offset)?;
+            return Err(BusError::SegmentNotRewritable {
+                base_offset,
+                reason: "the segment was deleted or reopened for writing while it was rewritten",
+            });
+        };
+        segment::install_rewrite(dir, base_offset)?;
+        segments[idx] = Arc::new(SegmentDescriptor {
+            base_offset,
+            log_path: desc.log_path.clone(),
+            len: Arc::new(AtomicU64::new(rewritten.len)),
+            offset_entries: Arc::new(RwLock::new(rewritten.offsets)),
+            time_entries: Arc::clone(&desc.time_entries),
+            reader_fd: Mutex::new(Some(Arc::new(rewritten.file))),
+        });
+        Ok(RewriteOutcome {
+            removed_records: rewritten.removed,
+            len_before,
+            len_after: rewritten.len,
+        })
     }
 
     /// Permanently retires this partition's read/write surface: the owning
@@ -3143,6 +3430,12 @@ impl PartitionReader {
     /// has. A caller that needs an exact starting record should iterate the
     /// first batch through `BatchView::records_from(from_offset)` rather
     /// than assuming every record in the result is `>= from_offset`.
+    ///
+    /// `from_offset` may name a record `Partition::rewrite_sealed_segment`
+    /// removed: the batch that spans it comes back as usual and
+    /// `records_from` starts at the next record still present. A returned
+    /// batch may then hold no record at or after `from_offset` at all; the
+    /// caller moves on to the last returned batch's `next_offset()`.
     pub fn fetch_from_offset(&self, from_offset: u64, max_bytes: usize) -> Result<Vec<BatchView>> {
         self.fetch_from_offset_limited(from_offset, max_bytes, usize::MAX)
     }
@@ -3288,12 +3581,17 @@ impl PartitionReader {
 
                 let view = BatchView::parse(raw)?;
                 consumed += view.wire_len();
-                records_read = records_read.saturating_add(
+                // Records present, not offsets spanned: a compacted batch's
+                // gaps must not use up `max_records`.
+                let records_here = if header.is_compacted() {
+                    view.records_from(from_offset).count()
+                } else {
                     header
                         .next_offset()
                         .saturating_sub(header.base_offset.max(from_offset))
-                        as usize,
-                );
+                        as usize
+                };
+                records_read = records_read.saturating_add(records_here);
                 out.push(view);
                 if consumed >= max_bytes || records_read >= max_records {
                     return Ok(out);

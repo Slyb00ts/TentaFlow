@@ -295,6 +295,25 @@ impl TimeIndex {
     }
 }
 
+/// Writes `entries` as a complete `.oidx` file at `path` and fsyncs it: the
+/// index of a rewritten segment, which must be durable before the rewrite's
+/// commit point (`segment::install_rewrite`).
+pub(crate) fn write_offset_index(path: &Path, entries: &[OffsetEntry]) -> Result<()> {
+    let mut bytes = Vec::with_capacity(entries.len() * OffsetEntry::ENCODED_LEN);
+    for entry in entries {
+        bytes.extend_from_slice(&entry.encode());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| BusError::io(path, e))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| BusError::io(path, e))
+}
+
 /// Binary search a locked/borrowed slice for the last entry at or before
 /// `target_offset_delta` - the exact lookup a `PartitionReader` performs
 /// while holding an `OffsetIndex::shared()` read guard.

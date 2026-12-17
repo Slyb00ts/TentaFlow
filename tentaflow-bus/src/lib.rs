@@ -26,7 +26,7 @@ pub use index::{OffsetEntry, OffsetIndex, TimeEntry, TimeIndex};
 pub use meta::PartitionMeta;
 pub use partition::{
     AppendResult, AssignedHook, Durability, HwTracking, Partition, PartitionReader, RawBatch,
-    SealedSegmentInfo, WeakPartition,
+    RewriteOutcome, SealedSegmentInfo, WeakPartition,
 };
 pub use segment::{RecoveredBatch, RollPolicy, Segment};
 

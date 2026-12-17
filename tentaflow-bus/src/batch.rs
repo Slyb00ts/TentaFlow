@@ -32,8 +32,24 @@ pub const BATCH_HEADER_LEN: usize = 40;
 /// itself (PLAN §2.3 record layout).
 pub const RECORD_FIXED_LEN: usize = 28;
 
-/// Only wire version this crate speaks.
+/// Wire version of every batch `BatchBuilder` produces: its records occupy
+/// every offset from `base_offset` through `base_offset +
+/// last_offset_delta`, so `record_count == last_offset_delta + 1`.
 pub const MAGIC_V1: u16 = 0x0001;
+
+/// Wire version of a batch `Partition::rewrite_sealed_segment` rewrote: the
+/// V1 layout with the replaced batch's `base_offset`, `last_offset_delta`,
+/// base timestamp and producer epoch, but only the records that survived.
+/// `record_count` runs from 0 (a header-only batch that still holds its
+/// offsets' place in the chain) to `last_offset_delta + 1`, and every record
+/// keeps its own `offset_delta`, so the offsets it leaves out are gaps.
+///
+/// A version of its own, not a flag bit: released builds ignore every flag
+/// bit but the codec's (`Codec::from_flags`), so a flagged batch would be
+/// read with the contiguous rule and a reader would silently skip the
+/// records past `base_offset + record_count`. Every released decoder
+/// refuses a version it does not know (`BusError::BadMagic`).
+pub const MAGIC_COMPACTED: u16 = 0x0002;
 
 const FLAG_CODEC_MASK: u16 = 0b0000_0000_0000_0011;
 // Bits 2-3 of the batch-level `flags` field are reserved by PLAN §2.3 for
@@ -92,10 +108,47 @@ impl BatchHeader {
         Codec::from_flags(self.flags)
     }
 
+    /// Whether this batch was rewritten with records left out
+    /// (`MAGIC_COMPACTED`).
+    pub fn is_compacted(&self) -> bool {
+        self.magic_version == MAGIC_COMPACTED
+    }
+
+    /// How many offsets this batch spans, whether or not a record still
+    /// sits at each of them.
+    pub fn offset_span(&self) -> u64 {
+        u64::from(self.last_offset_delta) + 1
+    }
+
     /// Next absolute offset after this batch - the value a partition's
-    /// `log_end_offset` advances to once the batch is durable.
+    /// `log_end_offset` advances to once the batch is durable. One rule for
+    /// both versions: a rewritten batch still spans the offsets of the
+    /// records it lost, so the next batch's `base_offset` still follows it.
     pub fn next_offset(&self) -> u64 {
-        self.base_offset + self.record_count as u64
+        self.base_offset + self.offset_span()
+    }
+
+    /// Whether `record_count` fits the span: a V1 batch holds a record at
+    /// every offset it spans, a compacted one at most that many. The header
+    /// is not checksummed (only the body is), so this is what keeps a
+    /// corrupted count or delta from silently moving every later offset.
+    pub fn check_offsets(&self) -> Result<()> {
+        let count = u64::from(self.record_count);
+        let fits = if self.is_compacted() {
+            count <= self.offset_span()
+        } else {
+            count == self.offset_span()
+        };
+        if fits {
+            Ok(())
+        } else {
+            Err(BusError::BatchOffsetsInvalid {
+                base_offset: self.base_offset,
+                record_count: self.record_count,
+                last_offset_delta: self.last_offset_delta,
+                magic_version: self.magic_version,
+            })
+        }
     }
 
     pub fn encode(&self, out: &mut [u8; BATCH_HEADER_LEN]) {
@@ -134,7 +187,7 @@ impl BatchHeader {
             producer_epoch: u32::from_le_bytes(buf[32..36].try_into().unwrap()),
             crc32c: u32::from_le_bytes(buf[36..40].try_into().unwrap()),
         };
-        if header.magic_version != MAGIC_V1 {
+        if header.magic_version != MAGIC_V1 && header.magic_version != MAGIC_COMPACTED {
             return Err(BusError::BadMagic(header.magic_version));
         }
         Ok(header)
@@ -358,44 +411,57 @@ impl BatchBuilder {
             Some(Codec::Lz4) => true,
             None => raw_len > LZ4_COMPRESS_THRESHOLD,
         };
-
-        let (codec, mut out): (Codec, Vec<u8>) = if want_compress {
-            let compressed =
-                lz4_flex::block::compress_prepend_size(&self.raw_body[BATCH_HEADER_LEN..]);
-            if compressed.len() < raw_len {
-                let mut out = Vec::with_capacity(BATCH_HEADER_LEN + compressed.len());
-                out.resize(BATCH_HEADER_LEN, 0);
-                out.extend_from_slice(&compressed);
-                (Codec::Lz4, out)
-            } else {
-                (Codec::None, self.raw_body)
-            }
-        } else {
-            (Codec::None, self.raw_body)
-        };
-
-        let body_len = out.len() - BATCH_HEADER_LEN;
-        if body_len > u32::MAX as usize {
-            return Err(BusError::BatchTooLarge { len: body_len });
-        }
-
-        let crc32c = crc32c::crc32c(&out[BATCH_HEADER_LEN..]);
-        let header = BatchHeader {
-            body_len: body_len as u32,
-            base_offset: self.base_offset,
-            record_count: self.record_count,
-            last_offset_delta: self.last_offset_delta,
-            base_timestamp_ms: self.base_timestamp_ms.unwrap_or(0),
-            magic_version: MAGIC_V1,
-            flags: codec as u16,
-            producer_epoch: self.producer_epoch,
-            crc32c,
-        };
-        let header_buf: &mut [u8; BATCH_HEADER_LEN] =
-            (&mut out[..BATCH_HEADER_LEN]).try_into().unwrap();
-        header.encode(header_buf);
-        Ok(Bytes::from(out))
+        seal_batch(
+            self.raw_body,
+            want_compress,
+            BatchHeader {
+                body_len: 0,
+                base_offset: self.base_offset,
+                record_count: self.record_count,
+                last_offset_delta: self.last_offset_delta,
+                base_timestamp_ms: self.base_timestamp_ms.unwrap_or(0),
+                magic_version: MAGIC_V1,
+                flags: 0,
+                producer_epoch: self.producer_epoch,
+                crc32c: 0,
+            },
+        )
     }
+}
+
+/// Finishes a batch buffer whose first `BATCH_HEADER_LEN` bytes are a
+/// reserved header slot and whose rest is the raw record body: lz4-compresses
+/// the body when `compress` is set and that actually shrinks it, then writes
+/// `header` into the slot with its `body_len`, codec bits and `crc32c` filled
+/// in from what is stored. The returned `Bytes` is the exact buffer that goes
+/// to disk.
+fn seal_batch(raw: Vec<u8>, compress: bool, mut header: BatchHeader) -> Result<Bytes> {
+    let raw_len = raw.len() - BATCH_HEADER_LEN;
+    let (codec, mut out): (Codec, Vec<u8>) = if compress {
+        let compressed = lz4_flex::block::compress_prepend_size(&raw[BATCH_HEADER_LEN..]);
+        if compressed.len() < raw_len {
+            let mut out = Vec::with_capacity(BATCH_HEADER_LEN + compressed.len());
+            out.resize(BATCH_HEADER_LEN, 0);
+            out.extend_from_slice(&compressed);
+            (Codec::Lz4, out)
+        } else {
+            (Codec::None, raw)
+        }
+    } else {
+        (Codec::None, raw)
+    };
+
+    let body_len = out.len() - BATCH_HEADER_LEN;
+    if body_len > u32::MAX as usize {
+        return Err(BusError::BatchTooLarge { len: body_len });
+    }
+    header.body_len = body_len as u32;
+    header.flags = (header.flags & !FLAG_CODEC_MASK) | codec as u16;
+    header.crc32c = crc32c::crc32c(&out[BATCH_HEADER_LEN..]);
+    let header_buf: &mut [u8; BATCH_HEADER_LEN] =
+        (&mut out[..BATCH_HEADER_LEN]).try_into().unwrap();
+    header.encode(header_buf);
+    Ok(Bytes::from(out))
 }
 
 /// A parsed, CRC-validated, decompressed batch ready for record iteration.
@@ -442,6 +508,7 @@ impl BatchView {
                 computed,
             });
         }
+        header.check_offsets()?;
 
         let body = match header.codec()? {
             Codec::None => stored_body,
@@ -482,13 +549,58 @@ impl BatchView {
     /// that need to resume reading from an exact offset should drive
     /// iteration through this helper on the first batch of a fetch result
     /// rather than `records()` directly, instead of re-deriving the filter
-    /// themselves.
+    /// themselves. In a compacted batch `from_offset` may name a removed
+    /// record; the first record yielded is then the next one still present.
     pub fn records_from(&self, from_offset: u64) -> impl Iterator<Item = Result<RecordView>> + '_ {
         let base = self.header.base_offset;
         self.records().filter(move |r| match r {
             Ok(rv) => base + rv.offset_delta as u64 >= from_offset,
             Err(_) => true,
         })
+    }
+
+    /// This batch without the records `keep` rejects, given each record's
+    /// absolute offset: `None` when it keeps them all, otherwise the
+    /// rewritten batch (`MAGIC_COMPACTED`) and how many records it lost.
+    /// Kept records are copied byte for byte, flags included, so a record
+    /// flag this build does not know survives the rewrite. The rewritten
+    /// batch keeps this one's offsets, timestamps, producer epoch and
+    /// codec choice; one that loses every record is a header-only batch.
+    pub(crate) fn retain_records(
+        &self,
+        mut keep: impl FnMut(u64, &RecordView) -> bool,
+    ) -> Result<Option<(Bytes, u32)>> {
+        let base = self.header.base_offset;
+        let mut raw = Vec::with_capacity(BATCH_HEADER_LEN + self.body.len());
+        raw.resize(BATCH_HEADER_LEN, 0);
+        let mut kept = 0u32;
+        let mut removed = 0u32;
+        let mut iter = self.records();
+        while let Some(item) = iter.next_with_range() {
+            let (record, range) = item?;
+            if keep(base + u64::from(record.offset_delta), &record) {
+                raw.extend_from_slice(&self.body[range]);
+                kept += 1;
+            } else {
+                removed += 1;
+            }
+        }
+        if removed == 0 {
+            return Ok(None);
+        }
+        let compress = self.header.codec()? == Codec::Lz4;
+        let rewritten = seal_batch(
+            raw,
+            compress,
+            BatchHeader {
+                body_len: 0,
+                record_count: kept,
+                magic_version: MAGIC_COMPACTED,
+                crc32c: 0,
+                ..self.header
+            },
+        )?;
+        Ok(Some((rewritten, removed)))
     }
 }
 
@@ -515,9 +627,20 @@ impl<'a> Iterator for RecordIter<'a> {
     type Item = Result<RecordView>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_range()
+            .map(|item| item.map(|(record, _)| record))
+    }
+}
+
+impl<'a> RecordIter<'a> {
+    /// The next record together with its whole byte range in the
+    /// decompressed body, `rec_len` prefix included - what a rewrite copies
+    /// to keep the record.
+    fn next_with_range(&mut self) -> Option<Result<(RecordView, std::ops::Range<usize>)>> {
         if self.remaining == 0 {
             return None;
         }
+        let start = self.pos;
         let item = self.decode_one();
         if item.is_err() {
             // A malformed record poisons the rest of the iteration: `pos`
@@ -526,11 +649,9 @@ impl<'a> Iterator for RecordIter<'a> {
             // record header.
             self.remaining = 0;
         }
-        Some(item)
+        Some(item.map(|record| (record, start..self.pos)))
     }
-}
 
-impl<'a> RecordIter<'a> {
     /// Reads a `u32`/`u16` field at `p..p+width` if it fits within `buf`;
     /// otherwise reports a `TruncatedBatch` naming the field.
     fn checked_range(buf_len: usize, p: usize, len: usize, field: &'static str) -> Result<()> {

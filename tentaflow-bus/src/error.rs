@@ -136,6 +136,23 @@ pub enum BusError {
         found_offset: u64,
     },
 
+    /// A batch header whose `record_count` does not fit its offset span
+    /// (`BatchHeader::check_offsets`): a V1 batch must hold a record at
+    /// every offset it spans, a compacted one no more records than offsets.
+    /// Only the body is checksummed, so this is a corrupted or forged
+    /// header, never a torn write - the log is refused rather than cut back
+    /// or appended to, like `SegmentOffsetMismatch`.
+    #[error(
+        "batch at offset {base_offset} (version {magic_version:#06x}) claims {record_count} \
+         records but its last offset delta is {last_offset_delta}"
+    )]
+    BatchOffsetsInvalid {
+        base_offset: u64,
+        record_count: u32,
+        last_offset_delta: u32,
+        magic_version: u16,
+    },
+
     #[error("partition directory {path} is already locked by another process/handle")]
     PartitionLocked { path: PathBuf },
 
@@ -144,6 +161,17 @@ pub enum BusError {
     /// sealed segment must never be deleted.
     #[error("segment at base_offset {base_offset} cannot be deleted: {reason}")]
     SegmentNotDeletable {
+        base_offset: u64,
+        reason: &'static str,
+    },
+
+    /// Guards `Partition::rewrite_sealed_segment`: only a segment that is
+    /// sealed both when the rewrite starts and when it is installed may be
+    /// rewritten. A truncate or retention that removed or reopened it in
+    /// between leaves nothing to install the rewrite over; the partition is
+    /// unchanged and the caller may look again.
+    #[error("segment at base_offset {base_offset} cannot be rewritten: {reason}")]
+    SegmentNotRewritable {
         base_offset: u64,
         reason: &'static str,
     },
