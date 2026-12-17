@@ -406,14 +406,21 @@ export function openLeaderTransfer({ topic, partition, choices, blockedNote = ''
 // only it may add members. The change only ever adds copies, and names the
 // leader epoch it was planned at: the node refuses it if the copies changed
 // since. A new copy first fetches every kept message and counts toward
-// confirmations only once it has caught up.
+// confirmations only once it has caught up. New copies start empty and vote at
+// once, so a partition takes at most as many new copies at a time as it holds:
+// the node refuses more (`bus.replica_add_too_many`) unless enough of the
+// copies it has hold every acknowledged record. The rest is added once the new
+// ones have caught up.
 // ---------------------------------------------------------------------------
 
 /**
  * The copies to add, per short partition (`shortOfCopies(...)[i].partitions`):
- * `[{ partition, leaderNodeId, leaderEpoch, replicas, added, missing, blocked }]`
+ * `[{ partition, leaderNodeId, leaderEpoch, replicas, added, missing, later, blocked }]`
  * - `replicas` the new set (the current one, order kept, then `added`),
- * `missing` the copies no node can take now. `blocked` says why nothing is
+ * `missing` the copies no node can take now, `later` the copies left for a
+ * later fill: at most as many are added at once as the partition holds, so
+ * that its copies, if all in sync, meet every majority of the grown set.
+ * `blocked` says why nothing is
  * added: `'unplaced'` (no assignment, so no leader to run the change) or
  * `'leader_env_unknown'` (the leading node is not among the listed nodes yet,
  * so a copy could land in another environment; refresh first); `null` when
@@ -427,10 +434,11 @@ export function fillPlan(shortPartitions, nodes) {
     const env = p.leaderNodeId ? envOf.get(p.leaderNodeId) : undefined;
     const blocked = !p.leaderNodeId ? 'unplaced' : !env ? 'leader_env_unknown' : null;
     const want = Math.max(0, Number(p.configured) - p.replicas.length);
+    const now = blocked ? want : Math.min(want, p.replicas.length);
     const added = blocked ? [] : list
       .filter((n) => n.reachable !== false && !p.replicas.includes(n.nodeId) && (n.environment || '') === env)
       .sort((a, b) => load(a) - load(b) || String(a.nodeId).localeCompare(String(b.nodeId)))
-      .slice(0, want)
+      .slice(0, now)
       .map((n) => n.nodeId);
     return {
       partition: p.partition,
@@ -438,7 +446,8 @@ export function fillPlan(shortPartitions, nodes) {
       leaderEpoch: Number(p.leaderEpoch) || 0,
       replicas: [...p.replicas, ...added],
       added,
-      missing: want - added.length,
+      missing: now - added.length,
+      later: want - now,
       blocked,
     };
   });
@@ -469,9 +478,12 @@ export function openFillCopies({ topic, plan, nodes, fill, describeError, onDone
     if (e.blocked === 'leader_env_unknown') return T('partitions.fill_refresh', { partition: n });
     if (!e.added.length) return T('partitions.fill_none', { partition: n });
     const nodesText = new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(e.added.map(label));
-    return e.missing > 0
+    const line = e.missing > 0
       ? T('partitions.fill_some', { partition: n, nodes: nodesText, count: fmtCount(e.missing), m: e.missing })
       : T('partitions.fill_line', { partition: n, nodes: nodesText });
+    return e.later > 0
+      ? `${line}; ${T('partitions.fill_later', { count: fmtCount(e.later), m: e.later })}`
+      : line;
   };
   win.innerHTML = `
     <div slot="body" class="stack">

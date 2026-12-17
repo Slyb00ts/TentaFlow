@@ -8,7 +8,9 @@
 // window (a warning, one change per partition sent to the leading node, a
 // failure keeps the window open and says which partition). The plan names the
 // leader epoch it was made at, and adds nothing to a partition with no leader
-// or whose leader's environment is not known yet (round 3, blocker 2).
+// or whose leader's environment is not known yet (round 3, blocker 2). It adds
+// at most as many copies at once as the partition holds, and says how many are
+// left for a later fill (round 4, blocker 2).
 // =============================================================================
 
 import { window } from './_test-setup.js';
@@ -109,7 +111,7 @@ test('Przegląd shows both alerts in words, the topic one opening the topic', ()
   body.remove();
 });
 
-test('the plan adds copies on answering nodes of the leader\'s environment, least loaded first', () => {
+test('the plan adds copies on answering nodes of the leader\'s environment, least loaded first, at most as many as it holds', () => {
   const nodes = [
     { nodeId: 'A', environment: 'prod', reachable: true, leaderCount: 5, followerCount: 0 },
     { nodeId: 'B', environment: 'prod', reachable: true, leaderCount: 3, followerCount: 4 },
@@ -122,9 +124,31 @@ test('the plan adds copies on answering nodes of the leader\'s environment, leas
     { partition: 1, copies: 2, configured: 5, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'] },
   ], nodes);
   assert.deepEqual(plan, [
-    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A', 'C', 'B'], added: ['C', 'B'], missing: 0, blocked: null },
-    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A', 'C'], added: ['C'], missing: 2, blocked: null },
+    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A', 'C'], added: ['C'], missing: 0, later: 1, blocked: null },
+    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A', 'C'], added: ['C'], missing: 1, later: 1, blocked: null },
   ]);
+});
+
+test('new copies start empty, so a partition takes at most as many at once as it holds and the window says the rest comes later', async () => {
+  closeAll();
+  const nodes = ['A', 'B', 'C', 'D', 'E'].map((id, i) => ({ nodeId: id, label: `Serwer ${id}`, environment: 'prod', reachable: true, leaderCount: i, followerCount: 0 }));
+  const plan = fillPlan([
+    { partition: 0, copies: 1, configured: 3, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] },
+    { partition: 1, copies: 2, configured: 4, leaderNodeId: 'A', leaderEpoch: 6, replicas: ['A', 'B'] },
+    { partition: 2, copies: 3, configured: 5, leaderNodeId: 'A', leaderEpoch: 2, replicas: ['A', 'B', 'C'] },
+  ], nodes);
+  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.missing, e.later]), [
+    [0, ['B'], 0, 1],
+    [1, ['C', 'D'], 0, 0],
+    [2, ['D', 'E'], 0, 0],
+  ]);
+  openFillCopies({ topic: 'hl7-adt', plan, nodes, fill: async () => {}, describeError: (e) => e.message });
+  await tick();
+  const items = [...document.querySelectorAll('tf-window.tb-fill-window [data-role="plan"] li')].map((li) => norm(li.textContent));
+  assert.equal(items[0], 'Partycja 0: nowa kopia na Serwer B; jeszcze 1 kopia - gdy nowe dogonią, uzupełnij kopie ponownie');
+  assert.doesNotMatch(items[1], /jeszcze/);
+  assert.doesNotMatch(items[2], /jeszcze/);
+  closeAll();
 });
 
 test('the plan adds nothing while the leader\'s environment is unknown, nor to a partition with no leader', () => {
@@ -139,10 +163,10 @@ test('the plan adds nothing while the leader\'s environment is unknown, nor to a
     { partition: 1, copies: 1, configured: 2, leaderNodeId: 'B', leaderEpoch: 3, replicas: ['B'] },
     { partition: 2, copies: 0, configured: 2, leaderNodeId: null, leaderEpoch: 0, replicas: [] },
   ], [...nodes, { nodeId: 'B', reachable: true }]);
-  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.blocked, e.missing]), [
-    [0, [], 'leader_env_unknown', 1],
-    [1, [], 'leader_env_unknown', 1],
-    [2, [], 'unplaced', 2],
+  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.blocked, e.missing, e.later]), [
+    [0, [], 'leader_env_unknown', 1, 0],
+    [1, [], 'leader_env_unknown', 1, 0],
+    [2, [], 'unplaced', 2, 0],
   ]);
 });
 
