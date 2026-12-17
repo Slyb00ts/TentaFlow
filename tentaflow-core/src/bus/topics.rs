@@ -18,6 +18,7 @@ use crate::db::repository::{self, DbBusTopic};
 use crate::db::DbPool;
 
 use super::payload_format::PayloadFormat;
+use super::replication::election;
 use super::schema_registry::SchemaType;
 use super::BusServiceError;
 
@@ -248,6 +249,9 @@ pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
 pub const DEFAULT_PARTITIONS: u32 = 8;
 pub const MIN_PARTITIONS: u32 = 1;
 pub const MAX_PARTITIONS: u32 = 256;
+/// The most copies a topic may ask for; a larger `replication_factor` is
+/// taken as this many.
+pub const MAX_REPLICATION_FACTOR: u32 = 7;
 pub const DEFAULT_RETENTION_MS: i64 = 7 * 24 * 3_600_000;
 pub const DEFAULT_RETENTION_BYTES_PER_PARTITION: i64 = 10 * 1024 * 1024 * 1024;
 pub const DEFAULT_DEDUP_WINDOW_MS: i64 = 24 * 3_600_000;
@@ -568,6 +572,16 @@ pub enum Acks {
     All,
 }
 
+/// How much of a partition's copies an `acks` level waits for, weakest
+/// first: what an update of a dead-letter topic may not lower.
+fn acks_strength(acks: Acks) -> u8 {
+    match acks {
+        Acks::Leader => 0,
+        Acks::Quorum => 1,
+        Acks::All => 2,
+    }
+}
+
 impl Acks {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -667,6 +681,22 @@ impl WriteRule {
                 (configured / 2 + 1) as u32
             }
         }
+    }
+
+    /// The in-sync copies a leader of a partition holding all
+    /// `configured_rf` copies needs before it admits a write: what its `acks`
+    /// level asks (`acks=quorum` a majority at every RF, the other levels
+    /// the copies a leader may act with, `availability_quorum`), never fewer
+    /// than `copies_floor`. The admission of a write makes the same count
+    /// (`ReplicationManager::preflight_rule`). A node with no mesh holds one
+    /// copy, so it refuses a write that needs two or more.
+    pub fn copies_required(&self) -> u32 {
+        let rf = self.configured_rf.max(1) as usize;
+        let acks = match self.acks {
+            Acks::Quorum => election::min_isr_required(rf),
+            Acks::Leader | Acks::All => election::availability_quorum(rf),
+        };
+        (acks as u32).max(self.copies_floor(rf))
     }
 }
 
@@ -1012,7 +1042,10 @@ impl TopicConfig {
                 ),
             });
         }
-        let replication_factor = opts.replication_factor.unwrap_or(1).clamp(1, 7);
+        let replication_factor = opts
+            .replication_factor
+            .unwrap_or(1)
+            .clamp(1, MAX_REPLICATION_FACTOR);
         // Owner decision B: an explicit `durability` always wins (and, v143,
         // leaves `durability_class` unset - no class was resolved to reach
         // it); otherwise resolve `durability_class` (defaulting to
@@ -1125,7 +1158,7 @@ impl TopicConfig {
             self.content_type = v;
         }
         if let Some(v) = opts.replication_factor {
-            self.replication_factor = v.clamp(1, 7);
+            self.replication_factor = v.clamp(1, MAX_REPLICATION_FACTOR);
         }
         if let Some(v) = opts.ack_guarantee {
             self.ack_guarantee = v;
@@ -1267,6 +1300,20 @@ impl TryFrom<DbBusTopic> for TopicConfig {
             field,
             value: value.to_string(),
         };
+        let ack_guarantee = row
+            .ack_guarantee
+            .as_deref()
+            .map(|s| AckGuarantee::parse(s).ok_or_else(|| bad("ack_guarantee", s)))
+            .transpose()?
+            .unwrap_or_default();
+        // R3: a dead-letter topic acknowledges a write only on a majority of
+        // its copies, whatever its row says: a row weakened before
+        // `update_topic` refused that is not followed.
+        let ack_guarantee = if row.name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX) {
+            AckGuarantee::Majority
+        } else {
+            ack_guarantee
+        };
         Ok(TopicConfig {
             instance_id: row.instance_id,
             name: row.name.clone(),
@@ -1288,12 +1335,7 @@ impl TryFrom<DbBusTopic> for TopicConfig {
             content_type: row.content_type,
             replication_factor: row.replication_factor,
             acks: Acks::parse(&row.acks).ok_or_else(|| bad("acks", &row.acks))?,
-            ack_guarantee: row
-                .ack_guarantee
-                .as_deref()
-                .map(|s| AckGuarantee::parse(s).ok_or_else(|| bad("ack_guarantee", s)))
-                .transpose()?
-                .unwrap_or_default(),
+            ack_guarantee,
             durability: DurabilityPolicy::parse(&row.durability)
                 .ok_or_else(|| bad("durability", &row.durability))?,
             // NULL in the row means `durability` was an explicit override;
@@ -1601,9 +1643,21 @@ pub fn update_topic(
     let mut cfg = TopicConfig::try_from(row)?;
     let old_content_type = cfg.content_type.clone();
     let old_schema_id = cfg.schema_id.clone();
+    let old_acks = cfg.acks;
     let schema_id_touched = opts.schema_id.is_some();
     let validation_touched = opts.validation.is_some();
     cfg.apply_options(opts)?;
+    // R3: a dead-letter topic is made to acknowledge only on a majority of
+    // its copies (`dlq::dlq_topic_options`): a dead letter is the only copy
+    // left of a message its consumer gave up on. Nothing may weaken that.
+    if name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX)
+        && (cfg.ack_guarantee != AckGuarantee::Majority
+            || acks_strength(cfg.acks) < acks_strength(old_acks))
+    {
+        return Err(BusServiceError::DlqGuaranteeFixed {
+            topic: name.to_string(),
+        });
+    }
     // SUM/tentabus/POLITYKI-POL-FORMATY.md (F0): a field policy is
     // validated/projected against the payload format `content_type`
     // resolves to (`bus::field_policies`/`bus::payload_format`) - changing
@@ -1896,6 +1950,97 @@ mod tests {
         for replicas in 0..6 {
             assert_eq!(WriteRule::available(Acks::All).copies_floor(replicas), 0);
         }
+    }
+
+    /// Round 3, blocker 4: a dead-letter topic acknowledges only on a
+    /// majority of its copies. An update that would switch it to
+    /// `available` or lower its `acks` is refused and changes nothing; one
+    /// that raises `acks` goes through. A row weakened before this build
+    /// refused it is read with the majority all the same.
+    #[test]
+    fn the_guarantee_of_a_dead_letter_topic_cannot_be_weakened() {
+        let db = delivery_test_db();
+        let (source, _) = create_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "orders",
+            TopicOptions {
+                replication_factor: Some(2),
+                ..Default::default()
+            },
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create the source");
+        let dlq = create_internal_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "__dlq.orders",
+            crate::bus::dlq::dlq_topic_options(&source),
+            NodeEnvironment::Prod,
+            1_500,
+        )
+        .expect("create the dead-letter topic");
+        assert_eq!(dlq.ack_guarantee, AckGuarantee::Majority);
+        let update = |opts: TopicOptions| {
+            update_topic(
+                &db,
+                "tentabus-00000001",
+                "org-1",
+                "__dlq.orders",
+                opts,
+                2_000,
+            )
+        };
+        let raised = update(TopicOptions {
+            acks: Some(Acks::All),
+            ..Default::default()
+        })
+        .expect("a stronger acks level is no weakening");
+        assert_eq!(raised.acks, Acks::All);
+        for weaker in [
+            TopicOptions {
+                ack_guarantee: Some(AckGuarantee::Available),
+                acks: Some(Acks::All),
+                ..Default::default()
+            },
+            TopicOptions {
+                acks: Some(Acks::Leader),
+                ..Default::default()
+            },
+        ] {
+            let refused = update(weaker).expect_err("weakens the dead-letter topic");
+            assert!(
+                matches!(&refused, BusServiceError::DlqGuaranteeFixed { topic } if topic == "__dlq.orders"),
+                "{refused:?}"
+            );
+        }
+        let kept = get_topic(&db, "tentabus-00000001", "org-1", "__dlq.orders")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(
+            (kept.ack_guarantee, kept.acks),
+            (AckGuarantee::Majority, Acks::All)
+        );
+
+        // A row an older build let weaken.
+        let mut row = DbBusTopic::from(&kept);
+        row.ack_guarantee = Some("available".to_string());
+        repository::bus_topic_update(&db, &row).expect("weaken the stored row");
+        let read = get_topic(&db, "tentabus-00000001", "org-1", "__dlq.orders")
+            .expect("get_topic")
+            .expect("row");
+        assert_eq!(read.ack_guarantee, AckGuarantee::Majority);
+        assert_eq!(read.write_rule().copies_floor(2), 2);
+        // A source topic's own choice is still its own.
+        let mut row = DbBusTopic::from(&source);
+        row.ack_guarantee = Some("available".to_string());
+        assert_eq!(
+            TopicConfig::try_from(row).expect("parse").ack_guarantee,
+            AckGuarantee::Available
+        );
     }
 
     /// A topic is created with `majority` unless told otherwise, keeps its

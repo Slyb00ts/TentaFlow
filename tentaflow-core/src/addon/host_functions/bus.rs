@@ -400,6 +400,9 @@ fn map_bus_error(e: &BusServiceError) -> AbiError {
         BusServiceError::SchemaIncompatible { .. }
         | BusServiceError::SchemaCompareTooComplex { .. }
         | BusServiceError::SchemaRefIdCollision { .. } => AbiError::Conflict,
+        // A topic of more copies than a node without a mesh holds: refused
+        // until the node's setup changes, not worth a retry.
+        BusServiceError::ReplicationNeedsMesh { .. } => AbiError::Conflict,
         _ => AbiError::Operation,
     }
 }

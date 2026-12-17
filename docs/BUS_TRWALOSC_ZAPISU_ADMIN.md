@@ -1,12 +1,13 @@
 # TentaBus: trwałość zapisu, alarmy replikacji i „Uzupełnij kopie” - poradnik administratora
 
-Stan: 17.12.2026, druga runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
+Stan: 17.12.2026, trzecia runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
 
-Dokument opisuje trzy rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
+Dokument opisuje cztery rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
 
 1. ustawienie topiku „Gwarancja zapisu”, czyli kiedy zapis dostaje potwierdzenie;
 2. stan replikacji noda, który ma włączony mesh, a jego replikacja nie działa;
-3. alarm „mniej kopii, niż ustawiono” i przycisk „Uzupełnij kopie”.
+3. node bez mesh i topiki z co najmniej dwiema kopiami;
+4. alarm „mniej kopii, niż ustawiono” i przycisk „Uzupełnij kopie”.
 
 Słownictwo jak w aplikacji: „node”, „topik”, „kopia” (replika partycji), „node prowadzący” (lider partycji). O tym, który node prowadzi topik, mówi `docs/BUS_ROZKLAD_LIDEROW_ADMIN.md`.
 
@@ -21,7 +22,7 @@ Topik ma liczbę kopii (RF) ustawioną przy tworzeniu. Gwarancja zapisu mówi, n
 | „Większość kopii (zalecane)” | `majority` | Rekord jest na większości **wszystkich skonfigurowanych** kopii topiku: przy RF 1 na 1, przy RF 2 na 2, przy RF 3 na 2, przy RF 5 na 3. Liczy się RF topiku, nie bieżący zestaw kopii zgodnych (ISR), który zmniejsza się, gdy kopia odpadnie. |
 | „Dostępność - potwierdzaj też na części kopii” | `available` | Dawne zachowanie: lider liczy tylko kopie z bieżącego ISR. Przy RF 2 lider, który stracił drugą kopię, potwierdza sam. |
 
-`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 232 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego.
+`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 232 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego. Zmiana topiku DLQ, która przełącza go na `available` albo obniża `acks`, jest odrzucana (`bus.dlq_guarantee_fixed`, REST 409); podniesienie `acks` jest dozwolone. Wiersz DLQ osłabiony wcześniej (np. przez starszą wersję) jest czytany jako `majority`.
 
 Ustawienie `acks` (karta „Zapis i kopie”) dalej mówi, na które kopie z ISR lider czeka. Gwarancja dokłada do tego dolną granicę: przy `majority` także `acks=leader` czeka na większość skonfigurowanych kopii.
 
@@ -42,9 +43,15 @@ Przy dwóch nodach i `majority` zapis wymaga obu nodów. Gdy jeden node nie dzia
 
 Tylko dla danych, których utrata po podziale sieci jest do przyjęcia (np. pomiary, które i tak przyjdą ponownie). Nigdy dla danych pacjentów, w tym wiadomości HL7.
 
+Co dokładnie ryzykuje `available`:
+
+- RF 2: node odcięty od drugiego dalej potwierdza zapisy. Po powrocie połączenia, gdy partycję prowadzi już drugi node, te zapisy znikają.
+- RF 3 i więcej: node odcięty od większości przestaje potwierdzać (lider potrzebuje kontaktu z większością kopii). Przy `acks=leader` zapis jest jednak potwierdzony, gdy jest tylko na nodzie prowadzącym; jeśli ten node padnie przed skopiowaniem, zapis znika.
+- `acks=quorum`: zapis zawsze czeka na większość kopii partycji, także przy `available`. Większość liczy się tu od bieżącego zestawu kopii partycji, a nie od RF topiku, więc partycja rozmieszczona na mniejszej liczbie nodów niż RF potrzebuje mniej potwierdzeń.
+
 ### Jak zmienić
 
-Konsola: topik, „Ustawienia”, karta „Zapis i kopie”, „Zmień”. Pole „Gwarancja zapisu” ma dwie wartości. Po wybraniu „Dostępność” okno pokazuje ostrzeżenie „Potwierdzona wiadomość może zginąć”, a podsumowanie zmian mówi, co się zmieni. Przy RF 1 podpowiedź mówi, że zapis czeka tylko na node prowadzący (obie wartości działają tak samo). Zmiana trafia do audytu `bus.topic.update` i działa od następnego zapisu.
+Konsola: topik, „Ustawienia”, karta „Zapis i kopie”, „Zmień”. Pole „Gwarancja zapisu” ma dwie wartości. Po wybraniu „Dostępność” okno pokazuje ostrzeżenie „Potwierdzona wiadomość może zginąć”, a podsumowanie zmian mówi, co się zmieni. Przy RF 1 podpowiedź mówi, że zapis czeka tylko na node prowadzący (obie wartości działają tak samo). Zmiana trafia do audytu `bus.topic.update`. Każda partycja stosuje nową wartość od chwili, gdy jej node prowadzący dostanie nowe ustawienia topiku (zapis przekazany do innego noda liczy się według ustawień tamtego noda). Przy zmianie z `available` na `majority` node prowadzący, do którego zmiana jeszcze nie dotarła, może przez chwilę potwierdzać po staremu. Jeśli to ważne, wstrzymaj zapisy do topiku do czasu, aż każdy node pokaże nową wartość w ustawieniach topiku.
 
 ### Wersje mieszane
 
@@ -69,25 +76,43 @@ Mesh uruchomiony dopiero przez ponowienie obsługuje replikację, przekazywanie 
 - Konsola, „Partycje i kopie”: partycje tego noda nie mają lidera, a powód to „replikacja na tym nodzie jeszcze nie działa”.
 - Zabbix: pozycja `tentaflow_bus_replication_unavailable[<instancja>]` (1, gdy replikacja instancji na tym nodzie nie działa, w tym przez pierwsze sekundy startu; 0, gdy działa albo mesh nie jest skonfigurowany) i wyzwalacz HIGH „TentaBus <instancja>: replication not running for more than {$TENTAFLOW.BUS.REPLICATION_DOWN_FOR}”. Makro `{$TENTAFLOW.BUS.REPLICATION_DOWN_FOR}` ma domyślnie `3m`; zwykły start noda uruchamia replikację w kilka sekund.
 
+## Node bez mesh
+
+Node uruchomiony celowo bez mesh trzyma jedną kopię każdego topiku. Topik, który wymaga co najmniej dwóch kopii, potwierdzałby wtedy zapis na jednym dysku. Dlatego taki node:
+
+- odmawia utworzenia topiku z RF 2 lub większym;
+- odmawia podniesienia RF istniejącego topiku do 2 lub więcej (zapis tej samej wartości, którą topik już ma, przechodzi);
+- odmawia zapisu do topiku, który potwierdza zapis dopiero na dwóch lub więcej kopiach: przy `majority` każdy topik z RF 2 lub większym, przy `available` topik z `acks=quorum` (RF 2 lub więcej) albo z RF 3 lub więcej.
+
+Każda odmowa ma kod `bus.replication_needs_mesh` (REST 409 `bus_replication_needs_mesh`) i nic nie zapisuje. Nie jest to stan przejściowy: ponowienie da ten sam wynik, dopóki node nie dostanie mesh albo topik nie przejdzie na jedną kopię. Topiki DLQ powstają jak dotąd, ale zapis do DLQ topiku z RF 2 lub większym jest odrzucany, więc publikacja z odrzuconym rekordem kończy się błędem zamiast ciszy.
+
+Widok „Partycje i kopie” na takim nodzie pokazuje RF ustawiony w topiku, więc topik z RF 2 i jedną kopią widać jako topik z niedoborem kopii.
+
+Przy aktualizacji: node bez mesh, na którym istnieją topiki z RF 2 lub większym (utworzone przed tą zmianą), po aktualizacji przestanie przyjmować do nich zapisy. Przed aktualizacją zmień ich RF na 1 albo skonfiguruj mesh.
+
 ## Mniej kopii, niż ustawiono
 
 ### Skąd się bierze
 
 Topik utworzony, gdy część nodów nie odpowiadała, dostaje kopie tylko na nodach dostępnych. Rozmieszczenie nie jest potem ponawiane samo. Przy gwarancji `majority` zapisy do takiego topiku mogą być odrzucane, bo większość liczy się od skonfigurowanego RF. Przykład: topik z RF 2 rozmieszczony na jednym nodzie nie przyjmie żadnego zapisu, dopóki nie dostanie drugiej kopii.
 
+Partycja może też nie mieć przydziału wcale (np. gdy rozmieszczenie po starcie replikacji nie miało czego naśladować). Nie ma wtedy ani kopii, ani noda prowadzącego. Konsola pokazuje ją z zerem kopii i powodem „brak przydziału”, a alarm ją liczy. Taką partycję rozmieszcza zapis ustawień topiku na nodzie, który ma ją prowadzić; „Uzupełnij kopie” jej nie obsługuje.
+
 ### Alarm
 
 - Konsola, „Przegląd”: alert „Topik <nazwa> ma mniej kopii, niż ustawiono” (liczba partycji, kopie z ustawionych) z akcją „Zobacz topik”. Topiki wewnętrzne (`__*`) nie mają tego alertu.
 - Konsola, topik, sekcja „Partycje i kopie”: ostrzeżenie „Mniej kopii, niż ustawiono” i, dla administratora, przycisk „Uzupełnij kopie”.
-- Zabbix: pozycja `tentaflow_bus_under_replicated_partitions[<instancja>]` (liczba partycji prowadzonych przez ten node, które mają mniej kopii niż RF topiku; każdą partycję liczy jeden node, więc suma po nodach to liczba partycji z niedoborem) i wyzwalacz HIGH „TentaBus <instancja>: partitions with fewer copies than configured”.
+- Zabbix: pozycja `tentaflow_bus_under_replicated_partitions[<instancja>]` (liczba partycji prowadzonych przez ten node, które mają mniej kopii niż RF topiku, plus partycje bez przydziału, które liczy osiągalny node o najniższym identyfikatorze; każdą partycję liczy jeden node, więc suma po nodach to liczba partycji z niedoborem) i wyzwalacz HIGH „TentaBus <instancja>: partitions with fewer copies than configured”.
 
 ### „Uzupełnij kopie”
 
 Przycisk w sekcji „Partycje i kopie” topiku. Widzi go tylko administrator instancji TentaBus.
 
-1. Okno „Uzupełnij kopie - <topik>” pokazuje plan dla każdej partycji z niedoborem: na których nodach powstaną nowe kopie. Nowa kopia trafia na node, który odpowiada, jest w tym samym środowisku co node prowadzący partycję i nie ma jeszcze jej kopii; najpierw najmniej obciążony (najmniej prowadzonych i trzymanych partycji). Gdy takich nodów brakuje, okno mówi, ilu kopii nie ma gdzie dodać.
+Przycisk tylko **dodaje** kopie. Nie zamienia ani nie usuwa żadnej istniejącej kopii: usunięta kopia mogłaby być jedną z większości, która trzyma potwierdzony zapis. Zamiana lub zmniejszenie zestawu kopii nie jest w tej wersji dostępne ani w konsoli, ani na serwerze (żądanie, które pomija istniejącą kopię, jest odrzucane z kodem `bus.replica_removal_unsupported`).
+
+1. Okno „Uzupełnij kopie - <topik>” pokazuje plan dla każdej partycji z niedoborem: na których nodach powstaną nowe kopie. Nowa kopia trafia na node, który odpowiada, jest w tym samym środowisku co node prowadzący partycję i nie ma jeszcze jej kopii; najpierw najmniej obciążony (najmniej prowadzonych i trzymanych partycji). Gdy takich nodów brakuje, okno mówi, ilu kopii nie ma gdzie dodać. Gdy konsola nie zna jeszcze środowiska noda prowadzącego (np. node dopiero dołączył), plan dla tej partycji nic nie dodaje i prosi o odświeżenie widoku.
 2. Ostrzeżenie w oknie: nowa kopia najpierw pobiera wszystkie zachowane wiadomości od noda prowadzącego (obciążenie sieci i dysku) i do potwierdzeń liczy się dopiero, gdy dogoni. Przy `acks=all` albo przy gwarancji „większość kopii” zapisy do topiku mogą do tego czasu czekać lub być odrzucane z prośbą o ponowienie.
-3. Po potwierdzeniu konsola wysyła dla każdej partycji zmianę zbioru kopii do noda, który tę partycję prowadzi (bezpośrednio albo przez mesh). Ten node zmienia przydział partycji (nowa wersja przydziału w ledgerze), a nowa kopia dołącza jako follower, pobiera log i wchodzi do ISR dopiero po dogonieniu lidera. Zmiana trafia do audytu `bus.replica.reassign` na nodzie prowadzącym (użytkownik, topik, partycja, nowa lista kopii).
+3. Po potwierdzeniu konsola wysyła dla każdej partycji zmianę zbioru kopii do noda, który tę partycję prowadzi (bezpośrednio albo przez mesh), razem z epoką lidera, przy której powstał plan. Node prowadzący najpierw zapisuje zmianę w audycie `bus.replica.reassign` (użytkownik, topik, partycja, epoka planu, nowa lista kopii); gdy audytu nie da się zapisać, nic nie zmienia (`bus.replica_audit_failed`). Potem sprawdza, czy przydział partycji nie zmienił się od powstania planu: inna epoka lidera oznacza nieaktualny plan i odmowę `bus.replica_plan_stale` (trzeba odświeżyć widok i uzupełnić jeszcze raz). Dopiero wtedy zmienia przydział partycji (nowa wersja przydziału w ledgerze): dotychczasowe kopie zostają w tej samej kolejności, nowe dochodzą na końcu. Nowa kopia dołącza jako follower, pobiera log i wchodzi do ISR dopiero po dogonieniu lidera.
 4. Partycje, których nie udało się zmienić, zostają w oknie z powodem; resztę można ponowić tym samym przyciskiem.
 
 Ograniczenie: nowa kopia pobiera log od offsetu 0. Gdy retencja usunęła już początek logu lidera, lider kończy jej strumień błędem „requested offset ... is below the earliest retained offset” i kopia nigdy nie dogoni. Alarm o niedoborze kopii wtedy znika (lista kopii ma już RF pozycji), ale nowa kopia zostaje poza ISR (w „Partycje i kopie” jako kopia z opóźnieniem), a przy gwarancji „większość kopii” zapisy dalej mogą być odrzucane. Konsola tego nie sprawdza przed zmianą; partycja, której najstarsza zachowana wiadomość nie ma offsetu 0 (widać to w podglądzie wiadomości topiku), wymaga decyzji poza tym przyciskiem.
@@ -95,5 +120,6 @@ Ograniczenie: nowa kopia pobiera log od offsetu 0. Gdy retencja usunęła już p
 ## Zmiany na drucie i w bazie (dla wdrożenia)
 
 - Migracja bazy 232 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`). Numery 226-231 należą do innych prac; do ich scalenia drabina migracji ma lukę. Nie wdrażać tej zmiany na żadnym nodzie przed scaleniem 226-231: baza wykonuje tylko migracje o numerze wyższym od najwyższego już wykonanego, więc 226-231 zostałyby na niej pominięte na zawsze.
-- Protokół konsoli (CBOR, pola dopisane na końcu z wartością domyślną, starszy serwer ich nie wysyła): `ack_guarantee` w opcjach i konfiguracji topiku, `configured_replicas` w opisie partycji i `replication` (stan replikacji noda) w odpowiedzi listy kopii.
+- Protokół konsoli (CBOR, pola dopisane na końcu z wartością domyślną, starszy serwer ich nie wysyła): `ack_guarantee` w opcjach i konfiguracji topiku, `configured_replicas` w opisie partycji i `replication` (stan replikacji noda) w odpowiedzi listy kopii, `expected_leader_epoch` w żądaniu zmiany kopii (`ReassignRequest`). Serwer odrzuca `ReassignRequest` bez `expected_leader_epoch` albo bez numeru partycji, więc konsola sprzed tej zmiany nie uzupełni kopii na nowym nodzie.
+- Nowe kody błędów: `bus.replica_plan_stale`, `bus.replica_removal_unsupported`, `bus.replica_audit_failed`, `bus.replication_needs_mesh`, `bus.dlq_guarantee_fixed`.
 - Ramki replikacji między nodami bez zmian.

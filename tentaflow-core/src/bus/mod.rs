@@ -1100,6 +1100,17 @@ pub enum BusServiceError {
     /// `acks=leader`. No "unclean leader election" mode.
     #[error("not enough in-sync replicas: isr={isr}, required={required}")]
     NotEnoughReplicas { isr: u32, required: u32 },
+    /// R3: this node runs with no mesh (`ReplicationState::Alone`), so it
+    /// holds the one copy there is, and `topic` asks for `copies`. A topic
+    /// of two or more copies is not made here, not raised to them, and not
+    /// written: a write acknowledged on one disk is lost with it.
+    #[error("'{topic}' needs {copies} copies and this node runs without a mesh, so it holds one")]
+    ReplicationNeedsMesh { topic: String, copies: u32 },
+    /// R3: a dead-letter topic acknowledges a write only on a majority of
+    /// its copies (`dlq::dlq_topic_options`); an update that would weaken
+    /// its guarantee or `acks` is refused.
+    #[error("the write guarantee of the dead-letter topic '{topic}' cannot be weakened")]
+    DlqGuaranteeFixed { topic: String },
     /// `await_acks` timed out waiting for enough replicas before
     /// `publish_ack_timeout_ms` elapsed. The record IS already durable on
     /// this (leader) node's disk - same semantics as `PartialPublish`: a
@@ -1520,13 +1531,19 @@ fn max_groups_exceeded(org_id: &str, max: u32, current: u32) -> BusServiceError 
 /// bytes, which every caller of this function already owns a copy of).
 /// Every other variant passes through as `Engine`.
 /// Whether a failed write may nevertheless be in the log: a forwarded write
-/// that got no answer, or one whose replicas did not acknowledge in time.
+/// that got no answer, one whose replicas did not acknowledge in time, or a
+/// partly applied one. `PartialPublish` is only ever made once a group of
+/// the call was appended (`publish`'s `wrap_err`, a forwarded leader's
+/// `acked`), and the failure it carries may itself come after the append:
+/// a replica wait that ended `NotEnoughReplicas` because the copies went
+/// away under the written record.
 fn write_may_have_landed(e: &BusServiceError) -> bool {
-    match e {
-        BusServiceError::ForwardOutcomeUnknown { .. } | BusServiceError::AckTimeout { .. } => true,
-        BusServiceError::PartialPublish { source, .. } => write_may_have_landed(source),
-        _ => false,
-    }
+    matches!(
+        e,
+        BusServiceError::ForwardOutcomeUnknown { .. }
+            | BusServiceError::AckTimeout { .. }
+            | BusServiceError::PartialPublish { .. }
+    )
 }
 
 /// Whether a `dlq_retry` put the record back into its source topic: appended
@@ -1813,7 +1830,9 @@ fn map_repl_error(
         | ReplError::TransferBlocked { .. }
         | ReplError::TransferOutcomeUnknown { .. }
         | ReplError::TransferRefused { .. }
-        | ReplError::NodeWithoutForwarding { .. } => BusServiceError::PartitionUnavailable {
+        | ReplError::NodeWithoutForwarding { .. }
+        | ReplError::ReplicaPlanStale { .. }
+        | ReplError::ReplicaRemovalUnsupported { .. } => BusServiceError::PartitionUnavailable {
             reason: err.to_string(),
         },
         ReplError::NoAssignment { .. }
@@ -2722,6 +2741,36 @@ pub struct AckOutcome {
     pub hw: u64,
 }
 
+/// The term a write was admitted under (`ReplicationCoordinator::
+/// preflight_rule`), carried by the publish from its admission through its
+/// append to its replica wait (`await_acks_rule`). The append lands only
+/// while the partition still recognizes `epoch`; the wait counts
+/// acknowledgements only while the coordinator can prove the log it counts
+/// them in is the one the append went into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteTerm {
+    /// The leader epoch the append is stamped with and checked against.
+    pub epoch: u32,
+    /// Coordinator-private mark of one unbroken stretch of this node's
+    /// leadership of the partition; `0` from a coordinator that keeps none.
+    pub leadership: u64,
+    /// The local log's truncation count when the write was admitted: a log
+    /// cut since then may hold another record at the offset waited on.
+    pub truncations: u64,
+}
+
+impl WriteTerm {
+    /// A term known only by its epoch: what a coordinator that keeps no
+    /// continuity marks admits a write under.
+    pub fn at_epoch(epoch: u32) -> Self {
+        Self {
+            epoch,
+            leadership: 0,
+            truncations: 0,
+        }
+    }
+}
+
 /// Error surface for `ReplicationCoordinator` methods (PLAN-M2 §1e).
 /// Deliberately narrower than `BusServiceError`: this trait lives in
 /// `bus/mod.rs` so `bus::replication` (wave 1) can implement it without
@@ -2792,6 +2841,27 @@ pub enum ReplError {
     /// other node.
     #[error("node '{node_id}' does not take forwarded requests; leadership cannot move to it")]
     NodeWithoutForwarding { node_id: String },
+    /// A change of a partition's copies was planned against the row of
+    /// `expected_epoch` and the row has changed since: what was planned may
+    /// no longer hold.
+    #[error(
+        "the copies of '{topic}'/{partition} changed since the plan was made (planned at leader \
+         epoch {expected_epoch}, now {leader_epoch})"
+    )]
+    ReplicaPlanStale {
+        topic: String,
+        partition: u32,
+        expected_epoch: u32,
+        leader_epoch: u32,
+    },
+    /// A change of a partition's copies would drop `node_id`, which holds
+    /// one: refused, a copy is only ever added.
+    #[error("the change would remove the copy of '{topic}'/{partition} on '{node_id}'")]
+    ReplicaRemovalUnsupported {
+        topic: String,
+        partition: u32,
+        node_id: String,
+    },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
 }
@@ -2908,19 +2978,27 @@ pub trait ReplicationCoordinator: Send + Sync {
         acks: topics::Acks,
     ) -> Result<u32, ReplError>;
     /// R3: `preflight` under the topic's whole write rule (`acks`, its
-    /// `AckGuarantee`, its configured replication factor). The default
-    /// judges `acks` alone; the replication manager enforces the guarantee.
+    /// `AckGuarantee`, its configured replication factor), returning the
+    /// term the write is admitted under. The default judges `acks` alone;
+    /// the replication manager enforces the guarantee.
     fn preflight_rule(
         &self,
         org: &str,
         topic: &str,
         partition: u32,
         rule: topics::WriteRule,
-    ) -> Result<u32, ReplError> {
+    ) -> Result<WriteTerm, ReplError> {
         self.preflight(org, topic, partition, rule.acks)
+            .map(WriteTerm::at_epoch)
     }
-    /// R3: `await_acks` under the topic's whole write rule (see
-    /// `preflight_rule`).
+    /// Blocks (up to `timeout`) until `next_offset` has been acknowledged by
+    /// enough replicas to satisfy the topic's write rule (see
+    /// `preflight_rule`), or returns `AckOutcome` reporting how far it got.
+    /// `term` is what `preflight_rule` admitted the append under: when the
+    /// coordinator cannot show that the log it counts acknowledgements in
+    /// still holds that append at `next_offset`, the outcome falls short of
+    /// `required` - unknown, never a success.
+    #[allow(clippy::too_many_arguments)]
     fn await_acks_rule(
         &self,
         org: &str,
@@ -2928,20 +3006,7 @@ pub trait ReplicationCoordinator: Send + Sync {
         partition: u32,
         next_offset: u64,
         rule: topics::WriteRule,
-        timeout: Duration,
-    ) -> Result<AckOutcome, ReplError> {
-        self.await_acks(org, topic, partition, next_offset, rule.acks, timeout)
-    }
-    /// Blocks (up to `timeout`) until `next_offset` has been acknowledged
-    /// by enough replicas to satisfy `acks`, or returns `AckOutcome`
-    /// reporting how far it got.
-    fn await_acks(
-        &self,
-        org: &str,
-        topic: &str,
-        partition: u32,
-        next_offset: u64,
-        acks: topics::Acks,
+        term: WriteTerm,
         timeout: Duration,
     ) -> Result<AckOutcome, ReplError>;
     /// K-M2-5: records a consumer group's offset commit so it can be
@@ -3059,9 +3124,26 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (org, topic, partition, target);
         Ok(())
     }
-    /// Admin-triggered replica-set change, for one partition or (when
-    /// `partition` is `None`) the whole topic; returns the number of
-    /// partitions touched.
+    /// Admin-triggered addition of copies to one partition (R1, "Uzupełnij
+    /// kopie"): `replicas` is the whole new set, planned against the row of
+    /// `expected_epoch`, and must hold every node that has a copy now. A plan
+    /// made against another row is refused (`ReplicaPlanStale`), and so is
+    /// one that drops a copy (`ReplicaRemovalUnsupported`): a copy removed
+    /// before the new ones hold the acknowledged writes could leave a
+    /// majority without them. Runs on the partition's leader; returns `1`
+    /// when copies were added, `0` when the set already held them all.
+    fn add_replicas(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        expected_epoch: u32,
+        replicas: &[String],
+    ) -> Result<u32, ReplError>;
+    /// Replica-set change, for one partition or (when `partition` is
+    /// `None`) the whole topic; returns the number of partitions touched.
+    /// An empty `replicas` stops replicating them (`delete_topic`,
+    /// `purge_org`).
     fn reassign(
         &self,
         org: &str,
@@ -6601,6 +6683,32 @@ impl BusService {
         true
     }
 
+    /// The partitions of `cfg` that have no assignment row: no node holds a
+    /// copy of them or leads them, as `place_unplaced_topics` leaves a topic
+    /// with nothing placed. Short of every copy the topic is configured
+    /// with, so the replica view and the alarm count them. `None` when it
+    /// cannot be told: no assignment store (no mesh), or its rows could not
+    /// be read.
+    pub fn unplaced_partitions(&self, org_id: &str, cfg: &topics::TopicConfig) -> Option<Vec<u32>> {
+        let store = self.assignment_store()?;
+        let rows = match store.list_for_topic(&self.instance_id, org_id, &cfg.name) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(
+                    org_id, topic = %cfg.name, error = %e,
+                    "cannot read the partition assignments; partitions without one \
+                     are not counted"
+                );
+                return None;
+            }
+        };
+        Some(
+            (0..cfg.partitions)
+                .filter(|p| !rows.iter().any(|a| a.partition == *p))
+                .collect(),
+        )
+    }
+
     /// W2: proposes an assignment for every partition of this engine's
     /// topics that has none, once the assignment store and the coordinator
     /// are installed (`replication::init`): partitions added or created while
@@ -6807,12 +6915,25 @@ impl BusService {
         // and nothing would place the topic's partitions later: they would
         // stay without a leader, every write refused. Created once
         // replication runs instead (retryable).
-        if matches!(self.replication_state(), ReplicationState::Awaiting) {
-            return Err(BusServiceError::PartitionUnavailable {
-                reason: "replication on this node has not started yet; create the topic \
-                         again once it runs"
-                    .to_string(),
-            });
+        match self.replication_state() {
+            ReplicationState::Awaiting => {
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: "replication on this node has not started yet; create the topic \
+                             again once it runs"
+                        .to_string(),
+                });
+            }
+            // R3: a node with no mesh holds one copy of everything, so a
+            // topic of more would be acknowledged on one disk.
+            ReplicationState::Alone => {
+                if let Some(copies) = opts.replication_factor.filter(|rf| *rf >= 2) {
+                    return Err(BusServiceError::ReplicationNeedsMesh {
+                        topic: name.to_string(),
+                        copies: copies.min(topics::MAX_REPLICATION_FACTOR),
+                    });
+                }
+            }
+            ReplicationState::Installed(_) => {}
         }
         opts.created_by = ctx.actor.clone();
         let env = crate::services::environment::get_node_environment(&self.db);
@@ -6955,6 +7076,19 @@ impl BusService {
         let before = topics::get_topic(&self.db, &self.instance_id, &ctx.org_id, name)
             .ok()
             .flatten();
+        // R3: a node with no mesh holds one copy, so it raises no topic to
+        // more. A topic that has more from before keeps its setting.
+        if matches!(self.replication_state(), ReplicationState::Alone) {
+            if let Some(copies) = opts.replication_factor.filter(|rf| *rf >= 2) {
+                let copies = copies.min(topics::MAX_REPLICATION_FACTOR);
+                if before.as_ref().map(|b| b.replication_factor) != Some(copies) {
+                    return Err(BusServiceError::ReplicationNeedsMesh {
+                        topic: name.to_string(),
+                        copies,
+                    });
+                }
+            }
+        }
         let cfg = topics::update_topic(
             &self.db,
             &self.instance_id,
@@ -7637,6 +7771,18 @@ impl BusService {
             PREFLIGHT_REFUSED.with(|flag| flag.set(true));
             return Err(awaiting_replication_error());
         }
+        // R3: with no mesh the one copy here is all there is, and a write
+        // the topic acknowledges only on two or more would be acknowledged
+        // on this disk alone.
+        if matches!(replication, ReplicationState::Alone) {
+            let copies = cfg.write_rule().copies_required();
+            if copies >= 2 {
+                return Err(BusServiceError::ReplicationNeedsMesh {
+                    topic: topic.to_string(),
+                    copies,
+                });
+            }
+        }
         let coordinator = replication.coordinator().cloned();
         let mut tags: Option<Vec<u32>> = preassigned;
         let mut foreign: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
@@ -7897,20 +8043,22 @@ impl BusService {
         // skips this entirely: RF=1's publish path is byte-for-byte the M1
         // path (PLAN-M2 §4.1 A1).
         //
-        // The epoch each partition was admitted under travels to its append
-        // (`Partition::append_batch_as_leader`): leadership can move during
-        // the earlier partitions' quorum waits, and a write admitted in one
-        // term must not land in a log that meanwhile belongs to the next.
-        let mut admitted_epochs: Vec<(u32, u32)> = Vec::new();
+        // The term each partition was admitted under travels to its append
+        // (`Partition::append_batch_as_leader`) and on to its replica wait:
+        // leadership can move during the earlier partitions' quorum waits,
+        // and a write admitted in one term must not land in a log that
+        // meanwhile belongs to the next, nor be confirmed by acknowledgements
+        // of a log that took another record at its offset.
+        let mut admitted_terms: Vec<(u32, WriteTerm)> = Vec::new();
         if let Some(coordinator) = &coordinator {
             for (partition, _) in &groups {
-                let epoch = coordinator
+                let term = coordinator
                     .preflight_rule(&ctx.org_id, topic, *partition, cfg.write_rule())
                     .map_err(|e| {
                         PREFLIGHT_REFUSED.with(|flag| flag.set(true));
                         map_repl_error(coordinator, &ctx.org_id, topic, *partition, e)
                     })?;
-                admitted_epochs.push((*partition, epoch));
+                admitted_terms.push((*partition, term));
             }
         }
 
@@ -8279,10 +8427,11 @@ impl BusService {
             // report and the same unit `run_retention_sweep` subtracts.
             // Read before `wire` is moved into the append.
             let appended_segment_bytes = wire.len() as u64;
-            let admitted = admitted_epochs
+            let admitted_term = admitted_terms
                 .iter()
                 .find(|(p, _)| *p == partition)
-                .map(|&(_, epoch)| epoch);
+                .map(|&(_, term)| term);
+            let admitted = admitted_term.map(|term| term.epoch);
             // The mark a replica needs to keep the stream's deduplication
             // after a failover travels with the batch: noted by the writer
             // thread once the batch has landed and its group is durable,
@@ -8356,6 +8505,10 @@ impl BusService {
             // never blocks here, exactly like M1.
             if let Some(coordinator) = &coordinator {
                 let next_offset = append.base_offset + accepted as u64;
+                // Every group was admitted above once a coordinator is
+                // installed. A term of no leadership proves no continuity, so
+                // a missing one could only end the wait as unknown.
+                let term = admitted_term.unwrap_or(WriteTerm::at_epoch(0));
                 let outcome = coordinator
                     .await_acks_rule(
                         &ctx.org_id,
@@ -8363,6 +8516,7 @@ impl BusService {
                         partition,
                         next_offset,
                         cfg.write_rule(),
+                        term,
                         self.publish_ack_timeout,
                     )
                     .map_err(|e| {
@@ -16094,6 +16248,10 @@ mod tests {
         /// as a leader does that hands the partition over while a write waits.
         preflight_hand_over: parking_lot::Mutex<Option<(ReplError, PartitionRole)>>,
         await_outcome: parking_lot::Mutex<AckOutcome>,
+        /// Topics whose replica wait ends `NotEnoughReplicas` with this many
+        /// copies in sync: a write appended, then refused for the copies
+        /// that went away under it.
+        await_short_of_copies: parking_lot::Mutex<std::collections::HashMap<String, u32>>,
         #[allow(clippy::type_complexity)]
         note_offset_commit_calls: parking_lot::Mutex<Vec<(String, String, String, u32, u64, u32)>>,
         note_dlq_handled_calls: parking_lot::Mutex<Vec<(String, String, u32, u64)>>,
@@ -16163,6 +16321,7 @@ mod tests {
                     required: 1,
                     hw: 0,
                 }),
+                await_short_of_copies: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 note_offset_commit_calls: parking_lot::Mutex::new(Vec::new()),
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
@@ -16349,15 +16508,24 @@ mod tests {
                 }),
             }
         }
-        fn await_acks(
+        fn await_acks_rule(
             &self,
             _org: &str,
-            _topic: &str,
-            _partition: u32,
+            topic: &str,
+            partition: u32,
             _next_offset: u64,
-            _acks: topics::Acks,
+            _rule: topics::WriteRule,
+            _term: WriteTerm,
             _timeout: Duration,
         ) -> Result<AckOutcome, ReplError> {
+            if let Some(isr) = self.await_short_of_copies.lock().get(topic) {
+                return Err(ReplError::NotEnoughReplicas {
+                    topic: topic.to_string(),
+                    partition,
+                    isr: *isr,
+                    required: isr + 1,
+                });
+            }
             Ok(*self.await_outcome.lock())
         }
         fn note_offset_commit(
@@ -16404,6 +16572,16 @@ mod tests {
             _topic: &str,
             _partition: u32,
             _target: &str,
+        ) -> Result<u32, ReplError> {
+            Ok(0)
+        }
+        fn add_replicas(
+            &self,
+            _org: &str,
+            _topic: &str,
+            _partition: u32,
+            _expected_epoch: u32,
+            _replicas: &[String],
         ) -> Result<u32, ReplError> {
             Ok(0)
         }
@@ -17701,6 +17879,263 @@ mod tests {
         svc.set_replication(coord.clone());
         open_leader_writes(svc, ctx, "orders.events", 0);
         (coord, dlq_topic)
+    }
+
+    /// Round 3, blocker 2: a partition with no assignment row has no leader
+    /// and takes no write, yet nothing in the replica view listed it. The
+    /// list of such partitions is what the console's alert and Zabbix count
+    /// as short of copies.
+    #[test]
+    fn the_partitions_without_an_assignment_row_are_named() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                partitions: Some(3),
+                ..Default::default()
+            },
+        )
+        .expect("topic");
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            svc.unplaced_partitions("org-1", &cfg),
+            None,
+            "without an assignment store there is nothing to compare against"
+        );
+
+        svc.set_assignment_store(Arc::new(
+            replication::assignment::SqliteLedgerAssignmentStore::new(svc.db.clone()),
+        ));
+        assert_eq!(svc.unplaced_partitions("org-1", &cfg), Some(vec![0, 1, 2]));
+        let row = replication::assignment::PartitionAssignment {
+            instance_id: svc.instance_id().to_string(),
+            org_id: "org-1".to_string(),
+            topic: "orders".to_string(),
+            partition: 1,
+            leader_node_id: "A".to_string(),
+            replicas: vec!["A".to_string()],
+            isr: vec!["A".to_string()],
+            leader_epoch: 1,
+            updated_at_ms: 1_000,
+            topic_generation: 0,
+            epoch_slots: Default::default(),
+        };
+        crate::db::repository::bus_assignment_upsert(&svc.db, &row.to_db_row("prod")).unwrap();
+        assert_eq!(svc.unplaced_partitions("org-1", &cfg), Some(vec![0, 2]));
+    }
+
+    /// Round 3, blocker 3: a node run without a mesh holds one copy of
+    /// everything. It makes no topic of two or more copies, raises none to
+    /// them, and writes nothing to a topic that acknowledges only on two or
+    /// more (one from before keeps its setting, and its writes are refused
+    /// with nothing appended). A topic that explicitly accepts fewer copies
+    /// (`available`, `acks=leader`) is still written.
+    #[test]
+    fn a_node_without_a_mesh_refuses_topics_of_two_or_more_copies() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let refused = svc
+            .create_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(2),
+                    ..Default::default()
+                },
+            )
+            .expect_err("two copies on one node");
+        assert!(
+            matches!(&refused, BusServiceError::ReplicationNeedsMesh { topic, copies: 2 } if topic == "orders"),
+            "{refused:?}"
+        );
+        svc.create_topic(&ctx, "orders", topics::TopicOptions::default())
+            .expect("one copy");
+        let raised = svc
+            .update_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(3),
+                    ..Default::default()
+                },
+            )
+            .expect_err("raised to three copies on one node");
+        assert!(
+            matches!(
+                raised,
+                BusServiceError::ReplicationNeedsMesh { copies: 3, .. }
+            ),
+            "{raised:?}"
+        );
+
+        // A topic of two copies from before.
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cfg.replication_factor, 1,
+            "the refused update changed nothing"
+        );
+        let mut row = crate::db::repository::DbBusTopic::from(&cfg);
+        row.replication_factor = 2;
+        crate::db::repository::bus_topic_update(&svc.db, &row).unwrap();
+        svc.invalidate_topic_config_cache("org-1", "orders");
+        let kept = svc
+            .update_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(2),
+                    description: Some("kept".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("its own factor is no change");
+        assert_eq!(kept.replication_factor, 2);
+        let batch = || PublishBatch {
+            partition: Some(0),
+            producer: None,
+            records: vec![record("x")],
+        };
+        let write = svc
+            .publish(&ctx, "orders", batch())
+            .expect_err("a majority of two copies is two");
+        assert!(
+            matches!(
+                write,
+                BusServiceError::ReplicationNeedsMesh { copies: 2, .. }
+            ),
+            "{write:?}"
+        );
+        assert_eq!(
+            svc.partition_stats(&ctx, "orders", 0)
+                .unwrap()
+                .log_end_offset,
+            0,
+            "nothing appended"
+        );
+
+        svc.update_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                ack_guarantee: Some(topics::AckGuarantee::Available),
+                acks: Some(topics::Acks::Leader),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let accepted = svc
+            .publish(&ctx, "orders", batch())
+            .expect("acknowledged on the leader alone, as the topic accepts");
+        assert_eq!(accepted.accepted, 1);
+        svc.update_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                acks: Some(topics::Acks::Quorum),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            svc.publish(&ctx, "orders", batch()),
+            Err(BusServiceError::ReplicationNeedsMesh { copies: 2, .. })
+        ));
+    }
+
+    /// Round 3, blocker 5: the quarantine copy of a violating record was
+    /// appended to the dead-letter topic and then fell short of copies
+    /// (`NotEnoughReplicas` after the append, wrapped in `PartialPublish`).
+    /// The copy may be there, so the publish fails as unknown: it is not
+    /// counted as dropped (`schema_dropped`), and the valid record of the
+    /// batch is not written after it.
+    #[test]
+    fn a_quarantine_copy_short_of_copies_after_its_append_fails_the_publish_as_unknown() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        register_schema(&svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(&ctx, "orders.events", topics::TopicOptions::default())
+            .unwrap();
+        svc.update_topic(
+            &ctx,
+            "orders.events",
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let source_cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders.events")
+            .unwrap()
+            .unwrap();
+        let dlq_topic = dlq::dlq_topic_name("orders.events");
+        svc.ensure_dlq_topic(&ctx, "orders.events", &source_cfg)
+            .unwrap();
+        let system_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: crate::auth::actor::ActorKind::System,
+            ..ctx.clone()
+        };
+        for partition in 0..source_cfg.partitions {
+            open_leader_writes(&svc, &system_ctx, &dlq_topic, partition);
+        }
+        open_leader_writes(&svc, &ctx, "orders.events", 0);
+        let coord = FakeCoordinator::leader(1);
+        coord
+            .await_short_of_copies
+            .lock()
+            .insert(dlq_topic.clone(), 1);
+        svc.set_replication(coord);
+
+        let err = svc
+            .publish(
+                &ctx,
+                "orders.events",
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![
+                        record(r#"{"id":"ok-1"}"#),
+                        record(r#"{"status":"missing-required-id"}"#),
+                    ],
+                },
+            )
+            .expect_err("the quarantine copy is not confirmed");
+        assert!(
+            matches!(
+                &err,
+                BusServiceError::PartialPublish { source, .. }
+                    if matches!(**source, BusServiceError::NotEnoughReplicas { .. })
+            ),
+            "{err:?}"
+        );
+        assert!(write_may_have_landed(&err), "{err:?}");
+        assert_eq!(
+            svc.schema_dlq_write_failures_total(),
+            0,
+            "not counted as a dropped record"
+        );
+        let in_dead_letters: u64 = (0..source_cfg.partitions)
+            .map(|partition| {
+                svc.partition_stats(&system_ctx, &dlq_topic, partition)
+                    .unwrap()
+                    .log_end_offset
+            })
+            .sum();
+        assert_eq!(in_dead_letters, 1, "the copy is in the dead-letter log");
+        assert_eq!(
+            svc.partition_stats(&ctx, "orders.events", 0)
+                .unwrap()
+                .log_end_offset,
+            0,
+            "nothing else is written after it"
+        );
     }
 
     #[test]

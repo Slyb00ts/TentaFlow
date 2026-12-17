@@ -1417,7 +1417,7 @@
                                     <expression>last(/TentaFlow Node/tentaflow_bus_under_replicated_partitions[{#BUS_INSTANCE}])&gt;0</expression>
                                     <name>TentaBus {#BUS_INSTANCE}: partitions with fewer copies than configured</name>
                                     <priority>HIGH</priority>
-                                    <description>Partitions this node leads hold fewer copies than their topic is configured with: the topic was placed while nodes were out of reach. With the default write guarantee (a majority of all configured copies) writes to them may be refused until copies are added. Fix: in the console, open the topic, Partycje i kopie, &quot;Uzupełnij kopie&quot;.</description>
+                                    <description>Partitions this node leads hold fewer copies than their topic is configured with: the topic was placed while nodes were out of reach. A partition with no assignment at all (no copy, no leader) is counted too, by the reachable node with the lowest id. With the default write guarantee (a majority of all configured copies) writes to them may be refused until copies are added. Fix: in the console, open the topic, Partycje i kopie, &quot;Uzupełnij kopie&quot;; a partition with no assignment is placed by saving the topic's settings on the node that should lead it.</description>
                                 </trigger_prototype>
                             </trigger_prototypes>
                         </item_prototype>

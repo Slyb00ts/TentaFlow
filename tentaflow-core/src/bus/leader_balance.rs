@@ -219,6 +219,8 @@ pub(super) fn error_code(e: &ReplError) -> &'static str {
         ReplError::TransferOutcomeUnknown { .. } => "bus.transfer_outcome_unknown",
         ReplError::TransferRefused { .. } => "bus.transfer_refused",
         ReplError::NodeWithoutForwarding { .. } => "bus.node_without_forwarding",
+        ReplError::ReplicaPlanStale { .. } => "bus.replica_plan_stale",
+        ReplError::ReplicaRemovalUnsupported { .. } => "bus.replica_removal_unsupported",
         ReplError::Internal(_) => "bus.replication_internal_error",
     }
 }

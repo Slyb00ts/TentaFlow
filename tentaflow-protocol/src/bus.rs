@@ -1764,12 +1764,19 @@ pub enum BusPayload {
     // ===== M2 replication (PLAN-M2 §1f) - `#[policy(Admin)]` (site admin
     // tier, `bus_dispatch_admin`) =====
     /// Admin-triggered replica-set change: one partition (`partition:
-    /// Some(n)`) or the whole topic (`partition: None`).
+    /// Some(n)`) or the whole topic (`partition: None`). The node only
+    /// adds copies: the handler refuses a list that drops a current copy,
+    /// a request without a partition, and one without
+    /// `expected_leader_epoch`.
     ReassignRequest {
         topic: String,
         #[serde(default)]
         partition: Option<u32>,
         replicas: Vec<String>,
+        /// The leader epoch the plan was made against; the node refuses the
+        /// plan when the partition's copies changed since then. Appended.
+        #[serde(default)]
+        expected_leader_epoch: Option<u32>,
     },
     ReassignResponse {
         /// Number of partitions whose replica set was actually changed.
