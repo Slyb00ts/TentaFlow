@@ -366,8 +366,11 @@ fn literal(text: &str) -> String {
 }
 
 /// The advisory lock of the statistics of `schema`: the maintenance, the
-/// partitions every build makes and the migration all take it.
-fn lock_name(schema: &str) -> String {
+/// partitions every build makes and the migration all take it, and so does a
+/// message journal of the schema while it makes its tables
+/// (`bus::bridge::journal::postgres`): both make the schema and
+/// `schema_version`. The name stays as it is in every release.
+pub(crate) fn lock_name(schema: &str) -> String {
     format!("{schema}.traffic_stats")
 }
 
