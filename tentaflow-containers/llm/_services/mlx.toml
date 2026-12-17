@@ -147,6 +147,35 @@ temperature = 1.0
 top_p = 0.95
 top_k = 64
 
+# MedGemma 2 (Google, Gemma 4 architecture, Health AI Developer Foundations
+# terms). Google publishes only safetensors; these are community MLX
+# conversions that keep the original tokenizer, chat template and generation
+# defaults. E4B is 5.2 GB of weights; 26B-A4B is a MoE (128 experts, ~3.8B
+# active) with 15.4 GB of weights.
+[[model_preset]]
+id = "medgemma-2-e4b-it-mlx-4bit"
+display_name = "MedGemma 2 E4B (MLX 4-bit)"
+repo = "nativ-community/medgemma-2-E4B-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
+
+[[model_preset]]
+id = "medgemma-2-26b-a4b-it-mlx-4bit"
+display_name = "MedGemma 2 26B-A4B (MLX 4-bit)"
+repo = "nativ-community/medgemma-2-26B-A4B-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
+
 # Bielik PL Minitron 7B (agentGreg) - pruned Minitron 7B w MLX 4-bit, polski.
 # featured = osobny kafelek w katalogu LLM (mlx-swift, tylko macOS/iOS).
 # Bez speculative: na Apple Silicon draft/ngram sa net-negative dla tego modelu
