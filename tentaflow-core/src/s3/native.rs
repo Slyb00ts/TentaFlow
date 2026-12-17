@@ -415,6 +415,7 @@ mod volume_location_tests {
             data_dir.join("../.."),
             crate::paths::tentaflow_home().to_path_buf(),
             crate::paths::orgs_dir().join("org-x/addons/s3-other/vol"),
+            crate::addon::bundled::packages_root().join("s3/1.0.0/vol"),
             #[cfg(unix)]
             link.join("volume"),
         ] {

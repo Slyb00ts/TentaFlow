@@ -153,8 +153,11 @@ fn real_path(p: &Path) -> PathBuf {
 }
 
 /// The directories the platform removes or moves on its own: TENTAFLOW_HOME,
-/// every storage category (models, caches, app data of every organization,
-/// ...) and the instance's data directory, which an uninstall removes.
+/// every storage category (models, caches, the data directories every
+/// organization has for each addon instance, which an uninstall removes,
+/// ...), the instance's data directory and the addon package store, whose
+/// version directories an update or a package removal replaces (on the
+/// desktop it lies outside TENTAFLOW_HOME).
 fn removed_by_the_platform(instance_data_dir: &Path) -> Vec<(PathBuf, &'static str)> {
     let mut out = vec![
         (
@@ -165,6 +168,10 @@ fn removed_by_the_platform(instance_data_dir: &Path) -> Vec<(PathBuf, &'static s
         (
             instance_data_dir.to_path_buf(),
             "the instance data directory",
+        ),
+        (
+            crate::addon::bundled::packages_root(),
+            "the addon package store",
         ),
     ];
     for c in crate::paths::ALL_STORAGE_CATEGORIES {
