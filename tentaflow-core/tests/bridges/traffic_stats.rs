@@ -48,6 +48,49 @@ impl TargetSource for Fixed {
     }
 }
 
+/// The connection of a role of its own: the one the script of `external`
+/// mode grants to, or its owner.
+pub struct Login {
+    pub addr: SocketAddr,
+    pub schema: String,
+    pub user: String,
+    pub password: String,
+    pub managed: bool,
+}
+
+#[async_trait]
+impl TargetSource for Login {
+    fn signature(&self, _: &TrafficSettings) -> Result<String, ShipError> {
+        Ok(format!("{}:{}:{}", self.addr, self.schema, self.user))
+    }
+
+    async fn resolve(&self, _: &TrafficSettings) -> Result<Arc<PgTarget>, ShipError> {
+        Ok(Arc::new(target_as(
+            self.addr,
+            &self.schema,
+            &self.user,
+            &self.password,
+            self.managed,
+        )))
+    }
+}
+
+/// `target` for another role and schema mode.
+pub fn target_as(
+    addr: SocketAddr,
+    schema: &str,
+    user: &str,
+    password: &str,
+    managed: bool,
+) -> PgTarget {
+    PgTarget {
+        user: user.to_string(),
+        password: Some(BridgeSecret::new(password.to_string())),
+        managed,
+        ..target(addr, schema)
+    }
+}
+
 pub fn target(addr: SocketAddr, schema: &str) -> PgTarget {
     let tls = TlsSettings::from_json(
         serde_json::json!({"mode": "server", "ca_pem": pg::ca_pem()})
@@ -92,9 +135,19 @@ pub fn node(dir: &tempfile::TempDir, name: &str) -> Arc<StatsStore> {
     store
 }
 
+/// The recorder is one for the whole test binary: tests that record and drain
+/// it at once take each other's calls. Whoever records and drains holds this.
+pub fn recording() -> std::sync::MutexGuard<'static, ()> {
+    static RECORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    RECORDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Writes one minute of `calls` calls on each of the topics into the file of
 /// `store`, as the dump loop would.
 pub fn dump_minute(store: &StatsStore, bucket_ms: i64, calls: u64) {
+    let _recording = recording();
     for topic in TOPICS {
         let cell = recorder().cell(TrafficKind::Publish, "inst", ORG, &subject(&[topic]));
         for _ in 0..calls {

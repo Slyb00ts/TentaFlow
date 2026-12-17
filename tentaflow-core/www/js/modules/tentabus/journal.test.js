@@ -267,7 +267,7 @@ test('opening the journal from a card reads the list of journals once', async ()
   assert.equal(m.queries().at(-1).bridgeId, 'b1');
 });
 
-test('a list of journals that cannot be read reads no journal, hides the rows of the last one and keeps the choice', async () => {
+test('a list of journals that cannot be read reads no journal, hides the rows and the form of the last one and keeps the choice', async () => {
   let offline = false;
   const m = mount({
     sources: () => {
@@ -287,10 +287,20 @@ test('a list of journals that cannot be read reads no journal, hides the rows of
   await settle();
   assert.deepEqual(m.queries().map(target), ['b1/wyniki'], 'nothing is read until the list is');
   assert.equal(m.q('table').hidden, true, 'the rows of b1/wyniki are not shown for b2/zlecenia');
-  assert.match(m.q('empty').textContent + m.q('empty').innerHTML, /offline/);
+  assert.equal(m.q('body').hidden, true, 'nor its form');
+  assert.match(m.q('state').innerHTML, /offline/);
+  assert.ok(m.q('state').querySelector('[data-role="retry"]'));
   m.view.refresh();
   await settle();
   assert.deepEqual(m.queries().map(target), ['b1/wyniki'], 'still nothing while the list fails');
+  // What the form of b1/wyniki still reacts to reads nothing either.
+  m.q('search').click();
+  m.q('key').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  m.q('payloadState').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'masked' }, bubbles: true }));
+  m.q('topic').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'wyniki' }, bubbles: true }));
+  await settle();
+  assert.deepEqual(m.queries().map(target), ['b1/wyniki'], 'neither Szukaj, Enter nor a filter reads the last journal');
+  assert.match(m.q('state').innerHTML, /offline/, 'the error stays until the list is read');
 
   offline = false;
   m.view.refresh();

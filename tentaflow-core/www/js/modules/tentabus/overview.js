@@ -52,13 +52,14 @@ export function loadErrorHtml({ kind, instanceLabel, titleKey }) {
   return `
     <div class="section-card tb-error-card">
       <tf-empty-state badge icon="${icon}" title="${escapeAttr(T(titleKey))}" message="${escapeAttr(message)}">
-        ${kind === 'denied' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
+        ${kind === 'denied' || kind === 'outdated' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
       </tf-empty-state>
     </div>`;
 }
 
 function emptyHtml(instanceLabel) {
   return `
+    <div data-role="ended"></div>
     <div class="tb-kpi" data-role="kpi"></div>
     <div class="section-card">
       <div class="section-card-head"><div class="title">${sprite('info')} ${escapeHtml(T('overview.first_steps'))}</div></div>
@@ -70,6 +71,7 @@ function emptyHtml(instanceLabel) {
 
 function fullHtml() {
   return `
+    <div data-role="ended"></div>
     <div data-role="missing"></div>
     <div class="tb-kpi" data-role="kpi"></div>
     <div class="tb-dash">
@@ -166,6 +168,10 @@ export function paintOverview(body, ctx) {
   }
   setClass(body, 'is-stale', Boolean(stale));
   if (mode === 'loading' || mode === 'error') return;
+  // The figures on screen are the last ones: a server older than the page sends no more until the page is reloaded.
+  patchHtml(body.querySelector('[data-role="ended"]'), errorKind === 'outdated'
+    ? `<tf-alert tone="error" title="${escapeAttr(T('shell.status_outdated'))}" message="${escapeAttr(T('shell.error.outdated'))}"></tf-alert>`
+    : '');
   const kpi = overviewKpis({ stats, topicList });
   paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode, bridges);
   if (mode === 'empty') return;

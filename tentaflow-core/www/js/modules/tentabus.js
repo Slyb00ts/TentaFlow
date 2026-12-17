@@ -800,6 +800,7 @@ function paintShell() {
   const health = busHealth(listedNodes, sh.replicaLags);
   let status;
   if (errorKind === 'denied') status = { tone: 'warn', label: T('shell.status_denied') };
+  else if (errorKind === 'outdated') status = { tone: 'err', label: T('shell.status_outdated') };
   else if (errorKind) status = { tone: 'err', label: T('shell.status_lost') };
   else if (state.stats) status = statsStatus(health);
   else status = { tone: 'neutral', label: T('shell.loading') };
@@ -1020,11 +1021,11 @@ const statsContext = {
     knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: n.label || '' })),
     canSeeSettings: canAdmin(),
     stale: Boolean(state.shell.liveError),
+    outdated: Boolean(state.shell.liveError) && loadErrorKind(state.shell.liveError) === 'outdated',
   }),
-  openCsv: ({ answer, filters, flowNames }) => openStatsExport({
+  openCsv: ({ answer, filters }) => openStatsExport({
     answer,
     filters,
-    flowNames,
     instanceLabel: state.instanceLabel,
     names: statsNames,
     nodeName: statsNodeName,
@@ -1242,11 +1243,14 @@ function restartStats() {
 }
 
 function onStatsError(err) {
-  // A part that fell silent leaves the other one fresh; a broken stream, both stale.
-  if (err?.part !== 'live') state.shell.statsError = err;
-  if (err?.part !== 'overview') state.shell.liveError = err;
+  // The parts that fell silent go stale and the other one stays fresh; a broken stream, both.
+  const parts = err?.parts || ['overview', 'live'];
+  if (parts.includes('overview')) state.shell.statsError = err;
+  if (parts.includes('live')) state.shell.liveError = err;
   paintShell();
   if (state.tab === 'overview' && !state.view) renderPanel();
+  // Statistics stay on what they last showed, marked stale now, not at the next answer.
+  if (state.tab === 'stats' && !state.view) state.statsView?.repaint();
 }
 
 function onStatsLive(event) {

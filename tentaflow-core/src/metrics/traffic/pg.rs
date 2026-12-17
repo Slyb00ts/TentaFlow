@@ -13,19 +13,36 @@
 //               row that is sent again changes nothing. The shipper only sends a
 //               minute once it is over for good, so a row is final by then and
 //               the role needs INSERT and SELECT only (no UPDATE).
-//   Schema      `managed`: made here, with `schema_version`, only when something
-//               is missing (the statements take locks even where the object is,
-//               and `CREATE SCHEMA IF NOT EXISTS` wants the right to create in
+//   Schema      `managed`: made or moved here (`migration`), with
+//               `schema_version`, only when something is missing or not as this
+//               layout has it (the statements take locks even where the object
+//               is, and `CREATE SCHEMA IF NOT EXISTS` wants the right to create in
 //               the database before it looks); the partitions of the days a batch
 //               holds are made before it is written. `external`: the
-//               administrator runs `external_script`; nothing is changed here and
-//               the maintenance only looks (and raises `partition_missing`).
+//               administrator runs `external_script`, the same migration in one
+//               transaction; nothing is changed here, a node only checks what it
+//               finds (`check_tables`) and the maintenance only looks (and raises
+//               `partition_missing`).
+//   Migration   one transaction under the advisory lock of the statistics, so
+//               two migrators, and the partitions any build makes, wait for each
+//               other; the layout is read again under the lock. A newer layout
+//               (`stats_schema_newer`) or a schema it does not move on its own
+//               (`stats_schema_conflict`: a history under both the old and the new
+//               names, a partition that is not what its name says) stops it with
+//               nothing changed, and the layout is recorded only once the tables
+//               are as it has them. Upgrades come from builds without these
+//               statistics (decision 15 of the plan): a schema it refuses is one a
+//               test build left, and the error points at the procedure that drops
+//               the statistics and starts them again, never at a repair.
 //   Maintenance every hour, under `pg_try_advisory_lock`, so of several nodes one
 //               works: partitions for today and the next days, `DROP` of the ones
 //               past the retention (the minute and hour settings of the fleet),
 //               the DEFAULT partition cleaned. Every step is its own and a failed
 //               one does not stop the rest. `lock_timeout` 5 s on the session, so a
 //               write never waits long for the maintenance and the other way round.
+//               A partition counts as the day its name says only when it is in
+//               the schema of its table and its range is that UTC day; any other
+//               one is reported (`partition_mismatch`) and never dropped.
 //   Version     the version of this layout is kept in `<schema>.schema_version`,
 //               the table the message journal keeps its version in, as the NEGATIVE
 //               of the version (`-2`): the journal reads `max(version)` and so
@@ -159,7 +176,7 @@ impl PgTarget {
     }
 
     fn lock_name(&self) -> String {
-        format!("{}.traffic_stats", self.schema)
+        lock_name(&self.schema)
     }
 }
 
@@ -189,7 +206,8 @@ fn partition_name(table: &str, day: i64) -> String {
     )
 }
 
-/// The day (since the epoch) a partition name stands for.
+/// The day (since the epoch) a partition name stands for; `None` for a name of
+/// no date, such as `20260231`.
 fn partition_day(table: &str, name: &str) -> Option<i64> {
     let digits = name.strip_prefix(table)?.strip_prefix("_p")?;
     if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -205,6 +223,55 @@ fn partition_day(table: &str, name: &str) -> Option<i64> {
 
 fn bounds(day: i64) -> (i64, i64) {
     (day * DAY_MS, (day + 1) * DAY_MS)
+}
+
+/// The range `pg_get_expr` writes for a partition of a bigint key, `FOR VALUES
+/// FROM ('a') TO ('b')`; `None` for any other bound (DEFAULT, MINVALUE, ...).
+fn range_of(bound: &str) -> Option<(i64, i64)> {
+    let rest = bound.strip_prefix("FOR VALUES FROM (")?;
+    let (from, rest) = rest.split_once(") TO (")?;
+    let to = rest.strip_suffix(')')?;
+    let number = |text: &str| text.trim_matches('\'').parse::<i64>().ok();
+    Some((number(from)?, number(to)?))
+}
+
+/// What a partition of a table of the statistics is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartitionOf {
+    /// The day its name says, and its range is that UTC day.
+    Day(i64),
+    /// `<table>_default`, the DEFAULT partition.
+    Default,
+    /// In another schema, or its name and its range do not agree (a day that
+    /// is not one, a range of another day or of more than one): not counted as
+    /// a day and never dropped, since its name would drop other rows.
+    Mismatch,
+}
+
+fn partition_of(table: &str, name: &str, same_schema: bool, bound: &str) -> PartitionOf {
+    if !same_schema {
+        return PartitionOf::Mismatch;
+    }
+    if name == format!("{table}_default") {
+        return if bound == "DEFAULT" {
+            PartitionOf::Default
+        } else {
+            PartitionOf::Mismatch
+        };
+    }
+    match (partition_day(table, name), range_of(bound)) {
+        (Some(day), Some(range)) if range == bounds(day) => PartitionOf::Day(day),
+        _ => PartitionOf::Mismatch,
+    }
+}
+
+/// The partitions of a table of the statistics, as the maintenance takes them.
+#[derive(Debug, Default)]
+struct Partitions {
+    /// The ones that are the day their name says.
+    days: Vec<(String, i64)>,
+    /// The ones that are not (`PartitionOf::Mismatch`), by their schema and name.
+    mismatched: Vec<String>,
 }
 
 fn table_ddl(schema: &str, table: &str) -> String {
@@ -237,30 +304,168 @@ CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
     )
 }
 
-/// Moves a table of layout 1 to its name in this layout, with its partitions
-/// (`<table>_pYYYYMMDD`, `<table>_default`) and its index, when it is there
-/// and the new one is not; then puts a table without columns under every old
-/// name (see the head of the file).
-fn layout_1_moved(schema: &str, (old, new): (&str, &str)) -> String {
-    let literal = schema.replace('\'', "''");
-    let (old_full, new_full) = (quoted(schema, old), quoted(schema, new));
-    let mut sql = format!(
+/// SQLSTATEs the migration raises itself (`migration_error`): a schema of a
+/// newer layout, and one this build does not move on its own (a history
+/// under both the old and the new names, a partition named another way,
+/// tables not as this layout has them).
+const STATE_NEWER: &str = "TFS01";
+const STATE_CONFLICT: &str = "TFS02";
+
+/// The HINT of a refused schema (`TFS02`): the statistics of the schema are
+/// dropped and made again, never repaired by hand (decision 15 of the plan).
+/// Plain ASCII without quotes: it sits in a string literal of the script.
+const RESET_HINT: &str = "Stop every node that writes statistics to this schema and every job that makes \
+its partitions, drop the objects of the statistics in one transaction as docs/BUS_MOSTKI.md, section \
+Odmowa TFS02, shows (the journal and its tables stay), and run the script again. The history of the \
+statistics in this schema is lost.";
+
+/// The last day whose `YYYYMMDD` has four digits of year, in milliseconds.
+const LAST_DAY_MS: i64 = 2_932_896 * DAY_MS;
+
+fn literal(text: &str) -> String {
+    text.replace('\'', "''")
+}
+
+/// The advisory lock of the statistics of `schema`: the maintenance, the
+/// partitions every build makes and the migration all take it.
+fn lock_name(schema: &str) -> String {
+    format!("{schema}.traffic_stats")
+}
+
+/// `pg_class.relkind` of `table` in `schema` (NULL when there is none), as SQL.
+fn relkind_sql(schema: &str, table: &str) -> String {
+    format!(
+        "(SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = '{}' AND c.relname = '{table}')",
+        literal(schema)
+    )
+}
+
+/// What keeps `schema` from being one of this layout, as a SQL expression of
+/// type `text[]` (empty: nothing): both tables partitioned, each with its
+/// DEFAULT partition, and no name of layout 1 holding a table with columns,
+/// which would be a history a run that stopped halfway left behind. Read when
+/// a node opens the history, and by the migration before it records the
+/// layout.
+fn problems_sql(schema: &str) -> String {
+    let lit = literal(schema);
+    let mut checks = Vec::new();
+    for table in [MINUTE_TABLE, HOUR_TABLE] {
+        checks.push(format!(
+            "CASE WHEN {} IS DISTINCT FROM 'p' THEN '{table} is not a partitioned table' END",
+            relkind_sql(schema, table)
+        ));
+        checks.push(format!(
+            "CASE WHEN NOT EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent \
+             JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace n ON n.oid = p.relnamespace \
+             WHERE n.nspname = '{lit}' AND p.relname = '{table}' AND c.relname = '{table}_default' \
+             AND c.relnamespace = p.relnamespace AND pg_get_expr(c.relpartbound, c.oid) = 'DEFAULT') \
+             THEN '{table}_default is not the DEFAULT partition of {table}' END"
+        ));
+    }
+    for (old, _) in LAYOUT_1_TABLES {
+        checks.push(format!(
+            "CASE WHEN EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+             WHERE n.nspname = '{lit}' AND c.relname = '{old}') \
+             THEN '{old} still has columns (a history of layout 1)' END"
+        ));
+    }
+    format!("array_remove(ARRAY[{}]::text[], NULL)", checks.join(", "))
+}
+
+/// Refuses a schema of a newer layout before anything changes.
+fn newer_refused(schema: &str) -> String {
+    let versions = literal(&quoted(schema, "schema_version"));
+    let lit = literal(schema);
+    format!(
         r#"DO $tf$
-DECLARE part record;
+DECLARE oldest integer;
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-             WHERE n.nspname = '{literal}' AND c.relname = '{old}' AND c.relkind = 'p')
-     AND to_regclass('{new_full}') IS NULL THEN
-    FOR part IN SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-                WHERE i.inhparent = '{old_full}'::regclass LOOP
-      EXECUTE format('ALTER TABLE %I.%I RENAME TO %I', '{literal}', part.relname,
-                     '{new}' || substr(part.relname, {cut}));
-    END LOOP;
-    ALTER TABLE {old_full} RENAME TO "{new}";
-    ALTER INDEX IF EXISTS {old_index} RENAME TO "{new}_time";
+  IF to_regclass('{versions}') IS NOT NULL THEN
+    EXECUTE 'SELECT min(version) FROM {versions} WHERE version < 0' INTO oldest;
+    IF oldest < -{STATS_SCHEMA_VERSION} THEN
+      RAISE EXCEPTION 'the statistics in schema {lit} are of layout %, newer than this build knows ({STATS_SCHEMA_VERSION}); nothing was changed', -oldest
+        USING ERRCODE = '{STATE_NEWER}';
+    END IF;
   END IF;
 END $tf$;
+"#
+    )
+}
+
+/// Moves a table of layout 1 to its name in this layout, with its partitions
+/// (`<table>_pYYYYMMDD`, `<table>_default`) and its index, then puts a table
+/// without columns under every old name (see the head of the file). The old
+/// table is locked before its partitions are listed: a partition another
+/// process (a build of layout 1, a job of the administrator) attaches
+/// meanwhile is either listed and moved, or waits and then finds a table
+/// without columns. Refused, with nothing changed, when the new name is taken
+/// too, or a partition is not what its name says: the maintenance takes the
+/// day of a partition from its name and drops it by that day, so a partition
+/// in another schema, of a range that is not the UTC day of its name (a name
+/// of no date, another day, more than a day), or whose new name another table
+/// holds is not moved.
+fn layout_1_moved(schema: &str, (old, new): (&str, &str)) -> String {
+    let lit = literal(schema);
+    let old_full = quoted(schema, old);
+    let partition_hint = format!(
+        "Each partition of {lit}.{old} must be in schema {lit} and cover one UTC day (bucket_ms from its \
+         midnight to the next) and be named {old}_pYYYYMMDD after it, or be the DEFAULT partition {old}_default. \
+         Rename a partition that covers one day; otherwise: {RESET_HINT}"
+    );
+    let mut sql = format!(
+        r#"DO $tf$
+DECLARE part record; span text[]; first_ms bigint; named text; target text;
+BEGIN
+  IF {old_kind} IS DISTINCT FROM 'p' THEN
+    RETURN;
+  END IF;
+  IF {new_kind} IS NOT NULL THEN
+    RAISE EXCEPTION 'both {lit}.{old} (layout 1) and {lit}.{new} exist: an earlier run stopped halfway or a test build left them; nothing was changed'
+      USING ERRCODE = '{STATE_CONFLICT}', HINT = '{RESET_HINT}';
+  END IF;
+  LOCK TABLE {old_full} IN ACCESS EXCLUSIVE MODE;
+  FOR part IN SELECT c.relname, n.nspname, c.relnamespace = p.relnamespace AS here,
+                     pg_get_expr(c.relpartbound, c.oid) AS bound
+              FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+              JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE i.inhparent = '{old_full}'::regclass LOOP
+    IF NOT part.here THEN
+      RAISE EXCEPTION 'partition %.% of {lit}.{old} is in another schema; nothing was changed', part.nspname, part.relname
+        USING ERRCODE = '{STATE_CONFLICT}', HINT = '{partition_hint}';
+    END IF;
+    named := NULL;
+    IF part.bound = 'DEFAULT' THEN
+      named := '{old}_default';
+    ELSE
+      span := regexp_match(part.bound, '^FOR VALUES FROM \(''?(-?[0-9]{{1,19}})''?\) TO \(''?(-?[0-9]{{1,19}})''?\)$');
+      IF span IS NOT NULL THEN
+        first_ms := span[1]::bigint;
+        IF first_ms BETWEEN 0 AND {LAST_DAY_MS} AND first_ms % {DAY_MS} = 0 THEN
+          IF span[2]::bigint = first_ms + {DAY_MS} THEN
+            named := '{old}_p' || to_char(date '1970-01-01' + (first_ms / {DAY_MS})::integer, 'YYYYMMDD');
+          END IF;
+        END IF;
+      END IF;
+    END IF;
+    IF named IS DISTINCT FROM part.relname THEN
+      RAISE EXCEPTION 'partition {lit}.% of {lit}.{old} (%) is not named after the one UTC day its range covers; nothing was changed', part.relname, part.bound
+        USING ERRCODE = '{STATE_CONFLICT}', HINT = '{partition_hint}';
+    END IF;
+    target := '{new}' || substr(part.relname, {cut});
+    IF to_regclass(format('%I.%I', '{lit}', target)) IS NOT NULL THEN
+      RAISE EXCEPTION 'partition {lit}.% of {lit}.{old} would take the name {lit}.%, which another table holds; nothing was changed', part.relname, target
+        USING ERRCODE = '{STATE_CONFLICT}', HINT = '{RESET_HINT}';
+    END IF;
+    EXECUTE format('ALTER TABLE %I.%I RENAME TO %I', '{lit}', part.relname, target);
+  END LOOP;
+  ALTER TABLE {old_full} RENAME TO "{new}";
+  ALTER INDEX IF EXISTS {old_index} RENAME TO "{new}_time";
+END $tf$;
 "#,
+        old_kind = relkind_sql(schema, old),
+        new_kind = relkind_sql(schema, new),
         cut = old.len() + 1,
         old_index = quoted(schema, &format!("{old}_time")),
     );
@@ -274,66 +479,205 @@ END $tf$;
     sql
 }
 
-/// The statements of the managed schema, all `IF NOT EXISTS` or guarded.
-fn schema_ddl(schema: &str, with_schema: bool) -> String {
-    let mut ddl = String::new();
+/// Makes the partition of `day` when it is missing, with the rows of that day
+/// the DEFAULT partition holds (PostgreSQL refuses a partition whose range the
+/// DEFAULT one has rows in), as `PgHistory::create_partition` does.
+fn day_partition(schema: &str, table: &str, day: i64) -> String {
+    let part = quoted(schema, &partition_name(table, day));
+    let parent = quoted(schema, table);
+    let default = quoted(schema, &format!("{table}_default"));
+    let (from, to) = bounds(day);
+    format!(
+        r#"DO $tf$
+BEGIN
+  IF to_regclass('{part}') IS NULL THEN
+    CREATE TABLE {part} (LIKE {parent} INCLUDING DEFAULTS);
+    WITH moved AS (DELETE FROM {default} WHERE bucket_ms >= {from} AND bucket_ms < {to} RETURNING *)
+      INSERT INTO {part} SELECT * FROM moved;
+    ALTER TABLE {parent} ATTACH PARTITION {part} FOR VALUES FROM ({from}) TO ({to});
+  END IF;
+END $tf$;
+"#
+    )
+}
+
+/// The statements that bring `schema` to this layout, for one transaction:
+/// one batch on a node (`PgHistory::migrate`), `BEGIN` ... `COMMIT` in the
+/// script. The advisory lock comes first, so two migrators (and the
+/// partitions any build makes under the same lock) wait for each other, and
+/// the layout is read again under it. `partitions_from`: the day from which
+/// the partitions of the first days are made (the script). The layout is
+/// recorded last, once the tables are as it has them.
+fn migration(schema: &str, with_schema: bool, partitions_from: Option<i64>) -> String {
+    let mut sql = format!(
+        "SELECT pg_advisory_xact_lock(hashtext('{}'));\n",
+        literal(&lock_name(schema))
+    );
+    sql.push_str(&newer_refused(schema));
     if with_schema {
-        ddl.push_str(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n"));
+        sql.push_str(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n"));
     }
     for tables in LAYOUT_1_TABLES {
-        ddl.push_str(&layout_1_moved(schema, tables));
+        sql.push_str(&layout_1_moved(schema, tables));
     }
-    ddl.push_str(&table_ddl(schema, MINUTE_TABLE));
-    ddl.push_str(&table_ddl(schema, HOUR_TABLE));
+    sql.push_str(&table_ddl(schema, MINUTE_TABLE));
+    sql.push_str(&table_ddl(schema, HOUR_TABLE));
     let versions = quoted(schema, "schema_version");
-    ddl.push_str(&format!(
-        "CREATE TABLE IF NOT EXISTS {versions} (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());\n\
-         INSERT INTO {versions} (version) VALUES (-{STATS_SCHEMA_VERSION}) ON CONFLICT DO NOTHING;\n"
+    sql.push_str(&format!(
+        "CREATE TABLE IF NOT EXISTS {versions} (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());\n"
     ));
-    ddl
+    if let Some(today) = partitions_from {
+        for table in [MINUTE_TABLE, HOUR_TABLE] {
+            for day in today..=today + DAYS_AHEAD {
+                sql.push_str(&day_partition(schema, table, day));
+            }
+        }
+    }
+    sql.push_str(&format!(
+        r#"DO $tf$
+DECLARE problems text[] := {problems};
+BEGIN
+  IF cardinality(problems) > 0 THEN
+    RAISE EXCEPTION 'the statistics in schema {lit} are not as layout {STATS_SCHEMA_VERSION} has them (%); nothing was changed', array_to_string(problems, '; ')
+      USING ERRCODE = '{STATE_CONFLICT}', HINT = '{RESET_HINT}';
+  END IF;
+END $tf$;
+INSERT INTO {versions} (version) VALUES (-{STATS_SCHEMA_VERSION}) ON CONFLICT DO NOTHING;
+"#,
+        problems = problems_sql(schema),
+        lit = literal(schema),
+    ));
+    sql
 }
 
 /// What the administrator runs for a history in `external` mode ("Pokaz skrypt
-/// SQL"): the schema, the two tables with their DEFAULT partitions, the
-/// partitions of the first days and the rights of the role the bridge logs in as
-/// (`INSERT` and `SELECT` only). A partition per day is then the job of the
-/// administrator (a cron job or pg_partman); the node raises an alarm when
-/// tomorrow's is missing.
+/// SQL"): one transaction that makes or moves the schema (`migration`), the
+/// partitions of the first days and the rights of the role the bridge logs in
+/// as: `INSERT` and `SELECT` on the two tables and `SELECT` of the version
+/// column, which a node reads when it connects; nothing that creates or
+/// changes a table. A partition per day is then the job of the administrator
+/// (a cron job or pg_partman); the node raises an alarm when tomorrow's is
+/// missing.
 ///
 /// The schema and the role end up in statements the administrator runs with
 /// higher rights, so both must be plain identifiers (`[a-z_][a-z0-9_]*`).
+///
+/// `schema_version` is shared with the message journal and is often its
+/// owner's. A `GRANT` of a right the role running the script holds without
+/// the grant option only warns, so before `COMMIT` the script reads the
+/// rights the role of the bridge ends up with (`granted`) and stops, with
+/// nothing changed, when one is missing.
 pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String, String> {
     journal::identifier("schema", schema, 40).map_err(|e| e.message)?;
     journal::identifier("role", role, 63).map_err(|e| e.message)?;
     let mut script = String::from(
         "-- TentaBus traffic statistics: schema for a database the node does not manage.\n\
-         -- Run it as a role that may create objects in the database and owns the tables of\n\
-         -- the statistics, if there are any. Tables of the older layout (traffic_stats_minute,\n\
-         -- traffic_stats_hour) move with their rows and partitions to traffic_minute and\n\
-         -- traffic_hour; tables without columns stay under the old names, so a node of an\n\
-         -- older build reads nothing. A job that makes the partitions uses the new names.\n",
+         -- Run it as a role that has:\n\
+         --   * CREATE on the database;\n\
+         --   * CREATE on the schema and USAGE on it WITH GRANT OPTION, unless it owns the schema;\n\
+         --   * the ownership of the tables of the statistics that exist already;\n\
+         --   * SELECT and INSERT on schema_version, which the message journal shares, and\n\
+         --     SELECT (version) on it WITH GRANT OPTION, unless it owns that table.\n\
+         -- Simplest: the owner of the schema and of schema_version (the role that ran the script\n\
+         -- of the journal), with CREATE on the database.\n\
+         -- It is one transaction: when a statement fails, nothing changes (also in a client that\n\
+         -- goes on after an error), and it can run again. Run it on its own, not inside an open\n\
+         -- transaction. It refuses a schema of a newer layout (SQLSTATE TFS01), a schema it does\n\
+         -- not move on its own (TFS02: a history under both the old and the new names, a partition\n\
+         -- of the older layout that is not the UTC day its name says, or in another schema) and a\n\
+         -- role of the bridge that would lack a right it grants (42501); the error and its hint\n\
+         -- say what to do. Tables of the older layout (traffic_stats_minute, traffic_stats_hour)\n\
+         -- move with their rows and partitions to traffic_minute and traffic_hour; tables without\n\
+         -- columns stay under the old names, so a node of an older build reads nothing. Rows the\n\
+         -- DEFAULT partition holds for a day the script makes a partition for move into that\n\
+         -- partition: generate the script again right before running it.\n\
+         BEGIN;\n",
     );
-    script.push_str(&schema_ddl(schema, true));
-    let today = day_of_ms(today_ms);
-    for table in [MINUTE_TABLE, HOUR_TABLE] {
-        for day in today..=today + DAYS_AHEAD {
-            let (from, to) = bounds(day);
-            script.push_str(&format!(
-                "CREATE TABLE IF NOT EXISTS {} PARTITION OF {} FOR VALUES FROM ({from}) TO ({to});\n",
-                quoted(schema, &partition_name(table, day)),
-                quoted(schema, table),
-            ));
-        }
-    }
+    script.push_str(&migration(schema, true, Some(day_of_ms(today_ms))));
     script.push_str(&format!(
         "-- Partitions: one per UTC day named <table>_pYYYYMMDD (bucket_ms in milliseconds), from today\n\
-         -- to three days ahead, and drop the ones past the retention of the statistics.\n\
+         -- to three days ahead, and drop the ones past the retention of the statistics. A job that\n\
+         -- makes them uses the new names and takes the advisory lock first:\n\
+         -- SELECT pg_advisory_xact_lock(hashtext('{lock}'));\n\
+         -- The role of the bridge writes and reads rows and reads the layout; it makes nothing.\n\
          GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role}\";\n\
-         GRANT INSERT, SELECT ON {}, {} TO \"{role}\";\n",
+         GRANT INSERT, SELECT ON {}, {} TO \"{role}\";\n\
+         GRANT SELECT (version) ON {} TO \"{role}\";\n",
         quoted(schema, MINUTE_TABLE),
         quoted(schema, HOUR_TABLE),
+        quoted(schema, "schema_version"),
+        lock = literal(&lock_name(schema)),
     ));
+    script.push_str(&granted(schema, role));
+    script.push_str("COMMIT;\n");
     Ok(script)
+}
+
+/// Stops the script, with nothing changed, when the role of the bridge would
+/// lack a right it needs: what it holds in the end, by every way it holds it,
+/// not what the `GRANT` statements said.
+fn granted(schema: &str, role: &str) -> String {
+    let lit = literal(schema);
+    format!(
+        r#"DO $tf$
+DECLARE missing text[] := ARRAY[]::text[]; t text; p text;
+BEGIN
+  IF NOT has_schema_privilege('{role}', '{lit}', 'USAGE') THEN
+    missing := missing || 'USAGE ON SCHEMA {lit}'::text;
+  END IF;
+  FOREACH t IN ARRAY ARRAY['{MINUTE_TABLE}', '{HOUR_TABLE}'] LOOP
+    FOREACH p IN ARRAY ARRAY['INSERT', 'SELECT'] LOOP
+      IF NOT has_table_privilege('{role}', format('%I.%I', '{lit}', t), p) THEN
+        missing := missing || format('%s ON {lit}.%s', p, t);
+      END IF;
+    END LOOP;
+  END LOOP;
+  IF NOT has_column_privilege('{role}', format('%I.%I', '{lit}', 'schema_version'), 'version', 'SELECT') THEN
+    missing := missing || 'SELECT (version) ON {lit}.schema_version'::text;
+  END IF;
+  IF cardinality(missing) > 0 THEN
+    RAISE EXCEPTION 'the role {role} of the bridge would lack %: the role running the script cannot grant it; nothing was changed', array_to_string(missing, ', ')
+      USING ERRCODE = '42501',
+            HINT = 'Run the script as the owner of schema {lit} and of {lit}.schema_version (the role that ran the script of the journal), with CREATE on the database, or have that owner grant the role running it USAGE ON SCHEMA {lit} and SELECT (version) ON {lit}.schema_version WITH GRANT OPTION.';
+  END IF;
+END $tf$;
+"#
+    )
+}
+
+/// A failure of the migration: the refusals it raises itself have codes of
+/// their own.
+fn migration_error(error: &tokio_postgres::Error) -> DriverError {
+    let Some(db) = error.as_db_error() else {
+        return crate::pg::map_error(error);
+    };
+    match db.code().code() {
+        STATE_NEWER => newer_layout(),
+        STATE_CONFLICT => {
+            // Our own text, naming tables of the schema only.
+            tracing::warn!(
+                detail = db.message(),
+                "traffic statistics: the schema is not one this build moves"
+            );
+            schema_conflict()
+        }
+        _ => crate::pg::map_error(error),
+    }
+}
+
+fn newer_layout() -> DriverError {
+    DriverError::config(
+        "stats_schema_newer",
+        "the schema of the statistics was made by a newer version",
+    )
+}
+
+fn schema_conflict() -> DriverError {
+    DriverError::config(
+        "stats_schema_conflict",
+        "the schema of the statistics is not one this version moves on its own; nothing was changed: \
+         the script of the schema says why, and docs/BUS_MOSTKI.md (Odmowa TFS02) what to do",
+    )
 }
 
 fn insert_sql(schema: &str, table: &str) -> String {
@@ -408,6 +752,20 @@ pub struct ShipResult {
     pub inserted: u64,
 }
 
+/// What a node sees of the schema when it connects (`PgHistory::shape`).
+struct Shape {
+    schema: bool,
+    /// Both tables of this layout exist.
+    tables: bool,
+    /// `schema_version` exists.
+    versions: bool,
+    /// The role may read the version column of `schema_version`: the script
+    /// of this layout grants it, the one of the journal does not.
+    versions_readable: bool,
+    /// What `problems_sql` finds.
+    problems: Vec<String>,
+}
+
 /// One connection to the shared history.
 pub struct PgHistory {
     target: Arc<PgTarget>,
@@ -453,121 +811,177 @@ impl PgHistory {
         &self.target
     }
 
+    /// `managed`: nothing is done when the schema is of this layout and as it
+    /// has it; otherwise the migration runs (`migration`), which takes the
+    /// advisory lock and reads the layout again first.
     async fn ensure_schema(&self) -> Result<(), DriverError> {
-        let schema = &self.target.schema;
-        let names = [
-            self.target.table(MINUTE_TABLE),
-            self.target.table(&format!("{MINUTE_TABLE}_default")),
-            self.target.table(HOUR_TABLE),
-            self.target.table(&format!("{HOUR_TABLE}_default")),
-            self.target.table("schema_version"),
-        ];
-        let row = self
-            .conn
-            .timed(self.conn.client().query_one(
-                "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1::text), \
-                 to_regclass($2::text) IS NOT NULL, to_regclass($3::text) IS NOT NULL, \
-                 to_regclass($4::text) IS NOT NULL, to_regclass($5::text) IS NOT NULL, \
-                 to_regclass($6::text) IS NOT NULL",
-                &[
-                    schema, &names[0], &names[1], &names[2], &names[3], &names[4],
-                ],
-            ))
-            .await?;
-        let schema_exists: bool = row.get(0);
-        let all_there = (1..=5).all(|i| row.get::<_, bool>(i));
+        let shape = self.shape().await?;
         // The version first, whatever tables there are: a newer layout may
         // keep its rows under other names.
-        let layout = if row.get::<_, bool>(5) {
-            self.layout(&names[4]).await?
+        let layout = if shape.versions {
+            self.layout().await?
         } else {
             None
         };
-        let upgrade = layout.is_none_or(|v| v < STATS_SCHEMA_VERSION);
-        if !all_there || upgrade {
-            self.conn
-                .timed(
-                    self.conn
-                        .client()
-                        .batch_execute(&schema_ddl(schema, !schema_exists)),
-                )
-                .await?;
+        if shape.problems.is_empty() && layout == Some(STATS_SCHEMA_VERSION) {
+            return Ok(());
         }
-        Ok(())
+        let sql = migration(&self.target.schema, !shape.schema, None);
+        let client = self.conn.client();
+        // One batch is one transaction: a refusal or a failure changes nothing.
+        self.conn
+            .timed(async { Ok::<_, tokio_postgres::Error>(client.batch_execute(&sql).await) })
+            .await?
+            .map_err(|error| migration_error(&error))
     }
 
-    /// The layout `versions` records (kept as a negative number, see the head
-    /// of the file); `None` when it records none. A newer layout than this
-    /// build writes is refused.
-    async fn layout(&self, versions: &str) -> Result<Option<i32>, DriverError> {
+    /// What the tables of the schema are, for this layout.
+    async fn shape(&self) -> Result<Shape, DriverError> {
+        let row = self
+            .conn
+            .timed(self.conn.client().query_one(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1::text), \
+                     to_regclass($2::text) IS NOT NULL AND to_regclass($3::text) IS NOT NULL, \
+                     to_regclass($4::text) IS NOT NULL, {}, \
+                     CASE WHEN to_regclass($4::text) IS NOT NULL \
+                     THEN has_column_privilege($4::text, 'version', 'SELECT') ELSE false END",
+                    problems_sql(&self.target.schema)
+                ),
+                &[
+                    &self.target.schema,
+                    &self.target.table(MINUTE_TABLE),
+                    &self.target.table(HOUR_TABLE),
+                    &self.target.table("schema_version"),
+                ],
+            ))
+            .await?;
+        Ok(Shape {
+            schema: row.get(0),
+            tables: row.get(1),
+            versions: row.get(2),
+            problems: row.get(3),
+            versions_readable: row.get(4),
+        })
+    }
+
+    /// The layout `schema_version` records (kept as a negative number, see
+    /// the head of the file); `None` when it records none. A newer layout than
+    /// this build writes is refused. Needs `SELECT` of the version column only,
+    /// which the script grants the role of the bridge.
+    async fn layout(&self) -> Result<Option<i32>, DriverError> {
         let oldest: Option<i32> = self
             .conn
             .timed(self.conn.client().query_one(
-                &format!("SELECT min(version) FROM {versions} WHERE version < 0"),
+                &format!(
+                    "SELECT min(version) FROM {} WHERE version < 0",
+                    self.target.table("schema_version")
+                ),
                 &[],
             ))
             .await?
             .get(0);
         let layout = oldest.map(|v| -v);
         if layout.is_some_and(|v| v > STATS_SCHEMA_VERSION) {
-            return Err(DriverError::config(
-                "stats_schema_newer",
-                "the schema of the statistics was made by a newer version",
-            ));
+            return Err(newer_layout());
         }
         Ok(layout)
     }
 
-    /// `external`: both tables must exist, and the schema must not be of a
-    /// newer layout.
+    /// `external`: the schema is one the script of this layout made, as it
+    /// made it. A newer layout is refused; a history a run that stopped
+    /// halfway left under both names is a conflict, not a schema to write to.
+    /// A `schema_version` the role may not read (the journal made it, the
+    /// script of this layout grants the read) is a script that has not run
+    /// while the tables are missing, and a right missing when they are there.
     async fn check_tables(&self) -> Result<(), DriverError> {
-        let versions = self.target.table("schema_version");
-        let row = self
-            .conn
-            .timed(self.conn.client().query_one(
-                "SELECT to_regclass($1::text) IS NOT NULL AND to_regclass($2::text) IS NOT NULL, \
-                 to_regclass($3::text) IS NOT NULL",
-                &[
-                    &self.target.table(MINUTE_TABLE),
-                    &self.target.table(HOUR_TABLE),
-                    &versions,
-                ],
-            ))
-            .await?;
-        if !row.get::<_, bool>(0) {
+        let shape = self.shape().await?;
+        if shape.versions && !shape.versions_readable {
+            return Err(if shape.tables {
+                DriverError::config(
+                    "permission_denied",
+                    "the role may not read the layout (SELECT (version) on schema_version): run the script of the schema of this version",
+                )
+            } else {
+                DriverError::config(
+                    "table_missing",
+                    "the tables of the statistics do not exist: run the script of the schema",
+                )
+            });
+        }
+        let layout = if shape.versions {
+            self.layout().await?
+        } else {
+            None
+        };
+        if !shape.tables {
             return Err(DriverError::config(
                 "table_missing",
                 "the tables of the statistics do not exist: run the script of the schema",
             ));
         }
-        if row.get::<_, bool>(1) {
-            self.layout(&versions).await?;
+        if !shape.problems.is_empty() {
+            tracing::warn!(problems = ?shape.problems, "traffic statistics: the schema is not as this layout has it");
+            return Err(schema_conflict());
+        }
+        if layout != Some(STATS_SCHEMA_VERSION) {
+            return Err(DriverError::config(
+                "table_missing",
+                "the script of this layout has not run: run the script of the schema",
+            ));
         }
         Ok(())
     }
 
     // -- partitions ---------------------------------------------------------
 
-    /// The days that have a partition of `table`.
-    async fn partition_days(&self, table: &str) -> Result<Vec<(String, i64)>, DriverError> {
+    /// The partitions of `table`, each taken by its schema, its name and its
+    /// range (`partition_of`).
+    async fn partitions(&self, table: &str) -> Result<Partitions, DriverError> {
         let rows = self
             .conn
             .timed(self.conn.client().query(
-                "SELECT c.relname FROM pg_inherits i \
+                "SELECT c.relname::text, cn.nspname::text, c.relnamespace = p.relnamespace, \
+                 pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i \
                  JOIN pg_class c ON c.oid = i.inhrelid \
+                 JOIN pg_namespace cn ON cn.oid = c.relnamespace \
                  JOIN pg_class p ON p.oid = i.inhparent \
                  JOIN pg_namespace n ON n.oid = p.relnamespace \
                  WHERE n.nspname = $1 AND p.relname = $2",
                 &[&self.target.schema, &table],
             ))
             .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                let name: String = row.get(0);
-                partition_day(table, &name).map(|day| (name, day))
-            })
-            .collect())
+        let mut partitions = Partitions::default();
+        for row in rows {
+            let name: String = row.get(0);
+            let bound: Option<String> = row.get(3);
+            match partition_of(table, &name, row.get(2), bound.as_deref().unwrap_or("")) {
+                PartitionOf::Day(day) => partitions.days.push((name, day)),
+                PartitionOf::Default => {}
+                PartitionOf::Mismatch => partitions
+                    .mismatched
+                    .push(format!("{}.{name}", row.get::<_, String>(1))),
+            }
+        }
+        Ok(partitions)
+    }
+
+    /// Says the partitions of `table` that are not what their names say: the
+    /// administrator renames, moves or drops them, nothing here does.
+    fn report_mismatched(table: &str, partitions: &Partitions, report: &mut MaintenanceReport) {
+        if partitions.mismatched.is_empty() {
+            return;
+        }
+        tracing::warn!(
+            table,
+            partitions = ?partitions.mismatched,
+            "traffic statistics: partitions that are not the UTC day their names say are kept and not counted"
+        );
+        report.failed.push(FailedStep {
+            step: "partition",
+            code: "partition_mismatch".to_string(),
+            class: "config",
+        });
     }
 
     /// Makes the partitions of `days` that are missing (`managed` only): the
@@ -590,8 +1004,9 @@ impl PgHistory {
         }
         // Another node may have made them, or the cache is cold: look.
         let have: BTreeSet<i64> = self
-            .partition_days(table)
+            .partitions(table)
             .await?
+            .days
             .into_iter()
             .map(|(_, day)| day)
             .collect();
@@ -900,7 +1315,9 @@ impl PgHistory {
     /// One run of the maintenance. `managed`: partitions for today and the days
     /// ahead, the partitions past the retention dropped, under the advisory lock
     /// (`skipped` when another node holds it). `external`: only looks, and says
-    /// what is missing in `failed` (`table_missing`, `partition_missing`).
+    /// what is missing in `failed` (`table_missing`, `partition_missing`). In
+    /// both, a partition that is not the day its name says is kept and said
+    /// (`partition_mismatch`).
     pub async fn maintain(
         &self,
         now_ms: i64,
@@ -915,9 +1332,10 @@ impl PgHistory {
             }
             let tomorrow = day_of_ms(now_ms) + 1;
             for table in [MINUTE_TABLE, HOUR_TABLE] {
-                match self.partition_days(table).await {
-                    Ok(days) => {
-                        if !days.iter().any(|(_, day)| *day == tomorrow) {
+                match self.partitions(table).await {
+                    Ok(partitions) => {
+                        Self::report_mismatched(table, &partitions, &mut report);
+                        if !partitions.days.iter().any(|(_, day)| *day == tomorrow) {
                             report.failed.push(FailedStep {
                                 step: "partition",
                                 code: "partition_missing".to_string(),
@@ -987,8 +1405,11 @@ impl PgHistory {
             ),
             (HOUR_TABLE, now_ms - i64::from(hour_retention_days) * DAY_MS),
         ] {
-            let existing = match self.partition_days(table).await {
-                Ok(existing) => existing,
+            let existing = match self.partitions(table).await {
+                Ok(partitions) => {
+                    Self::report_mismatched(table, &partitions, report);
+                    partitions.days
+                }
                 Err(e) => {
                     report.fail("list_partitions", &e);
                     continue;
@@ -1011,7 +1432,7 @@ impl PgHistory {
                 }
             }
             // Whole days only: a partition goes when its last millisecond is
-            // past the cutoff.
+            // past the cutoff. Only one that is the day its name says.
             for (name, day) in &existing {
                 if bounds(*day).1 <= cutoff_ms {
                     let dropped = self

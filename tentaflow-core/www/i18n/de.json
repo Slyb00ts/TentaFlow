@@ -12794,6 +12794,7 @@
       },
       "status_ok": "Läuft",
       "status_lost": "Keine Verbindung",
+      "status_outdated": "Seite neuer als der Server",
       "status_denied": "Kein Zugriff",
       "status_degraded": "Läuft ohne {count} {n|Node|Nodes}",
       "status_catching_up": "Läuft, Kopien holen auf",
@@ -12811,7 +12812,8 @@
         "denied": "Sie dürfen die Instanz {name} nicht lesen. Bitten Sie den Administrator der Instanz um Zugriff.",
         "unavailable": "Die Instanz {name} läuft gerade nicht auf diesem Node. Versuchen Sie es gleich noch einmal.",
         "timeout": "Die Instanz hat nicht rechtzeitig geantwortet. Die anderen Reiter funktionieren. Versuchen Sie es erneut.",
-        "lost": "Die Verbindung zur Instanz {name} wurde unterbrochen. Versuchen Sie es gleich noch einmal."
+        "lost": "Die Verbindung zur Instanz {name} wurde unterbrochen. Versuchen Sie es gleich noch einmal.",
+        "outdated": "Diese Seite ist neuer als die TentaFlow-Version auf dem Server und kann ihre Statistiken daher nicht lesen. Laden Sie die Seite neu (F5)."
       }
     },
     "fmt": {
@@ -15119,6 +15121,7 @@
         "network": "Die Statistikdatenbank ist im Netz nicht erreichbar. Das Senden wird wiederholt.",
         "table_missing": "Die Statistiktabellen fehlen in der Datenbank. Führen Sie das vorbereitete SQL-Skript aus.",
         "stats_schema_newer": "Die Statistiktabellen wurden von einer neueren Version angelegt. Aktualisieren Sie diesen Node.",
+        "stats_schema_conflict": "Die Statistiktabellen in der Datenbank haben keinen Aufbau, den diese Version selbst überführt (zum Beispiel hat eine unterbrochene Migration Daten unter dem alten und dem neuen Namen hinterlassen). Es wurde nichts geändert. Das SQL-Skript nennt, was zu reparieren ist.",
         "partition_missing": "In der Datenbank fehlt die Partition für den nächsten Tag. Führen Sie das Wartungsskript aus.",
         "stats_maintenance_failed": "Die Wartung der Statistiktabellen in der Datenbank ist fehlgeschlagen.",
         "buffer_overrun": "Die Datenbank war länger nicht erreichbar, als der Puffer fasst. Die ältesten nicht gesendeten Statistiken sind verloren.",

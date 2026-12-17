@@ -12794,6 +12794,7 @@
       },
       "status_ok": "Działa",
       "status_lost": "Brak połączenia",
+      "status_outdated": "Strona nowsza niż serwer",
       "status_denied": "Brak dostępu",
       "status_degraded": "Działa bez {count} {n|noda|nodów|nodów}",
       "status_catching_up": "Działa, kopie doganiają",
@@ -12811,7 +12812,8 @@
         "denied": "Nie masz prawa czytania instancji {name}. Poproś administratora instancji o dostęp.",
         "unavailable": "Instancja {name} nie działa teraz na tym nodzie. Spróbuj ponownie za chwilę.",
         "timeout": "Instancja nie odpowiedziała w czasie. Inne zakładki działają. Spróbuj ponownie.",
-        "lost": "Połączenie z instancją {name} zostało przerwane. Spróbuj ponownie za chwilę."
+        "lost": "Połączenie z instancją {name} zostało przerwane. Spróbuj ponownie za chwilę.",
+        "outdated": "Ta strona jest nowsza niż wersja TentaFlow działająca na serwerze, więc nie odczyta jego statystyk. Odśwież stronę (F5)."
       }
     },
     "fmt": {
@@ -15119,6 +15121,7 @@
         "network": "Brak połączenia sieciowego z bazą statystyk. Wysyłka zostanie ponowiona.",
         "table_missing": "W bazie brakuje tabel statystyk. Uruchom przygotowany skrypt SQL.",
         "stats_schema_newer": "Tabele statystyk utworzyła nowsza wersja. Zaktualizuj ten node.",
+        "stats_schema_conflict": "Tabele statystyk w bazie nie mają układu, który ta wersja przenosi sama (np. przerwana migracja zostawiła dane pod starą i nową nazwą). Nic nie zmieniono. Skrypt SQL podaje, co naprawić.",
         "partition_missing": "W bazie brakuje partycji na kolejny dzień. Uruchom skrypt utrzymania.",
         "stats_maintenance_failed": "Porządkowanie tabel statystyk w bazie nie powiodło się.",
         "buffer_overrun": "Baza była niedostępna dłużej, niż mieści bufor. Najstarsze niewysłane statystyki przepadły.",

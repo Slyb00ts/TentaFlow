@@ -36,12 +36,12 @@ test('both separators quote what would break a column: the separator, quotes and
 });
 
 test('the node column names the filtered node, and two flows with a step of one name stay apart', () => {
-  const step = (flow) => figures({ kind: 'step', subject: [flow, 'n-llm'], detail: 'LLM' });
-  const answer = { fromMs: 0, toMs: 60_000, rows: [step('f1'), step('f2')], nodesAnswered: [{ nodeId: 'x' }], nodesMissing: [{ nodeId: 'y' }] };
-  const lines = csvLines(answer, csvOptions(';', { node: 'x', flowNames: new Map([['f1', 'Triage'], ['f2', 'Billing']]) }));
+  const step = (flow, label) => figures({ kind: 'step', subject: [flow, 'n-llm'], detail: 'LLM', label });
+  const answer = { fromMs: 0, toMs: 60_000, rows: [step('f1', 'Triage'), step('f2')], nodesAnswered: [{ nodeId: 'x' }], nodesMissing: [{ nodeId: 'y' }] };
+  const lines = csvLines(answer, csvOptions(';', { node: 'x' }));
   const cells = lines.slice(1).map((line) => line.split(';'));
   assert.deepEqual(cells.map((c) => c[2]), ['name-x', 'name-x']);
-  assert.deepEqual(cells.map((c) => [c[5], c[6], c[7]]).sort(), [['Billing', 'f2', 'n-llm'], ['Triage', 'f1', 'n-llm']]);
+  assert.deepEqual(cells.map((c) => [c[5], c[6], c[7]]).sort(), [['Triage', 'f1', 'n-llm'], ['f2', 'f2', 'n-llm']]);
   assert.deepEqual(cells[0].slice(-2), ['1', '2'], 'how many nodes the figures come from');
 });
 
@@ -75,12 +75,10 @@ test('retention that cut the start of the range, or all of it, is told apart fro
   assert.ok(line.startsWith(`${stamp(3_000_000)};${stamp(5_000_000)};`), 'the file speaks of the time it has figures for');
 });
 
-test('a step row is exported under the flow name it carries, without a flow row and over an older name', () => {
+test('a step row is exported under the flow name it carries, without a flow row', () => {
   const row = figures({ kind: 'step', subject: ['f1', 's1'], label: 'Triage', detail: 'Save' });
-  for (const flowNames of [new Map(), new Map([['f1', 'Old name']])]) {
-    const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [row] }, csvOptions(';', { flowNames }));
-    assert.deepEqual(line.split(';').slice(4, 8), ['Save', 'Triage', 'f1', 's1']);
-  }
+  const [, line] = csvLines({ fromMs: 0, toMs: 60_000, rows: [row] }, csvOptions(';'));
+  assert.deepEqual(line.split(';').slice(4, 8), ['Save', 'Triage', 'f1', 's1']);
 });
 
 test('a flow the server names only by its ids is exported by its ids, and by its names when it sends them', () => {
@@ -94,9 +92,14 @@ test('a flow the server names only by its ids is exported by its ids, and by its
       figures({ kind: 'step', subject: ['flow-1', 'in'], calls: 2, ...(named ? { label: 'Faktury', detail: 'Odbiór' } : {}) }),
     ],
   });
-  const columns = (named) => csvLines(answer(named), csvOptions(';')).slice(1).map((line) => line.split(';').slice(4, 8));
-  assert.deepEqual(columns(true), [['Faktury', 'manual', 'flow-1', ''], ['Odbiór', 'Faktury', 'flow-1', 'in']]);
-  assert.deepEqual(columns(false), [['flow-1', 'manual', 'flow-1', ''], ['in', 'flow-1', 'flow-1', 'in']]);
+  // What a caller that kept the names of an earlier answer would hand over: never used.
+  const remembered = { flowNames: new Map([['flow-1', 'Faktury']]) };
+  const columns = (answer) => csvLines(answer, csvOptions(';', remembered)).slice(1).map((line) => line.split(';').slice(4, 8));
+  assert.deepEqual(columns(answer(true)), [['Faktury', 'manual', 'flow-1', ''], ['Odbiór', 'Faktury', 'flow-1', 'in']]);
+  assert.deepEqual(columns(answer(false)), [['flow-1', 'manual', 'flow-1', ''], ['in', 'flow-1', 'flow-1', 'in']]);
+  // The steps alone (Kroki przepływu): no flow row in the answer either.
+  const steps = { ...answer(false), rows: answer(false).rows.filter((r) => r.kind === 'step') };
+  assert.deepEqual(columns(steps), [['in', 'flow-1', 'flow-1', 'in']]);
 });
 
 test('split by node, every chosen row keeps a line, the busiest nodes first, and what did not fit is counted', () => {

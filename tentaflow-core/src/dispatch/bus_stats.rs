@@ -999,12 +999,20 @@ struct Ranked {
 }
 
 /// Whether the series were read from what the ranking was read from: the
-/// same history, and the same nodes from their whole files. A database that
-/// went away between the two questions leaves the files, which may no longer
-/// keep the buckets of the ranking's cut; one that came back, or a node whose
-/// marks now belong to another database, reads other rows.
+/// files of the nodes both times (whether the database was away or slow, or
+/// not configured), or the same database with the same nodes from their whole
+/// files. A database that went away between the two questions leaves the
+/// files, which may no longer keep the buckets of the ranking's cut; one that
+/// came back, another database, or a node whose marks now belong to another
+/// database, reads other rows.
 fn same_reading(ranking: &ClusterAnswer, series: &ClusterAnswer) -> bool {
-    ranking.history == series.history && ranking.foreign == series.foreign
+    let files = |answer: &ClusterAnswer| answer.history != HistorySource::Shared;
+    if files(ranking) && files(series) {
+        return true;
+    }
+    ranking.history == series.history
+        && ranking.database == series.database
+        && ranking.foreign == series.foreign
 }
 
 /// Asks `ask` for the ranking, then for the series of the top rows the caller
@@ -3292,6 +3300,7 @@ mod tests {
             traffic_error: None,
             history: HistorySource::Nodes,
             foreign: Vec::new(),
+            database: None,
             nodes_answered: parts(answered),
             nodes_missing: missing
                 .iter()
@@ -3402,11 +3411,13 @@ mod tests {
         assert_eq!(covered(None, None), None);
     }
 
-    /// What the shared history does on one call: read `database`, or fail.
+    /// What the shared history does on one call: read `database`, fail, or
+    /// not finish in time.
     #[derive(Clone)]
     enum Call {
         Reads(Arc<cluster::tests::Database>),
         Fails,
+        Slow,
     }
 
     /// A shared history that does on its n-th call the n-th of `calls` (the
@@ -3442,6 +3453,7 @@ mod tests {
                     self.failed.store(true, Ordering::SeqCst);
                     Err("network".to_string())
                 }
+                Call::Slow => Err("history_slow".to_string()),
             }
         }
     }
@@ -3469,8 +3481,10 @@ mod tests {
     /// minutes of the ranking: both are asked again, on what is there now (the
     /// hour of the file, or the history again). While the history keeps
     /// going away between the two, the series are said to be unavailable.
-    /// The figures are always the same; the chart is never drawn empty
-    /// without a word.
+    /// Another database is told apart by what it is, also when no node has
+    /// marks of either; the files read twice, the history slow once and away
+    /// the next time, are one reading. The figures are always the same; the
+    /// chart is never drawn empty without a word.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_series_are_read_from_what_the_ranking_was_read_from() {
         use crate::metrics::traffic::store::ShipTable;
@@ -3512,14 +3526,14 @@ mod tests {
             Option<String>,
             Option<String>,
         );
-        let asked = |calls: Vec<Call>, remembers: bool| {
+        let asked_of = |node: &Arc<Node>, calls: Vec<Call>, remembers: bool| {
             let history = Arc::new(Flaky {
                 calls,
                 asked: AtomicUsize::new(0),
                 remembers,
                 failed: Default::default(),
             });
-            let (node, catalog, access, scope) = (&node, &catalog, &access, &scope);
+            let (node, catalog, access, scope) = (node.clone(), &catalog, &access, &scope);
             async move {
                 let ask = |traffic: TrafficQuery| {
                     let local: Arc<dyn LocalStats> = node.clone();
@@ -3573,6 +3587,7 @@ mod tests {
                 (seen, history.asked.load(Ordering::SeqCst))
             }
         };
+        let asked = |calls: Vec<Call>, remembers: bool| asked_of(&node, calls, remembers);
         let rows = vec![(parts(&["orders"]), 7)];
         let minutes = vec![(hour + 5 * MINUTE_MS, 3), (hour + 6 * MINUTE_MS, 4)];
         let shared = |series: Vec<(i64, u64)>, width: i64, series_error: Option<&str>| -> Seen {
@@ -3632,6 +3647,48 @@ mod tests {
             )
             .await,
             (shared(Vec::new(), MINUTE_MS, Some("series_unavailable")), 4)
+        );
+        // Slow for the ranking, away for the series: the file both times, on
+        // its hour, asked once.
+        assert_eq!(
+            asked(vec![Call::Slow, Call::Fails], false).await,
+            (
+                (
+                    rows.clone(),
+                    vec![(hour, 7)],
+                    HOUR_MS,
+                    "shared_slow".to_string(),
+                    None,
+                    None,
+                    None
+                ),
+                2
+            )
+        );
+
+        // A node that shipped nothing (no marks): no node is foreign to any
+        // database, and the ranking of database A and the series of B, which
+        // holds none of its rows, would be taken for one reading. Both again,
+        // from A.
+        let a = Arc::new(Database::named("a"));
+        let shipper = Node::empty("node-x", 0);
+        postgres(&shipper, 168);
+        shipper.dump(hour + 5 * MINUTE_MS, 3);
+        shipper.dump(hour + 6 * MINUTE_MS, 4);
+        shipper.store.seal(hour + 6 * MINUTE_MS).unwrap();
+        ship(&shipper, &a, ShipTable::Minute, hour + HOUR_MS);
+        let b = Arc::new(Database::named("b"));
+        let fresh = Arc::new(Node::empty("node-b", 0));
+        postgres(&fresh, 168);
+        fresh.set_clock(now);
+        assert_eq!(
+            asked_of(
+                &fresh,
+                vec![Call::Reads(a.clone()), Call::Reads(b), Call::Reads(a)],
+                true
+            )
+            .await,
+            (shared(minutes.clone(), MINUTE_MS, None), 4)
         );
     }
 

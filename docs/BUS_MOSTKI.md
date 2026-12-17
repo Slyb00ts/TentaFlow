@@ -1216,6 +1216,231 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
 - Wykres „Ostatnie 24 godziny” i dziennik czytane są z tego noda (próbki są
   lokalne), a stan z raportów wszystkich nodów.
 
+## Statystyki ruchu we wspólnym PostgreSQL
+
+Gdy statystyki busa zapisują się do wspólnej bazy (Statystyki → Ustawienia,
+miejsce zapisu PostgreSQL, wybrany mostek dziennika), node najpierw zapisuje
+wszystko w swoim pliku `traffic-stats.db`, a wysyłka przenosi zakończone minuty
+i godziny do dwóch tabel w schemacie mostka: `traffic_minute` i `traffic_hour`.
+Obie mają partycje dzienne `<tabela>_pYYYYMMDD` (dzień UTC, `bucket_ms` w
+milisekundach) i partycję `<tabela>_default`. Układ schematu to 2: wiersz `-2`
+w `<schemat>.schema_version`, tej samej tabeli, w której dziennik trzyma swoją
+wersję.
+
+- **Tryb `managed`.** Node sam zakłada albo przenosi schemat i partycje. Rola
+  mostka musi móc tworzyć w schemacie (a przy nowym schemacie w bazie) i być
+  właścicielem tabel statystyk.
+- **Tryb `external`.** Administrator uruchamia skrypt z „Pokaż skrypt SQL”.
+  Node niczego nie zmienia. Przy połączeniu sprawdza, co zastał, a utrzymanie co
+  godzinę tylko patrzy i zgłasza brak jutrzejszej partycji (`partition_missing`).
+
+### Skrypt trybu zewnętrznego
+
+- **Kto go uruchamia.** Rola, która ma:
+  - `CREATE` na bazie (skrypt zaczyna od `CREATE SCHEMA IF NOT EXISTS`, a
+    PostgreSQL sprawdza to prawo, zanim zobaczy, że schemat już jest);
+  - `CREATE` na schemacie oraz `USAGE` na nim z opcją dalszego nadawania
+    (`WITH GRANT OPTION`), chyba że jest właścicielem schematu;
+  - własność tabel statystyk, które już są w schemacie;
+  - `SELECT` i `INSERT` na `<schemat>.schema_version` oraz
+    `SELECT (version)` na niej `WITH GRANT OPTION`, chyba że jest jej
+    właścicielem. Tę tabelę dzieli dziennik komunikatów i zwykle należy do
+    roli, która uruchomiła skrypt dziennika.
+
+  Najprościej: właściciel schematu i `schema_version` (rola, która uruchomiła
+  skrypt dziennika) z prawem `CREATE` na bazie.
+- **Sprawdzenie praw przed `COMMIT`.** `GRANT` prawa, które wykonawca ma bez
+  opcji dalszego nadawania, kończy się tylko ostrzeżeniem („no privileges were
+  granted”). Dlatego na końcu skrypt sprawdza prawa, które rola mostka ma
+  naprawdę (`has_schema_privilege`, `has_table_privilege` dla każdego prawa
+  osobno, `has_column_privilege`). Gdy któregoś brakuje, kończy się błędem
+  SQLSTATE `42501` z listą brakujących praw i podpowiedzią, a nic się nie
+  zmienia.
+- Cały skrypt to jedna transakcja (`BEGIN` ... `COMMIT`). Gdy jedno polecenie
+  się nie powiedzie, nic się nie zmienia. Dotyczy to także klienta, który po
+  błędzie wykonuje dalsze polecenia (psql bez `ON_ERROR_STOP`): dalsze polecenia
+  kończą się błędem „current transaction is aborted”, a `COMMIT` cofa całość.
+  Skrypt można uruchamiać ponownie. Uruchamiać go osobno, w zwykłym poziomie
+  izolacji (`READ COMMITTED`), nie wewnątrz otwartej transakcji klienta.
+- Najpierw bierze blokadę doradczą statystyk schematu, tę samą, którą nody biorą
+  przy zakładaniu partycji i przenoszeniu schematu. Potem odmawia schematu
+  nowszego układu (SQLSTATE `TFS01`), zanim cokolwiek zmieni.
+- Tabele układu 1 (`traffic_stats_minute`, `traffic_stats_hour`) przechodzą pod
+  nowe nazwy razem z wierszami, partycjami i indeksem. Pod starymi nazwami
+  zostają tabele bez kolumn, więc node starszej wersji niczego z nich nie odczyta
+  i niczego do nich nie zapisze. Przed przeniesieniem skrypt blokuje starą
+  tabelę: partycja dołączona w tym czasie przez inne zadanie przechodzi razem z
+  nią. Każda partycja musi być w schemacie swojej tabeli i obejmować dokładnie
+  dzień UTC, którego datę ma w nazwie (albo być partycją DEFAULT
+  `<tabela>_default`). Partycję w innym schemacie, o dacie, której nie ma, o
+  zakresie innego dnia albo dłuższym niż dzień skrypt odrzuca (`TFS02`), bo
+  utrzymanie usuwa partycje według daty z nazwy.
+- Zakłada partycje od dziś do trzech dni naprzód. Wiersze tych dni, które leżą w
+  partycji DEFAULT, przechodzą do nowej partycji.
+- **Okno serwisowe przy dużej partycji DEFAULT.** Przeniesienie wierszy z
+  DEFAULT nie przechodzi przez node, ale `ATTACH PARTITION` może przejrzeć
+  całą partycję DEFAULT i dołączaną tabelę. Do tego dochodzą zapis WAL,
+  indeksy i blokady trzymane do `COMMIT`. Przy dużej partycji DEFAULT
+  zaplanować okno serwisowe i miejsce na dysku, a czas zmierzyć na kopii bazy.
+  Skrypt obejmuje dni od dnia, w którym go wygenerowano, więc generować go
+  ponownie tuż przed uruchomieniem.
+- Wersję układu zapisuje na końcu, dopiero gdy tabele są takie, jakich układ
+  wymaga.
+- Nadaje roli mostka tylko to, czego wysyłka i odczyt potrzebują:
+  - `USAGE` na schemacie;
+  - `INSERT, SELECT` na `traffic_minute` i `traffic_hour`;
+  - `SELECT (version)` na `schema_version`. Node czyta układ przy każdym
+    połączeniu, więc bez tego prawa się nie połączy (`permission_denied`).
+
+  Rola mostka nie dostaje prawa tworzenia ani zmiany tabel.
+- Następne partycje dzienne zakłada zadanie administratora (cron, pg_partman)
+  pod nowymi nazwami: `traffic_minute_pYYYYMMDD` i `traffic_hour_pYYYYMMDD`,
+  zakres od północy do północy UTC w milisekundach. Po przeniesieniu zadanie
+  ustawione na stare nazwy kończy się błędem, bo stara nazwa to tabela bez
+  kolumn. Trzeba je przestawić na nowe nazwy razem z uruchomieniem skryptu.
+- **Kolejność blokad w zadaniach administratora.** Nody, utrzymanie i skrypt
+  biorą najpierw blokadę doradczą statystyk, potem tabelę minut, potem tabelę
+  godzin. Zadanie administratora, które zmienia tabele statystyk (partycje,
+  usuwanie, przenoszenie), robi to samo w jednej transakcji:
+
+  ```sql
+  BEGIN;
+  SELECT pg_advisory_xact_lock(hashtext('<schemat>.traffic_stats'));
+  -- dopiero teraz polecenia na traffic_minute, potem na traffic_hour
+  COMMIT;
+  ```
+
+  Zadanie, które najpierw trzyma blokadę tabeli, a potem prosi o blokadę
+  doradczą, może zakleszczyć się z nodem. Limit oczekiwania na blokadę (5 s)
+  obowiązuje tylko sesje noda. Zadanie administratora ustawia własny
+  `lock_timeout`.
+
+### Odmowy
+
+| Alarm noda | Znaczenie | Co zrobić |
+|---|---|---|
+| `table_missing` | Tabel nie ma albo skrypt tej wersji jeszcze nie działał (brak wpisu układu 2). Także wtedy, gdy rola mostka nie może odczytać `schema_version`, którą założył dziennik, a tabel statystyk nie ma | Uruchomić skrypt. |
+| `permission_denied` | Tabele są, ale rola mostka nie ma któregoś z praw z listy wyżej, np. nie odczyta układu (`SELECT (version)`) | Uruchomić skrypt tej wersji. |
+| `stats_schema_newer` | Schemat zapisała nowsza wersja | Zaktualizować node. |
+| `stats_schema_conflict` | Schematu ta wersja sama nie przeniesie. Nic nie zostało zmienione | Uruchomić skrypt: kończy się błędem `TFS02` z opisem i podpowiedzią. Dalej sekcja „Odmowa TFS02”. |
+| `stats_maintenance_failed` ze szczegółem `partition:partition_mismatch` | Partycja nowej tabeli nie jest dniem UTC ze swojej nazwy (inny schemat, inny zakres, data, której nie ma). Utrzymanie jej nie usuwa i nie liczy jako dnia | Zmienić nazwę albo zakres zadania, które ją założyło. Dane w niej zostają. |
+
+Błędy skryptu:
+
+| SQLSTATE | Znaczenie |
+|---|---|
+| `TFS01` | Schemat nowszego układu. Nic nie zostało zmienione. Zaktualizować nody i użyć skryptu nowszej wersji. |
+| `TFS02` | Schemat, którego skrypt sam nie przeniesie. Nic nie zostało zmienione. Sekcja „Odmowa TFS02”. |
+| `42501` | Rola mostka nie dostałaby któregoś z praw, bo wykonawca nie może go nadać. Nic nie zostało zmienione. Wykonawca jak w „Kto go uruchamia”. |
+
+### Odmowa TFS02
+
+Aktualizacja jest wspierana tylko z wersji sprzed statystyk ruchu we wspólnej
+bazie (decyzja 15 planu TB-05). Schemat, którego skrypt nie przenosi, zostawiła
+wersja testowa albo ręczna zmiana, np. historia pod starą i nową nazwą, tabela
+godzin przeniesiona, a minut nie, partycja w innym schemacie albo o zakresie
+innego dnia. Takiego schematu się nie naprawia. Statystyki w nim usuwa się i
+zakłada od nowa:
+
+1. Zatrzymać każdy node, który zapisuje statystyki do tego schematu (miejsce
+   zapisu PostgreSQL z tym mostkiem), i zadania, które zakładają partycje
+   statystyk.
+2. Sprawdzić, co zostanie usunięte. Na liście są tylko tabele statystyk i ich
+   partycje, nigdy tabele dziennika:
+
+   ```sql
+   SELECT c.relname, n.nspname, c.relkind, p.relname AS partycja_tabeli
+   FROM pg_class c
+   JOIN pg_namespace n ON n.oid = c.relnamespace
+   LEFT JOIN pg_inherits i ON i.inhrelid = c.oid
+   LEFT JOIN pg_class p ON p.oid = i.inhparent
+   WHERE c.relkind IN ('r', 'p')
+     AND ((n.nspname = '<schemat>' AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$')
+       OR p.oid IN (SELECT t.oid FROM pg_class t JOIN pg_namespace tn ON tn.oid = t.relnamespace
+                    WHERE tn.nspname = '<schemat>' AND t.relname ~ '^traffic_(stats_)?(minute|hour)$'))
+   ORDER BY 1;
+   ```
+
+3. Jako właściciel tabel statystyk, w jednej transakcji: blokada doradcza
+   statystyk, usunięcie tabel `traffic_minute`, `traffic_hour`,
+   `traffic_stats_minute`, `traffic_stats_hour` z ich partycjami (także
+   pozostałych pod tymi nazwami tabel bez kolumn) i wpisów statystyk w
+   `schema_version` (ujemne wersje):
+
+   ```sql
+   BEGIN;
+   SELECT pg_advisory_xact_lock(hashtext('<schemat>.traffic_stats'));
+   DO $$
+   DECLARE t record;
+   BEGIN
+     FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = '<schemat>' AND c.relkind IN ('r', 'p')
+                AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$'
+     LOOP
+       EXECUTE format('DROP TABLE IF EXISTS %I.%I', '<schemat>', t.relname);
+     END LOOP;
+   END $$;
+   DELETE FROM <schemat>.schema_version WHERE version < 0;
+   COMMIT;
+   ```
+
+   Dziennik zostaje bez zmian: jego tabela, partycje, widok `<tabela>_json` i
+   jego wpis w `schema_version` (dodatnia wersja). Nie używać `CASCADE`. Gdy
+   `DROP` odmawia z powodu własnego obiektu zależnego (np. widoku na tabeli
+   statystyk), usunąć najpierw ten obiekt. Cała transakcja cofa się wtedy bez
+   zmian.
+4. W trybie `external` uruchomić skrypt ponownie. W trybie `managed` nody same
+   założą schemat przy pierwszym połączeniu.
+5. Uruchomić nody.
+
+**Co przepada.** Cała historia statystyk w tym schemacie: minuty i godziny
+wszystkich nodów, pod starymi i nowymi nazwami. Nody nie wysyłają ponownie
+tego, co już wysłały: znaczniki wysyłki w ich plikach należą do bazy i
+schematu, które się nie zmieniły. Wysyłają tylko to, czego jeszcze nie
+wysłały, np. minuty policzone przed zatrzymaniem. Pliki nodów nadal trzymają
+własne minuty (48 h) i godziny, ale w trybie PostgreSQL konsola czyta wysłany
+zakres ze wspólnej bazy, więc tej historii nie pokaże. Node, którego nie
+zatrzymano, traci razem z historią to, co wysłał przed usunięciem. To, co
+próbuje wysłać później, czeka w jego pliku (`table_missing`) i idzie do bazy po
+ponownym uruchomieniu skryptu.
+
+**Partycja o innej nazwie.** Gdy jedynym powodem odmowy jest nazwa partycji
+starej tabeli, a partycja obejmuje dokładnie jeden dzień UTC w schemacie swojej
+tabeli, wystarczy zmienić jej nazwę na `traffic_stats_minute_pYYYYMMDD` (data
+dnia, od którego zaczyna się zakres) i uruchomić skrypt ponownie.
+
+### Aktualizacja i wersje mieszane
+
+- **Skąd aktualizujemy.** Tylko z wersji sprzed statystyk ruchu we wspólnej
+  bazie (decyzja 15 planu TB-05). Schemat zakłada wtedy skrypt (`external`)
+  albo pierwszy node nowej wersji (`managed`). Wersje pośrednie z okresu prac
+  (układ 1 w PostgreSQL, mesh statystyk w wersji 4) nie zostały wydane.
+  Przeniesienie układu 1 zostaje, ale nie ma przepisów naprawy schematów, które
+  zostawiły w połowie, ani wsparcia klastrów mieszanych z tymi wersjami.
+  Schemat, którego skrypt nie przenosi: sekcja „Odmowa TFS02”.
+- **Kolejność.** W trybie `external` najpierw skrypt, potem nody, albo
+  odwrotnie. Do czasu skryptu nowa wersja mówi `table_missing`. W obu
+  przypadkach minuty czekają w plikach nodów.
+- **Okno 48 godzin.** W trybie PostgreSQL plik noda trzyma minuty 48 godzin.
+  Node, który dłużej nie może wysyłać, traci najstarsze minuty (alarm
+  `buffer_overrun`), a godziny zostają. Skrypt i aktualizację wszystkich nodów
+  trzeba zamknąć w 48 godzinach.
+- **Mesh.** Nody wymieniają statystyki tylko w tej samej wersji formatu mesh
+  (5) i odmawiają sobie w obie strony z nodami każdej innej wersji. Konsola
+  pokazuje node innej wersji na liście brakujących z powodem „Node odmówił
+  odpowiedzi.”, bez numeru wersji. Nody tej samej wersji nadal odpowiadają
+  sobie, a ze wspólnej bazy konsola widzi także to, co brakujący node wysłał
+  wcześniej. Nody wymieniać razem.
+- **Przeglądarka.** Otwarta strona zostaje przy swoim kodzie do odświeżenia.
+  - Strona nowsza niż serwer (np. powrót serwera do starszej wersji przy
+    otwartej stronie): strumień statystyk staje i nie pyta serwera ponownie,
+    także po „Odśwież” i przy zmianie zakładki. Nagłówek mówi „Strona nowsza niż
+    serwer”, a Przegląd i Statystyki proszą o odświeżenie strony (F5), także
+    gdy pokazują wcześniejsze dane. Trzeba odświeżyć stronę.
+  - Strona starsza niż serwer (otwarta przed aktualizacją) działa dalej, ale
+    może liczyć powtórzony Przegląd jako nową próbkę wykresu tempa. Po
+    aktualizacji trzeba odświeżyć stronę.
+
 ## Diagnostyka
 
 ### Stany

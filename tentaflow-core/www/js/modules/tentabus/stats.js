@@ -112,7 +112,6 @@ export function createStatsView(ctx) {
   let chartCut = 0;
   /** What reading the list of flows said about itself: `{ error, missing, coverage }`. */
   let flowListing = null;
-  const flowNames = new Map();
   /** A question is being put together: events still answer the previous one. */
   let asking = false;
   const nodesSeen = new Map();
@@ -140,8 +139,6 @@ export function createStatsView(ctx) {
       byId.set(id, held);
     }
     flows = [...byId.values()].sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
-    // The flow is the reader's choice: it stays chosen over another period, run there or not.
-    for (const f of flows) flowNames.set(f.id, f.name);
     return true;
   }
 
@@ -255,7 +252,7 @@ export function createStatsView(ctx) {
     q('split').addEventListener('change', (e) => { const split = Boolean(e.detail?.checked ?? e.target.checked); if (split !== filters.split) onFilter({ split, chosen: split ? filters.chosen : foldChosen(filters.chosen) }); });
     q('live').addEventListener('change', (e) => { const live = Boolean(e.detail?.checked ?? e.target.checked); if (live !== filters.live) onFilter({ live }); });
     q('csv').addEventListener('click', () => {
-      if (answer) ctx.openCsv({ answer: { ...answer, rows: shownRows() }, filters: { ...filters }, flowNames: new Map(flowNames) });
+      if (answer) ctx.openCsv({ answer: { ...answer, rows: shownRows() }, filters: { ...filters } });
     });
     q('settings').addEventListener('click', () => ctx.openSettings());
   }
@@ -287,7 +284,7 @@ export function createStatsView(ctx) {
     const flow = q('flow');
     const options = flows.map((f) => ({ value: f.id, label: f.name }));
     if (!filters.flowId) options.unshift({ value: '', label: S('flow_choose') });
-    else if (!flows.some((f) => f.id === filters.flowId)) options.unshift({ value: filters.flowId, label: flowNames.get(filters.flowId) || filters.flowId });
+    else if (!flows.some((f) => f.id === filters.flowId)) options.unshift({ value: filters.flowId, label: filters.flowId });
     const flowSig = JSON.stringify(options);
     if (flow.__tbSig !== flowSig) {
       flow.__tbSig = flowSig;
@@ -298,9 +295,13 @@ export function createStatsView(ctx) {
     q('unchoose').hidden = !filters.chosen.length;
   }
 
-  function paintAlerts() {
+  /** The stream that answers the live question stopped for good: a server older than the page. */
+  const streamEnded = (view) => following() && Boolean(view.outdated);
+
+  function paintAlerts(view) {
     const out = [];
     const alert = (tone, title, message) => out.push(`<tf-alert tone="${tone}" title="${escapeAttr(title)}" message="${escapeAttr(message)}"></tf-alert>`);
+    if (streamEnded(view)) alert('error', T('shell.status_outdated'), T('shell.error.outdated'));
     if (failure) alert('error', S('error.request_title'), ctx.describeError(failure));
     const listing = filters.kind === 'step' ? flowListing : null;
     const error = answer?.error || listing?.error;
@@ -459,6 +460,19 @@ export function createStatsView(ctx) {
     return out;
   }
 
+  /**
+   * The flow whose steps the table shows, named as the answer names it: the
+   * name its rows carry, or the id when the server left the name out (the
+   * caller may not see it now). Without rows, as the list of flows of this
+   * period names it, which the choice above shows anyway; never by a name an
+   * earlier answer gave.
+   */
+  function stepsFlowName() {
+    const rows = answer?.rows || [];
+    if (rows.length) return rows.find((r) => r.label)?.label || filters.flowId;
+    return flows.find((f) => f.id === filters.flowId)?.name || filters.flowId;
+  }
+
   /** No flow to choose: said only as far as the list of flows reaches. */
   function noFlowsHtml() {
     const { coverage, missing } = flowListing;
@@ -470,8 +484,7 @@ export function createStatsView(ctx) {
 
   function paintTable(view, rows, lines) {
     patchHtml(q('table-icon'), sprite(kindOf(filters.kind).icon));
-    const flow = flowNames.get(filters.flowId);
-    setText(q('table-title'), filters.kind === 'step' && flow ? S('steps_title', { name: flow }) : S(`kinds.${filters.kind}`));
+    setText(q('table-title'), filters.kind === 'step' && filters.flowId ? S('steps_title', { name: stepsFlowName() }) : S(`kinds.${filters.kind}`));
     setAttr(q('count'), 'label', fmtCount(rows.length));
     const table = q('table');
     const columns = `${filters.kind}|${filters.split}|${I18n.getLanguage()}`;
@@ -484,7 +497,8 @@ export function createStatsView(ctx) {
     setRowsIfChanged(table, tableRows(view, rows, lines));
     table.hidden = rows.length === 0;
     let state = '';
-    if (loading) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
+    // No answer is coming for the live question: nothing is being waited for.
+    if (loading && !streamEnded(view)) state = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(T('shell.loading'))}</div>`;
     // Nothing kept is not the same as nothing happened: the alert above says since when.
     else if (answer && !(answer.rows || []).length && !answer.error && coverageOf(answer)?.none) state = `<tf-empty-state icon="clock" title="${escapeAttr(S('retention.none_title', { since: stamp(coverageOf(answer).sinceMs) }))}"></tf-empty-state>`;
     else if (answer && !(answer.rows || []).length && !answer.error) state = `<tf-empty-state icon="${kindOf(filters.kind).icon}" title="${escapeAttr(S('empty_title'))}" message="${escapeAttr(S('empty_text'))}"></tf-empty-state>`;
@@ -501,7 +515,7 @@ export function createStatsView(ctx) {
     if (!body) return;
     const view = ctx.view();
     paintFilters(view);
-    paintAlerts();
+    paintAlerts(view);
     paintMeta(view);
     // The chart is the answer's, whatever the search hides in the table.
     const lines = paintCharts(view, chosenRows(sortedRows(answer), filters.chosen));
@@ -534,5 +548,7 @@ export function createStatsView(ctx) {
       ctx.setLive(null);
     },
     refresh() { if (active) load(); },
+    /** Draws what it holds again (the stream went stale or came back), without asking. */
+    repaint() { if (active) paint(); },
   };
 }

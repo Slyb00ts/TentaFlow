@@ -186,8 +186,21 @@ pub struct Loss {
 
 /// Brings a statistics file up to date. Idempotent. A file a newer build
 /// wrote is refused, not read: its rows may follow rules this build does not
-/// know.
+/// know. Asked again once the steps ran: a newer build that moved the file
+/// while this one waited for the write lock leaves this one's steps skipped,
+/// not refused.
 pub fn migrate(conn: &Connection) -> Result<()> {
+    refuse_newer(conn)?;
+    let steps: Vec<(i64, String)> = STEPS
+        .iter()
+        .map(|(version, sql)| (*version, sql.replace("@COLUMNS@", ROW_COLUMNS)))
+        .collect();
+    let steps: Vec<(i64, &str)> = steps.iter().map(|(v, s)| (*v, s.as_str())).collect();
+    app_db::run_versioned_migrations(conn, SCHEMA_APP, &steps)?;
+    refuse_newer(conn)
+}
+
+fn refuse_newer(conn: &Connection) -> Result<()> {
     let versioned: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_schema_version')",
         [],
@@ -205,12 +218,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             );
         }
     }
-    let steps: Vec<(i64, String)> = STEPS
-        .iter()
-        .map(|(version, sql)| (*version, sql.replace("@COLUMNS@", ROW_COLUMNS)))
-        .collect();
-    let steps: Vec<(i64, &str)> = steps.iter().map(|(v, s)| (*v, s.as_str())).collect();
-    app_db::run_versioned_migrations(conn, SCHEMA_APP, &steps)
+    Ok(())
 }
 
 fn open_file(path: &Path) -> Result<Connection> {
@@ -1706,6 +1714,101 @@ mod tests {
         let retried = store.dump_recorder(&rec, minute);
         assert!(retried.error.is_none() && !store.has_pending());
         assert_eq!(calls(&read(&store, &rec)), 9);
+    }
+
+    /// Two opens of one file of the older layout at once (a restart that
+    /// overlaps the old process, two services on one data directory): both
+    /// read layout 3 while somebody else holds the write lock, then wait for
+    /// it. The one that gets it second reads the layout again and finds the
+    /// tables moved; both open, and the row is kept once.
+    #[test]
+    fn two_opens_of_an_older_file_at_once_both_open_and_move_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let hold = Connection::open(&path).unwrap();
+        hold.busy_timeout(Duration::from_secs(5)).unwrap();
+        hold.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0))
+            .unwrap();
+        let older: Vec<(i64, String)> = STEPS[..3]
+            .iter()
+            .map(|(v, sql)| (*v, sql.replace("@COLUMNS@", ROW_COLUMNS)))
+            .collect();
+        let older: Vec<(i64, &str)> = older.iter().map(|(v, s)| (*v, s.as_str())).collect();
+        app_db::run_versioned_migrations(&hold, SCHEMA_APP, &older).unwrap();
+        hold.execute(
+            "INSERT INTO traffic_stats_minute (org_id, instance_id, kind, subject, node_id, \
+             bucket_ms, calls, records, errors, bytes, size_max, dur_sum_us, dur_max_us, \
+             size_hist, dur_hist) VALUES (?1, 'inst', 'publish', 'orders', 'node-1', ?2, 3, 3, 0, 0, 0, 0, 0, x'', x'')",
+            params![ORG, H],
+        )
+        .unwrap();
+
+        hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let opens: Vec<_> = (0..2)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || open_file(&path).map(|_| ()))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        hold.execute_batch("COMMIT").unwrap();
+        for open in opens {
+            open.join().unwrap().expect("both opens of the file");
+        }
+
+        let count = |sql: &str| -> i64 { hold.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM traffic_minute"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM app_schema_version WHERE version = 4"),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('traffic_stats_minute', 'traffic_stats_hour')"
+            ),
+            0
+        );
+    }
+
+    /// A newer build moves the file while this one waits for the write lock to
+    /// move it: the step this one waited for is done by then, and the file is
+    /// of a layout this build does not know, so the open is refused.
+    #[test]
+    fn an_open_that_waited_while_a_newer_build_moved_the_file_refuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let hold = Connection::open(&path).unwrap();
+        hold.busy_timeout(Duration::from_secs(5)).unwrap();
+        hold.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0))
+            .unwrap();
+        let older: Vec<(i64, String)> = STEPS[..3]
+            .iter()
+            .map(|(v, sql)| (*v, sql.replace("@COLUMNS@", ROW_COLUMNS)))
+            .collect();
+        let older: Vec<(i64, &str)> = older.iter().map(|(v, s)| (*v, s.as_str())).collect();
+        app_db::run_versioned_migrations(&hold, SCHEMA_APP, &older).unwrap();
+
+        hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let open = std::thread::spawn({
+            let path = path.clone();
+            move || open_file(&path).map(|_| ())
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        // What a newer build does under the write lock: the steps up to a
+        // layout this one does not know.
+        hold.execute_batch(&format!(
+            "{} INSERT INTO app_schema_version (version) VALUES ({SCHEMA_VERSION}), ({});",
+            STEPS[3].1,
+            SCHEMA_VERSION + 1
+        ))
+        .unwrap();
+        hold.execute_batch("COMMIT").unwrap();
+        let refused = open
+            .join()
+            .unwrap()
+            .expect_err("a file of a newer layout is refused");
+        assert!(refused.to_string().contains("newer build"), "{refused:#}");
     }
 
     /// A file the older builds left (steps 1 to 3) keeps its rows under the

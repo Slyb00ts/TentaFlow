@@ -2,13 +2,16 @@
 // File: modules/tentabus/stats.test.js
 // Description: the Statystyki tab and its CSV window: the live question is
 // stated once per change, the switches show what the screen does, the flow of
-// the step view is the reader's choice, and no file is made from an answer
-// that holds no figures.
+// the step view is the reader's choice and is named only as the answer names
+// it, no file is made from an answer that holds no figures, a stream that
+// fell silent marks the figures stale at once, and a stream a server older
+// than the page refused says to reload instead of waiting.
 // =============================================================================
 
 import { window } from './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
@@ -22,28 +25,29 @@ const names = { topic: () => '', consumer: () => '', trigger: (c) => c, directio
 const figures = (o) => ({ calls: 1, records: 1, errors: 0, bytes: 1, ...o });
 const answerOf = (rows, o = {}) => ({ fromMs: 0, toMs: 3_600_000, resolutionMs: 60_000, rows, series: [], nodesAnswered: [{ nodeId: 'n1' }], nodesMissing: [], topicsVisible: 1, topicsTotal: 1, ...o });
 
-function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {}, extra = {} } = {}) {
+function mount({ rows = [figures({ kind: 'publish', subject: ['a'] }), figures({ kind: 'publish', subject: ['b'] })], flowRows = [], flowExtra = {}, extra = {}, stale = () => false, outdated = () => false } = {}) {
   const asked = [];
   const live = [];
+  const csv = [];
   const view = createStatsView({
     query: async (scope) => {
       asked.push(scope);
       return scope.kinds[0] === 'flow' ? answerOf(flowRows, flowExtra) : answerOf(rows, extra);
     },
     setLive: (question) => live.push(question),
-    view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: false }),
+    view: () => ({ names, knownNodes: [], canSeeSettings: false, stale: stale(), outdated: outdated() }),
     nodeName: (id, label) => label || id,
     span: (ms) => `${ms} ms`,
     describeError: (e) => e.message,
     alarmText: () => '',
-    openCsv: () => {},
+    openCsv: (what) => csv.push(what),
     openSettings: () => {},
   });
   const host = document.createElement('div');
   document.body.appendChild(host);
   const q = (role) => host.querySelector(`[data-role="${role}"]`);
   const change = (role, detail) => q(role).dispatchEvent(new window.CustomEvent('change', { detail, bubbles: true }));
-  return { view, host, q, change, asked, live };
+  return { view, host, q, change, asked, live, csv };
 }
 
 test('the live question is stated once per change, and the switch and export follow the period', async () => {
@@ -102,7 +106,7 @@ test('no flow is chosen for the reader, and the chosen one stays over another pe
 async function exportWindow(queryAll, answer = answerOf([figures({ kind: 'publish', subject: ['a'] })])) {
   const win = openStatsExport({
     answer, filters: { kind: 'publish', node: '', split: false }, instanceLabel: 'i', names, nodeName: (id, label) => label || id,
-    flowNames: new Map(), queryAll, describeError: (e) => e.message,
+    queryAll, describeError: (e) => e.message,
   });
   await settle();
   return win;
@@ -181,6 +185,31 @@ test('the nodes the list of flows lacks and those the steps lack are both named,
   assert.match(listing.message, /lab-a/);
   assert.match(steps.title, /^Kroki przepływu/);
   assert.match(steps.message, /lab-b/);
+});
+
+test('a flow the steps answer names by its id only is titled and exported by its id, whatever the list of flows called it', async () => {
+  const flowRows = [figures({ kind: 'flow', subject: ['f1', 'bus'], label: 'Old name' })];
+  const m = await stepView({ flowRows });
+  m.change('flow', { value: 'f1' });
+  await settle();
+  // The flow moved to a topic the reader may not see since the list was read:
+  // its steps come by their ids alone.
+  m.view.onEvent({ live: answerOf([figures({ kind: 'step', subject: ['f1', 's1'] })]), atMs: 1 });
+  assert.equal(m.q('table-title').textContent, 'Kroki przepływu: f1');
+  m.q('csv').click();
+  const win = openStatsExport({ ...m.csv.at(-1), instanceLabel: 'i', names, nodeName: (id, label) => label || id, queryAll: async () => answerOf([]), describeError: (e) => e.message });
+  await settle();
+  const [, line] = win.querySelector('[data-role="preview"]').textContent.split('\n');
+  assert.deepEqual(line.split(';').slice(4, 8), ['s1', 'f1', 'f1', 's1']);
+  win.remove();
+
+  // A period whose list lacks the chosen flow offers it by its id.
+  flowRows.length = 0;
+  m.change('period', { value: '6h' });
+  await settle();
+  const options = [...m.q('flow').querySelectorAll('option')].map((o) => [o.value, o.textContent]);
+  assert.deepEqual(options, [['f1', 'f1']]);
+  assert.equal(m.q('table-title').textContent, 'Kroki przepływu: f1');
 });
 
 const NINE = Array.from({ length: 9 }, (_, i) => `n${i}`);
@@ -310,4 +339,101 @@ test('lines of the chosen row that do not fit on the chart split by node are sai
   m.q('unchoose').click();
   await settle();
   assert.doesNotMatch(m.q('chosen-note').textContent, /nie zmieściło/);
+});
+
+/** A function of tentabus.js, which cannot be imported here (it defines elements at load time). */
+function shellFunction(name) {
+  const source = readFileSync(new URL('../tentabus.js', import.meta.url), 'utf8');
+  const start = source.indexOf(`function ${name}(`);
+  let depth = 0;
+  let i = source.indexOf('{', start);
+  for (; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}' && --depth === 0) break;
+  }
+  return source.slice(start, i + 1);
+}
+
+test('a live question that fell silent marks the figures stale at once, without asking, and only the parts that fell silent', async () => {
+  const state = { tab: 'stats', view: null, shell: { statsError: null, liveError: null }, statsView: null };
+  const m = mount({ stale: () => Boolean(state.shell.liveError) });
+  state.statsView = m.view;
+  const shell = new Function('state', 'paintShell', 'renderPanel',
+    `${shellFunction('onStatsError')}\n${shellFunction('onStatsLive')}\nreturn { onStatsError, onStatsLive };`)(state, () => {}, () => {});
+  m.view.draw(m.host);
+  await settle();
+  const stale = () => m.host.firstElementChild.classList.contains('is-stale');
+  shell.onStatsLive({ live: answerOf([figures({ kind: 'publish', subject: ['a'] })]), atMs: 1 });
+  assert.equal(stale(), false);
+  const asked = [m.asked.length, m.live.length];
+
+  shell.onStatsError(Object.assign(new Error('silent'), { parts: ['live'] }));
+  assert.equal(stale(), true, 'on the error, not at the next answer');
+  assert.equal(state.shell.statsError, null, 'the overview stays fresh');
+  assert.deepEqual([m.asked.length, m.live.length], asked, 'nothing is asked for it');
+
+  shell.onStatsLive({ live: answerOf([figures({ kind: 'publish', subject: ['a'] })]), atMs: 2 });
+  assert.equal(stale(), false);
+
+  shell.onStatsError(Object.assign(new Error('silent'), { parts: ['overview', 'live'] }));
+  assert.ok(state.shell.statsError && state.shell.liveError, 'both parts fell silent, both are stale');
+  assert.equal(stale(), true);
+});
+
+test('a stream a server older than the page refused: no spinner, the reload message, also after a tab switch and Odśwież', async () => {
+  const m = mount({ stale: () => true, outdated: () => true });
+  const spinner = () => Boolean(m.q('state').querySelector('tf-spinner'));
+  const reload = () => [...m.q('alerts').querySelectorAll('tf-alert')].some((a) => /F5/.test(a.getAttribute('message') || ''));
+  m.view.draw(m.host);
+  await settle();
+  assert.ok(m.live.at(-1), 'the question is still stated');
+  assert.equal(spinner(), false, 'no answer is coming');
+  assert.equal(reload(), true);
+
+  m.view.deactivate();
+  m.view.draw(m.host);
+  await settle();
+  assert.equal(spinner(), false, 'back on the tab');
+  assert.equal(reload(), true);
+
+  m.view.refresh();
+  await settle();
+  assert.equal(spinner(), false, 'after Odśwież');
+  assert.equal(reload(), true);
+
+  // A closed period is one query, which the stream does not answer.
+  m.change('period', { value: '7d' });
+  await settle();
+  assert.equal(reload(), false);
+  assert.equal(m.q('table').rows.length > 0, true);
+});
+
+/** The `view` of the statistics context of tentabus.js: the parenthesised object it returns. */
+function shellStatsView() {
+  const source = readFileSync(new URL('../tentabus.js', import.meta.url), 'utf8');
+  const head = 'view: () => (';
+  const start = source.indexOf(head, source.indexOf('const statsContext = {')) + head.length - 1;
+  let depth = 0;
+  let i = start;
+  for (; i < source.length; i += 1) {
+    if (source[i] === '(') depth += 1;
+    else if (source[i] === ')' && --depth === 0) break;
+  }
+  return source.slice(start, i + 1);
+}
+
+test('the page tells the statistics that a server older than it ended the stream, and a silence that it did not', async () => {
+  const { loadErrorKind } = await import('./format.js');
+  const { STREAM_OUTDATED } = await import('./stats-stream.js');
+  const state = { tab: 'overview', view: null, shell: { statsError: null, liveError: null }, statsView: null };
+  const shell = new Function('state', 'paintShell', 'renderPanel', 'statsNames', 'shellNodes', 'canAdmin', 'loadErrorKind',
+    `${shellFunction('onStatsError')}\nreturn { onStatsError, view: () => ${shellStatsView()} };`)(
+    state, () => {}, () => {}, names, () => [], () => false, loadErrorKind);
+  assert.equal(shell.view().stale, false);
+
+  shell.onStatsError(Object.assign(new Error('silent'), { parts: ['live'] }));
+  assert.deepEqual([shell.view().stale, shell.view().outdated], [true, false], 'a silence is stale, not the end');
+
+  shell.onStatsError(Object.assign(new Error('older'), { code: STREAM_OUTDATED }));
+  assert.deepEqual([shell.view().stale, shell.view().outdated], [true, true]);
 });

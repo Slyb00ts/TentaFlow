@@ -225,12 +225,14 @@ export function contentKind(contentType) {
 /**
  * Classifies a failed load for the T12 states: `denied` (the matrix or the
  * org role refused), `unavailable` (the instance is not running on this
- * node), `timeout` (no answer in time), `lost` (anything else - the
- * connection itself). Classified on the protocol code first, never on
- * translated text.
+ * node), `timeout` (no answer in time), `outdated` (the server is older than
+ * this page: reloading the page helps, retrying does not), `lost` (anything
+ * else - the connection itself). Classified on the protocol code first, never
+ * on translated text.
  */
 export function loadErrorKind(err) {
   const code = String(err?.code || '');
+  if (code === 'stats_stream_outdated') return 'outdated';
   const message = String(err?.message || err || '');
   if (code === 'PolicyDenied' || code === 'AuthRequired' || /\bbus\.permission_denied\b|PolicyDenied/.test(message)) return 'denied';
   if (code === 'AppUnavailable' || /AppUnavailable/.test(message)) return 'unavailable';
