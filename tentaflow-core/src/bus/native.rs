@@ -325,11 +325,19 @@ fn native_on_enable_with(
     }
 
     let Some(mesh) = router::mesh_manager() else {
-        tracing::info!(
-            "native_on_enable '{}': no mesh manager on this node - RF=1, replication \
-             skipped (today's single-node behavior)",
-            ctx.addon_id
-        );
+        if router::mesh_expected() {
+            tracing::info!(
+                "native_on_enable '{}': the mesh is not up yet - the bus partitions wait \
+                 for replication, which starts with the mesh",
+                ctx.addon_id
+            );
+        } else {
+            tracing::info!(
+                "native_on_enable '{}': no mesh manager on this node - RF=1, replication \
+                 skipped (today's single-node behavior)",
+                ctx.addon_id
+            );
+        }
         return Ok(());
     };
 
@@ -388,13 +396,14 @@ fn try_start_replication(
             replication_managers().insert(instance_id.clone(), manager);
         }
         Err(e) => {
-            // Best-effort: the engine itself is up and serving at RF=1
-            // (today's behavior for any topic whose replication factor
-            // cannot be honored) - a replication wiring failure must not
-            // fail the whole enable and leave the instance unreachable.
-            tracing::warn!(
-                "TentaBus '{instance_id}': replication init failed, continuing without a \
-                 coordinator: {e}"
+            // The enable itself stands: topics stay manageable. Its partitions
+            // are not served, though - the mesh is up, so the copies here may
+            // be replicas of partitions a peer leads, and only a coordinator
+            // can tell (`bus::ReplicationState::Awaiting`, set when the engine
+            // started).
+            tracing::error!(
+                "TentaBus '{instance_id}': replication init failed; this node serves none \
+                 of its bus partitions until replication starts: {e}"
             );
         }
     }

@@ -295,8 +295,14 @@ impl GlueLeaderFactory {
         // Becoming leader: this partition's `high_watermark` is now driven
         // by ack-quorum bookkeeping (`PartitionLeader::recompute_hw`), not
         // the engine's own M1 `FollowLeo` default (PLAN-M2 §1a's
-        // `HwTracking` contract). Under `Deferred` both engine stamps move
-        // into `ensure_leader_epoch_stamped` below - the caller must not
+        // `HwTracking` contract). Switched here, before the handle exists,
+        // whatever the stamp mode: it is a plain store, and the writes of a
+        // `Deferred` leader open as soon as it is attached - before its stamp
+        // runs. A write landing under `FollowLeo` moves the committed offset
+        // to this log's end with no follower holding it, and a copy whose
+        // committed offset is past the next leader's log refuses that
+        // leader's `Truncate` for good. Under `Deferred` only the epoch stamp
+        // moves into `ensure_leader_epoch_stamped` below - the caller must not
         // block on the writer thread here (see `spawn_deferred`'s doc).
         // RF=1 keeps the engine's own `FollowLeo` default: with a single
         // replica the leader IS the whole ISR, so a local append is already
@@ -310,12 +316,11 @@ impl GlueLeaderFactory {
         // topic with data is indistinguishable from an empty one. `stop()`
         // below already encodes exactly this rule for the reverse direction;
         // this is the missing half of that symmetry.
-        let single_replica = assignment.replicas.len() <= 1;
+        if assignment.replicas.len() > 1 {
+            partition.set_hw_tracking(HwTracking::Manual);
+        }
         let deferred_epoch = match epoch_stamp {
             EpochStamp::Sync => {
-                if !single_replica {
-                    partition.set_hw_tracking(HwTracking::Manual);
-                }
                 partition
                     .set_leader_epoch(assignment.leader_epoch)
                     .map_err(|e| ReplError::Internal(format!("set_leader_epoch: {e}")))?;
@@ -481,11 +486,11 @@ struct GlueLeaderShared {
 }
 
 impl GlueLeaderShared {
-    /// Applies the deferred `HwTracking::Manual` + `leader_epoch` stamp to
-    /// the local partition exactly once. Idempotent and safe to call from
-    /// every supervisor: the first caller performs the (blocking) engine
-    /// round trip on a blocking-pool thread, concurrent callers wait on
-    /// the lock and then observe `stamped`.
+    /// Applies the deferred `leader_epoch` stamp to the local partition
+    /// exactly once. Idempotent and safe to call from every supervisor: the
+    /// first caller performs the (blocking) engine round trip on a
+    /// blocking-pool thread, concurrent callers wait on the lock and then
+    /// observe `stamped`.
     async fn ensure_leader_epoch_stamped(self: &Arc<Self>) {
         if self.stamped.load(Ordering::SeqCst) {
             return;
@@ -499,17 +504,7 @@ impl GlueLeaderShared {
             None => return,
         };
         let partition = self.partition.clone();
-        // Same RF=1 rule as the synchronous stamp path in
-        // `spawn_with_epoch_mode` - see its comment for why `Manual` on a
-        // single-replica partition freezes `high_watermark` at 0.
-        let single_replica = self.replica_count <= 1;
-        let result = tokio::task::spawn_blocking(move || {
-            if !single_replica {
-                partition.set_hw_tracking(HwTracking::Manual);
-            }
-            partition.set_leader_epoch(epoch)
-        })
-        .await;
+        let result = tokio::task::spawn_blocking(move || partition.set_leader_epoch(epoch)).await;
         match result {
             Ok(Ok(())) => {
                 let shared = Arc::clone(self);

@@ -107,9 +107,14 @@ static MESH_EXPECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// Said once at boot, before any TentaBus instance starts: this node's
 /// configuration enables a mesh. Replication is installed later (the mesh
 /// comes up after the instances), so until it is, "no coordinator" does NOT
-/// mean "single node" - the bridges wait on it (`bridge::supervisor`).
+/// mean "single node" - the bridges wait on it (`bridge::supervisor`), and so
+/// does every engine (`bus::ReplicationState::Awaiting`). Said `false` when
+/// the mesh will not start, which lets the waiting engines serve alone.
 pub fn set_mesh_expected(expected: bool) {
     MESH_EXPECTED.store(expected, std::sync::atomic::Ordering::SeqCst);
+    if !expected {
+        crate::bus::release_replication_waits();
+    }
 }
 
 /// Whether the configuration enables a mesh (see `set_mesh_expected`). A node

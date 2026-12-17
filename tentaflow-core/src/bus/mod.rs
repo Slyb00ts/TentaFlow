@@ -200,6 +200,12 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
     }
     let retention_interval = cfg.retention_interval;
     let service = Arc::new(BusService::new(cfg)?);
+    // Before the engine is reachable: on a node with a mesh configured, the
+    // mesh and its coordinator come up after the engines, and nothing may be
+    // served from these copies in between (`ReplicationState::Awaiting`).
+    if replication::router::mesh_expected() {
+        service.await_replication();
+    }
     instances().insert(id, service.clone());
     if let Some(interval) = retention_interval {
         spawn_background_sweeper(Arc::clone(&service), interval);
@@ -254,6 +260,17 @@ pub fn stop_instance(id: &BusInstanceId) {
 /// shutdown iterates this instead of the single legacy `bus::global()`.
 pub fn running_instances() -> Vec<Arc<BusService>> {
     instances().iter().map(|e| e.value().clone()).collect()
+}
+
+/// The mesh will not start on this node: every engine still waiting for its
+/// coordinator serves its partitions alone. Under `INIT_INSTANCE_LOCK`, so an
+/// engine `init_instance` is constructing either is in the registry by now or
+/// reads the mesh as not expected.
+pub fn release_replication_waits() {
+    let _construction_guard = INIT_INSTANCE_LOCK.lock();
+    for service in running_instances() {
+        service.release_replication_wait();
+    }
 }
 
 /// Any incoming header using this prefix is silently STRIPPED before the
@@ -1814,6 +1831,45 @@ fn map_repl_error(
     }
 }
 
+/// Who decides this node's role for a partition (`BusService::replication`).
+#[derive(Clone)]
+pub(crate) enum ReplicationState {
+    /// No mesh is configured on this node: every partition it holds is led
+    /// here, alone (RF=1, M1's path).
+    Alone,
+    /// A mesh is configured and its coordinator is not installed yet: at boot
+    /// the engines start before the mesh (`bootstrap.rs`). The copies on this
+    /// disk may be replicas of partitions another node leads, so nothing is
+    /// appended to, read from or committed on them until the coordinator says
+    /// what this node is. Served as a single node instead, a write lands as a
+    /// record no leader wrote, stamped with the epoch the copy last followed,
+    /// and its own append moves the committed offset (`HwTracking::FollowLeo`,
+    /// the open default) to the new log end: the replica then refuses the
+    /// leader's `Truncate` for good, or, where the leader's log is longer,
+    /// keeps the foreign record beside the leader's chain without anyone
+    /// noticing.
+    Awaiting,
+    Installed(Arc<dyn ReplicationCoordinator>),
+}
+
+impl ReplicationState {
+    fn coordinator(&self) -> Option<&Arc<dyn ReplicationCoordinator>> {
+        match self {
+            Self::Installed(coordinator) => Some(coordinator),
+            Self::Alone | Self::Awaiting => None,
+        }
+    }
+}
+
+/// The refusal while the coordinator is not installed: retryable, no leader
+/// known yet - what a partition mid-election answers.
+fn awaiting_replication_error() -> BusServiceError {
+    BusServiceError::NotLeader {
+        leader_node_id: None,
+        leader_epoch: 0,
+    }
+}
+
 /// M2 (PLAN-M2 §1e): consumption is leader-only - `open_consumer`/`fetch`/
 /// `commit` (and every state-changing admin call) refuse with `NotLeader`
 /// when a coordinator is installed and this node's `role()` for `(org, topic,
@@ -1821,16 +1877,18 @@ fn map_repl_error(
 /// use `check_readable_role` instead. A free function, not a method, so both
 /// `BusService` (`open_consumer`) and `ConsumerHandle` (`fetch`, `commit`) - two
 /// different `self` types with no relationship to each other - share the
-/// exact same check. `coordinator: None` is always `Ok(())`: RF=1's consume
-/// path (and any build that never calls `set_replication`) is unaffected.
+/// exact same check. `Alone` is always `Ok(())`: RF=1's consume path is
+/// unaffected; `Awaiting` refuses everything.
 fn check_leader_role(
-    coordinator: &Option<Arc<dyn ReplicationCoordinator>>,
+    replication: &ReplicationState,
     org: &str,
     topic: &str,
     partition: u32,
 ) -> Result<(), BusServiceError> {
-    let Some(coordinator) = coordinator else {
-        return Ok(());
+    let coordinator = match replication {
+        ReplicationState::Alone => return Ok(()),
+        ReplicationState::Awaiting => return Err(awaiting_replication_error()),
+        ReplicationState::Installed(coordinator) => coordinator,
     };
     match coordinator.role(org, topic, partition) {
         PartitionRole::Leader { .. } => Ok(()),
@@ -1867,7 +1925,7 @@ fn majority_leader(roles: impl IntoIterator<Item = PartitionRole>) -> Option<Str
 /// Who answers a read-only view of a partition from this node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadServedBy {
-    /// This node leads the partition (or no coordinator is installed).
+    /// This node leads the partition (or serves it alone, with no mesh).
     Leader,
     /// This node holds a replica; what it shows is bounded by its own high
     /// watermark and can trail the leader.
@@ -1887,13 +1945,15 @@ enum ReadServedBy {
 /// and field policies are as fresh as that copy, so a right revoked on the
 /// leader can still read here until the change reaches this node.
 fn check_readable_role(
-    coordinator: &Option<Arc<dyn ReplicationCoordinator>>,
+    replication: &ReplicationState,
     org: &str,
     topic: &str,
     partition: u32,
 ) -> Result<ReadServedBy, BusServiceError> {
-    let Some(coordinator) = coordinator else {
-        return Ok(ReadServedBy::Leader);
+    let coordinator = match replication {
+        ReplicationState::Alone => return Ok(ReadServedBy::Leader),
+        ReplicationState::Awaiting => return Err(awaiting_replication_error()),
+        ReplicationState::Installed(coordinator) => coordinator,
     };
     match coordinator.role(org, topic, partition) {
         PartitionRole::Leader { .. } => Ok(ReadServedBy::Leader),
@@ -3831,14 +3891,15 @@ pub struct BusService {
     /// per HISTORICAL `open_consumer` call, only one per still-live handle.
     consumer_partitions: Arc<DashMap<PartitionKey, Vec<tentaflow_bus::WeakPartition>>>,
     /// M2 (PLAN-M2 §1e): injected replication backend, set once via
-    /// `set_replication` after mesh startup. `None` (the default) means M1
+    /// `set_replication` after mesh startup. `Alone` (the default) means M1
     /// behavior: every `publish`/`open_consumer`/`fetch`/`commit` call runs
-    /// exactly as it did before M2. `parking_lot::RwLock` rather than
-    /// `ArcSwapOption`: `arc_swap::RefCnt` is only implemented for `Arc<T>`
-    /// with `T: Sized` (`arc-swap` 1.7's `ref_cnt.rs`), so it cannot hold
-    /// `Arc<dyn ReplicationCoordinator>` at all; a swap here happens at most
-    /// once per process lifetime, so an uncontended `RwLock` read on the hot
-    /// path costs nothing worth avoiding that for.
+    /// exactly as it did before M2; `Awaiting` refuses them until the
+    /// coordinator is installed (see `ReplicationState`). `parking_lot::RwLock`
+    /// rather than `ArcSwapOption`: `arc_swap::RefCnt` is only implemented for
+    /// `Arc<T>` with `T: Sized` (`arc-swap` 1.7's `ref_cnt.rs`), so it cannot
+    /// hold `Arc<dyn ReplicationCoordinator>` at all; a swap here happens at
+    /// most once per process lifetime, so an uncontended `RwLock` read on the
+    /// hot path costs nothing worth avoiding that for.
     ///
     /// Wrapped in its own `Arc` (wave 2, agent S) - not just the inner
     /// `RwLock` - so `open_consumer` can hand every `ConsumerHandle` a clone
@@ -3847,7 +3908,7 @@ pub struct BusService {
     /// swapped after a handle was opened must be visible to that handle's
     /// next `fetch`/`commit` `role()` check immediately, not only to a
     /// freshly opened one.
-    replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
+    replication: Arc<parking_lot::RwLock<ReplicationState>>,
     /// M2 (PLAN-M2 §1e, `create_topic`'s replica placement / `delete_topic`'s
     /// cleanup): the ledger-backed assignment store, set once via
     /// `set_assignment_store` - separate from `replication` because a node
@@ -4255,7 +4316,7 @@ impl BusService {
             leader_since: DashMap::new(),
             dedup_expected_rate_per_sec: cfg.dedup_expected_rate_per_sec,
             consumer_partitions: Arc::new(DashMap::new()),
-            replication: Arc::new(parking_lot::RwLock::new(None)),
+            replication: Arc::new(parking_lot::RwLock::new(ReplicationState::Alone)),
             assignment_store: parking_lot::RwLock::new(None),
             leader_balance_run: parking_lot::Mutex::new(()),
             leader_return: leader_return::LeaderReturnState::default(),
@@ -4449,21 +4510,47 @@ impl BusService {
     ///
     /// Wave 2 (agent S): `publish`/`open_consumer`/`fetch`/`commit`/`peek`
     /// now read `self.replication` - see `role_check`/`preflight_publish`/
-    /// `await_publish_acks` below. `None` (never called, or a build with no
-    /// coordinator wired) keeps every one of those call paths byte-for-byte
-    /// identical to M1 (PLAN-M2 §4.1 A1).
+    /// `await_publish_acks` below. Never called on a node with no mesh
+    /// (`ReplicationState::Alone`), every one of those call paths stays
+    /// byte-for-byte identical to M1 (PLAN-M2 §4.1 A1).
     pub fn set_replication(&self, coordinator: Arc<dyn ReplicationCoordinator>) {
-        *self.replication.write() = Some(coordinator);
+        *self.replication.write() = ReplicationState::Installed(coordinator);
+    }
+
+    /// This engine's partitions wait for the coordinator: a mesh is configured
+    /// and replication is not installed yet (`ReplicationState::Awaiting`).
+    /// Leaves an installed coordinator in place.
+    pub fn await_replication(&self) {
+        let mut state = self.replication.write();
+        if matches!(*state, ReplicationState::Alone) {
+            *state = ReplicationState::Awaiting;
+        }
+    }
+
+    /// No coordinator is coming (the mesh did not start): this engine serves
+    /// its partitions alone again.
+    pub fn release_replication_wait(&self) {
+        let mut state = self.replication.write();
+        if matches!(*state, ReplicationState::Awaiting) {
+            *state = ReplicationState::Alone;
+        }
     }
 
     /// M2 (PLAN-M2 §1f): the ONE read accessor `dispatch/bus.rs`'s
     /// `ReplicaList`/`Reassign`/`LeaderTransfer` handlers need to reach the
-    /// injected coordinator - `None` means M1 behavior (RF=1, `hw == leo`,
-    /// no coordinator ever installed), which those handlers fall back to
+    /// injected coordinator - `None` means no coordinator is installed (RF=1,
+    /// `hw == leo`, or one still awaited), which those handlers fall back to
     /// with an honest single-node snapshot instead of erroring. A cheap
     /// `Arc` clone under an uncontended read lock, same cost profile as
     /// every other `self.replication.read()` this file adds in wave 2.
     pub fn replication(&self) -> Option<Arc<dyn ReplicationCoordinator>> {
+        self.replication.read().coordinator().cloned()
+    }
+
+    /// Who decides this node's role, for the role checks: unlike
+    /// `replication`, it tells a node with no mesh from one whose coordinator
+    /// is still awaited.
+    fn replication_state(&self) -> ReplicationState {
         self.replication.read().clone()
     }
 
@@ -7039,8 +7126,7 @@ impl BusService {
         check_partition_in_range(topic, partition, &cfg)?;
         // Before the group row: a replica holds no row of a group it never
         // served, and "not found" would hide that the leader is elsewhere.
-        let coordinator = self.replication();
-        check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+        check_leader_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         self.require_group_row(&ctx.org_id, group, topic)?;
         // Read straight off the partition: Admin is already authorized, and
         // `partition_stats` would additionally demand Consume.
@@ -7062,8 +7148,8 @@ impl BusService {
         let guard = lock.lock();
         // Again under the lock: leadership may have moved while this call
         // waited for it, and a follower's offset write is never read.
-        let coordinator = self.replication();
-        check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+        let replication = self.replication_state();
+        check_leader_role(&replication, &ctx.org_id, topic, partition)?;
         // `force_commit`, not `commit`: this is the one legitimate
         // path allowed to move an offset BACKWARD, gated on `bus.admin` and
         // audited right below - `commit`'s own monotonicity guard exists
@@ -7079,7 +7165,7 @@ impl BusService {
             partition,
         ));
         drop(guard);
-        if let Some(coordinator) = &coordinator {
+        if let Some(coordinator) = replication.coordinator() {
             coordinator.note_offset_commit(&ctx.org_id, group, topic, partition, offset, 0);
         }
         let _ = crate::db::repository::log_audit(
@@ -7421,7 +7507,17 @@ impl BusService {
         // audited by its leader only, never twice. Whole-batch refusals
         // (authorization, size, field policy) have been made above, so such a
         // batch is still refused as a whole.
-        let coordinator = self.replication();
+        //
+        // A node still waiting for its coordinator appends nothing: the copy
+        // here may be another leader's replica (`ReplicationState::Awaiting`).
+        // Read once, with the coordinator used below, so a coordinator
+        // installed meanwhile cannot let this call append with no preflight.
+        let replication = self.replication_state();
+        if matches!(replication, ReplicationState::Awaiting) {
+            PREFLIGHT_REFUSED.with(|flag| flag.set(true));
+            return Err(awaiting_replication_error());
+        }
+        let coordinator = replication.coordinator().cloned();
         let mut tags: Option<Vec<u32>> = preassigned;
         let mut foreign: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
         // Where each record kept here sat in the batch as it arrived (a split
@@ -7677,9 +7773,9 @@ impl BusService {
 
         // M2 (PLAN-M2 §1e): fail fast, before any append, when this node is
         // not the leader (or lacks enough ISR) for a target partition.
-        // `None` (no coordinator installed - M1, or a build that never
-        // calls `set_replication`) skips this entirely: RF=1's publish path
-        // is byte-for-byte the M1 path (PLAN-M2 §4.1 A1).
+        // `None` (a node with no mesh, refused above while one is awaited)
+        // skips this entirely: RF=1's publish path is byte-for-byte the M1
+        // path (PLAN-M2 §4.1 A1).
         //
         // The epoch each partition was admitted under travels to its append
         // (`Partition::append_batch_as_leader`): leadership can move during
@@ -8818,9 +8914,9 @@ impl BusService {
             })?;
         let cfg = self.topic_config(&ctx.org_id, topic)?;
         self.check_environment(&cfg)?;
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         let served_by = (0..cfg.partitions)
-            .map(|p| check_readable_role(&coordinator, &ctx.org_id, topic, p))
+            .map(|p| check_readable_role(&replication, &ctx.org_id, topic, p))
             .collect::<Result<Vec<_>, _>>()?;
         self.read_group_lag(&ctx.org_id, group, topic, &cfg, &served_by)
     }
@@ -9224,7 +9320,7 @@ impl BusService {
     /// (`passive_partition_offsets`); a series with any partition that cannot
     /// be read that way is skipped this round rather than sampled partially.
     pub(crate) fn sample_lag_history(&self, now_ms: i64) {
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         let registered = match crate::db::repository::bus_group_list_all(&self.local_db) {
             Ok(rows) => rows,
             Err(e) => {
@@ -9240,7 +9336,7 @@ impl BusService {
             };
             if self.check_environment(&cfg).is_err()
                 || (0..cfg.partitions)
-                    .any(|p| check_readable_role(&coordinator, &row.org_id, &row.topic, p).is_err())
+                    .any(|p| check_readable_role(&replication, &row.org_id, &row.topic, p).is_err())
             {
                 continue;
             }
@@ -9252,7 +9348,7 @@ impl BusService {
                     self.offsets
                         .committed_offset(&row.org_id, &row.group_id, &row.topic, p);
                 let replica = matches!(
-                    check_readable_role(&coordinator, &row.org_id, &row.topic, p),
+                    check_readable_role(&replication, &row.org_id, &row.topic, p),
                     Ok(ReadServedBy::Replica)
                 );
                 match (
@@ -9307,7 +9403,7 @@ impl BusService {
                 let mut complete = true;
                 for p in 0..cfg.partitions {
                     let replica = matches!(
-                        check_readable_role(&coordinator, org_id, &cfg.name, p),
+                        check_readable_role(&replication, org_id, &cfg.name, p),
                         Ok(ReadServedBy::Replica)
                     );
                     let waiting = self
@@ -9508,7 +9604,7 @@ impl BusService {
         // M2 (PLAN-M2 §1e): consumption is leader-only. Read once up front
         // (not per topic/partition) - a coordinator swap mid-call would be
         // no different from one landing a moment before this call started.
-        let coordinator = self.replication();
+        let replication = self.replication_state();
 
         let mut checked: Vec<(
             String,
@@ -9551,7 +9647,7 @@ impl BusService {
                 if only.is_some_and(|only| !only.contains(&p)) {
                     continue;
                 }
-                check_leader_role(&coordinator, &ctx.org_id, topic, p)?;
+                check_leader_role(&replication, &ctx.org_id, topic, p)?;
             }
             let existing_row =
                 crate::db::repository::bus_group_get(&self.local_db, &ctx.org_id, group, topic)?;
@@ -10177,7 +10273,8 @@ impl BusService {
                 cfg.partitions
             )));
         }
-        let served_by = check_readable_role(&self.replication(), &ctx.org_id, topic, partition)?;
+        let served_by =
+            check_readable_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         let part = self.partition_handle(&ctx.org_id, topic, partition, &cfg)?;
         Ok((cfg, part, served_by))
     }
@@ -11177,7 +11274,12 @@ impl BusService {
             .ok_or_else(|| {
                 BusServiceError::InvalidArgument(format!("'{dlq_topic}' is not a DLQ topic"))
             })?;
-        check_leader_role(&self.replication(), &ctx.org_id, dlq_topic, dlq_partition)?;
+        check_leader_role(
+            &self.replication_state(),
+            &ctx.org_id,
+            dlq_topic,
+            dlq_partition,
+        )?;
         let handled = || BusServiceError::DlqRecordHandled {
             topic: dlq_topic.to_string(),
             partition: dlq_partition,
@@ -11230,7 +11332,7 @@ impl BusService {
                 }),
         };
         if let Err(BusServiceError::NotLeader { leader_node_id, .. }) = check_leader_role(
-            &self.replication(),
+            &self.replication_state(),
             &ctx.org_id,
             source_topic,
             target_partition,
@@ -11331,7 +11433,7 @@ impl BusService {
                 "'{dlq_topic}' is not a DLQ topic"
             )));
         }
-        check_leader_role(&self.replication(), &ctx.org_id, dlq_topic, partition)?;
+        check_leader_role(&self.replication_state(), &ctx.org_id, dlq_topic, partition)?;
         // Refused like a second retry: a record already retried or discarded
         // - or being republished right now - is not discarded (and audited)
         // a second time.
@@ -11378,15 +11480,19 @@ impl BusService {
         partition: u32,
     ) -> Result<(), BusServiceError> {
         self.check_instance(ctx)?;
-        check_leader_role(&self.replication(), &ctx.org_id, topic, partition)
+        check_leader_role(&self.replication_state(), &ctx.org_id, topic, partition)
     }
 
-    /// This node's role for one partition. Without a coordinator (RF=1, no
-    /// mesh) every partition is led here, as `check_leader_role` reads it.
+    /// This node's role for one partition. With no mesh (RF=1) every
+    /// partition is led here, as `check_leader_role` reads it; while the
+    /// coordinator is awaited, none is.
     pub fn partition_role(&self, org_id: &str, topic: &str, partition: u32) -> PartitionRole {
-        match self.replication() {
-            Some(coordinator) => coordinator.role(org_id, topic, partition),
-            None => PartitionRole::Leader { epoch: 0 },
+        match self.replication_state() {
+            ReplicationState::Installed(coordinator) => coordinator.role(org_id, topic, partition),
+            ReplicationState::Alone => PartitionRole::Leader { epoch: 0 },
+            ReplicationState::Awaiting => PartitionRole::Unavailable {
+                reason: UnavailableReason::NoAssignment,
+            },
         }
     }
 
@@ -11449,10 +11555,10 @@ impl BusService {
         let Ok(cfg) = self.topic_config(org_id, topic) else {
             return false;
         };
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         (0..cfg.partitions).any(|partition| {
             matches!(
-                check_readable_role(&coordinator, org_id, topic, partition),
+                check_readable_role(&replication, org_id, topic, partition),
                 Ok(ReadServedBy::Replica)
             )
         })
@@ -11479,7 +11585,8 @@ impl BusService {
         partition: u32,
     ) -> Result<ReadWindow, BusServiceError> {
         let stats = self.partition_stats(ctx, topic, partition)?;
-        let served_by = check_readable_role(&self.replication(), &ctx.org_id, topic, partition)?;
+        let served_by =
+            check_readable_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         let high_watermark = match served_by {
             ReadServedBy::Leader => stats.high_watermark,
             ReadServedBy::Replica => {
@@ -11626,9 +11733,9 @@ impl BusService {
             .authorize(ctx, BusAction::Admin, topic)
             .map_err(|_| deny(BusAction::Admin, topic))?;
         let cfg = self.topic_config(&ctx.org_id, topic)?;
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         for partition in 0..cfg.partitions {
-            check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+            check_leader_role(&replication, &ctx.org_id, topic, partition)?;
         }
         let row = self.require_group_row(&ctx.org_id, group, topic)?;
         crate::db::repository::bus_group_upsert(
@@ -11644,7 +11751,7 @@ impl BusService {
         // call, not `fetch`'s hot path - the one extra SQLite read on the
         // very next `fetch` is a non-issue.
         self.group_state.invalidate(&ctx.org_id, group, topic);
-        if let Some(coordinator) = coordinator {
+        if let Some(coordinator) = replication.coordinator() {
             coordinator.note_group_rows_changed(&ctx.org_id, topic);
         }
         let _ = crate::db::repository::log_audit(
@@ -12453,7 +12560,7 @@ pub struct ConsumerHandle {
     /// `RwLock`, not a snapshot) - see that field's doc for why. Backs
     /// `fetch`/`commit`'s `role() == Leader` check (PLAN-M2 §1e:
     /// consumption is leader-only in M2).
-    replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
+    replication: Arc<parking_lot::RwLock<ReplicationState>>,
     /// Shared with `BusService::consume_msgs_total` - see that field's doc.
     consume_msgs_total: Arc<AtomicU64>,
     /// Shared with `BusService::field_hash_keys`: `fetch` hashes with it when
@@ -13176,7 +13283,7 @@ impl ConsumerHandle {
             // (see `GroupOffsetStore::commit`'s doc); `note_delivery_
             // failure`'s own call site (below) is the one that reports a
             // NON-zero running count.
-            if let Some(coordinator) = &coordinator {
+            if let Some(coordinator) = coordinator.coordinator() {
                 coordinator.note_offset_commit(
                     &self.org_id,
                     &self.group,
@@ -13272,7 +13379,7 @@ impl ConsumerHandle {
                 start,
                 now_ms(),
             )?;
-            if let Some(coordinator) = &coordinator {
+            if let Some(coordinator) = coordinator.coordinator() {
                 coordinator.note_offset_commit(
                     &self.org_id,
                     &self.group,
