@@ -96,7 +96,9 @@ use crate::index::{
     floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
     TimeEntry, TimeIndex,
 };
-use crate::segment::{self, InstallFailure, RecoveredBatch, RecoveryReport, RollPolicy, Segment};
+use crate::segment::{
+    self, InstallFailure, RecoveredBatch, RecoveryReport, RollPolicy, SavedCutFile, Segment,
+};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -450,26 +452,29 @@ struct PartitionState {
     detached: AtomicBool,
 }
 
-/// The base offsets of the segments in `dir`: the `<base>.log` files. What
-/// sits beside a segment never counts, the `<base>.log.cut-*` files crash
-/// recovery saves cut bytes in included (`segment::save_cut_tail`).
-fn list_segment_base_offsets(dir: &Path) -> Result<Vec<u64>> {
-    let mut out = Vec::new();
+/// What one listing of `dir` finds: the base offsets of the segments, the
+/// `<base>.log` files, in order, and the `<base>.log.cut-*` files crash
+/// recovery saved cut bytes in (`segment::save_cut_tail`), which never
+/// count as segments.
+fn list_partition_files(dir: &Path) -> Result<(Vec<u64>, Vec<SavedCutFile>)> {
+    let mut segments = Vec::new();
+    let mut cut_files = Vec::new();
     let rd = std::fs::read_dir(dir).map_err(|e| BusError::io(dir, e))?;
     for entry in rd {
         let entry = entry.map_err(|e| BusError::io(dir, e))?;
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("log") {
+            cut_files.extend(SavedCutFile::from_path(path));
             continue;
         }
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if let Ok(base_offset) = stem.parse::<u64>() {
-                out.push(base_offset);
+                segments.push(base_offset);
             }
         }
     }
-    out.sort_unstable();
-    Ok(out)
+    segments.sort_unstable();
+    Ok((segments, cut_files))
 }
 
 /// Rewrites the batch's `base_offset` header field (bytes 4..12) in place.
@@ -2186,6 +2191,8 @@ struct PartitionInner {
     /// What this open's crash recovery cut from the active segment
     /// (`Partition::recovery_report`).
     recovery_report: Option<RecoveryReport>,
+    /// The files of cut bytes this open found (`Partition::saved_cut_files`).
+    saved_cut_files: Vec<SavedCutFile>,
 }
 
 /// Upper bound `Drop for PartitionInner` waits for the writer thread to
@@ -2318,7 +2325,8 @@ impl Partition {
     /// fsync policy, where it refuses to open instead
     /// (`BusError::SegmentCorrupt`). Cut bytes that are not all zeros are
     /// saved beside the segment first, and the cut is reported
-    /// (`recovery_report`).
+    /// (`recovery_report`); every file of such bytes in the directory is
+    /// listed too (`saved_cut_files`).
     pub fn open(
         dir: impl AsRef<Path>,
         roll_policy: RollPolicy,
@@ -2377,7 +2385,7 @@ impl Partition {
             Durability::Os | Durability::FsyncInterval(_) => 0,
         };
 
-        let base_offsets = list_segment_base_offsets(&dir)?;
+        let (base_offsets, mut saved_cut_files) = list_partition_files(&dir)?;
         let mut segments_state: Vec<Arc<SegmentDescriptor>> = Vec::new();
         let mut recovery_report = None;
         let active_segment;
@@ -2426,6 +2434,13 @@ impl Partition {
 
             let (seg, recovered, cut) =
                 Segment::open_active_with_recovery(&dir, last_base, durable_floor)?;
+            if let Some(report) = &cut {
+                saved_cut_files.extend(report.side_file.clone().map(|path| SavedCutFile {
+                    segment_base_offset: last_base,
+                    cut_file_pos: report.cut_file_pos,
+                    path,
+                }));
+            }
             recovery_report = cut;
             let mut oidx =
                 OffsetIndex::open_or_create(segment::offset_index_path(&dir, last_base))?;
@@ -2469,6 +2484,7 @@ impl Partition {
             active_offset_index = oidx;
             active_time_index = tidx;
         }
+        saved_cut_files.sort_unstable();
 
         // `partition.meta` (M2, PLAN-M2 §1a / `meta.rs`): a missing file -
         // every partition written by M1, and a brand-new one before its
@@ -2566,6 +2582,7 @@ impl Partition {
                 incarnation_lock: parking_lot::Mutex::new(()),
                 rewrite_lock: parking_lot::Mutex::new(()),
                 recovery_report,
+                saved_cut_files,
             }),
         })
     }
@@ -2579,9 +2596,23 @@ impl Partition {
     /// all zeros) and whether an intact batch was found past the cut point,
     /// which a torn append never leaves. A replica gets what it lost from
     /// its leader. Fixed at open: a later open of the same directory
-    /// reports only its own cut.
+    /// reports only its own cut, so a crash before this report was acted on
+    /// leaves only the saved file behind (`saved_cut_files`).
     pub fn recovery_report(&self) -> Option<&RecoveryReport> {
         self.inner.recovery_report.as_ref()
+    }
+
+    /// Every file of bytes crash recovery saved from a segment of this
+    /// partition (`<base>.log.cut-<position>-<unix ms>`, beside the
+    /// segment's log), this open's own cut included, ordered by segment and
+    /// position: the lasting source of the alarm `recovery_report` raises
+    /// for one open only. The engine removes such a file only with its
+    /// segment (retention, a truncate); until then an operator removes it
+    /// once handled, and every open lists it again. Listed at open, in the
+    /// same directory listing that finds the segments, so a file removed
+    /// since still shows here until the next open.
+    pub fn saved_cut_files(&self) -> &[SavedCutFile] {
+        &self.inner.saved_cut_files
     }
 
     /// The next value of a counter kept in this partition's directory that

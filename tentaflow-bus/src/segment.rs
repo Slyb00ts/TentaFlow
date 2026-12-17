@@ -676,6 +676,33 @@ fn cut_file_path(log: &Path, cut_pos: u64, unix_ms: u64) -> PathBuf {
     with_suffix(log, &format!("{CUT_MARK}{cut_pos}-{unix_ms}"))
 }
 
+/// A file in a partition's directory holding bytes crash recovery cut from
+/// a segment's log (`Partition::saved_cut_files`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SavedCutFile {
+    /// The base offset of the segment the bytes were cut from.
+    pub segment_base_offset: u64,
+    /// The byte position of that segment's log the cut started at.
+    pub cut_file_pos: u64,
+    pub path: PathBuf,
+}
+
+impl SavedCutFile {
+    /// The file at `path`, when its name is one `cut_file_path` gives:
+    /// `<base>.log.cut-<cut file position>-<unix ms>`.
+    pub(crate) fn from_path(path: PathBuf) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        let (segment, rest) = name.split_once(&format!(".log{CUT_MARK}"))?;
+        let (cut_file_pos, unix_ms) = rest.split_once('-')?;
+        unix_ms.parse::<u64>().ok()?;
+        Some(Self {
+            segment_base_offset: segment.parse().ok()?,
+            cut_file_pos: cut_file_pos.parse().ok()?,
+            path,
+        })
+    }
+}
+
 /// Creates the file recovery saves the bytes cut from `log` at `cut_pos`
 /// into (`cut_file_path`), never over an existing one: a name already taken
 /// by an earlier cut in the same millisecond moves on to the next one.
