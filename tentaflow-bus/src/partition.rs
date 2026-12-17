@@ -96,7 +96,7 @@ use crate::index::{
     floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
     TimeEntry, TimeIndex,
 };
-use crate::segment::{self, InstallFailure, RollPolicy, Segment};
+use crate::segment::{self, InstallFailure, RecoveryReport, RollPolicy, Segment};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -450,6 +450,9 @@ struct PartitionState {
     detached: AtomicBool,
 }
 
+/// The base offsets of the segments in `dir`: the `<base>.log` files. What
+/// sits beside a segment never counts, the `<base>.log.cut-*` files crash
+/// recovery saves cut bytes in included (`segment::save_cut_tail`).
 fn list_segment_base_offsets(dir: &Path) -> Result<Vec<u64>> {
     let mut out = Vec::new();
     let rd = std::fs::read_dir(dir).map_err(|e| BusError::io(dir, e))?;
@@ -1444,7 +1447,8 @@ fn truncate(
 }
 
 /// The changing half of `truncate`, once the cut is known to keep all it
-/// must: deletes every segment after the boundary one, then cuts the
+/// must: deletes every segment after the boundary one, the bytes recovery
+/// saved beside it included (`segment::delete_segment_files`), then cuts the
 /// boundary segment back, promoting it to active when `reopened` (its
 /// writable file and indexes) says it was sealed. `index_cut` is the
 /// boundary as the offset and time indexes count it: file position and
@@ -2098,6 +2102,9 @@ struct PartitionInner {
     /// One `rewrite_sealed_segment` at a time: two would write the same
     /// `.cleaned` files.
     rewrite_lock: parking_lot::Mutex<()>,
+    /// What this open's crash recovery cut from the active segment
+    /// (`Partition::recovery_report`).
+    recovery_report: Option<RecoveryReport>,
 }
 
 /// Upper bound `Drop for PartitionInner` waits for the writer thread to
@@ -2226,7 +2233,9 @@ impl Partition {
     /// batch with a valid, chain-consistent header and CRC (PLAN §2.2
     /// crash recovery) - never below what the partition already reported
     /// durable under an fsync policy, where it refuses to open instead
-    /// (`BusError::SegmentCorrupt`).
+    /// (`BusError::SegmentCorrupt`). Cut bytes that are not all zeros are
+    /// saved beside the segment first, and the cut is reported
+    /// (`recovery_report`).
     pub fn open(
         dir: impl AsRef<Path>,
         roll_policy: RollPolicy,
@@ -2287,6 +2296,7 @@ impl Partition {
 
         let base_offsets = list_segment_base_offsets(&dir)?;
         let mut segments_state: Vec<Arc<SegmentDescriptor>> = Vec::new();
+        let mut recovery_report = None;
         let active_segment;
         let active_offset_index;
         let active_time_index;
@@ -2346,8 +2356,9 @@ impl Partition {
                     });
                 }
             }
-            let (seg, recovered) =
+            let (seg, recovered, cut) =
                 Segment::open_active_with_recovery(&dir, last_base, durable_floor)?;
+            recovery_report = cut;
             let mut oidx =
                 OffsetIndex::open_or_create(segment::offset_index_path(&dir, last_base))?;
             let mut tidx = TimeIndex::open_or_create(segment::time_index_path(&dir, last_base))?;
@@ -2512,8 +2523,23 @@ impl Partition {
                 dir: dir.clone(),
                 incarnation_lock: parking_lot::Mutex::new(()),
                 rewrite_lock: parking_lot::Mutex::new(()),
+                recovery_report,
             }),
         })
+    }
+
+    /// What crash recovery cut from the active segment when this partition
+    /// was opened, `None` when it cut nothing. A cut is what a crash during
+    /// an append normally leaves, but also what damage inside the log looks
+    /// like when the persisted watermarks lag the acknowledgements, so it
+    /// is an alarm for the operator: the report names the segment, the cut
+    /// position, the file the cut bytes were saved in (none when they were
+    /// all zeros) and whether an intact batch was found past the cut point,
+    /// which a torn append never leaves. A replica gets what it lost from
+    /// its leader. Fixed at open: a later open of the same directory
+    /// reports only its own cut.
+    pub fn recovery_report(&self) -> Option<&RecoveryReport> {
+        self.inner.recovery_report.as_ref()
     }
 
     /// The next value of a counter kept in this partition's directory that
@@ -3236,7 +3262,9 @@ impl Partition {
     }
 
     /// Physically deletes one sealed segment's log file and its `.oidx`/
-    /// `.tidx` siblings, then drops it from the in-memory segment list.
+    /// `.tidx` siblings, with any bytes crash recovery once cut from it and
+    /// saved beside it (`<base>.log.cut-*`), then drops it from the
+    /// in-memory segment list.
     /// Refuses to touch the active segment or a `base_offset` that is not
     /// currently sealed (PLAN §2.5 "nigdy: aktywny segment"): the caller
     /// (retention.rs) is expected to have already filtered by
@@ -3987,7 +4015,7 @@ impl PartitionReader {
 mod tests {
     use super::*;
     use crate::batch::RecordInput;
-    use crate::segment::log_path;
+    use crate::segment::{log_path, IntactBatch};
     use crate::test_support::temp_dir;
 
     fn one_record_batch(ts_ms: i64, payload_len: usize) -> Bytes {
@@ -5131,17 +5159,17 @@ mod tests {
     const BODY_LEN_AT: u64 = 0;
     const MAGIC_AT: u64 = 28;
 
-    /// Damage inside the log is refused even when the persisted watermarks
-    /// lag the acknowledgements and would let the cut through: a damaged
-    /// compacted batch followed by an intact one is not a torn append, and
-    /// cutting there would drop the acknowledged batch after it. Neither a
+    /// Damage inside the log above the persisted floor is cut like a torn
+    /// append when that floor lags the acknowledgements (owner decision 10):
+    /// the partition opens at the floor, so a replica fetches the rest from
+    /// its leader, but every cut byte is saved first, and the report names
+    /// the intact batch past the damage whenever there is one. Neither a
     /// damaged length (past the end of the file, or swallowing the batch
-    /// after it) nor a damaged version passes it off as a tail, and the
-    /// floor does not matter.
+    /// after it) nor a damaged version hides that batch from the search.
     #[test]
-    fn an_open_refuses_damage_followed_by_more_of_the_log_whatever_the_floor() {
-        let dir = temp_dir("partition-damage-before-acknowledged");
-        follower_with_meta_behind_its_acknowledgements(&dir);
+    fn damage_followed_by_more_of_the_log_is_cut_and_saved_above_the_floor() {
+        let dir = temp_dir("partition-damage-above-floor");
+        let stale_meta = follower_with_meta_behind_its_acknowledgements(&dir);
         let log = log_path(&dir, 0);
         let intact = std::fs::read(&log).unwrap();
         let u32_at = |at: u64| {
@@ -5153,12 +5181,14 @@ mod tests {
         let third_len = intact.len() as u64 - third;
         assert_eq!(u32_at(second + LAST_OFFSET_DELTA_AT), 2);
         let crc_at = |batch: u64| batch + BATCH_HEADER_LEN as u64 - 4;
-        type Expected = fn(&BusError) -> bool;
-        let cases: [(&str, Vec<(u64, u32)>, Expected); 5] = [
+        // What the damage looks like, and whether the batch at 6 after it
+        // is still intact.
+        let cases: [(&str, Vec<(u64, u32)>, &str, bool); 5] = [
             (
                 "end delta 2 set to 3",
                 vec![(second + LAST_OFFSET_DELTA_AT, 3)],
-                |e| matches!(e, BusError::CrcMismatch { .. }),
+                "batch CRC mismatch",
+                true,
             ),
             (
                 "end delta 2 set to 3, the batch after it damaged too",
@@ -5166,17 +5196,20 @@ mod tests {
                     (second + LAST_OFFSET_DELTA_AT, 3),
                     (crc_at(third), u32_at(crc_at(third)) ^ 1),
                 ],
-                |e| matches!(e, BusError::CrcMismatch { .. }),
+                "batch CRC mismatch",
+                false,
             ),
             (
                 "length past the end of the file",
                 vec![(second + BODY_LEN_AT, u32::MAX - 64)],
-                |e| matches!(e, BusError::TruncatedBatch { .. }),
+                "truncated batch",
+                true,
             ),
             (
                 "length swallowing the batch after it",
                 vec![(second + BODY_LEN_AT, u32_at(second) + third_len as u32)],
-                |e| matches!(e, BusError::CrcMismatch { .. }),
+                "batch CRC mismatch",
+                true,
             ),
             (
                 "unknown version",
@@ -5184,32 +5217,56 @@ mod tests {
                     second + MAGIC_AT,
                     (u32_at(second + MAGIC_AT) & 0xFFFF_0000) | 7,
                 )],
-                |e| matches!(e, BusError::BadMagic(7)),
+                "unsupported batch magic/version 0x0007",
+                true,
             ),
         ];
         for durability in [Durability::FsyncBatch, Durability::Os] {
-            for (damage, overwrites, expected) in &cases {
+            for (damage, overwrites, cause, intact_after) in &cases {
                 let case = format!("{damage}, {durability:?}");
                 for &(at, value) in overwrites {
                     overwrite_u32(&log, at, value);
                 }
                 let damaged_log = std::fs::read(&log).unwrap();
                 assert_ne!(damaged_log, intact, "{case}");
-                match Partition::open(&dir, RollPolicy::default(), durability, 8) {
-                    Ok(part) => panic!(
-                        "{case}: opened at {} instead of refusing",
-                        part.log_end_offset()
-                    ),
-                    Err(BusError::SegmentCorrupt {
-                        file_pos, source, ..
-                    }) => {
-                        assert_eq!(file_pos, second, "{case}");
-                        assert!(expected(&source), "{case}: {source}");
-                    }
-                    Err(e) => panic!("{case}: {e}"),
-                }
-                assert_eq!(std::fs::read(&log).unwrap(), damaged_log, "{case}");
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 3, "{case}");
+                assert_eq!(
+                    std::fs::read(&log).unwrap(),
+                    &intact[..second as usize],
+                    "{case}"
+                );
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.cut_file_pos, second, "{case}");
+                assert_eq!(report.cut_offset, 3, "{case}");
+                let floor = if matches!(durability, Durability::Os) {
+                    0
+                } else {
+                    3
+                };
+                assert_eq!(report.durable_floor, floor, "{case}");
+                assert!(report.cause.contains(cause), "{case}: {}", report.cause);
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(
+                    std::fs::read(&side_file).unwrap(),
+                    &damaged_log[second as usize..],
+                    "{case}"
+                );
+                assert_eq!(report.saved_bytes, damaged_log.len() as u64 - second);
+                let found = intact_after.then_some(IntactBatch {
+                    file_pos: third,
+                    base_offset: 6,
+                });
+                assert_eq!(report.intact_batch_beyond_cut, found, "{case}");
+                assert!(report.search_complete, "{case}");
+                assert_eq!(served_offsets(&part), [0, 1, 2], "{case}");
+                drop(part);
+
+                std::fs::remove_file(&side_file).unwrap();
                 std::fs::write(&log, &intact).unwrap();
+                std::fs::write(crate::meta::meta_path(&dir), &stale_meta).unwrap();
             }
         }
         assert_eq!(std::fs::read(&log).unwrap(), intact);
@@ -5217,7 +5274,8 @@ mod tests {
 
     /// A torn append is still recovered with the same stale watermarks: the
     /// open drops the torn bytes, and only those, so the log ends where the
-    /// last whole batch does and the next replicated batch lands there.
+    /// last whole batch does and the next replicated batch lands there. The
+    /// torn bytes are kept beside the segment.
     #[test]
     fn a_torn_tail_still_opens_with_meta_behind_its_acknowledgements() {
         let dir = temp_dir("partition-torn-after-acknowledged");
@@ -5252,11 +5310,16 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{case}: {e}"));
                 assert_eq!(std::fs::read(&log).unwrap(), intact, "{case}");
                 assert_eq!(part.log_end_offset(), 9, "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                let side_file = report.side_file.expect("the torn bytes are saved");
+                assert_eq!(std::fs::read(&side_file).unwrap(), *tail, "{case}");
+                assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
                 assert_eq!(served_offsets(&part), [0, 1, 2, 3, 5, 6, 7, 8], "{case}");
                 part.set_hw_tracking(HwTracking::Manual);
                 let landed = part.append_replicated(next.clone(), 9, 1, 1).unwrap();
                 assert_eq!(landed.file_pos, intact.len() as u64, "{case}");
                 drop(part);
+                std::fs::remove_file(&side_file).unwrap();
                 std::fs::write(&log, &intact).unwrap();
             }
         }
