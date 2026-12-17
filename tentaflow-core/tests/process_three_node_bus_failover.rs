@@ -230,7 +230,7 @@ use tentaflow_core::bus::replication::assignment::{
     PartitionAssignment, SqliteLedgerAssignmentStore,
 };
 use tentaflow_core::bus::replication::init::{init as replication_init, ReplicationInitConfig};
-use tentaflow_core::bus::topics::{Acks, DurabilityClass, TopicOptions};
+use tentaflow_core::bus::topics::{AckGuarantee, Acks, DurabilityClass, TopicOptions};
 use tentaflow_core::bus::{
     self, BusAction, BusCallContext, BusInitConfig, BusServiceError, PublishBatch, PublishRecord,
 };
@@ -313,11 +313,24 @@ struct ChildNode {
     /// the next one, so `try_command` discards exactly one such line.
     stale_reply_pending: bool,
     stderr_lines: Arc<Mutex<Vec<String>>>,
+    /// Every write the child's boot writer reported acknowledged, with when
+    /// this process heard of it. Held here, in the parent, and fed by the
+    /// pump thread: the register outlives a child killed right after an ack,
+    /// as the HL7 sender that got the ACK does.
+    acked: AckRegister,
     node_id: String,
     public_key: String,
     addr: SocketAddr,
     name: String,
 }
+
+/// The parent's register of acknowledged writes: payload and when the ack
+/// reached the parent.
+type AckRegister = Arc<Mutex<Vec<(String, Instant)>>>;
+
+/// The prefix of the line a child's boot writer prints for each write the
+/// engine acknowledged (`run_boot_writer`).
+const ACKED_LINE: &str = "TF3BUS ACKED ";
 
 impl ChildNode {
     fn from_child(mut child: Child, name: &str) -> Self {
@@ -325,14 +338,25 @@ impl ChildNode {
         let stdout = child.stdout.take().expect("child stdout");
         let stderr = child.stderr.take().expect("child stderr");
         let (tx, lines) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    continue;
+        let acked: AckRegister = Arc::new(Mutex::new(Vec::new()));
+        {
+            let acked = Arc::clone(&acked);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some(payload) = line.strip_prefix(ACKED_LINE) {
+                        acked
+                            .lock()
+                            .unwrap()
+                            .push((payload.trim().to_string(), Instant::now()));
+                        continue;
+                    }
+                    if tx.send(line).is_err() {
+                        continue;
+                    }
                 }
-            }
-        });
+            });
+        }
         let stderr_lines = Arc::new(Mutex::new(Vec::new()));
         {
             let buf = Arc::clone(&stderr_lines);
@@ -351,6 +375,7 @@ impl ChildNode {
             lines,
             stale_reply_pending: false,
             stderr_lines,
+            acked,
             node_id: String::new(),
             public_key: String::new(),
             addr: "127.0.0.1:0".parse().expect("addr"),
@@ -997,38 +1022,117 @@ fn wait_in_isr(leader: &mut ChildNode, follower_id: &str, timeout: Duration) {
     }
 }
 
-/// The payloads of every write a boot writer of a process under `home` had
-/// acknowledged.
-fn acked_payloads(home: &std::path::Path) -> Vec<String> {
-    let mut acked = Vec::new();
-    for entry in std::fs::read_dir(home).expect("read the node home") {
-        let path = entry.expect("home entry").path();
-        let is_acked_log = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("acked-"));
-        if is_acked_log {
-            let text = std::fs::read_to_string(&path).expect("read an acked log");
-            acked.extend(text.lines().map(str::to_string));
-        }
-    }
-    acked
+/// What a child's boot writer has done so far: acknowledged writes, refused
+/// ones, and the refused ones its engine refused while awaiting replication.
+fn writer_state(node: &mut ChildNode) -> (u64, u64, u64) {
+    let line = node.command("WRITER_STATE");
+    // "TF3BUS OK WRITER_STATE <acked> <refused> <refused while awaiting>"
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    (
+        parts[3].parse().expect("acked"),
+        parts[4].parse().expect("refused"),
+        parts[5].parse().expect("refused while awaiting"),
+    )
 }
 
-/// O-4 on real processes. RF=2, acks=quorum, one partition, and on both
-/// nodes a writer that publishes from the moment the engine starts, as the
-/// TB-05 ack relay did. The leader is killed (SIGKILL) under the writers and
-/// comes back with its writer publishing before its mesh is up; then the
-/// new leader is stopped normally and comes back the same way. A write taken
-/// into a copy before its replication was wired used to count as committed
-/// there: that copy then refused the leader's `Truncate` for good and never
-/// caught up, or kept a record the leader never had. Here both copies end
-/// identical and hold every acknowledged write.
-#[test]
-fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_no_acked_write() {
-    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
-        return;
+/// The committed offset, high watermark and end of `node`'s own copy.
+fn committed_stats(node: &mut ChildNode) -> (u64, u64, u64) {
+    let line = node.command(&format!("COMMITTED {ORG_ID} {TOPIC} {PARTITION}"));
+    // "TF3BUS OK COMMITTED <committed> <hw> <leo>"
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    (
+        parts[3].parse().expect("committed"),
+        parts[4].parse().expect("hw"),
+        parts[5].parse().expect("leo"),
+    )
+}
+
+/// The epoch history of `node`'s own copy, `<epoch>@<first offset>` per run.
+fn epoch_history(node: &mut ChildNode) -> String {
+    let line = node.command(&format!("EPOCHS {ORG_ID} {TOPIC} {PARTITION}"));
+    line.split_whitespace()
+        .nth(3)
+        .expect("epoch runs")
+        .to_string()
+}
+
+/// `hash_log` over every field of every record below `upto_offset`.
+fn full_hash(node: &mut ChildNode, upto_offset: u64) -> (String, u64) {
+    let line = node.command(&format!(
+        "HASH_FULL {ORG_ID} {TOPIC} {PARTITION} {upto_offset}"
+    ));
+    // "TF3BUS OK HASH_FULL <sha256hex> <count>"
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    (parts[3].to_string(), parts[4].parse().expect("count"))
+}
+
+/// The writes `register` heard acknowledged between `from` and `to`.
+fn acked_between(register: &AckRegister, from: Instant, to: Instant) -> Vec<String> {
+    register
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, at)| *at >= from && *at <= to)
+        .map(|(payload, _)| payload.clone())
+        .collect()
+}
+
+/// A stretch during which one node led the partition with its only peer
+/// gone: under the default guarantee its writer must get no write
+/// acknowledged there.
+struct LoneLeader {
+    name: &'static str,
+    register: AckRegister,
+    from: Instant,
+    to: Instant,
+}
+
+/// Waits until `node` leads the partition after its peer went away, then
+/// keeps it leading alone for two seconds under its writer.
+fn lead_alone(node: &mut ChildNode, name: &'static str) -> LoneLeader {
+    wait_leader(node, Duration::from_secs(20));
+    // A write the peer acknowledged just before it went may still come back
+    // in these first moments.
+    std::thread::sleep(Duration::from_millis(200));
+    let from = Instant::now();
+    std::thread::sleep(Duration::from_secs(2));
+    LoneLeader {
+        name,
+        register: Arc::clone(&node.acked),
+        from,
+        to: Instant::now(),
     }
+}
+
+/// A restarted node's writer must have been refused while its engine awaited
+/// replication: the child wires replication only after such a refusal.
+fn assert_refused_while_awaiting(node: &mut ChildNode) {
+    let (_, _, refused_awaiting) = writer_state(node);
+    assert!(
+        refused_awaiting >= 1,
+        "{}'s writer was never refused while its replication was awaited",
+        node.name
+    );
+}
+
+/// O-4 on real processes. RF=2, one partition, and on both nodes a writer
+/// that publishes from the moment the engine starts, as the TB-05 ack relay
+/// did. The leader is killed (SIGKILL) under the writers and comes back with
+/// its writer publishing before its mesh is up; then the new leader is
+/// stopped normally and comes back the same way. A write taken into a copy
+/// before its replication was wired used to count as committed there: that
+/// copy then refused the leader's `Truncate` for good and never caught up, or
+/// kept a record the leader never had.
+///
+/// Checked here (PRZEGLAD W4): each restarted writer is seen refused while
+/// its replication was awaited (a barrier in the child, not the scheduler);
+/// the register of acknowledged writes is kept by this process, outside the
+/// killed one; the normal stop handed the partition over instead of leaving
+/// it to an election; while one node led with its peer gone, it got no write
+/// acknowledged (the majority of the configured copies, R3); both copies end
+/// with committed = high watermark = end, the same records in every field,
+/// the same epoch history, and every acknowledged write.
+fn restarted_leaders_under_boot_writers(acks: &str) {
     const TRUNCATE_REFUSED: &str =
         "refused a leader Truncate below this replica's committed offset";
     let root = tempfile::tempdir().expect("root");
@@ -1036,10 +1140,12 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
     let home_b = root.path().join("b");
     let mut a = spawn_with_boot_writer("a", home_a.clone(), None);
     let mut b = spawn_with_boot_writer("b", home_b.clone(), None);
+    let mut registers: Vec<AckRegister> = vec![Arc::clone(&a.acked), Arc::clone(&b.acked)];
     let mut stopped_stderr: Vec<Arc<Mutex<Vec<String>>>> = Vec::new();
+    let mut lone: Vec<LoneLeader> = Vec::new();
     connect_nodes(&mut a, &mut b);
     a.command(&format!(
-        "CREATE_TOPIC {ORG_ID} {TOPIC} 1 2 quorum standard"
+        "CREATE_TOPIC {ORG_ID} {TOPIC} 1 2 {acks} standard"
     ));
     let generation = topic_row_generation(&mut a).expect("a holds its own topic row");
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1063,22 +1169,33 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
     a.kill();
     stopped_stderr.push(Arc::clone(&a.stderr_lines));
     drop(a);
-    wait_leader(&mut b, Duration::from_secs(20));
-    std::thread::sleep(Duration::from_secs(2));
+    lone.push(lead_alone(&mut b, "b"));
     let mut a = spawn_with_boot_writer("a", home_a.clone(), Some(a_addr));
+    registers.push(Arc::clone(&a.acked));
+    assert_refused_while_awaiting(&mut a);
     reconnect(&mut a, &mut b);
     wait_in_isr(&mut b, &a.node_id, Duration::from_secs(60));
     std::thread::sleep(Duration::from_secs(4));
 
     // The new leader is stopped normally and restarted.
     let b_addr = b.addr;
-    b.command_timeout("SHUTDOWN", Duration::from_secs(30));
+    let reply = b.command_timeout("SHUTDOWN", Duration::from_secs(30));
+    let moved: usize = reply
+        .split_whitespace()
+        .nth(3)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    assert_eq!(
+        moved, 1,
+        "b's normal stop did not hand its partition to a: {reply}"
+    );
     let _ = b.child.wait();
     stopped_stderr.push(Arc::clone(&b.stderr_lines));
     drop(b);
-    wait_leader(&mut a, Duration::from_secs(20));
-    std::thread::sleep(Duration::from_secs(2));
+    lone.push(lead_alone(&mut a, "a"));
     let mut b = spawn_with_boot_writer("b", home_b.clone(), Some(b_addr));
+    registers.push(Arc::clone(&b.acked));
+    assert_refused_while_awaiting(&mut b);
     reconnect(&mut b, &mut a);
     wait_in_isr(&mut a, &b.node_id, Duration::from_secs(60));
     std::thread::sleep(Duration::from_secs(4));
@@ -1089,21 +1206,32 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     let end = loop {
-        let (_, hw_a, leo_a) = partition_stats(&mut a);
-        let (_, hw_b, leo_b) = partition_stats(&mut b);
-        if leo_a == leo_b && hw_a == leo_a && hw_b == leo_b {
+        let (committed_a, hw_a, leo_a) = committed_stats(&mut a);
+        let (committed_b, hw_b, leo_b) = committed_stats(&mut b);
+        if leo_a == leo_b
+            && [committed_a, hw_a, committed_b, hw_b]
+                .iter()
+                .all(|v| *v == leo_a)
+        {
             break leo_a;
         }
         assert!(
             Instant::now() < deadline,
-            "the copies never converged: a hw {hw_a} leo {leo_a}, b hw {hw_b} leo {leo_b}"
+            "the copies never settled: a committed {committed_a} hw {hw_a} leo {leo_a}, \
+             b committed {committed_b} hw {hw_b} leo {leo_b}"
         );
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(
-        hash_log(&mut a, end),
-        hash_log(&mut b, end),
+        full_hash(&mut a, end),
+        full_hash(&mut b, end),
         "the two copies hold different records"
+    );
+    let epochs_a = epoch_history(&mut a);
+    let epochs_b = epoch_history(&mut b);
+    assert_eq!(
+        epochs_a, epochs_b,
+        "the two copies tell different epoch histories"
     );
 
     let dump = root.path().join("final.log");
@@ -1116,8 +1244,17 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
         .lines()
         .filter_map(|line| line.split_once(' ').map(|(_, payload)| payload.to_string()))
         .collect();
-    let mut acked = acked_payloads(&home_a);
-    acked.extend(acked_payloads(&home_b));
+    let acked: Vec<String> = registers
+        .iter()
+        .flat_map(|register| {
+            register
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(payload, _)| payload.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
     assert!(
         acked.len() >= 200,
         "too few acknowledged writes for the run to say anything: {}",
@@ -1131,6 +1268,16 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
         acked.len(),
         &lost[..lost.len().min(5)]
     );
+    for alone in &lone {
+        let acked_alone = acked_between(&alone.register, alone.from, alone.to);
+        assert!(
+            acked_alone.is_empty(),
+            "{} had {} writes acknowledged while it led with its peer gone, among them {:?}",
+            alone.name,
+            acked_alone.len(),
+            &acked_alone[..acked_alone.len().min(5)]
+        );
+    }
     for stderr in stopped_stderr
         .iter()
         .chain([&a.stderr_lines, &b.stderr_lines])
@@ -1145,7 +1292,298 @@ fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_n
         );
     }
     eprintln!(
-        "restarts under boot-time writers: {} acknowledged writes, all held; both copies end at {end}",
+        "restarts under boot-time writers (acks={acks}): {} acknowledged writes, all held; \
+         both copies end at {end}, committed, epochs {epochs_a}",
+        acked.len()
+    );
+}
+
+#[test]
+fn process_two_node_restarted_leaders_with_boot_time_writers_converge_and_lose_no_acked_write() {
+    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
+        return;
+    }
+    restarted_leaders_under_boot_writers("quorum");
+}
+
+/// The same with acks=all, where a leader whose in-sync set shrank to itself
+/// used to acknowledge alone: under the default guarantee it may not.
+#[test]
+fn process_two_node_lone_leader_with_acks_all_acknowledges_nothing_and_restarts_converge() {
+    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
+        return;
+    }
+    restarted_leaders_under_boot_writers("all");
+}
+
+// ===== W2: partitions left without an assignment ===========================
+
+/// W2: a partition that has no assignment on a node whose replication starts
+/// (added or created while the engine waited for its assignment store, or
+/// whose proposal failed) is placed from its topic's other partitions once
+/// the store and the coordinator are installed, without any change of the
+/// topic. Here one node, a topic of two partitions, and the assignment row of
+/// partition 1 forgotten before a restart.
+#[test]
+fn process_one_node_partition_without_an_assignment_is_placed_when_replication_starts() {
+    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
+        return;
+    }
+    const TWO: &str = "chaos.two";
+    let root = tempfile::tempdir().expect("root");
+    let home = root.path().join("a");
+    let mut a = ChildNode::spawn("a", home.clone());
+    a.command(&format!("CREATE_TOPIC {ORG_ID} {TWO} 2 1 quorum standard"));
+    let leads = |node: &mut ChildNode, partition: u32| {
+        node.command(&format!("ROLE {ORG_ID} {TWO} {partition}"))
+            .contains("Leader {")
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !(leads(&mut a, 0) && leads(&mut a, 1)) {
+        assert!(Instant::now() < deadline, "the topic was never placed");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let dropped = a.command(&format!("DROP_ASSIGNMENT {ORG_ID} {TWO} 1"));
+    assert!(dropped.ends_with("DROP_ASSIGNMENT 1"), "{dropped}");
+    a.command_timeout("SHUTDOWN", Duration::from_secs(30));
+    let _ = a.child.wait();
+    drop(a);
+
+    let mut a = ChildNode::spawn("a", home);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !(leads(&mut a, 0) && leads(&mut a, 1)) {
+        assert!(
+            Instant::now() < deadline,
+            "partition 1 never got an assignment again: {}",
+            a.command(&format!("ROLE {ORG_ID} {TWO} 1"))
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let state = a.command(&format!("TOPIC_STATE {ORG_ID} {TWO}"));
+    // "TF3BUS OK TOPIC_STATE <has row> <assignment rows> <generation>"
+    assert_eq!(state.split_whitespace().nth(4), Some("2"), "{state}");
+}
+
+// ===== B4 / R3: a network split between two processes ======================
+
+/// The nftables table `split_between` adds and `heal_split` removes.
+const SPLIT_TABLE: &str = "tf_bus_split";
+
+fn nft(args: &[&str]) {
+    let out = Command::new("nft").args(args).output().expect("run nft");
+    assert!(
+        out.status.success(),
+        "nft {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Drops every UDP datagram between the QUIC endpoints at `a` and `b`, both
+/// ways: mesh, ledger sync and replication all stop between them, while the
+/// parent still drives both over their stdin. Needs a network namespace this
+/// process administers (`unshare -Urn`).
+fn split_between(a: SocketAddr, b: SocketAddr) {
+    nft(&["add", "table", "inet", SPLIT_TABLE]);
+    nft(&[
+        "add",
+        "chain",
+        "inet",
+        SPLIT_TABLE,
+        "out",
+        "{ type filter hook output priority 0 ; }",
+    ]);
+    for (from, to) in [(a.port(), b.port()), (b.port(), a.port())] {
+        let (from, to) = (from.to_string(), to.to_string());
+        nft(&[
+            "add",
+            "rule",
+            "inet",
+            SPLIT_TABLE,
+            "out",
+            "udp",
+            "sport",
+            from.as_str(),
+            "udp",
+            "dport",
+            to.as_str(),
+            "drop",
+        ]);
+    }
+}
+
+fn heal_split() {
+    nft(&["delete", "table", "inet", SPLIT_TABLE]);
+}
+
+/// B4 / R3 on real processes: two nodes, RF 2, `acks=all`, a writer on each
+/// from the start, and a network split between them long enough for the
+/// follower to take the partition over, so that both sides lead. Under the
+/// default write guarantee neither side gets a write acknowledged while
+/// split; once the split heals one chain remains, both copies are identical
+/// and committed, and every write a writer had acknowledged is in it.
+///
+/// `TENTAFLOW_BUS_SPLIT_GUARANTEE=available` runs the same with the earlier
+/// rule, under which each leader acknowledges alone once its follower has
+/// been out of reach for the alone interval, and the run fails.
+#[test]
+#[ignore = "needs nftables in a network namespace of its own: run under `unshare -Urn` with the loopback up"]
+fn process_two_node_network_split_with_writers_on_both_sides_loses_no_acknowledged_write() {
+    if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
+        return;
+    }
+    let guarantee =
+        std::env::var("TENTAFLOW_BUS_SPLIT_GUARANTEE").unwrap_or_else(|_| "majority".to_string());
+    let root = tempfile::tempdir().expect("root");
+    let mut a = spawn_with_boot_writer("a", root.path().join("a"), None);
+    let mut b = spawn_with_boot_writer("b", root.path().join("b"), None);
+    connect_nodes(&mut a, &mut b);
+    a.command(&format!(
+        "CREATE_TOPIC {ORG_ID} {TOPIC} 1 2 all standard {guarantee}"
+    ));
+    let generation = topic_row_generation(&mut a).expect("a holds its own topic row");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while topic_row_generation(&mut b) != Some(generation) {
+        assert!(Instant::now() < deadline, "the topic row never reached b");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let leader = a.node_id.clone();
+    let replicas = vec![a.node_id.clone(), b.node_id.clone()];
+    assign_and_wait(
+        &mut a,
+        &mut [&mut b],
+        &leader,
+        &replicas,
+        Duration::from_secs(30),
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    let acked_before_split = a.acked.lock().unwrap().len() + b.acked.lock().unwrap().len();
+    assert!(
+        acked_before_split > 0,
+        "nothing was acknowledged before the split"
+    );
+
+    split_between(a.addr, b.addr);
+    let split_at = Instant::now();
+    let (_, refused_a_at_split, _) = writer_state(&mut a);
+    let (_, refused_b_at_split, _) = writer_state(&mut b);
+    // The follower's lease on its leader runs out and it takes the partition
+    // over; the old leader does not hear of it.
+    wait_leader(&mut b, Duration::from_secs(60));
+    let a_role_while_split = role_of(&mut a);
+    std::thread::sleep(Duration::from_secs(5));
+    let (_, refused_a_at_heal, _) = writer_state(&mut a);
+    let (_, refused_b_at_heal, _) = writer_state(&mut b);
+    let heal_at = Instant::now();
+    heal_split();
+    eprintln!(
+        "split for {:?}: a {a_role_while_split}; refused while split: a {}, b {}",
+        heal_at - split_at,
+        refused_a_at_heal - refused_a_at_split,
+        refused_b_at_heal - refused_b_at_split
+    );
+
+    // One leader again, the other copy back in its in-sync set.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let on_a = role_of(&mut a);
+        let on_b = role_of(&mut b);
+        let settled = match (on_a.contains("Leader {"), on_b.contains("Leader {")) {
+            (true, false) => live_isr(&mut a).contains(&b.node_id),
+            (false, true) => live_isr(&mut b).contains(&a.node_id),
+            _ => false,
+        };
+        if settled {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the split never healed onto one leader: a {on_a}, b {on_b}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    for node in [&mut a, &mut b] {
+        node.command("WRITER_STOP");
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let end = loop {
+        let (committed_a, hw_a, leo_a) = committed_stats(&mut a);
+        let (committed_b, hw_b, leo_b) = committed_stats(&mut b);
+        if leo_a == leo_b
+            && [committed_a, hw_a, committed_b, hw_b]
+                .iter()
+                .all(|v| *v == leo_a)
+        {
+            break leo_a;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the copies never settled: a committed {committed_a} hw {hw_a} leo {leo_a}, \
+             b committed {committed_b} hw {hw_b} leo {leo_b}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+
+    let dump = root.path().join("final.log");
+    a.command(&format!(
+        "DUMP_LOG {ORG_ID} {TOPIC} {PARTITION} {}",
+        dump.display()
+    ));
+    let held: std::collections::HashSet<String> = std::fs::read_to_string(&dump)
+        .expect("read the dump")
+        .lines()
+        .filter_map(|line| line.split_once(' ').map(|(_, payload)| payload.to_string()))
+        .collect();
+    let acked: Vec<String> = [&a.acked, &b.acked]
+        .iter()
+        .flat_map(|register| {
+            register
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(payload, _)| payload.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let lost: Vec<&String> = acked.iter().filter(|p| !held.contains(*p)).collect();
+    assert!(
+        lost.is_empty(),
+        "{} of {} acknowledged writes are gone after the split healed, among them {:?}",
+        lost.len(),
+        acked.len(),
+        &lost[..lost.len().min(5)]
+    );
+    // A write still in flight when the split began may come back acknowledged
+    // in its first moments; none can after that.
+    let window_from = split_at + Duration::from_millis(300);
+    for (name, register) in [("a", &a.acked), ("b", &b.acked)] {
+        let acked_split = acked_between(register, window_from, heal_at);
+        assert!(
+            acked_split.is_empty(),
+            "{name} had {} writes acknowledged while split, among them {:?}",
+            acked_split.len(),
+            &acked_split[..acked_split.len().min(5)]
+        );
+    }
+    assert!(
+        refused_a_at_heal > refused_a_at_split && refused_b_at_heal > refused_b_at_split,
+        "a writer did not write while split: refused a {refused_a_at_split}->{refused_a_at_heal}, \
+         b {refused_b_at_split}->{refused_b_at_heal}"
+    );
+    assert_eq!(
+        full_hash(&mut a, end),
+        full_hash(&mut b, end),
+        "the two copies hold different records"
+    );
+    let epochs_a = epoch_history(&mut a);
+    assert_eq!(
+        epochs_a,
+        epoch_history(&mut b),
+        "the two copies tell different epoch histories"
+    );
+    eprintln!(
+        "network split (guarantee {guarantee}): {} acknowledged writes, all held; both copies \
+         end at {end}, committed, epochs {epochs_a}",
         acked.len()
     );
 }
@@ -1306,12 +1744,19 @@ async fn child_main() {
     .expect("bus init");
 
     let boot_writer = Arc::new(BootWriter::default());
+    // A restarted node holds its topic already: its writer must be seen
+    // refused while the coordinator is awaited before replication is wired
+    // (the barrier before `replication_init` below).
+    let mut await_a_refusal = false;
     if let Some(topic) = boot_writer_topic {
+        await_a_refusal =
+            tentaflow_core::db::repository::bus_topic_get(&db, svc.instance_id(), ORG_ID, &topic)
+                .expect("read the topic row")
+                .is_some();
         let svc = Arc::clone(&svc);
         let writer = Arc::clone(&boot_writer);
         let name = std::env::var("TENTAFLOW_BUS_CHAOS_NAME").unwrap_or_default();
-        let log = home.join(format!("acked-{}.log", std::process::id()));
-        tokio::spawn(run_boot_writer(svc, topic, name, log, writer));
+        tokio::spawn(run_boot_writer(svc, topic, name, writer));
     }
 
     let mesh = IrohMeshManager::new(
@@ -1510,6 +1955,21 @@ async fn child_main() {
         provider,
         lease_check_interval: ReplicationInitConfig::DEFAULT_LEASE_CHECK_INTERVAL,
     };
+    // The barrier: replication is wired only once the writer's write was
+    // refused while it was awaited, so the run does not depend on whether the
+    // scheduler ran the writer before the install. The parent checks the
+    // count (`WRITER_STATE`); a writer that never got refused fails it there.
+    if await_a_refusal {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while boot_writer
+            .refused_awaiting
+            .load(std::sync::atomic::Ordering::SeqCst)
+            == 0
+            && Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     let manager = replication_init(repl_cfg).await.expect("replication init");
     // K6: a test that waits for a topic to go back to its preferred node
     // cannot wait the five minutes of production.
@@ -1644,17 +2104,30 @@ async fn child_main() {
             std::io::stdout().flush().expect("command flush");
             continue;
         }
+        if line == "WRITER_STATE" {
+            use std::sync::atomic::Ordering;
+            println!(
+                "TF3BUS OK WRITER_STATE {} {} {}",
+                boot_writer.acked.load(Ordering::SeqCst),
+                boot_writer.refused.load(Ordering::SeqCst),
+                boot_writer.refused_awaiting.load(Ordering::SeqCst)
+            );
+            std::io::stdout().flush().expect("command flush");
+            continue;
+        }
         if line == "SHUTDOWN" {
             // A node's normal stop (`bootstrap.rs`): the partitions it leads go
             // to a caught-up replica, the leaders it follows are told it is
             // leaving, then replication and the engine stop. The writer keeps
-            // publishing meanwhile, as a flow does until the process ends.
-            manager.hand_over_leaders(Duration::from_secs(5)).await;
+            // publishing meanwhile, as a flow does until the process ends. The
+            // reply names how many partitions moved: a stop that handed its
+            // leaders over, not one a later election repaired.
+            let moved = manager.hand_over_leaders(Duration::from_secs(5)).await;
             manager.announce_leaving(Duration::from_secs(2)).await;
             tentaflow_core::bus::replication::init::stop(&manager);
             svc.shutdown();
             mesh.shutdown().await;
-            println!("TF3BUS OK SHUTDOWN");
+            println!("TF3BUS OK SHUTDOWN {moved}");
             std::io::stdout().flush().expect("command flush");
             break;
         }
@@ -1685,27 +2158,27 @@ struct BootWriter {
     running: std::sync::atomic::AtomicBool,
     acked: std::sync::atomic::AtomicU64,
     refused: std::sync::atomic::AtomicU64,
+    /// Writes refused because the engine still awaited its coordinator
+    /// (`NotLeader` with no leader, the engine awaiting before and after):
+    /// proof the writer really tried before replication was wired.
+    refused_awaiting: std::sync::atomic::AtomicU64,
 }
 
 /// Publishes one record every 20 ms to partition 0 of `topic` until told to
-/// stop, each with its own payload `<name>-<pid>-<seq>`, and appends the
-/// payload of every acknowledged one to `log`: the records the topic must
-/// never lose. A refused or unanswered write is counted and not retried, so
-/// no payload is written twice.
+/// stop, each with its own payload `<name>-<pid>-<seq>`, and reports the
+/// payload of every acknowledged one on stdout (`ACKED_LINE`), as the TB-05
+/// relay sends its ACK to the sender: the parent keeps the register of the
+/// records the topic must never lose, outside this process. A refused or
+/// unanswered write is counted and not retried, so no payload is written
+/// twice.
 async fn run_boot_writer(
     svc: Arc<tentaflow_core::bus::BusService>,
     topic: String,
     name: String,
-    log: PathBuf,
     writer: Arc<BootWriter>,
 ) {
     use std::sync::atomic::Ordering;
     writer.running.store(true, Ordering::SeqCst);
-    let mut acked_log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log)
-        .expect("open the acked log");
     let pid = std::process::id();
     let mut seq: u64 = 0;
     while !writer.stop.load(Ordering::SeqCst) {
@@ -1722,18 +2195,30 @@ async fn run_boot_writer(
                 seq: None,
             }],
         };
+        let awaiting_before = svc.awaits_replication();
         match svc
             .publish_async(&harness_ctx(&svc, ORG_ID), &topic, batch)
             .await
         {
             Ok(_) => {
-                // One write per record: a SIGKILL leaves whole lines behind.
-                acked_log
-                    .write_all(format!("{payload}\n").as_bytes())
-                    .expect("append to the acked log");
+                // One line per record, flushed at its end (stdout is line
+                // buffered), and only after the engine acknowledged it.
+                println!("{ACKED_LINE}{payload}");
                 writer.acked.fetch_add(1, Ordering::SeqCst);
             }
             Err(e) => {
+                let while_awaiting = awaiting_before
+                    && svc.awaits_replication()
+                    && matches!(
+                        e,
+                        tentaflow_core::bus::BusServiceError::NotLeader {
+                            leader_node_id: None,
+                            ..
+                        }
+                    );
+                if while_awaiting {
+                    writer.refused_awaiting.fetch_add(1, Ordering::SeqCst);
+                }
                 let refused = writer.refused.fetch_add(1, Ordering::SeqCst);
                 if refused % 100 == 0 {
                     eprintln!("TF3BUS boot writer: refused ({} so far): {e}", refused + 1);
@@ -1844,8 +2329,18 @@ async fn handle_child_command(
             tentaflow_core::db::repository::set_trusted_node_environment(db, node_id, env)?;
             Ok("SET_PEER_ENV".to_string())
         }
-        ["CREATE_TOPIC", org, topic, partitions, rf, acks, durability] => {
+        // An optional last word sets the write guarantee (`majority` or
+        // `available`); without it the topic gets the default.
+        ["CREATE_TOPIC", org, topic, partitions, rf, acks, durability, guarantee @ ..]
+            if guarantee.len() <= 1 =>
+        {
             let ctx = harness_ctx(svc, org);
+            let ack_guarantee = match guarantee.first() {
+                Some(g) => Some(
+                    AckGuarantee::parse(g).ok_or_else(|| anyhow::anyhow!("bad guarantee: {g}"))?,
+                ),
+                None => None,
+            };
             let opts = TopicOptions {
                 partitions: Some(partitions.parse()?),
                 replication_factor: Some(rf.parse()?),
@@ -1854,6 +2349,7 @@ async fn handle_child_command(
                     DurabilityClass::parse(durability)
                         .ok_or_else(|| anyhow::anyhow!("bad durability: {durability}"))?,
                 ),
+                ack_guarantee,
                 ..Default::default()
             };
             match svc.create_topic(&ctx, topic, opts) {
@@ -2104,6 +2600,116 @@ async fn handle_child_command(
             }
             let digest = hasher.finalize();
             Ok(format!("HASH_LOG {} {count}", hex_encode(&digest)))
+        }
+        // Forgets this node's assignment row of one partition, as if the
+        // partition had been added while no assignment store was installed.
+        // The ledger keeps the operation; nothing applies it again.
+        ["DROP_ASSIGNMENT", org, topic, partition] => {
+            let partition: u32 = partition.parse()?;
+            let removed = db.write().expect("db lock").execute(
+                "DELETE FROM bus_partition_assignments \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3 AND partition = ?4",
+                rusqlite::params![svc.instance_id(), org, topic, partition],
+            )?;
+            Ok(format!("DROP_ASSIGNMENT {removed}"))
+        }
+        // This copy's own committed offset next to its high watermark and
+        // end: a copy is settled when all three agree.
+        ["COMMITTED", org, topic, partition] => {
+            let part = svc
+                .local_partition(&harness_ctx(svc, org), topic, partition.parse()?)
+                .map_err(|e| anyhow::anyhow!("partition: {e:?}"))?;
+            Ok(format!(
+                "COMMITTED {} {} {}",
+                part.committed_offset(),
+                part.high_watermark(),
+                part.log_end_offset()
+            ))
+        }
+        // The epoch history of this copy: `<epoch>@<first offset>` for every
+        // run of records written in one epoch, in log order.
+        ["EPOCHS", org, topic, partition] => {
+            let part = svc
+                .local_partition(&harness_ctx(svc, org), topic, partition.parse()?)
+                .map_err(|e| anyhow::anyhow!("partition: {e:?}"))?;
+            let mut runs: Vec<String> = Vec::new();
+            let mut current: Option<u32> = None;
+            for offset in 0..part.log_end_offset() {
+                let epoch = part.epoch_at(offset);
+                if current != Some(epoch) {
+                    runs.push(format!("{epoch}@{offset}"));
+                    current = Some(epoch);
+                }
+            }
+            let runs = if runs.is_empty() {
+                "-".to_string()
+            } else {
+                runs.join(",")
+            };
+            Ok(format!("EPOCHS {runs}"))
+        }
+        // `HASH_LOG` over every field of a record: offset, the epoch it was
+        // written in, its timestamp, schema, external flag, key, headers and
+        // payload, each length-prefixed.
+        ["HASH_FULL", org, topic, partition, upto_offset] => {
+            let upto_offset: u64 = upto_offset.parse()?;
+            let part = svc
+                .local_partition(&harness_ctx(svc, org), topic, partition.parse()?)
+                .map_err(|e| anyhow::anyhow!("partition: {e:?}"))?;
+            let reader = part.open_reader();
+            let mut hasher = Sha256::new();
+            let mut count: u64 = 0;
+            let mut cursor: u64 = 0;
+            let field = |hasher: &mut Sha256, bytes: &[u8]| {
+                hasher.update((bytes.len() as u64).to_le_bytes());
+                hasher.update(bytes);
+            };
+            'records: while cursor < upto_offset {
+                let batches = reader
+                    .fetch_from_offset(cursor, 4 * 1024 * 1024)
+                    .map_err(|e| anyhow::anyhow!("fetch_from_offset: {e}"))?;
+                let mut advanced = false;
+                for view in &batches {
+                    let header = view.header();
+                    for rv in view.records_from(cursor) {
+                        let rv = rv.map_err(|e| anyhow::anyhow!("decode record: {e}"))?;
+                        let offset = header.base_offset + rv.offset_delta as u64;
+                        if offset >= upto_offset {
+                            break 'records;
+                        }
+                        hasher.update(offset.to_le_bytes());
+                        hasher.update(part.epoch_at(offset).to_le_bytes());
+                        hasher.update(
+                            (header.base_timestamp_ms + i64::from(rv.ts_delta_ms)).to_le_bytes(),
+                        );
+                        hasher.update(rv.schema_id.to_le_bytes());
+                        hasher.update([u8::from(rv.external)]);
+                        match &rv.key {
+                            Some(key) => {
+                                hasher.update([1u8]);
+                                field(&mut hasher, key);
+                            }
+                            None => hasher.update([0u8]),
+                        }
+                        hasher.update((rv.headers.len() as u64).to_le_bytes());
+                        for (name, value) in &rv.headers {
+                            field(&mut hasher, name);
+                            field(&mut hasher, value);
+                        }
+                        field(&mut hasher, &rv.payload);
+                        count += 1;
+                        cursor = offset + 1;
+                        advanced = true;
+                    }
+                }
+                if !advanced {
+                    break;
+                }
+            }
+            Ok(format!(
+                "HASH_FULL {} {count}",
+                hex_encode(&hasher.finalize())
+            ))
         }
         ["DUMP_LOG", org, topic, partition, path] => {
             // Every record of this node's own copy, `<offset> <payload>` per
