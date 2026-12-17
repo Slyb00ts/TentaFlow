@@ -52,6 +52,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tentaflow_core::bus::bridge::driver::{BridgeDriver, SendOutcome};
+use tentaflow_core::bus::bridge::journal::postgres::PostgresDriver;
 use tentaflow_core::bus::bridge::status::BridgeSnapshot;
 use tentaflow_core::metrics::traffic::cluster::{
     run, ClusterAnswer, ClusterQuery, HistorySource, LocalStats, PeerFailure, PeerLink,
@@ -424,10 +426,17 @@ fn layout_1_ddl(schema: &str) -> String {
 
 /// The two tables of layout 1 with their DEFAULT partitions and indexes.
 fn layout_1_tables(schema: &str) -> String {
-    let mut ddl = String::new();
-    for table in ["traffic_stats_minute", "traffic_stats_hour"] {
-        ddl.push_str(&format!(
-            r#"CREATE TABLE "{schema}"."{table}" (
+    ["traffic_stats_minute", "traffic_stats_hour"]
+        .iter()
+        .map(|table| statistics_table(schema, table))
+        .collect()
+}
+
+/// A table of the statistics (both layouts have the same columns) under
+/// `table`, with its DEFAULT partition and index.
+fn statistics_table(schema: &str, table: &str) -> String {
+    format!(
+        r#"CREATE TABLE "{schema}"."{table}" (
   org_id text NOT NULL, instance_id text NOT NULL, kind text NOT NULL,
   subject text NOT NULL, node_id text NOT NULL, bucket_ms bigint NOT NULL,
   calls bigint NOT NULL, records bigint NOT NULL, errors bigint NOT NULL,
@@ -439,9 +448,7 @@ fn layout_1_tables(schema: &str) -> String {
 CREATE INDEX "{table}_time" ON "{schema}"."{table}" (bucket_ms);
 CREATE TABLE "{schema}"."{table}_default" PARTITION OF "{schema}"."{table}" DEFAULT;
 "#
-        ));
-    }
-    ddl
+    )
 }
 
 /// A row of `calls` calls on `topic` of `node`, without histograms.
@@ -877,49 +884,86 @@ fn documented(heading: &str, schema: &str) -> Vec<String> {
     blocks
 }
 
-/// The journal of `schema`, as its script of `external` mode makes it, with
-/// two messages.
-async fn journal_with_two_messages(admin: &tentaflow_core::pg::PgConnection, schema: &str) {
+/// The journal `table` of `schema`, as its script of `external` mode makes it
+/// (run by `conn`), with two messages of JSON content, which its view shows.
+async fn journal_with_two_messages(
+    conn: &tentaflow_core::pg::PgConnection,
+    schema: &str,
+    table: &str,
+) {
     let today = chrono::Utc::now().date_naive();
     let script = tentaflow_core::bus::bridge::journal::postgres::external_script(
         schema,
-        JOURNAL,
+        table,
         &pg::user(),
         today,
     )
     .expect("the script of the journal");
-    pg::exec(admin, &script).await;
+    pg::exec(conn, &script).await;
     for offset in 1..=2 {
-        pg::exec(
-            admin,
-            &format!(
-                "INSERT INTO \"{schema}\".\"{JOURNAL}\" (source_id, org_id, topic, topic_generation, \
-                 topic_partition, msg_offset, published_at, logged_by, size_bytes, payload_state) \
-                 VALUES ('src', '{ORG}', 'orders', 1, 0, {offset}, now(), 'node-a', 10, 'omitted')"
-            ),
-        )
-        .await;
+        journal_message(conn, schema, table, offset).await;
     }
 }
 
-/// What the journal of `schema` holds: its messages, its partitions and the
-/// version it recorded (positive, beside the negative ones of the statistics).
-async fn journal_state(conn: &tentaflow_core::pg::PgConnection, schema: &str) -> (i64, i64, i64) {
-    (
-        pg::scalar(conn, &format!("SELECT count(*) FROM \"{schema}\".\"{JOURNAL}\"")).await,
-        pg::scalar(
-            conn,
-            &format!(
-                "SELECT count(*) FROM pg_inherits WHERE inhparent = '\"{schema}\".\"{JOURNAL}\"'::regclass"
-            ),
-        )
-        .await,
-        pg::scalar(
-            conn,
-            &format!("SELECT coalesce(max(version), 0)::bigint FROM \"{schema}\".schema_version"),
-        )
-        .await,
+/// A message of JSON content written to the journal `table` of `schema`.
+async fn journal_message(
+    conn: &tentaflow_core::pg::PgConnection,
+    schema: &str,
+    table: &str,
+    offset: i64,
+) {
+    pg::exec(
+        conn,
+        &format!(
+            "INSERT INTO \"{schema}\".\"{table}\" (source_id, org_id, topic, topic_generation, \
+             topic_partition, msg_offset, published_at, logged_by, size_bytes, content_type, \
+             payload_state) VALUES ('src', '{ORG}', 'orders', 1, 0, {offset}, now(), 'node-a', 10, \
+             'application/json', 'omitted')"
+        ),
     )
+    .await;
+}
+
+/// What a refusal or the reset of the statistics leaves of the journal
+/// `table` of `schema`: its messages read through the table and through its
+/// view, the very table and partitions (by OID), and every version it
+/// recorded (positive, beside the negative ones of the statistics).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JournalState {
+    rows: i64,
+    view_rows: i64,
+    table: i64,
+    partitions: Vec<i64>,
+    versions: Vec<i32>,
+}
+
+async fn journal_state(
+    conn: &tentaflow_core::pg::PgConnection,
+    schema: &str,
+    table: &str,
+) -> JournalState {
+    let full = format!("\"{schema}\".\"{table}\"");
+    let row = conn
+        .timed(conn.client().query_one(
+            &format!(
+                "SELECT (SELECT count(*) FROM {full}), \
+                 (SELECT count(*) FROM \"{schema}\".\"{table}_json\"), \
+                 '{full}'::regclass::oid::bigint, \
+                 ARRAY(SELECT inhrelid::bigint FROM pg_inherits \
+                       WHERE inhparent = '{full}'::regclass ORDER BY 1), \
+                 ARRAY(SELECT version FROM \"{schema}\".schema_version WHERE version > 0 ORDER BY 1)"
+            ),
+            &[],
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("the journal {full}: {e}"));
+    JournalState {
+        rows: row.get(0),
+        view_rows: row.get(1),
+        table: row.get(2),
+        partitions: row.get(3),
+        versions: row.get(4),
+    }
 }
 
 /// The relations of `schema` the statistics name.
@@ -932,6 +976,20 @@ async fn statistics_relations(conn: &tentaflow_core::pg::PgConnection, schema: &
         ),
     )
     .await
+}
+
+/// What the preview of the reset (docs/BUS_MOSTKI.md, "Odmowa TFS02") says it
+/// does: (schema, table, reset) of every table it lists.
+async fn previewed(
+    conn: &tentaflow_core::pg::PgConnection,
+    preview: &str,
+) -> Vec<(String, String, String)> {
+    conn.timed(conn.client().query(preview, &[]))
+        .await
+        .unwrap_or_else(|e| panic!("the preview of the reset: {e}"))
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect()
 }
 
 /// The statements of a script as psql sends them, one by one: a line that ends
@@ -1533,9 +1591,9 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
     let schema = pg::unique_schema();
     let now = now_ms();
     let minute = now.div_euclid(MINUTE_MS) * MINUTE_MS - 30 * MINUTE_MS;
-    journal_with_two_messages(&admin, &schema).await;
-    let journal = journal_state(&admin, &schema).await;
-    assert_eq!(journal.0, 2);
+    journal_with_two_messages(&admin, &schema, JOURNAL).await;
+    let journal = journal_state(&admin, &schema, JOURNAL).await;
+    assert_eq!((journal.rows, journal.view_rows), (2, 2));
     let mut ddl = test_build_left_ddl(&schema);
     ddl.push_str(&layout_1_row(
         &schema,
@@ -1591,22 +1649,33 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
     let [look, reset] = blocks.as_slice() else {
         panic!("the section shows what goes, then the transaction: {blocks:?}");
     };
-    let listed: Vec<String> = admin
-        .timed(admin.client().query(look.as_str(), &[]))
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
-    assert!(
-        listed.iter().any(|name| name == "traffic_stats_minute")
-            && listed.iter().any(|name| name == "traffic_hour")
-            && listed.iter().all(|name| !name.starts_with(JOURNAL)),
-        "{listed:?}"
+    let mut listed = previewed(&admin, look).await;
+    listed.sort();
+    let dropped = |table: &str, reset: &str| (schema.clone(), table.to_string(), reset.to_string());
+    let partition_of = |table: &str| format!("drop as a partition of {schema}.{table}");
+    assert_eq!(
+        listed,
+        [
+            dropped("traffic_hour", "drop with its partitions"),
+            dropped("traffic_hour_default", &partition_of("traffic_hour")),
+            dropped("traffic_minute", "drop with its partitions"),
+            dropped("traffic_minute_default", &partition_of("traffic_minute")),
+            dropped("traffic_stats_hour", "drop (a table without columns)"),
+            dropped(
+                "traffic_stats_hour_default",
+                "drop (a table without columns)"
+            ),
+            dropped("traffic_stats_minute", "drop with its partitions"),
+            dropped(
+                "traffic_stats_minute_default",
+                &partition_of("traffic_stats_minute")
+            ),
+        ],
+        "everything of the statistics, nothing of the journal"
     );
     pg::exec(&admin, reset).await;
     assert_eq!(
-        journal_state(&admin, &schema).await,
+        journal_state(&admin, &schema, JOURNAL).await,
         journal,
         "the journal stays"
     );
@@ -1651,7 +1720,7 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
         .unwrap();
     assert_eq!(read.rows.iter().map(|r| r.totals.calls).sum::<u64>(), 6);
     assert_eq!(
-        journal_state(&admin, &schema).await,
+        journal_state(&admin, &schema, JOURNAL).await,
         journal,
         "the journal stays"
     );
@@ -1659,6 +1728,528 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
     pg::exec(
         &admin,
         &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+}
+
+/// A message journal under a name the statistics need, in their schema and
+/// made by its script before them: `traffic_stats_minute` (a name of layout 1)
+/// or `traffic_minute`. A node of either mode and the script refuse the
+/// statistics (`stats_name_taken`, SQLSTATE TFS03): the message names the
+/// table, the hint says to keep the statistics in another schema or rename
+/// that table, never to reset. The journal keeps its messages, its view, its
+/// very table and partitions and its versions, and its bridge goes on
+/// logging; with another schema the statistics work beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn a_journal_under_a_name_of_the_statistics_keeps_it_and_they_go_to_another_schema() {
+    let addr = pg::server_addr();
+    let admin = pg::admin().await;
+    let now = now_ms();
+    let minute = now.div_euclid(MINUTE_MS) * MINUTE_MS - 30 * MINUTE_MS;
+    for table in ["traffic_stats_minute", "traffic_minute"] {
+        let schema = pg::unique_schema();
+        journal_with_two_messages(&admin, &schema, table).await;
+        let journal = journal_state(&admin, &schema, table).await;
+        assert_eq!((journal.rows, journal.view_rows), (2, 2), "{table}");
+        assert!(
+            !journal.partitions.is_empty() && !journal.versions.is_empty(),
+            "{journal:?}"
+        );
+
+        for managed in [false, true] {
+            assert_eq!(
+                opened(addr, &schema, managed).await.err().as_deref(),
+                Some("stats_name_taken"),
+                "{table}, managed: {managed}"
+            );
+        }
+        let script = external_script(&schema, &pg::user(), now).unwrap();
+        let dba = pg::admin().await;
+        let (code, message, hint) = run_script(&dba, &script).await.expect_err("refused");
+        assert_eq!(code, "TFS03", "{table}: {message}");
+        assert!(message.contains(&format!("{schema}.{table}")), "{message}");
+        assert!(
+            hint.contains("another schema")
+                && hint.contains("another name")
+                && !hint.contains("Odmowa TFS02")
+                && !hint.contains("Stop every node"),
+            "not the reset: {hint}"
+        );
+        assert_eq!(
+            journal_state(&admin, &schema, table).await,
+            journal,
+            "{table}: the journal stays"
+        );
+        assert_eq!(layouts(&admin, &schema).await, Vec::<i32>::new());
+        for name in [
+            "traffic_minute",
+            "traffic_hour",
+            "traffic_stats_minute",
+            "traffic_stats_hour",
+        ] {
+            if name != table {
+                assert_eq!(
+                    relkind(&admin, &schema, name).await,
+                    None,
+                    "{table}: {name}"
+                );
+            }
+        }
+
+        // The bridge of the journal goes on logging in its table.
+        let spec = pg::spec_as(
+            addr,
+            &schema,
+            table,
+            30,
+            "external",
+            &pg::user(),
+            &pg::password(),
+        );
+        let settings = pg::settings_of(&spec).postgres.expect("postgres settings");
+        let driver = PostgresDriver::open(&spec, settings, 30, true)
+            .await
+            .unwrap_or_else(|e| panic!("{table}: the journal opens: {e}"));
+        let sent = driver
+            .send(
+                &pg::route(),
+                vec![pg::json_message(3, now, br#"{"id":3}"#, 1 << 20)],
+            )
+            .await
+            .expect("the journal logs");
+        assert_eq!(sent, [SendOutcome::Delivered]);
+        driver.close().await;
+        let after = journal_state(&admin, &schema, table).await;
+        assert_eq!(
+            (after.rows, after.view_rows, after.table, &after.versions),
+            (3, 3, journal.table, &journal.versions),
+            "{table}"
+        );
+
+        // The statistics in another schema: the script, a node that ships and
+        // the history that reads.
+        let elsewhere = pg::unique_schema();
+        run_script(
+            &dba,
+            &external_script(&elsewhere, &pg::user(), now).unwrap(),
+        )
+        .await
+        .expect("the statistics in another schema");
+        assert_eq!(layouts(&admin, &elsewhere).await, [-2]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = node(&dir, "node-a");
+        dump_minute(&store, minute, 2);
+        let mut shipper = Shipper::new(
+            store.clone(),
+            Arc::new(Login {
+                addr,
+                schema: elsewhere.clone(),
+                user: pg::user(),
+                password: pg::password(),
+                managed: false,
+            }),
+            ShipStatus::new(),
+        );
+        assert_eq!(
+            shipper.ship_once(now).await.expect("ship").inserted,
+            TOPICS.len() as u64
+        );
+        let read = opened(addr, &elsewhere, false)
+            .await
+            .expect("the history in another schema")
+            .query(
+                &query(minute - MINUTE_MS, now, false),
+                RETENTION,
+                now,
+                &BTreeMap::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            read.rows.iter().map(|r| r.totals.calls).sum::<u64>(),
+            2 * TOPICS.len() as u64
+        );
+        assert_eq!(
+            journal_state(&admin, &schema, table).await,
+            after,
+            "{table}: the journal stays"
+        );
+
+        for gone in [&schema, &elsewhere] {
+            pg::exec(&admin, &format!("DROP SCHEMA IF EXISTS \"{gone}\" CASCADE")).await;
+        }
+    }
+}
+
+/// The procedure of docs/BUS_MOSTKI.md ("Odmowa TFS02"), run as written by the
+/// owner of the statistics with the rights it lists, in a schema whose name
+/// must be quoted (`order`) and that a message journal owns: the journal
+/// under a name of the statistics (`traffic_stats_minute`) and a table of the
+/// administrator named like a day partition stay with their rows, and so do
+/// the versions of the journal. The tables of the statistics go, with their
+/// partitions (one of them in another schema and of another owner) and the
+/// tables without columns under the old names, and so do the versions of the
+/// statistics. The preview says so table by table beforehand.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_documented_reset_drops_only_the_statistics_beside_tables_under_their_names() {
+    let admin = pg::admin().await;
+    // A word SQL reserves: unquoted anywhere, the procedure fails.
+    let (schema, other) = ("order", "order_x");
+    pg::exec(
+        &admin,
+        &format!(
+            "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE; DROP SCHEMA IF EXISTS \"{other}\" CASCADE"
+        ),
+    )
+    .await;
+    let tag = pg::unique_schema()[3..].to_string();
+    let (journal_owner, statistics_owner) = (format!("tfj_{tag}"), format!("tfs_{tag}"));
+    let database = pg::database();
+    roles_exec(
+        &admin,
+        &format!(
+            "CREATE ROLE \"{journal_owner}\" NOLOGIN; CREATE ROLE \"{statistics_owner}\" NOLOGIN; \
+             GRANT CREATE ON DATABASE \"{database}\" TO \"{journal_owner}\""
+        ),
+    )
+    .await;
+    let journal_table = "traffic_stats_minute";
+    let as_journal = pg::admin().await;
+    pg::exec(&as_journal, &format!("SET ROLE \"{journal_owner}\"")).await;
+    journal_with_two_messages(&as_journal, schema, journal_table).await;
+    let journal = journal_state(&admin, schema, journal_table).await;
+    assert_eq!((journal.rows, journal.view_rows), (2, 2));
+
+    // The statistics: both tables (one with a partition of today in another
+    // schema, which stays the administrator's), the tables without columns
+    // under the old name of the hours, both layouts recorded. Beside them a
+    // table named like a partition of the minutes that is not one.
+    let now = now_ms();
+    let minute = now.div_euclid(MINUTE_MS) * MINUTE_MS - 30 * MINUTE_MS;
+    let today = minute.div_euclid(DAY_MS);
+    let standalone = format!("traffic_minute_p{}", stamp(today - 1));
+    let mut ddl = statistics_table(schema, "traffic_minute");
+    ddl.push_str(&statistics_table(schema, "traffic_hour"));
+    ddl.push_str(&format!(
+        "CREATE SCHEMA \"{other}\";\n\
+         CREATE TABLE \"{other}\".\"traffic_minute_p{}\" PARTITION OF \"{schema}\".traffic_minute \
+         FOR VALUES FROM ({}) TO ({});\n\
+         CREATE TABLE \"{schema}\".traffic_stats_hour ();\n\
+         CREATE TABLE \"{schema}\".traffic_stats_hour_default ();\n\
+         CREATE TABLE \"{schema}\".\"{standalone}\" (LIKE \"{schema}\".traffic_minute INCLUDING DEFAULTS);\n\
+         INSERT INTO \"{schema}\".schema_version (version) VALUES (-1), (-2);\n",
+        stamp(today),
+        today * DAY_MS,
+        (today + 1) * DAY_MS
+    ));
+    for (table, bucket) in [
+        ("traffic_minute", minute),
+        ("traffic_minute", minute - 10 * DAY_MS),
+        ("traffic_hour", minute - HOUR_MS),
+        (standalone.as_str(), minute - DAY_MS),
+    ] {
+        ddl.push_str(&layout_1_row(schema, table, "node-a", "stats.a", bucket, 3));
+    }
+    for table in [
+        "traffic_minute",
+        "traffic_hour",
+        "traffic_stats_hour",
+        "traffic_stats_hour_default",
+    ] {
+        ddl.push_str(&format!(
+            "ALTER TABLE \"{schema}\".\"{table}\" OWNER TO \"{statistics_owner}\";\n"
+        ));
+    }
+    pg::exec(&admin, &ddl).await;
+    // What the procedure lists: the owner of the journal grants it.
+    pg::exec(
+        &as_journal,
+        &format!(
+            "GRANT USAGE ON SCHEMA \"{schema}\" TO \"{statistics_owner}\"; \
+             GRANT SELECT (version), DELETE ON \"{schema}\".schema_version TO \"{statistics_owner}\""
+        ),
+    )
+    .await;
+    assert_eq!(rows_in(&admin, schema, &standalone).await, 1);
+
+    let blocks = documented("### Odmowa TFS02", schema);
+    let [look, reset] = blocks.as_slice() else {
+        panic!("the section shows what goes, then the transaction: {blocks:?}");
+    };
+    let as_statistics = pg::admin().await;
+    pg::exec(&as_statistics, &format!("SET ROLE \"{statistics_owner}\"")).await;
+    let mut listed = previewed(&as_statistics, look).await;
+    listed.sort();
+    let row = |schema: &str, table: &str, reset: &str| {
+        (schema.to_string(), table.to_string(), reset.to_string())
+    };
+    let partition_of = |table: &str| format!("drop as a partition of \"{schema}\".{table}");
+    let keep = "keep: not a table of the statistics";
+    assert_eq!(
+        listed,
+        [
+            row(schema, "traffic_hour", "drop with its partitions"),
+            row(
+                schema,
+                "traffic_hour_default",
+                &partition_of("traffic_hour")
+            ),
+            row(schema, "traffic_minute", "drop with its partitions"),
+            row(
+                schema,
+                "traffic_minute_default",
+                &partition_of("traffic_minute")
+            ),
+            row(schema, &standalone, keep),
+            row(
+                schema,
+                "traffic_stats_hour",
+                "drop (a table without columns)"
+            ),
+            row(
+                schema,
+                "traffic_stats_hour_default",
+                "drop (a table without columns)"
+            ),
+            row(schema, journal_table, keep),
+            row(
+                other,
+                &format!("traffic_minute_p{}", stamp(today)),
+                &partition_of("traffic_minute")
+            ),
+        ],
+    );
+
+    run_script(&as_statistics, reset)
+        .await
+        .expect("the reset, as written, with the rights it lists");
+    assert_eq!(
+        journal_state(&admin, schema, journal_table).await,
+        journal,
+        "the journal stays"
+    );
+    assert_eq!(rows_in(&admin, schema, &standalone).await, 1, "it stays");
+    for table in [
+        "traffic_minute",
+        "traffic_minute_default",
+        "traffic_hour",
+        "traffic_hour_default",
+        "traffic_stats_hour",
+        "traffic_stats_hour_default",
+    ] {
+        assert_eq!(relkind(&admin, schema, table).await, None, "{table}");
+    }
+    assert_eq!(
+        relkind(&admin, other, &format!("traffic_minute_p{}", stamp(today))).await,
+        None
+    );
+    assert_eq!(layouts(&admin, schema).await, Vec::<i32>::new());
+    // The journal holds a name they need: the statistics go elsewhere.
+    let (code, _, _) = run_script(&admin, &external_script(schema, &pg::user(), now).unwrap())
+        .await
+        .expect_err("refused");
+    assert_eq!(code, "TFS03");
+
+    drop(as_statistics);
+    drop(as_journal);
+    pg::exec(
+        &admin,
+        &format!(
+            "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE; DROP SCHEMA IF EXISTS \"{other}\" CASCADE"
+        ),
+    )
+    .await;
+    roles_exec(
+        &admin,
+        &format!(
+            "DROP OWNED BY \"{journal_owner}\", \"{statistics_owner}\"; \
+             DROP ROLE \"{journal_owner}\"; DROP ROLE \"{statistics_owner}\""
+        ),
+    )
+    .await;
+}
+
+/// The procedure of docs/BUS_MOSTKI.md beside a table under a name of the
+/// statistics that has their key but not their columns: it cannot tell what
+/// that table is, so the preview says `abort` and the transaction stops with
+/// nothing dropped, not even the table of the statistics it recognized.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_documented_reset_stops_at_a_table_it_cannot_tell() {
+    let admin = pg::admin().await;
+    let schema = pg::unique_schema();
+    journal_with_two_messages(&admin, &schema, JOURNAL).await;
+    let journal = journal_state(&admin, &schema, JOURNAL).await;
+    let mut ddl = statistics_table(&schema, "traffic_minute");
+    ddl.push_str(&format!(
+        "CREATE TABLE \"{schema}\".traffic_hour (bucket_ms bigint NOT NULL, note text) \
+         PARTITION BY RANGE (bucket_ms);\n\
+         CREATE TABLE \"{schema}\".traffic_hour_default PARTITION OF \"{schema}\".traffic_hour DEFAULT;\n\
+         INSERT INTO \"{schema}\".traffic_hour VALUES (1, 'kept');\n\
+         INSERT INTO \"{schema}\".schema_version (version) VALUES (-2);\n"
+    ));
+    ddl.push_str(&layout_1_row(
+        &schema,
+        "traffic_minute",
+        "node-a",
+        "stats.a",
+        now_ms().div_euclid(MINUTE_MS) * MINUTE_MS,
+        3,
+    ));
+    pg::exec(&admin, &ddl).await;
+
+    let blocks = documented("### Odmowa TFS02", &schema);
+    let [look, reset] = blocks.as_slice() else {
+        panic!("the section shows what goes, then the transaction: {blocks:?}");
+    };
+    let listed = previewed(&admin, look).await;
+    assert!(
+        listed.contains(&(
+            schema.clone(),
+            "traffic_hour".to_string(),
+            "abort: check it by hand".to_string()
+        )),
+        "{listed:?}"
+    );
+    let (code, message, _) = run_script(&admin, reset).await.expect_err("stopped");
+    assert_eq!(code, "P0001", "{message}");
+    assert!(
+        message.contains("traffic_hour")
+            && message.contains("looks like a table of the statistics"),
+        "{message}"
+    );
+    assert_eq!(
+        rows_in(&admin, &schema, "traffic_minute").await,
+        1,
+        "nothing dropped"
+    );
+    assert_eq!(
+        pg::scalar(
+            &admin,
+            &format!("SELECT count(*) FROM \"{schema}\".traffic_hour")
+        )
+        .await,
+        1
+    );
+    assert_eq!(layouts(&admin, &schema).await, [-2]);
+    assert_eq!(journal_state(&admin, &schema, JOURNAL).await, journal);
+
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+    )
+    .await;
+}
+
+/// The role of the bridge holds the rights the runner of the script cannot
+/// grant (USAGE on the schema, SELECT of the version) through a group it
+/// inherits from or through PUBLIC: the script counts them and goes through,
+/// and the bridge reads. Through a group it is a member of without
+/// inheriting its rights, it does not hold them: the script stops (42501),
+/// names both and changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_script_counts_a_right_of_the_bridge_through_a_group_or_public_not_one_it_does_not_inherit(
+) {
+    let addr = pg::server_addr();
+    let admin = pg::admin().await;
+    let tag = pg::unique_schema()[3..].to_string();
+    let (journal_owner, runner, bridge, inherited, not_inherited) = (
+        format!("tfj_{tag}"),
+        format!("tfs_{tag}"),
+        format!("tfb_{tag}"),
+        format!("tfg_{tag}"),
+        format!("tfn_{tag}"),
+    );
+    let database = pg::database();
+    roles_exec(
+        &admin,
+        &format!(
+            "CREATE ROLE \"{journal_owner}\" NOLOGIN; CREATE ROLE \"{runner}\" NOLOGIN; \
+             GRANT CREATE ON DATABASE \"{database}\" TO \"{journal_owner}\", \"{runner}\"; \
+             CREATE ROLE \"{bridge}\" LOGIN PASSWORD '{BRIDGE_PASSWORD}'; \
+             CREATE ROLE \"{inherited}\" NOLOGIN; CREATE ROLE \"{not_inherited}\" NOLOGIN; \
+             GRANT \"{inherited}\" TO \"{bridge}\" WITH INHERIT TRUE; \
+             GRANT \"{not_inherited}\" TO \"{bridge}\" WITH INHERIT FALSE"
+        ),
+    )
+    .await;
+    let today = chrono::Utc::now().date_naive();
+    let now = now_ms();
+    for (holder, passes) in [
+        (format!("\"{inherited}\""), true),
+        ("PUBLIC".to_string(), true),
+        (format!("\"{not_inherited}\""), false),
+    ] {
+        let schema = pg::unique_schema();
+        let as_journal = pg::admin().await;
+        pg::exec(&as_journal, &format!("SET ROLE \"{journal_owner}\"")).await;
+        // The journal grants its own owner: the bridge of the statistics
+        // holds nothing of the schema in its own name.
+        pg::exec(
+            &as_journal,
+            &tentaflow_core::bus::bridge::journal::postgres::external_script(
+                &schema,
+                JOURNAL,
+                &journal_owner,
+                today,
+            )
+            .expect("the script of the journal"),
+        )
+        .await;
+        pg::exec(
+            &as_journal,
+            &format!(
+                "GRANT USAGE, CREATE ON SCHEMA \"{schema}\" TO \"{runner}\"; \
+                 GRANT SELECT, INSERT ON \"{schema}\".schema_version TO \"{runner}\"; \
+                 GRANT USAGE ON SCHEMA \"{schema}\" TO {holder}; \
+                 GRANT SELECT (version) ON \"{schema}\".schema_version TO {holder}"
+            ),
+        )
+        .await;
+
+        let as_runner = pg::admin().await;
+        pg::exec(&as_runner, &format!("SET ROLE \"{runner}\"")).await;
+        let outcome =
+            run_script(&as_runner, &external_script(&schema, &bridge, now).unwrap()).await;
+        if passes {
+            outcome.unwrap_or_else(|e| panic!("{holder}: {e:?}"));
+            assert_eq!(layouts(&admin, &schema).await, [-2], "{holder}");
+            PgHistory::open(Arc::new(target_as(
+                addr,
+                &schema,
+                &bridge,
+                BRIDGE_PASSWORD,
+                false,
+            )))
+            .await
+            .unwrap_or_else(|e| panic!("{holder}: the bridge reads: {e}"));
+        } else {
+            let (code, message, _) = outcome.expect_err("a right the bridge does not inherit");
+            assert_eq!(code, "42501", "{message}");
+            assert!(
+                message.contains(&format!("USAGE ON SCHEMA {schema}"))
+                    && message.contains(&format!("SELECT (version) ON {schema}.schema_version")),
+                "{message}"
+            );
+            assert_eq!(relkind(&admin, &schema, "traffic_minute").await, None);
+            assert_eq!(layouts(&admin, &schema).await, Vec::<i32>::new());
+        }
+        pg::exec(
+            &admin,
+            &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+        )
+        .await;
+    }
+    roles_exec(
+        &admin,
+        &format!(
+            "DROP OWNED BY \"{journal_owner}\", \"{runner}\", \"{bridge}\", \"{inherited}\", \"{not_inherited}\"; \
+             DROP ROLE \"{journal_owner}\"; DROP ROLE \"{runner}\"; DROP ROLE \"{bridge}\"; \
+             DROP ROLE \"{inherited}\"; DROP ROLE \"{not_inherited}\""
+        ),
     )
     .await;
 }

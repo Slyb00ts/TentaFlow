@@ -41,7 +41,11 @@ test('every word of the Kafka screens and the read position has text in all loca
 
 test('a journal refusal and a journal content action are worded, not passed through', () => {
   assert.equal(M.bridgeErrorCode('bus.log_topic_denied: no right'), 'log_topic_denied');
-  const need = [M.bridgeErrorKey('log_topic_denied'), 'errors.log_key_unavailable', 'errors.invalid.full_content_topic_mismatch', 'journal_key.previous_topic', 'journal_val.metadata', 'journal_val.content_masked'];
+  const need = [M.bridgeErrorKey('log_topic_denied'), 'errors.log_key_unavailable', 'errors.invalid.full_content_topic_mismatch', 'errors.invalid.table_reserved', 'journal_key.previous_topic', 'journal_val.metadata', 'journal_val.content_masked'];
+  // A journal table under a name of the traffic statistics: the server names the field and the code.
+  // The whole refusal of the server (`journal::check_table_name`): the list in the middle is not the code.
+  const reserved = M.bridgeErrorText("bus.bridge_invalid: table: 'traffic_minute' is a name of the traffic statistics (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version and names that start with them and '_'): choose another name for the table of the journal (table_reserved)");
+  assert.equal(reserved, texts.pl.get('errors.invalid.table_reserved'));
   assert.ok(M.JOURNAL_ACTIONS.has('full_content_confirmed'));
   for (const code of ['log_environment_mismatch', 'log_node_unsupported', 'log_audit_failed', 'log_rights_mismatch']) {
     assert.equal(M.bridgeErrorCode(`bus.${code}: detail`), code);
