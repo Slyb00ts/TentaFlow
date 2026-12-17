@@ -5070,6 +5070,198 @@ mod tests {
         assert_eq!(std::fs::read(&log).unwrap(), damaged_log);
     }
 
+    /// The batches of segment 0 once record 4 is gone, as a leader sends
+    /// them: at 0 (records 0-2), at 3 (compacted, records 3 and 5) and at 6
+    /// (records 6-8).
+    fn batches_around_a_compacted_one() -> Vec<Bytes> {
+        let dir = temp_dir("partition-compacted-source");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+        part.rewrite_sealed_segment(0, |offset, _| offset != 4)
+            .unwrap();
+        let log = Bytes::from(std::fs::read(log_path(&dir, 0)).unwrap());
+        let mut batches = Vec::new();
+        let mut at = 0;
+        while at < log.len() {
+            let len =
+                BATCH_HEADER_LEN + u32::from_le_bytes(log[at..at + 4].try_into().unwrap()) as usize;
+            batches.push(log.slice(at..at + len));
+            at += len;
+        }
+        let bases: Vec<u64> = batches
+            .iter()
+            .map(|b| BatchHeader::decode(b).unwrap().base_offset)
+            .collect();
+        assert_eq!(bases, [0, 3, 6]);
+        assert!(BatchHeader::decode(&batches[1]).unwrap().is_compacted());
+        batches
+    }
+
+    /// A follower that holds those batches in its active segment and saw
+    /// every offset through 9 acknowledged, with the `partition.meta` a
+    /// crash before the next lazy write (`META_PERSIST_INTERVAL`) leaves:
+    /// watermark and committed offset still at 3. Returns that stale copy,
+    /// for a test to put back after an open writes a newer one.
+    fn follower_with_meta_behind_its_acknowledgements(dir: &Path) -> Vec<u8> {
+        let batches = batches_around_a_compacted_one();
+        let follower =
+            Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        follower.set_hw_tracking(HwTracking::Manual);
+        follower.set_leader_epoch(1).unwrap();
+        follower
+            .append_replicated(batches[0].clone(), 0, 1, 1)
+            .unwrap();
+        assert_eq!(follower.set_high_watermark(3), 3);
+        assert_eq!(follower.set_committed_offset(3), 3);
+        follower.flush_meta().unwrap();
+        let stale_meta = std::fs::read(crate::meta::meta_path(dir)).unwrap();
+        for (batch, base) in batches[1..].iter().zip([3, 6]) {
+            follower
+                .append_replicated(batch.clone(), base, 1, 1)
+                .unwrap();
+        }
+        assert_eq!(follower.set_high_watermark(9), 9);
+        assert_eq!(follower.set_committed_offset(9), 9);
+        drop(follower);
+        // The clean close just persisted 9; the crash came before that.
+        std::fs::write(crate::meta::meta_path(dir), &stale_meta).unwrap();
+        stale_meta
+    }
+
+    /// Where a batch header keeps its body length and its version.
+    const BODY_LEN_AT: u64 = 0;
+    const MAGIC_AT: u64 = 28;
+
+    /// Damage inside the log is refused even when the persisted watermarks
+    /// lag the acknowledgements and would let the cut through: a damaged
+    /// compacted batch followed by an intact one is not a torn append, and
+    /// cutting there would drop the acknowledged batch after it. Neither a
+    /// damaged length (past the end of the file, or swallowing the batch
+    /// after it) nor a damaged version passes it off as a tail, and the
+    /// floor does not matter.
+    #[test]
+    fn an_open_refuses_damage_followed_by_more_of_the_log_whatever_the_floor() {
+        let dir = temp_dir("partition-damage-before-acknowledged");
+        follower_with_meta_behind_its_acknowledgements(&dir);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let u32_at = |at: u64| {
+            let at = at as usize;
+            u32::from_le_bytes(intact[at..at + 4].try_into().unwrap())
+        };
+        let second = BATCH_HEADER_LEN as u64 + u64::from(u32_at(0));
+        let third = second + BATCH_HEADER_LEN as u64 + u64::from(u32_at(second));
+        let third_len = intact.len() as u64 - third;
+        assert_eq!(u32_at(second + LAST_OFFSET_DELTA_AT), 2);
+        let crc_at = |batch: u64| batch + BATCH_HEADER_LEN as u64 - 4;
+        type Expected = fn(&BusError) -> bool;
+        let cases: [(&str, Vec<(u64, u32)>, Expected); 5] = [
+            (
+                "end delta 2 set to 3",
+                vec![(second + LAST_OFFSET_DELTA_AT, 3)],
+                |e| matches!(e, BusError::CrcMismatch { .. }),
+            ),
+            (
+                "end delta 2 set to 3, the batch after it damaged too",
+                vec![
+                    (second + LAST_OFFSET_DELTA_AT, 3),
+                    (crc_at(third), u32_at(crc_at(third)) ^ 1),
+                ],
+                |e| matches!(e, BusError::CrcMismatch { .. }),
+            ),
+            (
+                "length past the end of the file",
+                vec![(second + BODY_LEN_AT, u32::MAX - 64)],
+                |e| matches!(e, BusError::TruncatedBatch { .. }),
+            ),
+            (
+                "length swallowing the batch after it",
+                vec![(second + BODY_LEN_AT, u32_at(second) + third_len as u32)],
+                |e| matches!(e, BusError::CrcMismatch { .. }),
+            ),
+            (
+                "unknown version",
+                vec![(
+                    second + MAGIC_AT,
+                    (u32_at(second + MAGIC_AT) & 0xFFFF_0000) | 7,
+                )],
+                |e| matches!(e, BusError::BadMagic(7)),
+            ),
+        ];
+        for durability in [Durability::FsyncBatch, Durability::Os] {
+            for (damage, overwrites, expected) in &cases {
+                let case = format!("{damage}, {durability:?}");
+                for &(at, value) in overwrites {
+                    overwrite_u32(&log, at, value);
+                }
+                let damaged_log = std::fs::read(&log).unwrap();
+                assert_ne!(damaged_log, intact, "{case}");
+                match Partition::open(&dir, RollPolicy::default(), durability, 8) {
+                    Ok(part) => panic!(
+                        "{case}: opened at {} instead of refusing",
+                        part.log_end_offset()
+                    ),
+                    Err(BusError::SegmentCorrupt {
+                        file_pos, source, ..
+                    }) => {
+                        assert_eq!(file_pos, second, "{case}");
+                        assert!(expected(&source), "{case}: {source}");
+                    }
+                    Err(e) => panic!("{case}: {e}"),
+                }
+                assert_eq!(std::fs::read(&log).unwrap(), damaged_log, "{case}");
+                std::fs::write(&log, &intact).unwrap();
+            }
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), intact);
+    }
+
+    /// A torn append is still recovered with the same stale watermarks: the
+    /// open drops the torn bytes, and only those, so the log ends where the
+    /// last whole batch does and the next replicated batch lands there.
+    #[test]
+    fn a_torn_tail_still_opens_with_meta_behind_its_acknowledgements() {
+        let dir = temp_dir("partition-torn-after-acknowledged");
+        let stale_meta = follower_with_meta_behind_its_acknowledgements(&dir);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let next = {
+            let mut b = crate::batch::BatchBuilder::new(9, 1);
+            for i in 0..3u8 {
+                b.push(RecordInput::new(Bytes::from(vec![i; 64]), 1_000))
+                    .unwrap();
+            }
+            b.build().unwrap()
+        };
+        let half_body = BATCH_HEADER_LEN + (next.len() - BATCH_HEADER_LEN) / 2;
+        let unwritten = vec![0u8; 64 * 1024];
+        let torn: [(&str, Vec<u8>); 3] = [
+            ("inside the header", next[..20].to_vec()),
+            ("inside the body", next[..half_body].to_vec()),
+            (
+                "inside the body, then unwritten space",
+                [&next[..half_body], &unwritten[..]].concat(),
+            ),
+        ];
+        for durability in [Durability::FsyncBatch, Durability::Os] {
+            for (tear, tail) in &torn {
+                let case = format!("torn {tear}, {durability:?}");
+                std::fs::write(&log, [&intact[..], &tail[..]].concat()).unwrap();
+                std::fs::write(crate::meta::meta_path(&dir), &stale_meta).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(std::fs::read(&log).unwrap(), intact, "{case}");
+                assert_eq!(part.log_end_offset(), 9, "{case}");
+                assert_eq!(served_offsets(&part), [0, 1, 2, 3, 5, 6, 7, 8], "{case}");
+                part.set_hw_tracking(HwTracking::Manual);
+                let landed = part.append_replicated(next.clone(), 9, 1, 1).unwrap();
+                assert_eq!(landed.file_pos, intact.len() as u64, "{case}");
+                drop(part);
+                std::fs::write(&log, &intact).unwrap();
+            }
+        }
+    }
+
     /// A rewrite committed but not yet moved into place leaves the old log
     /// under the segment's name. Deleting the segment then finishes the
     /// rewrite before removing anything: a crash before the log goes too

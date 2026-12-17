@@ -1353,4 +1353,54 @@ mod tests {
             "nothing may be truncated"
         );
     }
+
+    /// Past a header nothing can be read from, what follows decides: bytes
+    /// with no intact batch in them are cut as a tail, however many search
+    /// windows they span, while an intact batch further on - here with its
+    /// header across two windows and its body past both - means the damage
+    /// sits inside the log, so the open refuses and cuts nothing.
+    #[test]
+    fn recovery_searches_past_an_unreadable_header_across_windows() {
+        let first = build_batch(0, 4);
+        let pos = first.len();
+        let mut unreadable = build_batch(4, 2).to_vec();
+        unreadable[MAGIC_AT] = 7;
+        let later = build_batch(10, 3);
+        let later_at = pos + TAIL_SEARCH_WINDOW - 20;
+        let filler = vec![0x42; later_at - pos - unreadable.len()];
+        for with_later in [false, true] {
+            let dir = temp_dir("segment-recovery-search");
+            {
+                let mut seg = Segment::create_new(&dir, 0, 0).unwrap();
+                seg.append(&first).unwrap();
+                seg.append(&unreadable).unwrap();
+                seg.append(&filler).unwrap();
+                seg.append(if with_later { &later } else { &filler })
+                    .unwrap();
+                seg.fsync().unwrap();
+            }
+            let path = log_path(&dir, 0);
+            let before = std::fs::read(&path).unwrap();
+
+            let recovered = Segment::open_active_with_recovery(&dir, 0, 0);
+            if with_later {
+                match recovered {
+                    Err(BusError::SegmentCorrupt {
+                        file_pos, source, ..
+                    }) => {
+                        assert_eq!(file_pos, pos as u64);
+                        assert!(matches!(*source, BusError::BadMagic(7)), "{source}");
+                    }
+                    Err(other) => panic!("wrong error: {other:?}"),
+                    Ok(_) => panic!("cut an intact batch past the damage"),
+                }
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+            } else {
+                let (seg, batches) = recovered.unwrap();
+                assert_eq!(batches.len(), 1);
+                assert_eq!(seg.len(), pos as u64);
+                assert_eq!(std::fs::metadata(&path).unwrap().len(), pos as u64);
+            }
+        }
+    }
 }
