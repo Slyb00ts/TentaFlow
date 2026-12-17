@@ -243,11 +243,12 @@ mod tests {
 }
 
 /// Review S3-6-3 B5: a volume in, at or around the instance data
-/// directory, set before this build refused such a path, through the whole
-/// lifecycle: the instance no longer starts on it, the uninstall removes the
-/// instance's own files only, and the volume with its buckets, legal holds
-/// included, reads back afterwards. A volume on its own path is untouched
-/// and the empty data directory goes.
+/// directory, or in the data directory the instance has in another
+/// organization (an uninstall removes those too), set before this build
+/// refused such a path, through the whole lifecycle: the instance no longer
+/// starts on it, the uninstall removes the instance's own files only, and
+/// the volume with its buckets, legal holds included, reads back afterwards.
+/// A volume on its own path is untouched and the empty data directory goes.
 #[cfg(test)]
 mod volume_location_tests {
     use super::*;
@@ -309,15 +310,20 @@ mod volume_location_tests {
     async fn an_uninstall_never_removes_a_volume_in_the_data_directory() {
         use futures::StreamExt;
         let elsewhere = tempfile::tempdir().unwrap();
-        for case in ["equal", "nested", "separate"] {
+        for case in ["equal", "nested", "other_org", "separate"] {
             let db = db();
             let instance = format!("s3-b5{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
             install(&db, &instance);
             let data_dir = super::super::instance_data_dir(&instance).unwrap();
             std::fs::create_dir_all(&data_dir).unwrap();
+            let other_org_dir = crate::paths::orgs_dir()
+                .join("org-s3b5")
+                .join("addons")
+                .join(&instance);
             let vol = match case {
                 "equal" => data_dir.clone(),
                 "nested" => data_dir.join("volume"),
+                "other_org" => other_org_dir.join("volume"),
                 _ => elsewhere.path().join(&instance),
             };
             let registry = elsewhere.path().join(format!("{instance}-registry"));
@@ -372,7 +378,12 @@ mod volume_location_tests {
             for f in ["access_log.db", "token.key"] {
                 assert!(!data_dir.join(f).exists(), "{case}: {f} left");
             }
-            assert_eq!(data_dir.exists(), case != "separate", "{case}");
+            assert_eq!(
+                data_dir.exists(),
+                matches!(case, "equal" | "nested"),
+                "{case}"
+            );
+            assert_eq!(other_org_dir.exists(), case == "other_org", "{case}");
             let e = engine(&vol, &registry, &instance);
             let mut o = e
                 .get_object("wyniki", "k", Default::default())
@@ -386,6 +397,7 @@ mod volume_location_tests {
             assert_eq!(got, data, "{case}");
             e.close();
             let _ = std::fs::remove_dir_all(&data_dir);
+            let _ = std::fs::remove_dir_all(&other_org_dir);
         }
     }
 
