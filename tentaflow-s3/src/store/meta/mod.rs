@@ -198,6 +198,8 @@ pub struct BucketStats {
 pub struct MetaDb {
     path: PathBuf,
     gate: WriteGate,
+    /// Seals the audit entries this database queues (audit S3-6-3 N25).
+    audit_key: AuditKey,
     usage: Arc<Usage>,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     readers: Mutex<Vec<Connection>>,
@@ -232,14 +234,32 @@ pub struct DbSummary {
     pub versions: u64,
     /// Versions under legal hold or a retention not yet expired.
     pub locked: u64,
+    /// Versions whose lock columns do not form a valid lock (read with the
+    /// decoder every removal uses): their locks are unknown, so the bucket
+    /// is not removed by hand (review S3-6-3 W14).
+    pub unreadable_locks: u64,
+    /// Rows naming a data file, upload or part file this engine would not
+    /// write (a path outside the volume, audit S3-6-3 N21): such a database
+    /// is neither registered nor removed by hand.
+    pub invalid_paths: u64,
     pub uploads: u64,
+    /// Audit entries in the database's outbox, written wherever the volume
+    /// was before (untrusted, audit S3-6-3 N25).
+    pub audit_pending: u64,
+    /// The bucket policy the database holds, if any: its SHA-256 (hex) and
+    /// length, shown before an adoption (audit S3-6-3 N30).
+    pub policy: Option<(String, usize)>,
+    /// The bucket's Public Access Block as stored (JSON), if any.
+    pub public_access_block: Option<String>,
 }
 
 /// Reads a bucket database read-only (no migration, no writer).
 pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
     let c = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     let schema = schema::user_version(&c)?;
@@ -248,12 +268,14 @@ pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
             "bucket database schema v{schema} is newer than this build"
         )));
     }
-    let has_identity: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'identity')",
-        [],
-        |r| r.get(0),
-    )?;
-    let record = if has_identity {
+    let has_table = |name: &str| -> Result<bool> {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [name],
+            |r| r.get(0),
+        )?)
+    };
+    let record = if has_table("identity")? {
         c.query_row("SELECT record FROM identity WHERE id = 1", [], |r| {
             r.get::<_, String>(0)
         })
@@ -262,32 +284,136 @@ pub fn summarize(path: &Path, now_ms: i64) -> Result<DbSummary> {
     } else {
         None
     };
-    let count = |sql: &str| -> Result<u64> {
-        Ok(c.query_row(sql, [now_ms], |r| r.get::<_, i64>(0))?.max(0) as u64)
-    };
-    Ok(DbSummary {
+    let mut sum = DbSummary {
         record,
         schema,
-        versions: count("SELECT count(*) FROM versions WHERE is_delete_marker = 0 AND ?1 = ?1")?,
-        locked: count(
-            "SELECT count(*) FROM versions WHERE legal_hold <> 0 \
-             OR (lock_until_ms IS NOT NULL AND lock_until_ms > ?1)",
-        )?,
-        uploads: count("SELECT count(*) FROM uploads WHERE ?1 = ?1")?,
-    })
+        ..Default::default()
+    };
+    {
+        let mut st = c.prepare(
+            "SELECT is_delete_marker, data_id, lock_mode, lock_until_ms, legal_hold FROM versions",
+        )?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            if r.get::<_, i64>(0)? == 0 {
+                sum.versions += 1;
+            }
+            if let Some(id) = r.get::<_, Option<String>>(1)? {
+                if !super::volume::is_data_id(&id) {
+                    sum.invalid_paths += 1;
+                }
+            }
+            match lock_from_columns(r.get(2)?, r.get(3)?, r.get(4)?) {
+                Ok((retention, hold)) => {
+                    if hold || retention.is_some_and(|ret| ret.until_ms > now_ms) {
+                        sum.locked += 1;
+                    }
+                }
+                Err(_) => sum.unreadable_locks += 1,
+            }
+        }
+    }
+    {
+        let mut st = c.prepare("SELECT upload_id FROM uploads")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            sum.uploads += 1;
+            if !super::volume::is_upload_id(&r.get::<_, String>(0)?) {
+                sum.invalid_paths += 1;
+            }
+        }
+        let mut st = c.prepare("SELECT tmp_path FROM parts")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            if super::volume::part_file_name(&r.get::<_, String>(0)?).is_none() {
+                sum.invalid_paths += 1;
+            }
+        }
+    }
+    if has_table("audit_outbox")? {
+        sum.audit_pending = c
+            .query_row("SELECT count(*) FROM audit_outbox", [], |r| {
+                r.get::<_, i64>(0)
+            })?
+            .max(0) as u64;
+    }
+    if has_table("bucket_config")? {
+        let cols: Vec<String> = c
+            .prepare("SELECT name FROM pragma_table_info('bucket_config')")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if cols.iter().any(|n| n == "policy") {
+            let policy: Option<String> = c
+                .query_row("SELECT policy FROM bucket_config WHERE id = 1", [], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+            sum.policy = policy.map(|p| {
+                use sha2::Digest;
+                (hex::encode(sha2::Sha256::digest(p.as_bytes())), p.len())
+            });
+        }
+        if cols.iter().any(|n| n == "public_access_block") {
+            sum.public_access_block = c
+                .query_row(
+                    "SELECT public_access_block FROM bucket_config WHERE id = 1",
+                    [],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten();
+        }
+    }
+    Ok(sum)
+}
+
+/// The key sealing a database's queued audit entries: an entry whose seal
+/// does not check was not queued by this instance on this node (a copy, a
+/// row written onto the volume) and is delivered as untrusted (audit
+/// S3-6-3 N25).
+#[derive(Clone, Copy)]
+pub struct AuditKey([u8; 32]);
+
+impl AuditKey {
+    /// Derived from the instance's token key, so the token key itself never
+    /// seals anything else.
+    pub fn derive(token_key: &[u8; 32]) -> Self {
+        Self(writer::mac(token_key, b"tentaflow-s3 audit outbox v1"))
+    }
+}
+
+/// An audit entry waiting in a database's outbox.
+#[derive(Debug, Clone)]
+pub struct PendingAudit {
+    pub seq: i64,
+    pub event: AuditEvent,
+    /// Its seal checks with this database's key.
+    pub sealed: bool,
 }
 
 impl MetaDb {
     /// Opens (creating and migrating if needed) a bucket database.
-    pub fn open(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
-        Self::open_with(path, strict, gate, true)
+    pub fn open(path: &Path, strict: bool, gate: WriteGate, key: AuditKey) -> Result<Arc<Self>> {
+        Self::open_with(path, strict, gate, true, key)
     }
 
     /// `may_write = false` (the engine is quiesced) opens only a database
     /// that needs no migration and no reset of interrupted completes, and
     /// answers `WritesPaused` otherwise.
-    fn open_with(path: &Path, strict: bool, gate: WriteGate, may_write: bool) -> Result<Arc<Self>> {
-        let mut conn = Connection::open(path)?;
+    fn open_with(
+        path: &Path,
+        strict: bool,
+        gate: WriteGate,
+        may_write: bool,
+        audit_key: AuditKey,
+    ) -> Result<Arc<Self>> {
+        // A symbolic link in `meta/` (a volume copied in from elsewhere) is
+        // never followed to another SQLite file (audit S3-6-3 N21).
+        let mut conn = Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         configure(&conn, strict)?;
         if !may_write {
             let current = schema::user_version(&conn)? == schema::head();
@@ -324,11 +450,12 @@ impl MetaDb {
         let u = usage.clone();
         let handle = std::thread::Builder::new()
             .name(name)
-            .spawn(move || writer::run(conn, rx, u))
+            .spawn(move || writer::run(conn, rx, u, audit_key.0))
             .map_err(Error::Io)?;
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
             gate,
+            audit_key,
             usage,
             jobs: Mutex::new(Some(tx)),
             readers: Mutex::new(Vec::new()),
@@ -343,11 +470,20 @@ impl MetaDb {
         strict: bool,
         gate: WriteGate,
         may_write: bool,
+        audit_key: AuditKey,
     ) -> Result<Arc<Self>> {
-        if !path.is_file() {
-            return Err(Error::NoSuchBucket);
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_file() => {}
+            Ok(_) => {
+                return Err(Error::Internal(format!(
+                    "{} is not a regular file; the bucket database is not opened",
+                    path.display()
+                )))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NoSuchBucket),
+            Err(e) => return Err(e.into()),
         }
-        Self::open_with(path, strict, gate, may_write)
+        Self::open_with(path, strict, gate, may_write, audit_key)
     }
 
     pub fn path(&self) -> &Path {
@@ -517,27 +653,35 @@ impl MetaDb {
         self.submit(Op::SetIdentity(json)).await.map(|_| ())
     }
 
-    /// Audit entries waiting for delivery, oldest first: (sequence, entry).
-    /// An entry that no longer decodes is returned as an error entry so
-    /// that it is reported, not dropped.
-    pub async fn pending_audit(self: &Arc<Self>, limit: usize) -> Result<Vec<(i64, AuditEvent)>> {
+    /// Audit entries waiting for delivery, oldest first. An entry that no
+    /// longer decodes is returned as an error entry so that it is
+    /// reported, not dropped; one whose seal does not check is marked.
+    pub async fn pending_audit(self: &Arc<Self>, limit: usize) -> Result<Vec<PendingAudit>> {
+        let key = self.audit_key.0;
         self.read(move |c| {
-            let mut st = c.prepare("SELECT seq, event FROM audit_outbox ORDER BY seq LIMIT ?1")?;
+            let mut st =
+                c.prepare("SELECT seq, time_ms, event FROM audit_outbox ORDER BY seq LIMIT ?1")?;
             let rows = st.query_map([limit as i64], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })?;
             let mut out = Vec::new();
             for row in rows {
-                let (seq, json) = row?;
-                let ev = serde_json::from_str::<AuditEvent>(&json).unwrap_or_else(|e| AuditEvent {
-                    action: "s3.audit.undecodable".into(),
-                    principal: None,
-                    bucket: String::new(),
-                    key: None,
-                    version_id: None,
-                    details: serde_json::json!({ "error": e.to_string(), "entry": json }),
-                });
-                out.push((seq, ev));
+                let (seq, time_ms, stored) = row?;
+                let (json, sealed) = writer::unseal(&key, time_ms, &stored);
+                let event =
+                    serde_json::from_str::<AuditEvent>(&json).unwrap_or_else(|e| AuditEvent {
+                        action: "s3.audit.undecodable".into(),
+                        principal: None,
+                        bucket: String::new(),
+                        key: None,
+                        version_id: None,
+                        details: serde_json::json!({ "error": e.to_string(), "entry": json }),
+                    });
+                out.push(PendingAudit { seq, event, sealed });
             }
             Ok(out)
         })
@@ -709,7 +853,9 @@ impl MetaDb {
             None => {
                 let c = Connection::open_with_flags(
                     &self.path,
-                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY
+                        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                        | OpenFlags::SQLITE_OPEN_NOFOLLOW,
                 )?;
                 c.pragma_update(None, "busy_timeout", 5000)?;
                 c.pragma_update(None, "cache_size", -16384)?;
@@ -987,6 +1133,20 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
                 format!("unreadable encryption metadata: {m}").into(),
             )
         })?;
+    // A data id names a file under the volume: one this engine would not
+    // write (a database copied in from elsewhere) is not read at all
+    // (audit S3-6-3 N21).
+    let data_id: Option<String> = r.get(6)?;
+    if let Some(id) = &data_id {
+        if !super::volume::is_data_id(id) {
+            tracing::error!("s3: version with an invalid data id {id:?}");
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Text,
+                format!("invalid data id {id:?}").into(),
+            ));
+        }
+    }
     Ok(ObjectRecord {
         key: r.get(0)?,
         seq: r.get(1)?,
@@ -994,7 +1154,7 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
         size: r.get::<_, i64>(3)? as u64,
         etag: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
         last_modified_ms: r.get(5)?,
-        data_id: r.get(6)?,
+        data_id,
         segments: segments.and_then(|b| cbor_de(&b)),
         meta: ObjectMeta {
             content_type: r.get(8)?,
@@ -1063,6 +1223,15 @@ pub(crate) fn sse_from_columns(
 /// Columns [`UPLOAD_COLS`]. A stored lock request that does not decode is an
 /// error: the Complete must not create an unlocked object instead.
 pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
+    let upload_id: String = r.get(0)?;
+    if !super::volume::is_upload_id(&upload_id) {
+        tracing::error!("s3: multipart upload with an invalid id {upload_id:?}");
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("invalid upload id {upload_id:?}").into(),
+        ));
+    }
     let meta: Option<Vec<u8>> = r.get(3)?;
     let lock: Option<Vec<u8>> = r.get(6)?;
     let tags: Option<Vec<u8>> = r.get(7)?;
@@ -1089,7 +1258,7 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
         })?,
     };
     Ok(UploadRecord {
-        upload_id: r.get(0)?,
+        upload_id,
         key: r.get(1)?,
         initiated_ms: r.get(2)?,
         meta: meta.and_then(|b| cbor_de(&b)).unwrap_or_default(),
@@ -1102,12 +1271,24 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
 }
 
 pub(crate) fn part_from_row(r: &Row<'_>) -> rusqlite::Result<PartRecord> {
+    let stored: String = r.get(4)?;
+    // Only a part file name this engine writes becomes a path (N21).
+    let file_name = super::volume::part_file_name(&stored)
+        .ok_or_else(|| {
+            tracing::error!("s3: upload part with an invalid file name {stored:?}");
+            rusqlite::Error::FromSqlConversionFailure(
+                4,
+                rusqlite::types::Type::Text,
+                format!("invalid part file name {stored:?}").into(),
+            )
+        })?
+        .to_string();
     Ok(PartRecord {
         part_number: r.get::<_, i64>(0)? as u32,
         size: r.get::<_, i64>(1)? as u64,
         etag: r.get(2)?,
         checksum_value: r.get(3)?,
-        file_name: r.get(4)?,
+        file_name,
         uploaded_ms: r.get(5)?,
     })
 }

@@ -712,15 +712,21 @@ fn apply_addon_instance(
             // its organization is recorded before the instance's rows go,
             // so the administrators of that organization can export and
             // purge them.
+            //
+            // The organization is the one the instance was installed in, as
+            // its settings recorded it (owner decisions P16, P17), never the
+            // one the sending node put on the operation (audit S3-6-3 N27).
             tx.execute(
-                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
-                 SELECT ?1, ?2, ?3 WHERE EXISTS \
-                    (SELECT 1 FROM s3_instance_keys WHERE instance_id = ?1) \
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at, org_trusted) \
+                 SELECT ?1, COALESCE((SELECT value FROM addon_config \
+                                      WHERE addon_id = ?1 AND key = ?4), ?2), ?3, 1 \
+                 WHERE EXISTS (SELECT 1 FROM s3_instance_keys WHERE instance_id = ?1) \
                  ON CONFLICT(instance_id) DO NOTHING",
                 rusqlite::params![
                     addon_id,
-                    operation.body.org_id,
-                    chrono::Utc::now().timestamp_millis()
+                    crate::services::org::DEFAULT_ORG_ID,
+                    chrono::Utc::now().timestamp_millis(),
+                    crate::db::repository::s3::S3_ORG_KEY,
                 ],
             )
             .map_err(sql_error)?;
@@ -778,9 +784,57 @@ fn apply_addon_config(
     match operation.body.action {
         ActionType::Insert | ActionType::Update => {
             // A threshold that would move back is not applied (see
-            // `max_merged` in `apply_core_operation`).
+            // `max_merged` in `apply_core_operation`). One further ahead of
+            // this node's clock than a session can be stamped is clamped; a
+            // value that is no number is refused (audit S3-6-3 N26). Both
+            // are audited.
+            // The organization of an S3 instance is recorded once and never
+            // moves (owner decision P16).
+            let mut value = field_string(operation, "value")?;
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            if crate::s3::security::is_monotone_key(&key) {
+                let refused = |what: &str| {
+                    crate::db::repository::log_audit_tx(
+                        tx,
+                        None,
+                        Some(&addon_id),
+                        what,
+                        Some(&format!("s3_instance:{addon_id}")),
+                        Some(
+                            &serde_json::json!({
+                                "key": key,
+                                "value": value.chars().take(64).collect::<String>(),
+                                "from_node": operation.body.actor_node_id,
+                            })
+                            .to_string(),
+                        ),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| SyncLedgerError::Runtime(format!("{e:#}")))
+                };
+                match crate::s3::security::clamp_threshold(&value, now_ms) {
+                    None => {
+                        tracing::warn!(addon_id = %addon_id, key = %key,
+                            actor = %operation.body.actor_node_id,
+                            "s3: session threshold from a peer is no number, refused");
+                        refused("s3.sts.threshold_refused")?;
+                        return Ok(0);
+                    }
+                    Some(clamped) if clamped.to_string() != value.trim() => {
+                        tracing::warn!(addon_id = %addon_id, key = %key,
+                            actor = %operation.body.actor_node_id,
+                            "s3: session threshold from a peer ahead of the clock, clamped");
+                        refused("s3.sts.threshold_clamped")?;
+                        value = clamped.to_string();
+                    }
+                    Some(_) => {}
+                }
+            }
             let only_forward = if crate::s3::security::is_monotone_key(&key) {
                 " WHERE CAST(excluded.value AS INTEGER) > CAST(addon_config.value AS INTEGER)"
+            } else if key == crate::db::repository::s3::S3_ORG_KEY {
+                " WHERE excluded.value = addon_config.value"
             } else {
                 ""
             };
@@ -793,7 +847,7 @@ fn apply_addon_config(
                             value = excluded.value, is_secret = 0, updated_at = datetime('now')\
                          {only_forward}"
                     ),
-                    rusqlite::params![addon_id, key, field_string(operation, "value")?],
+                    rusqlite::params![addon_id, key, value],
                 )
                 .map_err(sql_error)?;
             // A node that announces itself as a host of an S3 instance gets
@@ -11711,6 +11765,98 @@ mod tests {
             config_value(&db, instance, other).as_deref(),
             Some("{\"b\":2}")
         );
+    }
+
+    /// Audit S3-6-3 N26: a session threshold far ahead of this node's clock
+    /// arrives clamped to the most a session stamp may lead it by, so one
+    /// node with a wrong clock cannot stop STS everywhere; a value that is
+    /// no number is refused and does not break reading the others. Both
+    /// are audited.
+    #[test]
+    fn s3_session_thresholds_from_peers_are_bounded_by_the_clock() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let instance = "s3-aaaaaaaa";
+        let year_ahead = chrono::Utc::now().timestamp_millis() + 365 * 86_400_000;
+        for key in ["__s3_sts_not_before", "__s3_sts_revoked/TFKEY"] {
+            apply_core_operation(
+                &db,
+                &at_wall_time(
+                    addon_config_op(instance, key, &year_ahead.to_string(), "a"),
+                    10,
+                ),
+            )
+            .unwrap();
+            let stored: i64 = config_value(&db, instance, key).unwrap().parse().unwrap();
+            let bound = chrono::Utc::now().timestamp_millis()
+                + crate::s3::security::MAX_THRESHOLD_LEAD_MS;
+            assert!(stored <= bound, "{key}: {stored} > {bound}");
+            assert!(stored > bound - 60_000, "{key}: {stored}");
+        }
+        apply_core_operation(
+            &db,
+            &at_wall_time(
+                addon_config_op(instance, "__s3_sts_revoked/OTHER", "soon", "a"),
+                10,
+            ),
+        )
+        .unwrap();
+        assert_eq!(config_value(&db, instance, "__s3_sts_revoked/OTHER"), None);
+        let revoked = crate::s3::security::session_revocations(&db, instance).unwrap();
+        assert!(revoked.contains_key("TFKEY"));
+        let audited = |action: &str| -> i64 {
+            db.read()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = ?1",
+                    [action],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(audited("s3.sts.threshold_clamped"), 2);
+        assert_eq!(audited("s3.sts.threshold_refused"), 1);
+    }
+
+    /// Owner decisions P16, P17 (audit S3-6-3 N27): the organization of an
+    /// S3 instance is recorded once and a later operation never moves it;
+    /// a removal applied from the ledger records that organization, not
+    /// the one the sending node put on the operation, as trusted.
+    #[test]
+    fn a_removed_s3_instance_keeps_the_organization_it_was_installed_in() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let instance = "s3-aaaaaaaa";
+        apply_core_operation(
+            &db,
+            &at_wall_time(addon_config_op(instance, "__s3_org", "org-lab", "a"), 10),
+        )
+        .unwrap();
+        apply_core_operation(
+            &db,
+            &at_wall_time(addon_config_op(instance, "__s3_org", "org-evil", "b"), 20),
+        )
+        .unwrap();
+        assert_eq!(
+            config_value(&db, instance, "__s3_org").as_deref(),
+            Some("org-lab")
+        );
+        let cipher = crate::crypto::SettingsCipher::new(&[4u8; 32]);
+        crate::s3::security::create_first(&db, &cipher, instance, "kek").unwrap();
+        let mut delete = matrix_operation(
+            "core.addon_instance",
+            "addons",
+            "addon_id",
+            &[instance],
+            ActionType::Delete,
+            BTreeMap::new(),
+        );
+        delete.body.resource_id = instance.to_string();
+        delete.body.org_id = "org-evil".to_string();
+        apply_core_operation(&db, &at_wall_time(delete, 30)).unwrap();
+        let removed = repository::s3::s3_removed_instance_list(&db).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].org_id.as_deref(), Some("org-lab"));
+        assert!(removed[0].org_trusted);
+        assert_eq!(config_value(&db, instance, "__s3_org"), None);
     }
 
     /// Audit S3-6-2 N4: the first time a node announces itself as a host of

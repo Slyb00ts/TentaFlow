@@ -95,6 +95,33 @@ fn is_lock_operation(operation: &str) -> bool {
     )
 }
 
+/// The access check's question (`access.rs`). One s3s operation,
+/// `PutObjectLegalHold`, both places and removes a hold, and only its body
+/// says which: it passes here when the caller may do either, and the service
+/// asks again for the one the body names. Owner decision P18: a person who
+/// may remove a hold (the bucket's owner, an effective ACL `admin`, an
+/// `s3.admin` of the bucket's organization) needs no write rights on the
+/// bucket for it.
+pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
+    if q.operation != "PutObjectLegalHold" {
+        return authorize(engine, caller, q).await;
+    }
+    let removal = Question {
+        operation: "RemoveObjectLegalHold",
+        bucket: q.bucket,
+        key: q.key,
+        list_prefix: q.list_prefix,
+        facts: q.facts.clone(),
+    };
+    match authorize(engine, caller, q).await {
+        Err(Error::AccessDenied(placing)) => match authorize(engine, caller, removal).await {
+            Err(Error::AccessDenied(_)) => Err(Error::AccessDenied(placing)),
+            other => other,
+        },
+        other => other,
+    }
+}
+
 /// `Ok(())` allows; `Err(Error::AccessDenied)` denies.
 pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
     let platform = engine.platform();
@@ -225,6 +252,9 @@ mod tests {
     /// Owner model of the host in small: `own` and `adm` have rights of
     /// their own, `ro` may only read and only through a policy, everyone
     /// else needs the bucket policy; `adm` is an instance administrator.
+    /// `hld` may remove a legal hold and nothing else of its own, as an
+    /// `s3.admin` of the bucket's organization without write rights on the
+    /// bucket (owner decision P18).
     struct TablePlatform {
         inner: StaticPlatform,
         security: parking_lot::RwLock<SecuritySettings>,
@@ -245,6 +275,7 @@ mod tests {
             let ak = req.principal.map(|p| p.access_key.as_str()).unwrap_or("");
             match ak {
                 "own" | "adm" => Ok(Grant::Allowed),
+                "hld" if req.operation == "RemoveObjectLegalHold" => Ok(Grant::Allowed),
                 "ro" if !req.operation.starts_with("Get")
                     && !req.operation.starts_with("List")
                     && !req.operation.starts_with("Head") =>
@@ -886,6 +917,176 @@ mod tests {
             ask("broken").await.is_err(),
             "unreadable tags let the tag-conditioned Deny miss"
         );
+        engine.close();
+    }
+
+    /// One `PutObjectLegalHold` request of the service: the access check
+    /// first, as `access.rs` asks it, then the handler. `None` = done.
+    async fn legal_hold(
+        svc: &crate::service::S3Engine,
+        ak: &str,
+        key: &str,
+        status: &str,
+    ) -> Option<s3s::S3ErrorCode> {
+        use s3s::dto::{ObjectLockLegalHold, ObjectLockLegalHoldStatus, PutObjectLegalHoldInput};
+        use s3s::S3;
+        let c = caller(Some(ak), None, true);
+        let access = authorize_access(
+            svc.engine(),
+            &c,
+            Question {
+                operation: "PutObjectLegalHold",
+                bucket: Some("b"),
+                key: Some(key),
+                ..Default::default()
+            },
+        )
+        .await;
+        match access {
+            Ok(()) => {}
+            Err(Error::AccessDenied(_)) => return Some(s3s::S3ErrorCode::AccessDenied),
+            Err(e) => panic!("{ak} {key} {status}: {e}"),
+        }
+        let mut extensions = http::Extensions::new();
+        extensions.insert(c.principal.clone().unwrap());
+        extensions.insert(c);
+        let req = s3s::S3Request {
+            input: PutObjectLegalHoldInput {
+                bucket: "b".into(),
+                key: key.into(),
+                legal_hold: Some(ObjectLockLegalHold {
+                    status: Some(ObjectLockLegalHoldStatus::from(status.to_string())),
+                }),
+                ..Default::default()
+            },
+            method: http::Method::PUT,
+            uri: http::Uri::from_static("/b?legal-hold"),
+            headers: http::HeaderMap::new(),
+            extensions,
+            credentials: None,
+            region: None,
+            service: None,
+            trailing_headers: None,
+        };
+        svc.put_object_legal_hold(req)
+            .await
+            .err()
+            .map(|e| e.code().clone())
+    }
+
+    /// Owner decision P18 (binary gates G2 and G5, 17.12.2026): the access
+    /// check asked only whether the caller may write, so a person who may
+    /// remove a hold without write rights on the bucket (an `s3.admin` of
+    /// the bucket's organization) was refused before the removal check.
+    /// Now the access check lets the request through when either is
+    /// allowed and the handler asks for what the body names: that person
+    /// removes a hold but never places one, a writer places one, and a
+    /// bucket policy or its explicit Deny gives neither.
+    #[tokio::test]
+    async fn a_legal_hold_request_is_judged_by_what_its_body_asks() {
+        use crate::store::engine::{ChecksumRequest, PutParams};
+        use crate::store::meta::{ObjectMeta, WriteCond};
+        use s3s::S3ErrorCode as C;
+
+        let dir = tempfile::tempdir().unwrap();
+        let inner = StaticPlatform::new(
+            ["own", "oth", "hld"].map(|k| (k.to_string(), format!("{k}-secret"))),
+            Some(dir.path().join("registry.json")),
+        )
+        .unwrap();
+        let platform = Arc::new(TablePlatform {
+            inner,
+            security: parking_lot::RwLock::new(SecuritySettings::default()),
+        });
+        let engine =
+            Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+        engine.create_bucket("b", &who("own"), true).await.unwrap();
+        platform.security.write().block_public_access = false;
+        engine
+            .put_bucket_policy("b", Some(BUCKET_POLICY), None)
+            .await
+            .unwrap();
+        for key in ["x/1", "held/1", "wide/1"] {
+            let stream: crate::store::io::BodyStream = Box::pin(futures::stream::iter([Ok::<
+                _,
+                Box<dyn std::error::Error + Send + Sync>,
+            >(
+                bytes::Bytes::from_static(b"x"),
+            )]));
+            engine
+                .put_object(
+                    "b",
+                    key,
+                    stream,
+                    PutParams {
+                        content_length: Some(1),
+                        content_md5: None,
+                        checksum: ChecksumRequest::default(),
+                        meta: ObjectMeta::default(),
+                        cond: WriteCond::None,
+                        lock: Default::default(),
+                        tags: Vec::new(),
+                        actor: None,
+                        sse: Default::default(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let svc = crate::service::S3Engine::new(engine.clone());
+        let held = |key: &'static str| {
+            let engine = engine.clone();
+            async move { engine.get_object_legal_hold("b", key, None).await.unwrap() }
+        };
+
+        // The person who may only remove a hold places none.
+        assert_eq!(
+            legal_hold(&svc, "hld", "x/1", "ON").await,
+            Some(C::AccessDenied)
+        );
+        assert!(!held("x/1").await);
+        // A writer places it; that person removes it.
+        assert_eq!(legal_hold(&svc, "own", "x/1", "ON").await, None);
+        assert!(held("x/1").await);
+        assert_eq!(legal_hold(&svc, "hld", "x/1", "OFF").await, None);
+        assert!(
+            !held("x/1").await,
+            "the person with the removal right was refused"
+        );
+
+        // A bucket policy grants neither (`oth` has s3:* on wide/ by policy).
+        assert_eq!(legal_hold(&svc, "own", "wide/1", "ON").await, None);
+        assert_eq!(
+            legal_hold(&svc, "oth", "wide/1", "OFF").await,
+            Some(C::AccessDenied)
+        );
+        assert_eq!(
+            legal_hold(&svc, "oth", "wide/1", "ON").await,
+            Some(C::AccessDenied)
+        );
+        assert!(held("wide/1").await);
+        // An explicit Deny of s3:PutObjectLegalHold stops the removal too.
+        assert_eq!(
+            legal_hold(&svc, "own", "held/1", "ON").await,
+            Some(C::AccessDenied)
+        );
+        assert_eq!(
+            legal_hold(&svc, "hld", "held/1", "OFF").await,
+            Some(C::AccessDenied)
+        );
+        // Only the legal hold request is widened.
+        let put = authorize_access(
+            &engine,
+            &caller(Some("hld"), None, true),
+            Question {
+                operation: "PutObject",
+                bucket: Some("b"),
+                key: Some("x/1"),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(matches!(put, Err(Error::AccessDenied(_))));
         engine.close();
     }
 }

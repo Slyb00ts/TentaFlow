@@ -679,6 +679,9 @@ impl CorePlatform {
         let user = (row.kind != "service")
             .then_some(row.user_id.as_deref())
             .flatten();
+        if op == "RemoveObjectLegalHold" {
+            return self.may_remove_legal_hold(row, user, req.bucket);
+        }
         if let Some(user) = user {
             if !self.matrix(user, action) {
                 return Err(denied("Access Denied."));
@@ -729,24 +732,65 @@ impl CorePlatform {
         // Still allowed with a default allow = no row speaks of the caller,
         // so the bucket policy may grant it; otherwise an explicit deny.
         let no_row = acl(true)?;
-        // Owner decision P11: removing a legal hold needs the bucket's admin
-        // rights, which an `s3.admin` (checked above for this `admin`
-        // action) of the bucket's own organization holds without an ACL row,
-        // through a user key. A bucket policy never grants it; its explicit
-        // Deny still applies (`tentaflow_s3::authz`).
-        if op == "RemoveObjectLegalHold" {
-            return if no_row && user.is_some() && record.org_id == row.org_id {
-                Ok(Grant::Allowed)
-            } else {
-                Err(denied(
-                    "Removing a legal hold needs admin rights on the bucket.",
-                ))
-            };
-        }
         if no_row {
             Ok(Grant::NeedsPolicy)
         } else {
             Err(denied("Access Denied."))
+        }
+    }
+
+    /// Owner decision P18 (refines P11; review S3-6-3 W12, audit N32): a
+    /// legal hold is removed by a person only, through a user key whose
+    /// scope allows it (checked before), who is the bucket's owner, holds an
+    /// effective ACL `admin` on the bucket, or holds `s3.admin` in the
+    /// bucket's organization. A service key may set a hold but never remove
+    /// one, not even on its own bucket. An ACL deny row stops every one of
+    /// them; a bucket policy never grants it, and its explicit Deny still
+    /// applies (`tentaflow_s3::authz`).
+    fn may_remove_legal_hold(
+        &self,
+        row: &repo::DbS3AccessKey,
+        user: Option<&str>,
+        bucket: Option<&str>,
+    ) -> tentaflow_s3::Result<Grant> {
+        let refuse = || {
+            Err(denied(
+                "Removing a legal hold needs admin rights on the bucket.",
+            ))
+        };
+        let (Some(user), Some(bucket)) = (user, bucket) else {
+            return refuse();
+        };
+        let Some(record) = repo::s3_bucket_get(&self.db, &self.instance_id, bucket)
+            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))?
+        else {
+            // The engine answers NoSuchBucket.
+            return Ok(Grant::Allowed);
+        };
+        let acl = |default_allow: bool| {
+            repository::resource_permissions::check_action(
+                &self.db,
+                repo::S3_BUCKET_ACL_TYPE,
+                &repo::acl_resource_id(&self.instance_id, bucket),
+                "admin",
+                ActorKind::User,
+                user,
+                default_allow,
+            )
+            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
+        };
+        if acl(false)? {
+            return Ok(Grant::Allowed);
+        }
+        if !acl(true)? {
+            return refuse();
+        }
+        let owner = record.owner_subject() == format!("user:{user}");
+        let org_admin = self.matrix(user, "admin") && record.org_id == row.org_id;
+        if owner || org_admin {
+            Ok(Grant::Allowed)
+        } else {
+            refuse()
         }
     }
 
@@ -993,21 +1037,35 @@ impl Platform for CorePlatform {
     }
 
     /// Registers a bucket of this node's volume again (owner decision
-    /// P12); a registration with the same id moves here (`s3.bucket.adopt`).
+    /// P12) and returns the row as stored: a registration with the same id
+    /// keeps its owner and settings, and moves here only from a node that
+    /// no longer hosts the instance, confirmed by the caller (audit S3-6-3
+    /// N24, review W15). `s3.bucket.adopt` is written with the row.
     async fn adopt_bucket(
         &self,
         record: BucketRecord,
         principal: Option<&Principal>,
-    ) -> tentaflow_s3::Result<()> {
+        moved_from: Option<&str>,
+    ) -> tentaflow_s3::Result<BucketRecord> {
+        use tentaflow_s3::Error as E;
         let row = self.new_row(&record)?;
         let actor = principal_user(principal);
-        match blocking(|| repo::s3_bucket_adopt(&self.db, &row, actor, Some(&self.node_id)))
-            .map_err(internal)?
+        match blocking(|| {
+            repo::s3_bucket_adopt(&self.db, &row, moved_from, actor, Some(&self.node_id))
+        })
+        .map_err(internal)?
         {
-            repo::BucketInsert::Created => Ok(()),
-            repo::BucketInsert::OwnedByYou | repo::BucketInsert::Taken => {
-                Err(tentaflow_s3::Error::BucketAlreadyExists)
-            }
+            repo::BucketAdopt::Adopted { row, .. } => Ok(self.to_record(row)),
+            repo::BucketAdopt::NameTaken => Err(E::BucketAlreadyExists),
+            repo::BucketAdopt::RegisteredElsewhere(why) => Err(E::AccessDenied(why.to_string())),
+            repo::BucketAdopt::MoveNotConfirmed(node) => Err(E::InvalidRequest(format!(
+                "the bucket is registered on node {node}: type {}@{node} to move it here",
+                record.name
+            ))),
+            repo::BucketAdopt::HomeStillHosts(node) => Err(E::AccessDenied(format!(
+                "the bucket is registered on node {node}, which still hosts the instance: \
+                 remove the instance from that node first"
+            ))),
         }
     }
 
@@ -1643,12 +1701,14 @@ mod tests {
         assert_eq!(p.security(), super::super::security::fail_closed());
     }
 
-    /// Owner decision P11: removing a legal hold needs admin rights on the
-    /// bucket, under the `s3.admin` ceiling every admin action has (the owner
-    /// too). The owner and an ACL `admin` row hold them; an `s3.admin` of
-    /// the bucket's organization holds them without a row, through a user
-    /// key; nobody gets them through a bucket policy (`NeedsPolicy` is never
-    /// answered), and an explicit ACL deny still applies.
+    /// Owner decision P18 (refines P11; review S3-6-3 W12, audit N32): a
+    /// legal hold is removed by a person only: the bucket's owner, a user
+    /// with an effective ACL `admin` on the bucket (no `s3.admin` needed),
+    /// or an `s3.admin` of the bucket's organization. A service key never,
+    /// not as the owner and not with an ACL `admin` row; an administrator
+    /// of another organization never; a bucket policy never (`NeedsPolicy`
+    /// is never answered, so a policy Allow cannot grant it); an explicit
+    /// ACL deny stops even the owner.
     #[tokio::test]
     async fn removing_a_legal_hold_needs_admin_rights_on_the_bucket() {
         let db = db();
@@ -1694,7 +1754,8 @@ mod tests {
         };
         let svc = key(&db, "service", None, S3KeyScope::default());
         bucket(&db, "data", "user:alice");
-        let remove = |k: &repo::DbS3AccessKey| {
+        bucket(&db, "svcb", &svc.subject());
+        let remove = |k: &repo::DbS3AccessKey, bucket: &'static str| {
             let ak = k.access_key_id.clone();
             let p = &p;
             async move {
@@ -1702,61 +1763,112 @@ mod tests {
                 p.authorize_grant(&AuthzRequest {
                     principal: Some(&pr),
                     operation: "RemoveObjectLegalHold",
-                    bucket: Some("data"),
+                    bucket: Some(bucket),
                     key: Some("x"),
                     prefix: None,
                 })
                 .await
             }
         };
-        assert_eq!(op_action("RemoveObjectLegalHold"), "admin");
-        assert_eq!(op_action("PutObjectLegalHold"), "write");
-        // The owner with only read and write rights may set a legal hold,
-        // not remove one.
-        assert!(remove(&alice).await.is_err());
-        db.write()
-            .unwrap()
-            .execute(
-                "INSERT INTO addon_permissions \
-                 (addon_id, subject_type, subject_id, permission_id, grant_mode) \
-                 VALUES (?1, 'user', 'alice', 's3.admin', 'allow')",
-                [INSTANCE],
+        let acl = |subject_type: &str, subject: &str, bucket: &str, effect: &str| {
+            repository::resource_permissions::set_with_action(
+                &db,
+                repo::S3_BUCKET_ACL_TYPE,
+                &repo::acl_resource_id(INSTANCE, bucket),
+                subject_type,
+                subject,
+                "admin",
+                effect,
             )
             .unwrap();
-        checker.refresh_all();
-        assert_eq!(remove(&alice).await.unwrap(), Grant::Allowed);
-        assert_eq!(remove(&root).await.unwrap(), Grant::Allowed);
-        // Another organization's administrator, a reader, a service key.
-        assert!(remove(&root_elsewhere).await.is_err());
-        assert!(remove(&bob).await.is_err());
-        assert!(remove(&svc).await.is_err());
-        // An ACL `admin` row makes the other organization's administrator
-        // an admin of this bucket.
-        repository::resource_permissions::set_with_action(
-            &db,
-            repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(INSTANCE, "data"),
-            "user",
-            "root",
-            "admin",
+            repo::bump_s3_generation();
+        };
+        assert_eq!(op_action("RemoveObjectLegalHold"), "admin");
+        assert_eq!(op_action("PutObjectLegalHold"), "write");
+        // The owner, a person with read and write rights only.
+        assert_eq!(remove(&alice, "data").await.unwrap(), Grant::Allowed);
+        // An `s3.admin` of the bucket's organization, without an ACL row.
+        assert_eq!(remove(&root, "data").await.unwrap(), Grant::Allowed);
+        // An `s3.admin` of another organization.
+        assert!(remove(&root_elsewhere, "data").await.is_err());
+        // A reader: refused, and never left to a bucket policy (an Allow in
+        // one would otherwise grant it).
+        assert!(matches!(
+            remove(&bob, "data").await,
+            Err(tentaflow_s3::Error::AccessDenied(_))
+        ));
+        // A user with an ACL `admin` row and no `s3.admin`.
+        acl("user", "bob", "data", "allow");
+        assert_eq!(remove(&bob, "data").await.unwrap(), Grant::Allowed);
+        // A service key: not as the owner of its bucket, not with an ACL
+        // `admin` row.
+        assert!(remove(&svc, "svcb").await.is_err());
+        acl(
+            "api_key",
+            svc.api_key_uid.as_deref().unwrap(),
+            "svcb",
             "allow",
-        )
-        .unwrap();
-        repo::bump_s3_generation();
-        assert_eq!(remove(&root_elsewhere).await.unwrap(), Grant::Allowed);
-        // An explicit deny row for the administrator is final.
-        repository::resource_permissions::set_with_action(
+        );
+        acl(
+            "api_key",
+            svc.api_key_uid.as_deref().unwrap(),
+            "data",
+            "allow",
+        );
+        assert!(remove(&svc, "svcb").await.is_err());
+        assert!(remove(&svc, "data").await.is_err());
+        // An explicit deny row is final, for an administrator and the owner.
+        acl("user", "root", "data", "deny");
+        acl("user", "alice", "data", "deny");
+        assert!(remove(&root, "data").await.is_err());
+        assert!(remove(&alice, "data").await.is_err());
+    }
+
+    /// A key whose scope leaves out the bucket removes no legal hold there,
+    /// whatever its user's rights (owner decision P18).
+    #[tokio::test]
+    async fn removing_a_legal_hold_stays_within_the_key_scope() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker.clone(),
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let scoped = key(
             &db,
-            repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(INSTANCE, "data"),
             "user",
-            "root",
-            "admin",
-            "deny",
-        )
-        .unwrap();
-        repo::bump_s3_generation();
-        assert!(remove(&root).await.is_err());
+            Some("alice"),
+            S3KeyScope {
+                buckets: vec!["other".into()],
+                ..S3KeyScope::default()
+            },
+        );
+        bucket(&db, "data", "user:alice");
+        let pr = p
+            .lookup_key(&scoped.access_key_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .principal;
+        assert!(p
+            .authorize_grant(&AuthzRequest {
+                principal: Some(&pr),
+                operation: "RemoveObjectLegalHold",
+                bucket: Some("data"),
+                key: Some("x"),
+                prefix: None,
+            })
+            .await
+            .is_err());
     }
 
     /// Audit W1, W5, D13 and S3-6-2 N9, W8: a policy may name only users,
@@ -1892,7 +2004,9 @@ mod tests {
             at
         );
         assert_eq!(p.sessions_revoked_until("TFOTHER").await.unwrap(), 0);
-        // An unreadable revocation fails closed (no session is accepted).
+        // An unreadable revocation fails closed for its own key: every
+        // session of it stamped until the moment of reading is refused. The
+        // other keys' revocations still read (audit S3-6-3 N26).
         repository::upsert_addon_config_value(
             &db,
             INSTANCE,
@@ -1903,10 +2017,14 @@ mod tests {
         )
         .unwrap();
         repo::bump_s3_generation();
-        assert!(p
-            .sessions_revoked_until(&alice.access_key_id)
-            .await
-            .is_err());
+        let read_from = chrono::Utc::now().timestamp_millis();
+        assert!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap()
+                >= read_from
+        );
+        assert_eq!(p.sessions_revoked_until("TFOTHER").await.unwrap(), 0);
 
         let kek = p.kek(None).await.unwrap();
         let sts = p.sts_key(None).await.unwrap();

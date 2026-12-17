@@ -6,7 +6,9 @@
 //! <root>/.tfs3/tmp/<rand>               writes in progress
 //! <root>/.tfs3/tmp/mpu/<bucket_id>/<upload_id>/<part>-<rand>   uploaded parts
 //! <root>/.tfs3/trash/<rand>             removed trees waiting for unlink
-//! <root>/.tfs3/tombstones/<bucket_id>   bucket deleted by this engine, trees to remove
+//! <root>/.tfs3/lock                     held (flock) by the engine running on the volume
+//! <root>/.tfs3/tombstones/<bucket_id>.deleting  a bucket delete in progress (intent)
+//! <root>/.tfs3/tombstones/<bucket_id>.deleted   registration removed, trees to remove
 //! <root>/data/<bucket_id>/<aa>/<bb>/<data_id>        single-segment object
 //! <root>/data/<bucket_id>/<aa>/<bb>/<data_id>.d/NNNNN multipart object segments
 //! ```
@@ -22,6 +24,11 @@
 //! not unlocked, a changed `volume_path`) or names another instance is
 //! refused before anything is written to it, so no metadata lands on the
 //! disk underneath an absent volume.
+//!
+//! Every name taken from a bucket database or a directory listing is
+//! checked before it becomes a path ([`is_bucket_id`], [`is_data_id`],
+//! [`is_upload_id`], [`part_file_name`]): a database copied in from
+//! elsewhere cannot name a file outside the volume (audit S3-6-3 N21).
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -72,6 +79,11 @@ pub struct Volume {
     fresh: Mutex<HashSet<PathBuf>>,
     /// Open readers per data path; delayed deletes wait for them.
     readers: Readers,
+    /// `.tfs3/lock`, held with an exclusive `flock` while this volume is
+    /// open: a second engine on the same volume (another instance, a
+    /// symlinked path) and a claim are refused meanwhile (audit S3-6-3
+    /// N22, review W16). Released by [`Volume::release`] or on drop.
+    lock: Mutex<Option<File>>,
 }
 
 type Readers = Arc<Mutex<HashMap<PathBuf, usize>>>;
@@ -156,6 +168,18 @@ impl Volume {
                 f
             }
         };
+        let lock = lock_volume(&sys)?;
+        // A claim may have changed the identity between the read above and
+        // the lock: read it again under the lock.
+        match read_format(&fpath)? {
+            Some(f) if f.instance_id == format.instance_id => {}
+            _ => {
+                return Err(Error::VolumeIdentity(format!(
+                    "the identity of the volume at {} changed while it was opened",
+                    root.display()
+                )))
+            }
+        }
         for d in [
             sys.join("meta"),
             sys.join("tmp").join("mpu"),
@@ -192,6 +216,7 @@ impl Volume {
             deleter: dtx,
             fresh: Mutex::new(HashSet::new()),
             readers,
+            lock: Mutex::new(Some(lock)),
         });
         // Leftovers of removals interrupted by a crash.
         if let Ok(rd) = fs::read_dir(vol.sys.join("trash")) {
@@ -222,35 +247,98 @@ impl Volume {
         self.sys.join("meta")
     }
 
-    /// Tombstones of buckets this engine deleted (owner decision P12): the
-    /// sweeper removes only trees of a bucket with a tombstone, never a tree
-    /// it merely does not know.
+    /// Gives up the volume lock (the engine closed); a claim or another
+    /// engine may then take the volume.
+    pub fn release(&self) {
+        self.lock.lock().take();
+    }
+
+    /// Delete marks of buckets (owner decision P12, review S3-6-3 B4): the
+    /// sweeper removes only trees of a bucket whose delete committed, never
+    /// a tree it merely does not know.
     pub fn tombstone_dir(&self) -> PathBuf {
         self.sys.join("tombstones")
     }
 
-    /// Marks a bucket as deleted by this engine before its database and
-    /// trees go, so a removal a crash interrupted is finished by the sweeper.
-    pub fn write_tombstone(&self, bucket_id: &str) -> Result<()> {
+    fn mark_path(&self, bucket_id: &str, mark: DeleteMark) -> PathBuf {
+        self.tombstone_dir().join(match mark {
+            DeleteMark::Intent => format!("{bucket_id}.deleting"),
+            DeleteMark::Committed => format!("{bucket_id}.deleted"),
+        })
+    }
+
+    /// Marks a bucket whose delete begins, before its registration goes.
+    /// The mark alone never lets anything remove the bucket: a delete a
+    /// crash interrupted here may not have removed the registration, and
+    /// the bucket may take writes again ([`Volume::clear_delete_marks`]).
+    pub fn write_delete_intent(&self, bucket_id: &str) -> Result<()> {
+        check_bucket_id(bucket_id)?;
         let dir = self.tombstone_dir();
         fs::create_dir_all(&dir)?;
-        let path = dir.join(bucket_id);
-        let f = File::create(&path)?;
+        let f = File::create(self.mark_path(bucket_id, DeleteMark::Intent))?;
         f.sync_all()?;
         fsync_dir(&dir)?;
         Ok(())
     }
 
-    pub fn has_tombstone(&self, bucket_id: &str) -> bool {
-        self.tombstone_dir().join(bucket_id).exists()
+    /// Records that the bucket's registration is gone, so its trees may be
+    /// removed (by the delete itself, or by the sweeper after a crash).
+    pub fn commit_delete(&self, bucket_id: &str) -> Result<()> {
+        check_bucket_id(bucket_id)?;
+        let dir = self.tombstone_dir();
+        fs::create_dir_all(&dir)?;
+        let committed = self.mark_path(bucket_id, DeleteMark::Committed);
+        match fs::rename(self.mark_path(bucket_id, DeleteMark::Intent), &committed) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                File::create(&committed)?.sync_all()?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        fsync_dir(&dir)?;
+        Ok(())
     }
 
-    pub fn remove_tombstone(&self, bucket_id: &str) -> Result<()> {
-        match fs::remove_file(self.tombstone_dir().join(bucket_id)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+    /// The delete mark of a bucket. A committed mark wins over an intent;
+    /// a mark written by an older build (`<id>`, no suffix) is an intent.
+    /// A mark that cannot be checked is an error, never "no mark".
+    pub fn delete_mark(&self, bucket_id: &str) -> Result<Option<DeleteMark>> {
+        let dir = self.tombstone_dir();
+        let exists = |p: PathBuf| match fs::symlink_metadata(&p) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(Error::Io(e)),
+        };
+        if exists(self.mark_path(bucket_id, DeleteMark::Committed))? {
+            return Ok(Some(DeleteMark::Committed));
         }
+        if exists(self.mark_path(bucket_id, DeleteMark::Intent))? || exists(dir.join(bucket_id))? {
+            return Ok(Some(DeleteMark::Intent));
+        }
+        Ok(None)
+    }
+
+    /// Removes every delete mark of a bucket and makes that durable: a
+    /// registered bucket takes no write while a mark of it is on the disk.
+    pub fn clear_delete_marks(&self, bucket_id: &str) -> Result<()> {
+        check_bucket_id(bucket_id)?;
+        let dir = self.tombstone_dir();
+        let mut removed = false;
+        for p in [
+            self.mark_path(bucket_id, DeleteMark::Intent),
+            self.mark_path(bucket_id, DeleteMark::Committed),
+            dir.join(bucket_id),
+        ] {
+            match fs::remove_file(&p) {
+                Ok(()) => removed = true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if removed {
+            fsync_dir(&dir)?;
+        }
+        Ok(())
     }
 
     pub fn tmp_dir(&self) -> PathBuf {
@@ -270,7 +358,15 @@ impl Volume {
     }
 
     /// `data/<bucket>/<aa>/<bb>/<data_id>`; multipart objects add `.d`.
-    pub fn data_path(&self, bucket_id: &str, data_id: &str, multipart: bool) -> PathBuf {
+    /// A data id that is not one this engine generates (a database copied
+    /// in from elsewhere) is refused instead of becoming a path.
+    pub fn data_path(&self, bucket_id: &str, data_id: &str, multipart: bool) -> Result<PathBuf> {
+        check_bucket_id(bucket_id)?;
+        if !is_data_id(data_id) {
+            return Err(Error::Internal(format!(
+                "bucket {bucket_id}: data id {data_id:?} is not valid; the version is not read"
+            )));
+        }
         let mut p = self
             .bucket_data_dir(bucket_id)
             .join(&data_id[0..2])
@@ -280,7 +376,7 @@ impl Volume {
         } else {
             p.push(data_id);
         }
-        p
+        Ok(p)
     }
 
     /// Creates `tmp/<rand>` for a write in progress.
@@ -290,8 +386,14 @@ impl Volume {
         Ok((p, f))
     }
 
-    pub fn upload_dir(&self, bucket_id: &str, upload_id: &str) -> PathBuf {
-        self.mpu_root().join(bucket_id).join(upload_id)
+    /// `tmp/mpu/<bucket>/<upload>`; an upload id this engine would not
+    /// generate is refused (it comes from a request or a database).
+    pub fn upload_dir(&self, bucket_id: &str, upload_id: &str) -> Result<PathBuf> {
+        check_bucket_id(bucket_id)?;
+        if !is_upload_id(upload_id) {
+            return Err(Error::NoSuchUpload);
+        }
+        Ok(self.mpu_root().join(bucket_id).join(upload_id))
     }
 
     /// Creates a file for one uploaded part. Re-uploads of the same number get a
@@ -302,7 +404,7 @@ impl Volume {
         upload_id: &str,
         part: u32,
     ) -> Result<(PathBuf, File)> {
-        let dir = self.upload_dir(bucket_id, upload_id);
+        let dir = self.upload_dir(bucket_id, upload_id)?;
         self.ensure_dir(&dir)?;
         let p = dir.join(format!("{part:05}-{}", random_hex(8)));
         let f = OpenOptions::new().write(true).create_new(true).open(&p)?;
@@ -421,8 +523,12 @@ impl Volume {
 
     /// Moves a tree to `trash/` right away (cheap rename) and unlinks it later.
     pub fn trash_tree(&self, path: &Path) -> Result<()> {
-        if !path.exists() {
-            return Ok(());
+        // Not `exists()`: a path that cannot be checked is an error, never
+        // "already gone" (review S3-6-3 W14).
+        match fs::symlink_metadata(path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
         }
         let t = self.sys.join("trash").join(random_hex(16));
         match fs::rename(path, &t) {
@@ -610,6 +716,15 @@ pub fn identity(root: &Path) -> Result<Option<FormatFile>> {
 /// locks stay as they are. No engine may run on the volume meanwhile.
 pub fn claim(root: &Path, from: &str, to: (String, String)) -> Result<FormatFile> {
     let path = root.join(".tfs3").join("format.json");
+    let Some(_) = read_format(&path)? else {
+        return Err(Error::VolumeIdentity(format!(
+            "{} has no identity file: nothing to claim",
+            root.display()
+        )));
+    };
+    // Held while the identity changes: an engine running on the volume
+    // (under this path or another one) refuses the claim.
+    let _lock = lock_volume(&root.join(".tfs3"))?;
     let Some(old) = read_format(&path)? else {
         return Err(Error::VolumeIdentity(format!(
             "{} has no identity file: nothing to claim",
@@ -651,8 +766,132 @@ pub fn bucket_dirs(vol: &Volume) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     for e in fs::read_dir(vol.data_root())?.flatten() {
         if let Some(n) = e.file_name().to_str() {
-            out.insert(n.to_string());
+            if is_bucket_id(n) {
+                out.insert(n.to_string());
+            }
         }
     }
     Ok(out)
+}
+
+/// A bucket delete's mark on the volume (review S3-6-3 B4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteMark {
+    /// The delete began; whether the registration went is not known. Never
+    /// lets anything remove the bucket: an administrator decides.
+    Intent,
+    /// The registration is gone; the trees are to be removed.
+    Committed,
+}
+
+fn lower_hex(s: &str) -> bool {
+    s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A bucket id as [`Engine::create_bucket`] generates it: 32 lower-case
+/// hex digits. Anything else found on a volume is foreign.
+///
+/// [`Engine::create_bucket`]: super::engine::Engine::create_bucket
+pub fn is_bucket_id(s: &str) -> bool {
+    s.len() == 32 && lower_hex(s)
+}
+
+pub(crate) fn check_bucket_id(s: &str) -> Result<()> {
+    if is_bucket_id(s) {
+        Ok(())
+    } else {
+        Err(Error::InvalidArgument(format!("{s:?} is not a bucket id")))
+    }
+}
+
+/// A data id: lower-case hex, 4 to 64 digits (this engine writes 32).
+pub fn is_data_id(s: &str) -> bool {
+    (4..=64).contains(&s.len()) && lower_hex(s)
+}
+
+/// An upload id: lower-case hex, 1 to 64 digits (this engine writes 36).
+pub fn is_upload_id(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && lower_hex(s)
+}
+
+/// The file name of an uploaded part as stored in `parts.tmp_path`
+/// (`NNNNN-<hex>`). Rows written before S3-3 hold an absolute path: only
+/// its last component is used. `None` for anything else.
+pub fn part_file_name(stored: &str) -> Option<&str> {
+    let name = stored.rsplit('/').next()?;
+    let ok = (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+        && !name.starts_with('-');
+    ok.then_some(name)
+}
+
+/// Symbolic links at `path` or anywhere below it (not followed). A tree
+/// that cannot be walked counts as holding one: it is not trusted.
+pub fn symlinks_under(path: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        match fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => out.push(p),
+            Ok(m) if m.file_type().is_symlink() => out.push(p),
+            Ok(m) if m.is_dir() => match fs::read_dir(&p) {
+                Ok(rd) => {
+                    for e in rd {
+                        match e {
+                            Ok(e) => stack.push(e.path()),
+                            Err(_) => out.push(p.clone()),
+                        }
+                    }
+                }
+                Err(_) => out.push(p),
+            },
+            Ok(_) => {}
+        }
+    }
+    out
+}
+
+/// Opens a data file without following a symbolic link in its last
+/// component (the volume layout never holds one).
+pub fn open_data_file(path: &Path) -> io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
+    o.open(path)
+}
+
+/// Takes `.tfs3/lock` exclusively, or refuses: another engine (or a claim)
+/// holds the volume.
+fn lock_volume(sys: &Path) -> Result<File> {
+    fs::create_dir_all(sys)?;
+    let path = sys.join("lock");
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain syscall on a descriptor owned by `f`.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::WouldBlock {
+                return Err(Error::VolumeIdentity(format!(
+                    "the volume at {} is in use by a running S3 engine",
+                    sys.parent().unwrap_or(sys).display()
+                )));
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(f)
 }

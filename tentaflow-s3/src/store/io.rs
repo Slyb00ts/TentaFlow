@@ -441,7 +441,7 @@ impl ReadStream {
             let (file, opener) = match open {
                 Some((_, f, o)) => (f, o),
                 None => {
-                    let f = File::open(&segments[seg_idx].path)?;
+                    let f = super::volume::open_data_file(&segments[seg_idx].path)?;
                     if hint {
                         advise_sequential(&f);
                     }

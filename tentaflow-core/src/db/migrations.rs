@@ -2428,11 +2428,17 @@ CREATE TABLE IF NOT EXISTS s3_instance_keys (
 );
 "#;
 
-/// v226 - after the second audit of S3-6 (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md,
-/// owner decision P13 and finding N4). Both local, never replicated.
+/// v226 - after the second and third audits of S3-6
+/// (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md, owner decisions P13, P17 and
+/// findings N4, N27, N29). All local, never replicated.
 /// `s3_removed_instances`: an instance removed on this node; its keys stay in
 /// `s3_instance_keys` ("keys of a removed instance") until an administrator of
-/// that organization exports and purges them. `s3_host_announcements`: the
+/// that organization exports and purges them. `org_trusted` 1: the
+/// organization is the one the instance was installed in, recorded when it
+/// was removed; a row that does not vouch for it stays 0, and only platform
+/// administrators see its keys. `s3_removed_instance_purges`: the removed
+/// instances whose keys an administrator purged; each node sends the list to
+/// its peers, which purge their copies too. `s3_host_announcements`: the
 /// first time this node saw a node announce itself as a host of an instance
 /// (a `__s3_node/<node>` settings row), so the console can warn. The hosts
 /// known before this migration are recorded with `seen_at` 0: they are not
@@ -2441,7 +2447,13 @@ const S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS: &str = r#"
 CREATE TABLE IF NOT EXISTS s3_removed_instances (
     instance_id TEXT PRIMARY KEY,
     org_id      TEXT NOT NULL,
-    removed_at  INTEGER NOT NULL
+    removed_at  INTEGER NOT NULL,
+    org_trusted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS s3_removed_instance_purges (
+    instance_id TEXT PRIMARY KEY,
+    purged_at   INTEGER NOT NULL,
+    purged_by   TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS s3_host_announcements (
     instance_id TEXT NOT NULL,
@@ -15715,6 +15727,66 @@ mod tests {
             sorted.len() as i64,
             "each version must be recorded in _migrations exactly once"
         );
+    }
+
+    /// A database at v225 with S3 data upgrades to the head with it (review
+    /// S3-6-3 D7): the instance keys stay, a host known before v226 becomes
+    /// an announcement seen at 0, and a removal recorded without vouching
+    /// for its organization reads as untrusted (owner decision P17).
+    #[test]
+    fn s3_rows_upgrade_from_v225_with_their_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 225);
+        conn.execute_batch(
+            "INSERT INTO addon_config (addon_id, key, value) VALUES \
+                ('s3-0000aaaa', '__s3_node/node-a', '{}'), ('s3-0000aaaa', 'other', 'x'); \
+             INSERT INTO s3_instance_keys \
+                (instance_id, kind, key_id, encrypted_key, created_at, retired_at) VALUES \
+                ('s3-0000aaaa', 'kek', 'k1', 'sealed-1', 1, NULL), \
+                ('s3-0000aaaa', 'sts', 's1', 'sealed-2', 2, 3);",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
+             VALUES ('s3-0000bbbb', 'org-default', 5)",
+            [],
+        )
+        .unwrap();
+        let seen: Vec<(String, String, i64)> = conn
+            .prepare("SELECT instance_id, node_id, seen_at FROM s3_host_announcements")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(seen, vec![("s3-0000aaaa".into(), "node-a".into(), 0)]);
+        let keys: Vec<(String, String, Option<i64>)> = conn
+            .prepare("SELECT key_id, encrypted_key, retired_at FROM s3_instance_keys ORDER BY key_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                ("k1".into(), "sealed-1".into(), None),
+                ("s1".into(), "sealed-2".into(), Some(3)),
+            ]
+        );
+        let removed: (String, i64, i64) = conn
+            .query_row(
+                "SELECT org_id, removed_at, org_trusted FROM s3_removed_instances",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(removed, ("org-default".into(), 5, 0));
+        let purges: i64 = conn
+            .query_row("SELECT COUNT(*) FROM s3_removed_instance_purges", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(purges, 0);
     }
 
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,

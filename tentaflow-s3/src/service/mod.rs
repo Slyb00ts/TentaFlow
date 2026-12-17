@@ -2046,21 +2046,26 @@ impl S3 for S3Engine {
             .and_then(|h| h.status.as_ref())
             .and_then(|s| legal_hold_on(s.as_str()))
             .ok_or_else(malformed_xml)?;
-        // Owner decision P11: placing a hold is a write; removing it is its
-        // own operation for a bucket administrator or an instance
-        // administrator, never granted by a bucket policy (an explicit Deny
-        // of s3:PutObjectLegalHold still applies).
-        if !on {
-            self.check(
-                &c,
-                "RemoveObjectLegalHold",
-                &i.bucket,
-                Some(&i.key),
-                i.version_id.as_deref(),
-            )
-            .await
-            .map_err(s3err)?;
-        }
+        // Owner decisions P11 and P18: placing a hold is a write; removing
+        // it is its own operation for a person with admin rights on the
+        // bucket, never granted by a bucket policy (an explicit Deny of
+        // s3:PutObjectLegalHold still applies). The access check let the
+        // request through if either is allowed (`authz::authorize_access`),
+        // so the one the body names is asked here.
+        let operation = if on {
+            "PutObjectLegalHold"
+        } else {
+            "RemoveObjectLegalHold"
+        };
+        self.check(
+            &c,
+            operation,
+            &i.bucket,
+            Some(&i.key),
+            i.version_id.as_deref(),
+        )
+        .await
+        .map_err(s3err)?;
         self.engine
             .put_object_legal_hold(
                 &i.bucket,

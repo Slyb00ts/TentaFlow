@@ -34,6 +34,20 @@ use rusqlite::types::Value;
 
 pub const MAX_PARTS: u32 = 10_000;
 
+/// Actions a bucket's audit outbox holds; anything else found there is not
+/// this engine's (audit S3-6-3 N25).
+const OUTBOX_ACTIONS: &[&str] = &[
+    "s3.bucket.encryption",
+    "s3.bucket.policy",
+    "s3.bucket.public_access_block",
+    "s3.retention.change",
+    "s3.legal_hold.set",
+    "s3.legal_hold.clear",
+    "s3.lock.bypass",
+    "s3.lifecycle.apply",
+    "s3.volume.adopt.public_access_block",
+];
+
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub volume: PathBuf,
@@ -393,6 +407,7 @@ impl Engine {
         for (_, h) in all {
             h.db.close();
         }
+        self.vol.release();
     }
 
     // ---------------------------------------------------------------- buckets
@@ -413,21 +428,25 @@ impl Engine {
         if let Some(h) = self.buckets.lock().get(name) {
             return Ok(h.clone());
         }
-        let record = self
+        let mut record = self
             .platform
             .get_bucket(name)
             .await?
             .ok_or(Error::NoSuchBucket)?;
+        if self.vol.delete_mark(&record.bucket_id)?.is_some() {
+            record = self.abandon_delete(name, &record.bucket_id).await?;
+        }
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let strict = self.vol.strict();
         // Opening may migrate the database or reset interrupted completes:
         // writes, so during a quiesce only a database that needs neither
         // opens at once (reads go on); the others wait for the gate.
+        let key = self.audit_key();
         let open = |may_write: bool| {
             let (path, gate) = (path.clone(), self.gate.clone());
             async move {
                 tokio::task::spawn_blocking(move || {
-                    MetaDb::open_existing(&path, strict, gate, may_write)
+                    MetaDb::open_existing(&path, strict, gate, may_write, key)
                 })
                 .await
                 .map_err(|e| Error::Internal(e.to_string()))?
@@ -449,9 +468,52 @@ impl Engine {
             db.close();
             return Err(Error::NoSuchBucket);
         }
+        // Registered meanwhile with its handle (an adoption): one writer
+        // per database.
+        if let Some(h) = g.get(name).cloned() {
+            drop(g);
+            db.close();
+            return Ok(h);
+        }
         let h = Arc::new(BucketHandle::new(record, db));
         g.insert(name.to_string(), h.clone());
         Ok(h)
+    }
+
+    /// A registered bucket with a delete mark on the volume: a delete that
+    /// a crash (or a failed registry call) interrupted before the
+    /// registration went. The bucket stays, so its mark goes first, durably:
+    /// it takes no write while the mark is on the disk, and a copy of the
+    /// volume taken afterwards cannot lose its data to the sweeper (review
+    /// S3-6-3 B4). A mark that cannot be removed refuses the open. Runs
+    /// under the `trees` lock, after any delete in flight finished, and
+    /// returns the registration as it is then.
+    async fn abandon_delete(&self, name: &str, bucket_id: &str) -> Result<BucketRecord> {
+        let _trees = self.trees.lock().await;
+        let record = self
+            .platform
+            .get_bucket(name)
+            .await?
+            .ok_or(Error::NoSuchBucket)?;
+        if record.bucket_id != bucket_id {
+            return Ok(record);
+        }
+        if self.vol.delete_mark(bucket_id)?.is_some() {
+            self.vol.clear_delete_marks(bucket_id).map_err(|e| {
+                tracing::error!(
+                    bucket = %name,
+                    "s3: an interrupted delete left its mark and the mark cannot be \
+                     removed; the bucket takes no writes: {e}"
+                );
+                e
+            })?;
+            tracing::warn!(
+                bucket = %name,
+                "s3: a bucket delete was interrupted before the registration went; \
+                 the bucket stays and its delete mark was removed"
+            );
+        }
+        Ok(record)
     }
 
     /// Creates a bucket; `object_lock` (`x-amz-bucket-object-lock-enabled`)
@@ -477,7 +539,8 @@ impl Engine {
         let p2 = path.clone();
         let gate = self.gate.clone();
         let w = self.write_permit().await?;
-        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate))
+        let key = self.audit_key();
+        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate, key))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
         drop(w);
@@ -485,7 +548,7 @@ impl Engine {
         // the volume alone (restore, owner decision P12).
         if let Err(e) = db.set_identity(&record).await {
             db.close();
-            remove_db_files(&path);
+            let _ = remove_db_files(&path);
             return Err(e);
         }
         let mut lock_config = None;
@@ -494,14 +557,14 @@ impl Engine {
                 Ok(c) => lock_config = Some(c),
                 Err(e) => {
                     db.close();
-                    remove_db_files(&path);
+                    let _ = remove_db_files(&path);
                     return Err(e);
                 }
             }
         }
         if let Err(e) = self.platform.create_bucket(record.clone()).await {
             db.close();
-            remove_db_files(&path);
+            let _ = remove_db_files(&path);
             return Err(e);
         }
         if let Some(c) = &lock_config {
@@ -536,6 +599,9 @@ impl Engine {
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
         let h = self.bucket(name).await?;
+        // The database goes with the bucket: its undelivered audit entries
+        // go to the log first, or the delete is refused (review S3-6-3 W13).
+        self.deliver_audit_logged(&h).await;
         let _trees = self.trees.lock().await;
         // Held from the emptiness check to the removal of the files, so a
         // quiesce cannot leave a bucket unregistered but not removed.
@@ -544,16 +610,23 @@ impl Engine {
         // either commits before it (and the delete is refused) or fails after.
         h.db.close_if_empty().await?;
         let id = h.record.bucket_id.clone();
-        // Before the registration goes: the sweeper removes the trees of a
-        // bucket only on this mark (owner decision P12), so a removal a crash
-        // interrupts is finished, and a tree nobody marked is never removed.
-        if let Err(e) = self.vol.write_tombstone(&id) {
-            let _ = h.db.reopen().await;
+        // Intent before the registration goes, committed after it went
+        // (owner decision P12, review S3-6-3 B4): only a committed mark lets
+        // the sweeper remove the trees. An intent a crash leaves behind is
+        // removed by the next open of the still registered bucket, or shown
+        // to an administrator when the registration is gone too.
+        if let Err(e) = self.vol.write_delete_intent(&id) {
+            self.keep_after_failed_delete(name, &h).await;
             return Err(e);
         }
+        #[cfg(test)]
+        if failpoints::crash_after_delete_intent() {
+            return Err(Error::Internal(
+                "failpoint: crash after the delete intent".into(),
+            ));
+        }
         if let Err(e) = self.platform.delete_bucket(name).await {
-            let _ = self.vol.remove_tombstone(&id);
-            let _ = h.db.reopen().await;
+            self.keep_after_failed_delete(name, &h).await;
             return Err(e);
         }
         {
@@ -564,27 +637,125 @@ impl Engine {
             }
         }
         h.db.close();
-        remove_db_files(&self.vol.meta_dir().join(format!("{id}.db")));
+        // The registration is gone: the trees go now. A failure of any step
+        // leaves the committed mark, and the sweeper finishes the removal.
+        self.vol.commit_delete(&id)?;
+        remove_db_files(&self.vol.meta_dir().join(format!("{id}.db")))?;
         self.vol.trash_tree(&self.vol.bucket_data_dir(&id))?;
         self.vol.trash_tree(&self.vol.mpu_root().join(&id))?;
-        self.vol.remove_tombstone(&id)?;
+        self.vol.clear_delete_marks(&id)?;
         Ok(())
+    }
+
+    /// A delete refused after its intent mark may have been written: the
+    /// bucket stays registered. Its mark goes before the bucket takes a
+    /// write again; when it cannot be removed the handle is dropped (its
+    /// database stays closed), so the next request opens the bucket anew
+    /// and is refused until the mark is gone.
+    async fn keep_after_failed_delete(&self, name: &str, h: &Arc<BucketHandle>) {
+        match self.vol.clear_delete_marks(&h.record.bucket_id) {
+            Ok(()) => {
+                if let Err(e) = h.db.reopen().await {
+                    tracing::error!(bucket = %name, "s3: bucket database not reopened: {e}");
+                    self.evict(name, h);
+                }
+            }
+            Err(e) => {
+                tracing::error!(
+                    bucket = %name,
+                    "s3: the delete mark of a bucket kept after a failed delete cannot \
+                     be removed; the bucket takes no writes until it is: {e}"
+                );
+                self.evict(name, h);
+            }
+        }
+    }
+
+    fn evict(&self, name: &str, h: &Arc<BucketHandle>) {
+        {
+            let mut g = self.buckets.lock();
+            if g.get(name).is_some_and(|c| Arc::ptr_eq(c, h)) {
+                g.remove(name);
+            }
+        }
+        h.db.close();
     }
 
     // ------------------------------------------------- buckets found on the volume
 
     /// Bucket trees on the volume that no registered bucket of this node
-    /// owns and no tombstone marks as deleted (owner decision P12): the
-    /// sweeper leaves them alone, an administrator registers them again
-    /// ([`Engine::adopt_orphan`]) or removes them ([`Engine::purge_orphan`]).
-    /// A directory that cannot be read is an error, never "no orphans".
+    /// owns and whose delete did not commit (owner decision P12, review
+    /// S3-6-3 B4): the sweeper leaves them alone, an administrator
+    /// registers them again ([`Engine::adopt_orphan`]) or removes them
+    /// ([`Engine::purge_orphan`]). A directory that cannot be read is an
+    /// error, never "no orphans".
     pub async fn orphans(&self) -> Result<Vec<OrphanBucket>> {
-        let _trees = self.trees.lock().await;
-        self.orphans_locked().await
+        Ok(self.scan_volume().await?.orphans)
     }
 
-    /// [`Engine::orphans`] for a caller holding the `trees` lock.
-    async fn orphans_locked(&self) -> Result<Vec<OrphanBucket>> {
+    /// The orphans with what each database holds, and the entries on the
+    /// volume that are not bucket trees at all (review S3-6-3 D5).
+    ///
+    /// The volume is listed under the `trees` lock, the databases are read
+    /// without it, and the volume is listed again under the lock, so a
+    /// long listing (many orphans, a database another process holds
+    /// locked) never holds the creation, deletion, registration or removal
+    /// of buckets (review S3-6-3 D6). An orphan registered or removed
+    /// meanwhile is not reported. The answer is advice: registration and
+    /// removal examine their orphan again under the lock.
+    pub async fn scan_volume(&self) -> Result<VolumeScan> {
+        let first = {
+            let _trees = self.trees.lock().await;
+            self.scan_locked(Scan::Tops).await?
+        };
+        let wanted = readable_orphans(&first, |_| true);
+        let mut read = summarize_orphans(&self.vol, wanted).await?;
+        let mut last = {
+            let _trees = self.trees.lock().await;
+            self.scan_locked(Scan::Tops).await?
+        };
+        // Orphans that appeared, or lost their links, during the read.
+        let late = readable_orphans(&last, |id| !read.contains_key(id));
+        read.extend(summarize_orphans(&self.vol, late).await?);
+        for o in &mut last.orphans {
+            if o.database && o.symlinks.is_empty() {
+                match read.remove(&o.bucket_id) {
+                    Some(Ok(s)) => o.summary = Some(s),
+                    Some(Err(e)) => o.error = Some(e),
+                    None => {}
+                }
+            }
+        }
+        Ok(last)
+    }
+
+    /// The ids of the orphans only, without opening their databases.
+    pub async fn orphan_ids(&self) -> Result<Vec<String>> {
+        Ok(self
+            .scan_ids()
+            .await?
+            .orphans
+            .into_iter()
+            .map(|o| o.bucket_id)
+            .collect())
+    }
+
+    /// [`Engine::scan_volume`] without opening any database: the orphans
+    /// carry their id and what is on the volume only (review S3-6-3 D6).
+    pub async fn scan_ids(&self) -> Result<VolumeScan> {
+        let _trees = self.trees.lock().await;
+        self.scan_locked(Scan::IdsOnly).await
+    }
+
+    /// One orphan with what its database holds, every link in its tree
+    /// found; only that bucket's database is opened.
+    pub async fn orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let _trees = self.trees.lock().await;
+        self.orphan_locked(bucket_id).await
+    }
+
+    /// [`Engine::scan_volume`] for a caller holding the `trees` lock.
+    async fn scan_locked(&self, scan: Scan) -> Result<VolumeScan> {
         let live: std::collections::HashSet<String> = self
             .list_buckets()
             .await?
@@ -592,7 +763,7 @@ impl Engine {
             .map(|b| b.bucket_id)
             .collect();
         let vol = self.vol.clone();
-        tokio::task::spawn_blocking(move || orphans_on(&vol, &live))
+        tokio::task::spawn_blocking(move || orphans_on(&vol, &live, scan))
             .await
             .map_err(|e| Error::Internal(e.to_string()))?
     }
@@ -619,9 +790,15 @@ impl Engine {
         Ok(out)
     }
 
+    /// One orphan, examined in full (its database read, its trees walked
+    /// for symbolic links); the others are not opened (review S3-6-3 D6).
     async fn orphan_locked(&self, bucket_id: &str) -> Result<OrphanBucket> {
-        self.orphans_locked()
+        if !super::volume::is_bucket_id(bucket_id) {
+            return Err(Error::NoSuchBucket);
+        }
+        self.scan_locked(Scan::One(bucket_id.to_string()))
             .await?
+            .orphans
             .into_iter()
             .find(|o| o.bucket_id == bucket_id)
             .ok_or(Error::NoSuchBucket)
@@ -632,11 +809,25 @@ impl Engine {
     /// its SSE-S3 objects decrypt with the instance's keys; versions, legal
     /// holds and retention stay as they are. `record.bucket_id` names the
     /// orphan, `record.name` the bucket to register (the one its database
-    /// recorded, unless the administrator gives another).
+    /// recorded, unless the administrator gives another). Returns the
+    /// registration as the platform stored it.
+    ///
+    /// Refused for a database that cannot be read, names a path outside
+    /// the volume, or sits in a tree with symbolic links (audit S3-6-3
+    /// N21). Audit entries waiting in the database's outbox were written
+    /// wherever the volume was before: they are delivered marked as
+    /// untrusted before anything else (N25). Public access is blocked in
+    /// full before the bucket is registered, so a policy the volume brings
+    /// cannot open it before an administrator reviewed it (N30). Nothing
+    /// in the database names the bucket anew unless the platform
+    /// registered it (review W15). `moved_from`: the node the caller
+    /// confirmed the bucket moves from, when another node registered it
+    /// (audit S3-6-3 N24); the platform decides whether that is allowed.
     pub async fn adopt_orphan(
         &self,
         record: BucketRecord,
         principal: Option<&Principal>,
+        moved_from: Option<&str>,
     ) -> Result<BucketRecord> {
         let _trees = self.trees.lock().await;
         let orphan = self.orphan_locked(&record.bucket_id).await?;
@@ -646,48 +837,142 @@ impl Engine {
                 record.bucket_id
             )));
         }
+        orphan.refuse_untrusted()?;
         if self.platform.get_bucket(&record.name).await?.is_some() {
             return Err(Error::BucketAlreadyExists);
         }
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
-        let (strict, gate) = (self.vol.strict(), self.gate.clone());
+        let (strict, gate, key) = (self.vol.strict(), self.gate.clone(), self.audit_key());
         let w = self.write_permit().await?;
-        let db =
-            tokio::task::spawn_blocking(move || MetaDb::open_existing(&path, strict, gate, true))
-                .await
-                .map_err(|e| Error::Internal(e.to_string()))??;
+        let db = tokio::task::spawn_blocking(move || {
+            MetaDb::open_existing(&path, strict, gate, true, key)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))??;
         drop(w);
-        if let Err(e) = db.set_identity(&record).await {
-            db.close();
-            return Err(e);
-        }
-        if let Err(e) = self.platform.adopt_bucket(record.clone(), principal).await {
-            db.close();
-            return Err(e);
-        }
-        self.dead.lock().remove(&record.bucket_id);
         let h = Arc::new(BucketHandle::new(record.clone(), db));
-        self.buckets.lock().insert(record.name.clone(), h.clone());
-        // The host's copy of the settings; a stored policy that no longer
-        // parses leaves it out of date until the policy is replaced.
+        let prepared = async {
+            self.deliver_untrusted_audit(&h).await?;
+            let cfg = h.settings().await?;
+            if cfg.public_access_block != Some(PublicAccessBlock::ALL) {
+                let ev = AuditEvent {
+                    action: "s3.volume.adopt.public_access_block".into(),
+                    principal: principal.cloned(),
+                    bucket: record.name.clone(),
+                    key: None,
+                    version_id: None,
+                    details: serde_json::json!({
+                        "bucket_id": record.bucket_id,
+                        "previous": cfg.public_access_block,
+                        "public_access_block": PublicAccessBlock::ALL,
+                        "policy_sha256": orphan.summary.as_ref()
+                            .and_then(|s| s.policy.as_ref()).map(|p| p.0.clone()),
+                    }),
+                };
+                h.db.set_config_audited(
+                    ConfigChange::PublicAccessBlock(Some(PublicAccessBlock::ALL)),
+                    Some(ev),
+                )
+                .await?;
+                h.settings_changed();
+                // Delivered now, while it is known to be this engine's: an
+                // entry left behind would count as the volume's next time.
+                self.deliver_audit(&h).await?;
+            }
+            // An interrupted delete's intent goes before the bucket can
+            // take writes again.
+            self.vol.clear_delete_marks(&record.bucket_id)
+        }
+        .await;
+        if let Err(e) = prepared {
+            h.db.close();
+            return Err(e);
+        }
+        let stored = match self
+            .platform
+            .adopt_bucket(record.clone(), principal, moved_from)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                h.db.close();
+                return Err(e);
+            }
+        };
+        if stored.bucket_id != record.bucket_id {
+            h.db.close();
+            return Err(Error::Internal(format!(
+                "the platform registered bucket {} under id {}",
+                stored.name, stored.bucket_id
+            )));
+        }
+        if let Err(e) = h.db.set_identity(&stored).await {
+            // The sweeper records it on its next pass.
+            tracing::warn!(bucket = %stored.name, "s3: registration not recorded in the database: {e}");
+        }
+        let h = Arc::new(BucketHandle::new(stored.clone(), h.db.clone()));
+        self.dead.lock().remove(&stored.bucket_id);
+        self.buckets.lock().insert(stored.name.clone(), h.clone());
+        self.deliver_audit_logged(&h).await;
+        // The host's copy of the settings. The bucket is registered either
+        // way: a failure here is logged, and the next settings change or
+        // start sends them again.
         match h.settings().await {
             Ok(cfg) => {
-                self.platform
-                    .bucket_updated(&record.name, &cfg, principal)
-                    .await?
+                if let Err(e) = self
+                    .platform
+                    .bucket_updated(&stored.name, &cfg, principal)
+                    .await
+                {
+                    tracing::warn!(bucket = %stored.name, "s3: settings of a registered bucket not sent: {e}");
+                }
             }
             Err(e) => tracing::warn!(
-                bucket = %record.name,
+                bucket = %stored.name,
                 "s3: registered bucket has unreadable settings: {e}"
             ),
         }
-        Ok(record)
+        Ok(stored)
+    }
+
+    /// Delivers the audit entries an adopted database brought along, each
+    /// wrapped as untrusted (it was written wherever the volume was before;
+    /// audit S3-6-3 N25), and drops each one delivered. Fails on the first
+    /// entry the log refuses.
+    async fn deliver_untrusted_audit(&self, h: &BucketHandle) -> Result<()> {
+        loop {
+            let batch = h.db.pending_audit(64).await?;
+            if batch.is_empty() {
+                return Ok(());
+            }
+            for super::meta::PendingAudit { seq, event: ev, .. } in batch {
+                let entry = serde_json::to_value(&ev).unwrap_or(serde_json::Value::Null);
+                self.platform
+                    .audit(AuditEvent {
+                        action: "s3.volume.untrusted_audit_entry".into(),
+                        principal: None,
+                        bucket: h.record.name.clone(),
+                        key: None,
+                        version_id: None,
+                        details: serde_json::json!({
+                            "untrusted": true,
+                            "bucket_id": h.record.bucket_id,
+                            "outbox": format!("{}/{seq}", h.record.bucket_id),
+                            "entry": entry,
+                        }),
+                    })
+                    .await?;
+                h.db.ack_audit(seq).await?;
+            }
+        }
     }
 
     /// The orphan `bucket_id` if an administrator may remove it: refused
     /// while its database holds a version under legal hold or retention (as
-    /// a delete would be), when the database cannot be read, or when data
-    /// files exist without a database (nothing tells their locks).
+    /// a delete would be), a version whose lock cannot be read, a path
+    /// outside the volume, when the database cannot be read, when data
+    /// files exist without a database (nothing tells their locks), or when
+    /// its trees hold symbolic links.
     pub async fn check_orphan_purge(&self, bucket_id: &str) -> Result<OrphanBucket> {
         let _trees = self.trees.lock().await;
         self.purgeable_locked(bucket_id).await
@@ -696,11 +981,7 @@ impl Engine {
     /// [`Engine::check_orphan_purge`] for a caller holding the `trees` lock.
     async fn purgeable_locked(&self, bucket_id: &str) -> Result<OrphanBucket> {
         let o = self.orphan_locked(bucket_id).await?;
-        if let Some(e) = &o.error {
-            return Err(Error::AccessDenied(format!(
-                "the database of bucket {bucket_id} cannot be read ({e}); its locks are unknown"
-            )));
-        }
+        o.refuse_untrusted()?;
         if !o.database && o.data {
             return Err(Error::AccessDenied(format!(
                 "bucket {bucket_id} has data files but no database: their locks are unknown"
@@ -718,17 +999,52 @@ impl Engine {
     }
 
     /// Removes an orphan that [`Engine::check_orphan_purge`] allows: its
-    /// database, data and upload trees. A tombstone marks it first, so a
-    /// crash midway is finished by the sweeper.
+    /// database, data and upload trees. Audit entries waiting in its
+    /// outbox are delivered (marked untrusted) first, or the removal is
+    /// refused (review S3-6-3 W13). A committed delete mark goes first, so
+    /// a crash or a failed unlink midway is finished by the sweeper; any
+    /// failure is reported, never a success with files left behind (W14).
     pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
         let _trees = self.trees.lock().await;
         let o = self.purgeable_locked(bucket_id).await?;
+        let db_path = self.vol.meta_dir().join(format!("{bucket_id}.db"));
+        if o.summary.as_ref().is_some_and(|s| s.audit_pending > 0) {
+            let (strict, gate, p) = (self.vol.strict(), self.gate.clone(), db_path.clone());
+            let key = self.audit_key();
+            let w = self.write_permit().await?;
+            let db = tokio::task::spawn_blocking(move || {
+                MetaDb::open_existing(&p, strict, gate, true, key)
+            })
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))??;
+            drop(w);
+            let name = o
+                .summary
+                .as_ref()
+                .and_then(|s| s.record.as_ref())
+                .map(|r| r.name.clone())
+                .unwrap_or_default();
+            let h = BucketHandle::new(
+                BucketRecord {
+                    name,
+                    bucket_id: bucket_id.to_string(),
+                    owner_id: String::new(),
+                    created_ms: 0,
+                    compliance_archive: false,
+                    tenant: None,
+                },
+                db,
+            );
+            let r = self.deliver_untrusted_audit(&h).await;
+            h.db.close();
+            r?;
+        }
         let _w = self.write_permit().await?;
-        self.vol.write_tombstone(bucket_id)?;
-        remove_db_files(&self.vol.meta_dir().join(format!("{bucket_id}.db")));
+        self.vol.commit_delete(bucket_id)?;
+        remove_db_files(&db_path)?;
         self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
         self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
-        self.vol.remove_tombstone(bucket_id)?;
+        self.vol.clear_delete_marks(bucket_id)?;
         Ok(o)
     }
 
@@ -922,7 +1238,31 @@ impl Engine {
             if batch.is_empty() {
                 return Ok(delivered);
             }
-            for (seq, mut ev) in batch {
+            for super::meta::PendingAudit {
+                seq,
+                event: mut ev,
+                sealed,
+            } in batch
+            {
+                // An entry this engine did not queue (no valid seal: a row
+                // written onto the volume, a copy from elsewhere) or with
+                // an action a bucket never queues reaches the log only as
+                // an untrusted record of what the row said (audit S3-6-3
+                // N25).
+                if !sealed || !OUTBOX_ACTIONS.contains(&ev.action.as_str()) {
+                    ev = AuditEvent {
+                        action: "s3.volume.untrusted_audit_entry".into(),
+                        principal: None,
+                        bucket: h.record.name.clone(),
+                        key: None,
+                        version_id: None,
+                        details: serde_json::json!({
+                            "untrusted": true,
+                            "sealed": sealed,
+                            "entry": serde_json::to_value(&ev).unwrap_or_default(),
+                        }),
+                    };
+                }
                 if !ev.details.is_object() {
                     ev.details = serde_json::json!({ "details": ev.details });
                 }
@@ -930,11 +1270,18 @@ impl Engine {
                 // of the entry) from a second change.
                 ev.details["outbox"] =
                     serde_json::Value::String(format!("{}/{seq}", h.record.bucket_id));
+                ev.details["source"] = serde_json::Value::String("bucket_outbox".into());
+                ev.details["bucket_id"] = serde_json::Value::String(h.record.bucket_id.clone());
                 self.platform.audit(ev).await?;
                 h.db.ack_audit(seq).await?;
                 delivered += 1;
             }
         }
+    }
+
+    /// The key sealing the audit entries of this instance's databases.
+    fn audit_key(&self) -> super::meta::AuditKey {
+        super::meta::AuditKey::derive(&self.platform.token_key())
     }
 
     /// [`Engine::deliver_audit`] after a change that already committed with
@@ -1306,7 +1653,7 @@ impl Engine {
             match h.db.abort_upload(upload_id.clone()).await {
                 Ok(parts) => {
                     self.vol
-                        .remove_later(self.vol.upload_dir(&h.record.bucket_id, &upload_id));
+                        .remove_later(self.vol.upload_dir(&h.record.bucket_id, &upload_id)?);
                     let bytes: u64 = parts.iter().map(|p| p.size).sum();
                     report.aborted += 1;
                     report.bytes += bytes;
@@ -1496,7 +1843,7 @@ impl Engine {
             }
         };
         let data_id = random_hex(16);
-        let dest = self.vol.data_path(&h.record.bucket_id, &data_id, false);
+        let dest = self.vol.data_path(&h.record.bucket_id, &data_id, false)?;
         if let Err(e) = self.vol.place_file(&tmp, &dest).await {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -1574,10 +1921,13 @@ impl Engine {
     }
 
     fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
-        self.vol.remove_later(
-            self.vol
-                .data_path(&h.record.bucket_id, &old.data_id, old.multipart),
-        );
+        match self
+            .vol
+            .data_path(&h.record.bucket_id, &old.data_id, old.multipart)
+        {
+            Ok(p) => self.vol.remove_later(p),
+            Err(e) => tracing::error!(bucket = %h.record.name, "s3: data not removed: {e}"),
+        }
     }
 
     /// Plan decision P4: COMPLIANCE retention only in a bucket the host marked
@@ -1860,33 +2210,33 @@ impl Engine {
         start: u64,
         end: u64,
         key: Option<Arc<ReadKey>>,
-    ) -> ReadStream {
-        let stream = ReadStream::new(self.segments_of(bucket_id, rec), start, end);
+    ) -> Result<ReadStream> {
+        let stream = ReadStream::new(self.segments_of(bucket_id, rec)?, start, end);
         let stream = match key {
             Some(k) => stream.with_key(k),
             None => stream,
         };
-        match &rec.data_id {
+        Ok(match &rec.data_id {
             Some(id) => stream.with_guard(self.vol.read_guard(self.vol.data_path(
                 bucket_id,
                 id,
                 rec.segments.is_some(),
-            ))),
+            )?)),
             None => stream,
-        }
+        })
     }
 
-    fn segments_of(&self, bucket_id: &str, rec: &ObjectRecord) -> Vec<Segment> {
+    fn segments_of(&self, bucket_id: &str, rec: &ObjectRecord) -> Result<Vec<Segment>> {
         let Some(data_id) = &rec.data_id else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        match &rec.segments {
+        Ok(match &rec.segments {
             None => vec![Segment {
-                path: self.vol.data_path(bucket_id, data_id, false),
+                path: self.vol.data_path(bucket_id, data_id, false)?,
                 len: rec.size,
             }],
             Some(sizes) => {
-                let dir = self.vol.data_path(bucket_id, data_id, true);
+                let dir = self.vol.data_path(bucket_id, data_id, true)?;
                 sizes
                     .iter()
                     .enumerate()
@@ -1896,7 +2246,7 @@ impl Engine {
                     })
                     .collect()
             }
-        }
+        })
     }
 
     pub async fn head_object(&self, bucket: &str, key: &str, p: GetParams) -> Result<GetOutcome> {
@@ -1956,7 +2306,7 @@ impl Engine {
             (None, None) => (0, size, false),
         };
         let body = if with_body && end > start {
-            Some(self.read_stream(&h.record.bucket_id, &rec, start, end, read_key))
+            Some(self.read_stream(&h.record.bucket_id, &rec, start, end, read_key)?)
         } else {
             None
         };
@@ -2505,6 +2855,9 @@ impl Engine {
         key: &str,
         upload_id: &str,
     ) -> Result<UploadRecord> {
+        if !super::volume::is_upload_id(upload_id) {
+            return Err(Error::NoSuchUpload);
+        }
         match h.db.get_upload(upload_id.to_string()).await? {
             Some((u, 0)) if u.key == key => Ok(u),
             Some((u, _)) if u.key == key => Err(Error::ConditionalRequestConflict(
@@ -2663,8 +3016,8 @@ impl Engine {
         };
         match h.db.put_part(upload_id.to_string(), rec).await {
             Ok(old) => {
-                if let Some(old) = old {
-                    let dir = self.vol.upload_dir(&h.record.bucket_id, upload_id);
+                if let Some(old) = old.as_deref().and_then(super::volume::part_file_name) {
+                    let dir = self.vol.upload_dir(&h.record.bucket_id, upload_id)?;
                     let _ = std::fs::remove_file(dir.join(old));
                 }
                 Ok(PartOutcome {
@@ -2764,7 +3117,7 @@ impl Engine {
         self.upload_for(&h, key, upload_id).await?;
         h.db.abort_upload(upload_id.to_string()).await?;
         self.vol
-            .remove_later(self.vol.upload_dir(&h.record.bucket_id, upload_id));
+            .remove_later(self.vol.upload_dir(&h.record.bucket_id, upload_id)?);
         Ok(())
     }
 
@@ -2893,7 +3246,7 @@ impl Engine {
             Some(r) => resolve_range(r, src.size)?,
             None => (0, src.size),
         };
-        let stream = self.read_stream(&sh.record.bucket_id, &src, start, end, read_key);
+        let stream = self.read_stream(&sh.record.bucket_id, &src, start, end, read_key)?;
         let body: BodyStream = Box::pin(futures::StreamExt::map(stream, |r| {
             r.map_err(|e| Box::new(e) as _)
         }));
@@ -2971,7 +3324,7 @@ impl Engine {
             )
             .await?;
         let data_id = random_hex(16);
-        let dest = self.vol.data_path(&dh.record.bucket_id, &data_id, false);
+        let dest = self.vol.data_path(&dh.record.bucket_id, &data_id, false)?;
         if let Err(e) = self.vol.place_file(&tmp, &dest).await {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -3162,11 +3515,10 @@ fn sync_filesystem(path: &std::path::Path) -> Result<()> {
 }
 
 /// A bucket tree on the volume without a registration on this node and
-/// without a tombstone (see [`Engine::orphans`]).
+/// without a committed delete (see [`Engine::orphans`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanBucket {
-    /// The directory or database name (a bucket id, or whatever else was
-    /// put there).
+    /// The bucket id (32 hex digits; any other name is a foreign entry).
     pub bucket_id: String,
     /// `.tfs3/meta/<id>.db` exists.
     pub database: bool,
@@ -3174,14 +3526,83 @@ pub struct OrphanBucket {
     pub data: bool,
     /// `.tfs3/tmp/mpu/<id>` exists.
     pub uploads: bool,
+    /// A delete of this bucket began and was interrupted before it was
+    /// known whether the registration went (review S3-6-3 B4): kept for an
+    /// administrator, never removed automatically.
+    pub delete_intent: bool,
+    /// Symbolic links in the bucket's trees, relative to the volume root
+    /// (audit S3-6-3 N21): such a bucket is neither registered nor removed
+    /// by the engine.
+    pub symlinks: Vec<String>,
     /// What the database holds (read only).
     pub summary: Option<super::meta::DbSummary>,
     /// Why the database could not be read.
     pub error: Option<String>,
 }
 
-fn orphans_on(vol: &Volume, live: &std::collections::HashSet<String>) -> Result<Vec<OrphanBucket>> {
+impl OrphanBucket {
+    /// Refuses an orphan whose content cannot be trusted to stay inside
+    /// the volume, or whose locks are unknown.
+    fn refuse_untrusted(&self) -> Result<()> {
+        let id = &self.bucket_id;
+        if let Some(e) = &self.error {
+            return Err(Error::AccessDenied(format!(
+                "the database of bucket {id} cannot be read ({e}); its locks are unknown"
+            )));
+        }
+        if !self.symlinks.is_empty() {
+            return Err(Error::AccessDenied(format!(
+                "bucket {id} holds symbolic links ({}); remove them by hand first",
+                self.symlinks.join(", ")
+            )));
+        }
+        if let Some(sum) = &self.summary {
+            if sum.unreadable_locks > 0 {
+                return Err(Error::AccessDenied(format!(
+                    "bucket {id} holds {} versions whose Object Lock metadata cannot be read",
+                    sum.unreadable_locks
+                )));
+            }
+            if sum.invalid_paths > 0 {
+                return Err(Error::AccessDenied(format!(
+                    "the database of bucket {id} names {} files outside the volume layout",
+                    sum.invalid_paths
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The orphans on a volume and its foreign entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VolumeScan {
+    pub orphans: Vec<OrphanBucket>,
+    /// Entries where only bucket trees belong whose names are not bucket
+    /// ids (a `.DS_Store`, a copy's leftovers), relative to the volume root
+    /// (review S3-6-3 D5). Reported, never removed or registered.
+    pub foreign: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+enum Scan {
+    /// Every orphan with the symbolic links at the top of its trees; no
+    /// database is opened.
+    Tops,
+    /// Ids only.
+    IdsOnly,
+    /// This orphan in full (database summary and a walk of its trees).
+    One(String),
+}
+
+fn orphans_on(
+    vol: &Volume,
+    live: &std::collections::HashSet<String>,
+    scan: Scan,
+) -> Result<VolumeScan> {
+    use super::volume::{is_bucket_id, symlinks_under, DeleteMark};
     let mut found: std::collections::BTreeMap<String, OrphanBucket> = Default::default();
+    let mut foreign = Vec::new();
     fn entry<'a>(
         found: &'a mut std::collections::BTreeMap<String, OrphanBucket>,
         id: &str,
@@ -3191,6 +3612,8 @@ fn orphans_on(vol: &Volume, live: &std::collections::HashSet<String>) -> Result<
             database: false,
             data: false,
             uploads: false,
+            delete_intent: false,
+            symlinks: Vec::new(),
             summary: None,
             error: None,
         })
@@ -3202,50 +3625,165 @@ fn orphans_on(vol: &Volume, live: &std::collections::HashSet<String>) -> Result<
         }
         Ok(out)
     };
-    let skip = |id: &str| live.contains(id) || vol.has_tombstone(id);
-    for name in names(vol.meta_dir())? {
+    let root = vol.root().to_path_buf();
+    let rel = |p: &std::path::Path| -> String {
+        p.strip_prefix(&root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .into_owned()
+    };
+    // `Some(true)`: an orphan; `Some(false)`: registered or being removed.
+    let classify = |id: &str| -> Result<bool> {
+        if live.contains(id) {
+            return Ok(false);
+        }
+        Ok(vol.delete_mark(id)? != Some(DeleteMark::Committed))
+    };
+    let meta = vol.meta_dir();
+    for name in names(meta.clone())? {
         // `<id>.db` with its `-wal` and `-shm`.
-        let id = match name.split_once('.') {
-            Some((id, _)) if !id.is_empty() => id.to_string(),
-            _ => name.clone(),
-        };
-        if skip(&id) {
+        let id = ["", "-wal", "-shm"]
+            .iter()
+            .find_map(|sfx| name.strip_suffix(&format!(".db{sfx}")))
+            .filter(|id| is_bucket_id(id));
+        let Some(id) = id else {
+            foreign.push(rel(&meta.join(&name)));
             continue;
-        }
-        let e = entry(&mut found, &id);
-        if name == format!("{id}.db") {
-            e.database = true;
-        }
-    }
-    for id in names(vol.data_root())? {
-        if !skip(&id) {
-            entry(&mut found, &id).data = true;
+        };
+        if classify(id)? {
+            let e = entry(&mut found, id);
+            if name == format!("{id}.db") {
+                e.database = true;
+            }
         }
     }
-    for id in names(vol.mpu_root())? {
-        if !skip(&id) {
-            entry(&mut found, &id).uploads = true;
+    for (dir, uploads) in [(vol.data_root(), false), (vol.mpu_root(), true)] {
+        for id in names(dir.clone())? {
+            if !is_bucket_id(&id) {
+                foreign.push(rel(&dir.join(&id)));
+                continue;
+            }
+            if classify(&id)? {
+                let e = entry(&mut found, &id);
+                if uploads {
+                    e.uploads = true;
+                } else {
+                    e.data = true;
+                }
+            }
+        }
+    }
+    let tomb = vol.tombstone_dir();
+    for name in names(tomb.clone())? {
+        let id = name
+            .strip_suffix(".deleting")
+            .or_else(|| name.strip_suffix(".deleted"))
+            .unwrap_or(&name);
+        if !is_bucket_id(id) {
+            foreign.push(rel(&tomb.join(&name)));
         }
     }
     let now = now_ms();
     let mut out: Vec<OrphanBucket> = found.into_values().collect();
     for o in &mut out {
-        if o.database {
-            match super::meta::summarize(&vol.meta_dir().join(format!("{}.db", o.bucket_id)), now) {
+        o.delete_intent = vol.delete_mark(&o.bucket_id)? == Some(DeleteMark::Intent);
+        let id = o.bucket_id.clone();
+        let db = meta.join(format!("{id}.db"));
+        let mut tops = vec![db.clone()];
+        for sfx in ["-wal", "-shm"] {
+            tops.push(meta.join(format!("{id}.db{sfx}")));
+        }
+        match &scan {
+            Scan::IdsOnly => continue,
+            Scan::One(only) if *only != id => continue,
+            Scan::One(_) => {
+                tops.push(vol.bucket_data_dir(&id));
+                tops.push(vol.mpu_root().join(&id));
+                for t in &tops {
+                    o.symlinks.extend(symlinks_under(t).iter().map(|p| rel(p)));
+                }
+            }
+            Scan::Tops => {
+                // Top level only; a removal or registration walks the trees.
+                tops.push(vol.bucket_data_dir(&id));
+                tops.push(vol.mpu_root().join(&id));
+                for t in &tops {
+                    if std::fs::symlink_metadata(t).is_ok_and(|m| m.file_type().is_symlink()) {
+                        o.symlinks.push(rel(t));
+                    }
+                }
+                continue;
+            }
+        }
+        if o.database && o.symlinks.is_empty() {
+            match super::meta::summarize(&db, now) {
                 Ok(s) => o.summary = Some(s),
                 Err(e) => o.error = Some(e.to_string()),
             }
         }
     }
-    Ok(out)
+    foreign.sort();
+    Ok(VolumeScan {
+        orphans: out,
+        foreign,
+    })
 }
 
-fn remove_db_files(db: &std::path::Path) {
+/// The orphans of `scan` whose database can be read (one exists, no link
+/// at the top of their trees) and `want` selects.
+fn readable_orphans(scan: &VolumeScan, want: impl Fn(&str) -> bool) -> Vec<String> {
+    scan.orphans
+        .iter()
+        .filter(|o| o.database && o.symlinks.is_empty() && want(&o.bucket_id))
+        .map(|o| o.bucket_id.clone())
+        .collect()
+}
+
+/// Reads the databases of orphans without the `trees` lock (review S3-6-3
+/// D6). An orphan removed while its database was read may have had its
+/// `-wal` and `-shm` created again by the read; those are removed, as a
+/// bucket id is never used again.
+async fn summarize_orphans(
+    vol: &Arc<Volume>,
+    ids: Vec<String>,
+) -> Result<HashMap<String, std::result::Result<super::meta::DbSummary, String>>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let vol = vol.clone();
+    tokio::task::spawn_blocking(move || {
+        let now = now_ms();
+        let meta = vol.meta_dir();
+        ids.into_iter()
+            .map(|id| {
+                let db = meta.join(format!("{id}.db"));
+                let read = super::meta::summarize(&db, now).map_err(|e| e.to_string());
+                if std::fs::symlink_metadata(&db).is_err() {
+                    for sfx in ["-wal", "-shm"] {
+                        let _ = std::fs::remove_file(meta.join(format!("{id}.db{sfx}")));
+                    }
+                }
+                (id, read)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| Error::Internal(e.to_string()))
+}
+
+/// Removes a bucket database with its `-wal` and `-shm`. Only a file that
+/// is already gone is not an error (review S3-6-3 W14).
+fn remove_db_files(db: &std::path::Path) -> Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut p = db.as_os_str().to_owned();
         p.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(p));
+        match std::fs::remove_file(PathBuf::from(p)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
+    Ok(())
 }
 
 fn validate_key(key: &str) -> Result<()> {
@@ -3665,8 +4203,16 @@ async fn complete_locked(
         }
     };
     let data_id = format!("{}{}", mpu_data_prefix(&upload_id), random_hex(8));
-    let dest = vol.data_path(&h.record.bucket_id, &data_id, true);
-    let dir = vol.upload_dir(&h.record.bucket_id, &upload_id);
+    let (dest, dir) = match (
+        vol.data_path(&h.record.bucket_id, &data_id, true),
+        vol.upload_dir(&h.record.bucket_id, &upload_id),
+    ) {
+        (Ok(d), Ok(u)) => (d, u),
+        (Err(e), _) | (_, Err(e)) => {
+            h.db.cancel_complete(upload_id.clone()).await?;
+            return Err(e);
+        }
+    };
     let paths: Vec<PathBuf> = rec_parts.iter().map(|p| dir.join(&p.file_name)).collect();
     if let Err(e) = vol.place_segments(&paths, &dest).await {
         let _ = vol.unplace_segments(&dest);
@@ -3694,11 +4240,13 @@ async fn complete_locked(
     {
         Ok(r) => {
             if let Some(old) = &r.replaced {
-                vol.remove_later(vol.data_path(&h.record.bucket_id, &old.data_id, old.multipart));
+                if let Ok(p) = vol.data_path(&h.record.bucket_id, &old.data_id, old.multipart) {
+                    vol.remove_later(p);
+                }
             }
             outcome.version_id = reported_version(&r);
             // Parts uploaded but not listed in the request.
-            vol.remove_later(vol.upload_dir(&h.record.bucket_id, &upload_id));
+            vol.remove_later(dir);
             Ok(outcome)
         }
         Err(e) => {
@@ -3715,6 +4263,17 @@ pub(crate) mod failpoints {
 
     thread_local! {
         static CRASH_BEFORE_COMMIT: Cell<bool> = const { Cell::new(false) };
+        static CRASH_AFTER_DELETE_INTENT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Makes the next bucket delete on this thread stop right after its
+    /// intent mark, as if the process died before the registration went.
+    pub fn arm_crash_after_delete_intent() {
+        CRASH_AFTER_DELETE_INTENT.with(|c| c.set(true));
+    }
+
+    pub fn crash_after_delete_intent() -> bool {
+        CRASH_AFTER_DELETE_INTENT.with(|c| c.replace(false))
     }
 
     /// Makes the next commit on this thread fail as if the process died

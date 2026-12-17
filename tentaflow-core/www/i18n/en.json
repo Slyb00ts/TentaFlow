@@ -6465,7 +6465,8 @@
     "warnings": {
       "tentanas_pools_not_exported": "the pools were not exported - they stay imported",
       "tentanas_backup_failed": "the configuration backup was not written",
-      "tentanas_services_left": "shares and targets were not removed"
+      "tentanas_services_left": "shares and targets were not removed",
+      "data_dir_kept": "the data directory was kept: it holds files the app does not own (for example a storage volume)"
     },
     "blocked_reason_local": "Uninstall blocked: {what}",
     "col_backup": "Configuration backup",
