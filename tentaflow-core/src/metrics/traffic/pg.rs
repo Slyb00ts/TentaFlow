@@ -457,6 +457,32 @@ fn foreign_sql(schema: &str) -> String {
     format!("array_remove(ARRAY[{}]::text[], NULL)", checks.join(", "))
 }
 
+/// The names of the statistics that relations which are not theirs hold in
+/// `schema` (`foreign_sql`, what refuses the schema with `stats_name_taken`,
+/// SQLSTATE `TFS03`), without the schema. The connection test of a journal
+/// reads it, so the collision is said before the statistics are pointed at
+/// the schema, not raised as their alarm afterwards.
+pub(crate) async fn names_taken(
+    conn: &PgConnection,
+    schema: &str,
+) -> Result<Vec<String>, DriverError> {
+    let row = conn
+        .timed(
+            conn.client()
+                .query_one(&format!("SELECT {}", foreign_sql(schema)), &[]),
+        )
+        .await?;
+    let prefix = format!("{schema}.");
+    Ok(row
+        .get::<_, Vec<String>>(0)
+        .into_iter()
+        .map(|name| {
+            name.strip_prefix(&prefix)
+                .map_or(name.clone(), str::to_string)
+        })
+        .collect())
+}
+
 /// Refuses, before anything changes, a schema where a table that is not of
 /// the statistics holds a name they need (`foreign_sql`).
 fn foreign_refused(schema: &str) -> String {

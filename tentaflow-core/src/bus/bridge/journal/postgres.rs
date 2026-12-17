@@ -1095,6 +1095,15 @@ impl BridgeDriver for PostgresDriver {
         }
     }
 
+    /// The names of the traffic statistics that tables of the schema which
+    /// are not theirs hold: the statistics may share the schema of a journal.
+    async fn names_taken(&self) -> Option<Result<Vec<String>, DriverError>> {
+        Some(
+            crate::metrics::traffic::pg::names_taken(&self.inner.conn, &self.inner.settings.schema)
+                .await,
+        )
+    }
+
     async fn close(&self) {
         if let Some(task) = self.maintenance.lock().take() {
             task.abort();

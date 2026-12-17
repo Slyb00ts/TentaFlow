@@ -128,3 +128,26 @@ test('a journal route with confirmed full content is named apart from a masked o
   assert.equal(M.journalContentMode(route({ content_mode: 'content_masked', store_full_content_topic: 'orders' })), 'content_full');
   assert.equal(M.journalContentMode(route({ content_mode: 'metadata' })), 'metadata');
 });
+
+// ---------------------------------------------------------------------------
+// TB-08: the leave to connect a journal without TLS, the names of the statistics
+// ---------------------------------------------------------------------------
+
+test('a table that takes a name of the statistics is a warning row of a test that still works', () => {
+  const steps = [
+    { step: 'connect', ok: true, messageCode: 'ok', ms: 5, detail: '' },
+    { step: 'names', ok: true, messageCode: 'names_taken', ms: 3, detail: 'schema=tentabus table=traffic_stats_minute count=2' },
+  ];
+  const [, names] = M.testRows(steps, String, [], 'message_log');
+  assert.deepEqual([names.label, names.result], ['Nazwy tabel', 'warn']);
+  assert.equal(names.text, 'W schemacie „tentabus" stoi tabela traffic_stats_minute, która nie jest tabelą statystyk ruchu.');
+  assert.deepEqual(M.namesTaken({ ok: true, steps }), { schema: 'tentabus', table: 'traffic_stats_minute', count: 2 });
+  assert.deepEqual(M.testSummary({ ok: true, steps }), { ok: true, tone: 'success', step: null });
+  // Free names, and a check that could not run: neither is a collision.
+  const free = [{ step: 'names', ok: true, messageCode: 'ok', ms: 3, detail: '' }];
+  assert.equal(M.namesTaken({ steps: free }), null);
+  assert.equal(M.testRows(free)[0].result, 'ok');
+  const unknown = [{ step: 'names', ok: true, messageCode: 'ok', ms: 3, detail: 'unknown' }];
+  assert.equal(M.namesTaken({ steps: unknown }), null);
+  assert.equal(M.testRows(unknown)[0].result, 'skip');
+});

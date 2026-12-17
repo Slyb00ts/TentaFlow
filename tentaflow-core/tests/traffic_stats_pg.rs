@@ -1737,9 +1737,11 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
 /// or `traffic_minute`. A node of either mode and the script refuse the
 /// statistics (`stats_name_taken`, SQLSTATE TFS03): the message names the
 /// table, the hint says to keep the statistics in another schema or rename
-/// that table, never to reset. The journal keeps its messages, its view, its
-/// very table and partitions and its versions, and its bridge goes on
-/// logging; with another schema the statistics work beside it.
+/// that table, never to reset. The connection test of the journal's bridge
+/// names the same table first (TB-08 #2), so the console warns before the
+/// statistics are pointed at the schema. The journal keeps its messages, its
+/// view, its very table and partitions and its versions, and its bridge goes
+/// on logging; with another schema the statistics work beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
 async fn a_journal_under_a_name_of_the_statistics_keeps_it_and_they_go_to_another_schema() {
@@ -1811,6 +1813,12 @@ async fn a_journal_under_a_name_of_the_statistics_keeps_it_and_they_go_to_anothe
         let driver = PostgresDriver::open(&spec, settings, 30, true)
             .await
             .unwrap_or_else(|e| panic!("{table}: the journal opens: {e}"));
+        let taken = driver
+            .names_taken()
+            .await
+            .expect("a journal in PostgreSQL looks at the names")
+            .expect("the names are read");
+        assert_eq!(taken.first().map(String::as_str), Some(table), "{taken:?}");
         let sent = driver
             .send(
                 &pg::route(),

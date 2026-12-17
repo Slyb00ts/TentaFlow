@@ -1627,6 +1627,8 @@ export const newerPoints = (points, lastX) => points.filter((p) => p.x > lastX);
 // ---------------------------------------------------------------------------
 
 export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect', 'places'];
+/** The texts of the PostgreSQL connection settings TB-08 added: the leave to connect without TLS, the table names, a node's version. */
+export const TC = (key, params) => I18n.t(`tentabus.connections.${key}`, params);
 const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'place_maintenance_refused', 'queue_locked']);
 const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
 
@@ -1697,7 +1699,28 @@ function placeRows(step, routes) {
   return rows;
 }
 
+/**
+ * The table names a PostgreSQL journal's schema already gives to something that is not the traffic statistics
+ * (the `names` step of the test, `names_taken`): `{ schema, table, count }` of the first one, or `null` when the
+ * names are free or were not looked at. The statistics settings warn with it before a save.
+ */
+export function namesTaken(result) {
+  const step = (result?.steps || []).find((s) => s.step === 'names' && s.messageCode === 'names_taken');
+  if (!step) return null;
+  const facts = stepFacts(step.detail);
+  return { schema: facts.schema || '', table: facts.table || '', count: Number(facts.count) || 1 };
+}
+
+// The names step: a taken name does not fail the test (the journal itself works), it is a warning for the statistics.
+function namesRow(s) {
+  const taken = namesTaken({ steps: [s] });
+  const unknown = !taken && String(s.detail || '').trim() === 'unknown';
+  const text = taken ? TC('table_names.detail', taken) : TC(unknown ? 'table_names.unknown' : 'table_names.free');
+  return { step: 'names', label: TC('table_names.step'), result: taken ? 'warn' : unknown ? 'skip' : 'ok', ms: unknown ? null : num(s.ms), text, hint: '' };
+}
+
 function oneTestRow(s, fmtDate, routes, kind) {
+  if (s.step === 'names') return namesRow(s);
   const facts = stepFacts(s.detail);
   // A kind with no places to check (MQTT) answers `none`: shown as not tried, never as "exist".
   const notApplicable = s.step === 'places' && s.ok && String(s.detail || '').trim() === 'none';
