@@ -798,7 +798,7 @@ fn append_one(
             if header.is_compacted() {
                 return Err(BusError::BadMagic(header.magic_version));
             }
-            header.check_offsets()?;
+            header.check_writable()?;
             // A write admitted as leader of `epoch` lands only while this
             // partition still recognizes that term. A newer leader's Hello
             // or a step-down raised it meanwhile: the write would sit in a
@@ -835,7 +835,7 @@ fn append_one(
             // A compacted batch is accepted here: a leader that rewrote a
             // sealed segment feeds it as it now is to a follower catching up.
             let header = BatchHeader::decode(&batch)?;
-            header.check_offsets()?;
+            header.check_writable()?;
             if header.base_offset != base_offset {
                 return Err(BusError::OffsetMismatch {
                     expected: base_offset,
@@ -5598,6 +5598,57 @@ mod tests {
             assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
             assert!(cut_files(&dir).is_empty(), "{case}");
         }
+    }
+
+    /// A V1 header with an empty body is what recovery takes for a torn
+    /// header and cuts, with every batch after it. Neither write path may
+    /// take one in: otherwise a plain close and reopen under `Os` (floor 0)
+    /// would drop the acknowledged batch appended after it.
+    #[test]
+    fn neither_write_path_takes_a_v1_header_with_an_empty_body() {
+        let mut empty = [0u8; BATCH_HEADER_LEN];
+        BatchHeader {
+            body_len: 0,
+            base_offset: 0,
+            record_count: 1,
+            last_offset_delta: 0,
+            base_timestamp_ms: 0,
+            magic_version: crate::batch::MAGIC_V1,
+            flags: 0,
+            producer_epoch: 0,
+            crc32c: 0,
+        }
+        .encode(&mut empty);
+        let empty = Bytes::copy_from_slice(&empty);
+
+        let dir = temp_dir("partition-empty-v1-local");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match part.append_batch(empty.clone()) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("local append: {other:?}"),
+        }
+        let mut good = crate::batch::BatchBuilder::new(0, 1);
+        good.push(RecordInput::new(Bytes::from_static(b"kept"), 1_000))
+            .unwrap();
+        assert_eq!(
+            part.append_batch(good.build().unwrap())
+                .unwrap()
+                .base_offset,
+            0
+        );
+        drop(part);
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        assert_eq!(part.log_end_offset(), 1);
+        assert!(part.recovery_report().is_none());
+        drop(part);
+
+        let dir = temp_dir("partition-empty-v1-replicated");
+        let follower = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match follower.append_replicated(empty, 0, 1, 1) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("replicated append: {other:?}"),
+        }
+        assert_eq!(follower.log_end_offset(), 0);
     }
 
     /// A V1 header torn by a power cut that kept the page after it but not

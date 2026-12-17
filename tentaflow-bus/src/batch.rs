@@ -188,6 +188,24 @@ impl BatchHeader {
         }
     }
 
+    /// `check_offsets` plus what only the write paths can demand: a V1
+    /// batch always holds at least one record, so a V1 header with an
+    /// empty body describes no batch at all. Recovery reads exactly that
+    /// shape as a torn header and cuts it, together with every batch
+    /// written after it, so letting one in would let a later restart drop
+    /// acknowledged records. A compacted batch may legitimately be empty.
+    pub fn check_writable(&self) -> Result<()> {
+        self.check_offsets()?;
+        if !self.is_compacted() && self.body_len == 0 {
+            return Err(BusError::BatchRecordsInvalid {
+                base_offset: self.base_offset,
+                magic_version: self.magic_version,
+                reason: "a version 1 batch with an empty body holds no record",
+            });
+        }
+        Ok(())
+    }
+
     /// The `crc32c` this header must carry for `stored_body`: the body's
     /// alone for version 1, the released format; for version 2 every header
     /// field before the checksum, then the body.
