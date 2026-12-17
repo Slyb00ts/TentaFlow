@@ -5527,6 +5527,134 @@ mod tests {
         }
     }
 
+    /// A V1 header torn by a power cut that kept the page after it but not
+    /// the one before: its first 16 bytes, the length, base offset and
+    /// record count, read zero, while the version and a stored checksum of
+    /// 0 survive. Four payload bytes are enough for a producer to make that
+    /// the checksum, and the checksum of an empty body is 0 too, so the
+    /// header and its empty body check out. No V1 batch is empty, so the
+    /// open takes it for the torn append it is and cuts it above the floor,
+    /// whatever the fsync policy, instead of refusing every open; a forged
+    /// empty V1 header in the cut bytes is not taken for an intact batch
+    /// either. A whole, checksummed batch whose header breaks the V1 rule
+    /// is still refused.
+    #[test]
+    fn a_torn_v1_header_over_an_empty_body_is_cut_above_the_floor() {
+        let dir = temp_dir("partition-torn-empty-v1");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        // A header, one record's 28 fixed bytes and 4012 of payload: the
+        // first batch ends 16 bytes before the end of the first page.
+        let mut first = crate::batch::BatchBuilder::new(0, 1).with_codec(crate::batch::Codec::None);
+        first
+            .push(RecordInput::new(Bytes::from(vec![0x42; 4012]), 1_000))
+            .unwrap();
+        part.append_batch(first.build().unwrap()).unwrap();
+        let mut second =
+            crate::batch::BatchBuilder::new(0, 1).with_codec(crate::batch::Codec::None);
+        second
+            .push(RecordInput::new(
+                Bytes::from_static(&[0xbc, 0xb1, 0x97, 0x93]),
+                1_000,
+            ))
+            .unwrap();
+        let second = second.build().unwrap();
+        assert_eq!(BatchHeader::decode(&second).unwrap().crc32c, 0);
+        part.append_batch(second.clone()).unwrap();
+        drop(part);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let torn_at = 4080;
+        assert_eq!(intact.len(), torn_at + second.len());
+        let floor_at_one = crate::meta::PartitionMeta {
+            high_watermark: 1,
+            leader_epoch: 0,
+            leo_hint: 1,
+            committed_offset: Some(1),
+        };
+        let durabilities = [Durability::FsyncBatch, Durability::Os];
+
+        for durability in durabilities {
+            std::fs::write(&log, &intact).unwrap();
+            assert_eq!(overwrite_u32(&log, torn_at as u64 + RECORD_COUNT_AT, 0), 1);
+            crate::meta::write_meta(&dir, &floor_at_one).unwrap();
+            let before = std::fs::read(&log).unwrap();
+            match Partition::open(&dir, RollPolicy::default(), durability, 8) {
+                Ok(part) => panic!("{durability:?}: opened at {}", part.log_end_offset()),
+                Err(BusError::BatchOffsetsInvalid {
+                    base_offset: 1,
+                    record_count: 0,
+                    ..
+                }) => {}
+                Err(e) => panic!("{durability:?}: {e}"),
+            }
+            assert_eq!(std::fs::read(&log).unwrap(), before, "{durability:?}");
+            assert!(cut_files(&dir).is_empty(), "{durability:?}");
+        }
+
+        let mut torn = intact.clone();
+        torn[torn_at..4096].fill(0);
+        let mut forged = [0u8; BATCH_HEADER_LEN];
+        BatchHeader {
+            body_len: 0,
+            base_offset: 5,
+            record_count: 1,
+            last_offset_delta: 0,
+            base_timestamp_ms: 0,
+            magic_version: crate::batch::MAGIC_V1,
+            flags: 0,
+            producer_epoch: 0,
+            crc32c: 0,
+        }
+        .encode(&mut forged);
+        let tails: [(&str, Vec<u8>); 2] = [
+            ("torn header", torn.clone()),
+            (
+                "torn header, then a forged empty header",
+                [&torn[..], &forged[..]].concat(),
+            ),
+        ];
+        for durability in durabilities {
+            for (tear, damaged) in &tails {
+                let case = format!("{tear}, {durability:?}");
+                std::fs::write(&log, damaged).unwrap();
+                crate::meta::write_meta(&dir, &floor_at_one).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 1, "{case}");
+                assert_eq!(std::fs::read(&log).unwrap(), &intact[..torn_at], "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.cut_file_pos, torn_at as u64, "{case}");
+                assert_eq!(report.cut_offset, 1, "{case}");
+                let floor = if matches!(durability, Durability::Os) {
+                    0
+                } else {
+                    1
+                };
+                assert_eq!(report.durable_floor, floor, "{case}");
+                assert!(
+                    report.cause.contains("at least one record"),
+                    "{case}: {}",
+                    report.cause
+                );
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(
+                    std::fs::read(&side_file).unwrap(),
+                    &damaged[torn_at..],
+                    "{case}"
+                );
+                assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
+                assert!(report.search_complete, "{case}");
+                assert_eq!(served_offsets(&part), [0], "{case}");
+                let landed = part.append_batch(three_record_batch()).unwrap();
+                assert_eq!(landed.base_offset, 1, "{case}");
+                assert_eq!(landed.file_pos, torn_at as u64, "{case}");
+                drop(part);
+                std::fs::remove_file(&side_file).unwrap();
+            }
+        }
+    }
+
     /// The bytes recovery saved from a segment go with that segment,
     /// whether retention deletes it or a truncate drops it whole; what was
     /// saved from another segment stays, and does not disturb an open.
