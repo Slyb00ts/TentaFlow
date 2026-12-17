@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn same_key_is_isolated_across_organizations_through_flush_and_restore() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::db::migrations::run_ladder_up_to(&conn, 222);
+        crate::db::migrations::run_ladder_up_to(&conn, 226);
         conn.execute(
             "INSERT INTO addon_state (addon_id, state_key, value, updated_at) VALUES ('notes', 'key', ?1, 7)",
             [b"old".as_slice()],

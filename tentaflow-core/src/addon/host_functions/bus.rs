@@ -422,6 +422,57 @@ fn map_consume_error(e: &BusServiceError) -> AbiError {
     }
 }
 
+/// Counts one fetch of an addon's consumer, split by the topic of each record:
+/// a consumer may follow several topics, and a statistics key names one. A
+/// fetch that returned nothing, or failed, is counted under the topic when the
+/// consumer follows just one, and under `__other` when it follows several.
+fn record_pull_by_topic(
+    instance_id: &str,
+    org_id: &str,
+    group: &str,
+    topics: &[String],
+    work_us: Option<u64>,
+    fetched: &Result<crate::bus::FetchedBatch, crate::bus::BusServiceError>,
+) {
+    use crate::metrics::traffic::{record_pull, record_pull_topics, PulledTopic};
+    let only = match topics {
+        [only] => Some(only.as_str()),
+        _ => None,
+    };
+    match fetched {
+        Ok(batch) if !batch.records.is_empty() => {
+            let mut pulled: Vec<(&str, PulledTopic)> = Vec::new();
+            for record in &batch.records {
+                let at = match pulled.iter().position(|(topic, _)| *topic == record.topic) {
+                    Some(at) => at,
+                    None => {
+                        pulled.push((record.topic.as_str(), PulledTopic::default()));
+                        pulled.len() - 1
+                    }
+                };
+                pulled[at].1.add(record.payload.len() as u64);
+            }
+            record_pull_topics(instance_id, org_id, group, work_us, &pulled);
+        }
+        Ok(_) => record_pull(
+            instance_id,
+            org_id,
+            only,
+            group,
+            work_us,
+            Ok::<_, &crate::bus::BusServiceError>(std::iter::empty()),
+        ),
+        Err(e) => record_pull(
+            instance_id,
+            org_id,
+            only,
+            group,
+            work_us,
+            Err::<std::iter::Empty<u64>, _>(e),
+        ),
+    }
+}
+
 fn consumer_id_valid(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("busc_") {
         rest.len() == 36
@@ -813,7 +864,7 @@ pub fn bus_consume_next_v1(
 
     let addon_id = caller.data().addon_id.clone();
     let key = (addon_id, input.consumer_id.clone());
-    let (handle_arc, topics, in_use_flag) = {
+    let (handle_arc, topics, in_use_flag, instance_id) = {
         let map = consumers().lock();
         match map.get(&key) {
             Some(slot) => {
@@ -822,6 +873,7 @@ pub fn bus_consume_next_v1(
                     slot.handle.clone(),
                     slot.topics.clone(),
                     slot.in_use.clone(),
+                    slot.instance_id.clone(),
                 )
             }
             None => return AbiError::NotFound.as_i32(),
@@ -852,7 +904,17 @@ pub fn bus_consume_next_v1(
 
     let fetched = tokio::task::block_in_place(|| {
         let guard = handle_arc.blocking_lock();
-        guard.fetch(max_bytes, max_wait_ms)
+        let (fetched, work_us) =
+            crate::metrics::traffic::measure_pull(|| guard.fetch(max_bytes, max_wait_ms));
+        record_pull_by_topic(
+            &instance_id,
+            &guard.org_id,
+            &guard.group,
+            &topics,
+            work_us,
+            &fetched,
+        );
+        fetched
     });
 
     match fetched {

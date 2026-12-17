@@ -66,6 +66,7 @@ members = [
     "tentaflow-protocol/fuzz",
     "tentaflow-quantum",
     "tentaflow-richdoc",
+    "tentaflow-s3",
     "tentaflow-sdk-gen",
     "tentaflow-sdk-spec",
     "tentaflow-slam",
@@ -125,6 +126,7 @@ console_error_panic_hook = "0.1.7"
 console_log = "1"
 core-foundation = "0.10"
 crc32c = "0.6.8"
+crc-fast = "1.10.0"
 criterion = "0.8.2"
 crossbeam-channel = "0.5"
 csv = "1.3"
@@ -174,6 +176,7 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 hostname = "0.4.2"
 hound = "3.5"
+http = "1.4.2"
 http-body-util = "0.1.3"
 hyper = "1.10.1"
 hyper-util = "0.1.20"
@@ -258,6 +261,9 @@ rustfft = "6.2"
 rustls = {version = "0.23.40", default-features = false}
 rustls-native-certs = "0.8.3"
 rustls-pemfile = "2.1.3"
+# S3 protocol layer of tentaflow-s3 (plan LH01 §3.5): exact pin, s3s types stay
+# inside tentaflow-s3/src/service.
+s3s = {version = "=0.17.0", default-features = false}
 semver = "1.0.28"
 serde = "1.0.228"
 serde_bytes = "0.11"
@@ -288,6 +294,7 @@ tentaflow-codec-core = {path = "tentaflow-codec-core"}
 tentaflow-protocol = {path = "tentaflow-protocol"}
 tentaflow-quantum = {path = "tentaflow-quantum"}
 tentaflow-richdoc = {path = "tentaflow-richdoc"}
+tentaflow-s3 = {path = "tentaflow-s3"}
 tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
 tentaflow-transport = {path = "tentaflow-transport"}
@@ -298,8 +305,11 @@ tentaflow-zvec = {path = "tentaflow-zvec"}
 tentaflow-zvec-sys = {path = "tentaflow-zvec-sys"}
 tentanas-helper = {path = "tentanas-helper"}
 thiserror = "2.0.18"
+time = "0.3.53"
 tokenizers = {version = "0.23", default-features = false}
 tokio = "1.52.3"
+tokio-postgres = {version = "=0.7.19", default-features = false, features = ["runtime", "with-serde_json-1", "with-chrono-0_4"]}
+tokio-postgres-rustls = "=0.14.0"
 tokio-rustls = "0.26.4"
 tokio-stream = "0.1"
 tokio-tungstenite = "0.29.0"

@@ -190,7 +190,7 @@ fn unit_topic(topic: &str) -> &str {
     topic.strip_prefix(DLQ_TOPIC_PREFIX).unwrap_or(topic)
 }
 
-/// `true` for a topic the broker keeps for itself (`__bus.metrics`): it stays
+/// `true` for a topic the broker keeps for itself (`__bus.bridge-status`): it stays
 /// where it was created.
 pub(super) fn is_internal(unit: &str) -> bool {
     unit.starts_with("__")

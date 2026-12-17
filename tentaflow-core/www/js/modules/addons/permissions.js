@@ -82,8 +82,8 @@ async function loadAll() {
 
     permissions = (catalog.entries || []).map((p) => ({
       permissionId: p.permissionId,
-      displayName: p.displayName,
-      description: p.description,
+      displayName: localized('permission_name', p.permissionId, p.displayName),
+      description: localized('permission_desc', p.permissionId, p.description),
       risk: p.risk || 'low',
       sortOrder: p.sortOrder ?? 0,
     })).sort((a, b) => a.sortOrder - b.sortOrder);
@@ -417,6 +417,13 @@ function renderDefault(body) {
 }
 
 // --- Shared rendering helpers ----------------------------------------------
+/** A permission's text in the reader's language where the app has one; the manifest's own (English) otherwise. */
+export function localized(kind, permissionId, fallback) {
+  const key = `addon_permissions.${kind}.${String(permissionId).replace(/\./g, '_')}`;
+  const text = I18n.t(key);
+  return text && text !== key ? text : fallback;
+}
+
 function formatPermissionHeader(p) {
   const id = p.permissionId || '';
   const parts = id.split('.').pop() || id;

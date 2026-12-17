@@ -149,13 +149,16 @@ fn ensure_cursor_topic(
 }
 
 /// Creates a paused bridge and its key (no token, no rights) in one
-/// transaction.
+/// transaction, with the audit rows `(action, details)` of what the author
+/// decided with it (`decisions`): the record of a decision is there exactly
+/// when the bridge is.
 pub fn create_bridge(
     pool: &DbPool,
     instance_id: &str,
     org_id: &str,
     config: &BridgeConfig,
     actor: Actor<'_>,
+    decisions: &[(String, String)],
 ) -> Result<BridgeCreated, BridgeStoreError> {
     config.validate()?;
     let now = crate::bus::now_ms();
@@ -190,6 +193,7 @@ pub fn create_bridge(
         &key_name(&config.name),
         actor.user_id,
         actor.node_id,
+        decisions,
     )?;
     Ok(BridgeCreated {
         bridge_id: created.bridge_id,
@@ -199,7 +203,9 @@ pub fn create_bridge(
 
 /// Replaces the configuration (`name` and `kind` stay as created; `enabled` is
 /// not touched) while the stored row still carries `expected_updated_at_ms`, the
-/// `updated_at_ms` of the copy the caller edited.
+/// `updated_at_ms` of the copy the caller edited. `decisions` as for
+/// [`create_bridge`], in the transaction of the change.
+#[allow(clippy::too_many_arguments)]
 pub fn update_bridge(
     pool: &DbPool,
     instance_id: &str,
@@ -208,6 +214,7 @@ pub fn update_bridge(
     config: &BridgeConfig,
     expected_updated_at_ms: i64,
     actor: Actor<'_>,
+    decisions: &[(String, String)],
 ) -> Result<DbBusBridge, BridgeStoreError> {
     config.validate()?;
     let stored = get(pool, instance_id, org_id, bridge_id)?.ok_or(BridgeStoreError::NotFound)?;
@@ -247,6 +254,7 @@ pub fn update_bridge(
         &change,
         actor.user_id,
         actor.node_id,
+        decisions,
     )?)
 }
 
@@ -699,7 +707,8 @@ mod tests {
     fn a_bridge_key_can_never_get_a_token_and_no_token_matches_it() {
         let db = db();
         let cipher = cipher();
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
         let key = repository::get_api_key_by_uid(&db, &created.key_uid)
             .unwrap()
             .unwrap();
@@ -777,8 +786,9 @@ mod tests {
         topic(&db, INSTANCE, "orders.created");
         topic(&db, INSTANCE, "orders.paid");
         topic(&db, other_instance, "audit.log");
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
-        let bystander = create_bridge(&db, INSTANCE, ORG, &config("other"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
+        let bystander = create_bridge(&db, INSTANCE, ORG, &config("other"), actor(), &[]).unwrap();
         for (inst, t) in [
             (INSTANCE, "orders.created"),
             (INSTANCE, "orders.paid"),
@@ -905,8 +915,8 @@ mod tests {
     fn secrets_are_write_only_bound_to_their_row_and_cleared_by_tombstone() {
         let db = db();
         let cipher = cipher();
-        let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor()).unwrap();
-        let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor()).unwrap();
+        let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor(), &[]).unwrap();
+        let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor(), &[]).unwrap();
         secret_set(
             &db,
             &cipher,
@@ -1008,7 +1018,8 @@ mod tests {
     fn a_secret_never_appears_in_a_ledger_payload_or_the_audit_log() {
         let db = db();
         let cipher = cipher();
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
         secret_set(
             &db,
             &cipher,
@@ -1032,6 +1043,7 @@ mod tests {
             &config("plant-mqtt"),
             first_ms,
             actor(),
+            &[],
         )
         .unwrap();
         let row = get(&db, INSTANCE, ORG, &created.bridge_id)

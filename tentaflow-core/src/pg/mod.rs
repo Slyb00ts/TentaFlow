@@ -1,0 +1,285 @@
+// =============================================================================
+// File: pg/mod.rs - the PostgreSQL client every module of the core shares
+// =============================================================================
+// PLAN-TB05 section 3.15. One `connect` for the message journal of the
+// bridges (D2) and, later, the lakehouse modules: tokio-postgres over the
+// `ClientConfig` of `bus/bridge/tls.rs` (rustls with the `ring` provider, CA,
+// SPKI pin, TLS 1.2 floor, no "do not verify" switch).
+//
+//   * The address comes from `addr_guard` (the caller resolved the host once
+//     and checked every address). The connection goes to that address
+//     (`hostaddr`); the host NAME is what the TLS layer sends as SNI and
+//     verifies the certificate against (`verify-full`), or the `server_name`
+//     of the TLS settings.
+//   * With TLS the mode is `require`: the server must speak TLS, there is no
+//     fall back to plain text. Without TLS a `prod` node refuses to connect
+//     unless the administrator confirmed it (the same rule as every bridge:
+//     `dispatch/bus_bridge.rs`, `check_unencrypted_confirmed`).
+//   * SCRAM channel binding (SCRAM-SHA-256-PLUS) is on when the server offers
+//     it (`prefer`), or mandatory with `require_channel_binding`.
+//   * Every connect and every statement has a time limit (`lock_timeout` too,
+//     when the caller sets it: a statement that waits for a lock fails with
+//     SQLSTATE 55P03, a transient `lock_timeout`); failures come out
+//     as `DriverError` (`error.rs`), so the pumps' backoff applies as is.
+//   * One connection, no pool: the journal bridge keeps one per node.
+// =============================================================================
+
+mod error;
+
+use std::future::Future;
+use std::time::Duration;
+
+use tentaflow_protocol::environment::NodeEnvironment;
+use tokio::task::JoinHandle;
+use tokio_postgres::config::{ChannelBinding, SslMode, TargetSessionAttrs};
+use tokio_postgres::{Client, Config};
+use tokio_postgres_rustls::MakeRustlsConnect;
+
+use crate::bus::bridge::driver::{DriverError, ErrorClass, ResolvedHost};
+use crate::bus::bridge::model::BridgeSecret;
+use crate::bus::bridge::net;
+use crate::bus::bridge::tls::TlsBuilt;
+
+pub use error::{map_error, map_sqlstate};
+
+/// How long past the server-side `statement_timeout` the client waits, so the
+/// answer of the server (SQLSTATE 57014) normally arrives first.
+const QUERY_GRACE: Duration = Duration::from_secs(2);
+
+/// What `connect` needs. `hosts` are the addresses `addr_guard` approved.
+pub struct PgConnectOptions {
+    pub hosts: Vec<ResolvedHost>,
+    pub database: String,
+    pub user: String,
+    /// `None` for certificate login (mTLS) or a server that needs none.
+    pub password: Option<BridgeSecret>,
+    /// `None` means no encryption (see `allow_unencrypted`).
+    pub tls: Option<TlsBuilt>,
+    pub env: NodeEnvironment,
+    /// The administrator confirmed an unencrypted connection of a `prod` node.
+    pub allow_unencrypted: bool,
+    pub application_name: String,
+    /// The whole connect: TCP, TLS and login.
+    pub connect_timeout: Duration,
+    /// Each statement (also set on the session as `statement_timeout`).
+    pub query_timeout: Duration,
+    /// How long a statement waits for a lock (set on the session as
+    /// `lock_timeout`); `None` leaves the server's setting (no limit).
+    pub lock_timeout: Option<Duration>,
+    /// Start every transaction of the session read-only
+    /// (`default_transaction_read_only`), for a connection that only reads.
+    pub read_only: bool,
+    /// Refuse a server that is read-only (a standby): the journal must write.
+    pub require_read_write: bool,
+    /// Refuse a login without SCRAM-SHA-256-PLUS.
+    pub require_channel_binding: bool,
+}
+
+impl PgConnectOptions {
+    pub fn new(
+        hosts: Vec<ResolvedHost>,
+        database: impl Into<String>,
+        user: impl Into<String>,
+        env: NodeEnvironment,
+    ) -> Self {
+        Self {
+            hosts,
+            database: database.into(),
+            user: user.into(),
+            password: None,
+            tls: None,
+            env,
+            allow_unencrypted: false,
+            application_name: "tentaflow".to_string(),
+            connect_timeout: Duration::from_secs(10),
+            query_timeout: Duration::from_secs(30),
+            lock_timeout: None,
+            read_only: false,
+            require_read_write: false,
+            require_channel_binding: false,
+        }
+    }
+}
+
+/// One connection. Dropping it ends the connection task.
+pub struct PgConnection {
+    client: Client,
+    task: JoinHandle<()>,
+    query_timeout: Duration,
+    encrypted: bool,
+}
+
+impl PgConnection {
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// Whether the session runs over TLS.
+    pub fn is_encrypted(&self) -> bool {
+        self.encrypted
+    }
+
+    /// The connection is gone (the server closed it or the network failed).
+    pub fn is_closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
+    /// Runs a statement under the query time limit and maps its failure.
+    /// A timed out statement leaves the session in an unknown state: the
+    /// caller drops the connection (the error has class `Transient`).
+    pub async fn timed<T, F>(&self, statement: F) -> Result<T, DriverError>
+    where
+        F: Future<Output = Result<T, tokio_postgres::Error>>,
+    {
+        match tokio::time::timeout(self.query_timeout + QUERY_GRACE, statement).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(e)) => Err(map_error(&e)),
+            Err(_) => Err(DriverError::transient(
+                "timeout",
+                "the server did not answer in time",
+            )),
+        }
+    }
+
+    /// `SELECT 1` under the query time limit.
+    pub async fn ping(&self) -> Result<(), DriverError> {
+        self.timed(self.client.simple_query("SELECT 1"))
+            .await
+            .map(|_| ())
+    }
+}
+
+impl Drop for PgConnection {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Opens a connection to the first approved address that takes it. Of several
+/// failures the one that tells most is returned: a refused login, then a
+/// configuration error, then a transient one.
+pub async fn connect(options: &PgConnectOptions) -> Result<PgConnection, DriverError> {
+    if options.tls.is_none() && options.env == NodeEnvironment::Prod && !options.allow_unencrypted {
+        return Err(DriverError::config(
+            "tls_required",
+            "a prod node connects to PostgreSQL over TLS only (set up TLS or confirm the unencrypted connection)",
+        ));
+    }
+    let candidates = net::candidates(&options.hosts, false)
+        .map_err(|e| DriverError::config("address_not_allowed", e))?;
+    let mut worst: Option<DriverError> = None;
+    for (host, addr) in candidates {
+        match connect_one(options, &host, addr).await {
+            Ok(connection) => return Ok(connection),
+            Err(e) => {
+                if worst.as_ref().is_none_or(|w| rank(e.class) > rank(w.class)) {
+                    worst = Some(e);
+                }
+            }
+        }
+    }
+    Err(worst.unwrap_or_else(|| DriverError::config("address_not_allowed", "no address")))
+}
+
+fn rank(class: ErrorClass) -> u8 {
+    match class {
+        ErrorClass::Auth => 3,
+        ErrorClass::Config | ErrorClass::Unsupported => 2,
+        ErrorClass::Transient => 1,
+    }
+}
+
+async fn connect_one(
+    options: &PgConnectOptions,
+    host: &str,
+    addr: std::net::SocketAddr,
+) -> Result<PgConnection, DriverError> {
+    // The name the certificate is verified against and the SNI name: the
+    // `server_name` of the TLS settings, else the host of the bridge.
+    let name = options
+        .tls
+        .as_ref()
+        .and_then(|t| t.server_name.clone())
+        .unwrap_or_else(|| host.to_string());
+
+    let mut config = Config::new();
+    config
+        .host(&name)
+        .hostaddr(addr.ip())
+        .port(addr.port())
+        .user(&options.user)
+        .dbname(&options.database)
+        .application_name(&options.application_name)
+        .connect_timeout(options.connect_timeout)
+        .keepalives(true)
+        .keepalives_idle(Duration::from_secs(30))
+        .tcp_user_timeout(options.query_timeout + QUERY_GRACE)
+        .options(&session_options(options))
+        .channel_binding(if options.require_channel_binding {
+            ChannelBinding::Require
+        } else {
+            ChannelBinding::Prefer
+        });
+    if let Some(password) = &options.password {
+        config.password(password.expose());
+    }
+    if options.require_read_write {
+        config.target_session_attrs(TargetSessionAttrs::ReadWrite);
+    }
+
+    let attempt = async {
+        match &options.tls {
+            Some(built) => {
+                let client_config = built.config_for_name(&name).map_err(|_| {
+                    DriverError::config("tls_invalid", "the server name is not usable for TLS")
+                })?;
+                // `Require`: the server must speak TLS; never a plain fallback.
+                config.ssl_mode(SslMode::Require);
+                let tls = MakeRustlsConnect::new((*client_config).clone());
+                let (client, connection) = config.connect(tls).await.map_err(|e| map_error(&e))?;
+                Ok((client, spawn_driver(connection), true))
+            }
+            None => {
+                config.ssl_mode(SslMode::Disable);
+                let (client, connection) = config
+                    .connect(tokio_postgres::NoTls)
+                    .await
+                    .map_err(|e| map_error(&e))?;
+                Ok((client, spawn_driver(connection), false))
+            }
+        }
+    };
+    let (client, task, encrypted) = tokio::time::timeout(options.connect_timeout, attempt)
+        .await
+        .map_err(|_| DriverError::transient("timeout", "the server did not answer in time"))??;
+    Ok(PgConnection {
+        client,
+        task,
+        query_timeout: options.query_timeout,
+        encrypted,
+    })
+}
+
+/// The `options` of the startup message: the limits of the session.
+fn session_options(options: &PgConnectOptions) -> String {
+    let mut text = format!("-c statement_timeout={}", options.query_timeout.as_millis());
+    if let Some(limit) = options.lock_timeout {
+        text.push_str(&format!(" -c lock_timeout={}", limit.as_millis()));
+    }
+    if options.read_only {
+        text.push_str(" -c default_transaction_read_only=on");
+    }
+    text
+}
+
+fn spawn_driver<S, T>(connection: tokio_postgres::Connection<S, T>) -> JoinHandle<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            tracing::debug!(error = %e, "pg: the connection ended with an error");
+        }
+    })
+}

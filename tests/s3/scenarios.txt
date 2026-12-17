@@ -1,0 +1,81 @@
+# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5.).
+# A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
+# a listed id without a RESULT line is a FAIL (did not run).
+# `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
+# `<id> ONLY <server>[,<server>] <reason>` = judged only for those S3_SERVER
+# modes; for the others it is reported as BLOCKED with the mode and not run.
+
+# ---- G1 ceph/s3-tests (ratchet: s3tests-pass.txt, exclusions: s3tests-excluded.txt)
+g1.ratchet
+
+# ---- G2 general clients
+g2.boto3.https-default
+g2.boto3.https-when-required
+g2.boto3.http-default
+g2.boto3.http-when-required
+g2.awscli.cp-multipart
+g2.awscli.cp-when-required
+g2.awscli.cp-http
+g2.awscli.sync
+g2.awscli.presign
+g2.awscli.s3api-versioning
+g2.awscli.s3api-retention
+g2.awscli.s3api-legal-hold
+g2.rclone.copy
+g2.rclone.sync
+g2.rclone.check-download
+g2.rclone.lsf
+g2.s3cmd.put-get-ls-del
+g2.s3cmd.sync
+g2.s3cmd.info
+g2.mc.cp
+g2.mc.mirror
+g2.mc.ls
+g2.mc.share-download
+g2.mc.ls-versions
+g2.mc.version-enable
+g2.mc.retention
+g2.mc.legalhold
+
+# ---- G5 negative
+g5.bad-secret
+g5.unknown-key
+g5.stale-signature
+g5.expired-presign
+g5.anonymous-get
+g5.anonymous-put
+g5.double-authorization
+g5.foreign-bucket            ONLY tentaflow bucket ACL of the core (StaticPlatform allows every signed key)
+g5.disabled-key              ONLY tentaflow key lifecycle of the core
+g5.quota
+g5.object-lock
+g5.policy-deny
+g5.policy-malformed
+g5.public-access-block
+g5.policy-grant              ONLY tentaflow a bucket policy grants what the core's ACL does not (StaticPlatform allows every signed key)
+g5.sse-s3-default
+g5.sse-c
+g5.sts-session-policy
+g5.sts-bad-token
+g5.sts-no-chaining
+
+# ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
+g3.lakekeeper-warehouse
+g3.trino-write
+g3.trino-maintenance
+g3.spark-s3fileio-read
+g3.spark-merge-rewrite
+g3.trino-reads-spark
+g3.pyiceberg-read
+g3.pyiceberg-append
+g3.trino-reads-pyiceberg
+g3.spark-reads-pyiceberg
+g3.spark-s3a-read
+g3.spark-s3a-magic-committer
+# STS (S3-6): warehouse tfs3sts, engines without S3 keys, vended credentials
+g3.sts-warehouse
+g3.sts-trino-write
+g3.sts-spark-merge
+g3.sts-pyiceberg-append
+g3.sts-scope
+g3.sts-trino-reads

@@ -45,7 +45,7 @@ use crate::bus::instance::BusInstanceId;
 use crate::bus::replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ForwardAck,
     ForwardError, ForwardGroup, ForwardProducer, ForwardRecord, ForwardResult, ProduceForward,
-    ProduceForwardReply,
+    ProduceForwardReply, StatsQueryForward, StatsQueryReply,
 };
 use crate::bus::topics::RESERVED_PREFIX;
 use crate::bus::{
@@ -116,6 +116,13 @@ pub trait ForwardedPublishHandler: Send + Sync {
     fn publish_forwarded(&self, from: &str, request: ProduceForward) -> ProduceForwardReply;
     fn consume_forwarded(&self, from: &str, request: ConsumeForward) -> ConsumeForwardReply;
     fn commit_forwarded(&self, from: &str, request: CommitForward) -> CommitForwardReply;
+    /// Answers a console's question about this node's statistics (TB-05 S3).
+    /// Read-only. Defaulted to a refusal, so a handler that has no statistics
+    /// (a test double) needs nothing.
+    fn stats_query_forwarded(&self, from: &str, request: StatsQueryForward) -> StatsQueryReply {
+        let _ = (from, request);
+        crate::bus::replication::stats_forward::refusal("forwarding_disabled")
+    }
     /// Why leadership of `topic` must not be moved now, as a stable machine
     /// value (`consumer_group_paused`); `None` when it may. Asked of the
     /// leader before it runs a transfer, whoever asked for it: only the node
@@ -155,6 +162,14 @@ impl PublishSource<'_> {
             self,
             PublishSource::Local | PublishSource::LocalWithin { .. }
         )
+    }
+
+    /// Whether a call from this source is a publish this node accepted from its
+    /// caller, as the traffic statistics count it. Records handed to a leader
+    /// (`Forwarded`) and the local half of a call that was split
+    /// (`LocalOnly`) belong to the call of the node that took it in.
+    pub(in crate::bus) fn counts_call(self) -> bool {
+        self.may_forward()
     }
 
     /// The source of the quarantine copy a publish of this source makes into
@@ -456,6 +471,11 @@ pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
             vec![topic.clone(), direction.to_string()],
             vec![],
         ),
+        E::JournalRuleConcealsNothing { topic } => with(
+            "bus.journal_rule_conceals_nothing",
+            vec![topic.clone()],
+            vec![],
+        ),
         E::SchemaViolation {
             topic,
             subject,
@@ -603,6 +623,7 @@ pub(crate) fn error_from_wire(e: ForwardError) -> BusServiceError {
             topic: text(&e, 0),
             direction: static_str(&text(&e, 1)),
         },
+        "bus.journal_rule_conceals_nothing" => E::JournalRuleConcealsNothing { topic: text(&e, 0) },
         "bus.schema_violation" => E::SchemaViolation {
             topic: text(&e, 0),
             subject: text(&e, 1),
@@ -680,6 +701,10 @@ impl ForwardedPublishHandler for BusService {
 
     fn commit_forwarded(&self, from: &str, request: CommitForward) -> CommitForwardReply {
         self.run_forwarded_commit(from, request)
+    }
+
+    fn stats_query_forwarded(&self, from: &str, request: StatsQueryForward) -> StatsQueryReply {
+        self.run_forwarded_stats_query(from, request)
     }
 
     fn transfer_blocker(&self, org_id: &str, topic: &str) -> Option<String> {
@@ -1549,6 +1574,9 @@ mod tests {
             BusServiceError::KeyNeedsTopicWideRule {
                 topic: "orders".into(),
                 direction: "write",
+            },
+            BusServiceError::JournalRuleConcealsNothing {
+                topic: "orders".into(),
             },
             BusServiceError::SchemaViolation {
                 topic: "orders".into(),

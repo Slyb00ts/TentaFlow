@@ -79,19 +79,14 @@
 // relabeling (`host:port` of the target), and a metric shipping its own
 // `instance` label collides with that convention. See `collect_bus_metrics`
 // for how the per-instance rollups are built and `format_zabbix` for how the
-// label is rendered. OPERATIONAL IMPACT: the shipped `assets/zabbix-
-// template.xml` still declares one static `PROMETHEUS_PATTERN` dependent
-// item per bare metric name (no label filter) for backward compatibility -
-// with exactly zero or one instance running that keeps working exactly as
-// before (zero instances: item goes "not supported", no matching series,
-// instead of the old fabricated zero; one instance: single unambiguous
-// match). With two or more instances running, EVERY `tentaflow_bus_*`
-// dependent item in that template becomes ambiguous (multiple label
-// combinations match the same bare pattern) and Zabbix reports the item as
-// failing rather than picking one arbitrarily. Making the template itself
-// instance-aware (per-instance dependent items, which need Zabbix low-level
-// discovery keyed off the dynamic instance set) is not part of this change.
+// label is rendered. The shipped `assets/zabbix-template.xml` finds the
+// instances with a low-level discovery rule over the lines of
+// `tentaflow_bus_topic_count` (one per running instance, `{#BUS_INSTANCE}`
+// from the label) and declares every `tentaflow_bus_*` metric as an item
+// prototype `name[{#BUS_INSTANCE}]` whose `PROMETHEUS_PATTERN` reads only the
+// line of its instance (`name{bus_instance="{#BUS_INSTANCE}"}`).
 
+use crate::metrics::traffic::TrafficKind;
 use hyper::StatusCode;
 use subtle::ConstantTimeEq;
 use tracing::warn;
@@ -180,18 +175,113 @@ pub struct ExportedMetrics {
     /// Collab connections closed because their owed control frames
     /// exceeded the ledger (close 4009).
     pub collab_control_overflow_total: u64,
+    // ---- Traffic statistics (TB-05), of this node, last five minutes.
+    /// p95 of the time of a flow run, in microseconds; 0 when none ran.
+    pub flow_latency_p95_us: u64,
+    /// How many times a group of statistics keys began to spill into `__other`.
+    pub traffic_stats_overflowed_total: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
     // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
     // RUNNING instance) rather than 16 flat scalar fields. `pub(crate)`,
     // not `pub` like every other field here: it carries `BusMetricsRollup`,
-    // itself deliberately `pub(crate)` (see that type's own doc - it also
-    // backs the `__bus.metrics` wire payload and isn't a stabilized public
-    // type yet). Nothing outside this crate constructs or reads
+    // itself deliberately `pub(crate)` (it isn't a stabilized public type
+    // yet). Nothing outside this crate constructs or reads
     // `ExportedMetrics` today (`format_zabbix`/`handle_request` are its only
     // consumers), so this is a compile-time-checked "not part of any public
     // API surface" note, not a behavior change.
     pub(crate) bus_instances: Vec<(BusInstanceId, BusMetricsRollup)>,
+    /// "Magazyn danych": one rollup per S3 instance RUNNING on this node,
+    /// labeled `s3_instance="<id>"` like the bus samples (`collect_s3_metrics`).
+    pub(crate) s3_instances: Vec<(String, S3MetricsRollup)>,
+}
+
+/// The `tentaflow_s3_*` counters of one running S3 instance, since it started
+/// on this node (in memory, like the SLA counters).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct S3MetricsRollup {
+    pub requests_total: u64,
+    pub errors_4xx_total: u64,
+    pub errors_5xx_total: u64,
+    pub denied_total: u64,
+    pub bytes_in_total: u64,
+    pub bytes_out_total: u64,
+    pub request_duration_us_total: u64,
+    pub access_log_pending: u64,
+    pub access_log_refused_total: u64,
+    pub access_log_written_total: u64,
+    pub access_log_write_errors_total: u64,
+    pub quota_alerts_total: u64,
+}
+
+impl S3MetricsRollup {
+    /// The exported samples in their fixed order; the names are a contract
+    /// with `assets/zabbix-template.xml`.
+    fn values(&self) -> [(&'static str, u64); 12] {
+        [
+            ("tentaflow_s3_requests_total", self.requests_total),
+            ("tentaflow_s3_errors_4xx_total", self.errors_4xx_total),
+            ("tentaflow_s3_errors_5xx_total", self.errors_5xx_total),
+            ("tentaflow_s3_denied_total", self.denied_total),
+            ("tentaflow_s3_bytes_in_total", self.bytes_in_total),
+            ("tentaflow_s3_bytes_out_total", self.bytes_out_total),
+            (
+                "tentaflow_s3_request_duration_us_total",
+                self.request_duration_us_total,
+            ),
+            ("tentaflow_s3_access_log_pending", self.access_log_pending),
+            (
+                "tentaflow_s3_access_log_refused_total",
+                self.access_log_refused_total,
+            ),
+            (
+                "tentaflow_s3_access_log_written_total",
+                self.access_log_written_total,
+            ),
+            (
+                "tentaflow_s3_access_log_write_errors_total",
+                self.access_log_write_errors_total,
+            ),
+            ("tentaflow_s3_quota_alerts_total", self.quota_alerts_total),
+        ]
+    }
+}
+
+/// Counters of every S3 instance running on this node.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn collect_s3_metrics() -> Vec<(String, S3MetricsRollup)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut out: Vec<(String, S3MetricsRollup)> = crate::s3::all_running()
+        .into_iter()
+        .map(|(id, run)| {
+            let m = &run.platform.metrics;
+            let l = &run.log.counters;
+            (
+                id,
+                S3MetricsRollup {
+                    requests_total: m.requests.load(Relaxed),
+                    errors_4xx_total: m.errors_4xx.load(Relaxed),
+                    errors_5xx_total: m.errors_5xx.load(Relaxed),
+                    denied_total: m.denied.load(Relaxed),
+                    bytes_in_total: m.bytes_in.load(Relaxed),
+                    bytes_out_total: m.bytes_out.load(Relaxed),
+                    request_duration_us_total: m.duration_us.load(Relaxed),
+                    access_log_pending: l.pending.load(Relaxed) as u64,
+                    access_log_refused_total: l.refused.load(Relaxed),
+                    access_log_written_total: l.written.load(Relaxed),
+                    access_log_write_errors_total: l.write_errors.load(Relaxed),
+                    quota_alerts_total: m.quota_alerts.load(Relaxed),
+                },
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn collect_s3_metrics() -> Vec<(String, S3MetricsRollup)> {
+    Vec::new()
 }
 
 /// Aggregates the snapshot from live in-process state (`router_metrics`,
@@ -295,7 +385,13 @@ pub fn collect(
         addon_ui_outbox_reserve_exhausted_total: crate::addon::ui_session::reserve_exhausted_total(),
         addon_ui_retained_overflow_total: crate::addon::ui_session::retained_overflow_total(),
         collab_control_overflow_total: crate::collab::handles::control_overflow_total(),
+        flow_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Flow],
+            None,
+        ),
+        traffic_stats_overflowed_total: crate::metrics::traffic::recorder().overflowed_total(),
         bus_instances,
+        s3_instances: collect_s3_metrics(),
     }
 }
 
@@ -334,11 +430,8 @@ fn sum_gates(gates: &[(String, std::sync::Arc<crate::sla::ServiceGate>)]) -> Sla
 }
 
 /// Intermediate result of `collect_bus_metrics`, before being flattened into
-/// [`ExportedMetrics`]'s `bus_*` fields. Also reused verbatim (via
-/// `pub(crate)` + `Serialize`) as the record body for the `__bus.metrics`
-/// internal topic's 1s rollup (PLAN §8.4/M4 dogfooding) - see
-/// `bus::spawn_metrics_rollup_timer`.
-#[derive(Debug, Default, serde::Serialize)]
+/// [`ExportedMetrics`]'s `bus_*` fields.
+#[derive(Debug, Default)]
 pub(crate) struct BusMetricsRollup {
     publish_msgs_total: u64,
     publish_bytes_total: u64,
@@ -364,8 +457,12 @@ pub(crate) struct BusMetricsRollup {
     /// and the bridge counts as `idle`, which is neither running nor failing.
     /// Counters are monotonic for the life of the process, also across a
     /// removed route or a deleted bridge (`bus::bridge::metrics`).
-    #[serde(flatten)]
     bridges: crate::bus::bridge::metrics::BridgeMetrics,
+    /// p95 of the time of a publish / of a consume or pull read this node
+    /// counted for the instance in the last five minutes, in microseconds; 0
+    /// when it timed none.
+    publish_latency_p95_us: u64,
+    consume_latency_p95_us: u64,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -398,13 +495,8 @@ pub(crate) fn collect_bus_metrics(db: &DbPool) -> Vec<(BusInstanceId, BusMetrics
         .collect()
 }
 
-/// Single-instance rollup for a caller that already holds the engine -
-/// e.g. `BusService::publish_metrics_rollup` publishing its OWN instance's
-/// snapshot onto its own `__bus.metrics` topic (plan-app-platform §3.7:
-/// "`__bus.metrics` stays a per-instance internal topic - each engine
-/// publishes its own rollup into its own instance"). Shares every byte of
-/// logic with `collect_bus_metrics` (below) via this one function, so the
-/// two never drift.
+/// Single-instance rollup for a caller that already holds the engine.
+/// `collect_bus_metrics` (below) runs it once per running instance.
 pub(crate) fn collect_instance_bus_metrics(
     db: &DbPool,
     svc: &crate::bus::BusService,
@@ -426,6 +518,14 @@ pub(crate) fn collect_instance_bus_metrics(
         partition_count,
         disk_bytes,
         bridges: crate::bus::bridge::supervisor::bridge_metrics(svc.instance_id()),
+        publish_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Publish],
+            Some(svc.instance_id()),
+        ),
+        consume_latency_p95_us: crate::metrics::traffic::service::recent_p95_us(
+            &[TrafficKind::Consume, TrafficKind::Fetch],
+            Some(svc.instance_id()),
+        ),
         ..Default::default()
     };
 
@@ -732,9 +832,9 @@ fn push_float(lines: &mut Vec<(String, String)>, key: impl Into<String>, value: 
     }
 }
 
-/// Samples one running bus instance adds: the 16 engine metrics and the 14
-/// bridge aggregates.
-const BUS_METRICS_PER_INSTANCE: usize = 30;
+/// Samples one running bus instance adds: the 16 engine metrics, the 2 latency
+/// figures and the 14 bridge aggregates.
+const BUS_METRICS_PER_INSTANCE: usize = 32;
 
 /// Pushes one `tentaflow_bus_*` sample labeled `bus_instance="<id>"` (plan-
 /// app-platform §3.7) - `bus_instance`, never `instance`: Prometheus scrape
@@ -963,6 +1063,16 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         "tentaflow_collab_control_overflow_total",
         m.collab_control_overflow_total,
     );
+    push_int(
+        &mut lines,
+        "tentaflow_flow_latency_p95_us",
+        m.flow_latency_p95_us,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_traffic_stats_overflowed_total",
+        m.traffic_stats_overflowed_total,
+    );
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
@@ -1067,9 +1177,33 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             instance,
             rollup.throttled_total,
         );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_publish_latency_p95_us",
+            instance,
+            rollup.publish_latency_p95_us,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_consume_latency_p95_us",
+            instance,
+            rollup.consume_latency_p95_us,
+        );
         // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
         for (name, value) in bridge_metric_values(&rollup.bridges) {
             push_bus_metric(&mut lines, name, instance, value);
+        }
+    }
+
+    // "Magazyn danych": one set per S3 instance running on this node, labeled
+    // `s3_instance` for the same reason the bus uses `bus_instance`.
+    for (instance, rollup) in &m.s3_instances {
+        for (name, value) in rollup.values() {
+            push_int(
+                &mut lines,
+                format!("{name}{{s3_instance=\"{instance}\"}}"),
+                value,
+            );
         }
     }
 
@@ -1276,13 +1410,9 @@ mod tests {
     /// Every metric key `format_zabbix` can emit has a matching Zabbix item
     /// `<key>` in the shipped template (P3.4) - this is exactly the class of
     /// bug that shipped once already (P1.1): a template whose preprocessing
-    /// parameters silently matched nothing. The label suffix on a
-    /// `tentaflow_bus_*` sample (`{bus_instance="..."}`, plan-app-platform
-    /// §3.7) is stripped before comparison: the shipped template still
-    /// declares one static, label-less `PROMETHEUS_PATTERN` dependent item
-    /// per bus metric NAME (see the module header's operational-impact
-    /// note) - this test only guards the metric-name contract, not the
-    /// template's ability to disambiguate multiple running instances.
+    /// parameters silently matched nothing. A `tentaflow_bus_*` metric
+    /// (`{bus_instance="..."}`, plan-app-platform §3.7) is an item prototype
+    /// of the instance discovery, never a plain item.
     #[test]
     fn template_item_keys_match_format_zabbix_keys() {
         let all_present = ExportedMetrics {
@@ -1295,18 +1425,102 @@ mod tests {
             .map(|l| l.split(' ').next().unwrap().split('{').next().unwrap())
             .collect();
 
-        let template_keys = template_item_keys();
+        let template = template_parts();
+        assert!(
+            template
+                .items
+                .iter()
+                .all(|k| !k.starts_with("tentaflow_bus_")),
+            "a bus metric must be a prototype per instance"
+        );
         // The master (raw scrape) item's own key is not an exported metric.
-        let template_keys: std::collections::HashSet<&str> = template_keys
+        let template_keys: std::collections::HashSet<&str> = template
+            .items
             .iter()
             .map(String::as_str)
             .filter(|k| *k != "tentaflow_metrics_raw")
+            .chain(template.prototypes.iter().map(|(key, _)| {
+                key.strip_suffix("[{#BUS_INSTANCE}]")
+                    .expect("a prototype is keyed by its instance")
+            }))
             .collect();
 
         assert_eq!(
             emitted, template_keys,
             "format_zabbix keys and template dependent-item keys must match exactly"
         );
+    }
+
+    /// One scraped line: the metric name, its labels, the value.
+    fn sample(line: &str) -> (&str, std::collections::BTreeMap<&str, &str>, &str) {
+        let (key, value) = line.rsplit_once(' ').expect("key value");
+        let (name, labels) = key.split_once('{').unwrap_or((key, "}"));
+        let labels = labels
+            .strip_suffix('}')
+            .expect("closed labels")
+            .split(',')
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                let (k, v) = l.split_once('=').expect("label=value");
+                (k, v.trim_matches('"'))
+            })
+            .collect();
+        (name, labels, value)
+    }
+
+    /// TB-05 S4-fix W9: two bus instances with different figures are two sets
+    /// of items in Zabbix. The discovery finds both instances, and the item of
+    /// each instance reads exactly its own line.
+    #[test]
+    fn every_bus_instance_gets_its_own_items_from_the_template() {
+        let second = BusInstanceId::parse("tentabus-5e6f7a8b").expect("valid test instance id");
+        let rollup = |p95: u64| BusMetricsRollup {
+            publish_latency_p95_us: p95,
+            ..BusMetricsRollup::default()
+        };
+        let metrics = ExportedMetrics {
+            bus_instances: vec![
+                (sample_bus_instance_id(), rollup(1_200)),
+                (second.clone(), rollup(3_400)),
+            ],
+            ..zeroed_metrics()
+        };
+        let body = format_zabbix(&metrics);
+        let lines: Vec<_> = body.lines().map(sample).collect();
+        let template = template_parts();
+
+        assert_eq!(template.discovery_path, "$.labels.bus_instance");
+        let discovered: std::collections::BTreeSet<&str> = lines
+            .iter()
+            .filter(|(name, ..)| *name == template.discovery_pattern)
+            .map(|(_, labels, _)| labels["bus_instance"])
+            .collect();
+        let both = [sample_bus_instance_id().to_string(), second.to_string()];
+        assert_eq!(
+            discovered,
+            both.iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            "one discovered instance per running one"
+        );
+
+        for (instance, p95) in both.iter().zip(["1200", "3400"]) {
+            for (key, pattern) in &template.prototypes {
+                let line = format!("{} 0", pattern.replace("{#BUS_INSTANCE}", instance));
+                let (name, wanted, _) = sample(&line);
+                let found: Vec<&str> = lines
+                    .iter()
+                    .filter(|(n, labels, _)| {
+                        *n == name && wanted.iter().all(|(k, v)| labels.get(k) == Some(v))
+                    })
+                    .map(|(.., value)| *value)
+                    .collect();
+                assert_eq!(found.len(), 1, "{key} of {instance}: {found:?}");
+                if name == "tentaflow_bus_publish_latency_p95_us" {
+                    assert_eq!(found[0], p95, "{instance}");
+                }
+            }
+        }
     }
 
     fn zeroed_metrics() -> ExportedMetrics {
@@ -1352,6 +1566,8 @@ mod tests {
             addon_ui_outbox_reserve_exhausted_total: 0,
             addon_ui_retained_overflow_total: 0,
             collab_control_overflow_total: 0,
+            flow_latency_p95_us: 0,
+            traffic_stats_overflowed_total: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so
@@ -1359,35 +1575,259 @@ mod tests {
             // instances would instead emit none of them at all (see
             // `format_zabbix_omits_bus_metrics_when_no_instance_is_running`).
             bus_instances: vec![(sample_bus_instance_id(), BusMetricsRollup::default())],
+            s3_instances: vec![("s3-00000000".to_string(), S3MetricsRollup::default())],
         }
     }
 
-    /// Extracts every `<key>...</key>` text value in the template (master +
-    /// dependent items alike - a set naturally collapses the master key's
-    /// repeated appearances inside each dependent item's `<master_item>`).
-    fn template_item_keys() -> std::collections::HashSet<String> {
+    /// What the template declares.
+    #[derive(Default)]
+    struct TemplateParts {
+        /// `<key>` of every plain item (the master item included).
+        items: std::collections::HashSet<String>,
+        /// `(key, PROMETHEUS_PATTERN)` of every item prototype.
+        prototypes: Vec<(String, String)>,
+        /// The `PROMETHEUS_TO_JSON` pattern of the discovery rule.
+        discovery_pattern: String,
+        /// The LLD path of `{#BUS_INSTANCE}`.
+        discovery_path: String,
+    }
+
+    fn template_parts() -> TemplateParts {
         use quick_xml::events::Event;
         use quick_xml::Reader;
 
         let xml = std::str::from_utf8(ZABBIX_TEMPLATE_XML).expect("template is utf8");
         let mut reader = Reader::from_str(xml);
         let mut buf = Vec::new();
-        let mut keys = std::collections::HashSet::new();
-        let mut in_key = false;
+        let mut path: Vec<String> = Vec::new();
+        let mut parts = TemplateParts::default();
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Eof) => break,
-                Ok(Event::Start(e)) if e.name().as_ref() == b"key" => in_key = true,
-                Ok(Event::End(e)) if e.name().as_ref() == b"key" => in_key = false,
-                Ok(Event::Text(t)) if in_key => {
-                    keys.insert(t.decode().expect("valid text").into_owned());
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    if name == "item_prototype" {
+                        parts.prototypes.push((String::new(), String::new()));
+                    }
+                    path.push(name);
+                }
+                Ok(Event::End(_)) => {
+                    path.pop();
+                }
+                Ok(Event::Text(t)) => {
+                    let text = t.decode().expect("valid text").into_owned();
+                    let at = path.join("/");
+                    let prototype = parts.prototypes.last_mut();
+                    if at.ends_with("/item/key") {
+                        parts.items.insert(text);
+                    } else if at.ends_with("/item_prototype/key") {
+                        prototype.expect("in a prototype").0 = text;
+                    } else if at
+                        .ends_with("/item_prototype/preprocessing/step/parameters/parameter")
+                    {
+                        let prototype = prototype.expect("in a prototype");
+                        if prototype.1.is_empty() {
+                            prototype.1 = text;
+                        }
+                    } else if at
+                        .ends_with("/discovery_rule/preprocessing/step/parameters/parameter")
+                    {
+                        parts.discovery_pattern = text;
+                    } else if at.ends_with("/lld_macro_path/path") {
+                        parts.discovery_path = text;
+                    }
                 }
                 Err(e) => panic!("template xml parse error: {e}"),
                 _ => {}
             }
             buf.clear();
         }
-        keys
+        parts
+    }
+
+    /// The template declares the XML of Zabbix 6.0, so every constant in it
+    /// is one that version's import takes (`C60XmlValidator` of Zabbix 6.0):
+    /// an item type of 6.0 (`DEPENDENT`; the import refuses `DEPENDENT_ITEM`),
+    /// a discovery rule type, a preprocessing step, a value type,
+    /// `YES`/`NO` where no macro is taken, the uuids it wants and none it
+    /// refuses; and every dependent item and prototype names its master item.
+    #[test]
+    fn the_template_uses_only_constants_the_xml_of_zabbix_6_0_takes() {
+        use quick_xml::events::Event;
+        use quick_xml::Reader;
+
+        const ITEM_TYPES: &[&str] = &[
+            "ZABBIX_PASSIVE",
+            "TRAP",
+            "SIMPLE",
+            "INTERNAL",
+            "ZABBIX_ACTIVE",
+            "EXTERNAL",
+            "ODBC",
+            "IPMI",
+            "SSH",
+            "TELNET",
+            "CALCULATED",
+            "JMX",
+            "SNMP_TRAP",
+            "DEPENDENT",
+            "HTTP_AGENT",
+            "SNMP_AGENT",
+            "SCRIPT",
+        ];
+        const STEP_TYPES: &[&str] = &[
+            "MULTIPLIER",
+            "RTRIM",
+            "LTRIM",
+            "TRIM",
+            "REGEX",
+            "BOOL_TO_DECIMAL",
+            "OCTAL_TO_DECIMAL",
+            "HEX_TO_DECIMAL",
+            "SIMPLE_CHANGE",
+            "CHANGE_PER_SECOND",
+            "XMLPATH",
+            "JSONPATH",
+            "IN_RANGE",
+            "MATCHES_REGEX",
+            "NOT_MATCHES_REGEX",
+            "CHECK_JSON_ERROR",
+            "CHECK_XML_ERROR",
+            "CHECK_REGEX_ERROR",
+            "CHECK_NOT_SUPPORTED",
+            "DISCARD_UNCHANGED",
+            "DISCARD_UNCHANGED_HEARTBEAT",
+            "JAVASCRIPT",
+            "PROMETHEUS_PATTERN",
+            "PROMETHEUS_TO_JSON",
+            "CSV_TO_JSON",
+            "STR_REPLACE",
+            "XML_TO_JSON",
+        ];
+        const VALUE_TYPES: &[&str] = &["FLOAT", "CHAR", "LOG", "UNSIGNED", "TEXT"];
+        const NO_YES: &[&str] = &["NO", "YES"];
+        const MACRO_TYPES: &[&str] = &["TEXT", "SECRET_TEXT", "VAULT"];
+        const PRIORITIES: &[&str] = &[
+            "NOT_CLASSIFIED",
+            "INFO",
+            "WARNING",
+            "AVERAGE",
+            "HIGH",
+            "DISASTER",
+        ];
+        // An item, a prototype or a rule while it is open: its type and
+        // whether it names a master item.
+        struct Entry {
+            name: String,
+            kind: Option<String>,
+            master: bool,
+        }
+
+        let xml = std::str::from_utf8(ZABBIX_TEMPLATE_XML).expect("template is utf8");
+        let mut reader = Reader::from_str(xml);
+        let mut buf = Vec::new();
+        let mut path: Vec<String> = Vec::new();
+        let mut open: Vec<Entry> = Vec::new();
+        let (mut items, mut dependent) = (0usize, 0usize);
+        let mut group_uuids = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Eof) => break,
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    if matches!(name.as_str(), "item" | "item_prototype" | "discovery_rule") {
+                        open.push(Entry {
+                            name: name.clone(),
+                            kind: None,
+                            master: false,
+                        });
+                    }
+                    path.push(name);
+                }
+                Ok(Event::End(_)) => {
+                    let name = path.pop().unwrap_or_default();
+                    if matches!(name.as_str(), "item" | "item_prototype" | "discovery_rule") {
+                        let entry = open.pop().expect("an open entry");
+                        items += 1;
+                        match entry.kind.as_deref() {
+                            None => problems.push(format!("a {} without a type", entry.name)),
+                            Some("DEPENDENT") => {
+                                dependent += 1;
+                                if !entry.master {
+                                    problems.push(format!(
+                                        "a dependent {} without a master",
+                                        entry.name
+                                    ));
+                                }
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    let text = t.decode().expect("valid text").into_owned();
+                    let at = path.join("/");
+                    let leaf = path.last().map(String::as_str).unwrap_or_default();
+                    let parent = path
+                        .len()
+                        .checked_sub(2)
+                        .map(|i| path[i].as_str())
+                        .unwrap_or_default();
+                    let check = |allowed: &[&str], problems: &mut Vec<String>| {
+                        if !allowed.contains(&text.as_str()) {
+                            problems.push(format!("{at} = {text}"));
+                        }
+                    };
+                    match (parent, leaf) {
+                        ("zabbix_export", "version") => {
+                            assert_eq!(text, "6.0", "the template is for Zabbix 6.0")
+                        }
+                        ("item" | "item_prototype", "type") => {
+                            check(ITEM_TYPES, &mut problems);
+                            open.last_mut().expect("in an item").kind = Some(text.clone());
+                        }
+                        ("discovery_rule", "type") => {
+                            // The rule takes the item types but a calculated
+                            // and an SNMP trap one.
+                            if matches!(text.as_str(), "CALCULATED" | "SNMP_TRAP") {
+                                problems.push(format!("{at} = {text}"));
+                            }
+                            check(ITEM_TYPES, &mut problems);
+                            open.last_mut().expect("in a rule").kind = Some(text.clone());
+                        }
+                        ("master_item", "key") => {
+                            open.last_mut().expect("in an item").master = true;
+                        }
+                        ("step", "type") => check(STEP_TYPES, &mut problems),
+                        (_, "value_type") => check(VALUE_TYPES, &mut problems),
+                        (_, "verify_peer" | "verify_host" | "follow_redirects" | "allow_traps") => {
+                            check(NO_YES, &mut problems)
+                        }
+                        ("macro", "type") => check(MACRO_TYPES, &mut problems),
+                        ("trigger" | "trigger_prototype", "priority") => {
+                            check(PRIORITIES, &mut problems)
+                        }
+                        ("macro", "uuid") => problems.push(format!("{at}: 6.0 takes no uuid here")),
+                        (_, "uuid") => {
+                            if text.len() != 32 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+                                problems.push(format!("{at} = {text}"));
+                            }
+                            if at == "zabbix_export/groups/group/uuid" {
+                                group_uuids += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Err(e) => panic!("template xml parse error: {e}"),
+                _ => {}
+            }
+            buf.clear();
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+        assert!(dependent > 0 && items > dependent);
+        assert_eq!(group_uuids, 1, "6.0 wants the uuid of the template group");
     }
 
     #[test]

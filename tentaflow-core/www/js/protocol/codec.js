@@ -13369,7 +13369,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::BridgeCursorResetRequest (bus.bridge + org Admin) - moves the read position of an `in` route of a Kafka bridge, all its partitions at once. payload: { instanceId, bridgeId, routeId, to: 'earliest' | 'latest' | 'timestamp', atMs } (atMs, in ms, only with 'timestamp'). Answers { routeId, epoch, positions: [{ topic, partition, nextOffset, highWatermark, lastTsMs }] }. Refused with bus.bridge_cursor_unreachable when Kafka cannot be reached (nothing is moved). The status of the route then carries sourcePositions and cursorReset { atMs, userLabel, to }.
+   * BusPayload::BridgeCursorResetRequest (bus.bridge + org Admin) - moves the read position of an `in` route of a Kafka bridge, all its partitions at once. payload: { instanceId, bridgeId, routeId, to: 'earliest' | 'latest' | 'timestamp', atMs, preview } (atMs, in ms, only with 'timestamp'; preview = a dry run that writes nothing and answers epoch 0). Answers { routeId, epoch, positions: [{ topic, partition, nextOffset, highWatermark, lastTsMs }], previous: [the same shape: where the route read from before] }. Refused with bus.bridge_cursor_unreachable when Kafka cannot be reached (nothing is moved). The status of the route then carries sourcePositions and cursorReset { atMs, userLabel, to }.
    */
   busBridgeCursorResetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -13382,7 +13382,124 @@ export const encode = {
       encode._busBridgeRequired(payload, 'routeId'),
       to,
       to === 'timestamp' ? Number(atMs) : null,
+      Boolean(payload.preview),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogQueryRequest (bus.log in the instance matrix; an org Admin does not get it for free) - one page of the message journal of a bridge. payload: { instanceId, bridgeId, topic, fromMs, toMs, partition, offset, correlationId, key, payloadState, limit, direction: 'older' | 'newer', cursor, includeContent } - no range = the last hour; limit 0 = 25, at most 100; `key` is the key in clear (the server hashes it, nothing of it is stored or audited); `cursor` is the older/newer cursor of the previous answer (required for 'newer'); payloadState one of none, masked, full, truncated, omitted_binary, omitted_error (full: content the route stores with nothing hidden, masked or hashed). Rows of a topic the caller may not read are not returned; a key is searched among the rows written since the last rotation of the organisation's hash key. Answers { rows: [{ publishedAtMs, topic, generation, partition, offset, sourceId, loggedBy, nodeLabel, keyHash (hex), sizeBytes, contentType, schemaId, correlationId, traceId, producer, headers (JSON text), payloadState, content, contentHidden, contentCut }], older, newer (cursors; null = no further page that way), backend: 'postgres' | 'sqlite', nodesAnswered, nodesMissing: [{ nodeId, nodeLabel, reason }] (SQLite: a non-empty list means a partial answer; reason one of unsupported, unreachable, no_answer, refused, query_failed, key_unavailable, membership_unknown, rights_mismatch (the node answered rows the caller may not read here: its page is left out)), duplicatesRemoved, fromMs, toMs }. Refused with bus.log_environment_mismatch (the journal is of another environment than the node asked), bus.log_node_unsupported (an explicit forward to a node whose build does not vet the rows), bus.log_audit_failed (the browse could not be audited: no page), bus.log_rights_mismatch (PostgreSQL: every node answered rows the caller may not read here), bus.log_secret_unavailable (no node can open the password of the database), bus.log_key_unavailable (no node asked has the key that hashes message keys), bus.log_topic_denied (the topic filter names a topic the caller may not read), bus.log_timeout, bus.log_backend_error, bus.log_journal_config, bus.log_node_timeout, bus.log_not_a_journal, bus.log_invalid_query.
+   */
+  busLogQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogQueryRequest(encode._busInstanceId(payload), {
+      bridgeId: encode._busBridgeRequired(payload, 'bridgeId'),
+      topic: payload.topic,
+      fromMs: payload.fromMs ?? payload.from_ms,
+      toMs: payload.toMs ?? payload.to_ms,
+      partition: payload.partition,
+      offset: payload.offset,
+      correlationId: payload.correlationId ?? payload.correlation_id,
+      key: payload.key,
+      payloadState: payload.payloadState ?? payload.payload_state,
+      limit: payload.limit,
+      direction: payload.direction,
+      cursor: payload.cursor,
+      includeContent: payload.includeContent ?? payload.include_content,
+    });
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogExternalScriptRequest (bus.bridge + org Admin) - the SQL script a database administrator runs for a journal in `external` schema mode. payload: { instanceId, schema ('' = tentabus), table ('' = message_log), role }. Answers { script }. Changes nothing; works for a draft that is not saved yet.
+   */
+  busLogExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      payload.table,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogSourcesRequest - the journal bridges of the instance. payload: { instanceId,
+   * topic? }. Without a topic it needs bus.log; with one bus.bridge + org Admin, and each source
+   * then says in contentRule whether the topic's content may be stored: ok, needs_rule,
+   * conceals_nothing, key_refused or binary. Answers { sources: [{ bridgeId, name,
+   * backend: 'postgres' | 'sqlite', enabled, contentRule? }], readableTopics?, keySearchSinceMs? }:
+   * readableTopics only without a topic; keySearchSinceMs only while the organization has a hashing key.
+   */
+  busLogSourcesRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogSourcesRequest(encode._busInstanceId(payload), payload.topic);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsQueryRequest - traffic statistics of the whole cluster over a range.
+   * payload: { instanceId, fromMs, toMs, scope?: { kinds?, subjectPrefix?, nodes?, groupByNode?,
+   * series?, seriesOf?: [{ kind, subject }] } }. The answer's coveredFromMs is null when the
+   * whole range is kept, else where the kept rows of the range start (older ones are deleted).
+   */
+  busStatsQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsQueryRequest(
+      encode._busInstanceId(payload),
+      payload.scope,
+      payload.fromMs,
+      payload.toMs,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSubscribeRequest - a stream of `StatsEvent` chunks (use
+   * `ApiBinary.subscribe`; the node the browser is connected to only, it cannot be forwarded).
+   * payload: { instanceId, intervalMs? (1000-10000), overview?, live?: { scope?, windowMs? } }.
+   * Refused with bus.stats_too_many_live (the instance answers 8 different live questions at a
+   * time); ends with bus.stats_instance_gone (the instance stopped on this node) or
+   * bus.stats_membership_revoked (the caller left the organization).
+   */
+  busStatsSubscribeRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSubscribeRequest(encode._busInstanceId(payload), payload);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsExternalScriptRequest - the SQL of the shared statistics history for a
+   * database the node does not manage. payload: { instanceId, schema?, role }.
+   */
+  busStatsExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsGetRequest - where the traffic statistics are kept and how the
+   * sending to PostgreSQL goes (bus.admin + org.admin). payload: { instanceId }.
+   */
+  busStatsSettingsGetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsGetRequest(encode._busInstanceId(payload));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsSetRequest - saves them for every node (platform administrator).
+   * payload: { instanceId, enabled, storage, pgBridgeId?, minuteRetentionHours, hourRetentionDays }.
+   */
+  busStatsSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsSetRequest(encode._busInstanceId(payload), payload);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 };

@@ -171,16 +171,21 @@ test('the answers decode to the objects the dashboard reads, camelCase', { skip 
 test('the read-position move names the route and its target, and a time only with "timestamp"', { skip }, () => {
   assert.deepEqual(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'earliest' }).payload,
-    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'earliest', at_ms: null } },
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'earliest', at_ms: null, preview: false } },
   );
   assert.deepEqual(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1700000000000 }).payload,
-    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'timestamp', at_ms: 1700000000000 } },
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'timestamp', at_ms: 1700000000000, preview: false } },
   );
   // A time that does not belong to the target is not sent.
   assert.equal(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'latest', atMs: 5 }).payload.BridgeCursorResetRequest.at_ms,
     null,
+  );
+  // A dry run is a flag of the same request.
+  assert.equal(
+    sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'latest', preview: true }).payload.BridgeCursorResetRequest.preview,
+    true,
   );
   const send = (payload) => () => codec.encode.busBridgeCursorResetRequest(1, { instanceId: INSTANCE, ...payload });
   assert.throws(send({ routeId: 'r1', to: 'latest' }), /bridgeId/);
@@ -189,16 +194,61 @@ test('the read-position move names the route and its target, and a time only wit
   assert.throws(send({ bridgeId: 'b1', routeId: 'r1', to: 'timestamp' }), /atMs/);
 });
 
+test('the journal browser sends its filters, the key as { value } and a cursor in wire spelling', { skip }, () => {
+  const cursor = { publishedAtMs: 1700000000123, topic: 'orders', generation: 2, partition: 1, offset: 9, sourceId: INSTANCE };
+  assert.deepEqual(
+    sent('busLogQueryRequest', { instanceId: INSTANCE, bridgeId: 'b1' }).payload,
+    { LogQueryRequest: { bridge_id: 'b1', topic: null, from_ms: null, to_ms: null, partition: null, offset: null, correlation_id: null, key: null, payload_state: null, limit: 0, direction: 'older', cursor: null, include_content: false } },
+  );
+  assert.deepEqual(
+    sent('busLogQueryRequest', {
+      instanceId: INSTANCE, bridgeId: 'b1', topic: 'orders', fromMs: 1, toMs: 2, partition: 0, offset: 5, correlationId: 'c-1', key: 'RCP-48100', payloadState: 'masked', limit: 50, direction: 'newer', cursor, includeContent: true,
+    }).payload,
+    { LogQueryRequest: { bridge_id: 'b1', topic: 'orders', from_ms: 1, to_ms: 2, partition: 0, offset: 5, correlation_id: 'c-1', key: { value: 'RCP-48100' }, payload_state: 'masked', limit: 50, direction: 'newer', cursor: { published_at_ms: 1700000000123, topic: 'orders', generation: 2, partition: 1, offset: 9, source_id: INSTANCE }, include_content: true } },
+  );
+  assert.throws(() => codec.encode.busLogQueryRequest(1, { instanceId: INSTANCE }), /bridgeId/);
+  assert.deepEqual(
+    sent('busLogExternalScriptRequest', { instanceId: INSTANCE, role: 'tf_writer' }).payload,
+    { LogExternalScriptRequest: { schema: '', table: '', role: 'tf_writer' } },
+  );
+  assert.throws(() => codec.encode.busLogExternalScriptRequest(1, { instanceId: INSTANCE }), /role/);
+});
+
+test('the journal page decodes to camelCase with its cursors and the nodes that did not answer', { skip }, () => {
+  const decode = (payload) => wasm.decodeMessageBody(wasm.encodeBody('', 'BusBody', JSON.stringify({ instance_id: INSTANCE, payload }))).payload;
+  const page = decode({
+    LogQueryResponse: {
+      rows: [{ published_at_ms: 5, topic: 'orders', generation: 1, partition: 0, offset: 3, source_id: INSTANCE, logged_by: 'n1', node_label: 'Serwer A', key_hash: 'ab', size_bytes: 10, payload_state: 'omitted_binary', content_hidden: false, content_cut: false }],
+      older: { published_at_ms: 5, topic: 'orders', generation: 1, partition: 0, offset: 3, source_id: INSTANCE },
+      newer: null,
+      backend: 'sqlite',
+      nodes_answered: [{ node_id: 'n1', node_label: 'Serwer A' }],
+      nodes_missing: [{ node_id: 'n2', node_label: 'Serwer B' }],
+      duplicates_removed: 1,
+      from_ms: 1,
+      to_ms: 9,
+    },
+  }).LogQueryResponse;
+  assert.equal(page.rows[0].publishedAtMs, 5);
+  assert.equal(page.rows[0].payloadState, 'omitted_binary');
+  assert.equal(page.rows[0].nodeLabel, 'Serwer A');
+  assert.equal(page.older.sourceId, INSTANCE);
+  assert.equal(page.nodesMissing[0].nodeLabel, 'Serwer B');
+  assert.equal(page.duplicatesRemoved, 1);
+});
+
 test('the read-position answer and the status positions decode to camelCase', { skip }, () => {
   const decode = (payload) => wasm.decodeMessageBody(wasm.encodeBody('', 'BusBody', JSON.stringify({ instance_id: INSTANCE, payload }))).payload;
   const moved = decode({
     BridgeCursorResetResponse: {
       route_id: 'r1', epoch: 3, positions: [{ topic: 'orders', partition: 2, next_offset: 40, high_watermark: 90, last_ts_ms: 7 }],
+      previous: [{ topic: 'orders', partition: 2, next_offset: 10, high_watermark: 90, last_ts_ms: 3 }],
     },
   }).BridgeCursorResetResponse;
   assert.equal(moved.routeId, 'r1');
   assert.equal(moved.epoch, 3);
   assert.deepEqual(moved.positions[0], { topic: 'orders', partition: 2, nextOffset: 40, highWatermark: 90, lastTsMs: 7 });
+  assert.equal(moved.previous[0].nextOffset, 10);
 
   const route = {
     route_id: 'r1', direction: 'in', topic: 't', state: 'running', since_ms: 1, lag: 50, msgs: 0, bytes: 0, errors: 0, rejected: 0,

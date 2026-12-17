@@ -37,6 +37,7 @@ use serde_json::{json, Map, Value};
 use tentaflow_core::auth::actor::ActorKind;
 use tentaflow_core::bus::bridge::amqp::AmqpDriverFactory;
 use tentaflow_core::bus::bridge::backoff::SystemClock;
+use tentaflow_core::bus::bridge::journal::JournalDriverFactory;
 use tentaflow_core::bus::bridge::kafka::KafkaDriverFactory;
 use tentaflow_core::bus::bridge::model::{
     BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection,
@@ -246,6 +247,11 @@ impl Toxiproxy {
     /// The proxy in front of the PROXIED listener of the Kafka test broker.
     pub fn kafka(b: &KafkaBrokers) -> Self {
         Self::for_proxy(b.toxiproxy_api.clone(), "kafka")
+    }
+
+    /// The proxy in front of the PostgreSQL server of the message journal.
+    pub fn postgres(api: Option<String>) -> Self {
+        Self::for_proxy(api, "postgres")
     }
 
     fn for_proxy(api: Option<String>, proxy: &'static str) -> Self {
@@ -774,9 +780,15 @@ impl Rig {
             limits: def.limits.as_object().cloned(),
             routes,
         };
-        let created =
-            store::create_bridge(&self.db, &self.instance, &self.org, &config, self.actor())
-                .expect("create bridge");
+        let created = store::create_bridge(
+            &self.db,
+            &self.instance,
+            &self.org,
+            &config,
+            self.actor(),
+            &[],
+        )
+        .expect("create bridge");
         for (name, value) in &def.secrets {
             store::secret_set(
                 &self.db,
@@ -827,6 +839,7 @@ impl Rig {
             &config,
             row.updated_at_ms,
             self.actor(),
+            &[],
         )
         .expect("update the bridge");
     }
@@ -874,6 +887,10 @@ impl Rig {
                 (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
                 (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
                 (BridgeKind::Kafka, Arc::new(kafka)),
+                (
+                    BridgeKind::MessageLog,
+                    Arc::new(JournalDriverFactory::new()),
+                ),
             ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),
@@ -954,6 +971,18 @@ impl RouteDef {
         }
     }
 
+    /// TentaBus `topic` to a message journal, in the metadata mode.
+    pub fn journal_out(topic: &str) -> Self {
+        Self {
+            direction: RouteDirection::Out,
+            topic: topic.to_string(),
+            external: json!({"content_mode": "metadata"}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+
     pub fn mapping(mut self, mapping: Value) -> Self {
         self.mapping = mapping;
         self
@@ -1012,6 +1041,33 @@ impl BridgeDef {
             limits: Value::Null,
             routes: Vec::new(),
             secrets: Vec::new(),
+        }
+    }
+
+    /// A message journal in the PostgreSQL at `host_port` (a name the server
+    /// certificate carries), managed schema `schema`, login `user`.
+    pub fn message_log_pg(
+        name: &str,
+        host_port: &str,
+        database: &str,
+        schema: &str,
+        user: &str,
+        pass: &str,
+        ca_pem: &str,
+    ) -> Self {
+        Self {
+            kind: BridgeKind::MessageLog,
+            name: name.to_string(),
+            endpoint: json!({
+                "backend": "postgres", "hosts": [host_port], "database": database,
+                "schema": schema, "table": "message_log", "schema_mode": "managed",
+                "retention_days": 30,
+            }),
+            tls: json!({"mode": "server", "ca_pem": ca_pem}),
+            auth: json!({"mechanism": "scram_sha_256", "username": user}),
+            limits: Value::Null,
+            routes: Vec::new(),
+            secrets: vec![("password".to_string(), pass.to_string())],
         }
     }
 
@@ -2725,8 +2781,8 @@ impl KafkaBrokers {
             .expect("partition client");
         let records: Vec<rskafka::record::Record> = numbers
             .map(|n| rskafka::record::Record {
-                key: Some(b"k".to_vec()),
-                value: Some(payload(partition as u32, n, size).to_vec()),
+                key: Some(Bytes::from_static(b"k")),
+                value: Some(payload(partition as u32, n, size)),
                 headers: BTreeMap::new(),
                 timestamp: rskafka::chrono::Utc::now(),
             })
@@ -2742,16 +2798,54 @@ impl KafkaBrokers {
     /// Deletes the records of a partition before `offset` (the retention of a
     /// broker that passed them), with `kafka-delete-records`.
     pub fn delete_records_before(&self, topic: &str, partition: i32, offset: i64) {
-        let file = std::env::temp_dir().join(format!("tf-delete-{}.json", uuid::Uuid::new_v4()));
-        std::fs::write(
-            &file,
-            json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
-                .to_string(),
-        )
-        .expect("offsets file");
-        let args = vec!["--offset-json-file".to_string(), file.display().to_string()];
+        use std::io::Write;
+        use std::process::Stdio;
+        let offsets = json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
+            .to_string();
+        let name = format!("tf-delete-{}.json", uuid::Uuid::new_v4());
+        // The tool reads the file where it runs: on the host, or in the
+        // broker's container, where the file is written through its stdin.
+        let (path, in_container) = match (&self.bin, &self.container) {
+            (None, Some(container)) => {
+                let path = format!("/tmp/{name}");
+                let mut child = Command::new("docker")
+                    .args([
+                        "exec",
+                        "-i",
+                        container,
+                        "sh",
+                        "-c",
+                        &format!("cat > {path}"),
+                    ])
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .expect("write the offsets file in the container");
+                child
+                    .stdin
+                    .take()
+                    .expect("stdin")
+                    .write_all(offsets.as_bytes())
+                    .expect("offsets file");
+                assert!(child.wait().expect("wait").success(), "offsets file");
+                (path, true)
+            }
+            _ => {
+                let file = std::env::temp_dir().join(&name);
+                std::fs::write(&file, &offsets).expect("offsets file");
+                (file.display().to_string(), false)
+            }
+        };
+        let args = vec!["--offset-json-file".to_string(), path.clone()];
         self.tool("kafka-delete-records", &args, None);
-        let _ = std::fs::remove_file(file);
+        if in_container {
+            if let Some(container) = &self.container {
+                let _ = Command::new("docker")
+                    .args(["exec", container, "rm", "-f", &path])
+                    .output();
+            }
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// The names of the topics of the cluster.
@@ -2805,9 +2899,14 @@ impl KafkaBrokers {
                     records.push(KafkaRecord {
                         partition,
                         offset: fetched.offset,
-                        key: fetched.record.key,
-                        value: fetched.record.value.unwrap_or_default(),
-                        headers: fetched.record.headers,
+                        key: fetched.record.key.map(|key| key.to_vec()),
+                        value: fetched.record.value.unwrap_or_default().to_vec(),
+                        headers: fetched
+                            .record
+                            .headers
+                            .into_iter()
+                            .map(|(name, value)| (name, value.to_vec()))
+                            .collect(),
                     });
                 }
             }

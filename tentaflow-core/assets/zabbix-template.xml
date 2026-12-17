@@ -3,6 +3,7 @@
     <version>6.0</version>
     <groups>
         <group>
+            <uuid>a571c0d144b14fd4a87a9d9b2aa9fcd6</uuid>
             <name>Templates/Applications</name>
         </group>
     </groups>
@@ -11,7 +12,7 @@
             <uuid>ef7cecb08e974f55921c7a1b0465aeec</uuid>
             <template>TentaFlow Node</template>
             <name>TentaFlow Node</name>
-            <description>Per-node operational metrics exported by TentaFlow at GET /v1/metrics/zabbix (Authorization: Bearer &lt;monitoring_zabbix_token&gt;). One host per TentaFlow node -- this template does not aggregate mesh peers. Set {$TENTAFLOW.METRICS.URL} and {$TENTAFLOW.METRICS.TOKEN} on the host before enabling; review {$TENTAFLOW.METRICS.TLS_VERIFY} if the node uses its default self-signed per-installation certificate.</description>
+            <description>Per-node operational metrics exported by TentaFlow at GET /v1/metrics/zabbix (Authorization: Bearer &lt;monitoring_zabbix_token&gt;). One host per TentaFlow node -- this template does not aggregate mesh peers. Set {$TENTAFLOW.METRICS.URL} and {$TENTAFLOW.METRICS.TOKEN} on the host before enabling. The master item verifies the node&apos;s TLS certificate and host name: a node with its default self-signed per-installation certificate needs that certificate in the CA store of the Zabbix server (the XML format of Zabbix 6.0 takes only YES or NO for these two fields, not a macro).</description>
             <groups>
                 <group>
                     <name>Templates/Applications</name>
@@ -36,14 +37,14 @@
                     </headers>
                     <status_codes>200</status_codes>
                     <timeout>10s</timeout>
-                    <verify_peer>{$TENTAFLOW.METRICS.TLS_VERIFY}</verify_peer>
-                    <verify_host>{$TENTAFLOW.METRICS.TLS_VERIFY}</verify_host>
+                    <verify_peer>YES</verify_peer>
+                    <verify_host>YES</verify_host>
                     <description>Raw text/plain body of GET /v1/metrics/zabbix -- one &quot;key value&quot; pair per line (label-less Prometheus exposition). Every other item in this template is a dependent item that extracts one line via Prometheus-pattern preprocessing; this item itself is not meant to be graphed (history disabled).</description>
                 </item>
                 <item>
                     <uuid>e6f6ed8bcc1d468f9ded2ad4acb71052</uuid>
                     <name>CPU usage</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_cpu_usage_percent</key>
                     <history>7d</history>
                     <value_type>FLOAT</value_type>
@@ -65,7 +66,7 @@
                 <item>
                     <uuid>cd71e94fdbaa4c17a7878f7d2593a61a</uuid>
                     <name>CPU temperature</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_cpu_temperature_c</key>
                     <history>7d</history>
                     <value_type>FLOAT</value_type>
@@ -87,7 +88,7 @@
                 <item>
                     <uuid>8850635db55b45058a1180957621c547</uuid>
                     <name>Memory used</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_mem_used_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -109,7 +110,7 @@
                 <item>
                     <uuid>43fd409ad36c485da49ddef161ad907b</uuid>
                     <name>Memory total</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_mem_total_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -131,7 +132,7 @@
                 <item>
                     <uuid>5b425a0b9fb944ac92b9d5b17f81991c</uuid>
                     <name>Swap used</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_swap_used_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -153,7 +154,7 @@
                 <item>
                     <uuid>0c63e24d6d7d4d85bc6065b4dcf4c372</uuid>
                     <name>Swap total</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_swap_total_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -175,7 +176,7 @@
                 <item>
                     <uuid>e41e307bd87d4a6aa0f37dbd7d4d06cd</uuid>
                     <name>GPU count</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_gpu_count</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -196,7 +197,7 @@
                 <item>
                     <uuid>79209d52c8cf484baf3796e9ba0c42e4</uuid>
                     <name>GPU usage (average)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_gpu_usage_percent_avg</key>
                     <history>7d</history>
                     <value_type>FLOAT</value_type>
@@ -218,7 +219,7 @@
                 <item>
                     <uuid>2079120a367f44139ad269a6c7ce6c65</uuid>
                     <name>GPU VRAM used</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_gpu_vram_used_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -240,7 +241,7 @@
                 <item>
                     <uuid>fe56e36eba5a45ac900c434d5f239135</uuid>
                     <name>GPU VRAM total</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_gpu_vram_total_mb</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -262,7 +263,7 @@
                 <item>
                     <uuid>18137c76bbab4825b04bf54230a2ba87</uuid>
                     <name>Router requests (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_router_requests_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -283,7 +284,7 @@
                 <item>
                     <uuid>3f6b5502947148b0ac5595f9ac454da7</uuid>
                     <name>Router errors (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_router_errors_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -304,7 +305,7 @@
                 <item>
                     <uuid>846a2ae79e5c4f19858380fd1c482214</uuid>
                     <name>Router requests (active)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_router_requests_active</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -325,7 +326,7 @@
                 <item>
                     <uuid>6e00a526fb6548a9a40102a2bea911db</uuid>
                     <name>Router tokens/sec</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_router_tokens_per_second</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -346,7 +347,7 @@
                 <item>
                     <uuid>042fde0025874ff2916653a9d2c00983</uuid>
                     <name>Router input tokens/sec</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_router_input_tokens_per_second</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -367,7 +368,7 @@
                 <item>
                     <uuid>346bb912551641b386aab07ec552d423</uuid>
                     <name>Services (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_services_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -388,7 +389,7 @@
                 <item>
                     <uuid>2cf8083b63d84d8ca3786a3259168b9c</uuid>
                     <name>Services running</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_services_running</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -409,7 +410,7 @@
                 <item>
                     <uuid>f8ad9b534e64467fac1b889e15278df1</uuid>
                     <name>Services degraded</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_services_degraded</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -430,7 +431,7 @@
                 <item>
                     <uuid>02694f7084b440ea8b68100288e2cfb2</uuid>
                     <name>Services failed</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_services_failed</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -451,7 +452,7 @@
                 <item>
                     <uuid>15253396e17c405db97ef9ebf1771238</uuid>
                     <name>Services stopped</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_services_stopped</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -472,7 +473,7 @@
                 <item>
                     <uuid>a88c799bc72643cc9a05973c7c7aac0f</uuid>
                     <name>Flow executions (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_flows_executions_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -493,7 +494,7 @@
                 <item>
                     <uuid>b93e4e09575d4cfe967398b68dc7ff61</uuid>
                     <name>Flow executions running</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_flows_executions_running</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -514,7 +515,7 @@
                 <item>
                     <uuid>ce79390cea084421a31ca79ee3f54eb5</uuid>
                     <name>Flow executions completed</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_flows_executions_completed</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -535,7 +536,7 @@
                 <item>
                     <uuid>0b8c5e97ec044a5895b957d293e2f6ce</uuid>
                     <name>Flow executions error</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_flows_executions_error</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -556,7 +557,7 @@
                 <item>
                     <uuid>e56bc94484824b719ccf998f959c1260</uuid>
                     <name>Flow executions cancelled</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_flows_executions_cancelled</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -577,7 +578,7 @@
                 <item>
                     <uuid>ee407c9d34744c22b165219534c2dcfb</uuid>
                     <name>Mesh peers known</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_mesh_peers_known</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -598,7 +599,7 @@
                 <item>
                     <uuid>ceadd243033045ca8c37fd5f60f31315</uuid>
                     <name>Mesh peers connected</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_mesh_peers_connected</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -619,7 +620,7 @@
                 <item>
                     <uuid>bebf91acf4e343d5849d8b4e108aacbb</uuid>
                     <name>Filesystem total (TENTAFLOW_HOME mount)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_fs_total_bytes</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -641,7 +642,7 @@
                 <item>
                     <uuid>9f4ae9fa1ccb4a66a49c04c12e744231</uuid>
                     <name>Filesystem available (TENTAFLOW_HOME mount)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_fs_available_bytes</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -663,7 +664,7 @@
                 <item>
                     <uuid>5bbbc472331d4d019286fea14faf1332</uuid>
                     <name>Filesystem used (TENTAFLOW_HOME mount)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_fs_used_percent</key>
                     <history>7d</history>
                     <value_type>FLOAT</value_type>
@@ -685,7 +686,7 @@
                 <item>
                     <uuid>0241a4faace04f7ab6b3de7d39f7dbe0</uuid>
                     <name>System uptime</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_system_uptime_seconds</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -707,7 +708,7 @@
                 <item>
                     <uuid>10aca75d18cd4d1cb84553ec548474a2</uuid>
                     <name>SLA breaches open</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_sla_breaches_open</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -728,7 +729,7 @@
                 <item>
                     <uuid>ecd49dd79a754337b506b7ad15dee24a</uuid>
                     <name>SLA calls rejected (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_sla_rejected_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -749,7 +750,7 @@
                 <item>
                     <uuid>159990e879d646e6a7beeb18dddea408</uuid>
                     <name>SLA calls timed out (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_sla_timeouts_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -770,7 +771,7 @@
                 <item>
                     <uuid>00a0a975649f428fb080f961cc49dfae</uuid>
                     <name>SLA calls in flight</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_sla_inflight</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -789,9 +790,51 @@
                     </master_item>
                 </item>
                 <item>
+                    <uuid>a2c91ca45cd64d32961dbbb51c8c631f</uuid>
+                    <name>Flow run latency p95 (us, 5 min)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_flow_latency_p95_us</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_flow_latency_p95_us</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
+                    <uuid>af663971003e4da48392cdf3cee17ac9</uuid>
+                    <name>Traffic statistics key overflows (total)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_traffic_stats_overflowed_total</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_traffic_stats_overflowed_total</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
                     <uuid>91d5bf0d66b74c9f9fc0caebcdd80854</uuid>
                     <name>Addon audit rows waiting for the audit log</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_addon_audit_outbox_backlog</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -812,7 +855,7 @@
                 <item>
                     <uuid>bddd014facd040ffa431599b50f45248</uuid>
                     <name>Addon audit rows lost (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_addon_audit_lost_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -833,7 +876,7 @@
                 <item>
                     <uuid>b2e3b4514f9640838ee482dd74107363</uuid>
                     <name>Addon UI handler runs over budget (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_addon_ui_action_over_budget_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -854,7 +897,7 @@
                 <item>
                     <uuid>b395a28afd734e29abe31e3659b9223f</uuid>
                     <name>Addon UI connections closed: outbox reserve exhausted (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_addon_ui_outbox_reserve_exhausted_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -875,7 +918,7 @@
                 <item>
                     <uuid>e0302c7e48bb4135b9faaa10442c012d</uuid>
                     <name>Addon UI connections closed: retained answers overflow (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_addon_ui_retained_overflow_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -896,7 +939,7 @@
                 <item>
                     <uuid>3714c5a4f5754d9585dc170cc7cc82ae</uuid>
                     <name>Collab connections closed: control frame ledger overflow (total)</name>
-                    <type>DEPENDENT_ITEM</type>
+                    <type>DEPENDENT</type>
                     <key>tentaflow_collab_control_overflow_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
@@ -915,17 +958,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>5f37247bf5db45a79fb059a63e2f295d</uuid>
-                    <name>Bus publish messages (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_publish_msgs_total</key>
+                    <uuid>8395dd58b6d043bdb345763c5c671de0</uuid>
+                    <name>S3 requests</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_requests_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_publish_msgs_total</parameter>
+                                <parameter>tentaflow_s3_requests_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -936,18 +979,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>0e0b12d3bad74437a7c10e6716ffc793</uuid>
-                    <name>Bus publish bytes (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_publish_bytes_total</key>
+                    <uuid>1318e080c89f427eb565209d54044323</uuid>
+                    <name>S3 client errors (4xx)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_errors_4xx_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
-                    <units>B</units>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_publish_bytes_total</parameter>
+                                <parameter>tentaflow_s3_errors_4xx_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -958,17 +1000,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>324c2e361699432d8708b985d7d21f2c</uuid>
-                    <name>Bus consume messages (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_consume_msgs_total</key>
+                    <uuid>343384a54fa3414eb19cbc45ce18476a</uuid>
+                    <name>S3 server errors (5xx)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_errors_5xx_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_consume_msgs_total</parameter>
+                                <parameter>tentaflow_s3_errors_5xx_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -979,18 +1021,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>18980379fec84ca088fadf9ec44ab79b</uuid>
-                    <name>Bus engine fsync latency p99</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_fsync_p99_us</key>
+                    <uuid>6ca11054de454b76858a766642988dc2</uuid>
+                    <name>S3 requests denied by authorization</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_denied_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
-                    <units>us</units>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_fsync_p99_us</parameter>
+                                <parameter>tentaflow_s3_denied_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1001,18 +1042,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>91dca30a131842da9af2c8a48f332479</uuid>
-                    <name>Bus engine append latency p99</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_append_p99_us</key>
+                    <uuid>d2ac5c8a6e294d369763f3dc60e1a666</uuid>
+                    <name>S3 bytes received</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_bytes_in_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
-                    <units>us</units>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_append_p99_us</parameter>
+                                <parameter>tentaflow_s3_bytes_in_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1023,17 +1063,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>9503909b76dd476389666b22a02582aa</uuid>
-                    <name>Bus consumer lag (max)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_consumer_lag_max</key>
+                    <uuid>270e4619d1494a7da595ccb6040bf55c</uuid>
+                    <name>S3 bytes sent</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_bytes_out_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_consumer_lag_max</parameter>
+                                <parameter>tentaflow_s3_bytes_out_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1044,17 +1084,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>7d1d6e1d5e974e3ea989b79f110279c5</uuid>
-                    <name>Bus consumer lag (sum)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_consumer_lag_sum</key>
+                    <uuid>2bd7bb8bd43641d289926fe1e788a469</uuid>
+                    <name>S3 request time (microseconds, sum)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_request_duration_us_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_consumer_lag_sum</parameter>
+                                <parameter>tentaflow_s3_request_duration_us_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1065,17 +1105,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>a9b4e50a063a4bc3bc23e452e522e92b</uuid>
-                    <name>Bus DLQ depth</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_dlq_depth</key>
+                    <uuid>ca772f24c2394e2994c6e209b3534011</uuid>
+                    <name>S3 access log records waiting for the writer</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_access_log_pending</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_dlq_depth</parameter>
+                                <parameter>tentaflow_s3_access_log_pending</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1086,17 +1126,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>6ead195c70cc4740ab6da70b8c9ee5be</uuid>
-                    <name>Bus topic count</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_topic_count</key>
+                    <uuid>c07e23cbaac442e4a4b5e8a5661233e8</uuid>
+                    <name>S3 requests refused because the access log was full</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_access_log_refused_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_topic_count</parameter>
+                                <parameter>tentaflow_s3_access_log_refused_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1107,17 +1147,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>9f3d74774b404a9da99de114b9f0916c</uuid>
-                    <name>Bus partition count</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_partition_count</key>
+                    <uuid>e9cd876bced44304ae99b52e32ee4468</uuid>
+                    <name>S3 access log records written</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_access_log_written_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_partition_count</parameter>
+                                <parameter>tentaflow_s3_access_log_written_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1128,18 +1168,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>c9f95daaaa434371a5c8e136f2e42d89</uuid>
-                    <name>Bus disk usage</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_disk_bytes</key>
+                    <uuid>4d6bfb01face485f83246b5aa95575f5</uuid>
+                    <name>S3 access log write errors</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_access_log_write_errors_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
-                    <units>B</units>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_disk_bytes</parameter>
+                                <parameter>tentaflow_s3_access_log_write_errors_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1150,400 +1189,17 @@
                     </master_item>
                 </item>
                 <item>
-                    <uuid>02908cf508844f10a747c7e890de2c6a</uuid>
-                    <name>Bus ISR size (min)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_isr_size_min</key>
+                    <uuid>f570cce0ad3d40c7aae9962a208982e6</uuid>
+                    <name>S3 quota thresholds crossed</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_s3_quota_alerts_total</key>
                     <history>7d</history>
                     <value_type>UNSIGNED</value_type>
                     <preprocessing>
                         <step>
                             <type>PROMETHEUS_PATTERN</type>
                             <parameters>
-                                <parameter>tentaflow_bus_isr_size_min</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>fc1bab9771894797891a6dfa9a0a3988</uuid>
-                    <name>Bus ISR shrink events (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_isr_shrink_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_isr_shrink_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>1f8ffe1c04be4155a6c4db0a0c3b3a93</uuid>
-                    <name>Bus leader epoch (max)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_leader_epoch_max</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_leader_epoch_max</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>569d541f4aa741598991acaea4773f52</uuid>
-                    <name>Bus replication lag (max)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_replication_lag_bytes_max</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <units>B</units>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_replication_lag_bytes_max</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>dc99ea67daaa41468b7996c76463e463</uuid>
-                    <name>Bus publish throttled (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_throttled_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_throttled_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>57bde4c7d5c54a0684ca3064944aba98</uuid>
-                    <name>Bus bridges configured</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridges_configured</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridges_configured</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>713dd0e1c28e4b8bbfbb7757a1130d4b</uuid>
-                    <name>Bus bridges running</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridges_running</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridges_running</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>24727bce24d94c8787e1218fac94d609</uuid>
-                    <name>Bus bridges failing (enabled, not running)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridges_failing</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridges_failing</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>b748956d6e264f91937f00b6f47643c4</uuid>
-                    <name>Bus bridge messages sent out (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_out_msgs_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_out_msgs_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>ec256cbc8aba40769a1ebe23fc05bb16</uuid>
-                    <name>Bus bridge messages received in (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_in_msgs_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_in_msgs_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>c269af337ed4408bb5edd9e4c9b53c53</uuid>
-                    <name>Bus bridge bytes sent out (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_out_bytes_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <units>B</units>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_out_bytes_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>869f5d961d794bbebc855d76356f9acc</uuid>
-                    <name>Bus bridge bytes received in (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_in_bytes_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <units>B</units>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_in_bytes_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>6419ebf41b6e403ba4022d20fa3b963c</uuid>
-                    <name>Bus bridge delivery errors (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_delivery_errors_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_delivery_errors_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>175257a78a804874a035741a6dd4a527</uuid>
-                    <name>Bus bridge reconnects (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_reconnects_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_reconnects_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>117e467f55284080b499b6e921b8cf99</uuid>
-                    <name>Bus bridge messages set aside as unprocessed (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_dlq_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_dlq_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>2f3af60c5dc040078fd174f301d7e966</uuid>
-                    <name>Bus bridge messages dropped by the loop guard (total)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_loop_dropped_total</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_loop_dropped_total</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>9ede7517b58c4a1dbe29c8f4ff468082</uuid>
-                    <name>Bus bridge out lag (max, records)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_out_lag_max</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_out_lag_max</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>22967e8186f145c4bd9b30831721a819</uuid>
-                    <name>Bus bridge out lag (max, age of oldest undelivered record)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_out_lag_seconds_max</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <units>s</units>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_out_lag_seconds_max</parameter>
-                                <parameter>value</parameter>
-                                <parameter/>
-                            </parameters>
-                        </step>
-                    </preprocessing>
-                    <master_item>
-                        <key>tentaflow_metrics_raw</key>
-                    </master_item>
-                </item>
-                <item>
-                    <uuid>2e5bd47ee0a14501915c58fa9fa12913</uuid>
-                    <name>Bus bridge in-flight bytes (in routes)</name>
-                    <type>DEPENDENT_ITEM</type>
-                    <key>tentaflow_bus_bridge_in_inflight_bytes</key>
-                    <history>7d</history>
-                    <value_type>UNSIGNED</value_type>
-                    <units>B</units>
-                    <preprocessing>
-                        <step>
-                            <type>PROMETHEUS_PATTERN</type>
-                            <parameters>
-                                <parameter>tentaflow_bus_bridge_in_inflight_bytes</parameter>
+                                <parameter>tentaflow_s3_quota_alerts_total</parameter>
                                 <parameter>value</parameter>
                                 <parameter/>
                             </parameters>
@@ -1554,36 +1210,738 @@
                     </master_item>
                 </item>
             </items>
+            <discovery_rules>
+                <discovery_rule>
+                    <uuid>8009d980d3c44306a748563927ee7356</uuid>
+                    <name>TentaBus instances</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_bus_instance_discovery</key>
+                    <lifetime>7d</lifetime>
+                    <description>One set of TentaBus items per bus instance running on this node. Every tentaflow_bus_* line of the scrape carries the label bus_instance=&quot;&lt;id&gt;&quot;; the instances are found from the lines of tentaflow_bus_topic_count (one per running instance), and each item prototype reads only the line of its instance.</description>
+                    <item_prototypes>
+                        <item_prototype>
+                            <uuid>6146e761596f4522854a4aca801b4733</uuid>
+                            <name>{#BUS_INSTANCE}: Bus publish latency p95 (us, 5 min)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_publish_latency_p95_us[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_publish_latency_p95_us{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>96b6aa8c32e1481fb5e8ce704a4f100a</uuid>
+                            <name>{#BUS_INSTANCE}: Bus consume latency p95 (us, 5 min)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_consume_latency_p95_us[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_consume_latency_p95_us{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>5ee430b3bff742289edd415b58651e73</uuid>
+                            <name>{#BUS_INSTANCE}: Bus publish messages (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_publish_msgs_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_publish_msgs_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>e74ee2fd60ad4019acd4b4797e1b86b0</uuid>
+                            <name>{#BUS_INSTANCE}: Bus publish bytes (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_publish_bytes_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_publish_bytes_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>ed709f74acd1462180a77b31eb2f2c7e</uuid>
+                            <name>{#BUS_INSTANCE}: Bus consume messages (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_consume_msgs_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_consume_msgs_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>579b95b42f7e4d4bad5e00327398a37d</uuid>
+                            <name>{#BUS_INSTANCE}: Bus engine fsync latency p99</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_fsync_p99_us[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>us</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_fsync_p99_us{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>343ba41297894ed9be83b606bf1361c7</uuid>
+                            <name>{#BUS_INSTANCE}: Bus engine append latency p99</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_append_p99_us[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>us</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_append_p99_us{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>9bb41ae1deb7470aabde345f343c74a2</uuid>
+                            <name>{#BUS_INSTANCE}: Bus consumer lag (max)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_consumer_lag_max[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_consumer_lag_max{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>3df7069ebfce427d9491990340437245</uuid>
+                            <name>{#BUS_INSTANCE}: Bus consumer lag (sum)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_consumer_lag_sum[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_consumer_lag_sum{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>4d4c9de101944ff0a46e94102555ce2b</uuid>
+                            <name>{#BUS_INSTANCE}: Bus DLQ depth</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_dlq_depth[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_dlq_depth{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>f34958439ba744de81d02d0fd7449292</uuid>
+                            <name>{#BUS_INSTANCE}: Bus topic count</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_topic_count[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_topic_count{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>289ec4813b9944ff8a8268d45a948059</uuid>
+                            <name>{#BUS_INSTANCE}: Bus partition count</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_partition_count[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_partition_count{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>7e7a1662b3264c2bb2231d3bec0c7097</uuid>
+                            <name>{#BUS_INSTANCE}: Bus disk usage</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_disk_bytes[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_disk_bytes{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>f93d4a5851ac45b29625332a92bd094a</uuid>
+                            <name>{#BUS_INSTANCE}: Bus ISR size (min)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_isr_size_min[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_isr_size_min{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>3792b57bc3b0457c89d9973511df2c5d</uuid>
+                            <name>{#BUS_INSTANCE}: Bus ISR shrink events (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_isr_shrink_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_isr_shrink_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>805f23fb1b774c2f98468e462cc1b256</uuid>
+                            <name>{#BUS_INSTANCE}: Bus leader epoch (max)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_leader_epoch_max[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_leader_epoch_max{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>ee540d4a8d4d42409adf09b57fe5642b</uuid>
+                            <name>{#BUS_INSTANCE}: Bus replication lag (max)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_replication_lag_bytes_max[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_replication_lag_bytes_max{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>e6c2f14cefd849bda67638a8c2e3cb5b</uuid>
+                            <name>{#BUS_INSTANCE}: Bus publish throttled (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_throttled_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_throttled_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>56b4ed88b10c47e3bd13ee9f1a5477de</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridges configured</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridges_configured[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridges_configured{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>2f26ab3e7e5d4ad09d2f39df82f3c0df</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridges running</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridges_running[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridges_running{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>655da9f579f04e8f9b8782b9719cd6b9</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridges failing (enabled, not running)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridges_failing[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridges_failing{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                            <trigger_prototypes>
+                                <trigger_prototype>
+                                    <uuid>7c8e39e09ffe4f489fd6651bc9eb2631</uuid>
+                                    <expression>min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],5m)&gt;0</expression>
+                                    <name>TentaBus {#BUS_INSTANCE}: bridge not running for more than 5 minutes</name>
+                                    <priority>HIGH</priority>
+                                    <description>At least one enabled bridge of the bus instance {#BUS_INSTANCE} on this node has not been running for 5 minutes (reconnecting, access refused, key disabled, waiting for replication, ...). A bridge that is switched off, or idle because another node runs it, does not count.</description>
+                                </trigger_prototype>
+                            </trigger_prototypes>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>1b342eb3ecbe4242a282b636da8542a0</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge messages sent out (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_out_msgs_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_out_msgs_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>548ff671590e4eeeab0bcbfe4d9daca4</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge messages received in (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_in_msgs_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_in_msgs_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>8e06e507408a44a6b7e7f9b94fd612e3</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge bytes sent out (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_out_bytes_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_out_bytes_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>5c13374678b346d09b11c76f0c5857f9</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge bytes received in (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_in_bytes_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_in_bytes_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>eee969c611b243868f40c3d99b521d09</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge delivery errors (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_delivery_errors_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_delivery_errors_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>d23628e42a9e4fcf870ea35eb6942cc7</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge reconnects (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_reconnects_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_reconnects_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>349a751bb8f14d6c8b46de6230c53c22</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge messages set aside as unprocessed (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_dlq_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_dlq_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>0be43094ae354da0979bc5ef58b1b830</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge messages dropped by the loop guard (total)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_loop_dropped_total[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_loop_dropped_total{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>4633eb8b3d034f3ba64b6b7974cfde84</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge out lag (max, records)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_out_lag_max[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_out_lag_max{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>88157b6ef4324093bd473b8386797b23</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge out lag (max, age of oldest undelivered record)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_out_lag_seconds_max[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>s</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_out_lag_seconds_max{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                        <item_prototype>
+                            <uuid>15dcd6b3617944a99c51ace47824b276</uuid>
+                            <name>{#BUS_INSTANCE}: Bus bridge in-flight bytes (in routes)</name>
+                            <type>DEPENDENT</type>
+                            <key>tentaflow_bus_bridge_in_inflight_bytes[{#BUS_INSTANCE}]</key>
+                            <history>7d</history>
+                            <value_type>UNSIGNED</value_type>
+                            <units>B</units>
+                            <preprocessing>
+                                <step>
+                                    <type>PROMETHEUS_PATTERN</type>
+                                    <parameters>
+                                        <parameter>tentaflow_bus_bridge_in_inflight_bytes{bus_instance="{#BUS_INSTANCE}"}</parameter>
+                                        <parameter>value</parameter>
+                                        <parameter/>
+                                    </parameters>
+                                </step>
+                            </preprocessing>
+                            <master_item>
+                                <key>tentaflow_metrics_raw</key>
+                            </master_item>
+                        </item_prototype>
+                    </item_prototypes>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <lld_macro_paths>
+                        <lld_macro_path>
+                            <lld_macro>{#BUS_INSTANCE}</lld_macro>
+                            <path>$.labels.bus_instance</path>
+                        </lld_macro_path>
+                    </lld_macro_paths>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_TO_JSON</type>
+                            <parameters>
+                                <parameter>tentaflow_bus_topic_count</parameter>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                </discovery_rule>
+            </discovery_rules>
             <macros>
                 <macro>
-                    <uuid>0e517652079644fca6da0e08b01951ff</uuid>
                     <macro>{$TENTAFLOW.METRICS.URL}</macro>
                     <value>https://tentaflow-node:8090/v1/metrics/zabbix</value>
                     <description>Full URL of the node&apos;s GET /v1/metrics/zabbix endpoint. One host per node -- do not point two hosts at the same URL.</description>
                 </macro>
                 <macro>
-                    <uuid>cdd3f2af13f14af9bc1b97a72394b484</uuid>
                     <macro>{$TENTAFLOW.METRICS.TOKEN}</macro>
                     <type>SECRET_TEXT</type>
                     <value></value>
                     <description>Value of the node&apos;s monitoring_zabbix_token setting. Not required for GET .../template (public, unauthenticated), only for GET .../zabbix (the metrics body).</description>
                 </macro>
-                <macro>
-                    <uuid>9b011c8ea0794f01afc760030884afa6</uuid>
-                    <macro>{$TENTAFLOW.METRICS.TLS_VERIFY}</macro>
-                    <value>YES</value>
-                    <description>Secure by default: YES verifies the node&apos;s TLS certificate (verify_peer/verify_host on the master item). TentaFlow nodes generate a self-signed per-installation certificate by default -- either import that certificate into Zabbix&apos;s trusted CA store, or set this macro to NO on this host ONLY after consciously accepting an unverified connection to that node.</description>
-                </macro>
             </macros>
         </template>
     </templates>
-    <triggers>
-        <trigger>
-            <uuid>ee8929abb5ba4aba8a3ddcbd09158e7f</uuid>
-            <expression>min(/TentaFlow Node/tentaflow_bus_bridges_failing,5m)&gt;0</expression>
-            <name>TentaBus bridge not running for more than 5 minutes</name>
-            <priority>HIGH</priority>
-            <description>At least one enabled TentaBus bridge on this node has not been running for 5 minutes (reconnecting, access refused, key disabled, waiting for replication, ...). A bridge that is switched off, or idle because another node runs it, does not count. With more than one bus instance on the node the item is ambiguous, see the note in services/metrics_export.</description>
-        </trigger>
-    </triggers>
 </zabbix_export>

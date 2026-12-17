@@ -1358,11 +1358,15 @@ platforms = []
         std::fs::write(tmp_dir.join("manifest.toml"), manifest_content)
             .expect("Nie udalo sie zapisac manifestu");
 
-        // Minimalny plik WASM (magic number + pusty modul)
-        let wasm_bytes: Vec<u8> = vec![
-            0x00, 0x61, 0x73, 0x6D, // magic: \0asm
-            0x01, 0x00, 0x00, 0x00, // wersja 1
-        ];
+        // An empty module carrying only the wire revision section that every
+        // uploaded addon needs.
+        const REV_SECTION: &[u8] = b"tentaflow.wire_rev";
+        let mut wasm_bytes: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
+        wasm_bytes.push(0x00);
+        wasm_bytes.push((1 + REV_SECTION.len() + 4) as u8);
+        wasm_bytes.push(REV_SECTION.len() as u8);
+        wasm_bytes.extend_from_slice(REV_SECTION);
+        wasm_bytes.extend_from_slice(&tentaflow_sdk_spec::ADDON_WIRE_REV.to_le_bytes());
         std::fs::write(tmp_dir.join("addon.wasm"), &wasm_bytes)
             .expect("Nie udalo sie zapisac WASM");
 

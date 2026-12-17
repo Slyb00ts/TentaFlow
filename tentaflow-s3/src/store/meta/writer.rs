@@ -1,0 +1,1392 @@
+//! The single writer of a bucket database (group commit, see `mod.rs`).
+
+use std::sync::{mpsc, Arc};
+
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use tokio::sync::oneshot;
+
+use super::{
+    cbor_de, cbor_ser, load_config, part_from_row, upload_from_row, DataRef, DeleteResult,
+    ObjectRecord, PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
+};
+use crate::error::{Error, Result};
+use crate::policy::StoredPolicy;
+use crate::store::cors::CorsConfig;
+use crate::store::events::{EventsConfig, Origin, Via};
+use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
+use crate::store::lock::{
+    lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
+    Versioning,
+};
+use crate::store::quota::Usage;
+use crate::store::security::{BucketEncryption, PublicAccessBlock};
+use crate::store::sse::SseRecord;
+use crate::store::volume::{now_ms, random_hex};
+
+const MAX_BATCH: usize = 256;
+
+/// A change of the bucket settings in `bucket_config`.
+#[derive(Debug, Clone)]
+pub enum ConfigChange {
+    /// PutBucketVersioning (`Enabled` or `Suspended`).
+    Versioning(Versioning),
+    /// A bucket created with Object Lock: versioning on, lock on, no default.
+    CreatedWithLock,
+    /// PutObjectLockConfiguration: turns the lock on (versioning must be
+    /// enabled) and sets or clears the default retention.
+    ObjectLock(Option<DefaultRetention>),
+    /// PutBucketTagging / DeleteBucketTagging.
+    Tags(Option<Tags>),
+    /// PutBucketLifecycleConfiguration / DeleteBucketLifecycle (validated by
+    /// the caller).
+    Lifecycle(Option<LifecycleConfig>),
+    /// PutBucketCors / DeleteBucketCors (validated by the caller).
+    Cors(Option<CorsConfig>),
+    /// Object events; turning them off drops the undelivered ones.
+    Events(Option<EventsConfig>),
+    /// PutBucketEncryption / DeleteBucketEncryption, or the administrator's
+    /// opt-out.
+    Encryption(Option<BucketEncryption>),
+    /// PutBucketPolicy / DeleteBucketPolicy (validated by the caller).
+    Policy(Option<StoredPolicy>),
+    /// PutPublicAccessBlock / DeletePublicAccessBlock.
+    PublicAccessBlock(Option<PublicAccessBlock>),
+}
+
+/// One re-wrapped data key (KEK rotation, plan §7.6): the writer replaces it
+/// only while the row still names the old KEK, so a version deleted or
+/// rewritten meanwhile is left alone.
+#[derive(Debug, Clone)]
+pub enum Rewrap {
+    Version {
+        key: String,
+        seq: i64,
+        old_kek: String,
+        new_kek: String,
+        wrapped: Vec<u8>,
+    },
+    Upload {
+        upload_id: String,
+        old_kek: String,
+        sse: SseRecord,
+    },
+}
+
+/// One removal the lifecycle asks for. The writer checks again, inside the
+/// transaction, that the version is still in the state it was selected in
+/// and still due at `at` (the rule's clock); the lock check itself always
+/// runs on the wall clock.
+#[derive(Debug, Clone)]
+pub enum LifecycleTarget {
+    /// Expire the current version (a delete marker when versioned).
+    Current {
+        key: String,
+        seq: i64,
+        rule: Arc<LifecycleRule>,
+        at: i64,
+    },
+    /// Remove a noncurrent version for good.
+    Noncurrent {
+        key: String,
+        seq: i64,
+        rule: Arc<LifecycleRule>,
+        at: i64,
+    },
+    /// Remove a delete marker that is the only version of its key.
+    ExpiredMarker {
+        key: String,
+        seq: i64,
+        rule: Arc<LifecycleRule>,
+    },
+}
+
+pub(super) enum Op {
+    Put {
+        rec: ObjectRecord,
+        cond: WriteCond,
+        lock: LockRequest,
+        origin: Origin,
+    },
+    Delete {
+        key: String,
+        version_id: Option<String>,
+        bypass_governance: bool,
+        origin: Origin,
+    },
+    Lifecycle(LifecycleTarget),
+    /// Drops the outbox rows up to and including the sequence number.
+    AckEvents(i64),
+    /// `wal_checkpoint(TRUNCATE)`, outside any transaction (quiesce).
+    Checkpoint,
+    SetConfig(ConfigChange),
+    SetRetention {
+        key: String,
+        version_id: Option<String>,
+        retention: Option<Retention>,
+        bypass_governance: bool,
+    },
+    SetLegalHold {
+        key: String,
+        version_id: Option<String>,
+        on: bool,
+    },
+    SetTags {
+        key: String,
+        version_id: Option<String>,
+        tags: Tags,
+    },
+    CreateUpload(UploadRecord),
+    PutPart {
+        upload_id: String,
+        part: PartRecord,
+    },
+    BeginComplete {
+        upload_id: String,
+        key: String,
+    },
+    FinishComplete {
+        upload_id: String,
+        rec: ObjectRecord,
+        cond: WriteCond,
+        lock: LockRequest,
+        origin: Origin,
+    },
+    CancelComplete {
+        upload_id: String,
+    },
+    Abort {
+        upload_id: String,
+    },
+    /// Refuses with `BucketNotEmpty` while the bucket has any version (delete
+    /// markers and locked versions included) or an upload is being completed; otherwise every later operation fails with
+    /// `NoSuchBucket`. Open multipart uploads do not keep the bucket (as in
+    /// AWS and Ceph RGW): they go away with it. Checked inside the writer, so
+    /// no write can slip in between.
+    CloseIfEmpty,
+    /// Undoes `CloseIfEmpty` (the bucket could not be unregistered).
+    Reopen,
+    /// Replaces wrapped data keys after a KEK rotation; the result counts
+    /// the rows changed.
+    Rewrap(Vec<Rewrap>),
+}
+
+// Results live for one round trip through a oneshot channel; boxing buys nothing.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum OpResult {
+    Put(PutResult),
+    Deleted(DeleteResult),
+    Config(BucketConfig),
+    Retention(RetentionChange),
+    /// Version id of the version a metadata change applied to.
+    Version(String),
+    Path(Option<String>),
+    Upload(UploadRecord, Vec<PartRecord>),
+    Parts(Vec<PartRecord>),
+    Lifecycle(Option<DeleteResult>),
+    Count(u64),
+    Done,
+}
+
+pub(super) struct Job {
+    pub op: Op,
+    pub reply: oneshot::Sender<Result<OpResult>>,
+}
+
+/// Quota usage of a bucket: the bytes of every version plus the parts of
+/// incomplete uploads, and the number of versions.
+pub(super) fn read_usage(c: &Connection) -> Result<(u64, u64)> {
+    let (b, v): (i64, i64) = c.query_row(
+        "SELECT version_bytes + mpu_bytes, versions FROM stats WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((b.max(0) as u64, v.max(0) as u64))
+}
+
+fn checkpoint(conn: &Connection) -> Result<()> {
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        // A reader kept part of the WAL; the files are still consistent
+        // together (the WAL is replayed on open), only larger.
+        tracing::warn!("s3: WAL checkpoint could not truncate (readers active)");
+    }
+    Ok(())
+}
+
+pub(super) fn run(mut conn: Connection, rx: mpsc::Receiver<Job>, usage: Arc<Usage>) {
+    let mut last_seq: i64 = conn
+        .query_row("SELECT last_seq FROM stats WHERE id = 1", [], |r| r.get(0))
+        .unwrap_or(0);
+    let mut closed = false;
+    let mut pending: Option<Job> = None;
+    loop {
+        let first = match pending.take() {
+            Some(j) => j,
+            None => match rx.recv() {
+                Ok(j) => j,
+                Err(_) => break,
+            },
+        };
+        if matches!(first.op, Op::Checkpoint) {
+            let _ = first.reply.send(checkpoint(&conn).map(|_| OpResult::Done));
+            continue;
+        }
+        let mut batch = vec![first];
+        while batch.len() < MAX_BATCH {
+            match rx.try_recv() {
+                Ok(j) if matches!(j.op, Op::Checkpoint) => {
+                    pending = Some(j);
+                    break;
+                }
+                Ok(j) => batch.push(j),
+                Err(_) => break,
+            }
+        }
+        let seq_before = last_seq;
+        let closed_before = closed;
+        let outcome = apply_batch(&mut conn, &mut batch, &mut last_seq, &mut closed);
+        match outcome {
+            Ok((results, (bytes, objects))) => {
+                // Before the replies: a quota reservation is released only
+                // after the usage it turned into is visible.
+                usage.set(bytes, objects);
+                for (job, res) in batch.into_iter().zip(results) {
+                    let _ = job.reply.send(res);
+                }
+            }
+            Err(e) => {
+                last_seq = seq_before;
+                closed = closed_before;
+                let msg = e.to_string();
+                tracing::error!(error = %msg, "s3 bucket database commit failed");
+                for job in batch {
+                    let _ = job.reply.send(Err(Error::Internal(format!(
+                        "metadata commit failed: {msg}"
+                    ))));
+                }
+            }
+        }
+    }
+    // All senders gone: checkpoint so the WAL does not outlive the store.
+    let _ = conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+}
+
+/// Per-job results of a batch and the bucket usage (bytes, versions) after it.
+type BatchOutcome = (Vec<Result<OpResult>>, (u64, u64));
+
+fn apply_batch(
+    conn: &mut Connection,
+    batch: &mut [Job],
+    last_seq: &mut i64,
+    closed: &mut bool,
+) -> Result<BatchOutcome> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut results = Vec::with_capacity(batch.len());
+    for job in batch.iter_mut() {
+        tx.execute_batch("SAVEPOINT op")?;
+        let op = std::mem::replace(
+            &mut job.op,
+            Op::CancelComplete {
+                upload_id: String::new(),
+            },
+        );
+        let mut seq = *last_seq;
+        let r = match op {
+            Op::Reopen => {
+                *closed = false;
+                Ok(OpResult::Done)
+            }
+            _ if *closed => Err(Error::NoSuchBucket),
+            Op::CloseIfEmpty => {
+                let versions: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM versions)", [], |r| r.get(0))?;
+                let completing: i64 =
+                    tx.query_row("SELECT count(*) FROM uploads WHERE state <> 0", [], |r| {
+                        r.get(0)
+                    })?;
+                if versions || completing > 0 {
+                    Err(Error::BucketNotEmpty)
+                } else {
+                    *closed = true;
+                    Ok(OpResult::Done)
+                }
+            }
+            op => apply(&tx, op, &mut seq),
+        };
+        if r.is_ok() {
+            tx.execute_batch("RELEASE op")?;
+            *last_seq = seq;
+        } else {
+            tx.execute_batch("ROLLBACK TO op; RELEASE op")?;
+        }
+        results.push(r);
+    }
+    tx.execute("UPDATE stats SET last_seq = ?1 WHERE id = 1", [*last_seq])?;
+    let usage = read_usage(&tx)?;
+    tx.commit()?;
+    Ok((results, usage))
+}
+
+fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
+    let now = now_ms();
+    match op {
+        Op::Put {
+            rec,
+            cond,
+            lock,
+            origin,
+        } => put(tx, rec, &cond, &lock, &origin, seq, now).map(OpResult::Put),
+        Op::Delete {
+            key,
+            version_id,
+            bypass_governance,
+            origin,
+        } => delete(tx, &key, version_id, bypass_governance, &origin, seq, now)
+            .map(OpResult::Deleted),
+        Op::Lifecycle(target) => lifecycle(tx, target, seq, now).map(OpResult::Lifecycle),
+        Op::AckEvents(up_to) => {
+            tx.execute("DELETE FROM events WHERE seq <= ?1", [up_to])?;
+            Ok(OpResult::Done)
+        }
+        Op::Checkpoint => unreachable!("handled by run"),
+        Op::SetConfig(change) => set_config(tx, change).map(OpResult::Config),
+        Op::SetRetention {
+            key,
+            version_id,
+            retention,
+            bypass_governance,
+        } => set_retention(
+            tx,
+            &key,
+            version_id.as_deref(),
+            retention,
+            bypass_governance,
+            now,
+        )
+        .map(OpResult::Retention),
+        Op::SetLegalHold {
+            key,
+            version_id,
+            on,
+        } => {
+            require_lock_bucket(tx)?;
+            let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            read_lock(tx, &key, s)?;
+            tx.execute(
+                "UPDATE versions SET legal_hold = ?3 WHERE key = ?1 AND seq = ?2",
+                params![key, s, on as i64],
+            )?;
+            Ok(OpResult::Version(vid))
+        }
+        Op::SetTags {
+            key,
+            version_id,
+            tags,
+        } => {
+            let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            let blob = (!tags.is_empty()).then(|| cbor_ser(&tags));
+            tx.execute(
+                "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
+                params![key, s, blob],
+            )?;
+            Ok(OpResult::Version(vid))
+        }
+        Op::CloseIfEmpty | Op::Reopen => unreachable!("handled by apply_batch"),
+        Op::CreateUpload(up) => {
+            let lock = (!up.lock.is_empty()).then(|| cbor_ser(&up.lock));
+            let tags = (!up.tags.is_empty()).then(|| cbor_ser(&up.tags));
+            let sse = up.sse.as_ref().map(cbor_ser);
+            tx.execute(
+                "INSERT INTO uploads (upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, sse, state) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
+                params![up.upload_id, up.key, up.initiated_ms, cbor_ser(&up.meta), up.checksum_alg, up.checksum_type, lock, tags, sse],
+            )?;
+            Ok(OpResult::Done)
+        }
+        Op::Rewrap(items) => {
+            let mut n = 0u64;
+            for item in items {
+                n += match item {
+                    Rewrap::Version {
+                        key,
+                        seq,
+                        old_kek,
+                        new_kek,
+                        wrapped,
+                    } => tx.execute(
+                        "UPDATE versions SET sse_wrapped_dek = ?4, sse_kek_id = ?5 \
+                         WHERE key = ?1 AND seq = ?2 AND sse_mode = 'sse-s3' AND sse_kek_id = ?3",
+                        params![key, seq, old_kek, wrapped, new_kek],
+                    )? as u64,
+                    Rewrap::Upload {
+                        upload_id,
+                        old_kek,
+                        sse,
+                    } => {
+                        let cur: Option<Option<Vec<u8>>> = tx
+                            .query_row(
+                                "SELECT sse FROM uploads WHERE upload_id = ?1",
+                                [&upload_id],
+                                |r| r.get(0),
+                            )
+                            .optional()?;
+                        let still_old = cur
+                            .flatten()
+                            .and_then(|b| cbor_de::<SseRecord>(&b))
+                            .is_some_and(|r| r.kek_id.as_deref() == Some(old_kek.as_str()));
+                        if still_old {
+                            tx.execute(
+                                "UPDATE uploads SET sse = ?2 WHERE upload_id = ?1",
+                                params![upload_id, cbor_ser(&sse)],
+                            )? as u64
+                        } else {
+                            0
+                        }
+                    }
+                };
+            }
+            Ok(OpResult::Count(n))
+        }
+        Op::PutPart { upload_id, part } => {
+            upload_state(tx, &upload_id, 0)?;
+            let old: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT tmp_path, size FROM parts WHERE upload_id = ?1 AND part_number = ?2",
+                    params![upload_id, part.part_number],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            tx.execute(
+                "INSERT OR REPLACE INTO parts (upload_id, part_number, size, etag, checksum_value, tmp_path, uploaded_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    upload_id,
+                    part.part_number,
+                    part.size as i64,
+                    part.etag,
+                    part.checksum_value,
+                    part.file_name,
+                    part.uploaded_ms
+                ],
+            )?;
+            let delta = part.size as i64 - old.as_ref().map(|o| o.1).unwrap_or(0);
+            tx.execute(
+                "UPDATE stats SET mpu_bytes = mpu_bytes + ?1 WHERE id = 1",
+                [delta],
+            )?;
+            Ok(OpResult::Path(old.map(|o| o.0)))
+        }
+        Op::BeginComplete { upload_id, key } => {
+            let up = tx
+                .query_row(
+                    &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
+                    [&upload_id],
+                    |r| Ok((upload_from_row(r)?, r.get::<_, i64>(9)?)),
+                )
+                .optional()?;
+            let (up, state) = up.ok_or(Error::NoSuchUpload)?;
+            if up.key != key {
+                return Err(Error::NoSuchUpload);
+            }
+            if state != 0 {
+                return Err(Error::ConditionalRequestConflict(
+                    "upload is already being completed".into(),
+                ));
+            }
+            tx.execute(
+                "UPDATE uploads SET state = 1 WHERE upload_id = ?1",
+                [&upload_id],
+            )?;
+            let parts = list_parts(tx, &upload_id)?;
+            Ok(OpResult::Upload(up, parts))
+        }
+        Op::FinishComplete {
+            upload_id,
+            rec,
+            cond,
+            lock,
+            origin,
+        } => {
+            upload_state(tx, &upload_id, 1)?;
+            let r = put(tx, rec, &cond, &lock, &origin, seq, now)?;
+            remove_upload(tx, &upload_id)?;
+            Ok(OpResult::Put(r))
+        }
+        Op::CancelComplete { upload_id } => {
+            tx.execute(
+                "UPDATE uploads SET state = 0 WHERE upload_id = ?1",
+                [&upload_id],
+            )?;
+            Ok(OpResult::Done)
+        }
+        Op::Abort { upload_id } => {
+            upload_state(tx, &upload_id, 0)?;
+            let parts = list_parts(tx, &upload_id)?;
+            remove_upload(tx, &upload_id)?;
+            Ok(OpResult::Parts(parts))
+        }
+    }
+}
+
+fn upload_state(tx: &Transaction<'_>, upload_id: &str, want: i64) -> Result<()> {
+    let state: Option<i64> = tx
+        .query_row(
+            "SELECT state FROM uploads WHERE upload_id = ?1",
+            [upload_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match state {
+        None => Err(Error::NoSuchUpload),
+        Some(s) if s == want => Ok(()),
+        Some(_) => Err(Error::ConditionalRequestConflict(
+            "upload is being completed".into(),
+        )),
+    }
+}
+
+fn list_parts(tx: &Transaction<'_>, upload_id: &str) -> Result<Vec<PartRecord>> {
+    let mut st = tx.prepare_cached(
+        "SELECT part_number, size, etag, checksum_value, tmp_path, uploaded_ms FROM parts \
+         WHERE upload_id = ?1 ORDER BY part_number",
+    )?;
+    let rows = st.query_map([upload_id], part_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn remove_upload(tx: &Transaction<'_>, upload_id: &str) -> Result<()> {
+    let bytes: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(size), 0) FROM parts WHERE upload_id = ?1",
+        [upload_id],
+        |r| r.get(0),
+    )?;
+    tx.execute("DELETE FROM parts WHERE upload_id = ?1", [upload_id])?;
+    tx.execute("DELETE FROM uploads WHERE upload_id = ?1", [upload_id])?;
+    tx.execute(
+        "UPDATE stats SET mpu_bytes = mpu_bytes - ?1 WHERE id = 1",
+        [bytes],
+    )?;
+    Ok(())
+}
+
+fn check_cond(tx: &Transaction<'_>, key: &str, cond: &WriteCond) -> Result<()> {
+    if *cond == WriteCond::None {
+        return Ok(());
+    }
+    let cur: Option<Option<String>> = tx
+        .query_row("SELECT etag FROM current WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    match (cond, cur) {
+        (WriteCond::IfNoneMatchAny, Some(_)) => Err(Error::PreconditionFailed),
+        (WriteCond::IfMatch(_) | WriteCond::IfMatchAny, None) => Err(Error::NoSuchKey),
+        (WriteCond::IfMatch(want), Some(have)) if have.as_deref() != Some(want.as_str()) => {
+            Err(Error::PreconditionFailed)
+        }
+        (WriteCond::IfNoneMatch(e), Some(have)) if have.as_deref() == Some(e.as_str()) => {
+            Err(Error::PreconditionFailed)
+        }
+        _ => Ok(()),
+    }
+}
+
+// ------------------------------------------------------------ Object Lock
+
+/// The lock of one version. Columns that do not form a valid lock refuse
+/// every caller: a version is never treated as unlocked because its lock
+/// could not be read (plan §6.5, RS7; RustFS CVE-2026-73288).
+fn read_lock(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<Retention>, bool)> {
+    let refused = |what: String| {
+        tracing::error!(
+            key,
+            seq,
+            "s3: Object Lock metadata unreadable ({what}); refused"
+        );
+        Error::AccessDenied(
+            "The Object Lock metadata of this object version cannot be read; the version is kept."
+                .into(),
+        )
+    };
+    let cols = tx.query_row(
+        "SELECT lock_mode, lock_until_ms, legal_hold FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        },
+    );
+    let (mode, until, hold) = cols.map_err(|e| refused(e.to_string()))?;
+    lock_from_columns(mode, until, hold).map_err(refused)
+}
+
+/// The single check every removal and replacement of a version goes
+/// through, inside the transaction that removes it: DELETE of a version,
+/// DeleteObjects, an overwrite or delete of the `null` version, and the
+/// lifecycle (S3-5) through `Engine::delete_version`. A bucket is removed
+/// only when it holds no version at all (`CloseIfEmpty`).
+///
+/// Legal hold and an active COMPLIANCE retention always refuse; an active
+/// GOVERNANCE retention refuses unless `bypass` (the caller checked the
+/// permission and wrote the audit entry). Returns whether it was bypassed.
+fn ensure_removable(
+    tx: &Transaction<'_>,
+    key: &str,
+    seq: i64,
+    bypass: bool,
+    now: i64,
+) -> Result<bool> {
+    let (retention, hold) = read_lock(tx, key, seq)?;
+    if hold {
+        return Err(Error::AccessDenied(
+            "The object version is under legal hold.".into(),
+        ));
+    }
+    match retention.filter(|r| r.active(now)) {
+        None => Ok(false),
+        Some(r) if r.mode == LockMode::Compliance => Err(Error::AccessDenied(
+            "The object version is under COMPLIANCE retention.".into(),
+        )),
+        Some(_) if !bypass => Err(Error::AccessDenied(
+            "The object version is under GOVERNANCE retention.".into(),
+        )),
+        Some(_) => Ok(true),
+    }
+}
+
+fn require_lock_bucket(tx: &Transaction<'_>) -> Result<BucketConfig> {
+    let cfg = load_config(tx)?;
+    if !cfg.object_lock {
+        return Err(Error::InvalidRequest(
+            "Bucket is missing Object Lock Configuration".into(),
+        ));
+    }
+    Ok(cfg)
+}
+
+/// Retention and legal hold of a new version: the request, else the
+/// bucket's default retention.
+fn resolve_lock(
+    cfg: &BucketConfig,
+    lock: &LockRequest,
+    now: i64,
+) -> Result<(Option<Retention>, bool)> {
+    if !cfg.object_lock {
+        if !lock.is_empty() {
+            return Err(Error::InvalidRequest(
+                "Bucket is missing Object Lock Configuration".into(),
+            ));
+        }
+        return Ok((None, false));
+    }
+    let retention = match lock.retention {
+        Some(r) if !r.active(now) => {
+            return Err(Error::InvalidArgument(
+                "The retain until date must be in the future!".into(),
+            ))
+        }
+        Some(r) => Some(r),
+        None => cfg.default_retention.map(|d| d.retention_from(now)),
+    };
+    Ok((retention, lock.legal_hold.unwrap_or(false)))
+}
+
+fn set_retention(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<&str>,
+    new: Option<Retention>,
+    bypass: bool,
+    now: i64,
+) -> Result<RetentionChange> {
+    require_lock_bucket(tx)?;
+    let (s, vid) = target_version(tx, key, version_id)?;
+    let (old, _) = read_lock(tx, key, s)?;
+    if new.is_some_and(|n| !n.active(now)) {
+        return Err(Error::InvalidArgument(
+            "The retain until date must be in the future!".into(),
+        ));
+    }
+    let mut bypassed = false;
+    if let Some(o) = old.filter(|o| o.active(now)) {
+        // Only the same mode with the same or a later date keeps the lock.
+        let extends = new.is_some_and(|n| n.mode == o.mode && n.until_ms >= o.until_ms);
+        if !extends {
+            match o.mode {
+                LockMode::Compliance => {
+                    return Err(Error::AccessDenied(
+                        "A COMPLIANCE retention can only be extended.".into(),
+                    ))
+                }
+                LockMode::Governance if !bypass => {
+                    return Err(Error::AccessDenied(
+                        "Shortening, removing or changing a GOVERNANCE retention needs x-amz-bypass-governance-retention.".into(),
+                    ))
+                }
+                LockMode::Governance => bypassed = true,
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE versions SET lock_mode = ?3, lock_until_ms = ?4 WHERE key = ?1 AND seq = ?2",
+        params![
+            key,
+            s,
+            new.map(|n| n.mode.as_str()),
+            new.map(|n| n.until_ms)
+        ],
+    )?;
+    Ok(RetentionChange {
+        version_id: vid,
+        old,
+        new,
+        bypassed,
+    })
+}
+
+// ------------------------------------------------------------- versions
+
+/// Version ids carry their sequence number first (16 hex digits), so a
+/// `version-id-marker` resumes a listing without a lookup; the random rest
+/// keeps them unguessable.
+pub(crate) fn new_version_id(seq: i64) -> String {
+    format!("{seq:016x}{}", random_hex(8))
+}
+
+/// The version a request names, or the latest one: (seq, version id).
+fn target_version(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<&str>,
+) -> Result<(i64, String)> {
+    match version_id {
+        Some(v) => {
+            let row: Option<(i64, bool)> = tx
+                .query_row(
+                    "SELECT seq, is_delete_marker FROM versions WHERE key = ?1 AND version_id = ?2",
+                    params![key, v],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match row {
+                None => Err(Error::NoSuchVersion),
+                Some((_, true)) => Err(Error::DeleteMarker {
+                    version_id: v.to_string(),
+                    by_version: true,
+                }),
+                Some((s, false)) => Ok((s, v.to_string())),
+            }
+        }
+        None => {
+            let row: Option<(i64, String, bool)> = tx
+                .query_row(
+                    "SELECT seq, version_id, is_delete_marker FROM versions WHERE key = ?1 \
+                     ORDER BY seq DESC LIMIT 1",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            match row {
+                None => Err(Error::NoSuchKey),
+                Some((_, v, true)) => Err(Error::DeleteMarker {
+                    version_id: v,
+                    by_version: false,
+                }),
+                Some((s, v, false)) => Ok((s, v)),
+            }
+        }
+    }
+}
+
+fn insert_version(
+    tx: &Transaction<'_>,
+    rec: &ObjectRecord,
+    retention: Option<Retention>,
+    legal_hold: bool,
+) -> Result<()> {
+    let m = &rec.meta;
+    let (calg, cty, cval) = match &rec.checksum {
+        Some(c) => (
+            Some(c.algorithm.as_str()),
+            Some(c.checksum_type.as_str()),
+            Some(c.value.as_str()),
+        ),
+        None => (None, None, None),
+    };
+    let sse = rec.sse.as_ref();
+    tx.prepare_cached(
+        "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, etag, last_modified_ms, \
+         data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
+         expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
+         lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
+         sse_parts) \
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+    )?
+    .execute(params![
+        rec.key,
+        rec.seq,
+        rec.version_id,
+        rec.is_delete_marker as i64,
+        rec.size as i64,
+        (!rec.is_delete_marker).then_some(rec.etag.as_str()),
+        rec.last_modified_ms,
+        rec.data_id,
+        rec.segments.as_ref().map(cbor_ser),
+        m.content_type,
+        m.content_encoding,
+        m.content_disposition,
+        m.content_language,
+        m.cache_control,
+        m.expires,
+        if m.user_meta.is_empty() { None } else { Some(cbor_ser(&m.user_meta)) },
+        m.storage_class,
+        calg,
+        cty,
+        cval,
+        rec.part_checksums.as_ref().map(cbor_ser),
+        retention.map(|r| r.mode.as_str()),
+        retention.map(|r| r.until_ms),
+        legal_hold as i64,
+        (!rec.tags.is_empty()).then(|| cbor_ser(&rec.tags)),
+        sse.map(|e| e.mode.as_str()),
+        sse.map(|e| e.wrapped_dek.as_slice()),
+        sse.and_then(|e| e.kek_id.as_deref()),
+        sse.and_then(|e| e.key_check.as_deref()),
+        sse.and_then(|e| e.parts.as_ref()).map(cbor_ser),
+    ])?;
+    tx.prepare_cached(
+        "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
+    )?
+    .execute([rec.size as i64])?;
+    Ok(())
+}
+
+/// Deletes one version row (the caller ran `ensure_removable`); returns
+/// its data, if any, and its size.
+fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<DataRef>, u64)> {
+    let (data_id, mp, size): (Option<String>, bool, i64) = tx.query_row(
+        "SELECT data_id, segments IS NOT NULL, size FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    tx.execute(
+        "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
+    )?;
+    tx.prepare_cached(
+        "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
+    )?
+    .execute([size])?;
+    let data = data_id.map(|data_id| DataRef {
+        data_id,
+        multipart: mp,
+    });
+    Ok((data, size.max(0) as u64))
+}
+
+/// What removing the `null` version did.
+#[derive(Default)]
+struct NullRemoved {
+    existed: bool,
+    data: Option<DataRef>,
+    bytes: u64,
+    bypassed: bool,
+}
+
+/// Removes the `null` version of `key`, if any, through the lock check.
+fn remove_null(tx: &Transaction<'_>, key: &str, bypass: bool, now: i64) -> Result<NullRemoved> {
+    let seq: Option<i64> = tx
+        .query_row(
+            "SELECT seq FROM versions WHERE key = ?1 AND version_id = 'null'",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(seq) = seq else {
+        return Ok(NullRemoved::default());
+    };
+    let bypassed = ensure_removable(tx, key, seq, bypass, now)?;
+    let (data, bytes) = remove_version(tx, key, seq)?;
+    Ok(NullRemoved {
+        existed: true,
+        data,
+        bytes,
+        bypassed,
+    })
+}
+
+// --------------------------------------------------------------- events
+
+fn events_config(tx: &Transaction<'_>) -> Result<Option<EventsConfig>> {
+    let j: Option<String> =
+        tx.query_row("SELECT events FROM bucket_config WHERE id = 1", [], |r| {
+            r.get(0)
+        })?;
+    j.map(|j| {
+        serde_json::from_str(&j)
+            .map_err(|_| Error::Internal("bucket settings unreadable (events)".into()))
+    })
+    .transpose()
+}
+
+/// Adds an outbox row for a change, in its transaction, when the bucket
+/// reports this kind of event for this key.
+#[allow(clippy::too_many_arguments)]
+fn emit(
+    tx: &Transaction<'_>,
+    kind: &str,
+    key: &str,
+    version_id: &str,
+    size: u64,
+    etag: Option<&str>,
+    origin: &Origin,
+    now: i64,
+) -> Result<()> {
+    let Some(cfg) = events_config(tx)? else {
+        return Ok(());
+    };
+    if !cfg.wants(kind, key) {
+        return Ok(());
+    }
+    tx.prepare_cached(
+        "INSERT INTO events (time_ms, kind, key, version_id, size, etag, actor) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?
+    .execute(params![
+        now,
+        kind,
+        key,
+        (version_id != "null").then_some(version_id),
+        size as i64,
+        etag,
+        origin.actor
+    ])?;
+    Ok(())
+}
+
+/// Makes the newest version of `key` the latest one and `current` follow it
+/// (no row when it is a delete marker or there is no version left), with the
+/// object counters.
+fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
+    type Top = (i64, bool, i64, Option<String>, i64, Option<String>);
+    let top: Option<Top> = tx
+        .prepare_cached(
+            "SELECT seq, is_delete_marker, size, etag, last_modified_ms, storage_class \
+             FROM versions WHERE key = ?1 ORDER BY seq DESC LIMIT 1",
+        )?
+        .query_row([key], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .optional()?;
+    let top_seq = top.as_ref().map(|t| t.0).unwrap_or(-1);
+    tx.prepare_cached(
+        "UPDATE versions SET is_latest = 0, noncurrent_since_ms = COALESCE(noncurrent_since_ms, ?2) \
+         WHERE key = ?1 AND is_latest = 1 AND seq <> ?3",
+    )?
+    .execute(params![key, now, top_seq])?;
+    if top.is_some() {
+        tx.prepare_cached(
+            "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL WHERE key = ?1 AND seq = ?2",
+        )?
+        .execute(params![key, top_seq])?;
+    }
+    let old: Option<i64> = tx
+        .prepare_cached("SELECT size FROM current WHERE key = ?1")?
+        .query_row([key], |r| r.get(0))
+        .optional()?;
+    let new = match top {
+        Some((seq, false, size, etag, lm, sc)) => {
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO current (key, seq, size, etag, last_modified_ms, storage_class) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![key, seq, size, etag, lm, sc])?;
+            Some(size)
+        }
+        _ => {
+            if old.is_some() {
+                tx.execute("DELETE FROM current WHERE key = ?1", [key])?;
+            }
+            None
+        }
+    };
+    let d_obj = new.is_some() as i64 - old.is_some() as i64;
+    let d_bytes = new.unwrap_or(0) - old.unwrap_or(0);
+    if d_obj != 0 || d_bytes != 0 {
+        tx.prepare_cached(
+            "UPDATE stats SET objects = objects + ?1, bytes = bytes + ?2 WHERE id = 1",
+        )?
+        .execute(params![d_obj, d_bytes])?;
+    }
+    Ok(())
+}
+
+/// A new version of `rec.key`. Without versioning (and when suspended) it
+/// replaces the `null` version, which must pass the lock check.
+fn put(
+    tx: &Transaction<'_>,
+    mut rec: ObjectRecord,
+    cond: &WriteCond,
+    lock: &LockRequest,
+    origin: &Origin,
+    seq: &mut i64,
+    now: i64,
+) -> Result<PutResult> {
+    let cfg = load_config(tx)?;
+    check_cond(tx, &rec.key, cond)?;
+    let (retention, hold) = resolve_lock(&cfg, lock, now)?;
+    let replaced = match cfg.versioning {
+        Versioning::Enabled => None,
+        Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
+    };
+    *seq += 1;
+    rec.seq = *seq;
+    rec.version_id = match cfg.versioning {
+        Versioning::Enabled => new_version_id(*seq),
+        _ => "null".into(),
+    };
+    rec.is_delete_marker = false;
+    insert_version(tx, &rec, retention, hold)?;
+    refresh_latest(tx, &rec.key, now)?;
+    emit(
+        tx,
+        origin.created_kind(),
+        &rec.key,
+        &rec.version_id,
+        rec.size,
+        Some(&rec.etag),
+        origin,
+        now,
+    )?;
+    Ok(PutResult {
+        seq: rec.seq,
+        version_id: rec.version_id,
+        versioning: cfg.versioning,
+        replaced,
+    })
+}
+
+fn delete(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<String>,
+    bypass: bool,
+    origin: &Origin,
+    seq: &mut i64,
+    now: i64,
+) -> Result<DeleteResult> {
+    if let Some(vid) = version_id {
+        let row: Option<(i64, bool)> = tx
+            .query_row(
+                "SELECT seq, is_delete_marker FROM versions WHERE key = ?1 AND version_id = ?2",
+                params![key, vid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        // Deleting a version that does not exist succeeds (S3).
+        let Some((s, marker)) = row else {
+            return Ok(DeleteResult {
+                version_id: Some(vid),
+                ..Default::default()
+            });
+        };
+        let bypassed = ensure_removable(tx, key, s, bypass, now)?;
+        let (removed, bytes) = remove_version(tx, key, s)?;
+        refresh_latest(tx, key, now)?;
+        emit(
+            tx,
+            origin.removed_kind(false),
+            key,
+            &vid,
+            bytes,
+            None,
+            origin,
+            now,
+        )?;
+        return Ok(DeleteResult {
+            version_id: Some(vid),
+            delete_marker: marker,
+            removed,
+            bypassed,
+            bytes,
+        });
+    }
+    let cfg = load_config(tx)?;
+    let null = match cfg.versioning {
+        Versioning::Enabled => NullRemoved::default(),
+        Versioning::Off | Versioning::Suspended => remove_null(tx, key, bypass, now)?,
+    };
+    if cfg.versioning == Versioning::Off {
+        refresh_latest(tx, key, now)?;
+        if null.existed {
+            emit(
+                tx,
+                origin.removed_kind(false),
+                key,
+                "null",
+                null.bytes,
+                None,
+                origin,
+                now,
+            )?;
+        }
+        return Ok(DeleteResult {
+            removed: null.data,
+            bypassed: null.bypassed,
+            bytes: null.bytes,
+            ..Default::default()
+        });
+    }
+    *seq += 1;
+    let marker = ObjectRecord {
+        key: key.to_string(),
+        seq: *seq,
+        version_id: match cfg.versioning {
+            Versioning::Enabled => new_version_id(*seq),
+            _ => "null".into(),
+        },
+        size: 0,
+        etag: String::new(),
+        last_modified_ms: now,
+        data_id: None,
+        segments: None,
+        meta: Default::default(),
+        checksum: None,
+        part_checksums: None,
+        is_latest: true,
+        is_delete_marker: true,
+        retention: None,
+        legal_hold: false,
+        tags: Vec::new(),
+        sse: None,
+    };
+    insert_version(tx, &marker, None, false)?;
+    refresh_latest(tx, key, now)?;
+    emit(
+        tx,
+        origin.removed_kind(true),
+        key,
+        &marker.version_id,
+        0,
+        None,
+        origin,
+        now,
+    )?;
+    Ok(DeleteResult {
+        version_id: Some(marker.version_id),
+        delete_marker: true,
+        removed: null.data,
+        bypassed: null.bypassed,
+        bytes: null.bytes,
+    })
+}
+
+// ------------------------------------------------------------ lifecycle
+
+/// One lifecycle removal after checking again that it is still due; a
+/// version that changed since it was selected is skipped (`None`). The
+/// removal itself is an ordinary delete: same lock check, same events.
+fn lifecycle(
+    tx: &Transaction<'_>,
+    target: LifecycleTarget,
+    seq: &mut i64,
+    now: i64,
+) -> Result<Option<DeleteResult>> {
+    type Row = (bool, bool, i64, i64, Option<i64>, String, Option<Vec<u8>>);
+    let row = |key: &str, s: i64| -> Result<Option<Row>> {
+        Ok(tx
+            .query_row(
+                "SELECT is_latest, is_delete_marker, size, last_modified_ms, \
+                 COALESCE(noncurrent_since_ms, last_modified_ms), version_id, tags \
+                 FROM versions WHERE key = ?1 AND seq = ?2",
+                params![key, s],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()?)
+    };
+    let tags_of =
+        |b: Option<Vec<u8>>| -> Tags { b.and_then(|b| cbor_de::<Tags>(&b)).unwrap_or_default() };
+    let origin = Origin::new(Via::Lifecycle, None);
+    match target {
+        LifecycleTarget::Current {
+            key,
+            seq: s,
+            rule,
+            at,
+        } => {
+            let Some((latest, marker, size, lm, _, _, tags)) = row(&key, s)? else {
+                return Ok(None);
+            };
+            let size = size.max(0) as u64;
+            let due = rule.current_due(lm).is_some_and(|d| d <= at);
+            if !latest || marker || !due || !rule.matches(&key, &tags_of(tags), size) {
+                return Ok(None);
+            }
+            delete(tx, &key, None, false, &origin, seq, now).map(Some)
+        }
+        LifecycleTarget::Noncurrent {
+            key,
+            seq: s,
+            rule,
+            at,
+        } => {
+            let Some((latest, _, size, _, since, vid, tags)) = row(&key, s)? else {
+                return Ok(None);
+            };
+            let Some(n) = &rule.noncurrent else {
+                return Ok(None);
+            };
+            let size = size.max(0) as u64;
+            let due = since.is_some_and(|t| t <= started_by(at, n.days));
+            if latest || !due || !rule.matches(&key, &tags_of(tags), size) {
+                return Ok(None);
+            }
+            if let Some(keep) = n.newer_versions {
+                let newer: i64 = tx.query_row(
+                    "SELECT count(*) FROM versions WHERE key = ?1 AND seq > ?2 \
+                     AND is_latest = 0 AND is_delete_marker = 0",
+                    params![key, s],
+                    |r| r.get(0),
+                )?;
+                if newer < i64::from(keep) {
+                    return Ok(None);
+                }
+            }
+            delete(tx, &key, Some(vid), false, &origin, seq, now).map(Some)
+        }
+        LifecycleTarget::ExpiredMarker { key, seq: s, rule } => {
+            let Some((latest, marker, _, _, _, vid, _)) = row(&key, s)? else {
+                return Ok(None);
+            };
+            let only: i64 = tx.query_row(
+                "SELECT count(*) FROM versions WHERE key = ?1",
+                [&key],
+                |r| r.get(0),
+            )?;
+            if !latest || !marker || only != 1 || !key.starts_with(rule.key_prefix()) {
+                return Ok(None);
+            }
+            delete(tx, &key, Some(vid), false, &origin, seq, now).map(Some)
+        }
+    }
+}
+
+fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
+    let default = cfg
+        .default_retention
+        .map(|d| serde_json::to_string(&d))
+        .transpose()
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    let ser = |e: serde_json::Error| Error::Internal(e.to_string());
+    let lifecycle = cfg
+        .lifecycle
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    let cors = cfg
+        .cors
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    let events = cfg
+        .events
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    let pab = cfg
+        .public_access_block
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
+    tx.execute(
+        "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
+         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10 \
+         WHERE id = 1",
+        params![
+            cfg.versioning.as_str(),
+            cfg.object_lock as i64,
+            default,
+            cfg.tags.as_ref().map(cbor_ser),
+            lifecycle,
+            cors,
+            events,
+            cfg.encryption.map(|e| e.as_str()),
+            cfg.policy.as_ref().map(|p| p.text.as_str()),
+            pab
+        ],
+    )?;
+    Ok(())
+}
+
+fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig> {
+    let mut cfg = load_config(tx)?;
+    match change {
+        ConfigChange::Versioning(v) => {
+            if v == Versioning::Off {
+                return Err(Error::MalformedXml(
+                    "Versioning can only be Enabled or Suspended".into(),
+                ));
+            }
+            if cfg.object_lock && v != Versioning::Enabled {
+                return Err(Error::InvalidBucketState(
+                    "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed."
+                        .into(),
+                ));
+            }
+            cfg.versioning = v;
+        }
+        ConfigChange::CreatedWithLock => {
+            cfg.versioning = Versioning::Enabled;
+            cfg.object_lock = true;
+        }
+        ConfigChange::ObjectLock(default) => {
+            if !cfg.object_lock && cfg.versioning != Versioning::Enabled {
+                return Err(Error::InvalidBucketState(
+                    "Versioning must be 'Enabled' on the bucket to apply a Object Lock configuration"
+                        .into(),
+                ));
+            }
+            cfg.object_lock = true;
+            cfg.default_retention = default;
+        }
+        ConfigChange::Tags(t) => cfg.tags = t,
+        ConfigChange::Lifecycle(l) => cfg.lifecycle = l,
+        ConfigChange::Cors(c) => cfg.cors = c,
+        ConfigChange::Events(e) => {
+            if e.is_none() {
+                tx.execute("DELETE FROM events", [])?;
+            }
+            cfg.events = e;
+        }
+        ConfigChange::Encryption(e) => cfg.encryption = e,
+        ConfigChange::Policy(p) => cfg.policy = p,
+        ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
+    }
+    store_config(tx, &cfg)?;
+    Ok(cfg)
+}

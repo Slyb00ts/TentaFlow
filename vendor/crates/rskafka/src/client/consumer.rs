@@ -510,11 +510,12 @@ mod tests {
         }
     }
 
+    // TentaFlow patch P15: the records of these tests carry `Bytes`.
     #[tokio::test]
     async fn test_consumer() {
         let record = Record {
-            key: Some(vec![0; 4]),
-            value: Some(vec![0; 6]),
+            key: Some(vec![0; 4].into()),
+            value: Some(vec![0; 6].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };
@@ -580,8 +581,8 @@ mod tests {
     #[tokio::test]
     async fn test_consumer_timeout() {
         let record = Record {
-            key: Some(vec![0; 4]),
-            value: Some(vec![0; 6]),
+            key: Some(vec![0; 4].into()),
+            value: Some(vec![0; 6].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };
@@ -671,8 +672,8 @@ mod tests {
     #[tokio::test]
     async fn test_consumer_earliest() {
         let record = Record {
-            key: Some(vec![0; 4]),
-            value: Some(vec![0; 6]),
+            key: Some(vec![0; 4].into()),
+            value: Some(vec![0; 6].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };
@@ -718,8 +719,8 @@ mod tests {
     #[tokio::test]
     async fn test_consumer_latest() {
         let record = Record {
-            key: Some(vec![0; 4]),
-            value: Some(vec![0; 6]),
+            key: Some(vec![0; 4].into()),
+            value: Some(vec![0; 6].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };

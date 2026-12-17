@@ -42,6 +42,7 @@ pub mod provider_account;
 pub mod map;
 pub mod robot_cloud;
 pub mod sla;
+pub mod s3;
 pub mod storage;
 pub mod stream;
 pub mod tentanas;
@@ -77,7 +78,8 @@ pub use bus::{
     BusBridgeErrorWire, BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
     BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
     BusBridgeSecretInputWire, BusBridgeSecretValue, BusBridgeSecretWire,
-    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
+    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire, BusLogCursorWire,
+    BusLogNodeWire, BusLogRowWire, BusLogSourceWire,
 };
 pub use camera::{
     CameraAddOnvifRequest, CameraAddOnvifResponse, CameraAdminPayload, CameraDetectionsFrame,

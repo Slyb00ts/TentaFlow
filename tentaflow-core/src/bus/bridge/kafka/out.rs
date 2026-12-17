@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use parking_lot::Mutex;
 use rskafka::chrono::{DateTime, Utc};
 use rskafka::client::partition::Compression;
@@ -103,6 +104,10 @@ impl Cluster for Connection {
     }
 }
 
+/// The most groups of a batch that are found by a scan; a batch of a handful
+/// of partitions (the usual one) is cheaper to scan than to hash by name.
+const SCAN_GROUPS: usize = 32;
+
 /// The settings of the bridge that out routes use.
 #[derive(Debug, Clone, Copy)]
 pub struct OutLimits {
@@ -149,13 +154,17 @@ fn settle(failure: &Failure, source: TopicSource) -> Settled {
         Verdict::Fault(kind) if matches!(failure.root_cause(), Failure::UnsupportedVersion) => {
             Settled::Fault(kind.into_error())
         }
-        // A request that got no answer has already cost the connection of its
-        // leader and its partition client (`Connection::produce`, `topics`), so
-        // there is nothing left for the pump to drop: the connection of the
-        // bridge, which the other routes share, is not suspect for it. (A
-        // frozen broker that leads one partition used to cut the in route off
-        // for a connect timeout at every produce that ran out of time.)
-        Verdict::Fault(FaultKind::Timeout) => {
+        // A produce that got no answer has already cost the connection of its
+        // leader and its partition client (`Connection::produce`), so there is
+        // nothing left for the pump to drop: the connection of the bridge,
+        // which the other routes share, is not suspect for it. (A frozen
+        // broker that leads one partition used to cut the in route off for a
+        // connect timeout at every produce that ran out of time.) Only that
+        // one: a metadata question, the bootstrap or a connect that ran out
+        // of time says the cluster itself does not answer, and that is the
+        // connection's fault (an out-only bridge has no other way to learn
+        // it).
+        Verdict::Fault(FaultKind::Timeout) if failure.is_unanswered() => {
             Settled::Fault(FaultKind::Timeout.into_error_after_connect().for_route())
         }
         Verdict::Fault(kind) => Settled::Fault(kind.into_error_after_connect()),
@@ -254,9 +263,18 @@ impl OutState {
         &self,
         cluster: &C,
         route: &DriverRoute,
-        batch: Vec<OutMessage>,
+        mut batch: Vec<OutMessage>,
     ) -> Result<Vec<SendOutcome>, DriverError> {
         let (settings, turn) = self.route_settings(route)?;
+        // The records the pump built ahead of the send (`prebuild`), by index;
+        // a record that is sent again (a refused request is halved) is built
+        // from its message.
+        let ready = Mutex::new(
+            batch
+                .iter_mut()
+                .map(|message| message.prebuilt.take())
+                .collect::<Vec<Option<Record>>>(),
+        );
         if settings.topic.is_none() && batch.iter().any(|m| m.destination.is_none()) {
             return Err(DriverError::config(
                 "topic_required",
@@ -270,11 +288,18 @@ impl OutState {
         // Where each message goes; the names an expression made are checked.
         let mut destinations: Vec<Option<(&str, TopicSource)>> = Vec::with_capacity(batch.len());
         let mut wanted: BTreeMap<&str, TopicSource> = BTreeMap::new();
+        // The name checked last: a route sends nearly all its messages to one
+        // topic, and its name is not checked or looked up again for each.
+        let mut previous: Option<(&str, TopicSource)> = None;
         for (i, message) in batch.iter().enumerate() {
             let (name, source) = match &message.destination {
                 Some(name) => (name.as_str(), TopicSource::Expression),
                 None => (fixed_topic, TopicSource::Fixed),
             };
+            if previous == Some((name, source)) {
+                destinations.push(previous);
+                continue;
+            }
             if name.is_empty() || validate_topic_name(name).is_err() {
                 settled[i] = Some(Settled::Out(SendOutcome::Permanent(
                     PERMANENT_INVALID_TOPIC_NAME.to_string(),
@@ -286,12 +311,15 @@ impl OutState {
             if source == TopicSource::Fixed {
                 *entry = source;
             }
-            destinations.push(Some((name, source)));
+            previous = Some((name, source));
+            destinations.push(previous);
         }
 
         let known = self.resolve(cluster, &wanted).await;
         let mut groups: Vec<Group> = Vec::new();
-        let mut group_of: HashMap<(&str, i32), usize> = HashMap::new();
+        // Past `SCAN_GROUPS` groups (many topics from an expression) the
+        // groups are found by hash instead of by a scan.
+        let mut group_of: Option<HashMap<(&str, i32), usize>> = None;
         for (i, message) in batch.iter().enumerate() {
             let Some((topic, source)) = destinations[i] else {
                 continue;
@@ -302,18 +330,42 @@ impl OutState {
             };
             match placed {
                 Ok(partition) => {
-                    let next = groups.len();
-                    let at = *group_of.entry((topic, partition)).or_insert(next);
-                    if at == next {
-                        groups.push(Group {
-                            topic,
-                            partition,
-                            // The topic of the route wins over the same name
-                            // from an expression: its failures are the route's.
-                            source: wanted[topic],
-                            indices: Vec::new(),
-                        });
-                    }
+                    let found = match &group_of {
+                        Some(index) => index.get(&(topic, partition)).copied(),
+                        None => groups
+                            .iter()
+                            .position(|g| g.partition == partition && g.topic == topic),
+                    };
+                    let at = match found {
+                        Some(at) => at,
+                        None => {
+                            groups.push(Group {
+                                topic,
+                                partition,
+                                // The topic of the route wins over the same name
+                                // from an expression: its failures are the route's.
+                                source: wanted[topic],
+                                indices: Vec::new(),
+                            });
+                            let at = groups.len() - 1;
+                            match &mut group_of {
+                                Some(index) => {
+                                    index.insert((topic, partition), at);
+                                }
+                                None if groups.len() > SCAN_GROUPS => {
+                                    group_of = Some(
+                                        groups
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(at, g)| ((g.topic, g.partition), at))
+                                            .collect(),
+                                    );
+                                }
+                                None => {}
+                            }
+                            at
+                        }
+                    };
                     groups[at].indices.push(i);
                 }
                 Err(early) => settled[i] = Some(early),
@@ -324,7 +376,7 @@ impl OutState {
         let ran = futures::future::join_all(
             groups
                 .iter()
-                .map(|group| self.run_group(cluster, group, &batch, timestamp)),
+                .map(|group| self.run_group(cluster, group, &batch, timestamp, &ready)),
         )
         .await;
         let mut answered = false;
@@ -441,6 +493,7 @@ impl OutState {
         group: &Group<'_>,
         batch: &[OutMessage],
         timestamp: DateTime<Utc>,
+        ready: &Mutex<Vec<Option<Record>>>,
     ) -> Vec<(usize, Settled)> {
         let mut results = Vec::with_capacity(group.indices.len());
         // Requests still to send, the next one on top.
@@ -452,7 +505,16 @@ impl OutState {
                 results.extend(part.iter().map(|&i| (i, outcome.clone())));
                 continue;
             }
-            let records = part.iter().map(|&i| record(&batch[i], timestamp)).collect();
+            let records = {
+                let mut ready = ready.lock();
+                part.iter()
+                    .map(|&i| {
+                        ready[i]
+                            .take()
+                            .unwrap_or_else(|| record(&batch[i], timestamp))
+                    })
+                    .collect()
+            };
             match cluster
                 .produce(
                     group.topic,
@@ -583,29 +645,42 @@ fn cut<'a>(indices: &'a [usize], batch: &[OutMessage], limit: usize) -> Vec<&'a 
     requests
 }
 
+/// Builds the records of `batch` ahead of its send (`OutMessage::prebuilt`).
+/// The batch gets one timestamp, as `send` gives it one; a prebuilt batch is
+/// stamped when it is prepared, which is one batch (a few milliseconds)
+/// before it is sent; a record built again for a retry or a bisection is stamped
+/// at send time.
+pub fn prebuild(batch: &mut [OutMessage]) {
+    let timestamp = Utc::now();
+    for message in batch {
+        message.prebuilt = Some(record(message, timestamp));
+    }
+}
+
 /// The record of a message. A header name that comes twice is kept once (the
-/// last), as `Record.headers` is a map.
+/// last), as `Record.headers` is a map. Key, value and header values are
+/// shares of the message's `Bytes`: nothing of the payload is copied here.
 fn record(message: &OutMessage, timestamp: DateTime<Utc>) -> Record {
-    let mut headers: BTreeMap<String, Vec<u8>> = message
+    let mut headers: BTreeMap<String, Bytes> = message
         .headers
         .iter()
-        .map(|(name, value)| (name.clone(), value.to_vec()))
+        .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     if let Some(content_type) = &message.content_type {
         headers.insert(
             CONTENT_TYPE_HEADER.to_string(),
-            content_type.as_bytes().to_vec(),
+            Bytes::copy_from_slice(content_type.as_bytes()),
         );
     }
     if let Some(correlation_id) = &message.correlation_id {
         headers.insert(
             CORRELATION_ID_HEADER.to_string(),
-            correlation_id.as_bytes().to_vec(),
+            Bytes::copy_from_slice(correlation_id.as_bytes()),
         );
     }
     Record {
-        key: message.key.as_ref().map(|key| key.to_vec()),
-        value: Some(message.payload.to_vec()),
+        key: message.key.clone(),
+        value: Some(message.payload.clone()),
         headers,
         timestamp,
     }

@@ -1,0 +1,195 @@
+//! Migration ladder of a bucket database (`.tfs3/meta/<bucket_id>.db`).
+//!
+//! Step `i` (0-based) upgrades `user_version` `i` to `i + 1`. Steps are only
+//! ever appended. A database newer than the code is refused instead of being
+//! read with the wrong schema.
+
+use rusqlite::Connection;
+
+use crate::error::{Error, Result};
+
+pub const MIGRATIONS: &[&str] = &[
+    // v1: plan §6.3. Additions over the plan: `versions_data` (sweeper lookup
+    // by data file), `uploads.state` (complete in progress), `stats.last_seq`.
+    r#"
+    CREATE TABLE versions (
+      key              TEXT NOT NULL COLLATE BINARY,
+      seq              INTEGER NOT NULL,
+      version_id       TEXT NOT NULL,
+      is_latest        INTEGER NOT NULL,
+      is_delete_marker INTEGER NOT NULL,
+      size             INTEGER NOT NULL,
+      etag             TEXT,
+      last_modified_ms INTEGER NOT NULL,
+      data_id          TEXT,
+      segments         BLOB,
+      content_type TEXT, content_encoding TEXT, content_disposition TEXT, content_language TEXT,
+      cache_control TEXT, expires TEXT,
+      user_meta        BLOB,
+      tags             BLOB,
+      checksum_alg TEXT, checksum_type TEXT, checksum_value TEXT,
+      sse_mode TEXT, sse_wrapped_dek BLOB, sse_kek_id TEXT, sse_c_key_hmac TEXT,
+      lock_mode TEXT, lock_until_ms INTEGER, legal_hold INTEGER NOT NULL DEFAULT 0,
+      noncurrent_since_ms INTEGER,
+      storage_class    TEXT,
+      PRIMARY KEY (key, seq)
+    ) WITHOUT ROWID;
+    CREATE UNIQUE INDEX versions_vid ON versions(key, version_id);
+    CREATE INDEX versions_noncurrent ON versions(noncurrent_since_ms) WHERE noncurrent_since_ms IS NOT NULL;
+    CREATE INDEX versions_data ON versions(data_id) WHERE data_id IS NOT NULL;
+    CREATE TABLE current (
+      key TEXT PRIMARY KEY COLLATE BINARY,
+      seq INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      etag TEXT,
+      last_modified_ms INTEGER NOT NULL,
+      storage_class TEXT
+    ) WITHOUT ROWID;
+    CREATE INDEX current_mtime ON current(last_modified_ms);
+    CREATE TABLE uploads (
+      upload_id TEXT PRIMARY KEY,
+      key TEXT NOT NULL COLLATE BINARY,
+      initiated_ms INTEGER NOT NULL,
+      meta BLOB,
+      checksum_alg TEXT,
+      checksum_type TEXT,
+      sse BLOB,
+      lock BLOB,
+      state INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX uploads_key ON uploads(key, initiated_ms);
+    CREATE TABLE parts (
+      upload_id TEXT NOT NULL,
+      part_number INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      etag TEXT NOT NULL,
+      checksum_value TEXT,
+      tmp_path TEXT NOT NULL,
+      uploaded_ms INTEGER NOT NULL,
+      PRIMARY KEY (upload_id, part_number)
+    ) WITHOUT ROWID;
+    CREATE TABLE stats (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      objects INTEGER NOT NULL,
+      bytes INTEGER NOT NULL,
+      versions INTEGER NOT NULL,
+      version_bytes INTEGER NOT NULL,
+      mpu_bytes INTEGER NOT NULL,
+      last_seq INTEGER NOT NULL
+    );
+    INSERT INTO stats VALUES (1, 0, 0, 0, 0, 0, 0);
+    CREATE TABLE oplog (seq INTEGER PRIMARY KEY, op BLOB NOT NULL);
+    "#,
+    // v2 (S3-3): checksums of the parts of a multipart object, in part order,
+    // for GET/HEAD `partNumber` and GetObjectAttributes.
+    r#"
+    ALTER TABLE versions ADD COLUMN part_checksums BLOB;
+    "#,
+    // v3 (S3-4): bucket settings next to the versions they govern (versioning
+    // state, Object Lock with its default retention as JSON, bucket tags as
+    // CBOR), tags requested by a multipart upload.
+    r#"
+    CREATE TABLE bucket_config (
+      id                INTEGER PRIMARY KEY CHECK (id = 1),
+      versioning        TEXT NOT NULL DEFAULT 'off',
+      object_lock       INTEGER NOT NULL DEFAULT 0,
+      default_retention TEXT,
+      tags              BLOB
+    );
+    INSERT INTO bucket_config (id) VALUES (1);
+    ALTER TABLE uploads ADD COLUMN tags BLOB;
+    "#,
+    // v4 (S3-5): lifecycle, CORS and event settings as JSON; the outbox of
+    // object events, written in the transaction of the change it reports;
+    // uploads by age for the lifecycle's abort of incomplete uploads.
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN lifecycle TEXT;
+    ALTER TABLE bucket_config ADD COLUMN cors TEXT;
+    ALTER TABLE bucket_config ADD COLUMN events TEXT;
+    CREATE TABLE events (
+      seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+      time_ms    INTEGER NOT NULL,
+      kind       TEXT NOT NULL,
+      key        TEXT NOT NULL,
+      version_id TEXT,
+      size       INTEGER NOT NULL,
+      etag       TEXT,
+      actor      TEXT
+    );
+    CREATE INDEX uploads_initiated ON uploads(initiated_ms);
+    "#,
+    // v5 (S3-6): upload part numbers of the encrypted segments of a version
+    // (the other SSE columns exist since v1); the bucket's default
+    // encryption, policy (the document as given) and Public Access Block as
+    // text; the versions of a KEK for its re-wrap after a rotation.
+    r#"
+    ALTER TABLE versions ADD COLUMN sse_parts BLOB;
+    ALTER TABLE bucket_config ADD COLUMN encryption TEXT;
+    ALTER TABLE bucket_config ADD COLUMN policy TEXT;
+    ALTER TABLE bucket_config ADD COLUMN public_access_block TEXT;
+    CREATE INDEX versions_kek ON versions(sse_kek_id) WHERE sse_kek_id IS NOT NULL;
+    "#,
+];
+
+pub fn head() -> i64 {
+    MIGRATIONS.len() as i64
+}
+
+pub fn user_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Brings `conn` to [`head`]. Each step and its version bump commit together.
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let mut v = user_version(conn)?;
+    if v > head() {
+        return Err(Error::Internal(format!(
+            "bucket database schema v{v} is newer than this build (v{})",
+            head()
+        )));
+    }
+    while v < head() {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATIONS[v as usize])?;
+        tx.pragma_update(None, "user_version", v + 1)?;
+        tx.commit()?;
+        v += 1;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every rung upgrades exactly one version, the ladder ends at `head()`,
+    /// and a database from a newer build is refused rather than misread.
+    #[test]
+    fn migration_ladder_is_continuous_and_refuses_newer_schema() {
+        for start in 0..head() {
+            let mut c = Connection::open_in_memory().unwrap();
+            for step in &MIGRATIONS[..start as usize] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", start).unwrap();
+            migrate(&mut c).unwrap();
+            assert_eq!(user_version(&c).unwrap(), head());
+            let n: i64 = c
+                .query_row("SELECT count(*) FROM stats", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "stats row from v1 must exist after the ladder");
+            let cfg: i64 = c
+                .query_row("SELECT count(*) FROM bucket_config", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                cfg, 1,
+                "bucket_config row from v3 must exist after the ladder"
+            );
+        }
+        let mut newer = Connection::open_in_memory().unwrap();
+        newer
+            .pragma_update(None, "user_version", head() + 1)
+            .unwrap();
+        assert!(migrate(&mut newer).is_err());
+    }
+}

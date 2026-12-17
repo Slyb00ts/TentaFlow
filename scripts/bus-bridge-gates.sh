@@ -8,8 +8,10 @@
 #       (benches/bus_bridge_perf.rs), `docker compose down -v`.
 #       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
 #       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1) i Kafka
-#       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; nie
-#       jest w domyslnym BRIDGE_PROTOCOLS, dopoki nie ma bramki wydajnosci: K9).
+#       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; w
+#       domyslnym BRIDGE_PROTOCOLS od M5-K9e, po decyzji wlasciciela o progach G-K1
+#       jako strazniku regresji: out 0.25, in 0.50, patrz benches/bus_bridge_perf.rs
+#       i M5-WYNIKI.md, sekcje K9d i K9e).
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -25,17 +27,23 @@
 #   BRIDGE_PROTOCOLS=amqp BRIDGE_STAGES="chaos perf" ./scripts/bus-bridge-gates.sh   # chaos i G-A1
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
 #   BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES="tests chaos" ./scripts/bus-bridge-gates.sh   # Kafka: integration and chaos (3-broker profile kafka3 too)
-#   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only; its perf stage is BLOCKED until the bench part exists (K9)
-#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1
+#   BRIDGE_PROTOCOLS=postgres BRIDGE_STAGES=tests ./scripts/bus-bridge-gates.sh   # PostgreSQL client of the TB-05 journal (not in the default protocols)
+#   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only (tests, chaos, perf G-K1)
+#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1 only (5 repeats, N=800000 by default)
+#   TENTAFLOW_BRIDGE_PERF_CPUS=0-1 ...   # G-K1 on a shared host: the bench pins itself (both arms) to these CPUs;
+#                           the bench prints the load and the CPU clock at the start and the end of every run and
+#                           waits while the host's load is above TENTAFLOW_BRIDGE_PERF_MAX_LOAD (30). Protocol: header
+#                           of benches/bus_bridge_perf.rs
+#   TENTAFLOW_BRIDGE_K1_REPEAT=1 TENTAFLOW_BRIDGE_GATE_K1_OUT_RATIO=0.1 ...   # a calibration run (the override is printed)
 #   TENTAFLOW_BRIDGE_M1_REPEAT=3 TENTAFLOW_BRIDGE_A1_REPEAT=3 ...   # powtorzenia bramek ilorazowych
-#                           (G-M1 QoS0 i G-A1 out: >= 80% surowego sufitu z tego samego przebiegu;
+#                           (G-M1 QoS0, G-A1 out, G-K1 out i in: >= 80% surowego sufitu z tego samego przebiegu;
 #                           bez zmierzonego sufitu werdykt to BLOCKED; reszta bramek ma progi bezwzgledne)
 #
 # Zmienne:
 #   LOG_DIR                 gdzie trafiaja logi (domyslnie nowy katalog tymczasowy, nie jest kasowany)
 #   BUS_GATES_PROFILE       release (domyslnie) albo np. release-fast
 #   BUS_GATES_SKIP_BRIDGES  1 = nie rob nic, kod wyjscia 0
-#   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp"; "amqp" nazwany samodzielnie podnosi
+#   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp kafka"; "amqp" nazwany samodzielnie podnosi
 #                           tylko RabbitMQ (profil compose `amqp`), "mqtt" tylko Mosquitto,
 #                           "kafka" tylko Kafke (profil `kafka`; w stage chaos tez `kafka3`).
 #                           A Kafka stage whose test target or bench part does not exist
@@ -82,7 +90,7 @@ if [[ "$BUS_GATES_PROFILE" == "release" ]]; then
 else
     CARGO_PROFILE_FLAG=(--profile "$BUS_GATES_PROFILE")
 fi
-BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt amqp}"
+BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt amqp kafka}"
 BRIDGE_STAGES="${BRIDGE_STAGES:-tests chaos perf}"
 BRIDGE_EMQX="${BRIDGE_EMQX:-1}"
 BRIDGE_KEEP_BROKERS="${BRIDGE_KEEP_BROKERS:-0}"
@@ -195,6 +203,11 @@ fi
 if [[ " $BRIDGE_PROTOCOLS " == *" amqp "* ]]; then
     COMPOSE+=(--profile amqp)
 fi
+# PostgreSQL (TB-05 journal) only when asked for by name: it is not one of the
+# default protocols.
+if [[ " $BRIDGE_PROTOCOLS " == *" postgres "* ]]; then
+    COMPOSE+=(--profile postgres)
+fi
 # Kafka likewise: one KRaft node for the tests and the perf gate, and the
 # three-broker cluster only when the chaos stage runs.
 if [[ " $BRIDGE_PROTOCOLS " == *" kafka "* ]]; then
@@ -219,7 +232,7 @@ log "starting the brokers (docker compose up --wait)"
 if ! "${COMPOSE[@]}" up --wait -d >"$LOG_DIR/compose-up.log" 2>&1; then
     record "bridge: docker compose up --wait" FAIL
     tail -n 30 "$LOG_DIR/compose-up.log" | sed 's/^/    /'
-    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx tf-bridge-kafka \
+    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx tf-bridge-pg-server tf-bridge-kafka \
         tf-bridge-kafka3-c1 tf-bridge-kafka3-b1; do
         docker logs "$c" 2>&1 | tail -n 10 | sed "s/^/    $c: /"
     done
@@ -399,6 +412,64 @@ kafka_env() {
     export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
 }
 
+# PostgreSQL: the client tests of the journal (tests/bus_bridge_pg.rs) and the
+# journal itself (tests/bus_bridge_pg_journal.rs); `chaos` cuts the server off
+# for 30 seconds (tests/bus_bridge_pg_chaos.rs). The shared history of the traffic
+# statistics (TB-05 S2p) has its own two: tests/traffic_stats_pg.rs (`tests`) and
+# the server away for two minutes, tests/traffic_stats_pg_chaos.rs (`chaos`).
+# There is no `perf` stage yet.
+stage_postgres() {
+    export TENTAFLOW_BRIDGE_TEST_PG_ADDR="127.0.0.1:${BRIDGE_PORT_PG:-19432}"
+    export TENTAFLOW_BRIDGE_TEST_PG_PROXY_ADDR="127.0.0.1:${BRIDGE_PORT_PG_PROXY:-19433}"
+    export TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API="http://127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}"
+    export TENTAFLOW_BRIDGE_TEST_PG_HOST="localhost"
+    export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
+    for stage in $BRIDGE_STAGES; do
+        case "$stage" in
+            tests)
+                run_stage "bridge: postgres integration (bus_bridge_pg)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: postgres integration" \
+                    "$LOG_DIR/bridge__postgres_integration__bus_bridge_pg_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg.rs" 0
+                run_stage "bridge: postgres journal (bus_bridge_pg_journal)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg_journal \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: postgres journal" \
+                    "$LOG_DIR/bridge__postgres_journal__bus_bridge_pg_journal_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg_journal.rs" 0
+                run_stage "bridge: postgres traffic statistics (traffic_stats_pg)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test traffic_stats_pg \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres traffic statistics" \
+                    "$LOG_DIR/bridge__postgres_traffic_statistics__traffic_stats_pg_.log" \
+                    "$ROOT/tentaflow-core/tests/traffic_stats_pg.rs" 0
+                ;;
+            chaos)
+                run_stage "bridge: postgres chaos (bus_bridge_pg_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres chaos" \
+                    "$LOG_DIR/bridge__postgres_chaos__bus_bridge_pg_chaos_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg_chaos.rs" 0
+                run_stage "bridge: postgres traffic statistics chaos (traffic_stats_pg_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test traffic_stats_pg_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres traffic statistics chaos" \
+                    "$LOG_DIR/bridge__postgres_traffic_statistics_chaos__traffic_stats_pg_chaos_.log" \
+                    "$ROOT/tentaflow-core/tests/traffic_stats_pg_chaos.rs" 0
+                ;;
+            perf)
+                record "bridge: postgres $stage (not written yet)" BLOCKED
+                ;;
+            *)
+                record "bridge: unknown stage '$stage'" FAIL
+                ;;
+        esac
+    done
+}
+
 # A Kafka stage whose test target (or bench part) is not written yet is BLOCKED:
 # nothing was measured, and it is not a failure of the broker stack.
 kafka_target_missing() {
@@ -447,7 +518,7 @@ stage_kafka() {
                         "$ROOT/tentaflow-core/benches/bus_bridge_perf.rs" '"k1out"' && continue
                     run_stage "bridge: kafka perf gates $kafka_parts (bus_bridge_perf)" 1 \
                         env "TENTAFLOW_BRIDGE_PERF_ONLY=$kafka_parts" \
-                        "TENTAFLOW_BRIDGE_K1_REPEAT=${TENTAFLOW_BRIDGE_K1_REPEAT:-3}" \
+                        "TENTAFLOW_BRIDGE_K1_REPEAT=${TENTAFLOW_BRIDGE_K1_REPEAT:-5}" \
                         cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
                 fi
                 ;;
@@ -468,6 +539,7 @@ for protocol in $BRIDGE_PROTOCOLS; do
         mqtt) stage_mqtt ;;
         amqp) stage_amqp ;;
         kafka) stage_kafka ;;
+        postgres) stage_postgres ;;
         *)
             record "bridge: $protocol (no driver yet)" BLOCKED
             ;;

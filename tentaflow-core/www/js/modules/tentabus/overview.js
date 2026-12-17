@@ -1,9 +1,9 @@
 // ===== File: modules/tentabus/overview.js - the Przegląd tab (T01): traffic, busiest topics, alerts, live chart, replica state =====
 //
 // Drawn once per state (loading / error / empty instance / populated) and
-// then painted in place on every poll: KPI tiles keep their elements, the
+// then painted in place on every statistics event: KPI tiles keep their elements, the
 // topic, alert and node rows are keyed lists whose skeletons never change
-// for a given key, and only their text slots move. A poll never rebuilds a
+// for a given key, and only their text slots move. An event never rebuilds a
 // row the pointer may be on.
 //
 // Every row and button leads somewhere the screen can already show: a topic
@@ -24,6 +24,7 @@ import '/js/components/tf-empty-state.js';
 import '/js/components/tf-progress-bar.js';
 import '/js/components/tf-stream-chart.js';
 import '/js/components/tf-spinner.js';
+import '/js/components/tf-alert.js';
 
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
@@ -51,13 +52,14 @@ export function loadErrorHtml({ kind, instanceLabel, titleKey }) {
   return `
     <div class="section-card tb-error-card">
       <tf-empty-state badge icon="${icon}" title="${escapeAttr(T(titleKey))}" message="${escapeAttr(message)}">
-        ${kind === 'denied' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
+        ${kind === 'denied' || kind === 'outdated' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
       </tf-empty-state>
     </div>`;
 }
 
 function emptyHtml(instanceLabel) {
   return `
+    <div data-role="ended"></div>
     <div class="tb-kpi" data-role="kpi"></div>
     <div class="section-card">
       <div class="section-card-head"><div class="title">${sprite('info')} ${escapeHtml(T('overview.first_steps'))}</div></div>
@@ -69,6 +71,8 @@ function emptyHtml(instanceLabel) {
 
 function fullHtml() {
   return `
+    <div data-role="ended"></div>
+    <div data-role="missing"></div>
     <div class="tb-kpi" data-role="kpi"></div>
     <div class="tb-dash">
       <div class="section-card">
@@ -147,9 +151,9 @@ export function drawOverview(body, ctx) {
   paintOverview(body, ctx);
 }
 
-/** Everything a poll can move, written into the body that is already there. */
+/** Everything a statistics event can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -164,9 +168,16 @@ export function paintOverview(body, ctx) {
   }
   setClass(body, 'is-stale', Boolean(stale));
   if (mode === 'loading' || mode === 'error') return;
+  // The figures on screen are the last ones: a server older than the page sends no more until the page is reloaded.
+  patchHtml(body.querySelector('[data-role="ended"]'), errorKind === 'outdated'
+    ? `<tf-alert tone="error" title="${escapeAttr(T('shell.status_outdated'))}" message="${escapeAttr(T('shell.error.outdated'))}"></tf-alert>`
+    : '');
   const kpi = overviewKpis({ stats, topicList });
   paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode, bridges);
   if (mode === 'empty') return;
+  patchHtml(body.querySelector('[data-role="missing"]'), nodesMissing?.length
+    ? `<tf-alert tone="warning" message="${escapeAttr(T('overview.nodes_missing', { nodes: nodesMissing.join(', ') }))}"></tf-alert>`
+    : '');
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
   paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, nowMs }), nowMs, problemBridges(bridges).length);
   paintBridgeAlerts(body, bridges);
@@ -174,7 +185,7 @@ export function paintOverview(body, ctx) {
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));
 }
 
-/** One sample of the live chart; called on every successful stats poll. */
+/** One sample of the live chart; called on every statistics event. */
 export function pushOverviewSample(body, rate, atMs) {
   const chart = body?.querySelector('[data-role="chart"]');
   if (chart && typeof chart.push === 'function') chart.push(atMs, { write: Number(rate) || 0 });

@@ -1489,6 +1489,10 @@ tf-segmented .tf-segmented-label {
   .tf-table--variant-flush tbody tr + tr td { border-top: 1px solid var(--tf-border); }
   .tf-table--variant-flush td::before { display: none; }
   .tf-table--variant-flush td.actions { margin-top: 0; }
+  /* The actions column stays a column: the card view pins it to the row's
+     corner, which in a real table lays it over the next cell. */
+  .tf-table--variant-flush td.tf-table__actions-cell { position: static; padding: 9px 10px; }
+  .tf-table--variant-flush tbody tr:has(> td.tf-table__actions-cell) > td:first-child { padding-right: 10px; }
   /* The card scrolls, so the name column keeps a readable fixed cap instead
      of absorbing width that the phone does not have. */
   .tf-table--variant-flush th.fill,
@@ -1690,6 +1694,18 @@ td:has(> .tf-table__row-select) {
   white-space: nowrap;
 }
 .tf-table__cell-row > .tf-chip { flex: 0 0 auto; }
+/* Series colour of a row that is also drawn in a chart beside the table; a row
+   without a line keeps the room, so the names stay aligned. */
+.tf-table__swatch { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 2px; }
+.tf-table__swatch--tone-primary  { background: var(--tf-accent-1); }
+.tf-table__swatch--tone-accent   { background: var(--tf-accent-3); }
+.tf-table__swatch--tone-success  { background: var(--tf-success); }
+.tf-table__swatch--tone-warning  { background: var(--tf-warning); }
+.tf-table__swatch--tone-info     { background: var(--tf-info); }
+.tf-table__swatch--tone-critical { background: var(--tf-danger); }
+.tf-table__swatch--tone-neutral  { background: var(--tf-text); }
+.tf-table__swatch--tone-muted    { background: var(--tf-text-3); }
+.tf-table tbody tr.tf-table__total { font-weight: 700; }
 /* The muted sub-line carries a top margin for the STACKED two-line cell; on one
    horizontal line that margin only pushes it off the baseline of its neighbour. */
 .tf-table__cell-row > .tf-table__cell-sub { margin-top: 0; }

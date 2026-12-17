@@ -26,6 +26,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use super::addr_guard;
 use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
 use super::cursor_store::{CursorReset, CursorStore};
+use super::journal::RecordMeta;
 use super::model::{BridgeKind, BridgeSecret};
 use super::tls::TlsBuilt;
 
@@ -122,6 +123,14 @@ pub struct OutMessage {
     pub correlation_id: Option<String>,
     /// `<instance8>/<topic>/<partition>/<offset>`: the receiver's dedup key.
     pub msg_id: String,
+    /// What the driver made of the message ahead of the send
+    /// (`BridgeDriver::prepare_out`): the Kafka record, so that the send finds
+    /// it built. `None` until then, and for a driver that has nothing to
+    /// prepare.
+    pub prebuilt: Option<rskafka::record::Record>,
+    /// What a message journal needs of the record behind this message (the
+    /// other drivers never look at it). Only a journal pump sets it.
+    pub record: Option<RecordMeta>,
 }
 
 /// What became of one message of a `send` call.
@@ -255,6 +264,15 @@ impl ResetTo {
     }
 }
 
+/// A thing the driver did behind the pump's back that belongs in the audit log
+/// (`BridgeDriver::take_audit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditNote {
+    /// The audit action, e.g. `bus.log.maintenance`.
+    pub action: &'static str,
+    pub details: String,
+}
+
 /// What `BridgeDriver::probe` found for one route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceState {
@@ -296,6 +314,22 @@ pub trait BridgeDriver: Send + Sync {
         route: &DriverRoute,
         limits: ReceiveLimits,
     ) -> Result<Vec<InMessage>, DriverError>;
+
+    /// Whether the pump may receive the next batch while it writes the one in
+    /// hand: the source holds two batches unacknowledged at once, redelivers
+    /// both when `release` is called, and settles acknowledgements by
+    /// position (a source stream), so a batch acknowledged after the one
+    /// before it loses nothing. A source with a window that the unacknowledged
+    /// batch fills (MQTT QoS 1, AMQP prefetch) would only wait. Default: no.
+    fn receive_ahead(&self) -> bool {
+        false
+    }
+
+    /// Gets `batch` ready for `send` on a thread of the pump's choosing, while
+    /// the batch before it is being sent (`OutMessage::prebuilt`). It must
+    /// leave the messages meaning what they meant: `send` of a prepared batch
+    /// does what `send` of the same batch unprepared does. Default: nothing.
+    fn prepare_out(&self, _batch: &mut [OutMessage]) {}
 
     /// Tells the source the messages are safely in TentaBus.
     async fn ack(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError>;
@@ -406,6 +440,26 @@ pub trait BridgeDriver: Send + Sync {
         &self,
         _routes: &[DriverRoute],
     ) -> Vec<(String, Result<PlaceState, DriverError>)> {
+        Vec::new()
+    }
+
+    /// How many messages of `route` the external system already held since the
+    /// last call (a journal ignored the row: it was written before). Default:
+    /// none.
+    fn take_deduplicated(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// How many messages of `route` were stored without their content since
+    /// the last call because the system refused them as they were (a journal
+    /// row kept as metadata, `omitted_error`). Default: none.
+    fn take_degraded(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// What the driver did on its own since the last call and the audit log
+    /// should say (the maintenance of a journal). Default: nothing.
+    fn take_audit(&self) -> Vec<AuditNote> {
         Vec::new()
     }
 
@@ -706,6 +760,11 @@ pub(crate) mod mock {
     pub enum SendScript {
         /// The connection fails: `Err` for the whole call.
         Fail(DriverError),
+        /// The call answers with these outcomes, one per message; a count that
+        /// differs from the batch is answered as it is and delivers nothing.
+        Outcomes(Vec<SendOutcome>),
+        /// The call waits for this notification, then delivers everything.
+        Hold(Arc<tokio::sync::Notify>),
     }
 
     #[derive(Default)]
@@ -725,7 +784,10 @@ pub(crate) mod mock {
         /// `epoch_moved` answers `false` (the cursor has no newer epoch).
         epoch_still: bool,
         route_fault: Option<DriverError>,
+        receive_ahead: bool,
         received_calls: usize,
+        /// Opened by a receive that ended, closed by `release`.
+        session_open: bool,
         closed: bool,
         discarded: Vec<String>,
     }
@@ -750,6 +812,10 @@ pub(crate) mod mock {
         pub fn set_epoch_moved(&self, moved: bool) {
             self.state.lock().epoch_still = !moved;
         }
+        /// Whether the driver lets the pump receive ahead (default no).
+        pub fn set_receive_ahead(&self, ahead: bool) {
+            self.state.lock().receive_ahead = ahead;
+        }
         /// What `route_fault` says (default: nothing).
         pub fn set_route_fault(&self, fault: Option<DriverError>) {
             self.state.lock().route_fault = fault;
@@ -766,6 +832,11 @@ pub(crate) mod mock {
         }
         pub fn receive_calls(&self) -> usize {
             self.state.lock().received_calls
+        }
+        /// Whether a receive has ended since the last `release`: a route given
+        /// back must not find its session open again.
+        pub fn session_open(&self) -> bool {
+            self.state.lock().session_open
         }
         pub fn acked(&self) -> Vec<AckToken> {
             self.state.lock().acked.clone()
@@ -793,6 +864,14 @@ pub(crate) mod mock {
             };
             let outcomes = match script {
                 Some(SendScript::Fail(e)) => return Err(e),
+                Some(SendScript::Outcomes(outcomes)) if outcomes.len() != batch.len() => {
+                    return Ok(outcomes)
+                }
+                Some(SendScript::Outcomes(outcomes)) => outcomes,
+                Some(SendScript::Hold(gate)) => {
+                    gate.notified().await;
+                    vec![SendOutcome::Delivered; batch.len()]
+                }
                 None => vec![SendOutcome::Delivered; batch.len()],
             };
             let mut state = self.state.lock();
@@ -818,6 +897,7 @@ pub(crate) mod mock {
                 Some(Some(e)) => return Err(e),
                 Some(None) => {
                     tokio::time::sleep(limits.wait.min(Duration::from_millis(5))).await;
+                    self.state.lock().session_open = true;
                     return Ok(Vec::new());
                 }
                 None => {}
@@ -837,10 +917,12 @@ pub(crate) mod mock {
                     out.push(state.inbound.pop_front().expect("front was Some"));
                 }
                 if !out.is_empty() {
+                    state.session_open = true;
                     return Ok(out);
                 }
             }
             tokio::time::sleep(limits.wait.min(Duration::from_millis(5))).await;
+            self.state.lock().session_open = true;
             Ok(Vec::new())
         }
 
@@ -866,6 +948,10 @@ pub(crate) mod mock {
             !self.state.lock().route_unready
         }
 
+        fn receive_ahead(&self) -> bool {
+            self.state.lock().receive_ahead
+        }
+
         async fn epoch_moved(&self, _route: &DriverRoute, _epoch: u32) -> EpochCheck {
             if self.state.lock().epoch_still {
                 EpochCheck::Regressed
@@ -879,7 +965,9 @@ pub(crate) mod mock {
         }
 
         async fn release(&self, _route: &DriverRoute) {
-            self.state.lock().released += 1;
+            let mut state = self.state.lock();
+            state.released += 1;
+            state.session_open = false;
         }
 
         async fn discard(&self, route: &DriverRoute) {
@@ -961,6 +1049,9 @@ pub(crate) mod mock {
         }
         fn route_ready(&self, route: &DriverRoute) -> bool {
             self.0.route_ready(route)
+        }
+        fn receive_ahead(&self) -> bool {
+            self.0.receive_ahead()
         }
         async fn epoch_moved(&self, route: &DriverRoute, epoch: u32) -> EpochCheck {
             self.0.epoch_moved(route, epoch).await

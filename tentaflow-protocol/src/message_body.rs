@@ -9075,6 +9075,12 @@ pub enum MessageBody {
         data: Vec<u8>,
         last: bool,
     },
+    // ----- "Magazyn danych" S3 object storage (LH01 S3-2) -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `S3Payload`: the instance
+    // on a node, buckets, access keys and bucket ACLs. Every request names its
+    // instance; the instance's permission matrix decides.
+    S3Body(crate::s3::S3Payload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

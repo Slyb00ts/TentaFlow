@@ -15,6 +15,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use rskafka::client::{
     ClientBuilder,
@@ -67,9 +68,9 @@ async fn counting_client(
 
 fn record(value: &[u8]) -> Record {
     Record {
-        key: Some(b"k".to_vec()),
-        value: Some(value.to_vec()),
-        headers: BTreeMap::from([("h".to_owned(), b"v".to_vec())]),
+        key: Some(Bytes::from_static(b"k")),
+        value: Some(Bytes::copy_from_slice(value)),
+        headers: BTreeMap::from([("h".to_owned(), Bytes::from_static(b"v"))]),
         timestamp: now(),
     }
 }

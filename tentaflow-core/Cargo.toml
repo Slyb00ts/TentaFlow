@@ -438,11 +438,18 @@ rumqttc = { workspace = true, features = ["use-rustls-no-provider"] }
 rskafka = { workspace = true, features = ["compression-gzip", "compression-lz4", "compression-snappy", "compression-zstd", "transport-tls"] }
 # System trust roots for bridge TLS (`tls.mode = server` without a custom CA).
 rustls-native-certs = { workspace = true }
+# TentaBus PostgreSQL client (pg/, the message journal). rustls comes from our own
+# ClientConfig (ring, bus/bridge/tls.rs): tokio-postgres-rustls takes it as it is.
+tokio-postgres = { workspace = true }
+tokio-postgres-rustls = { workspace = true }
 # TentaBus AMQP 0-9-1 bridge driver (bus/bridge/amqp.rs). The features come from
 # the workspace entry: `rustls--ring` (never aws-lc) and `rustls-native-certs`, the
 # only path that turns on the async TLS upgrade (`AsyncTcpStream::into_rustls`).
 # The TLS stream is built with our own connector, so lapin's own TLS setup is unused.
 lapin = { workspace = true }
+# "Magazyn danych" native app (src/s3/, plan LH01 K2.1): the S3 engine and its
+# s3s protocol layer. Server-side only, like the TentaBus drivers above.
+tentaflow-s3 = { workspace = true }
 # Off by default. Enabled only by the `wasmi-runtime-test` feature so a Desktop
 # test can instantiate a .NET `wasm32-wasip1` module through the real mobile
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop

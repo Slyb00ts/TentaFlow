@@ -79,6 +79,9 @@ pub struct CoreNode {
     /// Set by `start_background_services`; awaited by `shutdown` before the
     /// WAL checkpoint.
     sla_evaluator: Option<tokio::task::JoinHandle<()>>,
+    /// The once-a-minute dump of the traffic statistics; awaited by `shutdown`
+    /// so the last partial minute reaches its file.
+    traffic_stats: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Freezes the process-wide settings taken from the config, opens the core
@@ -475,6 +478,7 @@ pub async fn build_router(
         router,
         supervisor_shutdown,
         sla_evaluator: None,
+        traffic_stats: None,
     })
 }
 
@@ -880,6 +884,16 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         );
 
+        // Traffic statistics (TentaBus, flows, bridges) are dumped once a minute
+        // into this node's own `traffic-stats.db`, created by the first dump. The
+        // loop belongs to the process, not to a bus instance.
+        self.traffic_stats = Some(crate::metrics::traffic::service::spawn(
+            self.db.clone(),
+            self.local_node_id.clone(),
+            Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        ));
+
         // Without a running mesh nothing refreshes the local node's live
         // metrics: the heartbeat sender does it only while broadcasting.
         if mesh.and_then(|m| m.quic_mesh.as_ref()).is_none() {
@@ -1061,6 +1075,18 @@ impl CoreNode {
                 .is_err()
             {
                 warn!("SLA evaluator did not stop in time; its last audit rows may be lost");
+            }
+        }
+
+        if let Some(traffic_stats) = self.traffic_stats.take() {
+            if tokio::time::timeout(
+                crate::metrics::traffic::service::SHUTDOWN_GRACE,
+                traffic_stats,
+            )
+            .await
+            .is_err()
+            {
+                warn!("Traffic statistics dump did not stop in time; the last minute may be lost");
             }
         }
 

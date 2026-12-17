@@ -1,0 +1,601 @@
+//! Boundary to the host application (`tentaflow-core/src/s3/` in S3-2).
+//!
+//! The engine never reads TentaFlow tables itself: access keys, authorization
+//! and the bucket registry come through this trait. [`StaticPlatform`] is a
+//! small in-crate implementation (keys from configuration, registry in a JSON
+//! file on the volume) for tests and the development server.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::store::lock::BucketConfig;
+use crate::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
+
+/// Who signed a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Principal {
+    pub access_key: String,
+    /// Stable owner id, used as bucket owner and in listings.
+    pub owner_id: String,
+    pub display_name: String,
+    /// The names a bucket policy may give this caller (plan §7.4):
+    /// `arn:aws:iam::<org>:user/<login>`, `arn:aws:iam::<org>:group/<name>`,
+    /// `arn:aws:iam::<org>:key/<access key>`.
+    #[serde(default)]
+    pub policy_ids: Vec<String>,
+    /// Set when the request was signed with STS session credentials: the
+    /// temporary access key; `access_key` is then the parent key's.
+    #[serde(default)]
+    pub session_key: Option<String>,
+}
+
+impl Principal {
+    /// The caller of an unsigned request a bucket policy let through.
+    pub fn anonymous() -> Self {
+        Self {
+            access_key: String::new(),
+            owner_id: ANONYMOUS_OWNER.to_string(),
+            display_name: "anonymous".to_string(),
+            policy_ids: Vec::new(),
+            session_key: None,
+        }
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.access_key.is_empty() && self.owner_id == ANONYMOUS_OWNER
+    }
+}
+
+/// Owner id of anonymous callers (never a bucket owner).
+pub const ANONYMOUS_OWNER: &str = "anonymous";
+
+/// What identity-based rights say about a request (plan §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grant {
+    /// The caller's own rights (owner, ACL, key scope) allow it.
+    Allowed,
+    /// They do not, but nothing forbids it either: an Allow of the bucket
+    /// policy may grant it.
+    NeedsPolicy,
+}
+
+/// A 256-bit key of the instance: a KEK wrapping data keys (SSE-S3) or the
+/// key of STS sessions. Shared by every node of the instance.
+#[derive(Clone)]
+pub struct InstanceKey {
+    pub id: String,
+    pub key: crate::store::sse::KeyBytes,
+}
+
+impl std::fmt::Debug for InstanceKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InstanceKey")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Instance-wide security settings (plan §7.4, §7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecuritySettings {
+    /// "Blokuj dostęp publiczny": every bucket behaves as if all four Public
+    /// Access Block flags were set. On by default.
+    pub block_public_access: bool,
+    /// STS AssumeRole answers (decision: on by default; sessions never
+    /// exceed the parent key's rights).
+    pub sts_enabled: bool,
+    /// Longest STS session, seconds (900 ..= 43200).
+    pub sts_max_session_secs: u32,
+}
+
+pub const STS_MIN_SESSION_SECS: u32 = 900;
+pub const STS_MAX_SESSION_SECS: u32 = 43_200;
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        Self {
+            block_public_access: true,
+            sts_enabled: true,
+            sts_max_session_secs: STS_MAX_SESSION_SECS,
+        }
+    }
+}
+
+impl SecuritySettings {
+    /// Refuses values outside the documented ranges.
+    pub fn validate(&self) -> Result<()> {
+        if !(STS_MIN_SESSION_SECS..=STS_MAX_SESSION_SECS).contains(&self.sts_max_session_secs) {
+            return Err(Error::InvalidArgument(format!(
+                "the longest STS session must be between {STS_MIN_SESSION_SECS} and {STS_MAX_SESSION_SECS} seconds"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Secret and identity behind an access key. The secret never leaves the engine.
+#[derive(Clone)]
+pub struct KeyEntry {
+    pub secret: String,
+    pub principal: Principal,
+}
+
+impl std::fmt::Debug for KeyEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyEntry")
+            .field("principal", &self.principal)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One authorization question: may `principal` run `operation` on `bucket`/`key`.
+#[derive(Debug)]
+pub struct AuthzRequest<'a> {
+    pub principal: Option<&'a Principal>,
+    /// S3 operation name, e.g. `PutObject`.
+    pub operation: &'a str,
+    pub bucket: Option<&'a str>,
+    pub key: Option<&'a str>,
+    /// `prefix` query parameter of a listing (ListObjects, ListObjectsV2,
+    /// ListObjectVersions, ListMultipartUploads), for prefix-scoped keys.
+    pub prefix: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketRecord {
+    pub name: String,
+    /// Random 128-bit id naming the bucket's database and data directory.
+    pub bucket_id: String,
+    pub owner_id: String,
+    pub created_ms: i64,
+    /// Plan decision P4: only a bucket the host marked as an archive without
+    /// personal data may hold COMPLIANCE retention (it cannot be shortened,
+    /// so it would block erasure under GDPR art. 17).
+    #[serde(default)]
+    pub compliance_archive: bool,
+}
+
+/// A security-relevant change for the host's main audit log (not the access
+/// log): GOVERNANCE bypass, retention and legal hold changes.
+#[derive(Debug, Clone)]
+pub struct AuditEvent {
+    /// E.g. `s3.lock.bypass`, `s3.retention.change`, `s3.legal_hold.set`.
+    pub action: &'static str,
+    pub principal: Option<Principal>,
+    pub bucket: String,
+    pub key: Option<String>,
+    pub version_id: Option<String>,
+    /// Action-specific details (old and new retention, reason).
+    pub details: serde_json::Value,
+}
+
+/// One served request, for the host's access log (plan §7.8). Recorded after
+/// the response body ended or the connection dropped it.
+#[derive(Debug, Clone)]
+pub struct AccessRecord {
+    pub time_ms: i64,
+    pub request_id: String,
+    /// From the request's credential, also when the signature failed.
+    pub access_key: Option<String>,
+    /// Set once the key was found (`Principal::owner_id`).
+    pub owner_id: Option<String>,
+    /// s3s operation name; `None` when the request never got that far.
+    pub operation: Option<String>,
+    pub bucket: Option<String>,
+    pub key: Option<String>,
+    pub status: u16,
+    /// S3 error code of an error response.
+    pub error_code: Option<String>,
+    /// Declared body length (`x-amz-decoded-content-length` or `Content-Length`).
+    pub bytes_in: u64,
+    /// Response body bytes actually sent.
+    pub bytes_out: u64,
+    pub duration_us: u64,
+    pub remote_ip: Option<std::net::IpAddr>,
+    pub user_agent: Option<String>,
+}
+
+#[async_trait]
+pub trait Platform: Send + Sync + 'static {
+    /// Key lookup for signature verification; `None` = unknown key.
+    async fn lookup_key(&self, access_key: &str) -> Result<Option<KeyEntry>>;
+
+    /// `Ok(())` allows, `Err(Error::AccessDenied)` denies.
+    async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()>;
+
+    async fn list_buckets(&self) -> Result<Vec<BucketRecord>>;
+    async fn get_bucket(&self, name: &str) -> Result<Option<BucketRecord>>;
+    /// Registers a new bucket. Fails with `BucketAlreadyOwnedByYou` /
+    /// `BucketAlreadyExists` when the name is taken.
+    async fn create_bucket(&self, record: BucketRecord) -> Result<()>;
+    async fn delete_bucket(&self, name: &str) -> Result<()>;
+
+    /// 32-byte key sealing listing continuation tokens of this instance.
+    fn token_key(&self) -> [u8; 32];
+
+    /// Room for one more access record. `false` = the log is full and the
+    /// request is refused with 503 instead of being served unlogged.
+    fn access_admit(&self) -> bool;
+
+    /// Called exactly once per admitted request. Must not block.
+    fn record_access(&self, rec: AccessRecord);
+
+    /// Concurrent requests one access key may have in flight; 0 = no limit.
+    fn max_requests_per_key(&self) -> usize;
+
+    /// Writes an entry to the host's main audit log. An error fails the
+    /// operation that needed the entry (a GOVERNANCE bypass is never done
+    /// unrecorded).
+    async fn audit(&self, ev: AuditEvent) -> Result<()> {
+        tracing::info!(
+            action = ev.action,
+            bucket = %ev.bucket,
+            key = ev.key.as_deref().unwrap_or("-"),
+            version_id = ev.version_id.as_deref().unwrap_or("-"),
+            principal = ev.principal.as_ref().map(|p| p.owner_id.as_str()).unwrap_or("-"),
+            details = %ev.details,
+            "s3 audit"
+        );
+        Ok(())
+    }
+
+    /// The bucket settings changed (versioning, Object Lock, tags); the
+    /// bucket database is authoritative, the host keeps a copy for its
+    /// console and replication. Called after the change committed.
+    async fn bucket_updated(
+        &self,
+        _bucket: &str,
+        _config: &BucketConfig,
+        _principal: Option<&Principal>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Identity-based rights with room for the bucket policy: like
+    /// [`Platform::authorize`], but a caller who lacks rights only because
+    /// it does not own the bucket (and no ACL names it) gets
+    /// [`Grant::NeedsPolicy`] instead of a denial. Restrictions that a bucket
+    /// policy must not lift (key scope, disabled key) still deny. The default
+    /// grants nothing beyond `authorize`.
+    async fn authorize_grant(&self, req: &AuthzRequest<'_>) -> Result<Grant> {
+        self.authorize(req).await.map(|()| Grant::Allowed)
+    }
+
+    /// May this caller read, replace and delete a bucket policy even when the
+    /// policy denies it (lockout protection, plan §7.4)? Instance
+    /// administrators only.
+    async fn is_policy_admin(&self, _principal: &Principal) -> bool {
+        false
+    }
+
+    /// The KEK with this id, or the current one (`None`; created when the
+    /// instance has none yet). An unknown id is an error: data whose key is
+    /// gone is never served as anything else.
+    async fn kek(&self, id: Option<&str>) -> Result<InstanceKey>;
+
+    /// The STS key with this id, or the current one (`None`).
+    async fn sts_key(&self, id: Option<&str>) -> Result<InstanceKey>;
+
+    /// Instance-wide security settings.
+    fn security(&self) -> SecuritySettings {
+        SecuritySettings::default()
+    }
+
+    /// The quotas a write to `bucket` falls under (its own, its project's,
+    /// the instance's), each with the buckets it sums. Empty = no quota.
+    async fn quota_scopes(&self, _bucket: &str) -> Result<Vec<QuotaScope>> {
+        Ok(Vec::new())
+    }
+
+    /// A soft threshold (80 or 90 percent) was crossed upward. Must not block.
+    fn quota_alert(&self, alert: &QuotaAlert) {
+        tracing::warn!(
+            scope = %alert.scope.id,
+            percent = alert.percent,
+            used_bytes = alert.used_bytes,
+            used_objects = alert.used_objects,
+            "s3 quota threshold crossed"
+        );
+    }
+}
+
+/// Configuration-backed platform: fixed keys, every signed request allowed,
+/// bucket registry persisted as JSON, instance keys (KEKs, STS) in a JSON
+/// file next to it (development only: in plain, unlike the host's sealed
+/// `s3_instance_keys`).
+pub struct StaticPlatform {
+    keys: HashMap<String, KeyEntry>,
+    registry_path: Option<PathBuf>,
+    buckets: RwLock<HashMap<String, BucketRecord>>,
+    token_key: [u8; 32],
+    compliance_archives: bool,
+    bucket_quotas: HashMap<String, QuotaLimits>,
+    instance_keys: parking_lot::Mutex<StaticKeys>,
+    security: RwLock<SecuritySettings>,
+}
+
+/// Instance keys of a [`StaticPlatform`]; the last of each list is current.
+#[derive(Default, Serialize, Deserialize)]
+struct StaticKeys {
+    kek: Vec<(String, String)>,
+    sts: Vec<(String, String)>,
+}
+
+fn decode_key(id: &str, hex_key: &str) -> Result<InstanceKey> {
+    let raw = hex::decode(hex_key)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+        .ok_or_else(|| Error::Internal(format!("instance key {id} is unreadable")))?;
+    Ok(InstanceKey {
+        id: id.to_string(),
+        key: crate::store::sse::KeyBytes::new(raw),
+    })
+}
+
+impl StaticPlatform {
+    /// `keys`: `(access_key, secret)` pairs; each key is its own owner.
+    pub fn new(
+        keys: impl IntoIterator<Item = (String, String)>,
+        registry_path: Option<PathBuf>,
+    ) -> Result<Self> {
+        let keys = keys
+            .into_iter()
+            .map(|(ak, sk)| {
+                let principal = Principal {
+                    access_key: ak.clone(),
+                    owner_id: ak.clone(),
+                    display_name: ak.clone(),
+                    policy_ids: vec![format!("arn:aws:iam::{ak}:root")],
+                    session_key: None,
+                };
+                (
+                    ak,
+                    KeyEntry {
+                        secret: sk,
+                        principal,
+                    },
+                )
+            })
+            .collect();
+        let buckets = match &registry_path {
+            Some(p) if p.exists() => {
+                let list: Vec<BucketRecord> =
+                    serde_json::from_slice(&std::fs::read(p)?).map_err(|e| {
+                        Error::Internal(format!("bucket registry {}: {e}", p.display()))
+                    })?;
+                list.into_iter().map(|b| (b.name.clone(), b)).collect()
+            }
+            _ => HashMap::new(),
+        };
+        let mut token_key = [0u8; 32];
+        getrandom::fill(&mut token_key).map_err(|e| Error::Internal(e.to_string()))?;
+        let instance_keys = match registry_path
+            .as_ref()
+            .map(|p| p.with_file_name("keys.json"))
+        {
+            Some(p) if p.exists() => serde_json::from_slice(&std::fs::read(&p)?)
+                .map_err(|e| Error::Internal(format!("instance keys {}: {e}", p.display())))?,
+            _ => StaticKeys::default(),
+        };
+        Ok(Self {
+            keys,
+            registry_path,
+            buckets: RwLock::new(buckets),
+            token_key,
+            compliance_archives: true,
+            bucket_quotas: HashMap::new(),
+            instance_keys: parking_lot::Mutex::new(instance_keys),
+            security: RwLock::new(SecuritySettings::default()),
+        })
+    }
+
+    /// Instance security settings (development server flags, tests).
+    pub fn with_security(self, s: SecuritySettings) -> Self {
+        *self.security.write() = s;
+        self
+    }
+
+    pub fn set_security(&self, s: SecuritySettings) {
+        *self.security.write() = s;
+    }
+
+    /// Makes a new KEK current (tests of the KEK rotation); returns its id.
+    pub fn rotate_kek(&self) -> Result<String> {
+        let mut g = self.instance_keys.lock();
+        let id = self.new_key(&mut g, true)?;
+        Ok(id)
+    }
+
+    fn new_key(&self, g: &mut StaticKeys, kek: bool) -> Result<String> {
+        let mut k = [0u8; 32];
+        getrandom::fill(&mut k).map_err(|e| Error::Internal(e.to_string()))?;
+        let id = if kek {
+            format!("kek-{}", crate::store::volume::random_hex(8))
+        } else {
+            crate::sts::new_key_id()?
+        };
+        let list = if kek { &mut g.kek } else { &mut g.sts };
+        list.push((id.clone(), hex::encode(k)));
+        if let Some(p) = self
+            .registry_path
+            .as_ref()
+            .map(|p| p.with_file_name("keys.json"))
+        {
+            let bytes = serde_json::to_vec(&*g).map_err(|e| Error::Internal(e.to_string()))?;
+            write_atomic(&p, &bytes)?;
+        }
+        Ok(id)
+    }
+
+    fn instance_key(&self, kek: bool, id: Option<&str>) -> Result<InstanceKey> {
+        let mut g = self.instance_keys.lock();
+        let list = if kek { &g.kek } else { &g.sts };
+        let found = match id {
+            Some(id) => list.iter().find(|(i, _)| i == id).cloned(),
+            None => list.last().cloned(),
+        };
+        match (found, id) {
+            (Some((i, k)), _) => decode_key(&i, &k),
+            (None, Some(id)) => Err(Error::Internal(format!("unknown instance key {id}"))),
+            (None, None) => {
+                let id = self.new_key(&mut g, kek)?;
+                let list = if kek { &g.kek } else { &g.sts };
+                let (i, k) = list
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .cloned()
+                    .expect("just added");
+                decode_key(&i, &k)
+            }
+        }
+    }
+
+    /// Whether new buckets may hold COMPLIANCE retention (plan decision P4).
+    /// On by default: the development server and the conformance suites
+    /// hold no personal data; the host (`tentaflow-core`) marks buckets one
+    /// by one instead.
+    pub fn with_compliance_archives(mut self, on: bool) -> Self {
+        self.compliance_archives = on;
+        self
+    }
+
+    /// A quota on one bucket (development server `--bucket-quota`, tests).
+    pub fn with_bucket_quota(mut self, bucket: &str, limits: QuotaLimits) -> Self {
+        self.bucket_quotas.insert(bucket.to_string(), limits);
+        self
+    }
+
+    fn persist(&self, buckets: &HashMap<String, BucketRecord>) -> Result<()> {
+        let Some(path) = &self.registry_path else {
+            return Ok(());
+        };
+        let mut list: Vec<&BucketRecord> = buckets.values().collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        let bytes = serde_json::to_vec_pretty(&list).map_err(|e| Error::Internal(e.to_string()))?;
+        write_atomic(path, &bytes)
+    }
+}
+
+/// Write-then-rename with `fsync` of file and directory.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent() {
+        crate::store::volume::fsync_dir(dir)?;
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl Platform for StaticPlatform {
+    async fn lookup_key(&self, access_key: &str) -> Result<Option<KeyEntry>> {
+        Ok(self.keys.get(access_key).cloned())
+    }
+
+    async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()> {
+        match req.principal {
+            Some(_) => Ok(()),
+            None => Err(Error::AccessDenied("anonymous access is disabled".into())),
+        }
+    }
+
+    async fn list_buckets(&self) -> Result<Vec<BucketRecord>> {
+        let mut v: Vec<BucketRecord> = self.buckets.read().values().cloned().collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(v)
+    }
+
+    async fn get_bucket(&self, name: &str) -> Result<Option<BucketRecord>> {
+        Ok(self.buckets.read().get(name).cloned())
+    }
+
+    async fn create_bucket(&self, mut record: BucketRecord) -> Result<()> {
+        record.compliance_archive = self.compliance_archives;
+        let mut g = self.buckets.write();
+        if let Some(existing) = g.get(&record.name) {
+            return Err(if existing.owner_id == record.owner_id {
+                Error::BucketAlreadyOwnedByYou
+            } else {
+                Error::BucketAlreadyExists
+            });
+        }
+        g.insert(record.name.clone(), record);
+        self.persist(&g)
+    }
+
+    async fn delete_bucket(&self, name: &str) -> Result<()> {
+        let mut g = self.buckets.write();
+        if g.remove(name).is_none() {
+            return Err(Error::NoSuchBucket);
+        }
+        self.persist(&g)
+    }
+
+    fn token_key(&self) -> [u8; 32] {
+        self.token_key
+    }
+
+    fn access_admit(&self) -> bool {
+        true
+    }
+
+    fn record_access(&self, rec: AccessRecord) {
+        tracing::debug!(
+            request_id = %rec.request_id,
+            op = rec.operation.as_deref().unwrap_or("-"),
+            bucket = rec.bucket.as_deref().unwrap_or("-"),
+            status = rec.status,
+            bytes_in = rec.bytes_in,
+            bytes_out = rec.bytes_out,
+            duration_us = rec.duration_us,
+            "s3 request"
+        );
+    }
+
+    fn max_requests_per_key(&self) -> usize {
+        0
+    }
+
+    /// The development server has no administrator roles: every key may
+    /// manage bucket policies.
+    async fn is_policy_admin(&self, principal: &Principal) -> bool {
+        !principal.is_anonymous() && principal.session_key.is_none()
+    }
+
+    async fn kek(&self, id: Option<&str>) -> Result<InstanceKey> {
+        self.instance_key(true, id)
+    }
+
+    async fn sts_key(&self, id: Option<&str>) -> Result<InstanceKey> {
+        self.instance_key(false, id)
+    }
+
+    fn security(&self) -> SecuritySettings {
+        *self.security.read()
+    }
+
+    async fn quota_scopes(&self, bucket: &str) -> Result<Vec<QuotaScope>> {
+        Ok(self
+            .bucket_quotas
+            .get(bucket)
+            .map(|l| QuotaScope {
+                id: format!("bucket:{bucket}"),
+                limits: *l,
+                buckets: vec![bucket.to_string()],
+            })
+            .into_iter()
+            .collect())
+    }
+}

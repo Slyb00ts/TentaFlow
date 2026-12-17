@@ -25,22 +25,54 @@
 //                  `max_inflight_bytes` at a time).
 // The acknowledgements go out in runs of the same kind (ack, reject, ack...),
 // in received order.
+//
+// Preparing the next batch overlaps with writing this one, for a source that
+// numbers its messages and can hold two batches unacknowledged
+// (`BridgeDriver::receive_ahead`: Kafka). As soon as a batch is in hand the
+// next one is received and mapped on another task while this one is written
+// and acknowledged. Only that preparation overlaps: a batch is written and
+// acknowledged only after the one before it is resolved, so the order of a
+// source partition and "acknowledge only after the write" hold as before, and a
+// batch that leaves an unresolved tail finishes that tail first. What is
+// prepared is the received messages and their mapped records; authorization,
+// the field policy, the pause of the route and the size limit of the topic are
+// looked at by the write itself (the limit is compared again before a prepared
+// batch is used, and the batch is mapped again when it changed). A pump that
+// loses its lead, its connection or its place drops the prepared batch (the
+// task is aborted) and gives the route back to the source, so nothing
+// prepared outlives the conditions it was prepared under. The memory budget
+// (`max_inflight_bytes`) covers both batches, so each receive asks for half.
+//
+// The records of one batch that come from different source streams (Kafka
+// partitions) are first written side by side (`BusService::publish_lanes_whole`,
+// one publish per run, for a topic that allows it): the order inside a stream
+// is kept and nothing orders one stream against another. That phase only
+// writes. Everything that can leave a side effect other than the record (a
+// dead letter) is done by the walk in the order received, which ends at the
+// first unresolved record, so a dead letter is never written behind a failure
+// that makes the batch repeat. A record written behind a message that failed is
+// not acknowledged; the marks of its stream make the repeat skip it.
 // =============================================================================
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
 
 use crate::bus::producer::ProducerIdentity;
-use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, RejectMode};
+use crate::bus::{
+    BridgeWrite, BusService, BusServiceError, LaneOutcome, PartitionRole, PublishRecord,
+    RecordFate, RejectMode, StreamRun,
+};
+
+use crate::metrics::traffic::{self, TrafficKind};
 
 use super::backoff::Backoff;
 use super::driver::{
-    AckToken, BridgeDriver, DriverRoute, EpochCheck, ErrorScope, InMessage, ReceiveLimits,
-    StreamSeq,
+    AckToken, BridgeDriver, DriverError, DriverRoute, EpochCheck, ErrorScope, InMessage,
+    ReceiveLimits, StreamSeq,
 };
-use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
+use super::mapping::{map_in, InMapped, RejectChoice, RouteMapping, WireIdentity, EXTERNAL_PREFIX};
 use super::pump::PumpEnv;
 use super::status::BridgeState;
 
@@ -88,19 +120,161 @@ fn leader_epoch(env: &PumpEnv) -> Option<u32> {
 struct Pending {
     driver: Arc<dyn BridgeDriver>,
     messages: Vec<InMessage>,
+    /// The records of `messages`, mapped ahead of the write; `None` when they
+    /// are to be mapped when the batch is written (a tail that is tried again).
+    plan: Option<Plan>,
+    /// Per message: written by an earlier pass over this batch and counted
+    /// then (a tail that is tried again does not write it, charge its quota or
+    /// count it a second time). Dropped with the batch on a loss of the lead
+    /// or of the connection.
+    written: Vec<bool>,
+}
+
+/// The messages of a batch mapped to what is written for each, and the size
+/// limit they were mapped under.
+struct Plan {
+    max: usize,
+    items: Vec<Planned>,
+}
+
+/// What mapping a batch needs; made once per pump.
+struct Planner {
+    svc: Arc<BusService>,
+    org_id: String,
+    topic: String,
+    identity: WireIdentity,
+    mapping: RouteMapping,
+    max_msg_bytes: usize,
+}
+
+impl Planner {
+    /// The payload limit now: the dead letters of a topic inherit its limit,
+    /// so a message the topic refuses cannot be quarantined with its payload
+    /// either.
+    fn max(&self) -> usize {
+        self.svc
+            .topic_max_inline_bytes(&self.org_id, &self.topic)
+            .map_or(self.max_msg_bytes, |topic_max| {
+                topic_max.min(self.max_msg_bytes)
+            })
+    }
+
+    fn plan(&self, messages: &[InMessage]) -> Plan {
+        let now = crate::bus::now_ms();
+        let max = self.max();
+        let items = messages
+            .iter()
+            .map(|message| {
+                if message.payload.len() > max {
+                    return oversize(message, now, max);
+                }
+                match map_in(message, &self.topic, &self.identity, &self.mapping, now) {
+                    Ok(InMapped::Publish(record)) if record.payload.len() > max => {
+                        oversize(message, now, max)
+                    }
+                    Ok(InMapped::Publish(mut record)) => {
+                        record.seq = message.stream.as_ref().map(|stream| stream.seq);
+                        Planned::Publish(record)
+                    }
+                    Ok(InMapped::Loop(_)) => Planned::Loop,
+                    Err(e) => Planned::Unreadable(raw_record(message, now), e.to_string()),
+                }
+            })
+            .collect();
+        Plan { max, items }
+    }
+}
+
+/// What the receive that ran while the batch before it was written brought.
+struct Received {
+    messages: Result<Vec<InMessage>, DriverError>,
+    plan: Option<Plan>,
+}
+
+/// The next batch, received and mapped on its own task. Dropping it aborts the
+/// task: a batch that nobody takes is given back to the source by the caller.
+struct Ahead {
+    driver: Arc<dyn BridgeDriver>,
+    task: tokio::task::JoinHandle<Received>,
+    /// The payload bytes the task has received so far (0 until it has).
+    held: Arc<AtomicU64>,
+}
+
+impl Ahead {
+    /// Ends the task and waits until it has ended: a receive that is still
+    /// running when the route is given back could open its session again.
+    async fn cancel(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn spawn_ahead(
+    driver: &Arc<dyn BridgeDriver>,
+    route: &DriverRoute,
+    limits: ReceiveLimits,
+    planner: &Arc<Planner>,
+) -> Ahead {
+    let (task_driver, route, planner) = (driver.clone(), route.clone(), planner.clone());
+    let held = Arc::new(AtomicU64::new(0));
+    let task_held = held.clone();
+    let task = tokio::spawn(async move {
+        match task_driver.receive(&route, limits).await {
+            Ok(messages) => {
+                task_held.store(
+                    messages.iter().map(|m| m.payload.len() as u64).sum(),
+                    Ordering::Relaxed,
+                );
+                let plan = planner.plan(&messages);
+                Received {
+                    messages: Ok(messages),
+                    plan: Some(plan),
+                }
+            }
+            Err(e) => Received {
+                messages: Err(e),
+                plan: None,
+            },
+        }
+    });
+    Ahead {
+        driver: driver.clone(),
+        task,
+        held,
+    }
 }
 
 pub async fn run(env: PumpEnv) {
     let mut backoff = Backoff::new();
     let route = env.driver_route();
     let mut pending: Option<Pending> = None;
+    // The batch after `pending`, received and mapped while `pending` is written.
+    let mut ahead: Option<Ahead> = None;
+    let planner = Arc::new(Planner {
+        svc: env.svc.clone(),
+        org_id: env.ctx.org_id.clone(),
+        topic: env.route.topic.clone(),
+        identity: env.identity.clone(),
+        mapping: env.route.mapping.clone(),
+        max_msg_bytes: env.limits.max_msg_bytes,
+    });
     // Whether the source may hold unacknowledged messages for this route that
     // a `release` has to give back.
     let mut holding: Option<Arc<dyn BridgeDriver>> = None;
+    let traffic_cell = env.traffic_cell(TrafficKind::BridgeIn);
 
     while !env.cancelled() {
         if leader_epoch(&env).is_none() {
             pending = None;
+            if let Some(prepared) = ahead.take() {
+                prepared.cancel().await;
+            }
             give_back(&mut holding, &route).await;
             env.set_state(
                 BridgeState::Idle,
@@ -115,6 +289,7 @@ pub async fn run(env: PumpEnv) {
             Ok(driver) => driver,
             Err(e) => {
                 pending = None;
+                ahead = None;
                 holding = None;
                 env.note_connect_error(&e);
                 let wait = env.backoff_delay(&mut backoff);
@@ -132,14 +307,41 @@ pub async fn run(env: PumpEnv) {
         {
             pending = None;
         }
+        if ahead
+            .as_ref()
+            .is_some_and(|a| !Arc::ptr_eq(&a.driver, &driver))
+        {
+            ahead = None;
+        }
 
         if pending.is_none() {
+            let prepares = driver.receive_ahead();
             let limits = ReceiveLimits {
                 max_messages: env.limits.max_batch_msgs,
-                max_bytes: env.limits.max_inflight_bytes,
+                // Both batches of a pump that prepares ahead are held at once.
+                max_bytes: if prepares {
+                    env.limits.max_inflight_bytes / 2
+                } else {
+                    env.limits.max_inflight_bytes
+                },
                 wait: env.timings.receive_wait,
             };
-            match driver.receive(&route, limits).await {
+            let received = match ahead.take() {
+                Some(mut prepared) => match (&mut prepared.task).await {
+                    Ok(received) => received,
+                    Err(_) => {
+                        // The task died after it may have taken messages from
+                        // the source: they are given back with the route.
+                        give_back(&mut holding, &route).await;
+                        continue;
+                    }
+                },
+                None => Received {
+                    messages: driver.receive(&route, limits).await,
+                    plan: None,
+                },
+            };
+            match received.messages {
                 Ok(messages) => {
                     env.conn.note_ok();
                     // Messages, or a route the source says is established,
@@ -196,7 +398,9 @@ pub async fn run(env: PumpEnv) {
                     }
                     pending = Some(Pending {
                         driver: driver.clone(),
+                        written: vec![false; messages.len()],
                         messages,
+                        plan: received.plan,
                     });
                 }
                 Err(e) => {
@@ -218,9 +422,23 @@ pub async fn run(env: PumpEnv) {
         let Some(mut batch) = pending.take() else {
             continue;
         };
+        // The call is timed from the moment the batch is taken up to the source's
+        // acknowledgement; what it wrote is read off the route's own counters.
+        let metered = traffic::enabled().then(|| {
+            (
+                std::time::Instant::now(),
+                env.stats.msgs.load(Ordering::Relaxed),
+                env.stats.bytes.load(Ordering::Relaxed),
+            )
+        });
 
         // The role this batch is written under; checked again before the ack.
         let Some(epoch) = leader_epoch(&env) else {
+            // The prepared receive is ended first: it could open the session
+            // again after it was given back.
+            if let Some(prepared) = ahead.take() {
+                prepared.cancel().await;
+            }
             give_back(&mut holding, &route).await;
             continue;
         };
@@ -229,16 +447,54 @@ pub async fn run(env: PumpEnv) {
             guard = lock.lock() => guard,
             _ = env.cancel.cancelled() => break,
         };
-        let inflight: usize = batch.messages.iter().map(|m| m.payload.len()).sum();
+        // The next batch is received and mapped while this one is written.
+        if ahead.is_none() && driver.receive_ahead() && !env.cancelled() {
+            ahead = Some(spawn_ahead(
+                &driver,
+                &route,
+                ReceiveLimits {
+                    max_messages: env.limits.max_batch_msgs,
+                    max_bytes: env.limits.max_inflight_bytes / 2,
+                    wait: env.timings.receive_wait,
+                },
+                &planner,
+            ));
+        }
+        // What is held at the source for the route: this batch and, for a
+        // pump that prepares ahead, the one received behind it.
+        let held_ahead = |ahead: &Option<Ahead>| {
+            ahead
+                .as_ref()
+                .map_or(0, |prepared| prepared.held.load(Ordering::Relaxed))
+        };
+        let inflight: u64 = batch.messages.iter().map(|m| m.payload.len() as u64).sum();
         env.stats
             .inflight_bytes
-            .store(inflight as u64, Ordering::Relaxed);
-        let walk = resolve_in_order(&env, driver.as_ref(), &route, &batch.messages).await;
-        env.stats.inflight_bytes.store(0, Ordering::Relaxed);
+            .store(inflight + held_ahead(&ahead), Ordering::Relaxed);
+        // A plan made under another size limit of the topic is made again.
+        let plan = match batch.plan.take() {
+            Some(plan) if plan.max == planner.max() => plan,
+            _ => planner.plan(&batch.messages),
+        };
+        let walk = resolve_in_order(
+            &env,
+            driver.as_ref(),
+            &route,
+            &batch.messages,
+            plan,
+            &mut batch.written,
+        )
+        .await;
+        env.stats
+            .inflight_bytes
+            .store(held_ahead(&ahead), Ordering::Relaxed);
 
         if leader_epoch(&env) != Some(epoch) {
             // Written (perhaps), not acknowledged: whoever leads now gets the
-            // redelivery.
+            // redelivery, the prepared batch with it.
+            if let Some(prepared) = ahead.take() {
+                prepared.cancel().await;
+            }
             give_back(&mut holding, &route).await;
             continue;
         }
@@ -256,6 +512,13 @@ pub async fn run(env: PumpEnv) {
                 if e.scope == ErrorScope::Connection {
                     env.conn.invalidate(&driver).await;
                 }
+                // A batch received after the one that failed to be
+                // acknowledged goes back with it, or the source would count
+                // it as read.
+                if let Some(prepared) = ahead.take() {
+                    prepared.cancel().await;
+                    give_back(&mut holding, &route).await;
+                }
                 holding = None;
                 env.note_driver_error(&e);
                 ack_failed = true;
@@ -263,6 +526,27 @@ pub async fn run(env: PumpEnv) {
             }
         }
         drop(route_guard);
+        if let Some((started, msgs, bytes)) = metered {
+            // What the topic took (the messages written, resolved in this
+            // pass), and a call that left messages unresolved or could not
+            // acknowledge them is a failed one.
+            let mut sizes = traffic::SizeTally::new();
+            for (message, taken) in batch.messages[..resolved_count].iter().zip(&walk.taken) {
+                if *taken {
+                    sizes.add(message.payload.len() as u64);
+                }
+            }
+            traffic_cell.record_sizes(&sizes);
+            traffic_cell.record_call(
+                env.stats.msgs.load(Ordering::Relaxed).saturating_sub(msgs),
+                env.stats
+                    .bytes
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(bytes),
+                Some(traffic::elapsed_us(started)),
+                ack_failed || resolved_count < batch.messages.len(),
+            );
+        }
         env.stats
             .set_source_positions(driver.source_positions(&route));
         env.stats.set_cursor_reset(driver.cursor_reset(&route));
@@ -275,6 +559,7 @@ pub async fn run(env: PumpEnv) {
             continue;
         }
         batch.messages.drain(..resolved_count);
+        batch.written.drain(..resolved_count);
         if batch.messages.is_empty() {
             continue;
         }
@@ -291,6 +576,9 @@ pub async fn run(env: PumpEnv) {
         }
     }
     // The route stops reading; the connection is the supervisor's to close.
+    if let Some(prepared) = ahead.take() {
+        prepared.cancel().await;
+    }
     give_back(&mut holding, &route).await;
 }
 
@@ -317,10 +605,15 @@ fn runs(resolved: &[Resolved], messages: &[InMessage]) -> Vec<(Resolved, Vec<Ack
 /// never resolved.
 struct Walk {
     resolved: Vec<Resolved>,
+    /// Per resolved message: whether the topic took it in this pass (a loop, a
+    /// drop and a dead letter are resolved without being taken).
+    taken: Vec<bool>,
 }
 
 enum Planned {
     Publish(PublishRecord),
+    /// A `Publish` that has been handed to the write.
+    Taken,
     Loop,
     /// The payload is above what the route (or the topic, and so its dead
     /// letters) takes. The record is the message WITHOUT its payload.
@@ -329,62 +622,41 @@ enum Planned {
     Unreadable(PublishRecord, String),
 }
 
-/// Maps the messages, writes them in order and resolves a contiguous prefix.
+/// Writes the mapped messages in order and resolves a contiguous prefix.
 async fn resolve_in_order(
     env: &PumpEnv,
     driver: &dyn BridgeDriver,
     route: &DriverRoute,
     messages: &[InMessage],
+    plan: Plan,
+    written: &mut [bool],
 ) -> Walk {
     let topic = env.route.topic.as_str();
-    let now = env.now_ms();
-    // The dead letters of a topic inherit its payload limit, so a message the
-    // topic refuses cannot be quarantined with its payload either.
-    let max = env
-        .svc
-        .topic_max_inline_bytes(&env.ctx.org_id, topic)
-        .map_or(env.limits.max_msg_bytes, |topic_max| {
-            topic_max.min(env.limits.max_msg_bytes)
-        });
-    let plan: Vec<Planned> = messages
-        .iter()
-        .map(|message| {
-            if message.payload.len() > max {
-                return oversize(message, now, max);
-            }
-            match map_in(message, topic, &env.identity, &env.route.mapping, now) {
-                Ok(InMapped::Publish(record)) if record.payload.len() > max => {
-                    oversize(message, now, max)
-                }
-                Ok(InMapped::Publish(mut record)) => {
-                    record.seq = message.stream.as_ref().map(|stream| stream.seq);
-                    Planned::Publish(record)
-                }
-                Ok(InMapped::Loop(_)) => Planned::Loop,
-                Err(e) => Planned::Unreadable(raw_record(message, now), e.to_string()),
-            }
-        })
-        .collect();
-
+    let mut plan = plan.items;
     let mode = match env.route.mapping.on_reject {
         RejectChoice::Quarantine => RejectMode::Quarantine,
         RejectChoice::Drop => RejectMode::Drop,
     };
     let mut resolved: Vec<Resolved> = Vec::with_capacity(plan.len());
+    let mut taken: Vec<bool> = Vec::with_capacity(plan.len());
     let mut i = 0;
     while i < plan.len() {
         match &plan[i] {
             Planned::Loop => {
                 env.stats.loop_dropped.fetch_add(1, Ordering::Relaxed);
                 resolved.push(Resolved::Ack);
+                taken.push(false);
                 i += 1;
             }
+            // Written by a run that has ended the walk of the batch already.
+            Planned::Taken => break,
             Planned::Oversize(stripped, reason) => {
                 if mode == RejectMode::Drop {
                     env.stats.dropped.fetch_add(1, Ordering::Relaxed);
                     env.stats
                         .record_error("payload_too_large", reason, env.now_ms());
                     resolved.push(Resolved::Ack);
+                    taken.push(false);
                     i += 1;
                     continue;
                 }
@@ -394,6 +666,7 @@ async fn resolve_in_order(
                         env.stats
                             .record_error("payload_too_large", reason, env.now_ms());
                         resolved.push(Resolved::Reject);
+                        taken.push(false);
                         i += 1;
                     }
                     _ => {
@@ -408,6 +681,7 @@ async fn resolve_in_order(
                     Some(Ok(())) => {
                         env.stats.note_rejection("mapping", reason, env.now_ms());
                         resolved.push(Resolved::Reject);
+                        taken.push(false);
                         i += 1;
                     }
                     _ => {
@@ -422,111 +696,19 @@ async fn resolve_in_order(
                     .iter()
                     .position(|p| !matches!(p, Planned::Publish(_)))
                     .map_or(plan.len(), |n| i + n);
-                let mut start = i;
-                let mut stopped = false;
-                while start < end && !stopped {
-                    // One call per stream: the records of a Kafka partition are
-                    // numbered by their offsets, and the topic skips the ones
-                    // it already has from that stream.
-                    let sub_end = stream_run_end(messages, start, end);
-                    let records: Vec<PublishRecord> = plan[start..sub_end]
-                        .iter()
-                        .filter_map(|p| match p {
-                            Planned::Publish(r) => Some(r.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    let bytes: u64 = records.iter().map(|r| r.payload.len() as u64).sum();
-                    let write = env
-                        .svc
-                        .publish_each_quarantining(
-                            &env.ctx,
-                            topic,
-                            records,
-                            producer_identity(&messages[start]),
-                            mode,
-                            &env.dlq_origin("in"),
-                        )
-                        .await;
-                    let mut written = 0u64;
-                    let resolved_before = resolved.len();
-                    for fate in &write.fates {
-                        match fate {
-                            RecordFate::Accepted => {
-                                written += 1;
-                                env.stats.clear_error_if(ErrorScope::Route);
-                                resolved.push(Resolved::Ack);
-                            }
-                            RecordFate::Dropped => {
-                                env.stats.dropped.fetch_add(1, Ordering::Relaxed);
-                                resolved.push(Resolved::Ack);
-                            }
-                            RecordFate::Quarantined => {
-                                env.stats.note_rejection(
-                                    "bridge_rejected",
-                                    "the topic refused the message; it is in the unprocessed ones",
-                                    env.now_ms(),
-                                );
-                                resolved.push(Resolved::Reject);
-                            }
-                            RecordFate::Failed(error) => {
-                                note_publish_error(env, error);
-                                stopped = true;
-                                break;
-                            }
-                            RecordFate::NotAttempted => {
-                                stopped = true;
-                                break;
-                            }
-                        }
-                    }
-                    if write.fenced > 0 {
-                        // The lead lost meanwhile: whoever leads now reads these
-                        // again, and nothing here is a fault of the route.
-                        if leader_epoch(env).is_none() {
-                            resolved.truncate(resolved_before);
-                            stopped = true;
-                            break;
-                        }
-                        // Fenced says the source stream moved to a newer
-                        // epoch. Nothing of the source says so: do not
-                        // acknowledge what was not written for it.
-                        let fenced_epoch = messages[start].stream.as_ref().map_or(0, |s| s.epoch);
-                        let checked = driver.epoch_moved(route, fenced_epoch).await;
-                        if checked == EpochCheck::Unknown {
-                            // The cursor cannot be read, so a move cannot
-                            // be told from a regression: keep the messages
-                            // at the source and ask again, with no fault.
-                            resolved.truncate(resolved_before);
-                            stopped = true;
-                            break;
-                        }
-                        if checked == EpochCheck::Regressed {
-                            env.stats.hold_fault(
-                                "epoch_regressed",
-                                "the topic holds marks of a newer epoch than the route's cursor; \
-                                 the messages are kept at the source",
-                                ErrorScope::Route,
-                                env.now_ms(),
-                            );
-                            resolved.truncate(resolved_before);
-                            stopped = true;
-                            break;
-                        }
-                        env.stats
-                            .fenced
-                            .fetch_add(u64::from(write.fenced), Ordering::Relaxed);
-                        written = written.saturating_sub(u64::from(write.fenced));
-                    }
-                    if write.deduplicated > 0 {
-                        env.stats
-                            .deduplicated
-                            .fetch_add(u64::from(write.deduplicated), Ordering::Relaxed);
-                        written = written.saturating_sub(u64::from(write.deduplicated));
-                    }
-                    env.stats.record_ok(written, bytes, env.now_ms());
-                    start = sub_end;
-                }
+                let (prefix, prefix_taken, stopped) = write_run(
+                    env,
+                    driver,
+                    route,
+                    messages,
+                    &mut plan,
+                    written,
+                    i..end,
+                    mode,
+                )
+                .await;
+                resolved.extend(prefix);
+                taken.extend(prefix_taken);
                 if stopped {
                     break;
                 }
@@ -534,18 +716,388 @@ async fn resolve_in_order(
             }
         }
     }
-    Walk { resolved }
+    Walk { resolved, taken }
 }
 
-/// The end of the run that starts at `start` and comes from one stream of the
-/// source (or from none), within `..end`.
-fn stream_run_end(messages: &[InMessage], start: usize, end: usize) -> usize {
-    let first = messages[start].stream.as_ref();
-    let mut at = start + 1;
-    while at < end && same_stream(first, messages[at].stream.as_ref()) {
-        at += 1;
+/// The messages of `range` as lanes: one lane per producer of the source
+/// (a Kafka partition), the lanes in order of first appearance, each lane the
+/// runs of its messages in received order, a new run where the epoch changes.
+/// A producer is one lane even when other producers come between its
+/// messages: its marks are only sound when its records reach the topic in the
+/// order the source numbered them, while nothing orders one producer against
+/// another.
+fn lanes_of(
+    messages: &[InMessage],
+    positions: impl Iterator<Item = usize>,
+) -> Vec<Vec<Vec<usize>>> {
+    let mut lanes: Vec<Vec<Vec<usize>>> = Vec::new();
+    for at in positions {
+        let stream = messages[at].stream.as_ref();
+        let lane = lanes.iter_mut().find(|lane| {
+            same_producer(
+                lane.first()
+                    .and_then(|run| run.first())
+                    .and_then(|&first| messages[first].stream.as_ref()),
+                stream,
+            )
+        });
+        match lane {
+            Some(lane) => match lane.last_mut() {
+                Some(run)
+                    if run.first().is_some_and(|&first| {
+                        same_stream(messages[first].stream.as_ref(), stream)
+                    }) =>
+                {
+                    run.push(at)
+                }
+                _ => lane.push(vec![at]),
+            },
+            None => lanes.push(vec![vec![at]]),
+        }
     }
-    at
+    lanes
+}
+
+/// Writes the publishable messages of `range` and answers what resolved of
+/// them as a prefix of the range, and whether the walk of the batch must stop
+/// there.
+///
+/// Two phases. When the range holds several producers and the topic allows it
+/// (`BusService::lanes_may_overlap`), the producers are first written side by
+/// side, each run by one publish; this phase only writes, it never
+/// quarantines. Then the range is walked in the order received: what the
+/// first phase wrote is skipped, a run the first phase did not try or the
+/// topic refused is written by the record-by-record walk (which quarantines),
+/// and the walk ends at the first record that is not resolved. A dead letter
+/// is therefore written only for a record that comes before every unresolved
+/// one, which the pump acknowledges, so a repeat of the batch never writes it
+/// twice.
+///
+/// What a pass wrote and counted is remembered in `written`: a repeat of the
+/// batch (a tail behind a failure) takes those messages as resolved without
+/// publishing them again, so they are neither charged to the quota and the
+/// storage ceiling a second time nor counted as repeats of our own writes.
+///
+/// A fault of one run is shown only after the whole range was settled, and the
+/// last error is cleared only for a record of the prefix that goes to the
+/// source: a run that was written does not wipe the fault of one that was not.
+#[allow(clippy::too_many_arguments)]
+async fn write_run(
+    env: &PumpEnv,
+    driver: &dyn BridgeDriver,
+    route: &DriverRoute,
+    messages: &[InMessage],
+    plan: &mut [Planned],
+    written: &mut [bool],
+    range: std::ops::Range<usize>,
+    mode: RejectMode,
+) -> (Vec<Resolved>, Vec<bool>, bool) {
+    let topic = env.route.topic.as_str();
+    let (start, end) = (range.start, range.end);
+    let sizes: Vec<u64> = range
+        .clone()
+        .map(|at| match &plan[at] {
+            Planned::Publish(record) => record.payload.len() as u64,
+            _ => 0,
+        })
+        .collect();
+    // What became of each message of the range; `None` is unresolved.
+    let mut fate_at: Vec<Option<Resolved>> = vec![None; range.len()];
+    // Messages of a run the first phase failed to write: the walk stops there.
+    let mut blocked = vec![false; range.len()];
+    // Messages the topic took in this pass (the last error is cleared for them).
+    let mut accepted_at = vec![false; range.len()];
+    let mut late = Late::default();
+    for at in range.clone() {
+        if written[at] {
+            plan[at] = Planned::Taken;
+            fate_at[at - start] = Some(Resolved::Ack);
+        }
+    }
+
+    let lanes = lanes_of(messages, range.clone().filter(|&at| !written[at]));
+    if lanes.len() > 1 && env.svc.lanes_may_overlap(&env.ctx, topic) {
+        let mut engine_lanes: Vec<Vec<StreamRun>> = Vec::with_capacity(lanes.len());
+        for lane in &lanes {
+            let mut engine_runs = Vec::with_capacity(lane.len());
+            for run in lane {
+                let records: Vec<PublishRecord> = run
+                    .iter()
+                    .filter_map(
+                        |&at| match std::mem::replace(&mut plan[at], Planned::Taken) {
+                            Planned::Publish(record) => Some(record),
+                            _ => None,
+                        },
+                    )
+                    .collect();
+                engine_runs.push(StreamRun {
+                    records,
+                    producer: run.first().and_then(|&at| producer_identity(&messages[at])),
+                });
+            }
+            engine_lanes.push(engine_runs);
+        }
+        let outcomes = env
+            .svc
+            .publish_lanes_whole(&env.ctx, topic, engine_lanes, &env.dlq_origin("in"))
+            .await;
+        for (group, outcome) in lanes
+            .iter()
+            .zip(outcomes)
+            .flat_map(|(lane, outcomes)| lane.iter().zip(outcomes))
+        {
+            match outcome {
+                LaneOutcome::Written {
+                    fenced,
+                    deduplicated,
+                } => {
+                    let write = BridgeWrite {
+                        fates: vec![RecordFate::Accepted; group.len()],
+                        fenced,
+                        deduplicated,
+                    };
+                    let fates = settle(
+                        env, driver, route, messages, group, &sizes, start, write, &mut late,
+                    )
+                    .await;
+                    for (&at, fate) in group.iter().zip(fates) {
+                        if fate.is_some() {
+                            written[at] = true;
+                            accepted_at[at - start] = true;
+                        } else {
+                            // Written, but not yet to be told to the source
+                            // (a fence the cursor does not explain).
+                            blocked[at - start] = true;
+                        }
+                        fate_at[at - start] = fate;
+                    }
+                }
+                LaneOutcome::Refused(records) | LaneOutcome::NotAttempted(records) => {
+                    for (&at, record) in group.iter().zip(records) {
+                        plan[at] = Planned::Publish(record);
+                    }
+                }
+                LaneOutcome::Failed(error) => {
+                    late.errors.push(Arc::new(error));
+                    for &at in group {
+                        blocked[at - start] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // The walk, in the order received.
+    let mut at = start;
+    while at < end {
+        let slot = at - start;
+        if fate_at[slot].is_some() {
+            at += 1;
+            continue;
+        }
+        if blocked[slot] {
+            break;
+        }
+        let first = messages[at].stream.as_ref();
+        let mut group = vec![at];
+        while at + group.len() < end {
+            let next = at + group.len();
+            if fate_at[next - start].is_some()
+                || blocked[next - start]
+                || !same_stream(first, messages[next].stream.as_ref())
+            {
+                break;
+            }
+            group.push(next);
+        }
+        debug_assert!(
+            group
+                .iter()
+                .all(|&at| matches!(plan[at], Planned::Publish(_))),
+            "a message the walk writes is still to be published"
+        );
+        let records: Vec<PublishRecord> = group
+            .iter()
+            .filter_map(
+                |&at| match std::mem::replace(&mut plan[at], Planned::Taken) {
+                    Planned::Publish(record) => Some(record),
+                    _ => None,
+                },
+            )
+            .collect();
+        debug_assert_eq!(records.len(), group.len());
+        let write = env
+            .svc
+            .publish_each_quarantining(
+                &env.ctx,
+                topic,
+                records,
+                producer_identity(&messages[at]),
+                mode,
+                &env.dlq_origin("in"),
+            )
+            .await;
+        let accepted: Vec<bool> = write
+            .fates
+            .iter()
+            .map(|fate| matches!(fate, RecordFate::Accepted))
+            .collect();
+        let fates = settle(
+            env, driver, route, messages, &group, &sizes, start, write, &mut late,
+        )
+        .await;
+        let whole = fates.iter().all(Option::is_some);
+        for (k, (&at, fate)) in group.iter().zip(fates).enumerate() {
+            if fate.is_some() {
+                accepted_at[at - start] = accepted.get(k).copied().unwrap_or(false);
+            }
+            fate_at[at - start] = fate;
+        }
+        if !whole {
+            break;
+        }
+        at += group.len();
+    }
+
+    let prefix: Vec<Resolved> = fate_at.iter().map_while(|fate| *fate).collect();
+    let stopped = prefix.len() < fate_at.len();
+    if accepted_at[..prefix.len()].iter().any(|&taken| taken) {
+        env.stats.clear_error_if(ErrorScope::Route);
+    }
+    late.show(env);
+    let taken = accepted_at[..prefix.len()].to_vec();
+    (prefix, taken, stopped)
+}
+
+/// Faults found while a range was settled, shown once it is: a run that was
+/// written must not clear the fault of one that was not.
+#[derive(Default)]
+struct Late {
+    errors: Vec<Arc<BusServiceError>>,
+    regressed: bool,
+}
+
+impl Late {
+    fn show(self, env: &PumpEnv) {
+        for error in &self.errors {
+            note_publish_error(env, error);
+        }
+        if self.regressed {
+            env.stats.hold_fault(
+                "epoch_regressed",
+                "the topic holds marks of a newer epoch than the route's cursor; \
+                 the messages are kept at the source",
+                ErrorScope::Route,
+                env.now_ms(),
+            );
+        }
+    }
+}
+
+/// What one run's write means for the route: its counters and, for each
+/// message of `group`, whether the source may be told (`None`: not yet).
+#[allow(clippy::too_many_arguments)]
+async fn settle(
+    env: &PumpEnv,
+    driver: &dyn BridgeDriver,
+    route: &DriverRoute,
+    messages: &[InMessage],
+    group: &[usize],
+    sizes: &[u64],
+    start: usize,
+    write: BridgeWrite,
+    late: &mut Late,
+) -> Vec<Option<Resolved>> {
+    let mut accepted = 0u64;
+    let mut accepted_bytes = 0u64;
+    let mut fates: Vec<Option<Resolved>> = Vec::with_capacity(group.len());
+    for (fate, &at) in write.fates.iter().zip(group) {
+        match fate {
+            RecordFate::Accepted => {
+                accepted += 1;
+                accepted_bytes += sizes[at - start];
+                fates.push(Some(Resolved::Ack));
+            }
+            RecordFate::Dropped => {
+                env.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                fates.push(Some(Resolved::Ack));
+            }
+            RecordFate::Quarantined => {
+                env.stats.note_rejection(
+                    "bridge_rejected",
+                    "the topic refused the message; it is in the unprocessed ones",
+                    env.now_ms(),
+                );
+                fates.push(Some(Resolved::Reject));
+            }
+            RecordFate::Failed(error) => {
+                late.errors.push(error.clone());
+                break;
+            }
+            RecordFate::NotAttempted => break,
+        }
+    }
+    let mut written = accepted;
+    if write.fenced > 0 {
+        // The lead lost meanwhile: whoever leads now reads these
+        // again, and nothing here is a fault of the route.
+        if leader_epoch(env).is_none() {
+            fates.clear();
+        } else {
+            // Fenced says the source stream moved to a newer
+            // epoch. Nothing of the source says so: do not
+            // acknowledge what was not written for it.
+            let fenced_epoch = group
+                .first()
+                .and_then(|&at| messages[at].stream.as_ref())
+                .map_or(0, |s| s.epoch);
+            match driver.epoch_moved(route, fenced_epoch).await {
+                // The cursor cannot be read, so a move cannot be told
+                // from a regression: keep the messages at the source and
+                // ask again, with no fault.
+                EpochCheck::Unknown => fates.clear(),
+                EpochCheck::Regressed => {
+                    late.regressed = true;
+                    fates.clear();
+                }
+                EpochCheck::Moved => {
+                    env.stats
+                        .fenced
+                        .fetch_add(u64::from(write.fenced), Ordering::Relaxed);
+                    written = written.saturating_sub(u64::from(write.fenced));
+                }
+            }
+        }
+    }
+    if !fates.is_empty() && write.deduplicated > 0 {
+        env.stats
+            .deduplicated
+            .fetch_add(u64::from(write.deduplicated), Ordering::Relaxed);
+        written = written.saturating_sub(u64::from(write.deduplicated));
+    }
+    if !fates.is_empty() {
+        // The bytes of what this call wrote: the records it skipped (marks,
+        // fence) are not told apart in the answer, so their share is taken
+        // off in proportion.
+        let bytes = if accepted > 0 {
+            accepted_bytes * written / accepted
+        } else {
+            0
+        };
+        env.stats.record_ok(written, bytes, env.now_ms());
+    }
+    fates.resize(group.len(), None);
+    fates
+}
+
+fn same_producer(a: Option<&StreamSeq>, b: Option<&StreamSeq>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            Arc::ptr_eq(&a.producer_id, &b.producer_id) || a.producer_id == b.producer_id
+        }
+        _ => false,
+    }
 }
 
 fn same_stream(a: Option<&StreamSeq>, b: Option<&StreamSeq>) -> bool {

@@ -3,6 +3,8 @@
 // Purpose: Replication of fleet-wide secret settings (`hf_token`, `ngc_api_key`,
 //          `api_key_pepper`) between trusted nodes, and of the per-organization
 //          keys of hashed bus fields (`bus::field_hash_key`, TentaBus F4 B7).
+//          S3 access key secrets and S3 instance keys (KEK, STS) go only to
+//          nodes that host their instance.
 //          Each secret travels sealed for the one peer that receives it and
 //          never enters the sync ledger, whose operation bodies are stored and
 //          relayed in plaintext.
@@ -10,7 +12,8 @@
 
 use anyhow::Result;
 use tentaflow_protocol::mesh::{
-    BusBridgeSecretEntry, BusHashKeyEntry, SharedSecretEntry, SharedSecretsSyncPayload,
+    BusBridgeSecretEntry, BusHashKeyEntry, S3InstanceKeyEntry, S3KeySecretEntry, SharedSecretEntry,
+    SharedSecretsSyncPayload,
 };
 use tracing::warn;
 use zeroize::Zeroizing;
@@ -142,6 +145,222 @@ fn bridge_secret_entries(
     Ok(out)
 }
 
+/// Binds a sealed S3 key secret to its instance, organization and key.
+fn s3_key_secret_seal_context(instance_id: &str, org_id: &str, access_key_id: &str) -> Vec<u8> {
+    format!("s3-key-secret-seal|{instance_id}|{org_id}|{access_key_id}").into_bytes()
+}
+
+/// The S3 key secrets `peer_node_id` may hold: those of instances the peer
+/// hosts (it has per-node settings for them, plan LH01 section 7.1). Read at
+/// send time, so a node that starts hosting an instance gets the secrets on
+/// the next round.
+fn s3_key_secret_entries(
+    security: &MeshSecurity,
+    peer_node_id: &str,
+) -> Result<Vec<S3KeySecretEntry>> {
+    use repository::s3;
+    let mut hosts: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for row in s3::s3_secret_list_all(&security.db)? {
+        let hosted = match hosts.get(&row.instance_id) {
+            Some(hosted) => *hosted,
+            None => {
+                let hosted =
+                    s3::s3_instance_nodes(&security.db, &row.instance_id)?.contains(peer_node_id);
+                hosts.insert(row.instance_id.clone(), hosted);
+                hosted
+            }
+        };
+        if !hosted {
+            continue;
+        }
+        let opened = match security.settings_cipher().decrypt_bound(
+            &row.encrypted_secret,
+            &s3::secret_context(&row.instance_id, &row.org_id, &row.access_key_id),
+        ) {
+            Ok(opened) if opened.bound => Zeroizing::new(opened.value),
+            _ => {
+                warn!(key = %row.access_key_id, "shared secrets: s3 key secret cannot be opened, not sent");
+                continue;
+            }
+        };
+        let sealed = security.seal_for_peer(
+            peer_node_id,
+            &s3_key_secret_seal_context(&row.instance_id, &row.org_id, &row.access_key_id),
+            opened.as_bytes(),
+        )?;
+        out.push(S3KeySecretEntry {
+            instance_id: row.instance_id,
+            org_id: row.org_id,
+            access_key_id: row.access_key_id,
+            set_at_ms: row.set_at_ms,
+            sealed,
+        });
+    }
+    Ok(out)
+}
+
+/// Stores one S3 key secret when this node holds the key row and no secret.
+fn adopt_s3_key_secret(
+    security: &MeshSecurity,
+    sender_node_id: &str,
+    entry: S3KeySecretEntry,
+) -> Result<bool> {
+    use repository::s3;
+    if [&entry.instance_id, &entry.org_id, &entry.access_key_id]
+        .iter()
+        .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
+    {
+        return Ok(false);
+    }
+    if s3::s3_secret_get(&security.db, &entry.access_key_id)?.is_some()
+        || !s3::s3_instance_installed(&security.db, &entry.instance_id)?
+    {
+        return Ok(false);
+    }
+    // Only a node hosting the instance keeps its key secrets. A secret that
+    // arrives before this node's settings replicated is offered again on the
+    // next round.
+    let local = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
+    if !s3::s3_instance_nodes(&security.db, &entry.instance_id)?.contains(&local) {
+        return Ok(false);
+    }
+    let opened = Zeroizing::new(security.open_from_peer(
+        sender_node_id,
+        &s3_key_secret_seal_context(&entry.instance_id, &entry.org_id, &entry.access_key_id),
+        &entry.sealed,
+    )?);
+    let value =
+        std::str::from_utf8(&opened).map_err(|_| anyhow::anyhow!("s3 key secret is not UTF-8"))?;
+    let encrypted_secret = security.settings_cipher().encrypt_bound(
+        value,
+        &s3::secret_context(&entry.instance_id, &entry.org_id, &entry.access_key_id),
+    )?;
+    s3::s3_secret_adopt(
+        &security.db,
+        &s3::DbS3KeySecret {
+            access_key_id: entry.access_key_id,
+            instance_id: entry.instance_id,
+            org_id: entry.org_id,
+            encrypted_secret,
+            set_at_ms: entry.set_at_ms,
+        },
+    )
+}
+
+/// Binds a sealed S3 instance key to its instance, kind and id.
+fn s3_instance_key_seal_context(instance_id: &str, kind: &str, key_id: &str) -> Vec<u8> {
+    format!("s3-instance-key-seal|{instance_id}|{kind}|{key_id}").into_bytes()
+}
+
+/// The S3 instance keys (KEKs, STS key) `peer_node_id` may hold: those of
+/// instances the peer hosts, like the key secrets.
+fn s3_instance_key_entries(
+    security: &MeshSecurity,
+    peer_node_id: &str,
+) -> Result<Vec<S3InstanceKeyEntry>> {
+    use repository::s3;
+    let mut hosts: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for row in s3::s3_instance_key_list(&security.db, None)? {
+        let hosted = match hosts.get(&row.instance_id) {
+            Some(hosted) => *hosted,
+            None => {
+                let hosted =
+                    s3::s3_instance_nodes(&security.db, &row.instance_id)?.contains(peer_node_id);
+                hosts.insert(row.instance_id.clone(), hosted);
+                hosted
+            }
+        };
+        if !hosted {
+            continue;
+        }
+        let opened = match security.settings_cipher().decrypt_bound(
+            &row.encrypted_key,
+            &s3::instance_key_context(&row.instance_id, &row.kind, &row.key_id),
+        ) {
+            Ok(opened) if opened.bound => Zeroizing::new(opened.value),
+            _ => {
+                warn!(instance = %row.instance_id, key = %row.key_id, "shared secrets: s3 instance key cannot be opened, not sent");
+                continue;
+            }
+        };
+        let sealed = security.seal_for_peer(
+            peer_node_id,
+            &s3_instance_key_seal_context(&row.instance_id, &row.kind, &row.key_id),
+            opened.as_bytes(),
+        )?;
+        out.push(S3InstanceKeyEntry {
+            instance_id: row.instance_id,
+            kind: row.kind,
+            key_id: row.key_id,
+            created_at_ms: row.created_at,
+            retired_at_ms: row.retired_at,
+            sealed,
+        });
+    }
+    Ok(out)
+}
+
+/// Stores an S3 instance key this node does not hold, or takes over the
+/// retirement of one it holds, when this node hosts the instance.
+fn adopt_s3_instance_key(
+    security: &MeshSecurity,
+    sender_node_id: &str,
+    entry: S3InstanceKeyEntry,
+) -> Result<bool> {
+    use repository::s3;
+    if [&entry.instance_id, &entry.key_id]
+        .iter()
+        .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
+        || !matches!(entry.kind.as_str(), "kek" | "sts")
+    {
+        return Ok(false);
+    }
+    if !s3::s3_instance_installed(&security.db, &entry.instance_id)? {
+        return Ok(false);
+    }
+    let local = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
+    if !s3::s3_instance_nodes(&security.db, &entry.instance_id)?.contains(&local) {
+        return Ok(false);
+    }
+    let held = s3::s3_instance_key_list(&security.db, Some(&entry.instance_id))?
+        .into_iter()
+        .find(|k| k.kind == entry.kind && k.key_id == entry.key_id);
+    let encrypted_key = match held {
+        // Only the retirement can change; the key itself never does.
+        Some(k) if k.retired_at.is_some() || entry.retired_at_ms.is_none() => return Ok(false),
+        Some(k) => k.encrypted_key,
+        None => {
+            let opened = Zeroizing::new(security.open_from_peer(
+                sender_node_id,
+                &s3_instance_key_seal_context(&entry.instance_id, &entry.kind, &entry.key_id),
+                &entry.sealed,
+            )?);
+            let value = std::str::from_utf8(&opened)
+                .map_err(|_| anyhow::anyhow!("s3 instance key is not UTF-8"))?;
+            if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                anyhow::bail!("s3 instance key is not 32 bytes of hex");
+            }
+            security.settings_cipher().encrypt_bound(
+                value,
+                &s3::instance_key_context(&entry.instance_id, &entry.kind, &entry.key_id),
+            )?
+        }
+    };
+    s3::s3_instance_key_adopt(
+        &security.db,
+        &s3::DbS3InstanceKey {
+            instance_id: entry.instance_id,
+            kind: entry.kind,
+            key_id: entry.key_id,
+            encrypted_key,
+            created_at: entry.created_at_ms,
+            retired_at: entry.retired_at_ms,
+        },
+    )
+}
+
 fn hash_keys(security: &MeshSecurity) -> FieldHashKeys {
     FieldHashKeys::new(security.db.clone(), security.settings_cipher().clone())
 }
@@ -199,28 +418,54 @@ pub fn build_for_peer(
             Vec::new()
         }
     };
-    Ok(
-        (!entries.is_empty() || !bus_hash_keys.is_empty() || !bus_bridge_secrets.is_empty())
-            .then_some(SharedSecretsSyncPayload {
-                entries,
-                bus_hash_keys,
-                bus_bridge_secrets,
-            }),
-    )
+    let s3_key_secrets = match s3_key_secret_entries(security, peer_node_id) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warn!(peer = %peer_node_id, "shared secrets: s3 key secrets not sent: {e}");
+            Vec::new()
+        }
+    };
+    let s3_instance_keys = match s3_instance_key_entries(security, peer_node_id) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warn!(peer = %peer_node_id, "shared secrets: s3 instance keys not sent: {e}");
+            Vec::new()
+        }
+    };
+    Ok((!entries.is_empty()
+        || !bus_hash_keys.is_empty()
+        || !bus_bridge_secrets.is_empty()
+        || !s3_key_secrets.is_empty()
+        || !s3_instance_keys.is_empty())
+    .then_some(SharedSecretsSyncPayload {
+        entries,
+        bus_hash_keys,
+        bus_bridge_secrets,
+        s3_key_secrets,
+        s3_instance_keys,
+    }))
 }
 
-/// Only the bridge secrets `peer_node_id` may hold, for the periodic
-/// anti-entropy push (the fleet secrets and hash keys travel on connect and on
-/// change). `None` when there is nothing to send.
+/// Only the bridge secrets, S3 key secrets and S3 instance keys
+/// `peer_node_id` may hold, for the periodic anti-entropy push (the fleet
+/// secrets and hash keys travel on connect and on change). `None` when there
+/// is nothing to send.
 pub fn build_bridge_secrets_for_peer(
     security: &MeshSecurity,
     peer_node_id: &str,
 ) -> Result<Option<SharedSecretsSyncPayload>> {
     let bus_bridge_secrets = bridge_secret_entries(security, peer_node_id)?;
-    Ok((!bus_bridge_secrets.is_empty()).then_some(SharedSecretsSyncPayload {
+    let s3_key_secrets = s3_key_secret_entries(security, peer_node_id)?;
+    let s3_instance_keys = s3_instance_key_entries(security, peer_node_id)?;
+    Ok((!bus_bridge_secrets.is_empty()
+        || !s3_key_secrets.is_empty()
+        || !s3_instance_keys.is_empty())
+    .then_some(SharedSecretsSyncPayload {
         entries: Vec::new(),
         bus_hash_keys: Vec::new(),
         bus_bridge_secrets,
+        s3_key_secrets,
+        s3_instance_keys,
     }))
 }
 
@@ -328,6 +573,20 @@ pub fn ingest(
             Ok(true) => adopted += 1,
             Ok(false) => {}
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: bridge secret: {e}"),
+        }
+    }
+    for entry in payload.s3_key_secrets {
+        match adopt_s3_key_secret(security, sender_node_id, entry) {
+            Ok(true) => adopted += 1,
+            Ok(false) => {}
+            Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 key secret: {e}"),
+        }
+    }
+    for entry in payload.s3_instance_keys {
+        match adopt_s3_instance_key(security, sender_node_id, entry) {
+            Ok(true) => adopted += 1,
+            Ok(false) => {}
+            Err(e) => warn!(peer = %sender_node_id, "shared secrets: s3 instance key: {e}"),
         }
     }
     Ok(adopted)
@@ -520,7 +779,7 @@ mod tests {
             routes: Vec::new(),
         };
         let created =
-            store::create_bridge(&origin.db, INSTANCE, ORG, &config, Actor::default()).unwrap();
+            store::create_bridge(&origin.db, INSTANCE, ORG, &config, Actor::default(), &[]).unwrap();
         store::secret_set(
             &origin.db,
             origin.settings_cipher(),

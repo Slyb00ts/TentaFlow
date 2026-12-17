@@ -1,0 +1,9 @@
+# ceph/s3-tests ids deselected only with S3_SERVER=tentaflow (plan decision P4):
+# the TentaFlow core allows COMPLIANCE retention only in buckets an administrator
+# marked as an archive without personal data, and s3-tests creates its buckets
+# itself. These tests run (and are judged) on devserver, whose StaticPlatform
+# treats every bucket as such an archive.
+s3tests/functional/test_s3.py::test_object_lock_put_obj_lock
+s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_governance_with_bypass
+s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_governance_without_bypass
+s3tests/functional/test_s3.py::test_object_lock_changing_mode_from_compliance

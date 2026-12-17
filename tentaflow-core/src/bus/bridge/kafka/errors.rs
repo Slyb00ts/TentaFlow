@@ -22,6 +22,14 @@ pub enum Failure {
     IllegalSaslState,
     // Transport, sorted by `net::classify_io`.
     Net(NetFault),
+    /// A request to the broker of one partition (produce, fetch, offsets), or
+    /// the lookup of that broker, got no answer within the request limit
+    /// while the metadata of the cluster still answers. Unlike
+    /// `Net(Timeout)` (a metadata question, the bootstrap, or a lookup after
+    /// which the metadata does not answer either) it says nothing about the
+    /// cluster: the other brokers answer, and only the connection that
+    /// carried the request was dropped.
+    RequestUnanswered,
     /// The stream ended or a frame did not parse (TLS on a plain port and the
     /// other way round, SASL against a listener without SASL).
     Protocol,
@@ -106,6 +114,36 @@ impl Failure {
         }
     }
 
+    /// Whether the failure, or any cause of its retries, is a stream that
+    /// ended while no cause that no retry can fix (a refused login, a
+    /// certificate, a protocol mistake) is among them: at the first
+    /// connection that is a listener that does not speak what we speak,
+    /// whichever cause the shuffled bootstrap hosts put first.
+    pub fn ended_without_fatal_cause(&self) -> bool {
+        fn any_closed(failure: &Failure) -> bool {
+            match failure {
+                Failure::Closed => true,
+                Failure::Retried(causes) => causes.iter().any(any_closed),
+                _ => false,
+            }
+        }
+        any_closed(self) && self.root_cause().unretryable_rank().is_none()
+    }
+
+    /// Whether a request to the broker of one partition was sent and got no
+    /// answer (as against a metadata, bootstrap or connect that timed out).
+    pub fn is_unanswered(&self) -> bool {
+        matches!(self.root_cause(), Failure::RequestUnanswered)
+    }
+
+    /// Whether the failure is the time limit, of whichever kind.
+    pub fn is_timeout(&self) -> bool {
+        matches!(
+            self.root_cause(),
+            Failure::RequestUnanswered | Failure::Net(NetFault::Timeout)
+        )
+    }
+
     /// A refusal of a whole produce request that splitting the request can
     /// narrow down to the record that causes it (18.2, point 5).
     pub fn is_batch_permanent(&self) -> bool {
@@ -168,7 +206,7 @@ pub fn classify(failure: &Failure, topic: TopicSource) -> Verdict {
         Failure::Net(NetFault::Certificate) => Verdict::Fault(K::TlsCertificate),
         Failure::Net(NetFault::Handshake) => Verdict::Fault(K::TlsHandshake),
         Failure::Net(NetFault::Network) => Verdict::Fault(K::Network),
-        Failure::Net(NetFault::Timeout) => Verdict::Fault(K::Timeout),
+        Failure::Net(NetFault::Timeout) | Failure::RequestUnanswered => Verdict::Fault(K::Timeout),
         Failure::Protocol | Failure::UnsupportedVersion => Verdict::Fault(K::Protocol),
         Failure::AddressNotAllowed => Verdict::Fault(K::AddressNotAllowed),
         Failure::AddressUnresolved => Verdict::Fault(K::AddressUnresolved),
@@ -296,7 +334,10 @@ impl FaultKind {
             Self::AddressNotAllowed => "a broker address is not allowed",
             Self::AddressUnresolved => "the name of a broker does not resolve",
             Self::Network => "the connection to the broker failed",
-            Self::Closed => "the connection to the broker was closed",
+            Self::Closed => {
+                "the connection to the broker was closed (or the listener the broker advertises \
+                 does not match the TLS or login settings)"
+            }
             Self::Timeout => "the broker did not answer in time",
             Self::TopicNotAuthorized => "the broker refused the operation: not authorized",
             Self::TopicNotFound => "the broker has no such topic",

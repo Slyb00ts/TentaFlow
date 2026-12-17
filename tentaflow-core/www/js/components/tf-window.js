@@ -80,6 +80,7 @@ class TfWindow extends HTMLElement {
     this._drag = null;
     this._resize = null;
     this._userMoved = false;
+    this._userSized = false;
     this._centerMode = { x: true, y: true };
     this._resizeObserver = null;
 
@@ -486,8 +487,14 @@ class TfWindow extends HTMLElement {
       const curW = parseInt(this._win.style.width || '0', 10);
       const maxH = Math.max(200, window.innerHeight - 24);
       const maxW = Math.max(320, window.innerWidth - 24);
-      if (curH > maxH) this._win.style.height = `${maxH}px`;
-      if (curW > maxW) this._win.style.width = `${maxW}px`;
+      // The asked-for size comes back when the viewport grows again (a phone turned, a window widened),
+      // unless the user has sized the window by hand.
+      const reqH = this._userSized ? 0 : parseInt(this.getAttribute('height') || '0', 10);
+      const reqW = this._userSized ? 0 : parseInt(this.getAttribute('width') || '0', 10);
+      if (reqH) this._win.style.height = `${Math.min(reqH, maxH)}px`;
+      else if (curH > maxH) this._win.style.height = `${maxH}px`;
+      if (reqW) this._win.style.width = `${Math.min(reqW, maxW)}px`;
+      else if (curW > maxW) this._win.style.width = `${maxW}px`;
     }
     this._recenterIfNeeded();
   }
@@ -627,6 +634,7 @@ class TfWindow extends HTMLElement {
     }
     if (this._resize) {
       this._userMoved = true;
+      this._userSized = true;
       const minW = parseInt(this.getAttribute('min-width'), 10) || 320;
       const minH = parseInt(this.getAttribute('min-height'), 10) || 200;
       const nw = Math.max(minW, this._resize.origW + (e.clientX - this._resize.startX));

@@ -1390,21 +1390,33 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (
             222,
+            "bus_bridges_message_log_kind",
+            MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
+        ),
+        (223, "s3_storage", MigrationStep::Sql(S3_STORAGE)),
+        (
+            224,
+            "s3_bucket_compliance_archive",
+            MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
+        ),
+        (225, "s3_instance_keys", MigrationStep::Sql(S3_INSTANCE_KEYS)),
+        (
+            226,
             "addon_migrations_applied_per_org",
             MigrationStep::Sql(ADDON_MIGRATIONS_APPLIED_PER_ORG),
         ),
         (
-            223,
+            227,
             "addon_state_per_org",
             MigrationStep::Sql(ADDON_STATE_PER_ORG),
         ),
         (
-            224,
+            228,
             "addon_service_orgs",
             MigrationStep::Sql(ADDON_SERVICE_ORGS),
         ),
         (
-            225,
+            229,
             "bundled_addon_names",
             MigrationStep::Rust(restore_bundled_names),
         ),
@@ -2474,6 +2486,100 @@ fn tentagraf_search_flow(flow: &mut serde_json::Value) -> bool {
     true
 }
 
+/// v223 - "Magazyn danych", the S3 object storage app (SUM/lakehouse/
+/// PLAN-LH01-TENTAFLOW-S3.md section 6.2). `s3_buckets` and `s3_access_keys`
+/// replicate through the ledger (`core.s3_bucket`, `core.s3_access_key`, whole
+/// row as JSON, kept only on nodes that host the instance); neither holds a
+/// secret. `s3_access_key_secrets` is local and travels sealed per recipient
+/// over `SharedSecretsSync`. Bucket ACLs are `resource_permissions` rows with
+/// `resource_type = 's3_bucket'`. Times are milliseconds.
+const S3_STORAGE: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_buckets (
+    instance_id            TEXT NOT NULL,
+    bucket                 TEXT NOT NULL CHECK(length(bucket) BETWEEN 3 AND 63),
+    bucket_id              TEXT NOT NULL,
+    org_id                 TEXT NOT NULL,
+    owner_kind             TEXT NOT NULL CHECK(owner_kind IN ('user','key')),
+    owner_id               TEXT NOT NULL,
+    project_id             TEXT,
+    created_at             INTEGER NOT NULL,
+    versioning             TEXT NOT NULL DEFAULT 'off' CHECK(versioning IN ('off','enabled','suspended')),
+    object_lock_enabled    INTEGER NOT NULL DEFAULT 0 CHECK(object_lock_enabled IN (0,1)),
+    default_retention_json TEXT,
+    lifecycle_json         TEXT,
+    policy_json            TEXT,
+    cors_json              TEXT,
+    sse_default            TEXT NOT NULL DEFAULT 'none' CHECK(sse_default IN ('none','sse-s3')),
+    quota_bytes            INTEGER,
+    quota_objects          INTEGER,
+    tags_json              TEXT,
+    home_node              TEXT NOT NULL,
+    replica_node           TEXT,
+    generation             INTEGER NOT NULL DEFAULT 1,
+    updated_at             INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, bucket)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_s3_buckets_bucket_id ON s3_buckets(bucket_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('user','project','service','console')),
+    user_id       TEXT,
+    project_id    TEXT,
+    api_key_uid   TEXT,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64),
+    scope_json    TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(scope_json) AND json_type(scope_json) = 'object'),
+    status        TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+    created_at    INTEGER NOT NULL,
+    created_by    TEXT NOT NULL,
+    expires_at    INTEGER,
+    last_used_at  INTEGER,
+    updated_at    INTEGER NOT NULL,
+    CHECK(kind = 'service' OR user_id IS NOT NULL),
+    CHECK(kind <> 'service' OR api_key_uid IS NOT NULL),
+    CHECK(kind <> 'project' OR project_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_s3_access_keys_instance ON s3_access_keys(instance_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
+    access_key_id    TEXT PRIMARY KEY,
+    instance_id      TEXT NOT NULL,
+    org_id           TEXT NOT NULL,
+    encrypted_secret TEXT NOT NULL,
+    set_at_ms        INTEGER NOT NULL
+);
+"#;
+
+/// v224 - plan decision P4 (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): a
+/// bucket may hold COMPLIANCE retention only when an administrator marked it
+/// as an archive without personal data, since COMPLIANCE cannot be shortened
+/// and would block erasure under GDPR art. 17. Replicated with the row.
+const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
+ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
+    CHECK(compliance_archive IN (0,1));
+"#;
+
+/// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
+/// sections 7.5 and 7.6, S3-6): `kek` wraps the data keys of SSE-S3 objects,
+/// `sts` signs the session credentials of STS AssumeRole. Local like
+/// `s3_access_key_secrets`: the key is sealed with this node's settings cipher
+/// and travels sealed per recipient over `SharedSecretsSync`, only to nodes
+/// that host the instance. A rotated KEK gets `retired_at` and is kept (old
+/// data keys are re-wrapped in the background, never deleted with it).
+const S3_INSTANCE_KEYS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_instance_keys (
+    instance_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('kek','sts')),
+    key_id        TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64),
+    encrypted_key TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    retired_at    INTEGER,
+    PRIMARY KEY (instance_id, kind, key_id)
+);
+"#;
+
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
 /// section 13). `bus_bridges` is the replicated configuration (never a secret);
 /// `bus_bridge_secrets` is local only and travels sealed over
@@ -2546,6 +2652,45 @@ DROP TABLE bus_field_policies;
 ALTER TABLE bus_field_policies_new RENAME TO bus_field_policies;
 CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
     ON bus_field_policies(instance_id, org_id, topic, direction);
+"#;
+
+/// v222 - the message journal bridge (SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md
+/// sections 3.9 and 3.18): `bus_bridges.kind` may also be `message_log` (one
+/// kind, the backend `postgres` or `sqlite` is a setting of the bridge). SQLite
+/// cannot change a CHECK, so the table is rebuilt: every row and the unique key
+/// index come over unchanged, and `bus_bridge_secrets` (no reference to this
+/// table) is not touched. Safe to run again after an attempt that died half way.
+const BUS_BRIDGES_MESSAGE_LOG_KIND: &str = r#"
+DROP TABLE IF EXISTS bus_bridges_new;
+CREATE TABLE bus_bridges_new (
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    bridge_id     TEXT NOT NULL,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+    kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp','message_log')),
+    enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
+    endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
+    tls_json      TEXT NOT NULL CHECK(json_valid(tls_json) AND json_type(tls_json) = 'object'),
+    auth_json     TEXT NOT NULL CHECK(json_valid(auth_json) AND json_type(auth_json) = 'object'),
+    limits_json   TEXT CHECK(limits_json IS NULL OR (json_valid(limits_json) AND json_type(limits_json) = 'object')),
+    routes_json   TEXT NOT NULL CHECK(json_valid(routes_json) AND json_type(routes_json) = 'array'),
+    key_uid       TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    generation    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (instance_id, org_id, bridge_id),
+    UNIQUE (instance_id, org_id, name)
+);
+INSERT INTO bus_bridges_new
+    SELECT instance_id, org_id, bridge_id, name, kind, enabled, environment,
+           endpoint_json, tls_json, auth_json, limits_json, routes_json,
+           key_uid, created_by, created_at_ms, updated_at_ms, generation
+    FROM bus_bridges;
+DROP TABLE bus_bridges;
+ALTER TABLE bus_bridges_new RENAME TO bus_bridges;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bus_bridges_key ON bus_bridges(key_uid);
 "#;
 
 /// The temperature the "Agent Run" harness used to seed on its `llm` node.
@@ -9576,6 +9721,19 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              (see SUM/tentabus/POLITYKI-POL.md)",
         ),
         t(
+            "s3_access_keys",
+            "user_id",
+            "the user an S3 key acts as, born TEXT in v223; no declared user_accounts FK - \
+             mesh-materialized rows must tolerate arriving before their account \
+             (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 6.2)",
+        ),
+        t(
+            "s3_access_keys",
+            "created_by",
+            "attribution of who created the S3 key, born TEXT in v223; no declared \
+             user_accounts FK, same reason as s3_access_keys.user_id",
+        ),
+        t(
             "bus_bridges",
             "created_by",
             "attribution of who created the bridge, born TEXT in v216; no declared \
@@ -15694,7 +15852,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 220);
+        assert_eq!(head, 229);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15715,7 +15873,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 41);
+        assert_eq!(applied_after_179.len(), 50);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15745,6 +15903,15 @@ mod tests {
         assert_eq!(applied_after_179[38], "knowledge_tool_names");
         assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
         assert_eq!(applied_after_179[40], "drop_graph_collections");
+        assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
+        assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
+        assert_eq!(applied_after_179[43], "s3_storage");
+        assert_eq!(applied_after_179[44], "s3_bucket_compliance_archive");
+        assert_eq!(applied_after_179[45], "s3_instance_keys");
+        assert_eq!(applied_after_179[46], "addon_migrations_applied_per_org");
+        assert_eq!(applied_after_179[47], "addon_state_per_org");
+        assert_eq!(applied_after_179[48], "addon_service_orgs");
+        assert_eq!(applied_after_179[49], "bundled_addon_names");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -15891,6 +16058,51 @@ mod tests {
         assert_eq!(hashed, "[\"h\"]");
         assert!(index_exists(&conn, "idx_bus_field_policies_lookup"));
         assert!(index_exists(&conn, "idx_bus_bridges_key"));
+    }
+
+    #[test]
+    fn message_log_kind_migration_keeps_bridges_and_secrets() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 221);
+        conn.execute(
+            "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+             endpoint_json, tls_json, auth_json, limits_json, routes_json, key_uid, created_by, \
+             created_at_ms, updated_at_ms, generation) \
+             VALUES ('i1','o1','b1','plant','mqtt',1,'dev','{\"hosts\":[\"h\"]}','{}','{}',NULL,'[]','k1','u1',10,20,3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bus_bridge_secrets (instance_id, org_id, bridge_id, name, encrypted_value, \
+             hlc_wall_ms, hlc_logical, hlc_node, updated_by) \
+             VALUES ('i1','o1','b1','password','sealed',1,0,'n1','u1')",
+            [],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let (kind, generation, key_uid, updated): (String, i64, String, i64) = conn
+            .query_row(
+                "SELECT kind, generation, key_uid, updated_at_ms FROM bus_bridges WHERE bridge_id = 'b1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((kind.as_str(), generation, key_uid.as_str(), updated), ("mqtt", 3, "k1", 20));
+        let sealed: String = conn
+            .query_row("SELECT encrypted_value FROM bus_bridge_secrets WHERE name = 'password'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sealed, "sealed");
+        assert!(index_exists(&conn, "idx_bus_bridges_key"));
+        let insert = |kind: &str, id: &str| {
+            conn.execute(
+                "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+                 endpoint_json, tls_json, auth_json, routes_json, key_uid, created_at_ms, updated_at_ms) \
+                 VALUES ('i1','o1',?1,?1,?2,0,'dev','{}','{}','{}','[]',?1,1,1)",
+                rusqlite::params![id, kind],
+            )
+        };
+        insert("message_log", "b2").expect("the journal kind is accepted");
+        assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
     }
 
     #[test]

@@ -28,6 +28,9 @@ pub mod memory;
 pub mod mesh;
 pub mod metrics;
 pub mod ml_studio;
+/// PostgreSQL client shared by the bridges and the lakehouse modules (TB-05).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod pg;
 pub mod net;
 pub mod project_studio;
 pub mod prompt_registry;
@@ -80,6 +83,8 @@ pub mod meeting;
 pub mod paths;
 pub mod processes;
 pub mod profiling;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod s3;
 pub mod tentanas;
 pub mod tentavm;
 pub mod system_check;

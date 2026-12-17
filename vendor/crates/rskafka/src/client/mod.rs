@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -393,6 +393,10 @@ pub struct TopicAuthorizedOperations {
     /// The partitions the metadata lists for the topic, also those with an error of their own (TentaFlow patch P9).
     pub partitions: BTreeSet<i32>,
 
+    /// The leader epoch of each partition that reports one (Metadata v7 and later; TentaFlow patch P14). A topic that
+    /// is made again starts at epoch 0 again, so an epoch below one seen before says it is another topic.
+    pub leader_epochs: BTreeMap<i32, i32>,
+
     /// `None` when the broker did not report operations for the topic.
     pub operations: Option<AuthorizedOperations>,
 }
@@ -419,6 +423,16 @@ fn topic_authorized_operations(response: MetadataResponse) -> Vec<TopicAuthorize
                 .partitions
                 .iter()
                 .map(|partition| partition.partition_index.0)
+                .collect(),
+            leader_epochs: topic
+                .partitions
+                .iter()
+                .filter_map(|partition| {
+                    partition
+                        .leader_epoch
+                        .filter(|epoch| epoch.0 >= 0)
+                        .map(|epoch| (partition.partition_index.0, epoch.0))
+                })
                 .collect(),
             operations: topic
                 .topic_authorized_operations
@@ -547,6 +561,33 @@ mod tests {
 
         assert_eq!(got[0].partitions, BTreeSet::from([0, 1, 2]));
         assert!(got[1].partitions.is_empty());
+    }
+
+    // TentaFlow patch P14 tests.
+
+    #[test]
+    fn the_leader_epochs_are_listed_for_the_partitions_that_report_one() {
+        let epoch = |index: i32, epoch: Option<i32>| MetadataResponsePartition {
+            leader_epoch: epoch.map(Int32),
+            ..partition(index, None)
+        };
+        let mut with_epochs = topic("t", None, Some(0));
+        // Partition 2 has no epoch (Metadata below v7), partition 1 reports
+        // -1 (it has an error of its own).
+        with_epochs.partitions = vec![epoch(0, Some(3)), epoch(1, Some(-1)), epoch(2, None)];
+        let response = MetadataResponse {
+            throttle_time_ms: None,
+            brokers: vec![],
+            cluster_id: None,
+            controller_id: None,
+            topics: vec![with_epochs],
+            cluster_authorized_operations: None,
+        };
+
+        let got = topic_authorized_operations(response);
+
+        assert_eq!(got[0].leader_epochs, BTreeMap::from([(0, 3)]));
+        assert_eq!(got[0].partitions, BTreeSet::from([0, 1, 2]));
     }
 
     #[test]

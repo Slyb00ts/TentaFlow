@@ -1021,6 +1021,14 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     // TentaNas: the platform admin's list of internal alert collectors every
     // node's forwarding may reach (`tentanas::forward::ALLOWLIST_SETTING`).
     "tentanas.forward_allowlist",
+    // TentaBus traffic statistics (`metrics::traffic::settings`): the recording
+    // switch, where the history goes and how long it is kept. One edit rules
+    // every node.
+    "stats.enabled",
+    "stats.storage",
+    "stats.pg_bridge",
+    "stats.retention_minute_hours",
+    "stats.retention_hour_days",
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
@@ -7203,6 +7211,9 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             }
             K::BusBridge => {
                 bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
+            }
+            K::S3Bucket | K::S3AccessKey => {
+                emitted += s3::s3_reseed_tx(&tx, descriptor.kind)?;
             }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
@@ -26507,6 +26518,7 @@ pub struct DbBusFieldPolicy {
 }
 
 pub mod bus_bridges;
+pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \

@@ -1,0 +1,67 @@
+# =============================================================================
+# File: s3/app-manifest.toml - native app package "Magazyn danych" (S3 object
+# storage, SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 5.1). Registered
+# into the addon_packages catalog at boot (source = "native"); the engine is
+# the `tentaflow-s3` crate compiled into core, there is no wasm bundle.
+# NOT a singleton: separate instances keep separate volumes, buckets and keys.
+# The console (section 10) comes in wave S3-7, together with the i18n keys of
+# this tile; until then the catalog shows `title`.
+# =============================================================================
+
+[addon]
+id = "s3"
+name = "Magazyn danych"
+version = "1.0.0"
+description = "S3-compatible object storage for the lakehouse: buckets, access keys, bucket ACLs, access log."
+category = "infrastructure"
+author = "TentaFlow"
+icon = "database"
+runtime = "native"
+# Server-side only: the module is not compiled for iOS or Android.
+platforms = ["linux", "macos", "windows"]
+
+[application]
+entry_panel = "main"
+title = "Magazyn danych"
+icon = "database"
+description = "Magazyn obiektów zgodny z S3"
+sort_order = 75
+
+[native]
+singleton = false
+routes = ["s3"]
+# Disabling an instance stops its listeners: clients must fail loudly rather
+# than write into storage an admin believes is off.
+background_on_disable = false
+disable_semantics = "stop"
+
+# The matrix gates user and project keys (plan section 7.3 step 3); data access
+# itself also needs bucket ownership or a bucket ACL row. Service keys are
+# governed by bucket ACLs only.
+[[permission]]
+id = "s3.read"
+display_name = "Read objects"
+description = "Use S3 keys of this instance to list and read objects in buckets the user owns or is granted."
+risk = "medium"
+default = "deny"
+
+[[permission]]
+id = "s3.write"
+display_name = "Write objects"
+description = "Use S3 keys of this instance to upload and delete objects in buckets the user owns or is granted."
+risk = "medium"
+default = "deny"
+
+[[permission]]
+id = "s3.admin"
+display_name = "Administer storage"
+description = "Create and delete buckets, change bucket ACLs and the per-node settings of this instance (volume, listener, TLS)."
+risk = "critical"
+default = "deny"
+
+[[permission]]
+id = "s3.keys"
+display_name = "Manage access keys"
+description = "Create, rotate, disable and delete the user's own S3 keys; with s3.admin also service keys and keys of other users."
+risk = "high"
+default = "deny"

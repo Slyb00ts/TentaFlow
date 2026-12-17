@@ -1,0 +1,970 @@
+//! Per-bucket metadata store: one SQLite file per bucket, one writer thread
+//! with group commit, a small pool of read-only connections.
+//!
+//! Group commit: the writer takes every operation already queued (up to
+//! `MAX_BATCH`) into one transaction, so one `fsync` covers a whole batch under
+//! load while a lone request is committed without waiting for company. Each
+//! operation runs inside its own savepoint, so a failed precondition rolls back
+//! only that operation. Replies are sent after `COMMIT` returns.
+
+pub mod schema;
+mod writer;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
+
+use super::cors::CorsConfig;
+use super::events::{EventsConfig, ObjectEvent, Origin};
+use super::lifecycle::LifecycleConfig;
+use super::lock::{
+    lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
+};
+use super::quota::Usage;
+use super::security::{BucketEncryption, PublicAccessBlock};
+use super::sse::{SseMode, SseRecord};
+use crate::error::{Error, Result};
+use crate::policy::{Kind as PolicyKind, StoredPolicy};
+use writer::{Job, Op, OpResult};
+
+pub use writer::{ConfigChange, LifecycleTarget, Rewrap};
+
+const MAX_READERS: usize = 8;
+
+/// The engine's write gate: every metadata write holds it shared for its
+/// round trip through the writer; `Engine::quiesce` takes it exclusively, so
+/// while it is held no bucket database has a transaction open.
+pub type WriteGate = Arc<tokio::sync::RwLock<()>>;
+
+/// How long a write waits for a quiesce to end before it gives up (plan §6.8).
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Content headers and user metadata kept with an object version.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectMeta {
+    pub content_type: Option<String>,
+    pub content_encoding: Option<String>,
+    pub content_disposition: Option<String>,
+    pub content_language: Option<String>,
+    pub cache_control: Option<String>,
+    pub expires: Option<String>,
+    /// `x-amz-meta-*` without the prefix, lower-case names, in arrival order.
+    pub user_meta: Vec<(String, String)>,
+    pub storage_class: Option<String>,
+}
+
+/// Stored additional checksum of an object (base64 value, as on the wire).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredChecksum {
+    pub algorithm: String,
+    pub checksum_type: String,
+    pub value: String,
+}
+
+/// One version of an object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectRecord {
+    pub key: String,
+    pub seq: i64,
+    pub version_id: String,
+    pub size: u64,
+    pub etag: String,
+    pub last_modified_ms: i64,
+    pub data_id: Option<String>,
+    /// Segment sizes of a multipart object; `None` = single file.
+    pub segments: Option<Vec<u64>>,
+    pub meta: ObjectMeta,
+    pub checksum: Option<StoredChecksum>,
+    /// Base64 checksums of the parts (algorithm and type of `checksum`),
+    /// multipart objects only.
+    pub part_checksums: Option<Vec<String>>,
+    pub is_latest: bool,
+    pub is_delete_marker: bool,
+    pub retention: Option<Retention>,
+    pub legal_hold: bool,
+    pub tags: Tags,
+    /// Encryption of the data (plan §7.6); `None` = stored in plain.
+    pub sse: Option<SseRecord>,
+}
+
+impl ObjectRecord {
+    pub fn is_multipart(&self) -> bool {
+        self.segments.is_some()
+    }
+}
+
+/// Data file(s) no longer referenced after a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataRef {
+    pub data_id: String,
+    pub multipart: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteCond {
+    None,
+    /// `If-None-Match: *` - only when the key does not exist.
+    IfNoneMatchAny,
+    /// `If-Match: "<etag>"` - only when the current ETag equals this (unquoted).
+    IfMatch(String),
+    /// `If-Match: *` - only when the key exists.
+    IfMatchAny,
+    /// `If-None-Match: "<etag>"` - unless the current ETag equals this.
+    IfNoneMatch(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct PutResult {
+    pub seq: i64,
+    /// Version id given to the new version (`null` without versioning).
+    pub version_id: String,
+    /// Versioning state the write was made under.
+    pub versioning: Versioning,
+    /// Data of the `null` version the write replaced.
+    pub replaced: Option<DataRef>,
+}
+
+/// What a delete did.
+#[derive(Debug, Clone, Default)]
+pub struct DeleteResult {
+    /// The version removed, or the delete marker created (`None` in a bucket
+    /// that never had versioning).
+    pub version_id: Option<String>,
+    /// The removed version was a delete marker, or a marker was created.
+    pub delete_marker: bool,
+    pub removed: Option<DataRef>,
+    /// An active GOVERNANCE retention was bypassed.
+    pub bypassed: bool,
+    /// Size of the version removed.
+    pub bytes: u64,
+}
+
+/// What a retention change did.
+#[derive(Debug, Clone)]
+pub struct RetentionChange {
+    pub version_id: String,
+    pub old: Option<Retention>,
+    pub new: Option<Retention>,
+    pub bypassed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadRecord {
+    pub upload_id: String,
+    pub key: String,
+    pub initiated_ms: i64,
+    pub meta: ObjectMeta,
+    pub checksum_alg: Option<String>,
+    pub checksum_type: Option<String>,
+    /// Object Lock asked for by CreateMultipartUpload, applied at Complete.
+    pub lock: LockRequest,
+    /// `x-amz-tagging` of CreateMultipartUpload.
+    pub tags: Tags,
+    /// Encryption chosen at CreateMultipartUpload; every part is sealed with
+    /// its data key (column `uploads.sse`, CBOR).
+    pub sse: Option<SseRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartRecord {
+    pub part_number: u32,
+    pub size: u64,
+    /// Hex MD5 of the part, unquoted.
+    pub etag: String,
+    /// Base64 checksum in the upload's algorithm.
+    pub checksum_value: Option<String>,
+    /// Part file name inside the upload directory (`Volume::upload_dir`),
+    /// column `tmp_path`. Relative, so the volume may be mounted elsewhere.
+    pub file_name: String,
+    pub uploaded_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BucketStats {
+    pub objects: u64,
+    pub bytes: u64,
+    pub mpu_bytes: u64,
+    /// Every version and delete marker.
+    pub versions: u64,
+    pub version_bytes: u64,
+}
+
+pub struct MetaDb {
+    path: PathBuf,
+    gate: WriteGate,
+    usage: Arc<Usage>,
+    jobs: Mutex<Option<mpsc::Sender<Job>>>,
+    readers: Mutex<Vec<Connection>>,
+    writer_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for MetaDb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MetaDb").field("path", &self.path).finish()
+    }
+}
+
+fn configure(conn: &Connection, strict: bool) -> Result<()> {
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", if strict { "FULL" } else { "NORMAL" })?;
+    conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "cache_size", -32768)?; // 32 MiB
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    Ok(())
+}
+
+impl MetaDb {
+    /// Opens (creating and migrating if needed) a bucket database.
+    pub fn open(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
+        Self::open_with(path, strict, gate, true)
+    }
+
+    /// `may_write = false` (the engine is quiesced) opens only a database
+    /// that needs no migration and no reset of interrupted completes, and
+    /// answers `WritesPaused` otherwise.
+    fn open_with(path: &Path, strict: bool, gate: WriteGate, may_write: bool) -> Result<Arc<Self>> {
+        let mut conn = Connection::open(path)?;
+        configure(&conn, strict)?;
+        if !may_write {
+            let current = schema::user_version(&conn)? == schema::head();
+            if !current
+                || conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM uploads WHERE state = 1)",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Err(Error::WritesPaused);
+            }
+        }
+        schema::migrate(&mut conn)?;
+        let usage = Arc::new(Usage::default());
+        let (bytes, objects) = writer::read_usage(&conn)?;
+        usage.set(bytes, objects);
+        // A complete interrupted by a crash: its part files are untouched
+        // (segments are hard links), so the upload simply becomes usable again.
+        let stuck = conn.execute("UPDATE uploads SET state = 0 WHERE state = 1", [])?;
+        if stuck > 0 {
+            tracing::warn!(path = %path.display(), stuck, "s3: reset interrupted multipart completes");
+        }
+        let (tx, rx) = mpsc::channel::<Job>();
+        let name = format!(
+            "tfs3-meta-{}",
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("db")
+                .chars()
+                .take(8)
+                .collect::<String>()
+        );
+        let u = usage.clone();
+        let handle = std::thread::Builder::new()
+            .name(name)
+            .spawn(move || writer::run(conn, rx, u))
+            .map_err(Error::Io)?;
+        Ok(Arc::new(Self {
+            path: path.to_path_buf(),
+            gate,
+            usage,
+            jobs: Mutex::new(Some(tx)),
+            readers: Mutex::new(Vec::new()),
+            writer_thread: Mutex::new(Some(handle)),
+        }))
+    }
+
+    /// Opens the database of a registered bucket; a missing file means the
+    /// bucket is gone (never re-created here).
+    pub fn open_existing(
+        path: &Path,
+        strict: bool,
+        gate: WriteGate,
+        may_write: bool,
+    ) -> Result<Arc<Self>> {
+        if !path.is_file() {
+            return Err(Error::NoSuchBucket);
+        }
+        Self::open_with(path, strict, gate, may_write)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Committed usage, current after every commit (quota checks).
+    pub fn usage(&self) -> Arc<Usage> {
+        self.usage.clone()
+    }
+
+    /// Stops the writer after the queued operations and waits for it.
+    pub fn close(&self) {
+        self.jobs.lock().take();
+        if let Some(h) = self.writer_thread.lock().take() {
+            let _ = h.join();
+        }
+        self.readers.lock().clear();
+    }
+
+    /// Sends a write through the gate: while the engine is quiesced it waits
+    /// (up to `GATE_WAIT`) instead of opening a transaction.
+    async fn submit(&self, op: Op) -> Result<OpResult> {
+        let _permit = tokio::time::timeout(GATE_WAIT, self.gate.read())
+            .await
+            .map_err(|_| Error::WritesPaused)?;
+        self.submit_ungated(op).await
+    }
+
+    async fn submit_ungated(&self, op: Op) -> Result<OpResult> {
+        let (tx, rx) = oneshot::channel();
+        {
+            let g = self.jobs.lock();
+            let s = g
+                .as_ref()
+                .ok_or_else(|| Error::Internal("bucket database closed".into()))?;
+            s.send(Job { op, reply: tx })
+                .map_err(|_| Error::Internal("bucket database writer stopped".into()))?;
+        }
+        rx.await
+            .map_err(|_| Error::Internal("bucket database writer stopped".into()))?
+    }
+
+    /// Commits a new version; the bucket's versioning state decides its id
+    /// and whether the `null` version is replaced (subject to its lock).
+    pub async fn put(
+        &self,
+        rec: ObjectRecord,
+        cond: WriteCond,
+        lock: LockRequest,
+        origin: Origin,
+    ) -> Result<PutResult> {
+        match self
+            .submit(Op::Put {
+                rec,
+                cond,
+                lock,
+                origin,
+            })
+            .await?
+        {
+            OpResult::Put(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Deletes `key` (a delete marker under versioning) or, with a version
+    /// id, that version for good if its lock allows.
+    pub async fn delete(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        bypass_governance: bool,
+        origin: Origin,
+    ) -> Result<DeleteResult> {
+        match self
+            .submit(Op::Delete {
+                key,
+                version_id,
+                bypass_governance,
+                origin,
+            })
+            .await?
+        {
+            OpResult::Deleted(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replaces wrapped data keys after a KEK rotation; returns the number of
+    /// rows changed (rows no longer naming the old KEK are skipped).
+    pub async fn rewrap(&self, items: Vec<Rewrap>) -> Result<u64> {
+        match self.submit(Op::Rewrap(items)).await? {
+            OpResult::Count(n) => Ok(n),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn set_config(&self, change: ConfigChange) -> Result<BucketConfig> {
+        match self.submit(Op::SetConfig(change)).await? {
+            OpResult::Config(c) => Ok(c),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn set_retention(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        retention: Option<Retention>,
+        bypass_governance: bool,
+    ) -> Result<RetentionChange> {
+        match self
+            .submit(Op::SetRetention {
+                key,
+                version_id,
+                retention,
+                bypass_governance,
+            })
+            .await?
+        {
+            OpResult::Retention(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Sets or clears the legal hold; returns the version id.
+    pub async fn set_legal_hold(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        on: bool,
+    ) -> Result<String> {
+        match self
+            .submit(Op::SetLegalHold {
+                key,
+                version_id,
+                on,
+            })
+            .await?
+        {
+            OpResult::Version(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replaces the tags of a version (empty removes them); returns its id.
+    pub async fn set_tags(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        tags: Tags,
+    ) -> Result<String> {
+        match self
+            .submit(Op::SetTags {
+                key,
+                version_id,
+                tags,
+            })
+            .await?
+        {
+            OpResult::Version(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn create_upload(&self, up: UploadRecord) -> Result<()> {
+        self.submit(Op::CreateUpload(up)).await.map(|_| ())
+    }
+
+    /// Records a part; returns the file name of the part it replaced.
+    pub async fn put_part(&self, upload_id: String, part: PartRecord) -> Result<Option<String>> {
+        match self.submit(Op::PutPart { upload_id, part }).await? {
+            OpResult::Path(p) => Ok(p),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Marks the upload as completing and returns it with all its parts.
+    pub async fn begin_complete(
+        &self,
+        upload_id: String,
+        key: String,
+    ) -> Result<(UploadRecord, Vec<PartRecord>)> {
+        match self.submit(Op::BeginComplete { upload_id, key }).await? {
+            OpResult::Upload(u, p) => Ok((u, p)),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn finish_complete(
+        &self,
+        upload_id: String,
+        rec: ObjectRecord,
+        cond: WriteCond,
+        lock: LockRequest,
+        origin: Origin,
+    ) -> Result<PutResult> {
+        match self
+            .submit(Op::FinishComplete {
+                upload_id,
+                rec,
+                cond,
+                lock,
+                origin,
+            })
+            .await?
+        {
+            OpResult::Put(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Ungated: the caller (`Engine::delete_bucket`) already holds a write
+    /// permit, and a second read of the fair gate behind a waiting quiesce
+    /// would deadlock.
+    pub async fn close_if_empty(&self) -> Result<()> {
+        self.submit_ungated(Op::CloseIfEmpty).await.map(|_| ())
+    }
+
+    /// Ungated for the same reason as `close_if_empty`.
+    pub async fn reopen(&self) -> Result<()> {
+        self.submit_ungated(Op::Reopen).await.map(|_| ())
+    }
+
+    pub async fn cancel_complete(&self, upload_id: String) -> Result<()> {
+        self.submit(Op::CancelComplete { upload_id })
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn abort_upload(&self, upload_id: String) -> Result<Vec<PartRecord>> {
+        match self.submit(Op::Abort { upload_id }).await? {
+            OpResult::Parts(p) => Ok(p),
+            _ => unreachable!(),
+        }
+    }
+
+    /// One lifecycle removal, done only if the version is still in the
+    /// state it was selected in; `None` = it no longer is (skipped).
+    pub async fn lifecycle_remove(&self, target: LifecycleTarget) -> Result<Option<DeleteResult>> {
+        match self.submit(Op::Lifecycle(target)).await? {
+            OpResult::Lifecycle(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Drops the outbox rows up to `seq` (delivered).
+    pub async fn ack_events(&self, seq: i64) -> Result<()> {
+        self.submit(Op::AckEvents(seq)).await.map(|_| ())
+    }
+
+    /// `wal_checkpoint(TRUNCATE)`. Not gated: the quiesce that holds the
+    /// gate asks for it.
+    pub async fn checkpoint(&self) -> Result<()> {
+        self.submit_ungated(Op::Checkpoint).await.map(|_| ())
+    }
+
+    /// The oldest undelivered events, at most `limit`.
+    pub async fn pending_events(self: &Arc<Self>, limit: usize) -> Result<Vec<ObjectEvent>> {
+        self.read(move |c| {
+            let mut st = c.prepare_cached(
+                "SELECT seq, time_ms, kind, key, version_id, size, etag, actor FROM events \
+                 ORDER BY seq LIMIT ?1",
+            )?;
+            let rows = st.query_map([limit as i64], |r| {
+                Ok(ObjectEvent {
+                    seq: r.get(0)?,
+                    time_ms: r.get(1)?,
+                    kind: r.get(2)?,
+                    key: r.get(3)?,
+                    version_id: r.get(4)?,
+                    size: r.get::<_, i64>(5)? as u64,
+                    etag: r.get(6)?,
+                    actor: r.get(7)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    pub async fn pending_event_count(self: &Arc<Self>) -> Result<u64> {
+        self.read(|c| {
+            Ok(c.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))? as u64)
+        })
+        .await
+    }
+
+    /// Runs `f` on a pooled read-only connection in the blocking pool.
+    pub async fn read<T, F>(self: &Arc<Self>, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.read_blocking(f))
+            .await
+            .map_err(|e| Error::Internal(format!("reader task: {e}")))?
+    }
+
+    pub fn read_blocking<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let conn = match self.readers.lock().pop() {
+            Some(c) => c,
+            None => {
+                let c = Connection::open_with_flags(
+                    &self.path,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?;
+                c.pragma_update(None, "busy_timeout", 5000)?;
+                c.pragma_update(None, "cache_size", -16384)?;
+                c
+            }
+        };
+        let r = f(&conn);
+        let mut pool = self.readers.lock();
+        if pool.len() < MAX_READERS {
+            pool.push(conn);
+        }
+        r
+    }
+
+    /// The current object (latest version unless that is a delete marker).
+    pub async fn get(self: &Arc<Self>, key: String) -> Result<Option<ObjectRecord>> {
+        self.read(move |c| get_current(c, &key)).await
+    }
+
+    /// The latest version, a delete marker included.
+    pub async fn get_latest(self: &Arc<Self>, key: String) -> Result<Option<ObjectRecord>> {
+        self.read(move |c| get_latest(c, &key)).await
+    }
+
+    pub async fn get_version(
+        self: &Arc<Self>,
+        key: String,
+        version_id: String,
+    ) -> Result<Option<ObjectRecord>> {
+        self.read(move |c| get_version(c, &key, &version_id)).await
+    }
+
+    pub async fn config(self: &Arc<Self>) -> Result<BucketConfig> {
+        self.read(load_config).await
+    }
+
+    pub async fn stats(self: &Arc<Self>) -> Result<BucketStats> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT objects, bytes, mpu_bytes, versions, version_bytes FROM stats WHERE id = 1",
+                [],
+                |r| {
+                    Ok(BucketStats {
+                        objects: r.get::<_, i64>(0)? as u64,
+                        bytes: r.get::<_, i64>(1)? as u64,
+                        mpu_bytes: r.get::<_, i64>(2)? as u64,
+                        versions: r.get::<_, i64>(3)? as u64,
+                        version_bytes: r.get::<_, i64>(4)? as u64,
+                    })
+                },
+            )?)
+        })
+        .await
+    }
+
+    pub async fn get_upload(
+        self: &Arc<Self>,
+        upload_id: String,
+    ) -> Result<Option<(UploadRecord, i64)>> {
+        self.read(move |c| {
+            c.query_row(
+                &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
+                [&upload_id],
+                |r| Ok((upload_from_row(r)?, r.get::<_, i64>(9)?)),
+            )
+            .optional()
+            .map_err(Error::from)
+        })
+        .await
+    }
+}
+
+impl Drop for MetaDb {
+    fn drop(&mut self) {
+        self.jobs.lock().take();
+    }
+}
+
+pub(crate) const VERSION_COLS: &str =
+    "key, seq, version_id, size, etag, last_modified_ms, data_id, segments, \
+    content_type, content_encoding, content_disposition, content_language, cache_control, expires, \
+    user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
+    is_latest, is_delete_marker, lock_mode, lock_until_ms, legal_hold, tags, \
+    sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, sse_parts";
+
+pub(crate) const UPLOAD_COLS: &str =
+    "upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, sse";
+
+pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
+    let sql = format!(
+        "SELECT {VERSION_COLS} FROM versions WHERE key = ?1 AND seq = (SELECT seq FROM current WHERE key = ?1)"
+    );
+    c.query_row(&sql, [key], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
+pub(crate) fn get_latest(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
+    let sql =
+        format!("SELECT {VERSION_COLS} FROM versions WHERE key = ?1 ORDER BY seq DESC LIMIT 1");
+    c.query_row(&sql, [key], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
+pub(crate) fn get_version(
+    c: &Connection,
+    key: &str,
+    version_id: &str,
+) -> Result<Option<ObjectRecord>> {
+    let sql = format!("SELECT {VERSION_COLS} FROM versions WHERE key = ?1 AND version_id = ?2");
+    c.query_row(&sql, [key, version_id], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
+/// The bucket settings. An unreadable row is an error, so a write that would
+/// depend on it (versioning, locks) is refused rather than guessed.
+pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
+    type Row = (
+        String,
+        i64,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    type Security = (Option<String>, Option<String>, Option<String>);
+    let ((v, lock, default, tags, lifecycle, cors, events), (encryption, policy, pab)): (
+        Row,
+        Security,
+    ) = c.query_row(
+        "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
+         encryption, policy, public_access_block FROM bucket_config WHERE id = 1",
+        [],
+        |r| {
+            Ok((
+                (
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ),
+                (r.get(7)?, r.get(8)?, r.get(9)?),
+            ))
+        },
+    )?;
+    let unreadable = |what: &str| {
+        tracing::error!("s3: bucket configuration unreadable ({what})");
+        Error::Internal(format!("bucket configuration unreadable: {what}"))
+    };
+    let versioning = Versioning::parse(&v).ok_or_else(|| unreadable("versioning"))?;
+    let object_lock = match lock {
+        0 => false,
+        1 => true,
+        _ => return Err(unreadable("object_lock")),
+    };
+    let default_retention = match default {
+        None => None,
+        Some(j) => Some(
+            serde_json::from_str::<DefaultRetention>(&j)
+                .map_err(|_| unreadable("default_retention"))?,
+        ),
+    };
+    let tags = match tags {
+        None => None,
+        Some(b) => Some(cbor_de::<Tags>(&b).ok_or_else(|| unreadable("tags"))?),
+    };
+    let lifecycle = lifecycle
+        .map(|j| serde_json::from_str::<LifecycleConfig>(&j).map_err(|_| unreadable("lifecycle")))
+        .transpose()?;
+    let cors = cors
+        .map(|j| serde_json::from_str::<CorsConfig>(&j).map_err(|_| unreadable("cors")))
+        .transpose()?;
+    let events = events
+        .map(|j| serde_json::from_str::<EventsConfig>(&j).map_err(|_| unreadable("events")))
+        .transpose()?;
+    // Security settings fail closed like the rest: a policy that no longer
+    // parses must not turn into "no policy" (its Deny would be lost).
+    let encryption = encryption
+        .map(|e| BucketEncryption::parse(&e).ok_or_else(|| unreadable("encryption")))
+        .transpose()?;
+    let policy = policy
+        .map(|p| StoredPolicy::parse(&p, PolicyKind::Bucket).map_err(|_| unreadable("policy")))
+        .transpose()?;
+    let public_access_block = pab
+        .map(|j| {
+            serde_json::from_str::<PublicAccessBlock>(&j)
+                .map_err(|_| unreadable("public_access_block"))
+        })
+        .transpose()?;
+    Ok(BucketConfig {
+        versioning,
+        object_lock,
+        default_retention,
+        tags,
+        lifecycle,
+        cors,
+        events,
+        encryption,
+        policy,
+        public_access_block,
+    })
+}
+
+pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
+    let segments: Option<Vec<u8>> = r.get(7)?;
+    let user_meta: Option<Vec<u8>> = r.get(14)?;
+    let alg: Option<String> = r.get(16)?;
+    let ty: Option<String> = r.get(17)?;
+    let val: Option<String> = r.get(18)?;
+    let part_checksums: Option<Vec<u8>> = r.get(19)?;
+    // A version whose lock columns do not form a valid lock is not read at
+    // all (fail closed, plan §6.5): no path may treat it as unlocked.
+    let (retention, legal_hold) =
+        lock_from_columns(r.get(22)?, r.get(23)?, r.get(24)?).map_err(|m| {
+            tracing::error!("s3: unreadable Object Lock metadata ({m})");
+            rusqlite::Error::FromSqlConversionFailure(
+                22,
+                rusqlite::types::Type::Text,
+                format!("unreadable Object Lock metadata: {m}").into(),
+            )
+        })?;
+    let tags: Option<Vec<u8>> = r.get(25)?;
+    let sse = sse_from_columns(r.get(26)?, r.get(27)?, r.get(28)?, r.get(29)?, r.get(30)?)
+        .map_err(|m| {
+            tracing::error!("s3: unreadable encryption metadata ({m})");
+            rusqlite::Error::FromSqlConversionFailure(
+                26,
+                rusqlite::types::Type::Text,
+                format!("unreadable encryption metadata: {m}").into(),
+            )
+        })?;
+    Ok(ObjectRecord {
+        key: r.get(0)?,
+        seq: r.get(1)?,
+        version_id: r.get(2)?,
+        size: r.get::<_, i64>(3)? as u64,
+        etag: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        last_modified_ms: r.get(5)?,
+        data_id: r.get(6)?,
+        segments: segments.and_then(|b| cbor_de(&b)),
+        meta: ObjectMeta {
+            content_type: r.get(8)?,
+            content_encoding: r.get(9)?,
+            content_disposition: r.get(10)?,
+            content_language: r.get(11)?,
+            cache_control: r.get(12)?,
+            expires: r.get(13)?,
+            user_meta: user_meta.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+            storage_class: r.get(15)?,
+        },
+        checksum: match (alg, ty, val) {
+            (Some(algorithm), Some(checksum_type), Some(value)) => Some(StoredChecksum {
+                algorithm,
+                checksum_type,
+                value,
+            }),
+            _ => None,
+        },
+        part_checksums: part_checksums.and_then(|b| cbor_de(&b)),
+        is_latest: r.get::<_, i64>(20)? != 0,
+        is_delete_marker: r.get::<_, i64>(21)? != 0,
+        retention,
+        legal_hold,
+        tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        sse,
+    })
+}
+
+/// The encryption columns of a version. Anything but "no columns at all" or
+/// a complete record is an error: a version is never read as plain because
+/// its key material is damaged (fail closed).
+pub(crate) fn sse_from_columns(
+    mode: Option<String>,
+    wrapped: Option<Vec<u8>>,
+    kek_id: Option<String>,
+    key_check: Option<String>,
+    parts: Option<Vec<u8>>,
+) -> std::result::Result<Option<SseRecord>, &'static str> {
+    let Some(mode) = mode else {
+        if wrapped.is_some() || kek_id.is_some() || key_check.is_some() || parts.is_some() {
+            return Err("key material without a mode");
+        }
+        return Ok(None);
+    };
+    let mode = SseMode::parse(&mode).ok_or("unknown mode")?;
+    let wrapped_dek = wrapped.ok_or("no wrapped data key")?;
+    match mode {
+        SseMode::S3 if kek_id.is_none() => return Err("SSE-S3 without a KEK id"),
+        SseMode::Customer if key_check.is_none() => return Err("SSE-C without a key check"),
+        _ => {}
+    }
+    let parts = match parts {
+        None => None,
+        Some(b) => Some(cbor_de::<Vec<u32>>(&b).ok_or("unreadable part list")?),
+    };
+    Ok(Some(SseRecord {
+        mode,
+        wrapped_dek,
+        kek_id,
+        key_check,
+        parts,
+    }))
+}
+
+/// Columns [`UPLOAD_COLS`]. A stored lock request that does not decode is an
+/// error: the Complete must not create an unlocked object instead.
+pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
+    let meta: Option<Vec<u8>> = r.get(3)?;
+    let lock: Option<Vec<u8>> = r.get(6)?;
+    let tags: Option<Vec<u8>> = r.get(7)?;
+    let sse: Option<Vec<u8>> = r.get(8)?;
+    let sse = match sse {
+        None => None,
+        Some(b) => Some(cbor_de::<SseRecord>(&b).ok_or_else(|| {
+            tracing::error!("s3: unreadable encryption of a multipart upload");
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Blob,
+                "unreadable encryption of the upload".into(),
+            )
+        })?),
+    };
+    let lock = match lock {
+        None => LockRequest::default(),
+        Some(b) => cbor_de(&b).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Blob,
+                "unreadable Object Lock request of the upload".into(),
+            )
+        })?,
+    };
+    Ok(UploadRecord {
+        upload_id: r.get(0)?,
+        key: r.get(1)?,
+        initiated_ms: r.get(2)?,
+        meta: meta.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        checksum_alg: r.get(4)?,
+        checksum_type: r.get(5)?,
+        lock,
+        tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        sse,
+    })
+}
+
+pub(crate) fn part_from_row(r: &Row<'_>) -> rusqlite::Result<PartRecord> {
+    Ok(PartRecord {
+        part_number: r.get::<_, i64>(0)? as u32,
+        size: r.get::<_, i64>(1)? as u64,
+        etag: r.get(2)?,
+        checksum_value: r.get(3)?,
+        file_name: r.get(4)?,
+        uploaded_ms: r.get(5)?,
+    })
+}
+
+pub(crate) fn cbor_ser<T: Serialize>(v: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(v, &mut out).expect("CBOR serialization into Vec");
+    out
+}
+
+pub(crate) fn cbor_de<T: for<'de> Deserialize<'de>>(b: &[u8]) -> Option<T> {
+    ciborium::de::from_reader(b).ok()
+}

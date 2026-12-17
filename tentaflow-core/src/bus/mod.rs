@@ -115,7 +115,7 @@ pub mod topics;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -128,11 +128,12 @@ use crate::auth::actor::ActorKind;
 use crate::db::DbPool;
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::expr;
+use crate::metrics::traffic::{self, StatsCell};
 use instance::BusInstanceId;
 use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
 use replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
-    ProduceForwardReply,
+    ProduceForwardReply, StatsQueryForward, StatsQueryReply,
 };
 
 /// plan-app-platform §7 W4 finding 3: `bus::init`/`bus::global` are a
@@ -176,7 +177,7 @@ fn instances() -> &'static DashMap<BusInstanceId, Arc<BusService>> {
 /// construct-then-insert sequence in `init_instance`, so two concurrent
 /// callers for the SAME instance id can never both pass the "not yet in the
 /// registry" check, both open a second `fjall::Database` over the identical
-/// on-disk directory, and both spawn a duplicate audit-flush/metrics-rollup
+/// on-disk directory, and both spawn a duplicate audit-flush
 /// timer for the loser's now-orphaned `BusService` (reachable in W6: the
 /// boot pass over enabled instances and `reconcile_synced_addon` can both
 /// fire for the same instance). A single process-wide lock rather than a
@@ -204,7 +205,6 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
         spawn_background_sweeper(Arc::clone(&service), interval);
     }
     spawn_audit_flush_timer(Arc::clone(&service));
-    spawn_metrics_rollup_timer(Arc::clone(&service));
     spawn_lag_history_sampler(Arc::clone(&service));
     *BUS_SERVICE.write() = Some(service.clone());
     Ok(service)
@@ -1142,6 +1142,12 @@ pub enum BusServiceError {
         topic: String,
         direction: &'static str,
     },
+    /// TB-05 decision 12: a message journal route writes content through the
+    /// read rule of the bridge key, and that rule hides, masks and hashes
+    /// nothing on `topic` - the content would go in whole. Needs the route's
+    /// explicit "store the full content" (`store_full_content_topic`).
+    #[error("the read rule of the bridge key on topic '{topic}' hides, masks and hashes nothing; confirm 'store the full content' on the route")]
+    JournalRuleConcealsNothing { topic: String },
     /// F4 B7: the organization has no hash key yet - no rule of it ever
     /// hashed a field, so there is nothing to rotate.
     #[error("organization '{org_id}' has no field hash key")]
@@ -1647,6 +1653,21 @@ impl ReadProjection {
             }
         }
         self.hide_error_text(rec);
+    }
+
+    /// The rule applied to one payload alone (a row of a message journal shown
+    /// to a reader). A topic of binary messages has no text a rule could
+    /// project: `None`.
+    fn project_bytes(&self, payload: &Bytes) -> Option<Bytes> {
+        match &self.codec {
+            ReadCodec::Text(format) => Some(field_policies::project_read(
+                &self.policy,
+                *format,
+                payload,
+                self.hash_key.as_deref(),
+            )),
+            ReadCodec::Binary(_) => None,
+        }
     }
 
     /// What the rule does to a record whose payload is not kept: its headers,
@@ -2287,6 +2308,64 @@ pub struct BridgeWrite {
     pub deduplicated: u32,
 }
 
+/// The records of one source stream, of one epoch, in a batch for
+/// `BusService::publish_lanes_whole`.
+#[derive(Debug, Clone)]
+pub struct StreamRun {
+    pub records: Vec<PublishRecord>,
+    /// The stream the records' `seq` numbers belong to (`None`: unnumbered).
+    pub producer: Option<producer::ProducerIdentity>,
+}
+
+/// What `BusService::publish_lanes_whole` made of one run.
+#[derive(Debug)]
+pub enum LaneOutcome {
+    /// Every record is in the topic or was skipped by the stream's marks.
+    Written { fenced: u32, deduplicated: u32 },
+    /// The topic refused a record of the run before it wrote anything: the
+    /// run is handed back to be walked record by record.
+    Refused(Vec<PublishRecord>),
+    /// The write failed; part of it may be written and marked.
+    Failed(BusServiceError),
+    /// An earlier run of the lane did not finish, so this one was not tried;
+    /// its records come back.
+    NotAttempted(Vec<PublishRecord>),
+}
+
+/// The most threads, beyond the callers' own, that all calls of
+/// `publish_lanes_whole` in the process use at one time.
+const MAX_LANE_THREADS: usize = 8;
+
+/// Threads of `publish_lanes_whole` that run now. A call gets what is free
+/// and does the rest of its lanes on its own thread, so a busy process never
+/// waits for a thread and never spawns more than the cap.
+static LANE_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+struct LaneThreads(usize);
+
+impl LaneThreads {
+    /// Gives back the threads that could not be started.
+    fn keep(&mut self, started: usize) {
+        LANE_THREADS.fetch_sub(self.0 - started, Ordering::AcqRel);
+        self.0 = started;
+    }
+
+    fn take(wanted: usize) -> Self {
+        let mut taken = 0;
+        let _ = LANE_THREADS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
+            taken = wanted.min(MAX_LANE_THREADS.saturating_sub(busy));
+            Some(busy + taken)
+        });
+        Self(taken)
+    }
+}
+
+impl Drop for LaneThreads {
+    fn drop(&mut self) {
+        LANE_THREADS.fetch_sub(self.0, Ordering::AcqRel);
+    }
+}
+
 /// What a bridge does with a message of an external system the topic refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectMode {
@@ -2384,6 +2463,42 @@ pub struct ReaderSchema {
 #[derive(Debug, Clone, Default)]
 pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
+    /// Only for a journal read (`JournalRead`): the size of every record's
+    /// payload as it was written, in the order of `records`, also when the
+    /// payload itself was left out or projected. Empty for any other read.
+    pub payload_sizes: Vec<u32>,
+    /// Only for `JournalRead::ContentFull`: the topics of this batch whose
+    /// payload left the bus with nothing hidden, masked or hashed.
+    pub unconcealed_topics: HashSet<String>,
+}
+
+/// How a message journal reads a topic (PLAN-TB05-STATYSTYKI-DZIENNIK 3.9 and
+/// 3.13). In both modes the key of a record leaves the bus only as its keyed
+/// hash (`ConsumerHandle::fetch_up_to`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalRead {
+    /// Metadata only: the payload is cut off here, at the bus, together with
+    /// the headers that are not `tf.*` (only their sizes are kept). Nothing of
+    /// the content leaves the bus, so no read rule of the key is needed (and a
+    /// topic whose other readers have rules does not refuse the key:
+    /// `KeyNeedsTopicWideRule` is about content, and there is none).
+    Metadata,
+    /// The payload as the read rule of the key shows it (hidden, masked or
+    /// hashed fields). The read is refused when the key has no rule on the
+    /// topic: content is never journaled unprojected. The headers that are not
+    /// `tf.*` are cut off as in the metadata mode (a rule covers the payload
+    /// only). The rule must also hide, mask or hash at least one field
+    /// (`field_policies::conceals_anything`): a rule that shows everything lets
+    /// the full content through, which only `ContentFull` may do. A topic of
+    /// binary messages has no readable content here: the payload is left out
+    /// (`omitted_binary`) and only its size stays.
+    Content,
+    /// The administrator confirmed "store the full content" for the route
+    /// (decision 12): the rule of the key, when there is one, still applies and
+    /// still needs no concealing field; a topic without any rule is read as it
+    /// is. A key that is refused for the topic (`KeyNeedsTopicWideRule`) stays
+    /// refused, and binary topics are left out as in `Content`.
+    ContentFull,
 }
 
 /// Where `BusService::read_bridge_cursor` starts reading.
@@ -2969,6 +3084,19 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (target, request, timeout, still_valid);
         Err(ForwardUnavailable::Unsupported)
     }
+    /// Hands a statistics question to `target` and waits up to `timeout` for
+    /// its answer (TB-05 S3). Read-only, so a caller may repeat it. Same
+    /// contract as `forward_commit`.
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
+        let _ = (target, request, timeout, still_valid);
+        Err(ForwardUnavailable::Unsupported)
+    }
     /// The leader and epoch the cluster-wide assignment of a partition
     /// names, for a node that holds no replica of it (`role` is then
     /// `Unavailable` and says nothing about who leads).
@@ -3025,6 +3153,18 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// coordinator with no view of its peers vouches for none of them.
     fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
         let _ = probe_within;
+        vec![NodeForwarding::Unknown; nodes.len()]
+    }
+    /// Like `node_bridge_support` for any other `frames::BUS_FEATURE_*` bit
+    /// (`feature`), e.g. `BUS_FEATURE_MESSAGE_LOG`: a bridge kind a node has to
+    /// know before the bridge reaches it. Defaulted to `Unknown` for everything.
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
+        let _ = (probe_within, feature);
         vec![NodeForwarding::Unknown; nodes.len()]
     }
     /// How many partitions of this instance each node is the PREFERRED
@@ -3091,74 +3231,89 @@ pub struct PartitionStats {
     pub segments: u32,
 }
 
-/// One-second TUMBLING publish-rate window per (org, topic) - feeds
-/// `BusService::topic_rates` for `StatsSnapshot`'s `msgs_in_per_sec`/
-/// `bytes_in_per_sec` KPIs (PLAN §6.2, follow-up toru P task 3). Guarded by
-/// a single `parking_lot::Mutex` rather than raw atomics - the same shape
-/// `quota::TokenBucket` already uses for the identical `publish` hot path -
-/// because a lock held for a handful of integer ops is not the bottleneck a
-/// lock-free scheme would be worth the complexity for, and every other
-/// per-(org, topic) hot-path structure in this file (`TokenBucket`, dedup
-/// stores) already pays a `DashMap` lookup plus a lock of its own.
-struct RateWindow {
-    window_start_ms: i64,
-    msgs: u64,
+/// How a call of `publish` is counted in the traffic statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counting {
+    /// As its source decides (`PublishSource::counts_call`): a call this node
+    /// accepted from its caller.
+    BySource,
+    /// Whatever the source: a call of an operator that is no forwarded half
+    /// (`dlq_retry`).
+    Always,
+    /// Not at all: a write inside a walk that is counted once as a whole
+    /// (`publish_each_quarantining`).
+    Never,
+    /// Unless the topic refused the records themselves: the run of a lane that
+    /// the caller walks record by record afterwards, and counts there.
+    UnlessRefused,
+}
+
+/// What a call of `publish` collects for the traffic statistics: the topic's
+/// cell once it is known, what the caller sent, and the sizes of it, which are
+/// added to the cell only when the call is taken (a refused call leaves no
+/// trace in the size histogram). One meter covers the whole call, including its
+/// retry after a leader transfer.
+struct PublishMeter {
+    counting: bool,
+    skip_refusals: bool,
+    started: Option<Instant>,
+    cell: Option<Arc<StatsCell>>,
+    records: u64,
     bytes: u64,
-    last_msgs_per_sec: u64,
-    last_bytes_per_sec: u64,
+    sizes: traffic::SizeTally,
 }
 
-struct RateCounter {
-    state: parking_lot::Mutex<RateWindow>,
-}
-
-impl RateCounter {
-    fn new(now_ms: i64) -> Self {
+impl PublishMeter {
+    fn start(mode: Counting, source: PublishSource<'_>) -> Self {
+        let counts = match mode {
+            Counting::BySource => source.counts_call(),
+            Counting::Always | Counting::UnlessRefused => true,
+            Counting::Never => false,
+        };
+        let counting = counts && traffic::enabled();
         Self {
-            state: parking_lot::Mutex::new(RateWindow {
-                window_start_ms: now_ms,
-                msgs: 0,
-                bytes: 0,
-                last_msgs_per_sec: 0,
-                last_bytes_per_sec: 0,
-            }),
+            counting,
+            skip_refusals: mode == Counting::UnlessRefused,
+            started: counting.then(Instant::now),
+            cell: None,
+            records: 0,
+            bytes: 0,
+            sizes: traffic::SizeTally::new(),
         }
     }
 
-    /// Called once per successful `publish` call (not per record) with the
-    /// accepted record/byte counts for THIS call. Rolls the window forward
-    /// exactly once per call, regardless of how many whole seconds elapsed,
-    /// since a caller that stopped publishing for a while should see the
-    /// PREVIOUS window's real count once, not a synthetic zero window
-    /// inserted for every second nobody called `record`.
-    fn record(&self, now_ms: i64, msgs: u64, bytes: u64) {
-        let mut w = self.state.lock();
-        if now_ms - w.window_start_ms >= 1000 {
-            w.last_msgs_per_sec = w.msgs;
-            w.last_bytes_per_sec = w.bytes;
-            w.window_start_ms = now_ms;
-            w.msgs = 0;
-            w.bytes = 0;
+    /// What one attempt of the call carries, as the caller sent it.
+    fn note_batch(&mut self, records: &[PublishRecord]) {
+        if !self.counting {
+            return;
         }
-        w.msgs += msgs;
-        w.bytes += bytes;
+        self.sizes.clear();
+        self.bytes = 0;
+        for r in records {
+            let len = r.payload.len() as u64;
+            self.sizes.add(len);
+            self.bytes += len;
+        }
+        self.records = records.len() as u64;
     }
 
-    /// Best-effort current rate, read independently of `record` (a topic
-    /// that just went idle must decay to 0 without needing another publish
-    /// to trigger the roll). Within the still-open window this reports the
-    /// PREVIOUS window's rate (the current one is not finished yet); once a
-    /// second window has fully elapsed with no new `record` call, the topic
-    /// is treated as idle and this reports 0.
-    fn rates(&self, now_ms: i64) -> (u64, u64) {
-        let w = self.state.lock();
-        let elapsed = now_ms - w.window_start_ms;
-        if elapsed < 1000 {
-            (w.last_msgs_per_sec, w.last_bytes_per_sec)
-        } else if elapsed < 2000 {
-            (w.msgs, w.bytes)
-        } else {
-            (0, 0)
+    /// Ends the call: one call, the records and bytes the caller sent, failed
+    /// when the call was refused or when records of it were diverted to the
+    /// dead-letter topic. A call refused before its topic was known has no key
+    /// and is not counted.
+    fn finish(self, result: &Result<PublishResult, BusServiceError>) {
+        let (Some(started), Some(cell)) = (self.started, self.cell) else {
+            return;
+        };
+        let dur_us = traffic::elapsed_us(started);
+        match result {
+            Ok(done) => {
+                cell.record_sizes(&self.sizes);
+                let diverted = done.schema_rejected > 0 || done.schema_dropped > 0;
+                cell.record_call(self.records, self.bytes, Some(dur_us), diverted);
+            }
+            Err(e) if self.skip_refusals && is_record_refusal(e) => {}
+            Err(_) => cell.record_call(self.records, self.bytes, Some(dur_us), true),
         }
     }
 }
@@ -3514,7 +3669,14 @@ pub struct BusService {
     /// `topics::config_generation()` read before it was loaded: a change
     /// another node made, applied here by the sync materializer, moves that
     /// counter and retires every entry at once.
-    topic_config_cache: DashMap<TopicKey, (u64, Arc<topics::TopicConfig>)>,
+    ///
+    /// The third element is the topic's publish statistics cell, set the
+    /// first time `publish` asks for it (`topic_config_with_stats`) and by
+    /// nothing else: it lives here so that `publish`, which looks the config up
+    /// anyway, reaches its counters without a second lookup or an allocation,
+    /// and a topic that is only read never gets one.
+    topic_config_cache:
+        DashMap<TopicKey, (u64, Arc<topics::TopicConfig>, OnceLock<Arc<StatsCell>>)>,
     /// PLAN-F3 §4.2: compiled-validator cache, keyed `(org_id, subject)`.
     /// `resolve_validator` re-reads the subject as soon as its captured
     /// `ResolvedSchema::generation` no longer matches
@@ -3668,9 +3830,6 @@ pub struct BusService {
     /// `None`) weak refs for that key, so this never accumulates one entry
     /// per HISTORICAL `open_consumer` call, only one per still-live handle.
     consumer_partitions: Arc<DashMap<PartitionKey, Vec<tentaflow_bus::WeakPartition>>>,
-    /// Per-(org, topic) publish-rate window (`RateCounter`'s doc) - feeds
-    /// `topic_rates`/`StatsSnapshot`'s `msgs_in_per_sec`/`bytes_in_per_sec`.
-    publish_rates: DashMap<TopicKey, RateCounter>,
     /// M2 (PLAN-M2 §1e): injected replication backend, set once via
     /// `set_replication` after mesh startup. `None` (the default) means M1
     /// behavior: every `publish`/`open_consumer`/`fetch`/`commit` call runs
@@ -3749,6 +3908,8 @@ pub struct BusService {
     /// measured a topic just before it was deleted cannot write rows back
     /// after the delete removed them.
     lag_history_lock: parking_lot::Mutex<()>,
+    /// What the other nodes last said about their bridges, per org (TB-05).
+    stats_peer_bridges: replication::stats_forward::PeerBridgeCache,
     /// Test-only synchronization point: if set, taken and invoked exactly
     /// once, right after `open_consumer`'s phase 1 completes (before phase
     /// 2's side effects and the purge-epoch re-check) - lets a test
@@ -4094,7 +4255,6 @@ impl BusService {
             leader_since: DashMap::new(),
             dedup_expected_rate_per_sec: cfg.dedup_expected_rate_per_sec,
             consumer_partitions: Arc::new(DashMap::new()),
-            publish_rates: DashMap::new(),
             replication: Arc::new(parking_lot::RwLock::new(None)),
             assignment_store: parking_lot::RwLock::new(None),
             leader_balance_run: parking_lot::Mutex::new(()),
@@ -4107,6 +4267,7 @@ impl BusService {
             binary_projector,
             lag_trends: DashMap::new(),
             lag_history_lock: parking_lot::Mutex::new(()),
+            stats_peer_bridges: Default::default(),
             #[cfg(test)]
             test_open_consumer_after_phase1: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -4218,8 +4379,8 @@ impl BusService {
 
     /// `self.instance_id` re-parsed as a `BusInstanceId` - used only by the
     /// handful of call sites INSIDE this file that build their own
-    /// `BusCallContext` for a broker-internal call (`publish_metrics_
-    /// rollup`) rather than reusing a caller-supplied one. `expect` is safe:
+    /// `BusCallContext` for a broker-internal call (`publish_bridge_status`)
+    /// rather than reusing a caller-supplied one. `expect` is safe:
     /// `self.instance_id` is always `BusInitConfig::instance_id.to_string()`
     /// (`new()`, above), itself already a validated `BusInstanceId`.
     fn typed_instance_id(&self) -> BusInstanceId {
@@ -4837,13 +4998,36 @@ impl BusService {
         org_id: &str,
         topic: &str,
     ) -> Result<topics::TopicConfig, BusServiceError> {
+        self.cached_topic(org_id, topic, false).map(|(cfg, _)| cfg)
+    }
+
+    /// `topic_config`, with the topic's publish statistics cell. For the
+    /// publish path only: a topic that is merely looked at (a read, the admin
+    /// screens) must not get a key in the recorder.
+    fn topic_config_with_stats(
+        &self,
+        org_id: &str,
+        topic: &str,
+    ) -> Result<(topics::TopicConfig, Arc<StatsCell>), BusServiceError> {
+        self.cached_topic(org_id, topic, true)
+            .map(|(cfg, cell)| (cfg, cell.expect("the cell was asked for")))
+    }
+
+    fn cached_topic(
+        &self,
+        org_id: &str,
+        topic: &str,
+        want_cell: bool,
+    ) -> Result<(topics::TopicConfig, Option<Arc<StatsCell>>), BusServiceError> {
         let key = (org_id.to_string(), topic.to_string());
+        let cell_of = || traffic::recorder().topic_cell(&self.instance_id, org_id, topic);
         // Read before the row: a replicated change committed after this load
         // bumps past it, so the entry cached below is retired on the next call.
         let generation = topics::config_generation();
         if let Some(cached) = self.topic_config_cache.get(&key) {
             if cached.0 == generation {
-                return Ok((*cached.1).clone());
+                let cell = want_cell.then(|| cached.2.get_or_init(cell_of).clone());
+                return Ok(((*cached.1).clone(), cell));
             }
         }
         self.topic_config_db_loads.fetch_add(1, Ordering::Relaxed);
@@ -4853,9 +5037,11 @@ impl BusService {
                     name: topic.to_string(),
                 }
             })?;
+        let slot = OnceLock::new();
+        let cell = want_cell.then(|| slot.get_or_init(cell_of).clone());
         self.topic_config_cache
-            .insert(key, (generation, Arc::new(cfg.clone())));
-        Ok(cfg)
+            .insert(key, (generation, Arc::new(cfg.clone()), slot));
+        Ok((cfg, cell))
     }
 
     /// Removes `topic`'s cached config, if any, so the next `topic_config`
@@ -6128,7 +6314,7 @@ impl BusService {
     }
 
     /// Get-or-create for a broker-owned internal topic (`__dlq.<topic>`,
-    /// `__bus.metrics`) that ALSO places its partitions.
+    /// `__bus.bridge-status`) that ALSO places its partitions.
     ///
     /// `topics::create_internal_topic` only writes the topic row; the
     /// placement half lives in `BusService::create_topic`, which internal
@@ -6136,7 +6322,7 @@ impl BusService {
     /// was listed in the UI but had zero rows in
     /// `bus_partition_assignments`, so `publish`'s preflight found no
     /// leader and refused every write with `NotLeader (leader_node_id=None,
-    /// leader_epoch=0)`: the metrics rollup failed once a second forever,
+    /// leader_epoch=0)`: the broker's own once-a-second writes failed forever,
     /// and every DLQ write - a consumer's delivery failure and a schema
     /// quarantine alike - landed in the non-fatal error branch instead of
     /// the DLQ. Found on a live node 06.09.2026, 450 refusals in five
@@ -6314,7 +6500,7 @@ impl BusService {
     /// Reserved `__`-prefixed topics never come through here - they are
     /// broker infrastructure created by `ensure_internal_topic`, and
     /// `topics::create_topic`'s user-name validation would reject them
-    /// anyway - so this gate can never stop a DLQ or `__bus.metrics` write.
+    /// anyway - so this gate can never stop a DLQ or `__bus.bridge-status` write.
     pub fn autocreate_topic(
         &self,
         ctx: &BusCallContext,
@@ -6922,6 +7108,17 @@ impl BusService {
         topic: &str,
         batch: PublishBatch,
     ) -> Result<PublishResult, BusServiceError> {
+        self.publish_counted(ctx, topic, batch, Counting::BySource)
+    }
+
+    /// `publish`, counted in the traffic statistics as `counting` says.
+    fn publish_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
         // A write that waited out a leader transfer at `preflight` finds this
         // node a follower when it is let through, and is refused naming the
         // new leader before anything was appended: the one retry sends it
@@ -6929,11 +7126,25 @@ impl BusService {
         // completed. Only a refusal made at `preflight` is retried (a refused
         // forward has had its own second attempt), and not when the new leader
         // is unreachable.
+        //
+        // The two attempts are ONE call in the statistics: one meter, timed
+        // from the first attempt to the end of the second, and only the
+        // outcome of the last one counts.
         let coordinator = self.replication();
         let retry = coordinator.as_ref().map(|_| batch.clone());
+        let mut meter = PublishMeter::start(counting, PublishSource::Local);
         PREFLIGHT_REFUSED.with(|flag| flag.set(false));
-        let first = self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None);
-        match (first, coordinator, retry) {
+        let first = self.publish_routed_body(
+            ctx,
+            topic,
+            batch,
+            None,
+            false,
+            PublishSource::Local,
+            None,
+            &mut meter,
+        );
+        let result = match (first, coordinator, retry) {
             (
                 Err(BusServiceError::NotLeader {
                     leader_node_id: Some(leader),
@@ -6944,10 +7155,21 @@ impl BusService {
             ) if PREFLIGHT_REFUSED.with(|flag| flag.replace(false))
                 && coordinator.node_reachable(&leader) =>
             {
-                self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None)
+                self.publish_routed_body(
+                    ctx,
+                    topic,
+                    batch,
+                    None,
+                    false,
+                    PublishSource::Local,
+                    None,
+                    &mut meter,
+                )
             }
             (first, ..) => first,
-        }
+        };
+        meter.finish(&result);
+        result
     }
 
     /// `publish` for a write the BROKER makes into `__dlq.<topic>` (the
@@ -6978,8 +7200,69 @@ impl BusService {
     ///
     /// `preassigned` is the partition of each record of `batch`, in order,
     /// chosen by the node that forwarded the call; `None` resolves them here.
+    ///
+    /// Records the call in the topic's publish statistics when this node is
+    /// the one that accepted it from its caller (`PublishSource::counts_call`):
+    /// a call forwarded here, or the local half of a forwarded one, is counted
+    /// by the node that took it in, so the total over a cluster is exact. A
+    /// call is what the caller sent: it counts the records and bytes it was
+    /// given whether it was taken or refused, and is an error when it was
+    /// refused (authorization of an existing topic included) or when records of
+    /// it were diverted to the dead-letter topic. A refusal before the topic is
+    /// known (no such topic) has no key to count under and is not recorded.
     #[allow(clippy::too_many_arguments)]
     fn publish_routed(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        quarantine_partition: Option<u32>,
+        broker_dead_letter: bool,
+        source: PublishSource<'_>,
+        preassigned: Option<Vec<u32>>,
+    ) -> Result<PublishResult, BusServiceError> {
+        self.publish_routed_counted(
+            ctx,
+            topic,
+            batch,
+            quarantine_partition,
+            broker_dead_letter,
+            source,
+            preassigned,
+            Counting::BySource,
+        )
+    }
+
+    /// `publish_routed`, counted in the traffic statistics as `counting` says.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_routed_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        quarantine_partition: Option<u32>,
+        broker_dead_letter: bool,
+        source: PublishSource<'_>,
+        preassigned: Option<Vec<u32>>,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
+        let mut meter = PublishMeter::start(counting, source);
+        let result = self.publish_routed_body(
+            ctx,
+            topic,
+            batch,
+            quarantine_partition,
+            broker_dead_letter,
+            source,
+            preassigned,
+            &mut meter,
+        );
+        meter.finish(&result);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn publish_routed_body(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -6988,9 +7271,11 @@ impl BusService {
         broker_dead_letter: bool,
         source: PublishSource<'_>,
         preassigned: Option<Vec<u32>>,
+        meter: &mut PublishMeter,
     ) -> Result<PublishResult, BusServiceError> {
         self.check_instance(ctx)?;
         topics::validate_org_id(&ctx.org_id)?;
+        meter.note_batch(&batch.records);
         let refusal_note = source.audit_note();
         self.authorizer
             .authorize(ctx, BusAction::Produce, topic)
@@ -7001,6 +7286,14 @@ impl BusService {
                     Some(topic),
                     refusal_note.as_deref(),
                 );
+                // A refusal to publish to a topic that exists is an error of
+                // that topic; one for a name that does not exist has no key.
+                if meter.counting {
+                    meter.cell = self
+                        .topic_config_with_stats(&ctx.org_id, topic)
+                        .ok()
+                        .map(|(_, cell)| cell);
+                }
                 deny(BusAction::Produce, topic)
             })?;
         if batch.records.is_empty() {
@@ -7008,7 +7301,8 @@ impl BusService {
                 "publish batch has no records".to_string(),
             ));
         }
-        let cfg = self.topic_config(&ctx.org_id, topic)?;
+        let (cfg, stats_cell) = self.topic_config_with_stats(&ctx.org_id, topic)?;
+        meter.cell = Some(stats_cell);
         self.check_environment(&cfg)?;
         for r in &batch.records {
             if r.payload.len() > cfg.max_inline_bytes {
@@ -7927,13 +8221,13 @@ impl BusService {
                 .map_err(|e| wrap_err(&acks, e))?;
         }
 
+        // The rate of the topic is what its leader appended: records written
+        // here (post-dedup, post-quarantine), whoever accepted the call. It
+        // runs whether or not the statistics record.
         if total_accepted > 0 {
-            self.record_publish_rate(
-                &ctx.org_id,
-                topic,
-                total_accepted as u64,
-                total_accepted_bytes,
-            );
+            if let Some(cell) = &meter.cell {
+                cell.record_rate(now_ms(), total_accepted as u64, total_accepted_bytes);
+            }
         }
         // M2 (PLAN §8.4): `total_records`/`total_bytes` are this whole
         // call's incoming record count/payload bytes (computed above for
@@ -8034,7 +8328,199 @@ impl BusService {
         })
     }
 
+    /// The records of several source streams written side by side, each run
+    /// by ONE call of `publish`: the part of a bridge write that is safe to do
+    /// concurrently. A lane is the runs of one producer (a run differs from
+    /// the one before it in the epoch, which a call carries once); lanes touch
+    /// different marks, and the runs of a lane go one after the other, so a
+    /// stream is never written out of order. A run that is not `Written` ends
+    /// its lane (the runs behind it are `NotAttempted`).
+    ///
+    /// Nothing here quarantines. A run the topic refuses is handed back
+    /// (`Refused`) untouched, because a dead letter written now, behind a
+    /// failure in another lane, would be written again when the caller
+    /// repeats the batch: the caller walks the refused records in the order
+    /// received and stops at the first failure.
+    ///
+    /// Only for a topic `lanes_may_overlap` allows.
+    pub async fn publish_lanes_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lanes: Vec<Vec<StreamRun>>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<Vec<LaneOutcome>> {
+        tokio::task::block_in_place(|| {
+            let lane_count = lanes.len();
+            let slots: Vec<parking_lot::Mutex<Option<Vec<StreamRun>>>> = lanes
+                .into_iter()
+                .map(|lane| parking_lot::Mutex::new(Some(lane)))
+                .collect();
+            let written: Vec<parking_lot::Mutex<Vec<LaneOutcome>>> = (0..lane_count)
+                .map(|_| parking_lot::Mutex::new(Vec::new()))
+                .collect();
+            let next = AtomicUsize::new(0);
+            let runtime = tokio::runtime::Handle::try_current().ok();
+            let span = tracing::Span::current();
+            let work = || {
+                let _in_span = span.enter();
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(slot) = slots.get(at) else {
+                        break;
+                    };
+                    let Some(lane) = slot.lock().take() else {
+                        continue;
+                    };
+                    *written[at].lock() = self.publish_lane_whole(ctx, topic, lane, origin);
+                }
+            };
+            let mut helpers = LaneThreads::take(lane_count.saturating_sub(1));
+            std::thread::scope(|scope| {
+                let mut started = 0;
+                for _ in 0..helpers.0 {
+                    // A thread that cannot be started leaves its lanes to the
+                    // others: the caller works through the lanes too.
+                    let spawned = std::thread::Builder::new()
+                        .name("tentabus-bridge-lane".to_string())
+                        .spawn_scoped(scope, || {
+                            let _entered = runtime.as_ref().map(|handle| handle.enter());
+                            work();
+                        });
+                    if spawned.is_ok() {
+                        started += 1;
+                    }
+                }
+                helpers.keep(started);
+                work();
+            });
+            drop(helpers);
+            written.into_iter().map(|slot| slot.into_inner()).collect()
+        })
+    }
+
+    /// Whether the writes of several lanes to `topic` may run side by side. A
+    /// topic with an idempotency key does not: two lanes meet in the key store
+    /// (a key is committed only after its append, so both would write it). A
+    /// topic that diverts schema violations (`validation = dlq`) does not
+    /// either: it writes its dead letters inside the publish, ahead of a
+    /// failure in another lane that makes the caller repeat the batch.
+    pub fn lanes_may_overlap(&self, ctx: &BusCallContext, topic: &str) -> bool {
+        self.topic_config(&ctx.org_id, topic).is_ok_and(|cfg| {
+            cfg.idempotency_key.is_none() && cfg.validation != topics::ValidationMode::Dlq
+        })
+    }
+
+    /// The runs of one lane, in order, until one is not written.
+    fn publish_lane_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lane: Vec<StreamRun>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<LaneOutcome> {
+        let mut outcomes: Vec<LaneOutcome> = Vec::with_capacity(lane.len());
+        let mut ended = false;
+        for run in lane {
+            if ended {
+                outcomes.push(LaneOutcome::NotAttempted(run.records));
+                continue;
+            }
+            if run.records.is_empty() {
+                outcomes.push(LaneOutcome::Written {
+                    fenced: 0,
+                    deduplicated: 0,
+                });
+                continue;
+            }
+            let answer = dlq::with_bridge_origin(origin, || {
+                // A run the topic refuses is walked record by record by the
+                // caller (`publish_each_quarantining`), which counts it.
+                let answer = self.publish_counted(
+                    ctx,
+                    topic,
+                    PublishBatch {
+                        partition: None,
+                        producer: run.producer.clone(),
+                        records: run.records.clone(),
+                    },
+                    Counting::UnlessRefused,
+                );
+                let diverted = !dlq::take_bridge_rejections().is_empty();
+                (answer, diverted)
+            });
+            let (answer, diverted) = answer;
+            let outcome = match answer {
+                // A topic whose validation changed since `lanes_may_overlap`
+                // diverts records: that is a write behind a possible failure,
+                // so it is not reported as written.
+                Ok(result)
+                    if diverted || result.schema_rejected > 0 || result.schema_dropped > 0 =>
+                {
+                    LaneOutcome::Failed(BusServiceError::PartitionUnavailable {
+                        reason: "the topic's schema validation changed during the write"
+                            .to_string(),
+                    })
+                }
+                Ok(result) => LaneOutcome::Written {
+                    fenced: result.fenced,
+                    deduplicated: result.deduplicated,
+                },
+                Err(e) if is_record_refusal(&e) => LaneOutcome::Refused(run.records),
+                Err(e) => LaneOutcome::Failed(e),
+            };
+            ended = !matches!(outcome, LaneOutcome::Written { .. });
+            outcomes.push(outcome);
+        }
+        outcomes
+    }
+
+    /// `publish_each_quarantining_walk`, counted in the traffic statistics as
+    /// ONE publish of the topic: the writes the walk makes (the whole batch and,
+    /// after a refusal, each record) are no calls of their own.
     fn publish_each_quarantining_blocking(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        records: Vec<PublishRecord>,
+        producer: Option<producer::ProducerIdentity>,
+        on_reject: RejectMode,
+    ) -> BridgeWrite {
+        let counted = (traffic::enabled() && !records.is_empty()).then(|| {
+            (
+                Instant::now(),
+                records
+                    .iter()
+                    .map(|r| r.payload.len() as u64)
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let write = self.publish_each_quarantining_walk(ctx, topic, records, producer, on_reject);
+        if let Some((started, lens)) = counted {
+            // A topic that is not there has no key; nothing was written to it
+            // either.
+            if let Ok((_, cell)) = self.topic_config_with_stats(&ctx.org_id, topic) {
+                let mut sizes = traffic::SizeTally::new();
+                let mut failed = false;
+                for (fate, len) in write.fates.iter().zip(&lens) {
+                    match fate {
+                        RecordFate::Accepted => sizes.add(*len),
+                        _ => failed = true,
+                    }
+                }
+                cell.record_sizes(&sizes);
+                cell.record_call(
+                    lens.len() as u64,
+                    lens.iter().sum(),
+                    Some(traffic::elapsed_us(started)),
+                    failed,
+                );
+            }
+        }
+        write
+    }
+
+    fn publish_each_quarantining_walk(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -8062,7 +8548,7 @@ impl BusService {
                 deduplicated,
             };
         }
-        match self.publish(
+        match self.publish_counted(
             ctx,
             topic,
             PublishBatch {
@@ -8070,6 +8556,7 @@ impl BusService {
                 producer: producer.clone(),
                 records: records.clone(),
             },
+            Counting::Never,
         ) {
             Ok(result) if result.schema_dropped > 0 => {
                 return fail_at(
@@ -8104,7 +8591,7 @@ impl BusService {
         let mut fates = Vec::with_capacity(total);
         for record in records {
             let _ = dlq::take_bridge_rejections();
-            match self.publish(
+            match self.publish_counted(
                 ctx,
                 topic,
                 PublishBatch {
@@ -8112,6 +8599,7 @@ impl BusService {
                     producer: producer.clone(),
                     records: vec![record.clone()],
                 },
+                Counting::Never,
             ) {
                 Ok(result) if result.schema_dropped > 0 => {
                     return fail_at(
@@ -8210,26 +8698,16 @@ impl BusService {
         Ok(())
     }
 
-    /// Records `msgs`/`bytes` ACCEPTED (post-dedup, durably appended) by one
-    /// `publish` call into `topic`'s rate window - see `RateCounter`'s doc.
-    fn record_publish_rate(&self, org_id: &str, topic: &str, msgs: u64, bytes: u64) {
-        let now = now_ms();
-        self.publish_rates
-            .entry((org_id.to_string(), topic.to_string()))
-            .or_insert_with(|| RateCounter::new(now))
-            .record(now, msgs, bytes);
-    }
-
     /// Current publish rate for `(org_id, topic)` - `(msgs_per_sec,
-    /// bytes_per_sec)`, both `0` if the topic has never been published to
-    /// (or has been idle for >= 2 seconds; see `RateCounter::rates`'s doc).
+    /// bytes_per_sec)` of the records appended to the topic's partitions THIS
+    /// node leads, post-dedup and post-quarantine, as of the last whole second;
+    /// `0` for a topic nobody published to (or idle for 2 s). The count is the
+    /// leader's, taken when the records are written, whoever accepted the call
+    /// and whether or not the statistics are recording: the Overview tiles show
+    /// the rate of the topics this node leads, as they always have.
     /// `StatsSnapshot`'s per-topic KPI (PLAN §6.2, follow-up toru P task 3).
     pub fn topic_rates(&self, org_id: &str, topic: &str) -> (u64, u64) {
-        let now = now_ms();
-        self.publish_rates
-            .get(&(org_id.to_string(), topic.to_string()))
-            .map(|c| c.rates(now))
-            .unwrap_or((0, 0))
+        traffic::recorder().publish_rates(&self.instance_id, org_id, topic, now_ms())
     }
 
     /// Read-only partition metadata (earliest/high-watermark offsets, sealed-
@@ -9231,7 +9709,96 @@ impl BusService {
             consume_msgs_total: Arc::clone(&self.consume_msgs_total),
             field_hash_keys: Arc::clone(&self.field_hash_keys),
             binary_projector: Arc::clone(&self.binary_projector),
+            journal: None,
         })
+    }
+
+    /// `open_consumer_scoped` for a message journal: the handle reads as
+    /// `read` says (`JournalRead`). The group, the commits and the leadership
+    /// work exactly as for any consumer.
+    pub(crate) fn open_consumer_journal(
+        &self,
+        ctx: &BusCallContext,
+        group: &str,
+        topics_in: &[String],
+        cfg: ConsumerConfig,
+        only: Option<&[u32]>,
+        read: JournalRead,
+    ) -> Result<ConsumerHandle, BusServiceError> {
+        let mut handle = self.open_consumer_scoped(ctx, group, topics_in, cfg, only)?;
+        handle.journal = Some(read);
+        Ok(handle)
+    }
+
+    /// TB-05 D3: the keyed hash a journal row of `org_id` carries for the key
+    /// `key` (what `fetch_up_to` made of the key when the row was written), so
+    /// the browser can look a message up by the key a person types without the
+    /// key ever reaching a query. `None` while the organization has no hash
+    /// key: no row has a key hash then.
+    pub fn journal_key_hash(&self, org_id: &str, key: &[u8]) -> Option<[u8; 32]> {
+        self.field_hash_keys
+            .for_read(org_id)
+            .map(|hash_key| hash_key.hash_bytes(key))
+    }
+
+    /// TB-05 D3: the topics whose journal rows the caller may see: every topic
+    /// of the organisation the caller may consume (the check of a consumer,
+    /// without the audit row of a denial), and its DLQ. A topic that is gone is
+    /// not one of them: with its rights removed, nothing says who may read it.
+    pub fn journal_readable_topics(
+        &self,
+        ctx: &BusCallContext,
+    ) -> Result<Vec<String>, BusServiceError> {
+        self.check_instance(ctx)?;
+        let mut readable = Vec::new();
+        for cfg in topics::list_topics(&self.db, &self.instance_id, &ctx.org_id)? {
+            if cfg.name.starts_with(topics::RESERVED_PREFIX) {
+                continue;
+            }
+            match self
+                .authorizer
+                .authorize(ctx, BusAction::Consume, &cfg.name)
+            {
+                Ok(()) => {
+                    readable.push(dlq::dlq_topic_name(&cfg.name));
+                    readable.push(cfg.name);
+                }
+                Err(BusServiceError::PermissionDenied { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(readable)
+    }
+
+    /// TB-05 D3: what the caller may read of the content of a journal row of
+    /// `topic`: `None` when the caller has no right to read the topic or the
+    /// topic is gone or binary; otherwise the payload as the journal holds it,
+    /// passed once more through the caller's OWN read rule (a rule of the caller
+    /// that hides more than the rule of the bridge key hides it here too). A
+    /// payload the journal `cut` cannot be read through a rule, so a caller with
+    /// a rule gets none of it.
+    pub fn journal_content_view(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        payload: &[u8],
+        cut: bool,
+    ) -> Option<Bytes> {
+        if self.check_instance(ctx).is_err() {
+            return None;
+        }
+        self.authorizer
+            .authorize(ctx, BusAction::Consume, topic)
+            .ok()?;
+        let cfg = self.topic_config(&ctx.org_id, topic).ok()?;
+        let payload = Bytes::copy_from_slice(payload);
+        match self.read_projection(ctx, topic, &cfg) {
+            Ok(Some(_)) if cut => None,
+            Ok(Some(projection)) => projection.project_bytes(&payload),
+            Ok(None) => Some(payload),
+            // A rule that cannot be read hides the content.
+            Err(_) => None,
+        }
     }
 
     // ---- Peek: stateless UI preview read (PLAN §6.2) ----------------------
@@ -9699,8 +10266,7 @@ impl BusService {
         // the ENTIRE batch, including records that already passed
         // validation. `SYSTEM_ACTOR` is exactly the
         // documented bypass for broker-internal writes to a `__`
-        // reserved topic (see its doc in `services::bus_authorizer`,
-        // the `__bus.metrics` precedent above).
+        // reserved topic (see its doc in `services::bus_authorizer`).
         //
         // A DLQ-write failure (topic creation, `PermissionDenied`
         // despite the bypass, `PayloadTooLarge` against the DLQ
@@ -9869,99 +10435,9 @@ impl BusService {
         self.ensure_internal_topic(ctx, &dlq_name, dlq::dlq_topic_options(source_cfg))
     }
 
-    // ---- Metrics rollup (PLAN §8.4/M4) -------------------------------------
-
-    fn metrics_topic_options() -> topics::TopicOptions {
-        topics::TopicOptions {
-            partitions: Some(1),
-            // PLAN §7.1 default topic retention (7 days).
-            retention_ms: Some(7 * 24 * 3_600_000),
-            durability_class: Some(topics::DurabilityClass::Standard),
-            ..Default::default()
-        }
-    }
-
-    fn ensure_metrics_topic(&self, ctx: &BusCallContext) -> Result<(), BusServiceError> {
-        self.ensure_internal_topic(
-            ctx,
-            topics::METRICS_TOPIC_NAME,
-            Self::metrics_topic_options(),
-        )?;
-        Ok(())
-    }
-
-    /// Collects the node's current `BusMetricsRollup` (the same struct the
-    /// Zabbix exporter builds - `services::metrics_export::collect_bus_metrics`)
-    /// and publishes it as one record on `__bus.metrics`. Called every
-    /// `METRICS_ROLLUP_INTERVAL` by `spawn_metrics_rollup_timer`. This is
-    /// broker-owned, unattributed traffic (no human/addon caller triggered
-    /// it), so it publishes under `SYSTEM_ACTOR` - see that const's doc in
-    /// `services::bus_authorizer` for why this cannot be spoofed from any
-    /// external input path. Best-effort: any failure is logged and
-    /// swallowed rather than propagated, since this must never take down
-    /// the timer thread or block real traffic.
-    ///
-    /// The topic has one partition and one replica, so a node that does not
-    /// lead it hands the record to the leader (`replication::forward`); the
-    /// record's key is this node's id, so the reader can tell the nodes'
-    /// rollups apart.
-    pub fn publish_metrics_rollup(&self) {
-        let ctx = BusCallContext {
-            instance_id: self.typed_instance_id(),
-            org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
-            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
-            actor_kind: crate::auth::actor::ActorKind::System,
-            correlation_id: None,
-            origin: "bus.metrics.rollup".to_string(),
-        };
-        if let Err(e) = self.ensure_metrics_topic(&ctx) {
-            tracing::warn!("__bus.metrics: ensure topic failed: {e}");
-            return;
-        }
-        // MUST be the single-instance entry point, never `collect_bus_metrics`.
-        // That one returns `Vec<(BusInstanceId, BusMetricsRollup)>` - every
-        // RUNNING instance - and `serde_json::to_vec` is generic over
-        // `Serialize`, so passing it here compiles cleanly while silently
-        // publishing every OTHER instance's rollup onto this engine's own
-        // `__bus.metrics` topic, once a second, and changing the record's
-        // wire shape from an object to an array. Plan §3.7: `__bus.metrics`
-        // stays per-instance - each engine publishes only its own snapshot.
-        let rollup = crate::services::metrics_export::collect_instance_bus_metrics(&self.db, self);
-        let payload = match serde_json::to_vec(&rollup) {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!("__bus.metrics: serialize rollup failed: {e}");
-                return;
-            }
-        };
-        let node_id = self
-            .replication()
-            .map(|c| c.local_node_id())
-            .filter(|id| !id.is_empty());
-        let record = PublishRecord {
-            key: node_id.map(Bytes::from),
-            headers: Vec::new(),
-            payload: Bytes::from(payload),
-            timestamp_ms: now_ms(),
-            schema_id: 0,
-            seq: None,
-        };
-        if let Err(e) = self.publish(
-            &ctx,
-            topics::METRICS_TOPIC_NAME,
-            PublishBatch {
-                partition: None,
-                producer: None,
-                records: vec![record],
-            },
-        ) {
-            tracing::warn!("__bus.metrics: publish failed: {e}");
-        }
-    }
-
     /// Publishes `records` (key, payload) to `__bus.bridge-status` of `org_id`,
-    /// creating the topic on first use. Broker-owned traffic like the metrics
-    /// rollup, so it runs under `SYSTEM_ACTOR`; a node that does not lead the
+    /// creating the topic on first use. Broker-owned traffic, so it runs under
+    /// `SYSTEM_ACTOR`; a node that does not lead the
     /// topic's one partition hands the records to the leader.
     pub fn publish_bridge_status(
         &self,
@@ -10766,7 +11242,7 @@ impl BusService {
             });
         }
         let retry_record = dlq::build_retry_record(&original, dlq_topic, dlq_offset);
-        let result = self.publish_routed(
+        let result = self.publish_routed_counted(
             ctx,
             source_topic,
             PublishBatch {
@@ -10781,9 +11257,11 @@ impl BusService {
             Some(dlq_partition),
             false,
             // This node leads the source partition (checked above); the
-            // retry is never handed to another node.
+            // retry is never handed to another node. It is a call of the
+            // operator, so it counts although it is not forwarded.
             PublishSource::LocalOnly,
             None,
+            Counting::Always,
         )?;
         if !dlq_retry_settled(&result) {
             let (topic, partition, offset) = (dlq_topic.to_string(), dlq_partition, dlq_offset);
@@ -11612,7 +12090,7 @@ impl BusService {
         self.topic_config_cache.retain(|k, _| k.0 != org_id);
         self.topic_incarnations.retain(|k, _| k.0 != org_id);
         self.round_robin.retain(|k, _| k.0 != org_id);
-        self.publish_rates.retain(|k, _| k.0 != org_id);
+        traffic::recorder().remove_org(&self.instance_id, org_id);
         self.group_state.remove_org(org_id);
         self.offset_resets.remove_org(org_id);
         self.audit_windows.remove_org(org_id);
@@ -11984,9 +12462,20 @@ pub struct ConsumerHandle {
     /// Shared with `BusService::binary_projector`: `fetch` re-encodes a record
     /// of a binary topic under the reader's sub-schema with it.
     binary_projector: Arc<binary_projection::BinaryProjector>,
+    /// `Some` for a message journal's reader (`open_consumer_journal`).
+    journal: Option<JournalRead>,
 }
 
 impl ConsumerHandle {
+    /// The generation of `topic` this handle was opened on (a topic made again
+    /// under the same name starts its offsets over under a new generation).
+    pub fn topic_generation(&self, topic: &str) -> Option<u64> {
+        self.partitions
+            .iter()
+            .find(|cp| cp.topic == topic)
+            .map(|cp| cp.topic_generation)
+    }
+
     /// Re-authorizes every subscribed topic when `self.authorizer`'s
     /// permission generation has moved since the last successful check
     /// (PLAN §8.1: "cofnięcie uprawnienia działa w granicach jednego
@@ -12203,8 +12692,15 @@ impl ConsumerHandle {
         let deadline = Instant::now() + Duration::from_millis(max_wait_ms as u64);
         let partition_count = self.partitions.len().max(1);
         let start = self.next_start.fetch_add(1, Ordering::Relaxed) % partition_count;
+        // The statistics show the work of a read, not its long poll: everything
+        // from the end of the first empty pass to the start of the pass that
+        // returns is waiting.
+        let mut first_pass = true;
         loop {
+            let pass_started = Instant::now();
             let mut records = Vec::new();
+            let mut payload_sizes: Vec<u32> = Vec::new();
+            let mut unconcealed_topics: HashSet<String> = HashSet::new();
             let mut consumed = 0usize;
             for offset in 0..self.partitions.len() {
                 let cp = &self.partitions[(start + offset) % partition_count];
@@ -12315,9 +12811,76 @@ impl ConsumerHandle {
                     // topic's `content_type` is only looked up when a policy
                     // actually exists - the common no-policy case pays for the
                     // policy lookup alone.
+                    //
+                    // A journal reader (`JournalRead`) takes the size first;
+                    // in the metadata mode no rule is looked up at all.
+                    let journal = self.journal;
+                    if journal.is_some() {
+                        payload_sizes = records
+                            .iter()
+                            .map(|r| u32::try_from(r.payload.len()).unwrap_or(u32::MAX))
+                            .collect();
+                    }
                     let mut projections: std::collections::HashMap<String, Option<ReadProjection>> =
                         std::collections::HashMap::new();
+                    // What a topic is as far as its read rule goes. Looked up
+                    // for a journal in a content mode only, once per topic.
+                    let topic_info = |named: &str| -> Result<ReadTopicInfo, BusServiceError> {
+                        Ok(
+                            topics::get_topic(&self.db, &self.instance_id, &self.org_id, named)?
+                                .map(|cfg| ReadTopicInfo::from(&cfg))
+                                .unwrap_or(ReadTopicInfo {
+                                    content_type: String::new(),
+                                    schema_id: None,
+                                }),
+                        )
+                    };
+                    let content_mode = matches!(
+                        journal,
+                        Some(JournalRead::Content | JournalRead::ContentFull)
+                    );
+                    let mut binary_topics: std::collections::HashMap<String, bool> =
+                        std::collections::HashMap::new();
                     for rec in &mut records {
+                        if journal == Some(JournalRead::Metadata) {
+                            rec.payload = Bytes::new();
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                            continue;
+                        }
+                        if content_mode {
+                            let binary = match binary_topics.get(&rec.topic) {
+                                Some(binary) => *binary,
+                                None => {
+                                    let source = rec
+                                        .topic
+                                        .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                        .unwrap_or(&rec.topic);
+                                    let info = topic_info(source)?;
+                                    let binary = matches!(
+                                        field_policies::topic_kind(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                        )?,
+                                        field_policies::TopicKind::Binary { .. }
+                                            | field_policies::TopicKind::BinaryUnbound
+                                    );
+                                    binary_topics.insert(rec.topic.clone(), binary);
+                                    binary
+                                }
+                            };
+                            if binary {
+                                // Decision 13 (PLAN 3.13): a rule cannot mask
+                                // or hash what has no text, so a binary record
+                                // leaves only its metadata and its size
+                                // (`omitted_binary`), never its payload.
+                                rec.payload = Bytes::new();
+                                rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                                continue;
+                            }
+                        }
                         if !projections.contains_key(&rec.topic) {
                             let resolved = ReadProjection::resolve(
                                 &self.db,
@@ -12328,30 +12891,81 @@ impl ConsumerHandle {
                                 self.ctx.actor_kind,
                                 self.ctx.actor.as_deref().unwrap_or(""),
                                 &rec.topic,
-                                |named| {
-                                    Ok(topics::get_topic(
-                                        &self.db,
-                                        &self.instance_id,
-                                        &self.org_id,
-                                        named,
-                                    )?
-                                    .map(|cfg| ReadTopicInfo::from(&cfg))
-                                    .unwrap_or(
-                                        ReadTopicInfo {
-                                            content_type: String::new(),
-                                            schema_id: None,
-                                        },
-                                    ))
-                                },
+                                topic_info,
                             )?;
+                            if content_mode {
+                                // Decision 12: the rule must hide, mask or hash
+                                // something, or the route says it stores the
+                                // full content (a rule that is changed to
+                                // show everything stops the pump).
+                                let conceals = match &resolved {
+                                    Some(projection) => {
+                                        let source = rec
+                                            .topic
+                                            .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                            .unwrap_or(&rec.topic);
+                                        let info = topic_info(source)?;
+                                        field_policies::conceals_anything(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                            &projection.policy,
+                                        )?
+                                    }
+                                    None => false,
+                                };
+                                if !conceals {
+                                    if journal == Some(JournalRead::ContentFull) {
+                                        unconcealed_topics.insert(rec.topic.clone());
+                                    } else if resolved.is_some() {
+                                        return Err(BusServiceError::JournalRuleConcealsNothing {
+                                            topic: rec.topic.clone(),
+                                        });
+                                    }
+                                }
+                            }
                             projections.insert(rec.topic.clone(), resolved);
                         }
-                        if let Some(projection) = projections.get(&rec.topic).unwrap() {
-                            projection.apply(rec);
+                        match projections.get(&rec.topic).unwrap() {
+                            Some(projection) => projection.apply(rec),
+                            // Content into a journal is never unprojected,
+                            // unless the route says it stores the full content.
+                            None if journal == Some(JournalRead::Content) => {
+                                return Err(BusServiceError::KeyNeedsTopicWideRule {
+                                    topic: rec.topic.clone(),
+                                    direction: "read",
+                                });
+                            }
+                            None => {}
+                        }
+                        if content_mode {
+                            // The rule projects the payload only: the headers
+                            // of the user are never journaled, as in the
+                            // metadata mode (only `tf.*` leaves the bus).
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                        }
+                    }
+                    if journal.is_some() {
+                        // The key leaves the bus as its keyed hash, or not at
+                        // all while the organization has no hash key yet.
+                        let hash_key = self.field_hash_keys.for_read(&self.org_id);
+                        for rec in &mut records {
+                            rec.key = match (rec.key.take(), &hash_key) {
+                                (Some(key), Some(hash_key)) => {
+                                    Some(Bytes::copy_from_slice(&hash_key.hash_bytes(&key)))
+                                }
+                                _ => None,
+                            };
                         }
                     }
                 }
-                return Ok(FetchedBatch { records });
+                return Ok(FetchedBatch {
+                    records,
+                    payload_sizes,
+                    unconcealed_topics,
+                });
             }
             // no notification hook exists on `PartitionReader`/
             // `Partition` to wake this loop when new data lands (the
@@ -12359,7 +12973,14 @@ impl ConsumerHandle {
             // append, not a broadcast a reader could subscribe to) - a
             // bounded poll sleep is the only option available without
             // engine changes (out of this file's ownership).
+            let waiting_since = if first_pass {
+                Instant::now()
+            } else {
+                pass_started
+            };
             std::thread::sleep(Duration::from_millis(max_wait_ms.clamp(1, 5) as u64));
+            traffic::note_pull_wait(waiting_since.elapsed());
+            first_pass = false;
         }
     }
 
@@ -12873,24 +13494,6 @@ fn spawn_background_sweeper(service: Arc<BusService>, interval: Duration) {
     });
 }
 
-/// How often `spawn_metrics_rollup_timer` publishes a fresh
-/// `BusMetricsRollup` snapshot to `__bus.metrics` (PLAN §8.4/M4: "1-second
-/// rollups").
-const METRICS_ROLLUP_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Background thread started unconditionally by `bus::init`: every
-/// `METRICS_ROLLUP_INTERVAL`, publishes one `BusMetricsRollup` snapshot to
-/// `__bus.metrics` via `BusService::publish_metrics_rollup`. Same
-/// shutdown-flag shape as `spawn_audit_flush_timer`/`spawn_background_sweeper`.
-fn spawn_metrics_rollup_timer(service: Arc<BusService>) {
-    std::thread::spawn(move || loop {
-        if interruptible_sleep(&service, METRICS_ROLLUP_INTERVAL) {
-            break;
-        }
-        service.publish_metrics_rollup();
-    });
-}
-
 /// Background thread started by `init_instance`: restores the trend cache
 /// from the persisted history, then writes one `lag_history` sampling round
 /// every `lag_history::SAMPLE_INTERVAL`. Same shutdown flag as every other
@@ -12916,7 +13519,7 @@ fn spawn_lag_history_sampler(service: Arc<BusService>) {
 /// `instance(&id)` - dispatch (`BusEnvelope.instance_id`), REST
 /// (`/v1/bus/instances/{id}/...`), addon host functions (`instance_id` or
 /// `sole_enabled_instance`), the flow nodes and reactor (`ConsumeConfig.
-/// instance_id`) and metrics (one rollup per running instance). Do not
+/// instance_id`) and metrics (one set of counters per running instance). Do not
 /// reintroduce it; if a caller genuinely has no instance in hand, resolve
 /// `app_gate::sole_enabled_instance` explicitly so the ambiguous case is an
 /// error the caller must handle rather than a silent pick.
@@ -15790,6 +16393,83 @@ mod tests {
             "must answer NotLeader"
         );
         assert!(coord.forward_calls.lock().is_empty(), "no second hop");
+    }
+
+    /// Two nodes of one cluster: the call a node took in and handed to the
+    /// leader is counted by that node alone, so the cluster's total is the sum
+    /// of what every node accepted from its own callers.
+    #[test]
+    fn a_publish_handed_to_the_leader_is_counted_once() {
+        let topic = "orders.traffic-forwarded";
+        let (_leader_dir, leader) = forwarding_service(topic, 1);
+        leader.set_replication(FakeCoordinator::leader(1));
+        open_leader_writes(&leader, &test_ctx("org-1"), topic, 0);
+        let reply =
+            leader.publish_forwarded("node-a", forward_request_for(&leader, topic, "tester"));
+        assert!(reply.error.is_none(), "{:?}", reply.error);
+
+        let (_entry_dir, entry) = forwarding_service(topic, 1);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_local_node_id("node-a");
+        coord.set_role(follower_of("node-b", 1));
+        coord.script_forwarding(vec![ForwardStep {
+            reply: Ok(reply),
+            then_roles: Vec::new(),
+        }]);
+        entry.set_replication(coord);
+        let landed = fwd_publish(&entry, topic, Some(0), vec![record("x")]).unwrap();
+        assert_eq!(landed.accepted, 1);
+
+        // Both services of this test run as one instance and organisation, so
+        // they share the topic's cell: a leader that counted the forwarded
+        // half too would show two calls.
+        let counted: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
+            .collect();
+        assert_eq!(counted.len(), 1);
+        let sample = &counted[0].1;
+        assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
+        assert_eq!(sample.bytes, 1);
+        assert_eq!(sample.dur_hist.total(), 1);
+    }
+
+    /// A write that waited out a leader transfer is refused at `preflight` and
+    /// sent once more to the new leader: for the statistics that is ONE call,
+    /// timed over both attempts, and not a failed call followed by a good one.
+    #[test]
+    fn the_retry_after_a_leader_transfer_is_one_call_and_no_error() {
+        let topic = "orders.traffic-retried";
+        let (_tmp, svc) = forwarding_service(topic, 1);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_local_node_id("node-a");
+        *coord.preflight_hand_over.lock() = Some((
+            ReplError::NoAssignment {
+                topic: topic.to_string(),
+                partition: 0,
+            },
+            follower_of("node-c", 3),
+        ));
+        coord.script_forwarding(vec![landed(0, 40, 1)]);
+        svc.set_replication(coord.clone());
+
+        let result = fwd_publish(&svc, topic, Some(0), vec![record("x")]).unwrap();
+        assert_eq!(result.accepted, 1);
+        assert_eq!(
+            coord.forward_calls.lock().len(),
+            1,
+            "the retry went to the new leader"
+        );
+
+        let counted: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
+            .collect();
+        assert_eq!(counted.len(), 1);
+        let sample = &counted[0].1;
+        assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
     }
 
     fn forward_request_for(svc: &BusService, topic: &str, actor: &str) -> ProduceForward {

@@ -24,6 +24,10 @@
 #   19095  Kafka SSL with ssl.client.auth=required (mTLS; the CN is the user)
 #   19096  Kafka listener behind toxiproxy: advertised as 127.0.0.1:29096
 #   29096  toxiproxy in front of the Kafka PROXIED listener (chaos)
+#   19432  PostgreSQL 17 (profile "postgres"): TLS only (hostssl, SCRAM-SHA-256),
+#          database "tfjournal", user "tf", password "tfpass"; the server
+#          certificate is server.crt of gen-certs.sh (localhost, 127.0.0.1)
+#   19433  toxiproxy in front of the PostgreSQL TLS listener (chaos)
 #   19192-19197  Kafka cluster (profile "kafka3"): brokers 19192-19194
 #          (PLAINTEXT), controllers 19195-19197, RF=3, min.insync.replicas=2
 #
@@ -35,6 +39,10 @@
 # RabbitMQ is in the compose profile "amqp" (`--profile amqp`;
 # scripts/bus-bridge-gates.sh adds it when BRIDGE_PROTOCOLS names amqp), so an
 # MQTT-only run does not start it or wait for it.
+#
+# PostgreSQL (the TB-05 message journal) is in the compose profile "postgres"
+# (`--profile postgres`; its container is tf-bridge-pg-server). Its tests are
+# tests/bus_bridge_pg.rs.
 #
 # Kafka is in the compose profiles "kafka" (one KRaft node) and "kafka3" (three
 # brokers and three controllers). scripts/bus-bridge-gates.sh adds them when
@@ -124,6 +132,47 @@ services:
       timeout: 10s
       retries: 40
 
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:17
+    container_name: tf-bridge-pg-server
+    # The keys of gen-certs.sh are mode 600 and owned by the host user, which
+    # the server (user "postgres") could not read from the bind mount: they are
+    # copied first, as root, and the stock entrypoint then drops to "postgres".
+    # `ssl=on`, TLS 1.2 floor, and an hba file with `hostssl` + SCRAM only.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /etc/tf-pg-tls &&
+        cp /certs/ca.crt /certs/server.crt /certs/server.key /etc/tf-pg-tls/ &&
+        chown -R postgres:postgres /etc/tf-pg-tls &&
+        chmod 600 /etc/tf-pg-tls/server.key &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/etc/tf-pg-tls/server.crt
+        -c ssl_key_file=/etc/tf-pg-tls/server.key
+        -c ssl_ca_file=/etc/tf-pg-tls/ca.crt
+        -c ssl_min_protocol_version=TLSv1.2
+        -c password_encryption=scram-sha-256
+        -c hba_file=/etc/tf-pg-hba/pg_hba.conf
+    environment:
+      POSTGRES_USER: tf
+      POSTGRES_PASSWORD: tfpass
+      POSTGRES_DB: tfjournal
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT_PG:-19432}:5432"
+    volumes:
+      - ./postgres/pg_hba.conf:/etc/tf-pg-hba/pg_hba.conf:ro
+      - ${BRIDGE_CERT_DIR:?run tests/bridges/gen-certs.sh and set BRIDGE_CERT_DIR}:/certs:ro
+    healthcheck:
+      # Over TCP: the init phase of the image listens on the socket only, so
+      # this answers after the final server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U tf -d tfjournal"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
     container_name: tf-bridge-toxiproxy
@@ -135,6 +184,7 @@ services:
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY:-19886}:21883"
       - "127.0.0.1:${BRIDGE_PORT_AMQP_PROXY:-19889}:21672"
       - "127.0.0.1:${BRIDGE_PORT_KAFKA_PROXY:-29096}:29096"
+      - "127.0.0.1:${BRIDGE_PORT_PG_PROXY:-19433}:25432"
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}:8474"
     volumes:
       - ./toxiproxy.json:/config/toxiproxy.json:ro

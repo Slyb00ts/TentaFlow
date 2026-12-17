@@ -66,8 +66,10 @@ use crate::bus::replication::forward::{self, ForwardUnavailable, ForwardedPublis
 use crate::bus::replication::frames::{
     self, CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ForwardError,
     ProduceForward, ProduceForwardReply, ReplFrame, ReplHello, ReplHelloAck, ReplLeoQuery,
-    ReplLeoReply, ReplReject, TransferForward, TransferForwardReply,
+    ReplLeoReply, ReplReject, StatsQueryForward, StatsQueryReply, TransferForward,
+    TransferForwardReply,
 };
+use crate::bus::replication::stats_forward;
 use crate::bus::topics::Acks;
 use crate::bus::{
     AckOutcome, NodeForwarding, PartitionReplicaInfo, PartitionRole, ReplError, ReplicaLagInfo,
@@ -1522,6 +1524,9 @@ impl ReplicationManager {
             Ok(ReplFrame::CommitForward(request)) => {
                 self.accept_commit_forward(&remote_hex, request, send).await;
             }
+            Ok(ReplFrame::StatsQuery(request)) => {
+                self.accept_stats_query(&remote_hex, request, send).await;
+            }
             _ => return,
         }
     }
@@ -1578,8 +1583,8 @@ impl ReplicationManager {
         }
         // The sender need not hold a replica of the partitions: a node that
         // placed none of a topic still writes to it (the broker's own
-        // `__bus.metrics` rollup is written from every node). What it may do
-        // is decided by the leader's authorization of the ORIGINAL actor; the
+        // `__bus.bridge-status` reports are written from every node). What it
+        // may do is decided by the leader's authorization of the ORIGINAL actor; the
         // mesh admitted the peer as a trusted node of this environment and
         // the frame's environment was checked above.
         for group in &request.groups {
@@ -1722,6 +1727,62 @@ impl ReplicationManager {
                     "replication: the forwarded commit handler failed"
                 );
                 commit_forward::refusal("handler_failed")
+            }
+        }
+    }
+
+    /// Answers one inbound `StatsQuery`: a console asking for the statistics of
+    /// this node. Refused unless the request names this instance and
+    /// environment. One request, one reply.
+    ///
+    /// `pub(crate)`: `replication::router` calls it for a `StatsQuery` it has
+    /// already matched to this manager's instance.
+    pub(crate) async fn accept_stats_query(
+        &self,
+        remote_node_id: &str,
+        request: StatsQueryForward,
+        mut send: BusSend,
+    ) {
+        let reply = self.answer_stats_query(remote_node_id, request).await;
+        if let Err(e) = frames::write_frame(&mut send, &ReplFrame::StatsQueryReply(reply)).await {
+            tracing::warn!(
+                asked_by = %remote_node_id, error = %e,
+                "replication: the reply to a statistics query could not be written"
+            );
+        }
+        let _ = send.shutdown().await;
+    }
+
+    async fn answer_stats_query(
+        &self,
+        remote_node_id: &str,
+        request: StatsQueryForward,
+    ) -> StatsQueryReply {
+        if request.instance_id != self.instance_id || self.shutdown.is_cancelled() {
+            return stats_forward::refusal("unknown_instance");
+        }
+        if request.environment != self.local_env {
+            tracing::warn!(
+                asked_by = %remote_node_id,
+                theirs = ?request.environment, ours = ?self.local_env,
+                "replication: refused a statistics query from another environment"
+            );
+            return stats_forward::refusal("environment_mismatch");
+        }
+        let Some(handler) = self.forward_handler.read().as_ref().and_then(Weak::upgrade) else {
+            return stats_forward::refusal("forwarding_disabled");
+        };
+        let from = remote_node_id.to_string();
+        match tokio::task::spawn_blocking(move || handler.stats_query_forwarded(&from, request))
+            .await
+        {
+            Ok(reply) => reply,
+            Err(e) => {
+                tracing::error!(
+                    asked_by = %remote_node_id, error = %e,
+                    "replication: the statistics query handler failed"
+                );
+                stats_forward::refusal("handler_failed")
             }
         }
     }
@@ -6200,6 +6261,26 @@ impl ReplicationCoordinator for ReplicationManager {
         )
     }
 
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
+        self.forward_request(
+            target,
+            frames::BUS_FEATURE_STATS_QUERY,
+            ReplFrame::StatsQuery(request),
+            timeout,
+            still_valid,
+            |frame| match frame {
+                ReplFrame::StatsQueryReply(reply) => Ok(reply),
+                other => Err(crate::bus::replication::leader::frame_kind_name(&other)),
+            },
+        )
+    }
+
     fn assigned_leader(&self, org_id: &str, topic: &str, partition: u32) -> Option<(String, u32)> {
         self.assigned_leader_read(org_id, topic, partition)
             .ok()
@@ -6253,6 +6334,15 @@ impl ReplicationCoordinator for ReplicationManager {
     }
 
     fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.node_feature_support(nodes, probe_within, frames::BUS_FEATURE_BRIDGES)
+    }
+
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
         // The probe is the forwarding one: its answer carries every feature
         // bit and is remembered in `peer_features`, which is what is read here.
         let answers = self.node_forwarding(nodes, probe_within);
@@ -6267,7 +6357,7 @@ impl ReplicationCoordinator for ReplicationManager {
                     } else if self
                         .peer_features
                         .get(node)
-                        .is_some_and(|features| *features & frames::BUS_FEATURE_BRIDGES != 0)
+                        .is_some_and(|features| *features & feature != 0)
                     {
                         NodeForwarding::Capable
                     } else {

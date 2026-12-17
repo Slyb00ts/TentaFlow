@@ -21,6 +21,7 @@
 //! [KIP-98]: https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging
 use std::io::{Cursor, Read, Write};
 
+use bytes::Bytes;
 #[cfg(test)]
 use proptest::prelude::*;
 
@@ -38,7 +39,12 @@ use super::{
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct RecordHeader {
     pub key: String,
-    pub value: Vec<u8>,
+    // TentaFlow patch P15: `Bytes`, see `crate::record::Record`.
+    #[cfg_attr(
+        test,
+        proptest(strategy = "prop::collection::vec(any::<u8>(), 0..32).prop_map(Bytes::from)")
+    )]
+    pub value: Bytes,
 }
 
 impl<R> ReadType<R> for RecordHeader
@@ -60,7 +66,7 @@ where
         let len = usize::try_from(len.0).map_err(|e| ReadError::Malformed(Box::new(e)))?;
         let mut value = VecBuilder::new(len);
         value = value.read_exact(reader)?;
-        let value = value.into();
+        let value = Bytes::from(Vec::<u8>::from(value));
 
         Ok(Self { key, value })
     }
@@ -94,8 +100,21 @@ where
 pub struct Record {
     pub timestamp_delta: i64,
     pub offset_delta: i32,
-    pub key: Option<Vec<u8>>,
-    pub value: Option<Vec<u8>>,
+    // TentaFlow patch P15: `Bytes`, see `crate::record::Record`.
+    #[cfg_attr(
+        test,
+        proptest(
+            strategy = "prop::option::of(prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from))"
+        )
+    )]
+    pub key: Option<Bytes>,
+    #[cfg_attr(
+        test,
+        proptest(
+            strategy = "prop::option::of(prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from))"
+        )
+    )]
+    pub value: Option<Bytes>,
     pub headers: Vec<RecordHeader>,
 }
 
@@ -126,7 +145,7 @@ where
             let len = usize::try_from(len).map_err(|e| ReadError::Malformed(Box::new(e)))?;
             let mut key = VecBuilder::new(len);
             key = key.read_exact(reader)?;
-            Some(key.into())
+            Some(Bytes::from(Vec::<u8>::from(key)))
         };
 
         // value
@@ -137,7 +156,7 @@ where
             let len = usize::try_from(len).map_err(|e| ReadError::Malformed(Box::new(e)))?;
             let mut value = VecBuilder::new(len);
             value = value.read_exact(reader)?;
-            Some(value.into())
+            Some(Bytes::from(Vec::<u8>::from(value)))
         };
 
         // headers
@@ -167,66 +186,91 @@ where
     }
 }
 
+/// The bytes of `value` as a Varint (zig-zag, 7 bits per byte).
+fn varint_len(value: i32) -> usize {
+    let zigzag = ((value << 1) ^ (value >> 31)) as u32;
+    (32 - (zigzag | 1).leading_zeros() as usize).div_ceil(7)
+}
+
+/// The bytes of `value` as a Varlong.
+fn varlong_len(value: i64) -> usize {
+    let zigzag = ((value << 1) ^ (value >> 63)) as u64;
+    (64 - (zigzag | 1).leading_zeros() as usize).div_ceil(7)
+}
+
+fn length_of(len: usize) -> Result<i32, WriteError> {
+    i32::try_from(len).map_err(|e| WriteError::Malformed(Box::new(e)))
+}
+
+impl Record {
+    /// The bytes of the record after its own length prefix.
+    ///
+    /// TentaFlow patch P15: the record is written field by field behind a length computed first, instead of into a
+    /// buffer of its own that is then copied (and that grew by doubling, several reallocations for a 1 KiB value).
+    fn body_len(&self) -> Result<usize, WriteError> {
+        let nullable = |bytes: &Option<Bytes>| -> Result<usize, WriteError> {
+            Ok(match bytes {
+                Some(bytes) => varint_len(length_of(bytes.len())?) + bytes.len(),
+                None => varint_len(-1),
+            })
+        };
+        let mut len = 1 // attributes
+            + varlong_len(self.timestamp_delta)
+            + varint_len(self.offset_delta)
+            + nullable(&self.key)?
+            + nullable(&self.value)?
+            + varint_len(length_of(self.headers.len())?);
+        for header in &self.headers {
+            len += varint_len(length_of(header.key.len())?)
+                + header.key.len()
+                + varint_len(length_of(header.value.len())?)
+                + header.value.len();
+        }
+        Ok(len)
+    }
+
+    /// The bytes of the whole record, length prefix included.
+    pub(crate) fn encoded_len(&self) -> Result<usize, WriteError> {
+        let body = self.body_len()?;
+        Ok(varint_len(length_of(body)?) + body)
+    }
+}
+
 impl<W> WriteType<W> for Record
 where
     W: Write,
 {
     fn write(&self, writer: &mut W) -> Result<(), WriteError> {
-        // ============================================================================================
-        // ======================================== inner data ========================================
-        // write data to buffer because we need to prepend the length
-        let mut data = vec![];
+        Varint(length_of(self.body_len()?)?).write(writer)?;
 
         // attributes
-        Int8(0).write(&mut data)?;
+        Int8(0).write(writer)?;
 
         // timestampDelta
-        Varlong(self.timestamp_delta).write(&mut data)?;
+        Varlong(self.timestamp_delta).write(writer)?;
 
         // offsetDelta
-        Varint(self.offset_delta).write(&mut data)?;
+        Varint(self.offset_delta).write(writer)?;
 
-        // key
-        match &self.key {
-            Some(key) => {
-                let l = i32::try_from(key.len()).map_err(|e| WriteError::Malformed(Box::new(e)))?;
-                Varint(l).write(&mut data)?;
-                data.write_all(key)?;
-            }
-            None => {
-                Varint(-1).write(&mut data)?;
-            }
-        }
-
-        // value
-        match &self.value {
-            Some(value) => {
-                let l =
-                    i32::try_from(value.len()).map_err(|e| WriteError::Malformed(Box::new(e)))?;
-                Varint(l).write(&mut data)?;
-                data.write_all(value)?;
-            }
-            None => {
-                Varint(-1).write(&mut data)?;
+        // key and value
+        for bytes in [&self.key, &self.value] {
+            match bytes {
+                Some(bytes) => {
+                    Varint(length_of(bytes.len())?).write(writer)?;
+                    writer.write_all(bytes)?;
+                }
+                None => {
+                    Varint(-1).write(writer)?;
+                }
             }
         }
 
         // headers
         // Note: This is NOT a normal array but uses a Varint instead.
-        let l =
-            i32::try_from(self.headers.len()).map_err(|e| WriteError::Malformed(Box::new(e)))?;
-        Varint(l).write(&mut data)?;
+        Varint(length_of(self.headers.len())?).write(writer)?;
         for header in &self.headers {
-            header.write(&mut data)?;
+            header.write(writer)?;
         }
-
-        // ============================================================================================
-        // ============================================================================================
-
-        // now write accumulated data
-        let l = i32::try_from(data.len()).map_err(|e| WriteError::Malformed(Box::new(e)))?;
-        Varint(l).write(writer)?;
-        writer.write_all(&data)?;
 
         Ok(())
     }
@@ -313,8 +357,8 @@ where
         Record {
             timestamp_delta: 0,
             offset_delta: 0,
-            key: Some(key),
-            value: Some(vec![0; 6]),
+            key: Some(key.into()),
+            value: Some(vec![0; 6].into()),
             headers: vec![],
         }
         .write(writer)
@@ -463,6 +507,26 @@ where
     }
 }
 
+impl RecordBatch {
+    /// About how many bytes the batch takes on the wire: exact without compression, an upper bound with it.
+    ///
+    /// TentaFlow patch P15: only a hint for the capacity of the write buffers.
+    pub(crate) fn encoded_len_hint(&self) -> usize {
+        // base offset, length, leader epoch, magic, crc, then the fields of the body up to the record count
+        const HEADER: usize = 8 + 4 + 4 + 1 + 4 + 2 + 4 + 8 + 8 + 8 + 2 + 4 + 4;
+        match &self.records {
+            ControlBatchOrRecords::Records(records) => {
+                HEADER
+                    + records
+                        .iter()
+                        .map(|record| record.encoded_len().unwrap_or(0))
+                        .sum::<usize>()
+            }
+            ControlBatchOrRecords::ControlBatch(_) => HEADER + 16,
+        }
+    }
+}
+
 impl<W> WriteType<W> for RecordBatch
 where
     W: Write,
@@ -471,7 +535,8 @@ where
         // ==========================================================================================
         // ======================================== CRC data ========================================
         // collect everything that should be part of the CRC calculation
-        let mut data = vec![];
+        // TentaFlow patch P15: sized for the records, so the buffer is not grown by doubling.
+        let mut data = Vec::with_capacity(self.encoded_len_hint());
         let body_ref = RecordBatchBodyRef {
             last_offset_delta: self.last_offset_delta,
             first_timestamp: self.first_timestamp,
@@ -1055,6 +1120,30 @@ mod tests {
 
     test_roundtrip!(Record, test_record_roundtrip);
 
+    /// TentaFlow patch P15: the record is written behind a length computed first. A wrong length corrupts the
+    /// request, so it is checked at the sizes where a varint grows a byte (63/64, 8191/8192, 2^20).
+    #[test]
+    fn test_record_written_length_matches_the_computed_one() {
+        for len in [0usize, 1, 63, 64, 8191, 8192, 1 << 20] {
+            let record = Record {
+                timestamp_delta: i64::from(len as i32) * 1000,
+                offset_delta: len as i32,
+                key: (len % 2 == 0).then(|| Bytes::from(vec![7; len])),
+                value: Some(Bytes::from(vec![9; len])),
+                headers: vec![RecordHeader {
+                    key: "h".repeat(len.min(70)),
+                    value: Bytes::from(vec![1; len.min(9000)]),
+                }],
+            };
+            let mut wire = vec![];
+            record.write(&mut wire).unwrap();
+            assert_eq!(wire.len(), record.encoded_len().unwrap(), "len {len}");
+            let mut cursor = Cursor::new(wire);
+            assert_eq!(Record::read(&mut cursor).unwrap(), record, "len {len}");
+            assert_eq!(cursor.position() as usize, cursor.get_ref().len());
+        }
+    }
+
     test_roundtrip!(ControlBatchRecord, test_control_batch_record_roundtrip);
 
     /// The bytes a broker writes for a control batch record: a `Record` whose key holds version and type and whose
@@ -1066,8 +1155,8 @@ mod tests {
         Record {
             timestamp_delta: 3,
             offset_delta: 0,
-            key: Some(key),
-            value: Some(vec![0, 0, 0, 0, 0, 7]),
+            key: Some(key.into()),
+            value: Some(vec![0, 0, 0, 0, 0, 7].into()),
             headers: vec![],
         }
         .write(&mut buf)
@@ -1120,7 +1209,7 @@ mod tests {
         Record {
             timestamp_delta: 0,
             offset_delta: 0,
-            key: Some(key),
+            key: Some(key.into()),
             value: None,
             headers: vec![],
         }
@@ -1152,7 +1241,7 @@ mod tests {
         Record {
             timestamp_delta: 0,
             offset_delta: 0,
-            key: Some(vec![0, 0]),
+            key: Some(vec![0, 0].into()),
             value: None,
             headers: vec![],
         }
@@ -1200,7 +1289,7 @@ mod tests {
         let header = RecordHeader::read(&mut Cursor::new(buf)).unwrap();
 
         assert_eq!(header.key, "a\u{fffd}b");
-        assert_eq!(header.value, b"ok");
+        assert_eq!(header.value.as_ref(), b"ok");
     }
 
     // TentaFlow patch P6 tests.
@@ -1212,7 +1301,7 @@ mod tests {
             timestamp_delta: 0,
             offset_delta: 0,
             key: None,
-            value: Some(vec![b'z'; 1000]),
+            value: Some(vec![b'z'; 1000].into()),
             headers: vec![],
         }]);
         let mut wire = vec![];
@@ -1239,7 +1328,7 @@ mod tests {
             .map(|i| Record {
                 timestamp_delta: i,
                 offset_delta: i as i32,
-                key: Some(vec![b'k'; 10]),
+                key: Some(vec![b'k'; 10].into()),
                 value: Some(
                     (0..100_000u32)
                         .map(|x| (x.wrapping_mul(2654435761) >> 24) as u8)
@@ -1305,11 +1394,11 @@ mod tests {
             records: ControlBatchOrRecords::Records(vec![Record {
                 timestamp_delta: 0,
                 offset_delta: 0,
-                key: Some(vec![]),
-                value: Some(b"hello kafka".to_vec()),
+                key: Some(vec![].into()),
+                value: Some(b"hello kafka".to_vec().into()),
                 headers: vec![RecordHeader {
                     key: "foo".to_owned(),
-                    value: b"bar".to_vec(),
+                    value: b"bar".to_vec().into(),
                 }],
             }]),
             compression: RecordBatchCompression::NoCompression,
@@ -1351,11 +1440,11 @@ mod tests {
             records: ControlBatchOrRecords::Records(vec![Record {
                 timestamp_delta: 0,
                 offset_delta: 0,
-                key: Some(vec![b'x'; 100]),
-                value: Some(b"hello kafka".to_vec()),
+                key: Some(vec![b'x'; 100].into()),
+                value: Some(b"hello kafka".to_vec().into()),
                 headers: vec![RecordHeader {
                     key: "foo".to_owned(),
-                    value: b"bar".to_vec(),
+                    value: b"bar".to_vec().into(),
                 }],
             }]),
             compression: RecordBatchCompression::Gzip,
@@ -1401,11 +1490,11 @@ mod tests {
             records: ControlBatchOrRecords::Records(vec![Record {
                 timestamp_delta: 0,
                 offset_delta: 0,
-                key: Some(vec![b'x'; 100]),
-                value: Some(b"hello kafka".to_vec()),
+                key: Some(vec![b'x'; 100].into()),
+                value: Some(b"hello kafka".to_vec().into()),
                 headers: vec![RecordHeader {
                     key: "foo".to_owned(),
-                    value: b"bar".to_vec(),
+                    value: b"bar".to_vec().into(),
                 }],
             }]),
             compression: RecordBatchCompression::Lz4,
@@ -1454,11 +1543,11 @@ mod tests {
                 records: ControlBatchOrRecords::Records(vec![Record {
                     timestamp_delta: 0,
                     offset_delta: 0,
-                    key: Some(vec![b'x'; 100]),
-                    value: Some(b"hello kafka".to_vec()),
+                    key: Some(vec![b'x'; 100].into()),
+                    value: Some(b"hello kafka".to_vec().into()),
                     headers: vec![RecordHeader {
                         key: "foo".to_owned(),
-                        value: b"bar".to_vec(),
+                        value: b"bar".to_vec().into(),
                     }],
                 }]),
                 compression: RecordBatchCompression::Snappy,
@@ -1508,21 +1597,21 @@ mod tests {
                     Record {
                         timestamp_delta: 0,
                         offset_delta: 0,
-                        key: Some(vec![b'x'; 100]),
-                        value: Some(b"hello kafka".to_vec()),
+                        key: Some(vec![b'x'; 100].into()),
+                        value: Some(b"hello kafka".to_vec().into()),
                         headers: vec![RecordHeader {
                             key: "foo".to_owned(),
-                            value: b"bar".to_vec(),
+                            value: b"bar".to_vec().into(),
                         }],
                     },
                     Record {
                         timestamp_delta: 0,
                         offset_delta: 1,
-                        key: Some(vec![b'x'; 100]),
-                        value: Some(b"some value".to_vec()),
+                        key: Some(vec![b'x'; 100].into()),
+                        value: Some(b"some value".to_vec().into()),
                         headers: vec![RecordHeader {
                             key: "foo".to_owned(),
-                            value: b"bar".to_vec(),
+                            value: b"bar".to_vec().into(),
                         }],
                     },
                 ]),
@@ -1626,11 +1715,11 @@ mod tests {
             records: ControlBatchOrRecords::Records(vec![Record {
                 timestamp_delta: 0,
                 offset_delta: 0,
-                key: Some(vec![b'x'; 100]),
-                value: Some(b"hello kafka".to_vec()),
+                key: Some(vec![b'x'; 100].into()),
+                value: Some(b"hello kafka".to_vec().into()),
                 headers: vec![RecordHeader {
                     key: "foo".to_owned(),
-                    value: b"bar".to_vec(),
+                    value: b"bar".to_vec().into(),
                 }],
             }]),
             compression: RecordBatchCompression::Zstd,
@@ -1695,15 +1784,15 @@ mod tests {
                     3, 117, 112, 99, 18, 23, 10, 4, 117, 115, 101, 114, 16, 3, 26, 10, 18, 8, 0, 0,
                     0, 0, 0, 0, 240, 63, 34, 1, 0, 18, 16, 10, 4, 116, 105, 109, 101, 16, 4, 26, 3,
                     10, 1, 100, 34, 1, 0, 24, 1,
-                ]),
+                ].into()),
                 headers: vec![
                     RecordHeader {
                         key: "content-type".to_owned(),
-                        value: br#"application/x-protobuf; schema="influxdata.iox.write_buffer.v1.WriteBufferPayload""#.to_vec(),
+                        value: br#"application/x-protobuf; schema="influxdata.iox.write_buffer.v1.WriteBufferPayload""#.to_vec().into(),
                     },
                     RecordHeader {
                         key: "iox-namespace".to_owned(),
-                        value: b"namespace".to_vec(),
+                        value: b"namespace".to_vec().into(),
                     },
                 ],
             }]),
