@@ -5576,6 +5576,15 @@ impl ReplicationManager {
                     follower.stop();
                 }
                 self.notify_assignments_changed();
+                let took_ms = (silent_for + started_at.elapsed()).as_millis() as u64;
+                // The audit row is in the database only; without this line the
+                // node log shows a leader committing alone, or a follower
+                // stream ending, with no sign of when this node took over.
+                tracing::warn!(
+                    org_id = %key.0, topic = %key.1, partition = key.2,
+                    previous_leader = %from_node, previous_epoch = from_epoch, epoch, took_ms,
+                    "replication: took over the partition - its leader's lease expired"
+                );
                 self.audit.failover(
                     &key.0,
                     &key.1,
@@ -5584,7 +5593,7 @@ impl ReplicationManager {
                     &self.local_node_id,
                     from_epoch,
                     epoch,
-                    (silent_for + started_at.elapsed()).as_millis() as u64,
+                    took_ms,
                     "lease_expired",
                 );
             }
@@ -6613,9 +6622,7 @@ impl ReplicationManager {
         if target == self.local_node_id {
             return Ok(assignment.leader_epoch);
         }
-        if !assignment.replicas.iter().any(|n| n == target)
-            || !handle.isr().iter().any(|n| n == target)
-        {
+        if !assignment.replicas.iter().any(|n| n == target) {
             return Err(not_a_replica());
         }
         let behind = || ReplError::TransferTargetBehind {
@@ -6623,6 +6630,13 @@ impl ReplicationManager {
             partition,
             node_id: target.to_string(),
         };
+        // A replica out of the live in-sync set (its stream just dropped, or
+        // it came back and is catching up) can take the partition as soon as
+        // it is in sync again: a retryable refusal, not "no replica at all",
+        // which reads as a request that can never succeed.
+        if !handle.isr().iter().any(|n| n == target) {
+            return Err(behind());
+        }
         let caught_up = || {
             handle
                 .replica_progress(target)
