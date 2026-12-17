@@ -29,7 +29,7 @@ import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, conten
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
 import { shellCounts, instanceNodes, userTopics, userRate, busHealth } from '/js/modules/tentabus/model.js';
-import { laggingReplicas, isLagging, lagSeriesKey } from '/js/modules/tentabus/alerts.js';
+import { laggingReplicas, isLagging, lagSeriesKey, shortOfCopies } from '/js/modules/tentabus/alerts.js';
 import { drawOverview, pushOverviewSample, CHART_WINDOW_SECS } from '/js/modules/tentabus/overview.js';
 import { createStatsStream, STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
 import { createStatsView } from '/js/modules/tentabus/stats.js';
@@ -53,7 +53,7 @@ import { policyRows, topicFormat, fieldSource, previewAvailable } from '/js/modu
 import { openHidingAdd, openHidingChange, openHidingRemove } from '/js/modules/tentabus/topic-hiding-windows.js';
 import { openHidingPreview } from '/js/modules/tentabus/hiding-preview.js';
 import { openHashKeyRotate, rotatedNotice } from '/js/modules/tentabus/topic-hiding-key.js';
-import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows } from '/js/modules/tentabus/partitions.js';
+import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows, fillPlan, openFillCopies } from '/js/modules/tentabus/partitions.js';
 import { openRebalanceWindow, blockerText } from '/js/modules/tentabus/rebalance-window.js';
 import { leaderReturnEnabled, leaderReturnKey, leaderReturnValue, leastLoadedNode, isOlderNode, markSilent } from '/js/modules/tentabus/leader-balance.js';
 import { nodeLabel, nodeTitle, nodeNamer, rememberNodes } from '/js/modules/tentabus/node-label.js';
@@ -429,6 +429,8 @@ function freshShellState() {
     ratePoints: [],
     nodes: null,
     replicaTopics: null,
+    // Whether bus replication runs on this node (`ReplicaListResponse.replication`), `null` from an older node.
+    replication: null,
     failovers: [],
     // Whether a node's entries are missing from `failovers` (it did not answer or was not reachable yet).
     failoversIncomplete: false,
@@ -960,6 +962,7 @@ const tabContext = {
       topicList: state.topics,
       nodes: sh.nodes,
       replicaTopics: sh.replicaTopics,
+      replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
       instanceLabel: state.instanceLabel,
@@ -1389,6 +1392,7 @@ async function refreshReplicas() {
   const publish = (view) => {
     rememberNodes(nodes);
     state.shell.nodes = nodes;
+    state.shell.replication = all?.replication || null;
     state.shell.replicaTopics = view;
     state.shell.replicaLags = laggingReplicas(view, nodes);
   };
@@ -1843,6 +1847,7 @@ const detailContext = {
     else if (action.kind === 'delete') openTopicDeleteWindow(name);
     else if (action.kind === 'change') openTopicSettings(name, action.card);
     else if (action.kind === 'transfer') openPartitionTransfer(name, action.partition, 'topic');
+    else if (action.kind === 'fill-copies') openFillCopiesWindow(name);
     else if (action.kind === 'group') openConsumer(action.group, name);
     else if (action.kind === 'retry') { state.detailError = null; renderPanel(); loadTopicDetail(name); }
     else if (action.kind === 'access-reload') loadTopicAccess(name);
@@ -2302,6 +2307,37 @@ async function openPartitionTransfer(topic, partition, from) {
       } else if (from === 'replication') {
         for (const p of moved) state.justMoved.add(`${topic}:${p.partition}`);
         state.replicationNotice = { title: T('partitions.moved_title'), text };
+      }
+      renderPanel();
+      await refreshReplicas();
+    },
+  });
+}
+
+// "Uzupełnij kopie" from a topic's Partycje i kopie (R1): each short partition's change goes to the node that leads it,
+// the only one that may add copies; the result lands as a note on the section.
+function openFillCopiesWindow(topic) {
+  if (state.detail?.access?.canAdmin !== true) return;
+  const partitions = (state.shell.replicaTopics || []).find((r) => r.topic === topic)?.partitions || [];
+  const short = shortOfCopies([{ topic, partitions }])[0];
+  if (!short) return;
+  const instanceId = state.instanceId;
+  const nodes = state.shell.nodes || [];
+  const localId = nodes.find((n) => n.isLocal)?.nodeId || null;
+  openFillCopies({
+    topic,
+    plan: fillPlan(short.partitions, nodes),
+    nodes,
+    fill: (entry) => busCall(
+      'busReassignRequest',
+      { instanceId: requireInstanceId(instanceId), topic, partition: entry.partition, replicas: entry.replicas },
+      entry.leaderNodeId && entry.leaderNodeId !== localId ? { targetNodeId: entry.leaderNodeId, timeoutMs: LEADER_WAIT_MS } : undefined,
+    ),
+    describeError: describeBusError,
+    onDone: async ({ filled }) => {
+      if (state.instanceId !== instanceId) return;
+      if (state.view?.name === topic) {
+        state.detailNotice = { section: 'partitions', tone: 'success', title: T('partitions.filled_title'), text: T('partitions.filled_text', { count: fmtCount(filled.length), n: filled.length, topic }) };
       }
       renderPanel();
       await refreshReplicas();

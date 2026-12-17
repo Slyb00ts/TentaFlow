@@ -4438,6 +4438,22 @@ export const encode = {
   },
 
   /**
+   * BusPayload::ReassignRequest (Admin - "Uzupełnij kopie"). payload: { topic, partition,
+   * replicas }: the new replica set of one partition, sent to its leading node (only it may
+   * add members).
+   */
+  busReassignRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusReassignRequest(
+      encode._busInstanceId(payload),
+      String(payload.topic ?? ''),
+      payload.partition == null ? undefined : Number(payload.partition),
+      (payload.replicas || []).map(String),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
    * BusPayload::LeaderTransferRequest (Admin - M03/M06 "Przenieś lidera"). payload:
    * { topic, partition, targetNodeId }.
    */
