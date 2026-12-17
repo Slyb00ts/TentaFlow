@@ -133,6 +133,24 @@ test('a journal route with confirmed full content is named apart from a masked o
 // TB-08: the leave to connect a journal without TLS, the names of the statistics
 // ---------------------------------------------------------------------------
 
+test('a journal allowed to go without TLS keeps the leave in its endpoint, and a journal without it reads as not allowed', () => {
+  const d = M.newConnectionDraft('message_log');
+  Object.assign(d, { host: 'pg.local', database: 'logs', security: 'off', allowPlain: true });
+  const allowed = M.connectionSections(d).endpoint;
+  assert.equal(allowed.allow_unencrypted, true);
+  const back = M.connectionDraftFromConfig({ kind: 'message_log', endpointJson: JSON.stringify(allowed), tlsJson: '', authJson: '{"username":"journal"}' });
+  assert.equal(back.allowPlain, true);
+  // Taken back, the key goes: a journal saved before the setting existed reads the same as one that never had it.
+  const taken = M.connectionSections({ ...back, allowPlain: false }, { endpointJson: JSON.stringify(allowed) }).endpoint;
+  assert.equal('allow_unencrypted' in taken, false);
+  assert.equal(M.connectionDraftFromConfig({ kind: 'message_log', endpointJson: JSON.stringify(taken) }).allowPlain, false);
+  // A journal in a file has no connection to allow.
+  const file = M.connectionSections({ ...d, backend: 'sqlite' }, { endpointJson: JSON.stringify(allowed) }).endpoint;
+  assert.equal('allow_unencrypted' in file, false);
+  // The server's refusal names the box that allows it.
+  assert.match(M.bridgeErrorText('bus.bridge_invalid: tls: a connection without TLS is off (unencrypted_not_allowed)'), /„Zezwól na połączenie bez szyfrowania"/);
+});
+
 test('a table that takes a name of the statistics is a warning row of a test that still works', () => {
   const steps = [
     { step: 'connect', ok: true, messageCode: 'ok', ms: 5, detail: '' },

@@ -7916,7 +7916,7 @@ mod tests {
                 "UPDATE bus_bridges SET endpoint_json = ?1, auth_json = ?2 WHERE bridge_id = ?3",
                 rusqlite::params![
                     format!(
-                        r#"{{"backend":"postgres","hosts":["127.0.0.1"],"port":{port},"database":"journal"}}"#
+                        r#"{{"backend":"postgres","hosts":["127.0.0.1"],"port":{port},"database":"journal","allow_unencrypted":true}}"#
                     ),
                     r#"{"mechanism":"scram_sha_256","username":"svc"}"#,
                     bridge_id
@@ -8075,7 +8075,7 @@ mod tests {
         .bridge_id;
         let postgres = journal(
             format!("sp-{}", &tag[..8]),
-            r#"{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs"}"#,
+            r#"{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","allow_unencrypted":true}"#,
             r#"{"mechanism":"scram_sha_256","username":"journal"}"#,
         );
         let postgres = detail_of_response(
@@ -8197,7 +8197,7 @@ mod tests {
         make_topic(&admin, &topic).await;
         let endpoint = |schema: &str, table: &str, retention: u32| {
             format!(
-                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","schema":"{schema}","table":"{table}","retention_days":{retention}}}"#
+                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs","schema":"{schema}","table":"{table}","retention_days":{retention},"allow_unencrypted":true}}"#
             )
         };
         let journal = |name: String, endpoint: String| {
@@ -8300,6 +8300,97 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&kept.config.endpoint_json).unwrap();
         assert_eq!(saved["table"], "traffic_stats_minute");
         assert_eq!(saved["retention_days"], 7);
+    }
+
+    /// TB-08 #22: a PostgreSQL journal without TLS is saved only when its
+    /// settings allow it (`endpoint.allow_unencrypted`), on a `dev` node too,
+    /// and the leave is audited the moment it is given. Taking it back while
+    /// TLS is still off is refused like a new journal without it.
+    #[tokio::test]
+    async fn a_postgres_journal_without_tls_is_saved_only_when_its_settings_allow_it() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (admin, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let endpoint = |allow: &str| {
+            format!(
+                r#"{{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs"{allow}}}"#
+            )
+        };
+        let journal = |endpoint: String| {
+            let mut wire = bridge_wire(&format!("j-{}", &tag[..8]), &topic);
+            wire.kind = "message_log".to_string();
+            wire.endpoint_json = endpoint;
+            wire.auth_json = r#"{"mechanism":"scram_sha_256","username":"journal"}"#.to_string();
+            wire.routes[0].external_json = "{}".to_string();
+            wire
+        };
+        let refused = |result: Result<BusPayload, ProtocolError>, code: &str, label: &str| {
+            let error = result.expect_err(label);
+            assert!(
+                error.message.starts_with("bus.bridge_invalid")
+                    && error.message.ends_with(&format!("({code})")),
+                "{label}: {}",
+                error.message
+            );
+        };
+        for (allow, label) in [
+            ("", "no setting"),
+            (r#","allow_unencrypted":false"#, "not allowed"),
+        ] {
+            refused(
+                bridge::bridge_create_v1(&admin, inst, journal(endpoint(allow)), false).await,
+                "unencrypted_not_allowed",
+                label,
+            );
+        }
+        refused(
+            bridge::bridge_create_v1(
+                &admin,
+                inst,
+                journal(endpoint(r#","allow_unencrypted":"yes""#)),
+                false,
+            )
+            .await,
+            "setting_invalid",
+            "a text where true or false goes",
+        );
+
+        let created = detail_of_response(
+            bridge::bridge_create_v1(
+                &admin,
+                inst,
+                journal(endpoint(r#","allow_unencrypted":true"#)),
+                false,
+            )
+            .await
+            .expect("an allowed journal without TLS"),
+        );
+        let resource = format!("bridge:{}", created.bridge_id);
+        assert_eq!(
+            audit_rows(&db, "bus.bridge.unencrypted_confirmed", &resource).len(),
+            1,
+            "the leave is audited with the journal it was given to"
+        );
+
+        let mut wire = created.config.clone();
+        wire.endpoint_json = endpoint(r#","allow_unencrypted":false"#);
+        refused(
+            bridge::bridge_update_v1(
+                &admin,
+                inst,
+                created.bridge_id.clone(),
+                wire,
+                created.updated_at_ms,
+                false,
+            )
+            .await,
+            "unencrypted_not_allowed",
+            "the leave taken back while TLS is off",
+        );
     }
 
     /// The four rows, the recording switch and the audit entry are one write:

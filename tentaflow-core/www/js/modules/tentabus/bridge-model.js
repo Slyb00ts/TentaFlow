@@ -256,6 +256,8 @@ export function bridgeErrorText(message, nodeName = (id) => id) {
   }
   if (code === 'bridge_invalid') {
     const m = /\(([a-z0-9_]+)\)\s*$/.exec(text.split('\n')[0]);
+    // A PostgreSQL journal without TLS that nobody allowed (TB-08 #22): the box that allows it is named.
+    if (m?.[1] === 'unencrypted_not_allowed') return TC('encryption.not_allowed');
     const known = m && KNOWN_INVALID.has(m[1]) ? TB(`errors.invalid.${m[1]}`) : null;
     if (known) return known;
     const detail = bridgeErrorDetail(text).slice(0, 200);
@@ -489,6 +491,8 @@ export function newConnectionDraft(kind = 'mqtt') {
     retentionDays: String(JOURNAL_DEFAULTS.retentionDays),
     maxFileMb: String(JOURNAL_DEFAULTS.maxFileMb),
     confirmPlain: false,
+    // A PostgreSQL journal only: `endpoint.allow_unencrypted`, the administrator's leave to connect without TLS (off: TLS only).
+    allowPlain: false,
     secrets: { password: '', clientKeyPem: '', clientKeyPassword: '' },
   };
 }
@@ -549,7 +553,7 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
 function journalEndpoint(draft, base) {
   const out = { ...object(base), backend: draft.backend, retention_days: Number(draft.retentionDays) };
   if (draft.backend === 'sqlite') {
-    for (const key of ['hosts', 'port', 'database', 'schema', 'table', 'schema_mode']) delete out[key];
+    for (const key of ['hosts', 'port', 'database', 'schema', 'table', 'schema_mode', 'allow_unencrypted']) delete out[key];
     out.max_file_mb = Number(draft.maxFileMb);
     return out;
   }
@@ -561,6 +565,9 @@ function journalEndpoint(draft, base) {
   out.schema = draft.schema;
   out.table = draft.table;
   out.schema_mode = draft.schemaMode === 'external' ? 'external' : 'managed';
+  // Absent means not allowed: a bridge saved before the setting existed reads the same as one that never allowed it.
+  if (draft.allowPlain) out.allow_unencrypted = true;
+  else delete out.allow_unencrypted;
   return out;
 }
 
@@ -646,6 +653,7 @@ export function connectionDraftFromConfig(config) {
     draft.schemaMode = endpoint.schema_mode === 'external' ? 'external' : 'managed';
     draft.retentionDays = String(endpoint.retention_days ?? JOURNAL_DEFAULTS.retentionDays);
     draft.maxFileMb = String(endpoint.max_file_mb ?? JOURNAL_DEFAULTS.maxFileMb);
+    draft.allowPlain = endpoint.allow_unencrypted === true;
   } else if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
   else if (draft.kind === 'kafka') {
     draft.clientId = typeof endpoint.client_id === 'string' ? endpoint.client_id : '';

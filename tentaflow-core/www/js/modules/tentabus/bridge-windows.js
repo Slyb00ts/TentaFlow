@@ -102,7 +102,8 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
   const stored = M.connectionDraftFromConfig(detail.config);
   const draft = M.connectionDraftFromConfig(detail.config);
   // A bridge that is stored without encryption was confirmed once: the consent stays ticked, and keeping it is not a change.
-  draft.confirmPlain = stored.confirmPlain = M.isUnencrypted(stored);
+  // A PostgreSQL journal's consent is its leave to connect without TLS (`allowPlain`), which a bridge saved before it lacks.
+  draft.confirmPlain = stored.confirmPlain = M.isUnencrypted(stored) && (stored.kind !== 'message_log' || stored.allowPlain);
   // The names of the secrets that ARE set (`secretNames` lists every name a secret can have). A changed address clears them all.
   const held = (detail.secrets || []).map((s) => s.name);
   const before = M.connectionSections(stored, detail.config);
@@ -124,7 +125,7 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
       const p = form?.problems() || {};
       const first = Object.keys(p)[0];
       if (first) return TB(`connection.lacks.${first in LACKS ? first : 'other'}`);
-      if (draft.security === 'off' && !draft.confirmPlain) return TB('connection.lacks.plain');
+      if (draft.security === 'off' && !draft.confirmPlain) return draft.kind === 'message_log' ? M.TC('encryption.not_allowed') : TB('connection.lacks.plain');
       return null;
     },
     impact: () => {

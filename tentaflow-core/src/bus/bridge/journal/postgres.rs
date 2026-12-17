@@ -251,6 +251,8 @@ struct Recipe {
     user: String,
     password: Option<BridgeSecret>,
     tls: Option<TlsBuilt>,
+    /// `PgSettings::allow_unencrypted`.
+    allow_unencrypted: bool,
     env: NodeEnvironment,
     application_name: String,
 }
@@ -269,9 +271,8 @@ impl Recipe {
             .map(|secret| BridgeSecret::new(secret.expose().to_string()));
         options.lock_timeout = Some(LOCK_TIMEOUT);
         options.tls = self.tls.clone();
-        // A prod bridge without TLS was confirmed by the administrator when it
-        // was saved (`dispatch/bus_bridge.rs`), and audited.
-        options.allow_unencrypted = true;
+        // Allowed in the settings of the bridge, and audited when it was.
+        options.allow_unencrypted = self.allow_unencrypted;
         options.application_name = self.application_name.clone();
         options.require_read_write = true;
         options
@@ -354,6 +355,7 @@ impl PostgresDriver {
                 PgLogin::Certificate => None,
             },
             tls: spec.tls.clone(),
+            allow_unencrypted: settings.allow_unencrypted,
             env: spec.env,
             application_name: "tentaflow-bus-log".to_string(),
         };

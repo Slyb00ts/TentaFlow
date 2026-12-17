@@ -278,7 +278,9 @@ struct Bridge {
     journal: JournalSettings,
     password: Option<BridgeSecret>,
     client_key: Option<BridgeSecret>,
-    /// The administrator confirmed an unencrypted connection of this bridge.
+    /// The bridge's settings allow a connection without TLS
+    /// (`endpoint.allow_unencrypted`); without it the statistics reach the
+    /// database over TLS only, like the journal itself.
     allow_unencrypted: bool,
 }
 
@@ -351,10 +353,12 @@ fn read_bridge(
     } else {
         None
     };
-    // A `prod` bridge without TLS is saved only with the administrator's
-    // confirmation, which is audited (`dispatch/bus_bridge.rs`); a bridge of
-    // another environment never gets here.
-    let allow_unencrypted = NodeEnvironment::parse(&row.environment) == Some(NodeEnvironment::Prod);
+    // As the journal itself connects: without TLS only when the settings of
+    // the bridge allow it (an allowance that is audited when it is given).
+    let allow_unencrypted = journal
+        .postgres
+        .as_ref()
+        .is_some_and(|pg| pg.allow_unencrypted);
     Ok(Bridge {
         config,
         journal,
