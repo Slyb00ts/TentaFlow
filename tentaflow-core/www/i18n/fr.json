@@ -15122,6 +15122,7 @@
         "table_missing": "Les tables de statistiques manquent dans la base. Exécutez le script SQL préparé.",
         "stats_schema_newer": "Les tables de statistiques ont été créées par une version plus récente. Mettez ce node à jour.",
         "stats_schema_conflict": "Les tables de statistiques de la base n'ont pas une structure que cette version migre d'elle-même (par exemple, une migration interrompue a laissé des données sous l'ancien et le nouveau nom). Rien n'a été modifié. Le script SQL indique quoi réparer.",
+        "stats_name_taken": "Dans le schéma des statistiques, une autre table (par exemple un journal des messages de ce nom) occupe un nom dont les statistiques ont besoin. Les statistiques ne déplacent, ne renomment ni ne suppriment jamais une table qui n'est pas la leur. Rien n'a été modifié. Choisissez pour les statistiques une connexion avec un autre schéma, ou renommez cette table.",
         "partition_missing": "La partition du jour suivant manque dans la base. Exécutez le script de maintenance.",
         "stats_maintenance_failed": "La maintenance des tables de statistiques dans la base a échoué.",
         "buffer_overrun": "La base est restée indisponible plus longtemps que le tampon ne le permet. Les plus anciennes statistiques non envoyées sont perdues.",
@@ -20705,7 +20706,8 @@
       "invalid": {
         "in_qos2_unsupported": "Une route entrante ne prend pas en charge la confirmation « exactement une fois ».",
         "route_id_required": "La route n'a pas d'identifiant. Actualisez la page.",
-        "full_content_topic_mismatch": "La confirmation d’enregistrement du contenu complet vise un autre topic que celui de la route. Confirmez à nouveau."
+        "full_content_topic_mismatch": "La confirmation d’enregistrement du contenu complet vise un autre topic que celui de la route. Confirmez à nouveau.",
+        "table_reserved": "Ce nom de table appartient aux statistiques de trafic (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version et les noms qui en dérivent, comme traffic_minute_default). Choisissez un autre nom pour la table du journal."
       },
       "server_says": "Le serveur indique : {detail}",
       "topic_used_by_bridge": "Le sujet {topic} ne peut pas être supprimé : il a une route dans le pont {bridge}. Supprimez d'abord la route.",

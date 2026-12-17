@@ -43,7 +43,9 @@
 //   stats_schema_conflict   the schema is not one this version moves on its own (a
 //                           history under both the old and the new names, a partition
 //                           named another way); nothing was changed
-//   partition_missing       `external` mode and tomorrow's partition is missing
+//   stats_name_taken        a table that is not of the statistics (a message journal of
+//                           that name) holds a name they need; nothing was changed
+//   partition_missing      `external` mode and tomorrow's partition is missing
 //   stats_maintenance_failed  a step of the hourly maintenance failed, or it found a
 //                           partition that is not the UTC day its name says
 //                           (`partition_mismatch` in the detail; kept, never dropped)

@@ -51,7 +51,7 @@ use serde_json::{Map, Value};
 
 use super::driver::OutMessage;
 use super::mapping::WireIdentity;
-use super::model::{BridgeConfig, RouteDirection};
+use super::model::{BridgeConfig, BridgeKind, RouteDirection};
 use crate::bus::{correlation, FetchedRecordMeta};
 
 pub const BACKEND_POSTGRES: &str = "postgres";
@@ -472,6 +472,62 @@ pub(crate) fn identifier(
             ),
         ))
     }
+}
+
+/// The tables of the traffic statistics (`metrics::traffic::pg`, both layouts),
+/// which share the schema of the journal bridge chosen for them.
+const STATISTICS_TABLES: [&str; 4] = [
+    "traffic_minute",
+    "traffic_hour",
+    "traffic_stats_minute",
+    "traffic_stats_hour",
+];
+
+/// A journal table under one of these names (or `<name>_...`: their
+/// partitions, DEFAULT partitions and indexes) takes a name the statistics
+/// need, and so does `schema_version`, where both keep their versions.
+fn statistics_name(table: &str) -> bool {
+    table == "schema_version"
+        || STATISTICS_TABLES.iter().any(|name| {
+            table
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        })
+}
+
+/// What a save refuses on top of `validate_config`: a PostgreSQL journal that
+/// would write to a table under a name of the traffic statistics. The
+/// statistics refuse a schema where another table holds one
+/// (`stats_name_taken`), so a new bridge, or a change of the schema or the
+/// table, may not take one. A journal that already writes to such a table
+/// keeps it (`previous`, the stored configuration): it works as before, and
+/// only the statistics stay out of its schema.
+pub fn check_table_name(
+    config: &BridgeConfig,
+    previous: Option<&BridgeConfig>,
+) -> Result<(), JournalConfigError> {
+    let place = |config: &BridgeConfig| {
+        (config.kind == BridgeKind::MessageLog)
+            .then(|| JournalSettings::parse(&config.endpoint, &config.auth).ok())
+            .flatten()
+            .and_then(|settings| settings.postgres)
+            .map(|pg| (pg.schema, pg.table))
+    };
+    let Some((schema, table)) = place(config) else {
+        return Ok(());
+    };
+    if !statistics_name(&table) || previous.and_then(place) == Some((schema, table.clone())) {
+        return Ok(());
+    }
+    Err(fault(
+        "table",
+        "table_reserved",
+        format!(
+            "'{table}' is a name of the traffic statistics ({}, schema_version and names that \
+             start with them and '_'): choose another name for the table of the journal",
+            STATISTICS_TABLES.join(", ")
+        ),
+    ))
 }
 
 fn text_setting(

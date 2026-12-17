@@ -15122,6 +15122,7 @@
         "table_missing": "W bazie brakuje tabel statystyk. Uruchom przygotowany skrypt SQL.",
         "stats_schema_newer": "Tabele statystyk utworzyła nowsza wersja. Zaktualizuj ten node.",
         "stats_schema_conflict": "Tabele statystyk w bazie nie mają układu, który ta wersja przenosi sama (np. przerwana migracja zostawiła dane pod starą i nową nazwą). Nic nie zmieniono. Skrypt SQL podaje, co naprawić.",
+        "stats_name_taken": "W schemacie statystyk inna tabela (np. dziennik komunikatów o takiej nazwie) zajmuje nazwę potrzebną statystykom. Statystyki nie przenoszą, nie zmieniają ani nie usuwają cudzych tabel. Nic nie zmieniono. Wybierz dla statystyk połączenie z innym schematem albo zmień nazwę tamtej tabeli.",
         "partition_missing": "W bazie brakuje partycji na kolejny dzień. Uruchom skrypt utrzymania.",
         "stats_maintenance_failed": "Porządkowanie tabel statystyk w bazie nie powiodło się.",
         "buffer_overrun": "Baza była niedostępna dłużej, niż mieści bufor. Najstarsze niewysłane statystyki przepadły.",
@@ -20705,7 +20706,8 @@
       "invalid": {
         "in_qos2_unsupported": "Trasa z zewnątrz nie obsługuje potwierdzania \"dokładnie raz\".",
         "route_id_required": "Trasa nie ma identyfikatora. Odśwież stronę.",
-        "full_content_topic_mismatch": "Potwierdzenie zapisu pełnej treści dotyczy innego topiku niż topik trasy. Potwierdź je ponownie."
+        "full_content_topic_mismatch": "Potwierdzenie zapisu pełnej treści dotyczy innego topiku niż topik trasy. Potwierdź je ponownie.",
+        "table_reserved": "Tę nazwę tabeli zajmują statystyki ruchu (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version oraz nazwy od nich pochodne, np. traffic_minute_default). Wybierz inną nazwę tabeli dziennika."
       },
       "server_says": "Serwer pisze: {detail}",
       "topic_used_by_bridge": "Topiku {topic} nie można usunąć: ma trasę w mostku {bridge}. Usuń najpierw trasę.",

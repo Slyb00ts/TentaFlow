@@ -279,7 +279,7 @@ function bridgeErrorDetail(message) {
   return m ? m[1].trim() : '';
 }
 
-const KNOWN_INVALID = new Set(['in_qos2_unsupported', 'route_id_required', 'full_content_topic_mismatch']);
+const KNOWN_INVALID = new Set(['in_qos2_unsupported', 'route_id_required', 'full_content_topic_mismatch', 'table_reserved']);
 
 // ---------------------------------------------------------------------------
 // Names, addresses and secrets

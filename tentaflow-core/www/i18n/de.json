@@ -15122,6 +15122,7 @@
         "table_missing": "Die Statistiktabellen fehlen in der Datenbank. Führen Sie das vorbereitete SQL-Skript aus.",
         "stats_schema_newer": "Die Statistiktabellen wurden von einer neueren Version angelegt. Aktualisieren Sie diesen Node.",
         "stats_schema_conflict": "Die Statistiktabellen in der Datenbank haben keinen Aufbau, den diese Version selbst überführt (zum Beispiel hat eine unterbrochene Migration Daten unter dem alten und dem neuen Namen hinterlassen). Es wurde nichts geändert. Das SQL-Skript nennt, was zu reparieren ist.",
+        "stats_name_taken": "Im Schema der Statistik belegt eine andere Tabelle (zum Beispiel ein Nachrichtenjournal dieses Namens) einen Namen, den die Statistik braucht. Die Statistik verschiebt, benennt oder löscht keine fremden Tabellen. Es wurde nichts geändert. Wählen Sie für die Statistik eine Verbindung mit einem anderen Schema oder benennen Sie jene Tabelle um.",
         "partition_missing": "In der Datenbank fehlt die Partition für den nächsten Tag. Führen Sie das Wartungsskript aus.",
         "stats_maintenance_failed": "Die Wartung der Statistiktabellen in der Datenbank ist fehlgeschlagen.",
         "buffer_overrun": "Die Datenbank war länger nicht erreichbar, als der Puffer fasst. Die ältesten nicht gesendeten Statistiken sind verloren.",
@@ -20705,7 +20706,8 @@
       "invalid": {
         "in_qos2_unsupported": "Eine eingehende Route unterstützt die Bestätigung \"genau einmal\" nicht.",
         "route_id_required": "Die Route hat keine Kennung. Aktualisieren Sie die Seite.",
-        "full_content_topic_mismatch": "Die Bestätigung zum Speichern des vollständigen Inhalts gilt für ein anderes Topic als das der Route. Bestätigen Sie erneut."
+        "full_content_topic_mismatch": "Die Bestätigung zum Speichern des vollständigen Inhalts gilt für ein anderes Topic als das der Route. Bestätigen Sie erneut.",
+        "table_reserved": "Dieser Tabellenname gehört der Verkehrsstatistik (traffic_minute, traffic_hour, traffic_stats_minute, traffic_stats_hour, schema_version und davon abgeleitete Namen wie traffic_minute_default). Wählen Sie einen anderen Namen für die Journaltabelle."
       },
       "server_says": "Der Server meldet: {detail}",
       "topic_used_by_bridge": "Das Thema {topic} kann nicht gelöscht werden: Es hat eine Route in der Brücke {bridge}. Entfernen Sie zuerst die Route.",
