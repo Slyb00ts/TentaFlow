@@ -1647,7 +1647,10 @@ mod tests {
     fn recovery_truncates_torn_write_to_last_complete_batch() {
         let dir = temp_dir("segment-recovery");
         let (good_len, batch1_len) = {
-            let mut seg = Segment::create_new(&dir, 0, TEST_PREALLOC).unwrap();
+            // No preallocation: the test reads the file size from the
+            // filesystem, which `fallocate` on Linux would grow to the
+            // whole reservation (zero tails are covered by their own tests).
+            let mut seg = Segment::create_new(&dir, 0, 0).unwrap();
             let batch1 = build_batch(0, 4);
             let batch1_len = batch1.len();
             seg.append(&batch1).unwrap();
@@ -1712,7 +1715,10 @@ mod tests {
     fn recovery_refuses_an_offset_chain_break_without_truncating() {
         let dir = temp_dir("segment-recovery-chain-break");
         {
-            let mut seg = Segment::create_new(&dir, 0, TEST_PREALLOC).unwrap();
+            // No preallocation: the break is written at the file size the
+            // filesystem reports, which `fallocate` on Linux would put past
+            // a zero tail that recovery stops at first.
+            let mut seg = Segment::create_new(&dir, 0, 0).unwrap();
             let batch1 = build_batch(0, 4);
             seg.append(&batch1).unwrap();
             seg.fsync().unwrap();
