@@ -164,7 +164,11 @@ fn run_migrations(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA), (2, ADDON_AUDIT_OUTBOX)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, INITIAL_SCHEMA),
+    (2, ADDON_AUDIT_OUTBOX),
+    (3, BROWSE_ORDER_INDEXES),
+];
 
 /// Addon host-call audit rows waiting for `audit_log` (`addon_audit_outbox.rs`).
 /// Self-contained like `audit_outbox`: every column `audit_log` needs is here,
@@ -195,6 +199,28 @@ CREATE TABLE addon_audit_outbox (
   next_attempt_at  TEXT
 );
 CREATE INDEX ix_addon_audit_outbox_addon ON addon_audit_outbox(addon_id, id);
+";
+
+/// The browser orders by `at_ms DESC, run_id DESC, seq DESC`, and an index that
+/// stops at `at_ms` cannot give SQLite that order: on a log of 3.6 million rows
+/// it scanned the whole table and sorted it for every page (1.5-5 s, longer on
+/// a cold cache). With the full order key in the index a page is a walk of 200
+/// entries; with `origin` or `org_id` in front, SQLite merges the per-value
+/// ranges of an `IN` list and stops at the limit instead of sorting them.
+/// `(org_id, at_ms, ...)` still serves the retention sweep's range delete.
+///
+/// `ANALYZE` runs unsampled (1.5 s on that log). Without statistics, and with
+/// statistics sampled through `analysis_limit`, SQLite took the `org_id` index
+/// for `origin = 'api' AND org_id = ?` and walked every row of the organisation
+/// looking for its 245 API rows (3 s for an empty page).
+const BROWSE_ORDER_INDEXES: &str = "
+DROP INDEX ix_run_events_time;
+DROP INDEX ix_run_events_origin;
+DROP INDEX ix_run_events_org;
+CREATE INDEX ix_run_events_time    ON run_events(at_ms, run_id, seq);
+CREATE INDEX ix_run_events_origin  ON run_events(origin, at_ms, run_id, seq);
+CREATE INDEX ix_run_events_org     ON run_events(org_id, at_ms, run_id, seq);
+ANALYZE run_events;
 ";
 
 /// §2.3, verbatim, plus the audit outbox.
@@ -359,9 +385,19 @@ mod tests {
         let expected_indexes: &[(&str, &[&str], bool, bool)] = &[
             ("ix_run_events_actor", &["actor_id", "at_ms"], false, false),
             ("ix_run_events_corr", &["correlation_id"], false, false),
-            ("ix_run_events_org", &["org_id", "at_ms"], false, false),
-            ("ix_run_events_origin", &["origin", "at_ms"], false, false),
-            ("ix_run_events_time", &["at_ms"], false, false),
+            (
+                "ix_run_events_org",
+                &["org_id", "at_ms", "run_id", "seq"],
+                false,
+                false,
+            ),
+            (
+                "ix_run_events_origin",
+                &["origin", "at_ms", "run_id", "seq"],
+                false,
+                false,
+            ),
+            ("ix_run_events_time", &["at_ms", "run_id", "seq"], false, false),
             (
                 "ux_run_events_idem",
                 &["run_id", "idempotency_key"],

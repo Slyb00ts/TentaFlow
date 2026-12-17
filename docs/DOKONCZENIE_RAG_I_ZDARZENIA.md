@@ -207,16 +207,21 @@ CREATE TABLE run_events (
   idempotency_key  TEXT,
   PRIMARY KEY (run_id, seq)
 );
-CREATE INDEX ix_run_events_time    ON run_events(at_ms);
-CREATE INDEX ix_run_events_origin  ON run_events(origin, at_ms);
+CREATE INDEX ix_run_events_time    ON run_events(at_ms, run_id, seq);
+CREATE INDEX ix_run_events_origin  ON run_events(origin, at_ms, run_id, seq);
 CREATE INDEX ix_run_events_actor   ON run_events(actor_id, at_ms);
 CREATE INDEX ix_run_events_corr    ON run_events(correlation_id);
-CREATE INDEX ix_run_events_org     ON run_events(org_id, at_ms);
+CREATE INDEX ix_run_events_org     ON run_events(org_id, at_ms, run_id, seq);
 CREATE UNIQUE INDEX ux_run_events_idem ON run_events(run_id, idempotency_key)
   WHERE idempotency_key IS NOT NULL;
 ```
 
 `PRAGMA auto_vacuum = INCREMENTAL`.
+
+Indeksy czasu, `origin` i `org_id` kończą się pełnym kluczem porządku przeglądarki
+(`at_ms, run_id, seq`): bez niego SQLite sortował całą tabelę przy każdej stronie
+(migracja 3 bazy zdarzeń, statystyki `ANALYZE` odświeżane przez `PRAGMA optimize`
+w codziennym sprzątaniu).
 
 ### 2.4 Writer - trzy własności, nie do negocjacji
 
