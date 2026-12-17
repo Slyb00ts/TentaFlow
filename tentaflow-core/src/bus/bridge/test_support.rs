@@ -311,6 +311,7 @@ pub fn fast_supervisor_config() -> SupervisorConfig {
         replication_required: Some(false),
         wait_warn_after: Duration::from_secs(300),
         orphan_grace: Duration::from_millis(150),
+        secret_wait: Duration::from_secs(300),
     }
 }
 

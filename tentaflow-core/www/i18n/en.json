@@ -13743,10 +13743,10 @@
         "attempts_more": "More attempts",
         "attempts_invalid": "Enter a number from {min} to {max}.",
         "backoff_label": "First pause before a retry",
-        "backoff_hint": "The server hands the consumer’s program this pause before the second attempt, and one twice as long before each further one, at most {cap}. TentaFlow flows do not wait for it - they retry at once.",
+        "backoff_hint": "The server hands the consumer’s program this pause before the second attempt, and one twice as long before each further one, at most {cap}. TentaFlow flows wait the same before each retry.",
         "impact_attempts": "A message the consumer does not process and reports as a failed attempt will go to the unprocessed messages after {count} {n|attempt|attempts} instead of {old}.",
         "impact_attempts_one": "A message the consumer does not process and reports as a failed attempt will go to the unprocessed messages at once, without retries.",
-        "impact_pauses": "Before the further attempts the server will hand the consumer’s program pauses of about {pauses}. TentaFlow flows retry at once.",
+        "impact_pauses": "Before the further attempts the server will hand the consumer’s program pauses of about {pauses}. TentaFlow flows wait the same.",
         "saved_title": "Retries saved.",
         "saved_text": "A message whose consumer reports failed attempts goes to the unprocessed messages after {count} {n|attempt|attempts}; the first pause handed to the consumer lasts {pause}."
       },
@@ -14721,7 +14721,7 @@
       "col_changed": "Changed",
       "empty_title": "This topic has no data hiding rules",
       "empty_text": "Anyone who can read this topic sees whole messages. Add a rule to hide chosen fields.",
-      "keys_closed": "Outside systems with an API key are shut out of this topic for {directions}: it has rules for chosen people, groups or addons only and none for everyone.",
+      "keys_closed": "Outside systems with an API key and no rule of their own are shut out of this topic for {directions}: it has rules for chosen people, groups or addons only and none for everyone.",
       "sees_only": "Sees only: {fields}",
       "sees_nothing": "Sees no field",
       "hides_none": "Hides none of the known fields",
@@ -14763,7 +14763,7 @@
         "write_required": "A message from {whoFrom} that lacks any of the fields {fields} is rejected and does not reach the topic.",
         "write_rest": "The whole message is rejected, not just the field.",
         "write_unlisted": "A message with a field outside the list is rejected too, unless you add that field.",
-        "keys_closed": "Outside systems with an API key will not be able to {action} this topic until you add a rule for everyone.",
+        "keys_closed": "Outside systems with an API key and no rule of their own will not be able to {action} this topic until you add a rule for everyone.",
         "read_unlisted_only": "For {who}, fields outside the list disappear. Every field on the list stays visible.",
         "write_unlisted_only": "A message from {whoFrom} is accepted only with the fields on the list. A message with any other field is rejected.",
         "write_accepted": "Messages from {whoFrom} with the fields {fields} are accepted.",
@@ -14780,7 +14780,8 @@
         "write_unlisted_binary": "A message with a field outside the list, e.g. one that only a new version of the pattern adds, will be refused too.",
         "write_unlisted_saved_binary": "A message with a field outside the list, e.g. one that only a new version of the pattern adds, will be refused too.",
         "read_unlisted_only_binary": "For {who} every field of the list stays visible; only a field that a new version of the pattern adds will be hidden.",
-        "write_unlisted_only_binary": "From {whoFrom} only a message with fields of the list is accepted. A message with another field, e.g. one that only a new version of the pattern adds, will be refused."
+        "write_unlisted_only_binary": "From {whoFrom} only a message with fields of the list is accepted. A message with another field, e.g. one that only a new version of the pattern adds, will be refused.",
+        "key_only": "The rule concerns this key only: it changes nothing for other systems with an API key, people, groups or addons."
       },
       "fields_label": "Fields",
       "source": {
@@ -14819,7 +14820,7 @@
         "save": "Save the rule",
         "who": "For whom",
         "when": "When it applies",
-        "any_hint": "The rule for everyone applies to anyone without a rule of their own or of their group. Systems with an API key are subject to this rule only.",
+        "any_hint": "The rule for everyone applies to anyone without a rule of their own or of their group. Systems with an API key belong to no group: without a rule of their own they are subject to this one.",
         "any_taken": "A rule for everyone for {direction} already exists - change it in its row.",
         "none_free": "Everyone on this list already has such a rule in this topic.",
         "pick_hint": "The list shows people, groups or addons that do not have such a rule yet.",
@@ -14857,7 +14858,7 @@
         "impact_title": "What happens after deleting:",
         "impact_any_read": "Anyone without a reading rule of their own sees whole messages in the topic {topic}.",
         "impact_any_write": "Writing to the topic {topic} is no longer checked for anyone without a writing rule of their own.",
-        "impact_keys": "Only rules for chosen people, groups or addons remain, so outside systems with an API key will not be able to {action} this topic.",
+        "impact_keys": "Only rules for chosen people, groups or addons remain, so outside systems with an API key and no rule of their own will not be able to {action} this topic.",
         "confirm": "Delete the rule",
         "saved_title": "Rule deleted",
         "saved_text": "The rule for {direction} for: {who} was deleted.",
@@ -20430,7 +20431,9 @@
       "unprocessed_title": "There are unprocessed messages",
       "environment_topic_title": "A route has a topic from another environment",
       "environment_topic_text": "Routes with such a topic do not run; the other routes of the bridge keep running. Change the topic of that route or remove it.",
-      "act_topics": "See topics"
+      "act_topics": "See topics",
+      "secret_awaited_title": "The bridge is waiting for a secret",
+      "secret_awaited_text": "{detail} The bridge connects by itself once it arrives."
     },
     "blocker": {
       "lacks_bridge_support": "{node} runs an older version without bridge support.",
@@ -20627,7 +20630,8 @@
       "secret_missing": "The secret \"{secret}\" is missing, and the bridge cannot connect without it.",
       "topic_environment_mismatch": "The topic is from the environment \"{topic}\", and this node runs in the environment \"{node}\".",
       "journal_content_needs_rule": "The route keeps content, but the bridge key has no hiding rule on the topic {topic}. Add a rule for the bridge key under Data hiding.",
-      "journal_rule_conceals_nothing": "The read rule of the bridge key on the topic {topic} no longer hides anything. Add a mask or hash, or choose full content without masking on the topic card."
+      "journal_rule_conceals_nothing": "The read rule of the bridge key on the topic {topic} no longer hides anything. Add a mask or hash, or choose full content without masking on the topic card.",
+      "secret_awaited": "The secret \"{secret}\" has not reached this node yet. Secrets reach the other nodes shortly after the bridge."
     },
     "direction": {
       "both": "Both ways",
@@ -21571,7 +21575,8 @@
       "where_this": "(this node)",
       "where_title": "Where it runs",
       "routes_deduplicated": "Skipped as repeats: {count}",
-      "routes_fenced": "Skipped after the read position moved: {count}"
+      "routes_fenced": "Skipped after the read position moved: {count}",
+      "waiting_for_secret": "Waiting for a secret"
     },
     "summary": {
       "address": "Address",

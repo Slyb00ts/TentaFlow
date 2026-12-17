@@ -55,13 +55,13 @@
 // Cluster routing (TB-04): a node that does not lead the topic hands the
 // request to the node that does, so both verbs work on any node.
 //
-// * 503 with `Retry-After: 1` - nothing was written or consumed (except a
-//   commit of a topic split between leaders, below), repeating in a moment is
-//   safe: `bus_not_leader`, `bus_not_enough_replicas`,
-//   `bus_partition_unavailable` (no leader at the moment, too few in-sync
-//   replicas, no assignment yet; also a topic whose partitions are led by
-//   several nodes, which is transient). The body is fixed text: no node ids,
-//   epochs or reasons.
+// * 503 with `Retry-After: 1` - nothing was written or consumed, so repeating
+//   in a moment is safe (a commit of a topic split between leaders and
+//   `bus_partially_published` are the exceptions, below): `bus_not_leader`,
+//   `bus_not_enough_replicas`, `bus_partition_unavailable` (no leader at the
+//   moment, too few in-sync replicas, no assignment yet; also a topic whose
+//   partitions are led by several nodes, which is transient). The body is
+//   fixed text: no node ids, epochs or reasons.
 // * 504 without `Retry-After` - the request left this node and may have taken
 //   effect: `bus_forward_outcome_unknown` (no answer from the leader) and
 //   `bus_ack_timeout` (replicas did not acknowledge in time). A write may or
@@ -74,8 +74,13 @@
 //   repeating the whole body is safe.
 // * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
-// * 500 `internal_error` with `error.acked` - part of a multi-partition batch
-//   landed before the failure; the listed partitions must not be resent.
+// * `bus_partially_published` with `error.acked` and `error.cause` - part of
+//   a multi-partition batch landed before a later partition failed. Status
+//   and `Retry-After` are those of the failure in `cause` (503 with
+//   `Retry-After: 1` for a leader or replicas that are not ready yet, 504 for
+//   an unknown outcome, 500 for a fault). `acked` names the partitions that
+//   hold their records: resending the whole batch stores those again unless
+//   the topic drops repeats by its idempotency key.
 // =============================================================================
 
 use crate::api::openai::server::{OpenAIBody, V1PeerIp};
@@ -308,8 +313,83 @@ pub(crate) fn error_response(
 /// maps the same registry errors the WS surface does.
 pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
     match e {
+        // Part of a multi-partition batch is already in the log. The answer is
+        // the one of the step that failed (its status and `Retry-After`, its
+        // code as `cause`) under a code of its own, with `acked` naming what
+        // landed: resending the whole batch stores those records again unless
+        // the topic drops repeats by its idempotency key.
+        BusServiceError::PartialPublish { acked, source } => {
+            let cause = rest_error(source);
+            let body = serde_json::json!({
+                "error": {
+                    "type": PARTIALLY_PUBLISHED,
+                    "message": format!(
+                        "publish partially applied before failing: {}",
+                        cause.message
+                    ),
+                    "code": PARTIALLY_PUBLISHED,
+                    "cause": cause.code,
+                    "acked": acked
+                        .iter()
+                        .map(|a| serde_json::json!({
+                            "partition": a.partition,
+                            "base_offset": a.base_offset,
+                            "accepted": a.accepted,
+                        }))
+                        .collect::<Vec<_>>(),
+                }
+            });
+            with_retry_after(
+                json_response(cause.status, serde_json::to_vec(&body).unwrap_or_default()),
+                cause.retry_after_secs,
+            )
+        }
+        other => rest_error(other).into_response(),
+    }
+}
+
+/// `error.code` of a publish that failed after part of its batch landed.
+const PARTIALLY_PUBLISHED: &str = "bus_partially_published";
+
+/// What a refusal of the bus answers over REST.
+struct RestError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+    /// Seconds of `Retry-After`: set only for a refusal that passes by itself.
+    retry_after_secs: Option<u64>,
+}
+
+impl RestError {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+            retry_after_secs: None,
+        }
+    }
+
+    fn into_response(self) -> Response<OpenAIBody> {
+        with_retry_after(
+            error_response(self.status, self.code, self.message),
+            self.retry_after_secs,
+        )
+    }
+}
+
+fn with_retry_after(mut resp: Response<OpenAIBody>, secs: Option<u64>) -> Response<OpenAIBody> {
+    if let Some(secs) = secs {
+        resp.headers_mut()
+            .insert("Retry-After", secs.to_string().parse().unwrap());
+    }
+    resp
+}
+
+fn rest_error(e: &BusServiceError) -> RestError {
+    match e {
         BusServiceError::TopicNotFound { .. } => {
-            error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
+            RestError::new(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
         // PLAN §7.2: the org's `bus.autocreate` ceiling refused the
         // auto-creation this request opted into - a policy denial about the
@@ -318,47 +398,43 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::PermissionDenied { .. }
         | BusServiceError::AutocreateDisabled { .. }
         | BusServiceError::KeyNeedsTopicWideRule { .. } => {
-            error_response(StatusCode::FORBIDDEN, "permission_error", e.to_string())
+            RestError::new(StatusCode::FORBIDDEN, "permission_error", e.to_string())
         }
         BusServiceError::QuotaExceeded { retry_after_ms }
-        | BusServiceError::Throttled { retry_after_ms } => {
-            let mut resp = error_response(
+        | BusServiceError::Throttled { retry_after_ms } => RestError {
+            retry_after_secs: Some(u64::from(retry_after_ms / 1000).max(1)),
+            ..RestError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limit_error",
                 e.to_string(),
-            );
-            resp.headers_mut().insert(
-                "Retry-After",
-                (retry_after_ms / 1000).max(1).to_string().parse().unwrap(),
-            );
-            resp
-        }
+            )
+        },
         BusServiceError::QuotaRequestTooLarge { .. }
         | BusServiceError::MaxTopicsExceeded { .. }
         | BusServiceError::MaxPartitionsExceeded { .. }
-        | BusServiceError::MaxBytesTotalExceeded { .. } => error_response(
+        | BusServiceError::MaxBytesTotalExceeded { .. } => RestError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "quota_exceeded",
             e.to_string(),
         ),
-        BusServiceError::PayloadTooLarge { .. } => error_response(
+        BusServiceError::PayloadTooLarge { .. } => RestError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload_too_large",
             e.to_string(),
         ),
         BusServiceError::TopicAlreadyExists { .. } | BusServiceError::OffsetRegression { .. } => {
-            error_response(StatusCode::CONFLICT, "conflict_error", e.to_string())
+            RestError::new(StatusCode::CONFLICT, "conflict_error", e.to_string())
         }
         // The group exists and is held by an operator: the read is refused
         // until it is resumed, which is neither a server fault nor a retry.
         BusServiceError::GroupPaused { .. } => {
-            error_response(StatusCode::CONFLICT, "bus_group_paused", e.to_string())
+            RestError::new(StatusCode::CONFLICT, "bus_group_paused", e.to_string())
         }
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)
         | BusServiceError::DedupKeyRequired { .. }
-        | BusServiceError::NotSubscribed { .. } => error_response(
+        | BusServiceError::NotSubscribed { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -368,7 +444,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         // the invalid-argument group above, not a server-side error.
         BusServiceError::FieldNotAllowed { .. }
         | BusServiceError::RequiredFieldMissing { .. }
-        | BusServiceError::FieldPolicyPayloadMalformed { .. } => error_response(
+        | BusServiceError::FieldPolicyPayloadMalformed { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -376,7 +452,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         // SUM/tentabus/PLAN-F3.md: a bound schema subject/version vanished
         // out from under a topic - loud, not silently ignored.
         BusServiceError::SchemaNotFound { .. } | BusServiceError::SchemaVersionNotFound { .. } => {
-            error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
+            RestError::new(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
         // Same "bad request from this caller" shape as the field-policy
         // group above: a schema-registry write/publish was rejected by
@@ -387,7 +463,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::SchemaViolation { .. }
         | BusServiceError::SchemaIncompatible { .. }
         | BusServiceError::SchemaCompareTooComplex { .. }
-        | BusServiceError::SchemaRefIdCollision { .. } => error_response(
+        | BusServiceError::SchemaRefIdCollision { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -412,39 +488,12 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::AckTimeout { .. } => outcome_unknown("bus_ack_timeout", e),
         // The leader of the partition failed on its own side. Not a state
         // that passes, so no `Retry-After`; what failed stays in its log.
-        BusServiceError::RemoteFailure => error_response(
+        BusServiceError::RemoteFailure => RestError::new(
             StatusCode::BAD_GATEWAY,
             "bus_leader_failure",
             client_message(e),
         ),
-        // Part of a multi-partition batch is already in the log, so the
-        // response names exactly what landed: the client must not resend those
-        // records blindly.
-        BusServiceError::PartialPublish { acked, source } => {
-            let body = serde_json::json!({
-                "error": {
-                    "type": "internal_error",
-                    "message": format!(
-                        "publish partially applied before failing: {}",
-                        client_message(source)
-                    ),
-                    "code": "internal_error",
-                    "acked": acked
-                        .iter()
-                        .map(|a| serde_json::json!({
-                            "partition": a.partition,
-                            "base_offset": a.base_offset,
-                            "accepted": a.accepted,
-                        }))
-                        .collect::<Vec<_>>(),
-                }
-            });
-            json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                serde_json::to_vec(&body).unwrap_or_default(),
-            )
-        }
-        _ => error_response(
+        _ => RestError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
             e.to_string(),
@@ -486,17 +535,17 @@ fn client_message(e: &BusServiceError) -> String {
 
 /// 503 with `Retry-After: 1` and the stable `code` of a refusal that wrote
 /// nothing and is worth repeating in a moment.
-fn retryable_unavailable(code: &str, e: &BusServiceError) -> Response<OpenAIBody> {
-    let mut resp = error_response(StatusCode::SERVICE_UNAVAILABLE, code, client_message(e));
-    resp.headers_mut()
-        .insert("Retry-After", "1".parse().unwrap());
-    resp
+fn retryable_unavailable(code: &'static str, e: &BusServiceError) -> RestError {
+    RestError {
+        retry_after_secs: Some(1),
+        ..RestError::new(StatusCode::SERVICE_UNAVAILABLE, code, client_message(e))
+    }
 }
 
 /// 504 for a write that may have landed, with the advice that makes a retry
 /// safe. No `Retry-After`.
-fn outcome_unknown(code: &str, e: &BusServiceError) -> Response<OpenAIBody> {
-    error_response(
+fn outcome_unknown(code: &'static str, e: &BusServiceError) -> RestError {
+    RestError::new(
         StatusCode::GATEWAY_TIMEOUT,
         code,
         format!(

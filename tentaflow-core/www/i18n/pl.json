@@ -13743,10 +13743,10 @@
         "attempts_more": "Więcej prób",
         "attempts_invalid": "Podaj liczbę od {min} do {max}.",
         "backoff_label": "Pierwsza przerwa przed ponowieniem",
-        "backoff_hint": "Tę przerwę serwer podaje programowi odbiorcy przed drugą próbą, a przed każdą kolejną dwa razy dłuższą, najwyżej {cap}. Przepływy TentaFlow jej nie czekają - ponawiają od razu.",
+        "backoff_hint": "Tę przerwę serwer podaje programowi odbiorcy przed drugą próbą, a przed każdą kolejną dwa razy dłuższą, najwyżej {cap}. Przepływy TentaFlow czekają tak samo przed każdym ponowieniem.",
         "impact_attempts": "Wiadomość, której odbiorca nie przetworzy i zgłosi nieudaną próbę, trafi do nieprzetworzonych po {count} {n|próbie|próbach|próbach} zamiast {old}.",
         "impact_attempts_one": "Wiadomość, której odbiorca nie przetworzy i zgłosi nieudaną próbę, trafi do nieprzetworzonych od razu, bez ponawiania.",
-        "impact_pauses": "Przed kolejnymi próbami serwer poda programowi odbiorcy przerwy ok. {pauses}. Przepływy TentaFlow ponawiają od razu.",
+        "impact_pauses": "Przed kolejnymi próbami serwer poda programowi odbiorcy przerwy ok. {pauses}. Przepływy TentaFlow czekają tak samo.",
         "saved_title": "Zapisano ponowne próby.",
         "saved_text": "Wiadomość, przy której odbiorca zgłasza nieudane próby, trafia do nieprzetworzonych po {count} {n|próbie|próbach|próbach}; pierwsza przerwa podawana odbiorcy trwa {pause}."
       },
@@ -14721,7 +14721,7 @@
       "col_changed": "Zmieniono",
       "empty_title": "Ten topik nie ma zasad ukrywania danych",
       "empty_text": "Każdy, kto może czytać ten topik, widzi całe wiadomości. Dodaj zasadę, aby ukryć wybrane pola.",
-      "keys_closed": "Systemy zewnętrzne z kluczem API mają zamknięty ten topik w zakresie {directions}: są w nim zasady tylko dla wybranych osób, grup lub addonów, a nie ma zasady dla wszystkich.",
+      "keys_closed": "Systemy zewnętrzne z kluczem API bez własnej zasady mają zamknięty ten topik w zakresie {directions}: są w nim zasady tylko dla wybranych osób, grup lub addonów, a nie ma zasady dla wszystkich.",
       "sees_only": "Widzi tylko: {fields}",
       "sees_nothing": "Nie widzi żadnego pola",
       "hides_none": "Nie ukrywa żadnego ze znanych pól",
@@ -14763,7 +14763,7 @@
         "write_required": "Wiadomość od {whoFrom}, w której brakuje któregokolwiek z pól: {fields}, zostanie odrzucona i nie trafi do topiku.",
         "write_rest": "Odrzucona zostaje cała wiadomość, a nie samo pole.",
         "write_unlisted": "Wiadomość z polem spoza listy też zostanie odrzucona, chyba że dopiszesz to pole.",
-        "keys_closed": "Systemy zewnętrzne z kluczem API nie będą mogły {action} tego topiku, dopóki nie dodasz zasady dla wszystkich.",
+        "keys_closed": "Systemy zewnętrzne z kluczem API bez własnej zasady nie będą mogły {action} tego topiku, dopóki nie dodasz zasady dla wszystkich.",
         "read_unlisted_only": "Dla {who} znikną pola spoza listy. Wszystkie pola z listy zostają widoczne.",
         "write_unlisted_only": "Od {whoFrom} zostanie przyjęta wiadomość tylko z polami z listy. Wiadomość z innym polem zostanie odrzucona.",
         "write_accepted": "Od {whoFrom} będą przyjmowane wiadomości z polami: {fields}.",
@@ -14780,7 +14780,8 @@
         "write_unlisted_binary": "Wiadomość z polem spoza listy, np. dodanym dopiero przez nową wersję wzoru, też zostanie odrzucona.",
         "write_unlisted_saved_binary": "Wiadomość z polem spoza listy, np. dodanym dopiero przez nową wersję wzoru, też zostanie odrzucona.",
         "read_unlisted_only_binary": "Dla {who} wszystkie pola z listy zostają widoczne; ukryte będzie tylko pole, które doda dopiero nowa wersja wzoru.",
-        "write_unlisted_only_binary": "Od {whoFrom} zostanie przyjęta wiadomość tylko z polami z listy. Wiadomość z innym polem, np. dodanym dopiero przez nową wersję wzoru, zostanie odrzucona."
+        "write_unlisted_only_binary": "Od {whoFrom} zostanie przyjęta wiadomość tylko z polami z listy. Wiadomość z innym polem, np. dodanym dopiero przez nową wersję wzoru, zostanie odrzucona.",
+        "key_only": "Zasada dotyczy tylko tego klucza: dla innych systemów z kluczem API, osób, grup i addonów nic nie zmienia."
       },
       "fields_label": "Pola",
       "source": {
@@ -14819,7 +14820,7 @@
         "save": "Zapisz zasadę",
         "who": "Dla kogo",
         "when": "Kiedy działa",
-        "any_hint": "Zasada dla wszystkich obowiązuje każdego, kto nie ma własnej zasady ani zasady swojej grupy. Systemy z kluczem API podlegają tylko tej zasadzie.",
+        "any_hint": "Zasada dla wszystkich obowiązuje każdego, kto nie ma własnej zasady ani zasady swojej grupy. Systemy z kluczem API nie należą do grup: bez własnej zasady podlegają tej.",
         "any_taken": "Zasada {direction} dla wszystkich już istnieje - zmienisz ją w jej wierszu.",
         "none_free": "Każdy z tej listy ma już taką zasadę w tym topiku.",
         "pick_hint": "Na liście są osoby, grupy lub addony, które nie mają jeszcze takiej zasady.",
@@ -14857,7 +14858,7 @@
         "impact_title": "Co się stanie po usunięciu:",
         "impact_any_read": "Każdy, kto nie ma własnej zasady odczytu, zobaczy w topiku {topic} całe wiadomości.",
         "impact_any_write": "Zapis do topiku {topic} przestanie być sprawdzany u każdego, kto nie ma własnej zasady zapisu.",
-        "impact_keys": "Zostaną tylko zasady dla wybranych osób, grup lub addonów, więc systemy zewnętrzne z kluczem API nie będą mogły {action} tego topiku.",
+        "impact_keys": "Zostaną tylko zasady dla wybranych osób, grup lub addonów, więc systemy zewnętrzne z kluczem API bez własnej zasady nie będą mogły {action} tego topiku.",
         "confirm": "Usuń zasadę",
         "saved_title": "Usunięto zasadę",
         "saved_text": "Usunięto zasadę {direction} dla: {who}.",
@@ -20430,7 +20431,9 @@
       "unprocessed_title": "Są nieprzetworzone wiadomości",
       "environment_topic_title": "Trasa ma topik z innego środowiska",
       "environment_topic_text": "Trasy z takim topikiem nie działają, pozostałe trasy mostka działają dalej. Zmień topik tej trasy albo ją usuń.",
-      "act_topics": "Zobacz topiki"
+      "act_topics": "Zobacz topiki",
+      "secret_awaited_title": "Mostek czeka na sekret",
+      "secret_awaited_text": "{detail} Mostek połączy się sam, gdy sekret dotrze."
     },
     "blocker": {
       "lacks_bridge_support": "{node} ma starszą wersję aplikacji bez obsługi mostków.",
@@ -20627,7 +20630,8 @@
       "secret_missing": "Brakuje sekretu „{secret}”, bez którego mostek się nie połączy.",
       "topic_environment_mismatch": "Topik jest ze środowiska „{topic}”, a ten node działa w środowisku „{node}”.",
       "journal_content_needs_rule": "Trasa zapisuje treść, a klucz mostka nie ma zasady ukrywania na topiku {topic}. Dodaj w Ukrywaniu danych zasadę dla klucza mostka.",
-      "journal_rule_conceals_nothing": "Zasada odczytu klucza mostka na topiku {topic} przestała cokolwiek ukrywać. Dodaj maskę lub hasz albo ustaw na karcie topiku pełną treść bez maskowania."
+      "journal_rule_conceals_nothing": "Zasada odczytu klucza mostka na topiku {topic} przestała cokolwiek ukrywać. Dodaj maskę lub hasz albo ustaw na karcie topiku pełną treść bez maskowania.",
+      "secret_awaited": "Sekret „{secret}” jeszcze nie dotarł na ten node. Sekrety docierają na pozostałe nody chwilę po mostku."
     },
     "direction": {
       "both": "W obie strony",
@@ -21571,7 +21575,8 @@
       "where_this": "(ten node)",
       "where_title": "Gdzie działa",
       "routes_deduplicated": "Pominięto jako powtórki: {count}",
-      "routes_fenced": "Pominięto po przesunięciu miejsca czytania: {count}"
+      "routes_fenced": "Pominięto po przesunięciu miejsca czytania: {count}",
+      "waiting_for_secret": "Czeka na sekret"
     },
     "summary": {
       "address": "Adres",

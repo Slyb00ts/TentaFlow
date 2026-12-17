@@ -393,6 +393,37 @@ export function retryAllPlan({ total, records, hasMore }) {
   return { retryable, atWrite, batch, rest: retryable - batch, exact: !hasMore };
 }
 
+// "Ponów", "Ponów wszystkie" and "Odrzuć" act on the node that leads the partitions; the page may be served by another one.
+// That node refuses before it changes anything (`bus.not_leader`, `bus.dlq_retry_source_not_leader`, with
+// `leader_node_id=<id>` when it knows the leader), so the action is sent on to the node it names.
+const LEADER_REFUSAL = /\bbus\.(?:not_leader|dlq_retry_source_not_leader):[^\n]*?\bleader_node_id=([A-Za-z0-9._-]+)/;
+
+/** The node a refusal names as the leader, or `null` when it is no leader refusal or names none. */
+export function refusalLeader(err) {
+  const m = LEADER_REFUSAL.exec(String(err?.message ?? err ?? ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * Runs `send(nodeId)` (`null` = the node serving the page) where the partitions are led: a leader refusal sends it again
+ * to the node it names. A node already asked is not asked twice - partitions led by different nodes (one "Ponów wszystkie"
+ * needs them all on one node) end with the last refusal, never in a loop.
+ */
+export async function atPartitionLeader(send) {
+  const asked = new Set();
+  let target = null;
+  for (;;) {
+    try {
+      return await send(target);
+    } catch (err) {
+      const leader = refusalLeader(err);
+      if (!leader || asked.has(leader)) throw err;
+      asked.add(leader);
+      target = leader;
+    }
+  }
+}
+
 /** Consumers reading `topic` in the stats snapshot (the broker's own `tf-*` excluded); a bridge's group by its bridge and route. */
 export function topicConsumers(stats, topic) {
   return [...new Set((stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-')).map((g) => g.displayLabel || g.group))].sort();

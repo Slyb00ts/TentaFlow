@@ -13743,10 +13743,10 @@
         "attempts_more": "Mehr Versuche",
         "attempts_invalid": "Geben Sie eine Zahl von {min} bis {max} ein.",
         "backoff_label": "Erste Pause vor einer Wiederholung",
-        "backoff_hint": "Diese Pause gibt der Server dem Programm des Empfängers vor dem zweiten Versuch vor, vor jedem weiteren eine doppelt so lange, höchstens {cap}. TentaFlow-Abläufe warten sie nicht ab - sie wiederholen sofort.",
+        "backoff_hint": "Diese Pause gibt der Server dem Programm des Empfängers vor dem zweiten Versuch vor, vor jedem weiteren eine doppelt so lange, höchstens {cap}. TentaFlow-Abläufe warten vor jeder Wiederholung genauso.",
         "impact_attempts": "Eine Nachricht, die der Empfänger nicht verarbeitet und als fehlgeschlagenen Versuch meldet, landet nach {count} {n|Versuch|Versuchen} statt {old} bei den unverarbeiteten.",
         "impact_attempts_one": "Eine Nachricht, die der Empfänger nicht verarbeitet und als fehlgeschlagenen Versuch meldet, landet sofort ohne Wiederholung bei den unverarbeiteten.",
-        "impact_pauses": "Vor den weiteren Versuchen gibt der Server dem Programm des Empfängers Pausen von etwa {pauses} vor. TentaFlow-Abläufe wiederholen sofort.",
+        "impact_pauses": "Vor den weiteren Versuchen gibt der Server dem Programm des Empfängers Pausen von etwa {pauses} vor. TentaFlow-Abläufe warten genauso.",
         "saved_title": "Wiederholungen gespeichert.",
         "saved_text": "Eine Nachricht, deren Empfänger fehlgeschlagene Versuche meldet, landet nach {count} {n|Versuch|Versuchen} bei den unverarbeiteten; die erste dem Empfänger vorgegebene Pause dauert {pause}."
       },
@@ -14721,7 +14721,7 @@
       "col_changed": "Geändert",
       "empty_title": "Dieses Topic hat keine Regeln zum Ausblenden von Daten",
       "empty_text": "Wer dieses Topic lesen darf, sieht die vollständigen Nachrichten. Fügen Sie eine Regel hinzu, um bestimmte Felder auszublenden.",
-      "keys_closed": "Externe Systeme mit API-Schlüssel sind für dieses Topic im Bereich {directions} gesperrt: Es gibt nur Regeln für ausgewählte Personen, Gruppen oder Addons und keine Regel für alle.",
+      "keys_closed": "Externe Systeme mit API-Schlüssel ohne eigene Regel sind für dieses Topic im Bereich {directions} gesperrt: Es gibt nur Regeln für ausgewählte Personen, Gruppen oder Addons und keine Regel für alle.",
       "sees_only": "Sieht nur: {fields}",
       "sees_nothing": "Sieht kein Feld",
       "hides_none": "Blendet keines der bekannten Felder aus",
@@ -14763,7 +14763,7 @@
         "write_required": "Eine Nachricht von {whoFrom}, der eines der Felder {fields} fehlt, wird abgelehnt und gelangt nicht in das Topic.",
         "write_rest": "Abgelehnt wird die ganze Nachricht, nicht nur das Feld.",
         "write_unlisted": "Eine Nachricht mit einem Feld außerhalb der Liste wird ebenfalls abgelehnt, es sei denn, Sie fügen dieses Feld hinzu.",
-        "keys_closed": "Externe Systeme mit API-Schlüssel können dieses Topic nicht {action}, bis Sie eine Regel für alle hinzufügen.",
+        "keys_closed": "Externe Systeme mit API-Schlüssel ohne eigene Regel können dieses Topic nicht {action}, bis Sie eine Regel für alle hinzufügen.",
         "read_unlisted_only": "Für {who} verschwinden Felder außerhalb der Liste. Alle Felder der Liste bleiben sichtbar.",
         "write_unlisted_only": "Von {whoFrom} wird eine Nachricht nur mit den Feldern der Liste angenommen. Eine Nachricht mit einem anderen Feld wird abgelehnt.",
         "write_accepted": "Nachrichten von {whoFrom} mit den Feldern {fields} werden angenommen.",
@@ -14780,7 +14780,8 @@
         "write_unlisted_binary": "Eine Nachricht mit einem Feld außerhalb der Liste, z. B. einem, das erst eine neue Version des Musters hinzufügt, wird ebenfalls abgelehnt.",
         "write_unlisted_saved_binary": "Eine Nachricht mit einem Feld außerhalb der Liste, z. B. einem, das erst eine neue Version des Musters hinzufügt, wird ebenfalls abgelehnt.",
         "read_unlisted_only_binary": "Für {who} bleiben alle Felder der Liste sichtbar; ausgeblendet wird nur ein Feld, das eine neue Version des Musters hinzufügt.",
-        "write_unlisted_only_binary": "Von {whoFrom} wird nur eine Nachricht mit Feldern der Liste angenommen. Eine Nachricht mit einem anderen Feld, z. B. einem, das erst eine neue Version des Musters hinzufügt, wird abgelehnt."
+        "write_unlisted_only_binary": "Von {whoFrom} wird nur eine Nachricht mit Feldern der Liste angenommen. Eine Nachricht mit einem anderen Feld, z. B. einem, das erst eine neue Version des Musters hinzufügt, wird abgelehnt.",
+        "key_only": "Die Regel betrifft nur diesen Schlüssel: Für andere Systeme mit API-Schlüssel, Personen, Gruppen und Addons ändert sie nichts."
       },
       "fields_label": "Felder",
       "source": {
@@ -14819,7 +14820,7 @@
         "save": "Regel speichern",
         "who": "Für wen",
         "when": "Wann sie gilt",
-        "any_hint": "Die Regel für alle gilt für jeden ohne eigene Regel und ohne Regel seiner Gruppe. Systeme mit API-Schlüssel unterliegen nur dieser Regel.",
+        "any_hint": "Die Regel für alle gilt für jeden ohne eigene Regel und ohne Regel seiner Gruppe. Systeme mit API-Schlüssel gehören keiner Gruppe an: Ohne eigene Regel unterliegen sie dieser.",
         "any_taken": "Eine Regel für alle zum {direction} gibt es schon - ändern Sie sie in ihrer Zeile.",
         "none_free": "Jeder aus dieser Liste hat in diesem Topic bereits eine solche Regel.",
         "pick_hint": "Die Liste zeigt Personen, Gruppen oder Addons, die noch keine solche Regel haben.",
@@ -14857,7 +14858,7 @@
         "impact_title": "Was nach dem Löschen geschieht:",
         "impact_any_read": "Jeder ohne eigene Leseregel sieht im Topic {topic} vollständige Nachrichten.",
         "impact_any_write": "Das Schreiben in das Topic {topic} wird bei jedem ohne eigene Schreibregel nicht mehr geprüft.",
-        "impact_keys": "Es bleiben nur Regeln für ausgewählte Personen, Gruppen oder Addons, daher können externe Systeme mit API-Schlüssel dieses Topic nicht {action}.",
+        "impact_keys": "Es bleiben nur Regeln für ausgewählte Personen, Gruppen oder Addons, daher können externe Systeme mit API-Schlüssel ohne eigene Regel dieses Topic nicht {action}.",
         "confirm": "Regel löschen",
         "saved_title": "Regel gelöscht",
         "saved_text": "Die Regel zum {direction} für: {who} wurde gelöscht.",
@@ -20430,7 +20431,9 @@
       "unprocessed_title": "Es gibt unverarbeitete Nachrichten",
       "environment_topic_title": "Eine Route hat ein Topic aus einer anderen Umgebung",
       "environment_topic_text": "Routen mit einem solchen Topic laufen nicht, die übrigen Routen der Brücke laufen weiter. Ändern Sie das Topic dieser Route oder entfernen Sie sie.",
-      "act_topics": "Topics ansehen"
+      "act_topics": "Topics ansehen",
+      "secret_awaited_title": "Die Brücke wartet auf ein Geheimnis",
+      "secret_awaited_text": "{detail} Die Brücke verbindet sich von selbst, sobald es ankommt."
     },
     "blocker": {
       "lacks_bridge_support": "{node} läuft mit einer älteren Version ohne Brückenunterstützung.",
@@ -20627,7 +20630,8 @@
       "secret_missing": "Das Geheimnis „{secret}“ fehlt, ohne das sich die Brücke nicht verbinden kann.",
       "topic_environment_mismatch": "Das Topic stammt aus der Umgebung „{topic}“, und dieser Node läuft in der Umgebung „{node}“.",
       "journal_content_needs_rule": "Die Route speichert Inhalte, der Brückenschlüssel hat auf dem Topic {topic} aber keine Verbergungsregel. Fügen Sie unter Datenverbergung eine Regel für den Brückenschlüssel hinzu.",
-      "journal_rule_conceals_nothing": "Die Leseregel des Brückenschlüssels auf dem Topic {topic} verbirgt nichts mehr. Fügen Sie eine Maske oder einen Hash hinzu oder wählen Sie auf der Topic-Karte den vollständigen Inhalt ohne Maskierung."
+      "journal_rule_conceals_nothing": "Die Leseregel des Brückenschlüssels auf dem Topic {topic} verbirgt nichts mehr. Fügen Sie eine Maske oder einen Hash hinzu oder wählen Sie auf der Topic-Karte den vollständigen Inhalt ohne Maskierung.",
+      "secret_awaited": "Das Geheimnis „{secret}“ ist noch nicht auf diesem Node angekommen. Geheimnisse erreichen die anderen Nodes kurz nach der Brücke."
     },
     "direction": {
       "both": "In beide Richtungen",
@@ -21571,7 +21575,8 @@
       "where_this": "(dieser Node)",
       "where_title": "Wo sie läuft",
       "routes_deduplicated": "Als Wiederholungen übersprungen: {count}",
-      "routes_fenced": "Nach dem Verschieben der Leseposition übersprungen: {count}"
+      "routes_fenced": "Nach dem Verschieben der Leseposition übersprungen: {count}",
+      "waiting_for_secret": "Wartet auf ein Geheimnis"
     },
     "summary": {
       "address": "Adresse",

@@ -63,7 +63,7 @@ import { drawConsumerDetail, positionRows, consumerDlq } from '/js/modules/tenta
 import { loadConsumerSla } from '/js/modules/tentabus/consumer-sla.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { openOffsetMove, movedText } from '/js/modules/tentabus/offset-move.js';
-import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
+import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, atPartitionLeader, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
 import { openUnprocessedView, openRetryOne, openDiscardOne, openRetryAll } from '/js/modules/tentabus/unprocessed-windows.js';
 import { drawBridges } from '/js/modules/tentabus/bridges.js';
 import { drawBridgeDetail } from '/js/modules/tentabus/bridge-detail.js';
@@ -137,6 +137,11 @@ async function busCall(kind, request, options) {
   const reply = body.payload?.[variant];
   if (reply === undefined) throw new Error(`protocol error in ${kind}: unexpected bus reply`);
   return reply;
+}
+
+// An unprocessed-message action, sent on to the node that leads the partitions when the serving node does not.
+function dlqCall(kind, request, options = {}) {
+  return atPartitionLeader((targetNodeId) => busCall(kind, request, targetNodeId ? { ...options, targetNodeId } : options));
 }
 
 // Looks up one topic's row in `BusStatsSnapshotWire.topics` by name - `null`
@@ -2926,7 +2931,7 @@ function openUnprocessedWindow(kind, topic, key) {
       maxAttempts,
       nowMs,
       bridges: bridgesWithRoutes(),
-      retry: async () => Number((await busCall('busDlqRetryRequest', coords))?.accepted),
+      retry: async () => Number((await dlqCall('busDlqRetryRequest', coords))?.accepted),
       describeError: describeBusError,
       describeDetail: describeBusDetail,
       onDone: (accepted) => afterUnprocessedChange(topic, surface, accepted === 0
@@ -2937,7 +2942,7 @@ function openUnprocessedWindow(kind, topic, key) {
     openDiscardOne({
       rec,
       topic,
-      discard: () => busCall('busDlqDiscardRequest', coords),
+      discard: () => dlqCall('busDlqDiscardRequest', coords),
       bridges: bridgesWithRoutes(),
       describeError: describeBusError,
       onDone: () => afterUnprocessedChange(topic, surface, { tone: 'success', title: T('unprocessed.discard.done_title'), text: T('unprocessed.discard.done_text', { what }) }),
@@ -2960,7 +2965,7 @@ function openUnprocessedRetryAll(topic, from) {
     plan,
     consumers,
     maxAttempts: unprocessedMaxAttempts(topic),
-    retryAll: () => busCall('busDlqRetryAllRequest', { instanceId: requireInstanceId(instanceId), sourceTopic: topic, maxRecords: plan.batch }, { timeoutMs: RETRY_ALL_TIMEOUT_MS }),
+    retryAll: () => dlqCall('busDlqRetryAllRequest', { instanceId: requireInstanceId(instanceId), sourceTopic: topic, maxRecords: plan.batch }, { timeoutMs: RETRY_ALL_TIMEOUT_MS }),
     describeError: describeBusError,
     describeDetail: describeBusDetail,
     onDone: (resp) => {
@@ -3148,7 +3153,7 @@ async function loadBridges() {
       if (!before || Number(b.reportedAtMs) > Number(before.reportedAtMs)) bridges.prev.set(b.bridgeId, { reportedAtMs: b.reportedAtMs, msgsTotal: b.msgsTotal });
     }
     for (const id of [...bridges.rates.keys()]) if (!list.some((b) => b.bridgeId === id)) { bridges.rates.delete(id); bridges.prev.delete(id); }
-    bridges.list = list.map((b) => Bridge.rowWhileStarting(b, bridges.starting.get(b.bridgeId)));
+    bridges.list = list.map((b) => Bridge.rowWhileStarting(Bridge.rowAsShown(b), bridges.starting.get(b.bridgeId)));
     bridges.blockers = answer.blockers || [];
     bridges.error = null;
     bridges.denied = false;

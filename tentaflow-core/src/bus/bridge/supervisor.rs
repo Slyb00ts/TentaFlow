@@ -81,6 +81,11 @@ pub struct SupervisorConfig {
     /// How long a consumer group must be seen as an orphan, tick after tick,
     /// before it is deleted.
     pub orphan_grace: Duration,
+    /// How long after a change of the bridge a secret that has not reached
+    /// this node is awaited: the secrets travel apart from the bridge row and
+    /// come to the other nodes a little later, so until then the bridge is
+    /// waiting, not refused. Past it the secret is reported missing.
+    pub secret_wait: Duration,
 }
 
 impl Default for SupervisorConfig {
@@ -94,6 +99,7 @@ impl Default for SupervisorConfig {
             replication_required: None,
             wait_warn_after: Duration::from_secs(5 * 60),
             orphan_grace: Duration::from_secs(10 * 60),
+            secret_wait: Duration::from_secs(2 * 60),
         }
     }
 }
@@ -1065,7 +1071,20 @@ impl BridgeSupervisor {
             && login_needs_password(&cfg.auth)
             && !secrets.contains_key("password")
         {
-            return Err(status::coded_detail("secret_missing", "secret=password"));
+            let known = store::secret_known(
+                self.svc.db(),
+                &row.instance_id,
+                &row.org_id,
+                &row.bridge_id,
+                "password",
+            )
+            .map_err(|e| format!("secret 'password' cannot be read: {e}"))?;
+            let code = if known {
+                "secret_missing"
+            } else {
+                "secret_awaited"
+            };
+            return Err(status::coded_detail(code, "secret=password"));
         }
         let settings = TlsSettings::from_json(&cfg.tls).map_err(|e| e.to_string())?;
         let built = tls::build_client_config(&settings, secrets.get("client_key_pem"))
@@ -1120,6 +1139,30 @@ impl BridgeSupervisor {
         Ok((conn, cert_expires))
     }
 
+    /// The state of a bridge whose connection cannot be built, by the detail of
+    /// why. A secret that has not reached this node keeps a bridge changed in
+    /// the last `secret_wait` waiting (`idle`, `secret_awaited`): a login
+    /// refusal shown meanwhile would send the operator after a password that
+    /// is fine. Past the wait, or for a secret that was cleared, it is missing.
+    fn unbuilt_state(&self, row: &DbBusBridge, detail: String) -> (BridgeState, String) {
+        let Some(facts) = detail.strip_prefix("~secret_awaited") else {
+            let state = if detail.starts_with("~secret_missing") {
+                BridgeState::AccessRefused
+            } else {
+                BridgeState::ConfigInvalid
+            };
+            return (state, detail);
+        };
+        let wait_ms = i64::try_from(self.config.secret_wait.as_millis()).unwrap_or(i64::MAX);
+        if now_ms().saturating_sub(row.updated_at_ms) < wait_ms {
+            return (BridgeState::Idle, detail);
+        }
+        (
+            BridgeState::AccessRefused,
+            status::coded_detail("secret_missing", facts.trim_start()),
+        )
+    }
+
     async fn run_bridge(
         self: &Arc<Self>,
         key: &(String, String),
@@ -1144,11 +1187,7 @@ impl BridgeSupervisor {
             let (conn, cert_expires_ms) = match built {
                 Ok(built) => built,
                 Err(detail) => {
-                    let state = if detail.starts_with("~secret_missing") {
-                        BridgeState::AccessRefused
-                    } else {
-                        BridgeState::ConfigInvalid
-                    };
+                    let (state, detail) = self.unbuilt_state(row, detail);
                     self.block(key, row, state, Some(detail)).await;
                     return;
                 }

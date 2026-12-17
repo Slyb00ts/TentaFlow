@@ -61,6 +61,47 @@ odrzucane (411 `length_required`), a treść ponad limit to 413
 (`request_too_large` albo `payload_too_large`). Klienci z `clients/bus` zawsze
 wysyłają `Content-Length`.
 
+### Częściowo zapisana publikacja (`bus_partially_published`)
+
+Rekordy jednego wywołania trafiają do różnych partycji tematu: rekord z kluczem
+do partycji wyliczonej z klucza, rekord bez klucza po kolei do kolejnych. Gdy
+partycje prowadzą różne węzły (stan przejściowy, np. po awarii), zapis idzie
+partycja po partycji i może się nie udać w połowie. Część partycji ma już wtedy
+swoje rekordy, a reszta nie, i odpowiedź ma kod `bus_partially_published`:
+
+```json
+{"error":{"type":"bus_partially_published","code":"bus_partially_published",
+  "message":"publish partially applied before failing: ...",
+  "cause":"bus_not_leader",
+  "acked":[{"partition":0,"base_offset":41,"accepted":3}]}}
+```
+
+- `cause` to kod kroku, który się nie udał. Status HTTP i `Retry-After` są
+  takie jak dla tego kodu: 503 z `Retry-After: 1`, gdy lider albo repliki nie
+  są jeszcze gotowe (`bus_not_leader`, `bus_not_enough_replicas`,
+  `bus_partition_unavailable`), 504 bez `Retry-After`, gdy wynik kroku nie jest
+  znany (`bus_forward_outcome_unknown`, `bus_ack_timeout`), 500 przy błędzie
+  serwera (`internal_error`).
+- `acked` wymienia partycje, które mają już swoje rekordy: numer partycji,
+  offset pierwszego zapisanego rekordu (`base_offset`) i liczbę rekordów
+  (`accepted`). Rekordy tych partycji są w temacie i odbiorcy je przeczytają.
+
+Jak nie zapisać rekordów dwa razy:
+
+1. **Klucz idempotencji tematu.** Gdy temat ma `idempotency_key` (wyrażenie CEL
+   po stabilnym polu rekordu, np. kluczu albo identyfikatorze w treści),
+   powtórzenie całego wywołania jest bezpieczne: temat odrzuca rekordy, które
+   już ma (w swoim oknie deduplikacji, `dedup_window_ms`). To jedyna droga, przy
+   której klient może ponawiać bez zastanowienia. Biblioteki z `clients/bus`
+   ponawiają 503 same, więc wysyłający przez nie do tematu bez klucza
+   idempotencji powinien go ustawić.
+2. **Bez klucza idempotencji** powtórzenie całego wywołania zapisze ponownie
+   rekordy partycji z `acked`. Klient REST nie wyśle samych brakujących
+   rekordów: nie wybiera partycji, a rekordy bez klucza rozchodzą się po kolei.
+   Do wyboru jest wtedy powtórzenie całości i odrzucanie duplikatów u odbiorcy
+   (np. po identyfikatorze w treści) albo brak powtórzenia i uznanie wywołania
+   za zapisane tylko w części.
+
 ## Odczyt: dwa tryby dostarczania
 
 `GET .../topics/{topic}/records?org_id=...&group=...&commit=auto|manual`.
@@ -204,8 +245,9 @@ nagłówkiem `Retry-After` (sekundy). Throttling samego busa to 429
 `Retry-After` (brak nagłówka: 1 s), i ponowić to samo żądanie, z górnym
 limitem prób (przykłady: do 5 prób i najwyżej 30 s jednego oczekiwania).
 Ponawianie publikacji wymaga klucza idempotencji albo tożsamości producenta
-(po 504 zapis mógł się udać); ponawianie odczytu w trybie `manual` i
-zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
+(po 504 zapis mógł się udać, a po 503 `bus_partially_published` część rekordów
+już jest w temacie, patrz „Częściowo zapisana publikacja”); ponawianie odczytu
+w trybie `manual` i zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
 błędzie (`retry_after`), a przykłady go stosują.
 
 ## Aktualizacja klastra (wersje mieszane)

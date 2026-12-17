@@ -13743,10 +13743,10 @@
         "attempts_more": "Más intentos",
         "attempts_invalid": "Introduce un número de {min} a {max}.",
         "backoff_label": "Primera pausa antes de reintentar",
-        "backoff_hint": "El servidor da al programa del consumidor esta pausa antes del segundo intento y una el doble de larga antes de cada siguiente, como máximo {cap}. Los flujos de TentaFlow no la esperan: reintentan enseguida.",
+        "backoff_hint": "El servidor da al programa del consumidor esta pausa antes del segundo intento y una el doble de larga antes de cada siguiente, como máximo {cap}. Los flujos de TentaFlow esperan lo mismo antes de cada reintento.",
         "impact_attempts": "Un mensaje que el consumidor no procese e informe como intento fallido pasará a los mensajes sin procesar tras {count} {n|intento|intentos} en vez de {old}.",
         "impact_attempts_one": "Un mensaje que el consumidor no procese e informe como intento fallido pasará a los mensajes sin procesar enseguida, sin reintentos.",
-        "impact_pauses": "Antes de los siguientes intentos el servidor dará al programa del consumidor pausas de unos {pauses}. Los flujos de TentaFlow reintentan enseguida.",
+        "impact_pauses": "Antes de los siguientes intentos el servidor dará al programa del consumidor pausas de unos {pauses}. Los flujos de TentaFlow esperan lo mismo.",
         "saved_title": "Reintentos guardados.",
         "saved_text": "Un mensaje cuyo consumidor informa de intentos fallidos pasa a los mensajes sin procesar tras {count} {n|intento|intentos}; la primera pausa que se da al consumidor dura {pause}."
       },
@@ -14721,7 +14721,7 @@
       "col_changed": "Modificado",
       "empty_title": "Este topic no tiene reglas para ocultar datos",
       "empty_text": "Cualquiera que pueda leer este topic ve los mensajes completos. Añade una regla para ocultar campos concretos.",
-      "keys_closed": "Los sistemas externos con clave de API tienen cerrado este topic para {directions}: solo hay reglas para personas, grupos o addons elegidos y ninguna para todos.",
+      "keys_closed": "Los sistemas externos con clave de API sin regla propia tienen cerrado este topic para {directions}: solo hay reglas para personas, grupos o addons elegidos y ninguna para todos.",
       "sees_only": "Ve solo: {fields}",
       "sees_nothing": "No ve ningún campo",
       "hides_none": "No oculta ninguno de los campos conocidos",
@@ -14763,7 +14763,7 @@
         "write_required": "Un mensaje de {whoFrom} al que le falte alguno de los campos {fields} se rechaza y no llega al topic.",
         "write_rest": "Se rechaza el mensaje entero, no solo el campo.",
         "write_unlisted": "Un mensaje con un campo que no está en la lista también se rechaza, salvo que añadas ese campo.",
-        "keys_closed": "Los sistemas externos con clave de API no podrán {action} este topic hasta que añadas una regla para todos.",
+        "keys_closed": "Los sistemas externos con clave de API sin regla propia no podrán {action} este topic hasta que añadas una regla para todos.",
         "read_unlisted_only": "Para {who}, los campos que no están en la lista desaparecen. Todos los campos de la lista siguen visibles.",
         "write_unlisted_only": "De {whoFrom} solo se acepta un mensaje con los campos de la lista. Un mensaje con cualquier otro campo se rechaza.",
         "write_accepted": "Se aceptan los mensajes de {whoFrom} con los campos {fields}.",
@@ -14780,7 +14780,8 @@
         "write_unlisted_binary": "Un mensaje con un campo fuera de la lista, p. ej. uno que solo añade una nueva versión del patrón, también se rechazará.",
         "write_unlisted_saved_binary": "Un mensaje con un campo fuera de la lista, p. ej. uno que solo añade una nueva versión del patrón, también se rechazará.",
         "read_unlisted_only_binary": "Para {who} todos los campos de la lista siguen visibles; solo se ocultará un campo que añada una nueva versión del patrón.",
-        "write_unlisted_only_binary": "De {whoFrom} solo se aceptará un mensaje con campos de la lista. Un mensaje con otro campo, p. ej. uno que solo añade una nueva versión del patrón, se rechazará."
+        "write_unlisted_only_binary": "De {whoFrom} solo se aceptará un mensaje con campos de la lista. Un mensaje con otro campo, p. ej. uno que solo añade una nueva versión del patrón, se rechazará.",
+        "key_only": "La regla solo afecta a esta clave: no cambia nada para otros sistemas con clave de API, personas, grupos ni addons."
       },
       "fields_label": "Campos",
       "source": {
@@ -14819,7 +14820,7 @@
         "save": "Guardar la regla",
         "who": "Para quién",
         "when": "Cuándo se aplica",
-        "any_hint": "La regla para todos se aplica a quien no tiene regla propia ni regla de su grupo. Los sistemas con clave de API solo están sujetos a esta regla.",
+        "any_hint": "La regla para todos se aplica a quien no tiene regla propia ni regla de su grupo. Los sistemas con clave de API no pertenecen a ningún grupo: sin regla propia, están sujetos a esta.",
         "any_taken": "Ya existe una regla para todos de {direction}: cámbiala en su fila.",
         "none_free": "Todos los de esta lista ya tienen una regla así en este topic.",
         "pick_hint": "La lista muestra personas, grupos o addons que aún no tienen una regla así.",
@@ -14857,7 +14858,7 @@
         "impact_title": "Qué pasa tras eliminarla:",
         "impact_any_read": "Cualquiera sin una regla de lectura propia verá los mensajes completos en el topic {topic}.",
         "impact_any_write": "La escritura en el topic {topic} dejará de comprobarse para cualquiera sin una regla de escritura propia.",
-        "impact_keys": "Solo quedan reglas para personas, grupos o addons elegidos, así que los sistemas externos con clave de API no podrán {action} este topic.",
+        "impact_keys": "Solo quedan reglas para personas, grupos o addons elegidos, así que los sistemas externos con clave de API sin regla propia no podrán {action} este topic.",
         "confirm": "Eliminar la regla",
         "saved_title": "Regla eliminada",
         "saved_text": "Se eliminó la regla de {direction} para: {who}.",
@@ -20430,7 +20431,9 @@
       "unprocessed_title": "Hay mensajes sin procesar",
       "environment_topic_title": "Una ruta tiene un tópico de otro entorno",
       "environment_topic_text": "Las rutas con ese tópico no funcionan; las demás rutas del puente siguen funcionando. Cambie el tópico de esa ruta o elimínela.",
-      "act_topics": "Ver tópicos"
+      "act_topics": "Ver tópicos",
+      "secret_awaited_title": "El puente espera un secreto",
+      "secret_awaited_text": "{detail} El puente se conectará solo en cuanto llegue."
     },
     "blocker": {
       "lacks_bridge_support": "{node} ejecuta una versión anterior sin compatibilidad con puentes.",
@@ -20627,7 +20630,8 @@
       "secret_missing": "Falta el secreto «{secret}», sin el cual el puente no puede conectarse.",
       "topic_environment_mismatch": "El tópico es del entorno «{topic}», y este node funciona en el entorno «{node}».",
       "journal_content_needs_rule": "La ruta guarda contenido, pero la clave del puente no tiene regla de ocultación en el tópico {topic}. Añade una regla para la clave del puente en la ocultación de datos.",
-      "journal_rule_conceals_nothing": "La regla de lectura de la clave del puente en el tópico {topic} ya no oculta nada. Añade una máscara o un hash, o elige contenido completo sin enmascarar en la ficha del tópico."
+      "journal_rule_conceals_nothing": "La regla de lectura de la clave del puente en el tópico {topic} ya no oculta nada. Añade una máscara o un hash, o elige contenido completo sin enmascarar en la ficha del tópico.",
+      "secret_awaited": "El secreto «{secret}» aún no ha llegado a este nodo. Los secretos llegan a los demás nodos poco después del puente."
     },
     "direction": {
       "both": "En ambos sentidos",
@@ -21571,7 +21575,8 @@
       "where_this": "(este nodo)",
       "where_title": "Dónde funciona",
       "routes_deduplicated": "Omitidos por repetidos: {count}",
-      "routes_fenced": "Omitidos tras mover la posición de lectura: {count}"
+      "routes_fenced": "Omitidos tras mover la posición de lectura: {count}",
+      "waiting_for_secret": "Esperando un secreto"
     },
     "summary": {
       "address": "Dirección",

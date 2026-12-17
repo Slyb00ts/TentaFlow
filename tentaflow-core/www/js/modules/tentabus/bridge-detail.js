@@ -133,6 +133,7 @@ export function attentionAlerts(view, nodeName = (id) => id) {
     if (coded) out[out.length - 1].text = `${out[out.length - 1].text} ${coded}`;
   }
   else if (state === 'waiting_for_replication') add('info', 'replication', {}, []);
+  else if (state === 'waiting_for_secret') add('info', 'secret_awaited', { detail: coded }, []);
   else if (state === 'paused_by_admin') add('warning', 'admin', {}, [['open_consumers', TB('attention.act_consumers')]]);
   else if (!d.enabled) add('info', 'disabled', {}, [['enable', TB('detail.act_enable')]]);
   if (view.staleSinceMs) out.unshift({ tone: 'warning', title: TB('attention.stale_title'), text: TB('attention.stale_text', { ago: fmtSince(view.staleSinceMs, view.nowMs) }), actions: [] });

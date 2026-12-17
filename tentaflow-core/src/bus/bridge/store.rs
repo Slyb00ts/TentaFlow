@@ -566,6 +566,19 @@ pub fn secret_signature(
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Whether this node holds a row of the secret, set or cleared. A secret set on
+/// another node has none here until the secrets sync brings it (it travels
+/// apart from the replicated bridge row); a cleared one keeps its tombstone.
+pub(crate) fn secret_known(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    name: &str,
+) -> Result<bool, BridgeStoreError> {
+    Ok(repo::bus_bridge_secret_get(pool, instance_id, org_id, bridge_id, name)?.is_some())
+}
+
 /// The value of a secret, for the driver that is about to connect. Not for
 /// anything that answers a user.
 pub(crate) fn secret_get(

@@ -1582,6 +1582,7 @@ mostka ma pierwszeństwo przed stanem trasy.
 | „Działa” | mostek pracuje |
 | „Gotowy” (`idle`) | ten node nie ma nic do zrobienia dla trasy (nie prowadzi jej partycji albo nie jest liderem partycji 0) |
 | „Uruchamia się…” | do ok. 20 s po „Włącz”, zanim nody zgłoszą raport |
+| „Czeka na sekret” (`idle` z kodem `secret_awaited`) | hasło mostka nie dotarło jeszcze na ten node: sekrety idą do pozostałych nodów osobno, chwilę po mostku. Nic nie trzeba robić, mostek połączy się sam. Gdy sekret nie dotrze w ciągu 2 minut od zmiany mostka, stan zmienia się na „Odmowa logowania” z kodem `secret_missing`; hasło usunięte z mostka daje ten stan od razu |
 | „Wstrzymany” (`bridge_disabled`) | mostek wyłączony; „Włącz” |
 | „Ponawia połączenie” (`reconnecting`) | brak połączenia z serwerem lub zapis do topiku odrzucony; „Sprawdź połączenie”, sprawdź adres i port |
 | „Odmowa logowania” (`access_refused`) | serwer odmawia logowania (3 razy z rzędu; próba co 10 min); „Zmień hasło” albo „Zmień połączenie”. Z kodem `secret_missing` brakuje hasła: „Brakuje sekretu „hasło”, bez którego mostek się nie połączy.” |

@@ -147,10 +147,18 @@ pub(super) fn bus_schemas() -> Value {
             "allOf": [
                 { "$ref": "#/components/schemas/Error" },
                 { "type": "object", "properties": { "error": { "type": "object", "properties": {
+                    "cause": {
+                        "type": "string",
+                        "description": "Tylko przy `bus_partially_published`: kod błędu kroku, który \
+                            zawiódł (np. `bus_not_leader`, `bus_ack_timeout`, `internal_error`). Status i \
+                            `Retry-After` odpowiedzi są tego błędu."
+                    },
                     "acked": {
                         "type": "array",
-                        "description": "Tylko przy 500 `internal_error` po częściowym zapisie paczki \
-                            wielopartycyjnej: partycje, które już są w logu - nie wysyłać ich ponownie.",
+                        "description": "Tylko przy `bus_partially_published` (część paczki wielopartycyjnej \
+                            zapisana, późniejsza partycja zawiodła): partycje, które już mają swoje rekordy. \
+                            Ponowienie całej paczki zapisze je drugi raz, chyba że temat odrzuca powtórzenia \
+                            po kluczu idempotencji.",
                         "items": { "type": "object",
                             "properties": {
                                 "partition": int32(),
@@ -386,7 +394,8 @@ fn errors_object(rows: &[ErrorRow], echo_correlation_id: bool) -> Map<String, Va
                 "Retry-After".to_string(),
                 json!({
                     "description": format!(
-                        "Sekundy do ponowienia; wysyłany tylko z kodami: {}. Inne kody tego statusu go nie mają.",
+                        "Sekundy do ponowienia; wysyłany tylko z kodami: {} oraz z `bus_partially_published`, \
+                         gdy ma go błąd z `error.cause`. Inne kody tego statusu go nie mają.",
                         RETRY_AFTER_CODES.join(", ")),
                     "schema": { "type": "integer", "format": "int32", "minimum": 1 }
                 }),
@@ -518,9 +527,9 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         ),
         (
             500,
-            "Błąd wewnętrzny. Gdy część paczki wielopartycyjnej już trafiła do logu, `error.acked` \
-             wymienia partycje, których nie wolno wysłać ponownie.",
-            &["internal_error"],
+            "Błąd wewnętrzny. `bus_partially_published`: część paczki wielopartycyjnej już jest w logu \
+             (`error.acked`), a późniejsza partycja zawiodła z błędem wewnętrznym (`error.cause`).",
+            &["internal_error", "bus_partially_published"],
         ),
         (
             502,
@@ -530,20 +539,27 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         (
             503,
             "Nic nie zapisano, ponowienie za chwilę jest bezpieczne (`Retry-After: 1`): brak lidera, za mało \
-             replik w sync, partycja niedostępna. `internal_error` (bez `Retry-After`): baza niedostępna \
-             albo instancja nie działa na tym węźle.",
+             replik w sync, partycja niedostępna. `bus_partially_published` (`Retry-After: 1`): ten sam \
+             stan przejściowy na późniejszej partycji, ale partycje z `error.acked` już mają swoje rekordy. \
+             `internal_error` (bez `Retry-After`): baza niedostępna albo instancja nie działa na tym węźle.",
             &[
                 "bus_not_leader",
                 "bus_not_enough_replicas",
                 "bus_partition_unavailable",
+                "bus_partially_published",
                 "internal_error",
             ],
         ),
         (
             504,
             "Zapis mógł dojść do skutku (brak `Retry-After`): przed ponowieniem użyj klucza idempotencji \
-             lub tożsamości producenta.",
-            &["bus_forward_outcome_unknown", "bus_ack_timeout"],
+             lub tożsamości producenta. `bus_partially_published`: to samo na późniejszej partycji, a \
+             partycje z `error.acked` już mają swoje rekordy.",
+            &[
+                "bus_forward_outcome_unknown",
+                "bus_ack_timeout",
+                "bus_partially_published",
+            ],
         ),
     ]
 }

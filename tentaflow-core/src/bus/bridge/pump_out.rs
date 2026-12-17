@@ -58,7 +58,7 @@ use crate::bus::dlq::{DlqOutcome, DlqReason};
 use crate::bus::groups::CommitMode;
 use crate::bus::{
     BusServiceError, ConsumerConfig, ConsumerHandle, FetchedBatch, FetchedRecordMeta, JournalRead,
-    TopicPartition,
+    NewGroupStarts, TopicPartition,
 };
 
 use crate::metrics::traffic::{self, StatsCell, TrafficKind};
@@ -232,6 +232,7 @@ pub async fn run(env: PumpEnv) {
     let group = env.group();
     let driver_route = env.driver_route();
     let mut ahead = DeliveredAhead::default();
+    let mut new_group_starts = NewGroupStarts::default();
     let traffic_cell = env.traffic_cell(TrafficKind::BridgeOut);
     let preparer = Arc::new(Preparer {
         identity: env.identity.clone(),
@@ -290,6 +291,10 @@ pub async fn run(env: PumpEnv) {
                 // Nothing prepared waits out the backoff (see the head).
                 open = None;
                 env.note_connect_error(&e);
+                if lag_at.elapsed() >= env.timings.led_refresh {
+                    lag_at = std::time::Instant::now();
+                    refresh_unread_backlog(&env, &group, &mut new_group_starts).await;
+                }
                 let wait = env.backoff_delay(&mut backoff);
                 if env.sleep(wait).await {
                     break;
@@ -617,6 +622,34 @@ pub async fn run(env: PumpEnv) {
         };
         if env.sleep(wait).await {
             break;
+        }
+    }
+}
+
+/// Sets the backlog of the route from what its group has not committed, for a
+/// round that reads nothing because the external system cannot be reached.
+/// The backlog the last read left would stay put while the topic grows, and
+/// the status ("Zaległość", "Czeka na wysłanie") and the exporter
+/// (`bridge_out_lag_max`) would show it through the whole outage. It is the
+/// number the supervisor shows for a route without a pump.
+async fn refresh_unread_backlog(env: &PumpEnv, group: &str, starts: &mut NewGroupStarts) {
+    let svc = env.svc.clone();
+    let (org, group, topic) = (
+        env.ctx.org_id.clone(),
+        group.to_string(),
+        env.route.topic.clone(),
+    );
+    let created_at = env.route.created_at_ms;
+    let mut cache = std::mem::take(starts);
+    let read = blocking(move || {
+        let backlog = svc.route_group_backlog(&org, &group, &topic, created_at, &mut cache);
+        (backlog, cache)
+    })
+    .await;
+    if let Some((backlog, cache)) = read {
+        *starts = cache;
+        if let Ok(backlog) = backlog {
+            env.stats.lag.store(backlog, Ordering::Relaxed);
         }
     }
 }

@@ -1050,6 +1050,12 @@ enum AfterFailure {
     /// so running the flow on it again at once would repeat its side effects
     /// every cycle: the loop waits `ERROR_BACKOFF` first.
     Backoff,
+    /// A unit failed and its records are still under their delivery attempts.
+    /// They are delivered again after the wait the engine asked for (the
+    /// topic's retry pause, doubled per attempt, capped, with jitter), not at
+    /// once: a cause that passes by itself (a leader election, too few in-sync
+    /// replicas) would otherwise use up every attempt within milliseconds.
+    Redeliver(Duration),
 }
 
 /// The consumer a subscription keeps between poll cycles, with the engine it
@@ -1090,8 +1096,12 @@ enum UnitFate {
     DeadLettered,
     /// It failed and stays uncommitted, so it is delivered again: a dead letter
     /// still under its delivery attempts, or one that could not be written
-    /// (`dlq_unavailable`, which makes the loop pause).
-    Failed { dlq_unavailable: bool },
+    /// (`dlq_unavailable`, which makes the loop pause). `retry_in_ms` is the
+    /// longest wait the engine asked for before its records are tried again.
+    Failed {
+        dlq_unavailable: bool,
+        retry_in_ms: u32,
+    },
     /// It failed under `on_error = halt`.
     Halt(String),
     /// It never ran: an earlier unit of its partition did not succeed, or the
@@ -1638,6 +1648,7 @@ impl CycleCtx<'_> {
             OnError::Dlq => {
                 let mut all_dead_lettered = true;
                 let mut dlq_failed = false;
+                let mut retry_in_ms = 0u32;
                 for record in records {
                     // The record's own chain; a legacy record without one joins
                     // the run it failed in (when a run was resolved).
@@ -1654,7 +1665,10 @@ impl CycleCtx<'_> {
                     )
                     .await;
                     match outcome {
-                        Ok(DlqOutcome::Retry { .. }) => all_dead_lettered = false,
+                        Ok(DlqOutcome::Retry { backoff_ms, .. }) => {
+                            all_dead_lettered = false;
+                            retry_in_ms = retry_in_ms.max(backoff_ms);
+                        }
                         Ok(_) => {}
                         Err(e) => {
                             dlq_failed = true;
@@ -1669,12 +1683,14 @@ impl CycleCtx<'_> {
                 if dlq_failed {
                     UnitFate::Failed {
                         dlq_unavailable: true,
+                        retry_in_ms,
                     }
                 } else if all_dead_lettered {
                     UnitFate::DeadLettered
                 } else {
                     UnitFate::Failed {
                         dlq_unavailable: false,
+                        retry_in_ms,
                     }
                 }
             }
@@ -2075,12 +2091,23 @@ async fn run_cycle_in(
         matches!(
             fate,
             UnitFate::Failed {
-                dlq_unavailable: true
+                dlq_unavailable: true,
+                ..
             }
         )
     });
+    let retry_in_ms = units
+        .iter()
+        .filter_map(|(_, fate)| match fate {
+            UnitFate::Failed { retry_in_ms, .. } => Some(*retry_in_ms),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
     if dlq_unavailable {
         AfterFailure::Backoff
+    } else if retry_in_ms > 0 {
+        AfterFailure::Redeliver(Duration::from_millis(u64::from(retry_in_ms)))
     } else {
         AfterFailure::Continue
     }
@@ -2152,13 +2179,17 @@ async fn subscription_loop(
 }
 
 /// What the subscription loop does with a finished cycle: `false` ends it, and
-/// a `Backoff` waits `ERROR_BACKOFF` before the next cycle runs the flow on the
-/// same record again.
+/// a `Backoff` or a `Redeliver` waits before the next cycle runs the flow on
+/// the same record again.
 async fn continue_after(after: AfterFailure) -> bool {
     match after {
         AfterFailure::Continue => true,
         AfterFailure::Backoff => {
             tokio::time::sleep(ERROR_BACKOFF).await;
+            true
+        }
+        AfterFailure::Redeliver(wait) => {
+            tokio::time::sleep(wait).await;
             true
         }
         AfterFailure::Halt(_) | AfterFailure::Refused => false,
@@ -3667,7 +3698,14 @@ mod tests {
 
         let after = cycle_in(&svc, &config, &dispatch, &status, &sla, &mut slot).await;
 
-        assert!(matches!(after, AfterFailure::Continue));
+        // The failed record is still under its delivery attempts: it comes
+        // back after the topic's first retry pause (20% jitter), not at once.
+        let pause = u128::from(crate::bus::topics::DEFAULT_RETRY_BACKOFF_MS);
+        assert!(
+            matches!(after, AfterFailure::Redeliver(wait)
+                if (pause * 8 / 10..=pause * 12 / 10).contains(&wait.as_millis())),
+            "a failed record waits before it is delivered again"
+        );
         assert_eq!(
             spy.started_ids(0),
             vec![1, 2],

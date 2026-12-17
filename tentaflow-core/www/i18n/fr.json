@@ -13743,10 +13743,10 @@
         "attempts_more": "Plus de tentatives",
         "attempts_invalid": "Saisissez un nombre de {min} à {max}.",
         "backoff_label": "Première pause avant une nouvelle tentative",
-        "backoff_hint": "Le serveur donne au programme du consommateur cette pause avant la deuxième tentative, puis une deux fois plus longue avant chaque suivante, au plus {cap}. Les flux TentaFlow ne l’attendent pas : ils réessaient aussitôt.",
+        "backoff_hint": "Le serveur donne au programme du consommateur cette pause avant la deuxième tentative, puis une deux fois plus longue avant chaque suivante, au plus {cap}. Les flux TentaFlow attendent de même avant chaque nouvelle tentative.",
         "impact_attempts": "Un message que le consommateur ne traite pas et signale comme tentative échouée passera dans les non traités après {count} {n|tentative|tentatives} au lieu de {old}.",
         "impact_attempts_one": "Un message que le consommateur ne traite pas et signale comme tentative échouée passera aussitôt dans les non traités, sans nouvelle tentative.",
-        "impact_pauses": "Avant les tentatives suivantes, le serveur donnera au programme du consommateur des pauses d’environ {pauses}. Les flux TentaFlow réessaient aussitôt.",
+        "impact_pauses": "Avant les tentatives suivantes, le serveur donnera au programme du consommateur des pauses d’environ {pauses}. Les flux TentaFlow attendent de même.",
         "saved_title": "Nouvelles tentatives enregistrées.",
         "saved_text": "Un message dont le consommateur signale des tentatives échouées passe dans les non traités après {count} {n|tentative|tentatives} ; la première pause donnée au consommateur dure {pause}."
       },
@@ -14721,7 +14721,7 @@
       "col_changed": "Modifié",
       "empty_title": "Ce topic n'a aucune règle de dissimulation des données",
       "empty_text": "Toute personne qui peut lire ce topic voit les messages entiers. Ajoutez une règle pour dissimuler certains champs.",
-      "keys_closed": "Les systèmes externes avec une clé d’API n’ont pas accès à ce topic en {directions} : il n’a de règles que pour des personnes, groupes ou addons choisis et aucune pour tout le monde.",
+      "keys_closed": "Les systèmes externes avec une clé d’API sans règle propre n’ont pas accès à ce topic en {directions} : il n’a de règles que pour des personnes, groupes ou addons choisis et aucune pour tout le monde.",
       "sees_only": "Voit seulement : {fields}",
       "sees_nothing": "Ne voit aucun champ",
       "hides_none": "Ne dissimule aucun des champs connus",
@@ -14763,7 +14763,7 @@
         "write_required": "Un message de {whoFrom} auquel manque l'un des champs {fields} est rejeté et n'arrive pas dans le topic.",
         "write_rest": "Le message entier est rejeté, pas seulement le champ.",
         "write_unlisted": "Un message avec un champ absent de la liste est aussi rejeté, sauf si vous ajoutez ce champ.",
-        "keys_closed": "Les systèmes externes avec une clé d’API ne pourront pas {action} ce topic tant que vous n’aurez pas ajouté une règle pour tout le monde.",
+        "keys_closed": "Les systèmes externes avec une clé d’API sans règle propre ne pourront pas {action} ce topic tant que vous n’aurez pas ajouté une règle pour tout le monde.",
         "read_unlisted_only": "Pour {who}, les champs absents de la liste disparaissent. Tous les champs de la liste restent visibles.",
         "write_unlisted_only": "De {whoFrom}, un message n’est accepté qu’avec les champs de la liste. Un message avec un autre champ est rejeté.",
         "write_accepted": "Les messages de {whoFrom} avec les champs {fields} sont acceptés.",
@@ -14780,7 +14780,8 @@
         "write_unlisted_binary": "Un message avec un champ hors de la liste, par ex. un champ qu’une nouvelle version du modèle ajoutera, sera aussi refusé.",
         "write_unlisted_saved_binary": "Un message avec un champ hors de la liste, par ex. un champ qu’une nouvelle version du modèle ajoutera, sera aussi refusé.",
         "read_unlisted_only_binary": "Pour {who}, tous les champs de la liste restent visibles ; seul sera dissimulé un champ qu’une nouvelle version du modèle ajoutera.",
-        "write_unlisted_only_binary": "De {whoFrom}, seul un message avec des champs de la liste sera accepté. Un message avec un autre champ, par ex. un champ qu’une nouvelle version du modèle ajoutera, sera refusé."
+        "write_unlisted_only_binary": "De {whoFrom}, seul un message avec des champs de la liste sera accepté. Un message avec un autre champ, par ex. un champ qu’une nouvelle version du modèle ajoutera, sera refusé.",
+        "key_only": "La règle ne concerne que cette clé : elle ne change rien pour les autres systèmes avec une clé d’API, ni pour les personnes, groupes ou addons."
       },
       "fields_label": "Champs",
       "source": {
@@ -14819,7 +14820,7 @@
         "save": "Enregistrer la règle",
         "who": "Pour qui",
         "when": "Quand elle s'applique",
-        "any_hint": "La règle pour tout le monde s’applique à quiconque n’a ni règle propre ni règle de son groupe. Les systèmes avec une clé d’API ne sont soumis qu’à cette règle.",
+        "any_hint": "La règle pour tout le monde s’applique à quiconque n’a ni règle propre ni règle de son groupe. Les systèmes avec une clé d’API n’appartiennent à aucun groupe : sans règle propre, ils sont soumis à celle-ci.",
         "any_taken": "Une règle pour tout le monde en {direction} existe déjà - modifiez-la dans sa ligne.",
         "none_free": "Chaque entrée de cette liste a déjà une telle règle dans ce topic.",
         "pick_hint": "La liste montre les personnes, groupes ou addons qui n'ont pas encore une telle règle.",
@@ -14857,7 +14858,7 @@
         "impact_title": "Ce qui se passe après la suppression :",
         "impact_any_read": "Toute personne sans règle de lecture propre verra les messages entiers dans le topic {topic}.",
         "impact_any_write": "L'écriture dans le topic {topic} ne sera plus vérifiée pour toute personne sans règle d'écriture propre.",
-        "impact_keys": "Il ne reste que des règles pour des personnes, groupes ou addons choisis : les systèmes externes avec une clé d’API ne pourront pas {action} ce topic.",
+        "impact_keys": "Il ne reste que des règles pour des personnes, groupes ou addons choisis : les systèmes externes avec une clé d’API sans règle propre ne pourront pas {action} ce topic.",
         "confirm": "Supprimer la règle",
         "saved_title": "Règle supprimée",
         "saved_text": "La règle en {direction} pour : {who} a été supprimée.",
@@ -20430,7 +20431,9 @@
       "unprocessed_title": "Des messages ne sont pas traités",
       "environment_topic_title": "Une route a un topic d’un autre environnement",
       "environment_topic_text": "Les routes avec un tel topic ne fonctionnent pas ; les autres routes du pont continuent. Changez le topic de cette route ou supprimez-la.",
-      "act_topics": "Voir les topics"
+      "act_topics": "Voir les topics",
+      "secret_awaited_title": "Le pont attend un secret",
+      "secret_awaited_text": "{detail} Le pont se connectera tout seul dès son arrivée."
     },
     "blocker": {
       "lacks_bridge_support": "{node} exécute une version plus ancienne sans prise en charge des ponts.",
@@ -20627,7 +20630,8 @@
       "secret_missing": "Le secret « {secret} » manque, et le pont ne peut pas se connecter sans lui.",
       "topic_environment_mismatch": "Le topic vient de l'environnement « {topic} », et ce node fonctionne dans l'environnement « {node} ».",
       "journal_content_needs_rule": "La route garde le contenu, mais la clé du pont n’a pas de règle de masquage sur le topic {topic}. Ajoutez une règle pour la clé du pont dans le masquage des données.",
-      "journal_rule_conceals_nothing": "La règle de lecture de la clé du pont sur le topic {topic} ne masque plus rien. Ajoutez un masque ou un hachage, ou choisissez sur la fiche du topic le contenu complet sans masquage."
+      "journal_rule_conceals_nothing": "La règle de lecture de la clé du pont sur le topic {topic} ne masque plus rien. Ajoutez un masque ou un hachage, ou choisissez sur la fiche du topic le contenu complet sans masquage.",
+      "secret_awaited": "Le secret « {secret} » n’est pas encore arrivé sur ce nœud. Les secrets arrivent sur les autres nœuds peu après le pont."
     },
     "direction": {
       "both": "Dans les deux sens",
@@ -21571,7 +21575,8 @@
       "where_this": "(ce node)",
       "where_title": "Où il fonctionne",
       "routes_deduplicated": "Ignorés comme doublons : {count}",
-      "routes_fenced": "Ignorés après le déplacement de la position de lecture : {count}"
+      "routes_fenced": "Ignorés après le déplacement de la position de lecture : {count}",
+      "waiting_for_secret": "En attente d’un secret"
     },
     "summary": {
       "address": "Adresse",
