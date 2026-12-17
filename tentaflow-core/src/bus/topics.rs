@@ -760,10 +760,11 @@ pub struct TopicConfig {
     pub partitions: u32,
     pub retention_ms: i64,
     pub retention_bytes_per_partition: i64,
-    /// Read starting M5's compaction engine (`CleanupPolicy::Compact`'s own
-    /// doc) - M1's `retention.rs` only ever deletes whole sealed segments
-    /// regardless of this value; `compact` is accepted and persisted today
-    /// so a topic never needs a config migration to opt in once M5 lands.
+    /// Always `Delete` for a topic created or changed through this module:
+    /// `create_topic`/`update_topic` refuse `compact`
+    /// (`reject_cleanup_compact`, decision C9) and migration v167 rewrote
+    /// stored `compact` rows to `delete`. `retention.rs` deletes whole sealed
+    /// segments whatever this value says; per-key compaction is left to M5.
     pub cleanup_policy: CleanupPolicy,
     /// No `create_topic`/`update_topic` call can SET this to
     /// `FireAndForget`: both reject the value outright (see
@@ -777,21 +778,12 @@ pub struct TopicConfig {
     /// such a topic is served at-least-once like every other one.
     pub delivery: DeliveryMode,
     /// CEL expression selecting the per-record idempotency key (PLAN §3.1
-    /// layer 2). Evaluating CEL against a record is `flow_engine/expr.rs`
-    /// territory (out of this task's file ownership), so `create_topic`/
-    /// `update_topic` fail closed and REJECT any attempt to set this field
-    /// (`reject_idempotency_key`) until that evaluator
-    /// exists - no real caller can produce a `Some` here today. `bus::mod`'s
-    /// `publish()` still HAS a working dedup path keyed on this field
-    /// (using each record's `key` bytes directly, a documented placeholder
-    /// for the eventual CEL result), reachable only by constructing a
-    /// `TopicConfig` directly, e.g. via the `#[cfg(test)]` helper below -
-    /// that is deliberate: it lets the dedup mechanics be exercised now
-    /// without the semantics-changing bug the placeholder would cause if
-    /// it were reachable through the public admin API - substituting the
-    /// record's PARTITIONING key for the idempotency key would silently
-    /// drop every record after the first one sharing that key within the
-    /// dedup window.
+    /// layer 2). `create_topic`/`update_topic` accept it once its syntax
+    /// parses (`reject_idempotency_key` checks the syntax only), and
+    /// `publish` evaluates it against every record
+    /// (`bus::compute_idempotency_dedup_key`): a string or number result is
+    /// the record's dedup key for `dedup_window_ms`; anything else refuses
+    /// the record with `BusServiceError::DedupKeyRequired`.
     pub idempotency_key: Option<String>,
     pub dedup_window_ms: i64,
     pub max_delivery_attempts: u32,
