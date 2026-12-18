@@ -228,6 +228,13 @@ async function loadDynamicEnumOptions(source, category) {
           label: a.display_name || a.name || a.id || '',
         }));
     }
+    if (source === 'document_purposes') {
+      // Document block: the purposes the editing user may generate with.
+      const resp = await ApiBinary.one('documentsPurposesListRequest', {}).catch(() => null);
+      return (Array.isArray(resp?.purposes) ? resp.purposes : [])
+        .filter((p) => p.enabled !== false)
+        .map((p) => ({ value: p.id, label: p.name || p.id }));
+    }
     if (source === 'reasoning_levels') {
       // What an `agent` block may ask of its agent: every level some model of
       // the catalog declares, plus the explicit switch-off.

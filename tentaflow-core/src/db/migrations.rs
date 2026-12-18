@@ -1435,8 +1435,135 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "s3_removed_instances_and_host_announcements",
             MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
         ),
+        (233, "document_generation", MigrationStep::Sql(DOCUMENT_GENERATION)),
     ]
 }
+
+// Document generation: purposes with their Word/PowerPoint templates, the
+// brand kit and the files they name (templates, fonts, logos) replicate to every
+// node, so a phone writes the same document offline. `document_files` rows are
+// keyed by content hash; their bytes travel as `core.blob` chunks routed like the
+// row. `generated_documents` is node-local history: the bytes stay on the node
+// that wrote them. The default purposes have fixed ids, so every node seeds the
+// same rows and a deleted default never comes back (this rung runs once).
+const DOCUMENT_GENERATION: &str = r#"
+CREATE TABLE IF NOT EXISTS document_files (
+    sha256 TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('template', 'font', 'logo')),
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    created_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_brand_kits (
+    org_id TEXT PRIMARY KEY NOT NULL,
+    kit_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_purposes (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    instructions TEXT NOT NULL DEFAULT '',
+    skill_name TEXT,
+    formats_json TEXT NOT NULL DEFAULT '["docx","pdf"]',
+    group_ids_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_templates (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    purpose_id TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('docx', 'pptx')),
+    version INTEGER NOT NULL,
+    file_sha256 TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    layout_map_json TEXT NOT NULL DEFAULT '{}',
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    uploaded_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_document_templates_purpose
+    ON document_templates(purpose_id, format, version);
+
+CREATE TABLE IF NOT EXISTS generated_documents (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    user_id TEXT,
+    purpose_id TEXT,
+    template_id TEXT,
+    format TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    source TEXT NOT NULL,
+    -- Conversation the document was made in, so the chat can show it under
+    -- the answer that produced it.
+    session_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_user
+    ON generated_documents(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_session
+    ON generated_documents(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_created
+    ON generated_documents(created_at);
+
+INSERT OR IGNORE INTO document_purposes
+    (id, org_id, name, description, instructions, formats_json, sort_order)
+VALUES
+    ('doc-purpose-general', 'org-default', 'Dokument ogólny',
+     'Domyślny wygląd, gdy prośba nie pasuje do żadnego innego celu.',
+     'Pisz rzeczowo. Zacznij od krótkiego wstępu, dziel treść nagłówkami, liczby podawaj w tabelach.',
+     '["docx","pdf","pptx","xlsx"]', 900),
+    ('doc-purpose-report', 'org-default', 'Raport',
+     'Raport okresowy z wynikami, porównaniem z planem i wnioskami.',
+     'Sekcje: podsumowanie (najważniejsze liczby jako KPI), wyniki w tabeli z porównaniem do poprzedniego okresu, wykres najważniejszej wielkości, odchylenia z przyczynami, wnioski i działania. Każda liczba z okresem, którego dotyczy.',
+     '["docx","pdf","xlsx"]', 10),
+    ('doc-purpose-presentation', 'org-default', 'Prezentacja',
+     'Prezentacja na spotkanie lub dla klienta.',
+     'Slajd tytułowy, potem jedna myśl na slajd, najwyżej 5 punktów na slajdzie, liczby na wykresie lub w tabeli, slajd zamykający z kolejnymi krokami lub kontaktem.',
+     '["pptx","pdf"]', 20),
+    ('doc-purpose-minutes', 'org-default', 'Protokół ze spotkania',
+     'Uczestnicy, ustalenia i zadania z terminami.',
+     'Sekcje: data i uczestnicy, cel spotkania, omówione tematy, ustalenia (lista), zadania w tabeli: zadanie, osoba odpowiedzialna, termin.',
+     '["docx","pdf"]', 30),
+    ('doc-purpose-memo', 'org-default', 'Notatka',
+     'Krótka notatka służbowa.',
+     'Najwyżej dwie strony: temat w tytule, sedno w pierwszym akapicie, szczegóły w punktach.',
+     '["docx","pdf"]', 40),
+    ('doc-purpose-sheet', 'org-default', 'Zestawienie',
+     'Arkusz z danymi do dalszych obliczeń.',
+     'Jeden arkusz na temat, pierwsza kolumna jako etykieta wiersza, kolumny liczbowe z formatem (currency, percent, integer, number), wiersz sumy tam, gdzie sumowanie ma sens.',
+     '["xlsx"]', 50);
+
+-- The system agent `general` gets the two document tools whatever its tool
+-- list looks like by now: an admin who edited the list for other reasons must
+-- not be left without documents in chat. Running once per database, this never
+-- puts back a tool an admin later removes. A fresh database has no agent row
+-- yet; the seed writes the full list there.
+UPDATE agents SET tools_json = json_insert(tools_json, '$[#]', 'core.document_purposes'),
+                  updated_at = datetime('now')
+ WHERE id = '00000000-0000-4000-8000-000000000014'
+   AND json_valid(tools_json) AND json_type(tools_json) = 'array'
+   AND NOT EXISTS (SELECT 1 FROM json_each(agents.tools_json) WHERE value = 'core.document_purposes');
+UPDATE agents SET tools_json = json_insert(tools_json, '$[#]', 'core.document_create'),
+                  updated_at = datetime('now')
+ WHERE id = '00000000-0000-4000-8000-000000000014'
+   AND json_valid(tools_json) AND json_type(tools_json) = 'array'
+   AND NOT EXISTS (SELECT 1 FROM json_each(agents.tools_json) WHERE value = 'core.document_create');
+"#;
 
 // STT corrections join the TTS reading rules; TTS rules gain an explicit
 // match mode, because plain substring replacement rewrote word endings
@@ -10053,6 +10180,28 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "flow_id",
             "pinned Flow UUID of the invocation; born TEXT in v198, never held an INTEGER id",
         ),
+        t(
+            "document_files",
+            "created_by",
+            "born TEXT in v233 (user_accounts UUID of the uploader, audit only, no FK): \
+             the row replicates and the uploader may not exist on every node",
+        ),
+        t(
+            "document_brand_kits",
+            "updated_by",
+            "born TEXT in v233: free-text audit attribution of the editing user, no FK",
+        ),
+        t(
+            "document_purposes",
+            "updated_by",
+            "born TEXT in v233: free-text audit attribution of the editing user, no FK",
+        ),
+        t(
+            "generated_documents",
+            "user_id",
+            "born TEXT in v233: user_accounts UUID of the requester, no FK - a file made \
+             by a flow run has no user, and the row outlives a deleted account",
+        ),
     ]
 }
 
@@ -16075,6 +16224,7 @@ mod tests {
                 (230, "speech_text_rules".into()),
                 (231, "speech_text_rules_sync".into()),
                 (232, "s3_removed_instances_and_host_announcements".into()),
+                (233, "document_generation".into()),
             ]
         );
         conn.execute(
@@ -16128,7 +16278,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 232);
+        assert_eq!(head, 233);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16149,7 +16299,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 53);
+        assert_eq!(applied_after_179.len(), 54);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16194,6 +16344,7 @@ mod tests {
             applied_after_179[52],
             "s3_removed_instances_and_host_announcements"
         );
+        assert_eq!(applied_after_179[53], "document_generation");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

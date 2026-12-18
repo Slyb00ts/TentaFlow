@@ -2026,6 +2026,11 @@ impl SyncRuntime {
             if targets.is_empty() {
                 continue;
             }
+            let document_file_nodes = if summary.resource_type == DOCUMENT_FILE_RESOURCE_TYPE {
+                targets_for_blob(&targets, &self.local_node_id)
+            } else {
+                Vec::new()
+            };
             let existing = self.ledger.list_outbox_for_operation(summary.op_id)?;
             for target in targets {
                 if target == self.local_node_id {
@@ -2051,6 +2056,12 @@ impl SyncRuntime {
             // to the instance's freshly-granted targets here.
             if let Some((package_id, version)) = &summary.addon_package {
                 enqueued += self.queue_addon_package_blob(&summary.org_id, package_id, version)?;
+            }
+            // The same for a document file row and the bytes under its hash.
+            if !document_file_nodes.is_empty() {
+                for op in self.blob_operations_for_sha(&summary.resource_id)? {
+                    enqueued += self.queue_op_to_nodes(op.op_id, &document_file_nodes)?;
+                }
             }
         }
 
@@ -3924,10 +3935,16 @@ impl SyncRuntime {
         // content hash - so it routes to the targets of the instances that
         // reference it. Any other blob falls back to its own `core.blob` sync
         // policy.
+        // A document file (template, font, logo) is routed like its
+        // `core.document_file` row, which is keyed by the same hash.
         let package = match route {
             BlobRoute::Core => parse_addon_package_blob_id(&capture.blob_id),
             BlobRoute::AddonFile { .. } => None,
         };
+        let document_file = matches!(route, BlobRoute::Core)
+            && capture
+                .blob_id
+                .starts_with(crate::documents::store::DOCUMENT_FILE_BLOB_PREFIX);
         let blob_target_nodes = match package {
             Some((package_id, version)) => repository::list_sync_target_nodes_for_addon_package(
                 &self.db,
@@ -3936,6 +3953,17 @@ impl SyncRuntime {
                 &version,
             )
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?,
+            None if document_file => repository::list_sync_targets_for_resource(
+                &self.db,
+                &capture.org_id,
+                crate::sync::core_registry::CORE_SYNC_ADDON_ID,
+                DOCUMENT_FILE_RESOURCE_TYPE,
+                &capture.sha256,
+            )
+            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?
+            .into_iter()
+            .map(|target| target.node_id)
+            .collect(),
             None => repository::list_sync_targets_for_resource(
                 &self.db,
                 &capture.org_id,
@@ -4871,6 +4899,16 @@ fn changed_field_string(fields: &BTreeMap<String, FieldValue>, key: &str) -> Opt
         Some(FieldValue::String(value)) => Some(value.clone()),
         _ => None,
     }
+}
+
+const DOCUMENT_FILE_RESOURCE_TYPE: &str = "core.document_file";
+
+fn targets_for_blob(targets: &[String], local_node_id: &str) -> Vec<String> {
+    targets
+        .iter()
+        .filter(|t| t.as_str() != local_node_id)
+        .cloned()
+        .collect()
 }
 
 /// Parses an `addon-package:<package_id>:<version>` blob id. `package_id` and

@@ -44,7 +44,7 @@ pub fn new_secret() -> Result<Zeroizing<String>> {
     let mut raw = Zeroizing::new([0u8; 30]);
     getrandom::fill(raw.as_mut()).map_err(|e| anyhow!("random: {e}"))?;
     Ok(Zeroizing::new(
-        base64::engine::general_purpose::STANDARD.encode(raw.as_ref()),
+        base64::engine::general_purpose::STANDARD.encode(&raw[..]),
     ))
 }
 

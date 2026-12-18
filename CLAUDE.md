@@ -1326,6 +1326,39 @@ primary action right-aligned via `.ps-toolbar-spacer`), a `.ps-table-footer` sum
 list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with the short id), and
 KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`.
 
+## Documents (DOCX / PPTX / XLSX / PDF)
+
+`tentaflow-core/src/documents/` writes files in-process on every platform (iOS and Android
+included): PDF and chart PNGs through Typst, XLSX through `rust_xlsxwriter`, DOCX and PPTX
+through our own OOXML writer over the client's .dotx/.potx (`ooxml.rs` owns the zip, content
+types and relationships). There is ONE format-neutral spec (`spec.rs`), and `parse` reports
+every problem with its path. Agents and LLM flow blocks write Markdown instead (`markdown.rs`),
+which becomes that same spec: an e4b Gemma broke the nesting of a three-row JSON table but
+writes Markdown reliably. Charts are a ```chart fence, KPIs a ```kpi fence. In a deck, `## `
+is a slide; in a workbook, a table is a sheet.
+
+- The look belongs to the organization: a brand kit per org plus purposes ("Raport",
+  "Prezentacja", ...), each with formats, instructions for the model and an optional template
+  per format. Only DOCX/PPTX take a template; XLSX and PDF take their look from the brand
+  kit alone. Brand kit, purposes, templates and their files replicate through the Sync Ledger
+  (`core.document_*`, file bytes as `document-file:<sha>` blobs routed to the row's targets).
+  Generated files are node-local (`generated_documents` + `<data>/documents/generated`).
+- Fonts travel inside DOCX and PPTX (`fonts::families_to_embed`: uploaded fonts after the
+  admin's license confirmation, the bundled default family only without a template). Word
+  reads them as ECMA-376 obfuscated TTF (`.odttf`), PowerPoint ONLY as Embedded OpenType in an
+  `application/x-fontdata` part (`fonts::eot`, uncompressed, TrueType outlines; a CFF font is
+  left out of a deck). One form in both files makes one of the two apps ignore the font.
+- A template is validated (`template_report`) BEFORE `put_file`; uploads are staged in
+  memory and committed by a second request, so a partial file never enters the replicated
+  store.
+- Generation is gated by the purpose's groups (empty = everyone). A run without a user may
+  use only open purposes. Template and brand editing is admin-only.
+- A chat answer gets its files through `ChatStreamEnd.documents` (looked up by user, session
+  and the turn's start time). A turn whose only output is a file is a valid answer.
+- Migration 233 appends `core.document_purposes` / `core.document_create` to the `general`
+  agent whatever its tool list looks like by then, ONCE per database, so a tool an admin
+  removes later is never put back.
+
 ## Compliance Core
 
 `tentaflow-core/src/compliance/` - shared core layer for GDPR/RODO, AI audit, retention, ROPA,

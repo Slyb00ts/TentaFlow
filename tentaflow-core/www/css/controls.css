@@ -8089,6 +8089,7 @@ tf-skeleton {
 .tf-avatar-ref__initials { font-weight: 600; }
 
 .tf-tag { display: inline-flex; align-items: center; padding: 0.1em 0.5em; border-radius: var(--tf-radius-sm, 0.25rem); font-weight: 500; line-height: 1.3; }
+.tf-tag .tf-chip-icon { width: 1.1em; height: 1.1em; margin-right: 0.3em; flex-shrink: 0; }
 .tf-tag--size-xs { font-size: 0.7em; }
 .tf-tag--size-sm { font-size: 0.8em; }
 .tf-tag--size-md { font-size: 0.9em; }

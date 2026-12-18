@@ -26,6 +26,7 @@ import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
+import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 
 const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
 // The seeded "Default Chat" flow (db/seed.rs) - the same id on every node.
@@ -48,6 +49,8 @@ const USER_BUBBLE_MAX = 640;
 const USER_BUBBLE_PADDING_PX = 28;
 const FENCE_HEADER_PX = 30;
 const THINK_COLLAPSED_PX = 40;
+// One generated-file card under an answer (name, size line, buttons, gap).
+const DOCUMENT_CARD_PX = 72;
 
 let conversations = [];
 let activeConvId = null;
@@ -303,6 +306,29 @@ function attachmentChips(msg) {
   return `<div class="chat-msg__files">${chips}</div>`;
 }
 
+// Files the answer created (core.document_create), one card each.
+function documentCards(msg) {
+  if (!msg.documents?.length) return '';
+  const cards = msg.documents.map((d, i) => {
+    const sub = [formatSize(d.sizeBytes, lang()), d.purposeName].filter(Boolean).join(' · ');
+    const open = d.format === 'pdf'
+      ? `<tf-button variant="secondary" size="sm" icon="eye" data-act="doc-open" data-doc="${i}">${escapeHtml(t('doc_open'))}</tf-button>`
+      : '';
+    return `
+      <div class="chat-doc">
+        <div class="chat-doc__info">
+          <div class="chat-doc__name">${formatTag(d.format)}<span>${escapeHtml(d.fileName)}</span></div>
+          <div class="chat-doc__sub">${escapeHtml(sub)}</div>
+        </div>
+        <div class="chat-doc__btns">
+          <tf-button variant="primary" size="sm" icon="download" data-act="doc-download" data-doc="${i}">${escapeHtml(t('doc_download'))}</tf-button>
+          ${open}
+        </div>
+      </div>`;
+  }).join('');
+  return `<div class="chat-docs">${cards}</div>`;
+}
+
 function metaChips(msg) {
   const p = msg.perf || {};
   const chips = [];
@@ -395,6 +421,7 @@ function renderMessage(index, msg) {
         <div class="chat-msg__who">${whoLine(msg)}</div>
         <div class="chat-msg__txt">${bodyWithCaret}</div>
         ${waiting}
+        ${streaming ? '' : documentCards(msg)}
         ${msg.failed ? failureBox(msg) : ''}
         ${streaming || (!chips && !acts) ? '' : `<div class="chat-msg__meta">${chips}${acts}</div>`}
       </div>
@@ -436,6 +463,7 @@ function itemHeight(msg) {
     maxWidth: Math.max(80, bubbleMax),
     lineHeight: getDefaultLineHeight(),
   });
+  if (!isUser) extra += (msg.documents?.length || 0) * DOCUMENT_CARD_PX;
   const chrome = isUser ? 22 + 24 : 22 + 44;
   // + the 20px gap that is real padding-bottom on .vlist-item.
   return Math.max(64, txt + extra + chrome + 20);
@@ -870,7 +898,15 @@ function runTextTurn(conv, userMsg, assistantMsg) {
           assistantMsg.text = end.text;
           tn.fresh = false;
         }
-        if (tn.fresh) {
+        if (Array.isArray(end?.documents) && end.documents.length) {
+          assistantMsg.documents = end.documents.map((d) => ({
+            id: d.id, fileName: d.fileName, format: d.format, title: d.title,
+            sizeBytes: Number(d.sizeBytes) || 0, purposeName: d.purposeName || '',
+          }));
+        }
+        // A small model may end its turn right after creating a file: the file
+        // is the answer then, not an empty one.
+        if (tn.fresh && !assistantMsg.documents?.length) {
           emptyAnswer(tn);
           return;
         }
@@ -1156,6 +1192,13 @@ function onBodyClick(e) {
   const msgId = Number(act.closest('.chat-msg')?.dataset.msgId);
   const msg = activeConv()?.messages.find((m) => m.id === msgId);
   if (!msg) return;
+  if (act.dataset.act === 'doc-download' || act.dataset.act === 'doc-open') {
+    const doc = msg.documents?.[Number(act.dataset.doc)];
+    if (!doc) return;
+    const run = act.dataset.act === 'doc-open' ? openGeneratedPdf : downloadGenerated;
+    run(doc).catch((err) => toast(t('doc_failed', { message: err.message }), 'error'));
+    return;
+  }
   if (act.dataset.act === 'copy') copyText(msg.text || '');
   else if (act.dataset.act === 'regenerate' || act.dataset.act === 'resume') regenerate(msg.id);
 }

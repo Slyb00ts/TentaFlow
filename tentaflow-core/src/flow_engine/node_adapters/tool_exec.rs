@@ -664,6 +664,112 @@ impl ToolExecNodeAdapter {
             .unwrap_or(false)
     }
 
+    /// True for `core.document_purposes` / `core.document_create`.
+    fn is_document(name: &str) -> bool {
+        CoreToolName::from_public_name(name)
+            .map(|c| c.is_document())
+            .unwrap_or(false)
+    }
+
+    /// Runs one document builtin as the run's user: purposes are filtered by
+    /// the user's groups on every call, and a created file is recorded under
+    /// the run's conversation so the chat shows it below the answer.
+    async fn run_document_call(
+        db: &crate::db::DbPool,
+        ctx: &ExecutionContext,
+        principal: &AgentPrincipal,
+        envelope: &FlowEnvelope,
+        call: &LlmToolCall,
+    ) -> ToolCallResult {
+        use crate::documents::service;
+        let Some(user_id) = principal.user_id().map(str::to_string) else {
+            return error_result(
+                call,
+                format!("tool '{}' requires a user identity", call.name),
+            );
+        };
+        let org_id = ctx
+            .org_id
+            .clone()
+            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
+        let caller = service::Caller {
+            org_id: &org_id,
+            user_id: Some(&user_id),
+            is_admin: false,
+        };
+        let ok = |content: Value| ToolCallResult {
+            tool_call_id: call.id.clone(),
+            name: call.name.clone(),
+            content: content.to_string(),
+            success: true,
+        };
+        if CoreToolName::from_public_name(&call.name) == Some(CoreToolName::DocumentPurposes) {
+            return match service::purposes_for(db, &caller) {
+                Ok(purposes) => ok(serde_json::json!({
+                    "purposes": purposes
+                        .iter()
+                        .map(|p| serde_json::json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "description": p.description,
+                            "formats": p.formats.iter().map(|f| f.as_str()).collect::<Vec<_>>(),
+                            "instructions": p.instructions,
+                        }))
+                        .collect::<Vec<_>>()
+                })),
+                Err(e) => error_result(call, format!("document purposes: {e:#}")),
+            };
+        }
+        let args: Value = match serde_json::from_str(&call.arguments) {
+            Ok(v) => v,
+            Err(e) => return error_result(call, format!("invalid arguments JSON: {e}")),
+        };
+        let text = |key: &str| args.get(key).and_then(Value::as_str);
+        let (Some(purpose), Some(format)) = (text("purpose"), text("format")) else {
+            return error_result(call, "`purpose` and `format` are required".to_string());
+        };
+        let Some(content) = text("content").filter(|c| !c.trim().is_empty()) else {
+            return error_result(
+                call,
+                "`content` is required: the whole document written as Markdown".to_string(),
+            );
+        };
+        let session = envelope
+            .meta
+            .get(super::conversation_history::CONVERSATION_META_KEY)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| ctx.session_id.clone());
+        let request = service::Request {
+            purpose,
+            format,
+            file_name: text("file_name"),
+            content: service::Content::Markdown {
+                text: content,
+                title: text("title"),
+                subtitle: text("subtitle"),
+            },
+            source: "chat",
+            session_id: session.as_deref(),
+        };
+        match service::generate(db, &caller, &request).await {
+            Ok(doc) => ok(serde_json::json!({
+                "created": true,
+                "document_id": doc.id,
+                "file_name": doc.file_name,
+                "format": doc.format.as_str(),
+                "size_bytes": doc.size_bytes,
+                "note": "The file is attached to your answer for the user to download."
+            })),
+            Err(service::GenerateError::Internal(e)) => {
+                tracing::warn!(error = %format!("{e:#}"), "document_create failed");
+                error_result(call, "the document could not be saved on this node".to_string())
+            }
+            Err(e) => error_result(call, e.to_string()),
+        }
+    }
+
     /// True for `core.task_complete` - the sink of a process agent step.
     fn is_process_sink(name: &str) -> bool {
         CoreToolName::from_public_name(name)
@@ -1802,6 +1908,8 @@ impl ToolExecNodeAdapter {
             Self::run_knowledge_call(ctx, principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
             Self::run_case_save_call(ctx, &principal, envelope, call).await
+        } else if Self::is_document(&call.name) {
+            Self::run_document_call(service.db(), ctx, principal, envelope, call).await
         } else if Self::is_code_studio(&call.name) {
             Self::run_code_studio_call(
                 &service,

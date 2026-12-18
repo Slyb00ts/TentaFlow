@@ -53,6 +53,10 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::PiiRule
             | CoreSyncResourceKind::SttCorrection
             | CoreSyncResourceKind::TtsReadingRule
+            | CoreSyncResourceKind::DocumentFile
+            | CoreSyncResourceKind::DocumentBrandKit
+            | CoreSyncResourceKind::DocumentPurpose
+            | CoreSyncResourceKind::DocumentTemplate
             | CoreSyncResourceKind::ComplianceDataCategory
             | CoreSyncResourceKind::ComplianceProcessingActivity
             | CoreSyncResourceKind::ComplianceLegalBasis
@@ -298,6 +302,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::PiiRule => apply_pii_rule(&tx, operation)?,
         CoreSyncResourceKind::SttCorrection => apply_stt_correction(&tx, operation)?,
         CoreSyncResourceKind::TtsReadingRule => apply_tts_reading_rule(&tx, operation)?,
+        CoreSyncResourceKind::DocumentFile => apply_document_file(&tx, operation)?,
+        CoreSyncResourceKind::DocumentBrandKit => apply_document_brand_kit(&tx, operation)?,
+        CoreSyncResourceKind::DocumentPurpose => apply_document_purpose(&tx, operation)?,
+        CoreSyncResourceKind::DocumentTemplate => apply_document_template(&tx, operation)?,
         CoreSyncResourceKind::ComplianceDataCategory => {
             apply_compliance_data_category(&tx, operation)?
         }
@@ -3001,6 +3009,159 @@ fn apply_tts_reading_rule(
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM tts_cleaning_rules WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(sql_error),
+    }
+}
+
+/// Apply a replicated document file row (template, font or logo). The row is
+/// content-addressed, so an insert never changes an existing one; its bytes
+/// arrive separately as `core.blob` chunks under the same hash.
+fn apply_document_file(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let sha = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO document_files (sha256, org_id, kind, file_name, mime, size_bytes, created_by) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT(sha256) DO UPDATE SET kind = excluded.kind, file_name = excluded.file_name, \
+                 mime = excluded.mime, size_bytes = excluded.size_bytes",
+                rusqlite::params![
+                    sha,
+                    field_string_or(operation, "org_id", &operation.body.org_id)?,
+                    field_string(operation, "kind")?,
+                    field_string(operation, "file_name")?,
+                    field_string(operation, "mime")?,
+                    field_i64_or(operation, "size_bytes", 0)?,
+                    field_optional_string(operation, "created_by")?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM document_files WHERE sha256 = ?1",
+                rusqlite::params![sha],
+            )
+            .map_err(sql_error),
+    }
+}
+
+/// Apply a replicated brand kit, keyed by its organization.
+fn apply_document_brand_kit(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let org_id = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO document_brand_kits (org_id, kit_json, updated_at, updated_by) \
+                 VALUES (?1, ?2, datetime('now'), ?3) \
+                 ON CONFLICT(org_id) DO UPDATE SET kit_json = excluded.kit_json, \
+                 updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                rusqlite::params![
+                    org_id,
+                    field_string(operation, "kit_json")?,
+                    field_optional_string(operation, "updated_by")?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM document_brand_kits WHERE org_id = ?1",
+                rusqlite::params![org_id],
+            )
+            .map_err(sql_error),
+    }
+}
+
+/// Apply a replicated document purpose: a full-row upsert keyed on `id`. The
+/// default purposes carry the same id on every node, so an edit lands on the
+/// receiver's own copy.
+fn apply_document_purpose(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO document_purposes \
+                 (id, org_id, name, description, instructions, skill_name, formats_json, group_ids_json, \
+                  enabled, sort_order, updated_at, updated_by) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'), ?11) \
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, \
+                 instructions = excluded.instructions, skill_name = excluded.skill_name, \
+                 formats_json = excluded.formats_json, group_ids_json = excluded.group_ids_json, \
+                 enabled = excluded.enabled, sort_order = excluded.sort_order, \
+                 updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                rusqlite::params![
+                    id,
+                    field_string_or(operation, "org_id", &operation.body.org_id)?,
+                    field_string(operation, "name")?,
+                    field_string_or(operation, "description", "")?,
+                    field_string_or(operation, "instructions", "")?,
+                    field_optional_string(operation, "skill_name")?,
+                    field_string_or(operation, "formats_json", "[]")?,
+                    field_string_or(operation, "group_ids_json", "[]")?,
+                    field_bool_or(operation, "enabled", true)?,
+                    field_i64_or(operation, "sort_order", 0)?,
+                    field_optional_string(operation, "updated_by")?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => {
+            // Templates of a deleted purpose replicate their own deletes, but a
+            // receiver that missed one must not keep a template of nothing.
+            tx.execute(
+                "DELETE FROM document_templates WHERE purpose_id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(sql_error)?;
+            tx.execute(
+                "DELETE FROM document_purposes WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(sql_error)
+        }
+    }
+}
+
+/// Apply a replicated template version, keyed on `id`.
+fn apply_document_template(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO document_templates \
+                 (id, org_id, purpose_id, format, version, file_sha256, file_name, layout_map_json, uploaded_by) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                 ON CONFLICT(id) DO UPDATE SET purpose_id = excluded.purpose_id, format = excluded.format, \
+                 version = excluded.version, file_sha256 = excluded.file_sha256, \
+                 file_name = excluded.file_name, layout_map_json = excluded.layout_map_json",
+                rusqlite::params![
+                    id,
+                    field_string_or(operation, "org_id", &operation.body.org_id)?,
+                    field_string(operation, "purpose_id")?,
+                    field_string(operation, "format")?,
+                    field_i64_or(operation, "version", 1)?,
+                    field_string(operation, "file_sha256")?,
+                    field_string(operation, "file_name")?,
+                    field_string_or(operation, "layout_map_json", "{}")?,
+                    field_optional_string(operation, "uploaded_by")?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM document_templates WHERE id = ?1",
                 rusqlite::params![id],
             )
             .map_err(sql_error),

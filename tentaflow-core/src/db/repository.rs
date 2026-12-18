@@ -6397,6 +6397,9 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     emitted += 1;
                 }
             }
+            K::DocumentFile | K::DocumentBrandKit | K::DocumentPurpose | K::DocumentTemplate => {
+                emitted += crate::documents::store::reseed(&tx, descriptor.kind)?;
+            }
             K::ComplianceDataCategory => {
                 let mut stmt = tx.prepare(
                     "SELECT category_id, org_id, slug, name_translations, description_translations, \

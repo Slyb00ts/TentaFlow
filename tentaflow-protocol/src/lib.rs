@@ -46,6 +46,7 @@ pub mod storage;
 pub mod stream;
 pub mod tentanas;
 pub mod tentavm;
+pub mod documents;
 pub mod text_rules;
 pub mod tentaquant;
 pub mod token_usage;
@@ -865,6 +866,11 @@ pub use model_conversion::{
 pub use model_metrics::{
     ModelMetricsFilterWire, ModelMetricsPayload, ModelMetricsRowWire, ModelNodeServiceRowWire,
     ModelPricingWire,
+};
+pub use documents::{
+    BrandColors, BrandFont, BrandKit, BrandLogo, DocumentPurpose, DocumentTemplate,
+    DocumentsPayload, FieldIssue, GeneratedDocument, GroupRef, LayoutBox, PptxLayout,
+    TemplateCheck, TemplateReport, UploadKind,
 };
 pub use text_rules::{
     PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,
