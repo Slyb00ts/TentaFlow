@@ -4537,7 +4537,10 @@ async fn a_write_held_across_a_lost_and_regained_leadership_is_never_acknowledge
         );
     }
     shutdown_all(&nodes);
+    // Both say the outcome is not known; the first one names the records that
+    // reached the log before the wait ran out.
     match outcome {
+        Err(BusServiceError::AckTimeout { .. }) => {}
         Err(BusServiceError::PartialPublish { source, .. })
             if matches!(*source, BusServiceError::AckTimeout { .. }) => {}
         other => panic!("X must end uncertain, never acknowledged: {other:?}"),
