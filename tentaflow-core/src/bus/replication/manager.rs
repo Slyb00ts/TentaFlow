@@ -6247,7 +6247,7 @@ impl ReplicationCoordinator for ReplicationManager {
             .filter(|e| e.assignment.replicas.iter().any(|r| r == node_id))
             .map(|e| e.key().clone())
             .collect();
-        let _serial = self.reconfiguring.lock();
+        let _serial = seam::lock(&self.reconfiguring);
         let mut touched = 0u32;
         for key in keys {
             let Some(mut assignment) = self.current_row(&key) else {
@@ -6389,7 +6389,7 @@ impl ReplicationCoordinator for ReplicationManager {
             })
             .map(|e| e.key().clone())
             .collect();
-        let _serial = self.reconfiguring.lock();
+        let _serial = seam::lock(&self.reconfiguring);
         let mut touched = 0u32;
         for key in keys {
             let Some(assignment) = self.current_row(&key) else {
@@ -6426,7 +6426,7 @@ impl ReplicationCoordinator for ReplicationManager {
         replicas: &[String],
     ) -> Result<u32, ReplError> {
         let key: PartitionKey = (org.to_string(), topic.to_string(), partition);
-        let _serial = self.reconfiguring.lock();
+        let _serial = seam::lock(&self.reconfiguring);
         let Some(assignment) = self.current_row(&key) else {
             return Err(ReplError::NoAssignment {
                 topic: topic.to_string(),
@@ -6579,7 +6579,7 @@ impl ReplicationCoordinator for ReplicationManager {
         order: &[String],
     ) -> Result<Option<u32>, ReplError> {
         let key: PartitionKey = (org.to_string(), topic.to_string(), partition);
-        let _serial = self.reconfiguring.lock();
+        let _serial = seam::lock(&self.reconfiguring);
         let Some(mut assignment) = self.current_row(&key) else {
             return Ok(None);
         };
@@ -7096,14 +7096,16 @@ impl ReplicationManager {
         // reconfiguration that is waiting for the ledger.
         let _serial = match (dry_run, deadline) {
             (true, _) => None,
-            (false, None) => Some(self.reconfiguring.lock()),
-            (false, Some(d)) => Some(self.reconfiguring.try_lock_until(d.into_std()).ok_or_else(
-                || ReplError::TransferTargetBehind {
-                    topic: topic.to_string(),
-                    partition,
-                    node_id: target.to_string(),
-                },
-            )?),
+            (false, None) => Some(seam::lock(&self.reconfiguring)),
+            (false, Some(d)) => {
+                Some(seam::try_lock_until(&self.reconfiguring, d).ok_or_else(|| {
+                    ReplError::TransferTargetBehind {
+                        topic: topic.to_string(),
+                        partition,
+                        node_id: target.to_string(),
+                    }
+                })?)
+            }
         };
         let assignment = self
             .current_row(key)

@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use parking_lot::{Condvar, MutexGuard};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -62,6 +62,35 @@ pub(crate) fn wait_until<T>(
         return Instant::now() < deadline;
     }
     !changed.wait_until(guard, deadline.into_std()).timed_out()
+}
+
+/// `Mutex::lock`, for a mutex held across one of the waits here.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    #[cfg(test)]
+    if let Some(machine) = simulated::current() {
+        loop {
+            if let Some(guard) = mutex.try_lock() {
+                return guard;
+            }
+            machine.sleep(simulated::POLL);
+        }
+    }
+    mutex.lock()
+}
+
+/// `Mutex::try_lock_until`, for a mutex held across one of the waits here.
+pub(crate) fn try_lock_until<T>(mutex: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
+    #[cfg(test)]
+    if let Some(machine) = simulated::current() {
+        loop {
+            let guard = mutex.try_lock();
+            if guard.is_some() || Instant::now() >= deadline {
+                return guard;
+            }
+            machine.sleep(simulated::POLL);
+        }
+    }
+    mutex.try_lock_until(deadline.into_std())
 }
 
 /// Receives the one value a task sends to a thread that may block; `None` when

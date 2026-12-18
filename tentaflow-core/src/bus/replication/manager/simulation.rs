@@ -1257,6 +1257,29 @@ fn run_seed(seed: u64, stores: &FollowerStores) -> Outcome {
     outcome
 }
 
+/// A seed takes a fraction of a second; one that blocks a thread of its own for
+/// real stops the virtual clock and never ends. Names it, past the harness,
+/// which shows nothing of a test that does not end.
+fn abort_on_a_hang(
+    running: &Mutex<BTreeMap<u64, std::time::Instant>>,
+    all_done: std::sync::mpsc::Receiver<()>,
+) {
+    use std::io::Write;
+    use std::sync::mpsc::RecvTimeoutError;
+    const LIMIT: Duration = Duration::from_secs(120);
+    while all_done.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout) {
+        let hung = running
+            .lock()
+            .iter()
+            .find(|(_, since)| since.elapsed() > LIMIT)
+            .map(|(seed, _)| *seed);
+        if let Some(seed) = hung {
+            let _ = writeln!(std::io::stderr(), "seed {seed} hangs");
+            std::process::abort();
+        }
+    }
+}
+
 /// Runs `count` seeds from `first` on, several at a time, and fails on the
 /// broken ones with their traces.
 fn run_seeds(first: u64, count: u64) {
@@ -1268,31 +1291,40 @@ fn run_seeds(first: u64, count: u64) {
     let failed: Mutex<Vec<(u64, Outcome)>> = Mutex::default();
     let (acknowledged, epochs, grown) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let threads = std::thread::available_parallelism().map_or(2, |cores| cores.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| loop {
-                let seed = next.fetch_add(1, Ordering::SeqCst);
-                if seed >= first + count {
-                    return;
-                }
-                let outcome = run_seed(seed, &stores);
-                acknowledged.fetch_add(outcome.acknowledged as u64, Ordering::SeqCst);
-                epochs.fetch_add(outcome.epochs as u64, Ordering::SeqCst);
-                grown.fetch_add(u64::from(outcome.grew), Ordering::SeqCst);
-                if let Some(what) = &outcome.broken {
-                    eprintln!("seed {seed}: {what}");
-                    failed.lock().push((seed, outcome));
-                }
-                let done = seed - first + 1;
-                if done % 5_000 == 0 {
-                    eprintln!(
-                        "{done} seeds in {:?}, {} broken",
-                        started.elapsed(),
-                        failed.lock().len()
-                    );
-                }
-            });
-        }
+    let running: Mutex<BTreeMap<u64, std::time::Instant>> = Mutex::default();
+    std::thread::scope(|watch| {
+        let (at_work, all_done) = std::sync::mpsc::channel::<()>();
+        let running = &running;
+        watch.spawn(move || abort_on_a_hang(running, all_done));
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    let seed = next.fetch_add(1, Ordering::SeqCst);
+                    if seed >= first + count {
+                        return;
+                    }
+                    running.lock().insert(seed, std::time::Instant::now());
+                    let outcome = run_seed(seed, &stores);
+                    running.lock().remove(&seed);
+                    acknowledged.fetch_add(outcome.acknowledged as u64, Ordering::SeqCst);
+                    epochs.fetch_add(outcome.epochs as u64, Ordering::SeqCst);
+                    grown.fetch_add(u64::from(outcome.grew), Ordering::SeqCst);
+                    if let Some(what) = &outcome.broken {
+                        eprintln!("seed {seed}: {what}");
+                        failed.lock().push((seed, outcome));
+                    }
+                    let done = seed - first + 1;
+                    if done % 5_000 == 0 {
+                        eprintln!(
+                            "{done} seeds in {:?}, {} broken",
+                            started.elapsed(),
+                            failed.lock().len()
+                        );
+                    }
+                });
+            }
+        });
+        drop(at_work);
     });
     eprintln!(
         "{count} seeds from {first} in {:?}: {} writes acknowledged over {} epochs, {} sets grown",
