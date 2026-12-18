@@ -1,0 +1,495 @@
+//! Who may do what, and why, against an instance that runs.
+
+use std::collections::BTreeMap;
+
+use tentaflow_protocol::s3::{S3Right, S3SharedBucket};
+use tentaflow_s3::sign::Unsigned;
+
+use super::live::{why, Live};
+use super::tests::{host, their_bucket};
+use super::*;
+
+const B: &str = "wyniki";
+const DATA: [&str; 2] = ["s3.read", "s3.write"];
+
+impl Live {
+    fn rights(
+        &self,
+        asks: &str,
+        subject: (&str, &str),
+    ) -> Result<BTreeMap<String, S3Right>, ProtocolError> {
+        let asked = self.ask(
+            asks,
+            S3Payload::BucketRightsRequest {
+                instance_id: self.inst.clone(),
+                bucket: B.into(),
+                subject_type: subject.0.into(),
+                subject_id: subject.1.into(),
+            },
+        )?;
+        match asked {
+            S3Payload::BucketRightsResponse { rights, .. } => {
+                Ok(rights.into_iter().map(|r| (r.action.clone(), r)).collect())
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn shared(&self, user: &str) -> Vec<S3SharedBucket> {
+        let asked = self.ask(
+            user,
+            S3Payload::SharedBucketListRequest {
+                instance_id: self.inst.clone(),
+            },
+        );
+        match asked.unwrap() {
+            S3Payload::SharedBucketListResponse { buckets, .. } => buckets,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn statement(effect: &str, who: &str, action: &str, resource: &str, condition: &str) -> String {
+    format!(
+        r#"{{"Effect":"{effect}","Principal":{who},"Action":{action},
+            "Resource":"arn:aws:s3:::{resource}"{condition}}}"#
+    )
+}
+
+/// The answer to "what may they do" is what the S3 API then lets them do, in
+/// the bucket and in each folder the answer names; and it says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rights_told_are_the_rights_the_s3_api_gives() {
+    let l = Live::start("told");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    l.bucket(B, &owner, true).await;
+    let group = repository::create_group(&l.state.db, "lekarze", "").unwrap();
+    let reader = l.user("reader", &DATA);
+    let in_group = l.user("in-group", &DATA);
+    let denied = l.user("denied", &DATA);
+    let by_policy = l.user("by-policy", &DATA);
+    let no_role = l.user("no-role", &["s3.read"]);
+    let nobody = l.user("nobody", &DATA);
+    l.acl(B, ("user", &reader), "read", "allow");
+    for u in [&in_group, &denied] {
+        repository::add_user_to_group(&l.state.db, &group, u).unwrap();
+    }
+    for action in ["read", "write"] {
+        l.acl(B, ("group", &group), action, "allow");
+        l.acl(B, ("user", &denied), action, "deny");
+        l.acl(B, ("user", &no_role), action, "allow");
+    }
+    let policy_user = r#"{"AWS":"arn:aws:iam::org-1:user/by-policy"}"#;
+    let policy = [
+        statement(
+            "Allow",
+            policy_user,
+            r#""s3:ListBucket""#,
+            B,
+            r#","Condition":{"StringLike":{"s3:prefix":"eksport/*"}}"#,
+        ),
+        statement(
+            "Allow",
+            policy_user,
+            r#""s3:GetObject""#,
+            &format!("{B}/eksport/*"),
+            "",
+        ),
+        statement(
+            "Deny",
+            r#""*""#,
+            r#""s3:PutObject""#,
+            &format!("{B}/zamkniete/*"),
+            "",
+        ),
+    ]
+    .join(",");
+    let policy = format!(r#"{{"Version":"2012-10-17","Statement":[{policy}]}}"#);
+    l.run()
+        .engine
+        .put_bucket_policy(B, Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    let owner_key = l.key(&owner);
+    for folder in ["a", "eksport", "zamkniete"] {
+        let key = format!("{folder}/f");
+        let call = Unsigned {
+            method: "PUT",
+            bucket: B,
+            key: Some(&key),
+            ..Default::default()
+        };
+        assert_eq!(
+            l.s3(&owner_key, call, b"x").await.ok(),
+            folder != "zamkniete",
+            "{folder}"
+        );
+    }
+
+    type Told<'a> = (bool, &'a str, &'a [&'a str], &'a [&'a str]);
+    let people: [(&str, &String, Told, Told); 7] = [
+        (
+            "owner",
+            &owner,
+            (true, "owner", &[], &[]),
+            (true, "owner", &[], &["zamkniete/"]),
+        ),
+        (
+            "reader",
+            &reader,
+            (true, "acl", &[], &[]),
+            (false, "no_grant", &[], &[]),
+        ),
+        (
+            "in group",
+            &in_group,
+            (true, "acl", &[], &[]),
+            (true, "acl", &[], &["zamkniete/"]),
+        ),
+        (
+            "denied",
+            &denied,
+            (false, "acl_deny", &[], &[]),
+            (false, "acl_deny", &[], &[]),
+        ),
+        (
+            "by policy",
+            &by_policy,
+            (false, "no_grant", &["eksport/"], &[]),
+            (false, "no_grant", &[], &[]),
+        ),
+        (
+            "no role",
+            &no_role,
+            (true, "acl", &[], &[]),
+            (false, "role", &[], &[]),
+        ),
+        (
+            "nobody",
+            &nobody,
+            (false, "no_grant", &[], &[]),
+            (false, "no_grant", &[], &[]),
+        ),
+    ];
+    for (name, user, read, write) in people {
+        let told = l.rights(user, ("me", "")).unwrap();
+        // Whoever administers the bucket is told the same about them.
+        assert_eq!(l.rights(&owner, ("user", user)).unwrap(), told, "{name}");
+        for (action, want) in [("read", read), ("write", write)] {
+            let r = &told[action];
+            assert_eq!(
+                (r.allowed, r.reason.code.as_str()),
+                (want.0, want.1),
+                "{name} {action}: {r:?}"
+            );
+            assert_eq!(r.folders, want.2, "{name} {action}");
+            assert_eq!(r.except, want.3, "{name} {action}");
+        }
+        // And it is what happens.
+        let key = l.key(user);
+        for folder in ["a/", "eksport/", "zamkniete/"] {
+            let here = |r: &S3Right| {
+                r.folders.iter().any(|f| f == folder)
+                    || (r.allowed && !r.except.iter().any(|f| f == folder))
+            };
+            let file = format!("{folder}f");
+            let prefix = [
+                ("list-type".to_string(), "2".to_string()),
+                ("prefix".into(), folder.into()),
+            ];
+            let list = Unsigned {
+                method: "GET",
+                bucket: B,
+                query: prefix.to_vec(),
+                ..Default::default()
+            };
+            let listed = l.s3(&key, list, b"").await.status;
+            assert_eq!(
+                listed == 200,
+                here(&told["read"]),
+                "{name} {folder}: {listed}"
+            );
+            for (method, action) in [("GET", "read"), ("PUT", "write")] {
+                let call = Unsigned {
+                    method,
+                    bucket: B,
+                    key: Some(&file),
+                    ..Default::default()
+                };
+                let got = l.s3(&key, call, b"x").await.status;
+                // A folder nobody could write to holds nothing to read.
+                let passed = got == 200 || (method == "GET" && got == 404);
+                assert_eq!(passed, here(&told[action]), "{name} {method} {file}: {got}");
+            }
+        }
+    }
+
+    // The reasons carry what the sentence needs.
+    let in_group = l.rights(&in_group, ("me", "")).unwrap();
+    assert_eq!(in_group["read"].reason.params["via"], "group");
+    assert_eq!(in_group["read"].reason.params["group"], "lekarze");
+    assert_eq!(in_group["settings"].reason.params["permission"], "s3.keys");
+    let own = l.rights(&owner, ("me", "")).unwrap();
+    assert!(own["settings"].allowed && own["remove_legal_hold"].allowed);
+    let bypass = &own["bypass_governance"];
+    assert!(!bypass.allowed && !own["delete_compliance"].allowed);
+    assert_eq!(
+        (
+            bypass.reason.code.as_str(),
+            bypass.reason.params["permission"].as_str()
+        ),
+        ("role", "s3.admin")
+    );
+    // Somebody else's rights are the administrators' business, and whoever is
+    // not one is not told whether the bucket is there.
+    assert_eq!(why(l.rights(&nobody, ("user", &owner))), "role");
+    let keyed = l.user("keyed", &["s3.read", "s3.keys"]);
+    assert_eq!(why(l.rights(&keyed, ("user", &owner))), "not_administrator");
+
+    // A disabled key keeps its rights and is told not to work.
+    let (akid, _) = l.key(&reader);
+    let usable = || {
+        let asked = l.ask(
+            &reader,
+            S3Payload::BucketRightsRequest {
+                instance_id: l.inst.clone(),
+                bucket: B.into(),
+                subject_type: "key".into(),
+                subject_id: akid.clone(),
+            },
+        );
+        match asked.unwrap() {
+            S3Payload::BucketRightsResponse { usable, rights, .. } => {
+                assert!(rights[0].allowed);
+                usable
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(usable());
+    let mut row = repo::s3_key_get(&l.state.db, &akid).unwrap().unwrap();
+    row.status = "inactive".into();
+    repo::s3_key_update(&l.state.db, &row, "s3.key.disable", "", None, None).unwrap();
+    assert!(!usable());
+}
+
+/// A person sees their own buckets and those shared with them in any way,
+/// with what they may do there; no others, nor of another organization.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_sees_the_buckets_shared_with_them() {
+    let l = Live::start("shared");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let reader = l.user("reader", &["s3.read"]);
+    let group = repository::create_group(&l.state.db, "analitycy", "").unwrap();
+    repository::add_user_to_group(&l.state.db, &group, &reader).unwrap();
+    for name in ["by-acl", "by-group", "by-policy", "closed", "foreign"] {
+        l.bucket(name, &owner, false).await;
+    }
+    l.bucket("own", &reader, false).await;
+    l.acl("by-acl", ("user", &reader), "read", "allow");
+    l.acl("by-group", ("group", &group), "read", "allow");
+    l.acl("foreign", ("user", &reader), "read", "allow");
+    let policy = statement(
+        "Allow",
+        r#"{"AWS":"arn:aws:iam::org-1:user/reader"}"#,
+        r#"["s3:ListBucket","s3:GetObject"]"#,
+        "by-policy",
+        "",
+    )
+    .replace(
+        r#""arn:aws:s3:::by-policy""#,
+        r#"["arn:aws:s3:::by-policy","arn:aws:s3:::by-policy/gold/*"]"#,
+    );
+    let policy = format!(r#"{{"Version":"2012-10-17","Statement":[{policy}]}}"#);
+    l.run()
+        .engine
+        .put_bucket_policy("by-policy", Some(&policy), Some(&l.principal(&owner)))
+        .await
+        .unwrap();
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute_batch(
+            "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+             VALUES ('org-2', 'org-2', 'org-2', datetime('now')); \
+             UPDATE s3_buckets SET org_id = 'org-2' WHERE bucket = 'foreign';",
+        )
+        .unwrap();
+    let seen = l.shared(&reader);
+    let names: Vec<&str> = seen.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["by-acl", "by-group", "by-policy", "own"]);
+    let by = |name: &str| seen.iter().find(|b| b.name == name).unwrap();
+    assert!(by("own").mine && by("own").read.allowed);
+    assert_eq!(by("by-acl").owner_name.as_deref(), Some("owner"));
+    assert!(by("by-acl").read.allowed && !by("by-acl").write.allowed);
+    let gold = &by("by-policy").read;
+    assert_eq!(
+        (gold.allowed, gold.folders.as_slice()),
+        (false, ["gold/".to_string()].as_slice())
+    );
+    assert_eq!(
+        l.shared(&l.admin.clone()).len(),
+        0,
+        "administering is not using"
+    );
+}
+
+/// What a key may do in all buckets: its scope, its rights and the person
+/// behind it, as the S3 API weighs them. The caller's own keys, or any for an
+/// administrator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rights_of_a_key_in_every_bucket() {
+    let l = Live::start("keyrights");
+    let owner = l.user("owner", &["s3.read", "s3.write", "s3.keys"]);
+    let other = l.user("other", &DATA);
+    for name in ["bronze", "fhir", "gold"] {
+        l.bucket(name, &owner, false).await;
+    }
+    let scope = tentaflow_protocol::s3::S3KeyScope {
+        prefixes: vec!["fhir/".into(), "bronze/his/".into()],
+        ..Default::default()
+    };
+    let spec = tentaflow_protocol::s3::S3KeySpec {
+        kind: "user".into(),
+        name: "etl".into(),
+        project_id: None,
+        scope,
+        expires_at_ms: None,
+    };
+    let (row, _) = keys::create(
+        &l.state.db,
+        &l.state.settings_cipher,
+        &l.inst,
+        "org-1",
+        &spec,
+        Some(&owner),
+        &owner,
+        None,
+    )
+    .unwrap();
+    let ask = |user: &str| {
+        l.ask(
+            user,
+            S3Payload::KeyRightsRequest {
+                instance_id: l.inst.clone(),
+                access_key_ids: vec![row.access_key_id.clone()],
+            },
+        )
+    };
+    let S3Payload::KeyRightsResponse { keys, .. } = ask(&owner).unwrap() else {
+        panic!()
+    };
+    let told: Vec<_> = keys[0]
+        .buckets
+        .iter()
+        .map(|b| (b.bucket.as_str(), b.write.allowed, b.write.folders.clone()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("bronze", false, vec!["his/".to_string()]),
+            ("fhir", true, vec![])
+        ]
+    );
+    assert_eq!(keys[0].buckets[0].read.reason.code, "key_scope");
+    assert!(ask(&l.admin.clone()).is_ok());
+    assert_eq!(why(ask(&other)), "role");
+}
+
+/// A reader may know how to connect and which certificate to trust, and
+/// nothing else of the node; the file's private key stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reader_is_told_how_to_connect() {
+    let l = Live::start("connect");
+    let reader = l.user("reader", &["s3.read"]);
+    let stranger = l.user("stranger", &[]);
+    let overview = || S3Payload::InstanceOverviewRequest {
+        instance_id: l.inst.clone(),
+    };
+    let cert = |node: Option<String>| S3Payload::CertificateGetRequest {
+        instance_id: l.inst.clone(),
+        node_id: node,
+    };
+    let S3Payload::InstanceOverviewResponse { addresses, .. } = l.ask(&reader, overview()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(addresses.len(), 1);
+    assert!(addresses[0].running && addresses[0].url.starts_with("https://"));
+    let S3Payload::CertificateGetResponse {
+        pem,
+        sha256,
+        not_after_ms,
+        ..
+    } = l.ask(&reader, cert(None)).unwrap()
+    else {
+        panic!()
+    };
+    assert!(pem.starts_with("-----BEGIN CERTIFICATE-----") && !pem.contains("PRIVATE KEY"));
+    assert_eq!(sha256.len(), 64);
+    assert!(not_after_ms > chrono::Utc::now().timestamp_millis());
+    // A client that trusts exactly it connects.
+    let trusting = reqwest::Client::builder()
+        .tls_certs_only([reqwest::Certificate::from_pem(pem.as_bytes()).unwrap()])
+        .no_proxy()
+        .build()
+        .unwrap();
+    let url = format!("{}/", addresses[0].url.replace("[::1]", "localhost"));
+    assert_eq!(trusting.get(url).send().await.unwrap().status(), 403);
+    assert_eq!(
+        why(l.ask(&reader, cert(Some("node-x".into())))),
+        "no_such_node"
+    );
+    for p in [overview(), cert(None)] {
+        assert_eq!(why(l.ask(&stranger, p)), "role");
+    }
+}
+
+/// A node that does not answer is named to whoever knows a bucket on it; to
+/// others the list only says it may be incomplete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_absent_node_is_named_in_the_answer() {
+    let l = Live::start("away");
+    let reader = l.user("reader", &["s3.read"]);
+    host(&l.state, &l.inst, "node-x");
+    their_bucket(&l.state, &l.inst);
+    let ask = || {
+        let asked = l.ask(
+            &reader,
+            S3Payload::SharedBucketListRequest {
+                instance_id: l.inst.clone(),
+            },
+        );
+        match asked.unwrap() {
+            S3Payload::SharedBucketListResponse {
+                buckets,
+                away,
+                incomplete,
+                ..
+            } => {
+                assert!(buckets.is_empty());
+                let away: Vec<String> = away.into_iter().map(|n| n.node_id).collect();
+                (away, incomplete)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(ask(), (vec![], true));
+    l.acl("theirs", ("user", &reader), "read", "allow");
+    assert_eq!(ask(), (vec!["node-x".to_string()], false));
+    let rights = l.ask(
+        &reader,
+        S3Payload::BucketRightsRequest {
+            instance_id: l.inst.clone(),
+            bucket: "theirs".into(),
+            subject_type: "me".into(),
+            subject_id: String::new(),
+        },
+    );
+    let reason = rights.unwrap_err().reason.unwrap();
+    assert_eq!(
+        (reason.code.as_str(), reason.params["node"].as_str()),
+        ("node_unreachable", "node-x")
+    );
+}

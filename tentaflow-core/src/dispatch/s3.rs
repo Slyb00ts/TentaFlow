@@ -61,7 +61,16 @@
 // S3-7 console: the files of a bucket (`s3/objects.rs`) need any of
 // `s3.read`, `s3.write`, `s3.admin`; the rest is decided by the S3 service,
 // whose requests they are. Audit `s3.object.purge`, `s3.object.purge_done`,
-// `s3.object.refused`, `s3.link.create`, `s3.console_key.create`.
+// `s3.object.refused`, `s3.link.create`, `s3.console_key.create`. The same
+// gate has what a person may know about themselves: their rights, the buckets
+// shared with them, how to connect (`s3/rights.rs`). The settings of a bucket
+// and who may use it (`s3/settings.rs`) are its administrators'
+// (`require_bucket_admin`); so is every other message about one bucket, and
+// those that need `s3.admin` on top of that take it only for a bucket of the
+// caller's organization.
+//
+// What a screen says in a sentence travels as a reason with parameters
+// (`ProtocolError::because`); the English text is for the log.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
@@ -81,6 +90,9 @@ mod live;
 mod objects;
 #[cfg(test)]
 mod objects_tests;
+mod rights;
+#[cfg(test)]
+mod rights_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
@@ -771,23 +783,33 @@ fn require_bucket_admin(
     // (owner decision P18, review S3-6-3 W12): its owner, and a user with an
     // effective ACL `admin` on it. An ACL deny row stops both.
     let me = user_id(ctx)?;
-    let acl = |default_allow: bool| {
-        repository::resource_permissions::check_action(
-            &ctx.state.db,
-            repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(instance_id, &row.bucket_id),
-            "admin",
-            crate::auth::actor::ActorKind::User,
-            me,
-            default_allow,
-        )
-        .map_err(db_err)
-    };
+    let acl = |default_allow| bucket_acl_admin(ctx, instance_id, &row, me, default_allow);
     if acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?) {
         Ok(row)
     } else {
         Err(refused())
     }
+}
+
+/// What the access list says about a user administering the bucket;
+/// `default_allow` when it says nothing.
+fn bucket_acl_admin(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    row: &repo::DbS3Bucket,
+    user: &str,
+    default_allow: bool,
+) -> Result<bool, ProtocolError> {
+    repository::resource_permissions::check_action(
+        &ctx.state.db,
+        repo::S3_BUCKET_ACL_TYPE,
+        &repo::acl_resource_id(instance_id, &row.bucket_id),
+        "admin",
+        crate::auth::actor::ActorKind::User,
+        user,
+        default_allow,
+    )
+    .map_err(db_err)
 }
 
 /// `resource_permissions` subject of a grant: a key grant is stored for the
@@ -2495,6 +2517,11 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::BucketRightsRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::BucketConfigGetRequest {
             instance_id,
             bucket,
@@ -2577,8 +2604,24 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
         | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
+        P::BucketRightsRequest {
+            subject_type,
+            subject_id,
+            ..
+        } => rights::require_bucket_rights(ctx, instance_id, bucket, subject_type, subject_id),
         _ => require_instance_bucket(ctx, instance_id, bucket).map(|_| ()),
     }
+}
+
+fn require_host(ctx: &HandlerContext, instance_id: &str, node: &str) -> Result<(), ProtocolError> {
+    let hosts = repo::s3_instance_nodes(&ctx.state.db, instance_id).map_err(db_err)?;
+    if hosts.contains(node) {
+        return Ok(());
+    }
+    Err(
+        ProtocolError::bad_request(format!("node {node} is not a host of the instance"))
+            .because("no_such_node", [("node", node)]),
+    )
 }
 
 /// The host a new bucket is made on: the chosen one, or the one with the
@@ -2593,12 +2636,7 @@ fn new_bucket_node(
     let local = app::local_node_id();
     let node = match chosen {
         Some(node) => {
-            let hosts = repo::s3_instance_nodes(&ctx.state.db, instance_id).map_err(db_err)?;
-            if !hosts.contains(node) {
-                return Err(ProtocolError::bad_request(format!(
-                    "node {node} is not a host of the instance"
-                )));
-            }
+            require_host(ctx, instance_id, node)?;
             node.to_string()
         }
         None if !ctx.origin.is_local() => return Ok(None),
@@ -2646,6 +2684,14 @@ fn serving_node(
         P::SpaceCreateRequest { instance_id, spec } => {
             require(ctx, instance_id, "s3.admin")?;
             new_bucket_node(ctx, instance_id, &spec.name, spec.node_id.as_deref())
+        }
+        P::CertificateGetRequest {
+            instance_id,
+            node_id: Some(node),
+        } => {
+            objects::require_files(ctx, instance_id)?;
+            require_host(ctx, instance_id, node)?;
+            Ok((*node != app::local_node_id()).then(|| node.clone()))
         }
         _ => Ok(None),
     }
@@ -2830,6 +2876,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetRequest { instance_id, .. }
         | P::ObjectLegalHoldSetRequest { instance_id, .. }
         | P::ObjectTagsSetRequest { instance_id, .. }
+        | P::BucketRightsRequest { instance_id, .. }
+        | P::SharedBucketListRequest { instance_id, .. }
+        | P::KeyRightsRequest { instance_id, .. }
+        | P::InstanceOverviewRequest { instance_id, .. }
+        | P::CertificateGetRequest { instance_id, .. }
         | P::BucketConfigGetRequest { instance_id, .. }
         | P::BucketVersioningSetRequest { instance_id, .. }
         | P::BucketLockSetRequest { instance_id, .. }
@@ -2898,6 +2949,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::BucketRightsResponse { .. }
+        | P::SharedBucketListResponse { .. }
+        | P::KeyRightsResponse { .. }
+        | P::InstanceOverviewResponse { .. }
+        | P::CertificateGetResponse { .. }
         | P::BucketConfigGetResponse { .. }
         | P::BucketVersioningSetResponse { .. }
         | P::BucketLockSetResponse { .. }
@@ -3276,6 +3332,19 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             version_id,
             tags,
         } => objects::tags_set(ctx, instance_id, bucket, key, version_id.as_deref(), tags)?,
+        P::BucketRightsRequest {
+            instance_id,
+            bucket,
+            subject_type,
+            subject_id,
+        } => rights::of_bucket(ctx, instance_id, bucket, subject_type, subject_id)?,
+        P::SharedBucketListRequest { instance_id } => rights::shared_buckets(ctx, instance_id)?,
+        P::KeyRightsRequest {
+            instance_id,
+            access_key_ids,
+        } => rights::of_keys(ctx, instance_id, access_key_ids)?,
+        P::InstanceOverviewRequest { instance_id } => rights::overview(ctx, instance_id)?,
+        P::CertificateGetRequest { instance_id, .. } => rights::certificate(ctx, instance_id)?,
         P::BucketConfigGetRequest {
             instance_id,
             bucket,
@@ -3388,6 +3457,11 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::ObjectRetentionSetResponse { .. }
         | P::ObjectLegalHoldSetResponse { .. }
         | P::ObjectTagsSetResponse { .. }
+        | P::BucketRightsResponse { .. }
+        | P::SharedBucketListResponse { .. }
+        | P::KeyRightsResponse { .. }
+        | P::InstanceOverviewResponse { .. }
+        | P::CertificateGetResponse { .. }
         | P::BucketConfigGetResponse { .. }
         | P::BucketVersioningSetResponse { .. }
         | P::BucketLockSetResponse { .. }
@@ -3585,6 +3659,23 @@ s3_handler_entry!(
 s3_handler_entry!(
     "S3ObjectTagsSetRequest",
     "tentaflow_ws_handler_s3_object_tags_set"
+);
+s3_handler_entry!(
+    "S3BucketRightsRequest",
+    "tentaflow_ws_handler_s3_bucket_rights"
+);
+s3_handler_entry!(
+    "S3SharedBucketListRequest",
+    "tentaflow_ws_handler_s3_shared_bucket_list"
+);
+s3_handler_entry!("S3KeyRightsRequest", "tentaflow_ws_handler_s3_key_rights");
+s3_handler_entry!(
+    "S3InstanceOverviewRequest",
+    "tentaflow_ws_handler_s3_instance_overview"
+);
+s3_handler_entry!(
+    "S3CertificateGetRequest",
+    "tentaflow_ws_handler_s3_certificate_get"
 );
 s3_handler_entry!(
     "S3BucketConfigGetRequest",

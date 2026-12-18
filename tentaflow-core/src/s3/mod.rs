@@ -687,6 +687,45 @@ fn tls_paths(settings: &S3NodeSettings) -> Result<(PathBuf, PathBuf)> {
     }
 }
 
+/// The public half of the listener's certificate.
+pub struct Certificate {
+    pub pem: String,
+    pub sha256: String,
+    pub not_after_ms: i64,
+    pub self_signed: bool,
+}
+
+/// What the listener shows its clients. Only the certificates are taken from
+/// the file: the private key may be in it as well.
+pub fn certificate(settings: &S3NodeSettings) -> Result<Certificate> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let (path, _) = tls_paths(settings)?;
+    let file = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    let chain = rustls_pemfile::certs(&mut file.as_slice()).collect::<Result<Vec<_>, _>>()?;
+    let first = chain
+        .first()
+        .ok_or_else(|| anyhow!("{} holds no certificate", path.display()))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(first.as_ref())
+        .map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let mut pem = String::new();
+    for der in &chain {
+        let text = base64::engine::general_purpose::STANDARD.encode(der);
+        pem.push_str("-----BEGIN CERTIFICATE-----\n");
+        for line in text.as_bytes().chunks(64) {
+            pem.push_str(&String::from_utf8_lossy(line));
+            pem.push('\n');
+        }
+        pem.push_str("-----END CERTIFICATE-----\n");
+    }
+    Ok(Certificate {
+        pem,
+        sha256: hex::encode(Sha256::digest(first)),
+        not_after_ms: cert.validity().not_after.timestamp() * 1000,
+        self_signed: cert.subject() == cert.issuer(),
+    })
+}
+
 fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionChecker> {
     // Tests run side by side: the checker of the process is of whichever of
     // them made an addon manager last, with a database of its own.

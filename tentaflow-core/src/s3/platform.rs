@@ -233,6 +233,56 @@ fn is_listing(op: &str) -> bool {
     )
 }
 
+/// On what the caller's own rights rest, or what they fail on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ground {
+    /// Nobody's rights are in question: no bucket is named, it may be
+    /// created, or there is none (the engine answers NoSuchBucket).
+    NoBucket,
+    Owner,
+    /// An allow row of the bucket ACL.
+    Acl,
+    /// `s3.admin` in the bucket's organization, for removing a legal hold.
+    OrgAdmin,
+    /// No ACL row speaks of the caller: only the bucket policy may allow it.
+    NoGrant,
+    /// The key's scope leaves it out.
+    Scope,
+    /// The instance matrix lacks `s3.<action>`.
+    Role(&'static str),
+    AclDeny,
+    MayNotCreate,
+    /// Removing a legal hold: an ACL deny, a session, a program, or a person
+    /// who administers neither the bucket nor its organization.
+    HoldAclDeny,
+    Session,
+    NotAPerson,
+    NotAdministrator,
+}
+
+impl Ground {
+    /// `None` = refused.
+    pub fn grant(self) -> Option<Grant> {
+        match self {
+            Self::NoBucket | Self::Owner | Self::Acl | Self::OrgAdmin => Some(Grant::Allowed),
+            Self::NoGrant => Some(Grant::NeedsPolicy),
+            _ => None,
+        }
+    }
+
+    fn refusal(self) -> &'static str {
+        match self {
+            Self::Scope => "The access key's scope does not allow this request.",
+            Self::MayNotCreate => "The access key may not create buckets.",
+            Self::Session => "A legal hold is not removed through a session: use your own key.",
+            Self::HoldAclDeny | Self::NotAPerson | Self::NotAdministrator => {
+                "Removing a legal hold needs admin rights on the bucket."
+            }
+            _ => "Access Denied.",
+        }
+    }
+}
+
 fn denied(msg: &str) -> tentaflow_s3::Error {
     tentaflow_s3::Error::AccessDenied(msg.to_string())
 }
@@ -782,19 +832,10 @@ impl CorePlatform {
                 return Ok(None);
             }
         };
-        let principal = Principal {
-            access_key: row.access_key_id.clone(),
-            owner_id: row.subject(),
-            display_name: row.name.clone(),
-            policy_ids: self.policy_ids(&row)?,
-            session_key: None,
-            session_name: None,
-            tenant: Some(row.org_id.clone()),
-        };
         Ok(Some(CachedKey {
             entry: KeyEntry {
                 secret: opened.value,
-                principal,
+                principal: self.principal_of(&row)?,
             },
             row,
             scope,
@@ -802,6 +843,19 @@ impl CorePlatform {
             loaded: Instant::now(),
             valid_until_ms: valid_until,
         }))
+    }
+
+    /// The caller a key stands for.
+    pub fn principal_of(&self, row: &repo::DbS3AccessKey) -> anyhow::Result<Principal> {
+        Ok(Principal {
+            access_key: row.access_key_id.clone(),
+            owner_id: row.subject(),
+            display_name: row.name.clone(),
+            policy_ids: self.policy_ids(row)?,
+            session_key: None,
+            session_name: None,
+            tenant: Some(row.org_id.clone()),
+        })
     }
 
     fn user_active(&self, user_id: &str) -> anyhow::Result<bool> {
@@ -878,7 +932,8 @@ impl CorePlatform {
         }
     }
 
-    fn matrix(&self, user_id: &str, action: &str) -> bool {
+    /// The instance matrix gives the person `s3.<action>`.
+    pub fn matrix(&self, user_id: &str, action: &str) -> bool {
         matches!(
             self.checker
                 .check(&self.instance_id, user_id, &format!("s3.{action}"), None),
@@ -905,12 +960,21 @@ impl CorePlatform {
         scope: &S3KeyScope,
         req: &AuthzRequest<'_>,
     ) -> tentaflow_s3::Result<Grant> {
+        let ground = self.weigh(row, scope, req)?;
+        ground.grant().ok_or_else(|| denied(ground.refusal()))
+    }
+
+    /// [`Self::decide`] with what the decision rests on.
+    pub fn weigh(
+        &self,
+        row: &repo::DbS3AccessKey,
+        scope: &S3KeyScope,
+        req: &AuthzRequest<'_>,
+    ) -> tentaflow_s3::Result<Ground> {
         let op = req.operation;
         let action = op_action(op);
         if !scope_allows(scope, action, op, req.bucket, req.key, req.prefix) {
-            return Err(denied(
-                "The access key's scope does not allow this request.",
-            ));
+            return Ok(Ground::Scope);
         }
         let user = (row.kind != "service")
             .then_some(row.user_id.as_deref())
@@ -919,41 +983,38 @@ impl CorePlatform {
             // Owner decision P19: never through an STS session, not even
             // one a person's own key issued.
             if req.principal.is_some_and(|p| p.session_key.is_some()) {
-                return Err(denied(
-                    "A legal hold is not removed through a session: use your own key.",
-                ));
+                return Ok(Ground::Session);
             }
             return self.may_remove_legal_hold(row, user, req);
         }
         if let Some(user) = user {
             if !self.matrix(user, action) {
-                return Err(denied("Access Denied."));
+                return Ok(Ground::Role(action));
             }
         }
         let Some(bucket) = req.bucket else {
             // ListBuckets: the engine lists only the caller's own buckets.
-            return Ok(Grant::Allowed);
+            return Ok(Ground::NoBucket);
         };
         if op == "CreateBucket" {
             let may = scope.create_buckets
                 && (row.kind == "service" || user.is_some_and(|u| self.matrix(u, "admin")));
-            return if may {
-                Ok(Grant::Allowed)
+            return Ok(if may {
+                Ground::NoBucket
             } else {
-                Err(denied("The access key may not create buckets."))
-            };
+                Ground::MayNotCreate
+            });
         }
         let Some(record) = self.registered(bucket, req.bucket_id)? else {
-            // The engine answers NoSuchBucket.
-            return Ok(Grant::Allowed);
+            return Ok(Ground::NoBucket);
         };
         if record.owner_subject() == row.subject() {
-            return Ok(Grant::Allowed);
+            return Ok(Ground::Owner);
         }
         let (kind, subject) = match (row.kind.as_str(), &row.api_key_uid, user) {
             ("service", Some(uid), _) => (ActorKind::ApiKey, uid.as_str()),
             (_, _, Some(u)) => (ActorKind::User, u),
-            _ => return Err(denied("Access Denied.")),
+            _ => return Ok(Ground::AclDeny),
         };
         let acl = |default_allow: bool| {
             repository::resource_permissions::check_action(
@@ -968,16 +1029,15 @@ impl CorePlatform {
             .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
         };
         if acl(false)? {
-            return Ok(Grant::Allowed);
+            return Ok(Ground::Acl);
         }
         // Still allowed with a default allow = no row speaks of the caller,
         // so the bucket policy may grant it; otherwise an explicit deny.
-        let no_row = acl(true)?;
-        if no_row {
-            Ok(Grant::NeedsPolicy)
+        Ok(if acl(true)? {
+            Ground::NoGrant
         } else {
-            Err(denied("Access Denied."))
-        }
+            Ground::AclDeny
+        })
     }
 
     /// The registration of `bucket`, when it is the bucket the engine holds
@@ -1010,18 +1070,12 @@ impl CorePlatform {
         row: &repo::DbS3AccessKey,
         user: Option<&str>,
         req: &AuthzRequest<'_>,
-    ) -> tentaflow_s3::Result<Grant> {
-        let refuse = || {
-            Err(denied(
-                "Removing a legal hold needs admin rights on the bucket.",
-            ))
-        };
+    ) -> tentaflow_s3::Result<Ground> {
         let (Some(user), Some(bucket)) = (user, req.bucket) else {
-            return refuse();
+            return Ok(Ground::NotAPerson);
         };
         let Some(record) = self.registered(bucket, req.bucket_id)? else {
-            // The engine answers NoSuchBucket.
-            return Ok(Grant::Allowed);
+            return Ok(Ground::NoBucket);
         };
         let acl = |default_allow: bool| {
             repository::resource_permissions::check_action(
@@ -1036,18 +1090,21 @@ impl CorePlatform {
             .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
         };
         if acl(false)? {
-            return Ok(Grant::Allowed);
+            return Ok(Ground::Acl);
         }
         if !acl(true)? {
-            return refuse();
+            return Ok(Ground::HoldAclDeny);
         }
-        let owner = record.owner_subject() == format!("user:{user}");
-        let org_admin = self.matrix(user, "admin") && record.org_id == row.org_id;
-        if owner || org_admin {
-            Ok(Grant::Allowed)
-        } else {
-            refuse()
+        if record.owner_subject() == format!("user:{user}") {
+            return Ok(Ground::Owner);
         }
+        Ok(
+            if self.matrix(user, "admin") && record.org_id == row.org_id {
+                Ground::OrgAdmin
+            } else {
+                Ground::NotAdministrator
+            },
+        )
     }
 
     /// The registry row of a bucket of this node (new, or registered again).

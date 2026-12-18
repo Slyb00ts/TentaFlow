@@ -1,0 +1,751 @@
+// =============================================================================
+// File: dispatch/s3/rights.rs - who may do what, and why (S3-7).
+//
+//       The answers come from the check every S3 request goes through
+//       (`tentaflow_s3::authz`), asked about a request that is not made. A
+//       bucket's home node answers for it, with the policy and the settings
+//       it keeps; a question about all buckets is put to every node that
+//       keeps some, and a node that is away is named in the answer.
+//
+//       Anybody may ask about themselves and about their own keys. The rights
+//       of somebody else are shown to whoever administers the bucket, of
+//       somebody else's key to an `s3.admin`.
+// =============================================================================
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use parking_lot::Mutex;
+use tentaflow_protocol::s3::{
+    S3Address, S3KeyBucketRights, S3KeyRights, S3KeyScope, S3NodeRef, S3Right, S3SharedBucket,
+};
+use tentaflow_protocol::ErrorReason;
+use tentaflow_s3::authz::{self, Answer, Caller, ConnInfo, Question, Refusal};
+use tentaflow_s3::policy::Facts;
+
+use super::objects::{reason, refuse, require_files, subject_name};
+use super::*;
+use crate::s3::platform::Ground;
+
+/// Most folders of one bucket whose rights are told apart.
+const MAX_PLACES: usize = 100;
+/// Most keys in one question.
+const MAX_KEYS: usize = 100;
+/// A name no pattern is written for.
+const ANY: &str = "5d0c1f7e9a";
+
+/// A part of a bucket with rights of its own.
+struct Place {
+    /// `folder/`, the name of a file, or a pattern.
+    shown: String,
+    key: String,
+    /// The folder, when it is one that can be listed.
+    list: Option<String>,
+}
+
+impl Place {
+    fn of(pattern: &str) -> Self {
+        let fixed = pattern.strip_suffix('*').unwrap_or(pattern);
+        if fixed != pattern && !fixed.contains(['*', '?']) {
+            return Self {
+                shown: fixed.to_string(),
+                key: format!("{fixed}{ANY}"),
+                list: Some(fixed.to_string()),
+            };
+        }
+        // A prefix condition may name the folder itself.
+        Self {
+            shown: pattern.to_string(),
+            key: pattern.replace('*', ANY).replace('?', "x"),
+            list: pattern.ends_with('/').then(|| pattern.to_string()),
+        }
+    }
+}
+
+/// Somebody whose rights in one bucket are asked about.
+struct Asked<'a> {
+    ctx: &'a HandlerContext,
+    run: &'a app::Running,
+    instance_id: &'a str,
+    bucket: &'a repo::DbS3Bucket,
+    row: &'a repo::DbS3AccessKey,
+    scope: &'a S3KeyScope,
+    caller: &'a Caller,
+    places: Vec<Place>,
+}
+
+impl<'a> Asked<'a> {
+    async fn new(
+        ctx: &'a HandlerContext,
+        run: &'a app::Running,
+        instance_id: &'a str,
+        bucket: &'a repo::DbS3Bucket,
+        who: &'a Who,
+    ) -> Result<Self, ProtocolError> {
+        let settings = run.engine.bucket_settings(&bucket.bucket).await;
+        let mut patterns: BTreeSet<String> = settings
+            .map_err(engine_err)?
+            .and_then(|(_, c)| Some(c.policy.as_ref()?.parsed.key_patterns(&bucket.bucket)))
+            .unwrap_or_default();
+        patterns.extend(
+            who.scope
+                .prefixes
+                .iter()
+                .filter_map(|p| p.split_once('/'))
+                .filter(|(b, _)| *b == bucket.bucket)
+                .map(|(_, p)| format!("{p}*")),
+        );
+        let mut places: Vec<Place> = patterns.iter().map(|p| Place::of(p)).collect();
+        places.sort_by(|a, b| a.shown.cmp(&b.shown));
+        places.dedup_by(|a, b| a.shown == b.shown);
+        places.truncate(MAX_PLACES);
+        Ok(Self {
+            ctx,
+            run,
+            instance_id,
+            bucket,
+            row: &who.row,
+            scope: &who.scope,
+            caller: &who.caller,
+            places,
+        })
+    }
+
+    /// Whether one request would pass, and why.
+    async fn ask(
+        &self,
+        operation: &str,
+        key: Option<&str>,
+        list: Option<&str>,
+        version: bool,
+    ) -> Result<(bool, ErrorReason), ProtocolError> {
+        let ground = Mutex::new(None);
+        let own = |req: &tentaflow_s3::AuthzRequest<'_>| {
+            let g = self.run.platform.weigh(self.row, self.scope, req)?;
+            *ground.lock() = Some(g);
+            g.grant()
+                .ok_or_else(|| tentaflow_s3::Error::AccessDenied(String::new()))
+        };
+        let q = Question {
+            operation,
+            bucket: Some(&self.bucket.bucket),
+            key,
+            list_prefix: list,
+            facts: Facts {
+                prefix: list.filter(|p| !p.is_empty()).map(str::to_string),
+                version_id: version.then(|| ANY.to_string()),
+                ..Default::default()
+            },
+        };
+        let answer = authz::explain(&self.run.engine, self.caller, q, &own)
+            .await
+            .map_err(engine_err)?;
+        let action = crate::s3::platform::op_action(operation);
+        let ground = *ground.lock();
+        let allowed = !matches!(answer, Answer::Refused(_));
+        let why = match answer {
+            Answer::Own | Answer::Refused(Refusal::Own(_)) => match ground {
+                Some(g) => self.ground(g, action)?,
+                None => reason("no_grant", []),
+            },
+            Answer::Policy => reason("policy", []),
+            Answer::Refused(Refusal::BucketPolicy) => reason("policy_deny", []),
+            Answer::Refused(Refusal::LockByPolicy) => reason("policy_no_lock", []),
+            Answer::Refused(_) => reason("no_grant", []),
+        };
+        Ok((allowed, why))
+    }
+
+    fn ground(&self, g: Ground, action: &str) -> Result<ErrorReason, ProtocolError> {
+        Ok(match g {
+            Ground::Owner => reason("owner", []),
+            Ground::Acl => self.by_acl("acl", action, "allow")?,
+            Ground::AclDeny => self.by_acl("acl_deny", action, "deny")?,
+            Ground::HoldAclDeny => self.by_acl("acl_deny", "admin", "deny")?,
+            Ground::OrgAdmin => reason("org_admin", []),
+            Ground::Scope | Ground::MayNotCreate => reason("key_scope", []),
+            Ground::Role(a) => reason("role", [("permission", format!("s3.{a}"))]),
+            Ground::Session | Ground::NotAPerson => reason("person_only", []),
+            Ground::NotAdministrator => reason("not_administrator", []),
+            Ground::NoGrant | Ground::NoBucket => reason("no_grant", []),
+        })
+    }
+
+    /// Whose entry of the access list decides: the person's or program's own,
+    /// or a group's. Their own comes first, as in the check itself.
+    fn by_acl(&self, code: &str, action: &str, level: &str) -> Result<ErrorReason, ProtocolError> {
+        let rows = repository::resource_permissions::list_for_resource(
+            &self.ctx.state.db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(self.instance_id, &self.bucket.bucket_id),
+        )
+        .map_err(db_err)?;
+        let decides = |r: &repository::resource_permissions::ResourcePermission| {
+            r.access_level == level && (r.action == action || r.action == "*")
+        };
+        let user = self
+            .row
+            .user_id
+            .as_deref()
+            .filter(|_| self.row.kind != "service");
+        let own = match user {
+            Some(u) => ("user", u),
+            None => (
+                "api_key",
+                self.row.api_key_uid.as_deref().unwrap_or_default(),
+            ),
+        };
+        let itself = rows
+            .iter()
+            .any(|r| decides(r) && (r.subject_type.as_str(), r.subject_id.as_str()) == own);
+        if let Some(user) = user.filter(|_| !itself) {
+            for g in repository::get_user_groups(&self.ctx.state.db, user).map_err(db_err)? {
+                let its = |r: &&repository::resource_permissions::ResourcePermission| {
+                    decides(r) && r.subject_type == "group" && r.subject_id == g.id
+                };
+                if rows.iter().find(its).is_some() {
+                    return Ok(reason(
+                        code,
+                        [("via", "group".to_string()), ("group", g.name)],
+                    ));
+                }
+            }
+        }
+        Ok(reason(code, [("via", "own".to_string())]))
+    }
+
+    /// Whether all the operations pass at one place; the reason is the one of
+    /// the first refusal, or of the first operation.
+    async fn all(
+        &self,
+        operations: &[&str],
+        place: Option<&Place>,
+    ) -> Result<(bool, ErrorReason), ProtocolError> {
+        let (key, list) = match place {
+            Some(p) => (p.key.as_str(), p.list.as_deref()),
+            None => (ANY, Some("")),
+        };
+        let mut first = None;
+        for op in operations {
+            let answer = if op.starts_with("List") {
+                // A single file or a pattern is not listed by itself.
+                let Some(prefix) = list else { continue };
+                self.ask(op, None, Some(prefix), false).await?
+            } else {
+                let version = *op == "DeleteObjectVersion";
+                let op = if version { "DeleteObject" } else { op };
+                self.ask(op, Some(key), None, version).await?
+            };
+            if !answer.0 {
+                return Ok(answer);
+            }
+            first.get_or_insert(answer);
+        }
+        Ok(first.unwrap_or_else(|| (false, reason("no_grant", []))))
+    }
+
+    /// The right to do all of `operations`, in the bucket and where a part of
+    /// it differs.
+    async fn right(&self, action: &str, operations: &[&str]) -> Result<S3Right, ProtocolError> {
+        let (allowed, why) = self.all(operations, None).await?;
+        let mut right = S3Right {
+            action: action.to_string(),
+            allowed,
+            reason: why,
+            folders: vec![],
+            except: vec![],
+        };
+        // Sorted: a folder comes before what is in it.
+        let mut differs: Vec<(&str, bool)> = Vec::new();
+        for p in &self.places {
+            let (here, _) = self.all(operations, Some(p)).await?;
+            let around = differs
+                .iter()
+                .rev()
+                .find(|(f, _)| p.shown.starts_with(f))
+                .map_or(allowed, |(_, a)| *a);
+            if here != around {
+                differs.push((&p.shown, here));
+                if here {
+                    right.folders.push(p.shown.clone());
+                } else {
+                    right.except.push(p.shown.clone());
+                }
+            }
+        }
+        Ok(right)
+    }
+
+    async fn read(&self) -> Result<S3Right, ProtocolError> {
+        self.right("read", &["GetObject", "ListObjectsV2"]).await
+    }
+
+    async fn write(&self) -> Result<S3Right, ProtocolError> {
+        self.right("write", &["PutObject"]).await
+    }
+
+    /// Changing the settings of the bucket. For a person it is the console's
+    /// rule (`require_bucket_admin`), which also lets the owner with `s3.keys`
+    /// do it; a program goes by the S3 API's.
+    async fn settings(&self) -> Result<S3Right, ProtocolError> {
+        let person = self.row.user_id.as_deref();
+        let person = person.filter(|_| self.row.kind == app::console::KIND);
+        let Some(user) = person else {
+            let (allowed, why) = self
+                .ask("PutBucketLifecycleConfiguration", None, None, false)
+                .await?;
+            return Ok(plain("settings", allowed, why));
+        };
+        let holds = |action: &str| self.run.platform.matrix(user, action);
+        if holds("admin") {
+            return Ok(plain("settings", true, reason("org_admin", [])));
+        }
+        if !holds("keys") {
+            let need = [("permission", "s3.keys".to_string())];
+            return Ok(plain("settings", false, reason("role", need)));
+        }
+        let acl = |default_allow| {
+            bucket_acl_admin(self.ctx, self.instance_id, self.bucket, user, default_allow)
+        };
+        let owner = self.bucket.owner_subject() == format!("user:{user}");
+        Ok(if acl(false)? {
+            plain("settings", true, self.by_acl("acl", "admin", "allow")?)
+        } else if !acl(true)? {
+            plain("settings", false, self.by_acl("acl_deny", "admin", "deny")?)
+        } else if owner {
+            plain("settings", true, reason("owner", []))
+        } else {
+            plain("settings", false, reason("not_administrator", []))
+        })
+    }
+}
+
+fn plain(action: &str, allowed: bool, reason: ErrorReason) -> S3Right {
+    S3Right {
+        action: action.to_string(),
+        allowed,
+        reason,
+        folders: vec![],
+        except: vec![],
+    }
+}
+
+fn anywhere(r: &S3Right) -> bool {
+    r.allowed || !r.folders.is_empty()
+}
+
+/// A person or a key as the S3 check sees them.
+struct Who {
+    row: repo::DbS3AccessKey,
+    /// Without the addresses it may be used from: the question is what it may
+    /// do there.
+    scope: S3KeyScope,
+    caller: Caller,
+}
+
+impl Who {
+    fn key(run: &app::Running, row: repo::DbS3AccessKey) -> Result<Self, ProtocolError> {
+        let scope: S3KeyScope = serde_json::from_str(&row.scope_json)
+            .map_err(|_| ProtocolError::internal("the key's scope does not read"))?;
+        let principal = run.platform.principal_of(&row).map_err(db_err)?;
+        Ok(Self {
+            scope: S3KeyScope { ..scope },
+            caller: Caller {
+                principal: Some(principal),
+                session_policy: None,
+                conn: ConnInfo {
+                    ip: None,
+                    secure: true,
+                },
+            },
+            row,
+        })
+    }
+
+    /// A person with no key in between, as the console uses the API for them.
+    fn person(
+        run: &app::Running,
+        instance_id: &str,
+        org_id: &str,
+        user_id: &str,
+    ) -> Result<Self, ProtocolError> {
+        Self::key(
+            run,
+            repo::DbS3AccessKey {
+                access_key_id: String::new(),
+                instance_id: instance_id.to_string(),
+                org_id: org_id.to_string(),
+                kind: app::console::KIND.into(),
+                user_id: Some(user_id.to_string()),
+                project_id: None,
+                api_key_uid: None,
+                name: String::new(),
+                scope_json: "{}".into(),
+                status: "active".into(),
+                created_at: 0,
+                created_by: user_id.to_string(),
+                expires_at: None,
+                last_used_at: None,
+                updated_at: 0,
+            },
+        )
+    }
+}
+
+/// The caller's own row of the question, before anything about it is said.
+pub(super) fn require_bucket_rights(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<(), ProtocolError> {
+    let mine = match subject_type {
+        "me" => true,
+        "user" => subject_id == user_id(ctx)?,
+        "key" => own_key(ctx, instance_id, subject_id)?,
+        _ => return Err(refuse("invalid", [("field", "subject_type".to_string())])),
+    };
+    if mine {
+        require_files(ctx, instance_id)
+    } else {
+        require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
+    }
+}
+
+fn own_key(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_id: &str,
+) -> Result<bool, ProtocolError> {
+    let me = user_id(ctx)?;
+    Ok(repo::s3_key_get(&ctx.state.db, access_key_id)
+        .map_err(db_err)?
+        .is_some_and(|k| {
+            k.instance_id == instance_id && k.kind != "service" && k.user_id.as_deref() == Some(me)
+        }))
+}
+
+pub(super) fn of_bucket(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_rights(ctx, instance_id, bucket, subject_type, subject_id)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let org = org_of(ctx)?;
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .filter(|b| b.org_id == org)
+        .ok_or_else(|| refuse("no_such_bucket", []))?;
+    let (who, subject_name, usable) = match subject_type {
+        "key" => {
+            let key = key_of_instance(ctx, instance_id, subject_id)?;
+            if key.org_id != org {
+                return Err(no_such_key());
+            }
+            let usable = run.platform.usable(&key.access_key_id).map_err(db_err)?;
+            let name = key.name.clone();
+            (Who::key(&run, key)?, Some(name), usable)
+        }
+        _ => {
+            let user = match subject_type {
+                "me" => user_id(ctx)?,
+                _ => subject_id,
+            };
+            let usable = repository::get_user_account_by_id(&ctx.state.db, user)
+                .map_err(db_err)?
+                .ok_or_else(|| refuse("no_such_user", []))?
+                .is_active;
+            let name = subject_name(ctx, instance_id, &format!("user:{user}"))?;
+            (Who::person(&run, instance_id, org, user)?, name, usable)
+        }
+    };
+    let rights = block_on(async {
+        let a = Asked::new(ctx, &run, instance_id, &row, &who).await?;
+        Ok::<_, ProtocolError>(vec![
+            a.read().await?,
+            a.write().await?,
+            a.right("delete", &["DeleteObject"]).await?,
+            a.settings().await?,
+            a.right(
+                "bypass_governance",
+                &["BypassGovernanceRetention", "DeleteObjectVersion"],
+            )
+            .await?,
+            plain("delete_compliance", false, reason("compliance_never", [])),
+            a.right("remove_legal_hold", &["RemoveObjectLegalHold"])
+                .await?,
+        ])
+    })??;
+    Ok(S3Payload::BucketRightsResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        subject_name: subject_name.unwrap_or_default(),
+        usable,
+        rights,
+    })
+}
+
+/// The answers of every node that keeps buckets of the instance: `here` for
+/// this one, the same request passed on to the others.
+struct Everywhere<T> {
+    parts: Vec<T>,
+    away: Vec<S3NodeRef>,
+    incomplete: bool,
+}
+
+fn everywhere<T: Send>(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    request: S3Payload,
+    here: impl FnOnce(&app::Running, Vec<repo::DbS3Bucket>) -> Result<T, ProtocolError>,
+    take: impl Fn(S3Payload) -> Option<T>,
+) -> Result<Everywhere<T>, ProtocolError> {
+    let org = org_of(ctx)?;
+    let local = app::local_node_id();
+    let mut homes: BTreeMap<String, Vec<repo::DbS3Bucket>> = BTreeMap::new();
+    for b in repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)? {
+        if b.org_id == org {
+            homes.entry(b.home_node.clone()).or_default().push(b);
+        }
+    }
+    let mine = homes.remove(&local).unwrap_or_default();
+    let mut out = Everywhere {
+        parts: vec![],
+        away: vec![],
+        incomplete: false,
+    };
+    let mut missing = Vec::new();
+    match app::running(instance_id) {
+        Some(run) => out.parts.push(here(&run, mine)?),
+        None if !mine.is_empty() => missing.push((local, mine)),
+        None => {}
+    }
+    // The node that was asked puts the answers together.
+    if ctx.origin.is_local() && !homes.is_empty() {
+        let body = tentaflow_protocol::cbor::encode(&MessageBody::S3Body(request))
+            .map_err(|e| ProtocolError::internal(format!("message body encode failed: {e}")))?;
+        let asked = homes
+            .keys()
+            .map(|node| super::super::app_route::forward_to_node(ctx, node, body.clone()));
+        let answers = block_on(futures::future::join_all(asked))?;
+        for (home, answer) in homes.into_iter().zip(answers) {
+            let part = match answer {
+                Ok(MessageBody::S3Body(p)) => take(p),
+                Ok(_) => None,
+                Err(e) => {
+                    tracing::info!(peer = %home.0, "s3: rights not read there: {}", e.message);
+                    None
+                }
+            };
+            match part {
+                Some(p) => out.parts.push(p),
+                None => missing.push(home),
+            }
+        }
+    }
+    for (node, buckets) in missing {
+        let mut known = false;
+        for b in &buckets {
+            known = known || may_know_home(ctx, instance_id, b)?;
+        }
+        if known {
+            out.away.push(S3NodeRef {
+                name: super::super::app_route::node_display_name(ctx, &node),
+                node_id: node,
+            });
+        } else {
+            out.incomplete = true;
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn shared_buckets(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_files(ctx, instance_id)?;
+    let me = user_id(ctx)?;
+    let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
+        let who = Who::person(run, instance_id, org_of(ctx)?, me)?;
+        let mut out = Vec::new();
+        for row in &rows {
+            let (read, write) = block_on(async {
+                let a = Asked::new(ctx, run, instance_id, row, &who).await?;
+                Ok::<_, ProtocolError>((a.read().await?, a.write().await?))
+            })??;
+            let mine = row.owner_subject() == format!("user:{me}");
+            if mine || anywhere(&read) || anywhere(&write) {
+                out.push(S3SharedBucket {
+                    name: row.bucket.clone(),
+                    owner: row.owner_subject(),
+                    owner_name: subject_name(ctx, instance_id, &row.owner_subject())?,
+                    mine,
+                    home_node: row.home_node.clone(),
+                    versioning: row.versioning.clone(),
+                    object_lock: row.object_lock_enabled,
+                    read,
+                    write,
+                });
+            }
+        }
+        Ok(out)
+    };
+    let all = everywhere(
+        ctx,
+        instance_id,
+        S3Payload::SharedBucketListRequest {
+            instance_id: instance_id.to_string(),
+        },
+        here,
+        |p| match p {
+            S3Payload::SharedBucketListResponse { buckets, .. } => Some(buckets),
+            _ => None,
+        },
+    )?;
+    let mut buckets: Vec<_> = all.parts.into_iter().flatten().collect();
+    buckets.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(S3Payload::SharedBucketListResponse {
+        instance_id: instance_id.to_string(),
+        buckets,
+        away: all.away,
+        incomplete: all.incomplete,
+    })
+}
+
+pub(super) fn of_keys(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_ids: &[String],
+) -> Result<S3Payload, ProtocolError> {
+    if access_key_ids.len() > MAX_KEYS {
+        return Err(refuse("too_many", [("limit", MAX_KEYS.to_string())]));
+    }
+    require_files(ctx, instance_id)?;
+    let org = org_of(ctx)?;
+    let mut keys = Vec::new();
+    for id in access_key_ids {
+        if !own_key(ctx, instance_id, id)? {
+            require(ctx, instance_id, "s3.admin")?;
+        }
+        let key = key_of_instance(ctx, instance_id, id)?;
+        if key.org_id != org {
+            return Err(no_such_key());
+        }
+        keys.push(key);
+    }
+    let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
+        let mut out: Vec<S3KeyRights> = Vec::new();
+        for key in keys {
+            let id = key.access_key_id.clone();
+            let who = Who::key(run, key)?;
+            let mut buckets = Vec::new();
+            for row in &rows {
+                let (read, write) = block_on(async {
+                    let a = Asked::new(ctx, run, instance_id, row, &who).await?;
+                    Ok::<_, ProtocolError>((a.read().await?, a.write().await?))
+                })??;
+                if anywhere(&read) || anywhere(&write) {
+                    buckets.push(S3KeyBucketRights {
+                        bucket: row.bucket.clone(),
+                        read,
+                        write,
+                    });
+                }
+            }
+            out.push(S3KeyRights {
+                access_key_id: id,
+                buckets,
+            });
+        }
+        Ok(out)
+    };
+    let all = everywhere(
+        ctx,
+        instance_id,
+        S3Payload::KeyRightsRequest {
+            instance_id: instance_id.to_string(),
+            access_key_ids: access_key_ids.to_vec(),
+        },
+        here,
+        |p| match p {
+            S3Payload::KeyRightsResponse { keys, .. } => Some(keys),
+            _ => None,
+        },
+    )?;
+    let mut by_key: BTreeMap<String, Vec<S3KeyBucketRights>> = access_key_ids
+        .iter()
+        .map(|k| (k.clone(), Vec::new()))
+        .collect();
+    for k in all.parts.into_iter().flatten() {
+        by_key.entry(k.access_key_id).or_default().extend(k.buckets);
+    }
+    let keys = by_key
+        .into_iter()
+        .map(|(access_key_id, mut buckets)| {
+            buckets.sort_by(|a, b| a.bucket.cmp(&b.bucket));
+            S3KeyRights {
+                access_key_id,
+                buckets,
+            }
+        })
+        .collect();
+    Ok(S3Payload::KeyRightsResponse {
+        instance_id: instance_id.to_string(),
+        keys,
+        away: all.away,
+        incomplete: all.incomplete,
+    })
+}
+
+/// Where and how programs connect: what everybody with a right to the data
+/// may know of the hosts.
+pub(super) fn overview(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_files(ctx, instance_id)?;
+    let mut addresses = Vec::new();
+    for h in hosts(ctx, instance_id)? {
+        let settings = app::node_settings(&ctx.state.db, instance_id, &h.node_id);
+        let Some(s) = settings.map_err(db_err)? else {
+            continue;
+        };
+        let name = super::super::app_route::node_display_name(ctx, &h.node_id);
+        addresses.push(S3Address {
+            url: app::console::public_base(&s, &format!("https://{}", s.bind), &name),
+            region: s.region,
+            running: h.online && (!h.local || app::running(instance_id).is_some()),
+            name,
+            node_id: h.node_id,
+        });
+    }
+    Ok(S3Payload::InstanceOverviewResponse {
+        instance_id: instance_id.to_string(),
+        addresses,
+        path_style: true,
+    })
+}
+
+/// The certificate a client must trust to connect to this node, with the rest
+/// of its chain. Nothing else of the file is read out: it may hold the private
+/// key too.
+pub(super) fn certificate(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_files(ctx, instance_id)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let c = app::certificate(&run.settings).map_err(db_err)?;
+    Ok(S3Payload::CertificateGetResponse {
+        instance_id: instance_id.to_string(),
+        node_id: app::local_node_id(),
+        pem: c.pem,
+        sha256: c.sha256,
+        not_after_ms: c.not_after_ms,
+        self_signed: c.self_signed,
+    })
+}

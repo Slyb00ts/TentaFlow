@@ -598,6 +598,79 @@ pub struct S3KeptVersion {
     pub reason: ErrorReason,
 }
 
+/// What somebody may do in a bucket, and why (or why not).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Right {
+    /// `read`, `write`, `delete`, `settings`, `bypass_governance` (deleting
+    /// before the end of a GOVERNANCE retention), `delete_compliance`,
+    /// `remove_legal_hold`.
+    pub action: String,
+    /// In the whole bucket.
+    pub allowed: bool,
+    /// What decided about the whole bucket: `owner`, `org_admin`, `acl` and
+    /// `acl_deny` (`via` `own` | `group`, `group`), `policy`, `policy_deny`,
+    /// `policy_no_lock`, `role` (`permission`), `key_scope`, `no_grant`,
+    /// `person_only`, `not_administrator`, `compliance_never`.
+    pub reason: ErrorReason,
+    /// Where it is allowed although around it it is not: folders, ending with
+    /// `/` as a rule, names of files, or patterns with `*` and `?`.
+    pub folders: Vec<String>,
+    /// Where it is not allowed although around it it is.
+    pub except: Vec<String>,
+}
+
+/// A bucket somebody may use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SharedBucket {
+    pub name: String,
+    /// `user:<id>` or `key:<api key uid>`.
+    pub owner: String,
+    pub owner_name: Option<String>,
+    /// The caller owns it.
+    pub mine: bool,
+    pub home_node: String,
+    /// `off` | `enabled` | `suspended`.
+    pub versioning: String,
+    pub object_lock: bool,
+    pub read: S3Right,
+    pub write: S3Right,
+}
+
+/// A node of the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3NodeRef {
+    pub node_id: String,
+    /// Empty when this node knows no name for it.
+    pub name: String,
+}
+
+/// What a key may do in one bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyBucketRights {
+    pub bucket: String,
+    pub read: S3Right,
+    pub write: S3Right,
+}
+
+/// The buckets a key reaches; the rest of them it does not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3KeyRights {
+    pub access_key_id: String,
+    pub buckets: Vec<S3KeyBucketRights>,
+}
+
+/// Where clients connect to one host of the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Address {
+    pub node_id: String,
+    pub name: String,
+    pub url: String,
+    pub region: String,
+    /// The host answers: this node serves the instance, or is connected to
+    /// the one that does.
+    pub running: bool,
+}
+
 /// The retention a new file gets when its upload names none: exactly one of
 /// `days` and `years`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1488,6 +1561,78 @@ pub enum S3Payload {
         key: String,
         tags: Vec<S3Pair>,
     },
+
+    // ---- rights and connection (S3-7) ----
+    /// What somebody may do in a bucket: `subject_type` `me`, or `user` /
+    /// `key` with `subject_id`. Anybody may ask about themselves and their
+    /// own keys, the bucket's administrators about everybody.
+    BucketRightsRequest {
+        instance_id: String,
+        bucket: String,
+        subject_type: String,
+        subject_id: String,
+    },
+    BucketRightsResponse {
+        instance_id: String,
+        bucket: String,
+        subject_name: String,
+        /// `false` = the account or the key does not work now; the rights are
+        /// those it has when it does.
+        usable: bool,
+        rights: Vec<S3Right>,
+    },
+    /// The buckets the caller may use: their own and those shared with them
+    /// by the access list, a group or a policy.
+    SharedBucketListRequest {
+        instance_id: String,
+    },
+    SharedBucketListResponse {
+        instance_id: String,
+        buckets: Vec<S3SharedBucket>,
+        /// Nodes that keep buckets the caller knows of and did not answer.
+        away: Vec<S3NodeRef>,
+        /// Some other node did not answer: there may be more buckets.
+        incomplete: bool,
+    },
+    /// What keys may do in every bucket. The caller's own keys; with
+    /// `s3.admin` any of the organization. At most 100.
+    KeyRightsRequest {
+        instance_id: String,
+        access_key_ids: Vec<String>,
+    },
+    KeyRightsResponse {
+        instance_id: String,
+        keys: Vec<S3KeyRights>,
+        away: Vec<S3NodeRef>,
+        incomplete: bool,
+    },
+    /// How to connect; nothing only an administrator may see.
+    InstanceOverviewRequest {
+        instance_id: String,
+    },
+    InstanceOverviewResponse {
+        instance_id: String,
+        addresses: Vec<S3Address>,
+        /// Buckets are addressed as `<url>/<bucket>`.
+        path_style: bool,
+    },
+    /// The certificate of a host's S3 port; `node_id` `None` = this node.
+    CertificateGetRequest {
+        instance_id: String,
+        node_id: Option<String>,
+    },
+    CertificateGetResponse {
+        instance_id: String,
+        node_id: String,
+        /// The chain, without the private key.
+        pem: String,
+        /// SHA-256 of the certificate, in hex.
+        sha256: String,
+        not_after_ms: i64,
+        /// No authority stands behind it: clients must be told to trust it.
+        self_signed: bool,
+    },
+
     // ---- bucket settings (S3-7) ----
     // Each part is saved by itself; every answer carries all of them.
     BucketConfigGetRequest {

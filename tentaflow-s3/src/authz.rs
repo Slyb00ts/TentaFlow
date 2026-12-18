@@ -184,8 +184,72 @@ pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>)
     }
 }
 
+/// How a question was answered, and by what. The console shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Allowed by the caller's own rights.
+    Own,
+    /// Allowed by the bucket policy.
+    Policy,
+    Refused(Refusal),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The caller's own rights forbid it, with the platform's words.
+    Own(String),
+    SessionPolicy,
+    BucketPolicy,
+    /// Only a policy would allow it, and a policy never grants this.
+    LockByPolicy,
+    /// Nothing allows it.
+    Nothing,
+    Anonymous,
+}
+
+impl Answer {
+    fn result(self) -> Result<()> {
+        let Answer::Refused(why) = self else {
+            return Ok(());
+        };
+        Err(denied(match &why {
+            Refusal::Own(text) => text.as_str(),
+            Refusal::SessionPolicy => "Access denied by the session policy.",
+            Refusal::BucketPolicy => "Access denied by the bucket policy.",
+            Refusal::LockByPolicy => {
+                "A bucket policy cannot grant Object Lock changes or the GOVERNANCE bypass."
+            }
+            Refusal::Nothing => "Access Denied",
+            Refusal::Anonymous => "Anonymous access is not allowed.",
+        }))
+    }
+}
+
+/// The caller's own rights, as the platform sees them.
+type OwnRights<'a> = &'a (dyn Fn(&AuthzRequest<'_>) -> Result<Grant> + Send + Sync);
+
 /// `Ok(())` allows; `Err(Error::AccessDenied)` denies.
 pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
+    judge(engine, caller, q, None).await?.result()
+}
+
+/// What [`authorize`] would answer a caller whose own rights are `own`, and
+/// why, without a request of theirs.
+pub async fn explain(
+    engine: &Engine,
+    caller: &Caller,
+    q: Question<'_>,
+    own: OwnRights<'_>,
+) -> Result<Answer> {
+    judge(engine, caller, q, Some(own)).await
+}
+
+async fn judge(
+    engine: &Engine,
+    caller: &Caller,
+    q: Question<'_>,
+    own: Option<OwnRights<'_>>,
+) -> Result<Answer> {
     let platform = engine.platform();
     let mut facts = q.facts;
     facts.source_ip = caller.conn.ip;
@@ -212,16 +276,24 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     let grant = match &caller.principal {
         None => Grant::NeedsPolicy,
         Some(p) => {
-            platform
-                .authorize_grant(&AuthzRequest {
-                    principal: Some(p),
-                    operation: q.operation,
-                    bucket: q.bucket,
-                    key: q.key,
-                    prefix: q.list_prefix,
-                    bucket_id: bucket_id.as_deref(),
-                })
-                .await?
+            let req = AuthzRequest {
+                principal: Some(p),
+                operation: q.operation,
+                bucket: q.bucket,
+                key: q.key,
+                prefix: q.list_prefix,
+                bucket_id: bucket_id.as_deref(),
+            };
+            let grant = match own {
+                Some(own) => own(&req),
+                None => platform.authorize_grant(&req).await,
+            };
+            match grant {
+                Err(Error::AccessDenied(text)) => {
+                    return Ok(Answer::Refused(Refusal::Own(text)));
+                }
+                other => other?,
+            }
         }
     };
 
@@ -236,7 +308,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             ignore_public_allow: false,
         });
         if d != Decision::Allow {
-            return Err(denied("Access denied by the session policy."));
+            return Ok(Answer::Refused(Refusal::SessionPolicy));
         }
     }
 
@@ -274,7 +346,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             })
         }
     };
-    match decision {
+    Ok(match decision {
         Decision::Deny => {
             // Lockout protection: an instance administrator whose own
             // rights allow the policy operation can always repair a policy
@@ -284,24 +356,23 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             if is_policy_operation(q.operation) && grant == Grant::Allowed {
                 if let Some(p) = &caller.principal {
                     if p.session_key.is_none() && platform.is_policy_admin(p).await {
-                        return Ok(());
+                        return Ok(Answer::Own);
                     }
                 }
             }
-            Err(denied("Access denied by the bucket policy."))
+            Answer::Refused(Refusal::BucketPolicy)
         }
-        Decision::Allow if grant == Grant::NeedsPolicy && is_lock_operation(q.operation) => Err(
-            denied("A bucket policy cannot grant Object Lock changes or the GOVERNANCE bypass."),
-        ),
-        Decision::Allow => Ok(()),
+        Decision::Allow if grant == Grant::NeedsPolicy && is_lock_operation(q.operation) => {
+            Answer::Refused(Refusal::LockByPolicy)
+        }
+        Decision::Allow if grant == Grant::NeedsPolicy => Answer::Policy,
+        Decision::Allow => Answer::Own,
         Decision::NotApplicable => match grant {
-            Grant::Allowed => Ok(()),
-            Grant::NeedsPolicy if caller.principal.is_none() => {
-                Err(denied("Anonymous access is not allowed."))
-            }
-            Grant::NeedsPolicy => Err(denied("Access Denied")),
+            Grant::Allowed => Answer::Own,
+            Grant::NeedsPolicy if caller.principal.is_none() => Answer::Refused(Refusal::Anonymous),
+            Grant::NeedsPolicy => Answer::Refused(Refusal::Nothing),
         },
-    }
+    })
 }
 
 #[cfg(test)]
