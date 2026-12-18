@@ -12813,6 +12813,8 @@
       "field_not_in_pattern": "Le champ « {field} » n’appartient pas au modèle {name} du topic {topic}. Une règle ne peut nommer que des champs de premier niveau de ce modèle.",
       "pattern_change_under_rules": "On ne peut ni modifier ni délier le modèle {name} du topic {topic} tant que le topic a des règles de champs : elles nomment des champs de ce modèle. Supprimez d’abord les règles dans la section Dissimulation des données.",
       "version_drops_required_field": "La nouvelle version du modèle n’a pas le champ « {field} », que la règle d’écriture du topic {topic} exige : chaque écriture dans le topic serait refusée. Modifiez d’abord cette règle (Dissimulation des données du topic {topic}), puis ajoutez la version.",
+      "version_drops_required_field_hidden": "La nouvelle version du modèle n’a pas le champ « {field} », exigé par la règle d’écriture d’un topic auquel vous n’avez pas accès : chaque écriture dans ce topic serait refusée. Gardez le champ dans le modèle ou demandez à un administrateur qui voit ce topic de modifier la règle.",
+      "schema_used_by_hidden": "Impossible de supprimer le modèle {name} : un topic auquel vous n’avez pas accès l’utilise. Demandez à un administrateur qui voit ce topic de choisir un autre modèle dans ses paramètres.",
       "field_policy_recursive": "Le champ « {field} » renvoie au message entier : on ne peut donc pas l’afficher sans les champs que la règle dissimule (topic {topic}, modèle {name}). Dissimulez-le ou affichez-le avec les champs vers lesquels il pointe, ou changez le modèle.",
       "read_rule_needs_validation": "Une règle de lecture sur un topic de messages binaires exige que le topic valide ses messages : la validation du topic {topic} (modèle {name}) est désactivée. Activez la validation dans les réglages du topic, puis ajoutez la règle.",
       "validation_off_under_read_rules": "La validation du topic {topic} ne peut pas être désactivée tant qu’il a des règles de lecture - les règles sur les messages binaires exigent la validation. Supprimez d’abord les règles de lecture dans la section Dissimulation des données.",
@@ -15717,6 +15719,39 @@
         "key_refused": "Le topic refuse la clé du pont « {key} » car ses règles ne visent que certaines personnes. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages."
       },
       "on_note_stopped": "La journalisation est activée dans les réglages, mais elle est arrêtée pour le moment. L'avertissement ci-dessus indique pourquoi."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Autoriser la connexion sans chiffrement",
+        "allow_desc": "Désactivé par défaut. Cochez-le seulement pour une base sur un réseau de confiance. Tant que ce n'est pas coché, TentaBus refuse une connexion sans chiffrement, y compris une connexion enregistrée auparavant.",
+        "off_disabled": "Indisponible tant que vous ne l'autorisez pas ci-dessous. Le journal contient des données de trafic, il passe donc par défaut uniquement par une connexion chiffrée.",
+        "off_allowed": "Le mot de passe et les données du journal circulent en clair. Autorisé par un administrateur, consigné dans le journal d'audit.",
+        "pill_disabled": "DÉSACTIVÉ",
+        "pill_allowed": "AUTORISÉ",
+        "warn_title": "Cette connexion n'est pas chiffrée",
+        "warn": "Toute personne ayant accès au réseau entre TentaBus et la base peut lire le mot de passe et le contenu du journal. Choisissez ceci uniquement pour une base sur un réseau de confiance, par exemple sur le même serveur. La modification est consignée dans le journal d'audit.",
+        "off_hint": "La connexion sans chiffrement est désactivée. Elle peut être autorisée dans la fenêtre « Modifier la connexion ».",
+        "off_value": "Sans chiffrement, autorisé par un administrateur",
+        "off_by": "Le mot de passe et les données du journal circulent en clair. Autorisé par {user}, {when}.",
+        "off_chip": "Déconseillé",
+        "not_allowed": "La connexion sans chiffrement est désactivée. Cochez « Autoriser la connexion sans chiffrement » ou choisissez une connexion chiffrée."
+      },
+      "table_names": {
+        "step": "Noms des tables",
+        "chip": "en conflit",
+        "detail": "Le schéma « {schema} » contient une table {table} qui n'est pas une table des statistiques de trafic.",
+        "free": "Aucune table du schéma n'occupe un nom dont les statistiques de trafic ont besoin.",
+        "unknown": "Les noms des tables n'ont pas pu être vérifiés. Les statistiques lèveront leur propre alarme si un nom s'avère pris.",
+        "checking": "Vérification que les noms des tables de statistiques sont libres dans cette base...",
+        "collision_title": "La connexion fonctionne, mais des noms de tables entrent en conflit",
+        "collision": "Le schéma {schema} de cette base contient déjà une table {table} qui n'est pas une table des statistiques de trafic. Le journal fonctionnera, mais les statistiques de trafic ne pourront pas être enregistrées dans ce schéma tant que cette table n'est pas déplacée. Si les statistiques doivent utiliser cette connexion, choisissez un autre schéma.",
+        "stats_title": "Les noms des tables de statistiques sont pris dans cette base",
+        "stats": "Le schéma {schema} de cette base contient déjà une table {table} qui n'est pas une table des statistiques de trafic. Les statistiques ont besoin de ce nom et ne seront pas enregistrées dans ce schéma tant que vous ne la déplacez pas. Choisissez une connexion avec un autre schéma ou changez le schéma du pont du journal dans ses paramètres. Rien n'est modifié ni supprimé ici."
+      },
+      "node_version": {
+        "older": "{node} a refusé de répondre : il utilise la version {version} du protocole des statistiques, et le node depuis lequel vous consultez utilise la {required}. Les versions doivent être identiques. Mettez à jour tous les nodes de cette instance.",
+        "newer": "{node} a refusé de répondre : il utilise la version plus récente {version} du protocole des statistiques, et le node depuis lequel vous consultez utilise la {required}. Les versions doivent être identiques. Mettez à jour tous les nodes de cette instance."
+      }
     }
   },
   "composer": {

@@ -4769,3 +4769,58 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
         successor.id
     );
 }
+
+// ===== The statistics question across versions (TB-08 #11) =================
+
+/// A node asked the statistics question of another version than its own
+/// refuses it and names the version it speaks, and the name reaches the asking
+/// node through the real frames and streams: the console can say which node to
+/// update. The question of the asker's own version is answered over the same
+/// link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_statistics_question_names_the_version_of_the_node_that_refused_it() {
+    use tentaflow_core::metrics::traffic::cluster::{PeerFailure, PeerRequest, WIRE_VERSION};
+
+    let (nodes, _ledger, _registry) = build_cluster(1, Acks::Leader).await;
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(10)).await,
+        "the Hello handshake never completed"
+    );
+    let link = find_node(&nodes, "A")
+        .svc
+        .stats_link()
+        .expect("a node of a mesh");
+    let question = |v: u32| {
+        let mut bytes = Vec::new();
+        ciborium::ser::into_writer(
+            &PeerRequest {
+                v,
+                org_id: ORG.to_string(),
+                traffic: None,
+                rate_topics: Vec::new(),
+                bridges: false,
+                ship: false,
+            },
+            &mut bytes,
+        )
+        .expect("encode");
+        bytes
+    };
+    let ask = |bytes: Vec<u8>| {
+        let link = Arc::clone(&link);
+        tokio::task::spawn_blocking(move || {
+            link.ask(
+                "B",
+                &bytes,
+                Duration::from_secs(5),
+                &tokio_util::sync::CancellationToken::new(),
+            )
+        })
+    };
+
+    let answered = ask(question(WIRE_VERSION)).await.expect("ask task");
+    assert!(answered.is_ok(), "the own version: {answered:?}");
+    let refused = ask(question(WIRE_VERSION - 1)).await.expect("ask task");
+    assert_eq!(refused, Err(PeerFailure::RefusedVersion(WIRE_VERSION)));
+    shutdown_all(&nodes);
+}

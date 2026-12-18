@@ -12813,6 +12813,8 @@
       "field_not_in_pattern": "The field “{field}” is not in the pattern {name} of topic {topic}. A rule can only name top-level fields of that pattern.",
       "pattern_change_under_rules": "The pattern {name} of topic {topic} cannot be changed or unlinked while the topic has field rules - the rules name fields of this pattern. Delete the rules in the Data hiding section first.",
       "version_drops_required_field": "The new version of the pattern lacks the field “{field}”, and the write rule of topic {topic} requires it - every write to the topic would be refused. Change that rule first (Data hiding of topic {topic}), then add the version.",
+      "version_drops_required_field_hidden": "The new version of the pattern lacks the field “{field}”, and the write rule of a topic you have no access to requires it - every write to that topic would be refused. Keep the field in the pattern or ask an administrator who can see that topic to change the rule.",
+      "schema_used_by_hidden": "The pattern {name} cannot be deleted: a topic you have no access to uses it. Ask an administrator who can see that topic to choose another pattern in its settings.",
       "field_policy_recursive": "Field “{field}” refers back to the whole message, so it cannot be shown without the fields the rule hides (topic {topic}, pattern {name}). Hide or show it together with the fields it points to, or change the pattern.",
       "read_rule_needs_validation": "A read rule on a topic of binary messages needs the topic to validate its messages: topic {topic} (pattern {name}) has validation turned off. Turn validation on in the topic settings, then add the rule.",
       "validation_off_under_read_rules": "Validation of topic {topic} cannot be turned off while it has read rules - rules on binary messages need validation. Delete the read rules in the Data hiding section first.",
@@ -15717,6 +15719,39 @@
         "key_refused": "The topic refuses the key of the bridge \"{key}\" because it has rules for chosen subjects only. Nothing of this topic reaches the journal. Add a rule for the key; the bridge catches up while the topic still holds the messages."
       },
       "on_note_stopped": "The journal is switched on in the settings but stands still now. The warning above says why."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Allow a connection without encryption",
+        "allow_desc": "Off by default. Tick it only for a database on a trusted network. Until you do, TentaBus refuses a connection without encryption, including one saved earlier.",
+        "off_disabled": "Unavailable until you allow it below. The journal holds traffic data, so by default it travels only over an encrypted connection.",
+        "off_allowed": "The password and the journal data travel as plain text. Allowed by an administrator, recorded in the audit log.",
+        "pill_disabled": "OFF",
+        "pill_allowed": "ALLOWED",
+        "warn_title": "This connection is not encrypted",
+        "warn": "Anyone with access to the network between TentaBus and the database can read the password and the journal contents. Choose this only for a database on a trusted network, for example on the same server. The change is recorded in the audit log.",
+        "off_hint": "A connection without encryption is off. It can be allowed in the \"Change connection\" window.",
+        "off_value": "No encryption, allowed by an administrator",
+        "off_by": "The password and the journal data travel as plain text. Allowed by {user}, {when}.",
+        "off_chip": "Not recommended",
+        "not_allowed": "A connection without encryption is off. Tick \"Allow a connection without encryption\" or choose an encrypted connection."
+      },
+      "table_names": {
+        "step": "Table names",
+        "chip": "collides",
+        "detail": "Schema \"{schema}\" has a table {table} that is not a traffic statistics table.",
+        "free": "No table in the schema takes a name the traffic statistics need.",
+        "unknown": "The table names could not be checked. The statistics raise their own alarm if a name turns out to be taken.",
+        "checking": "Checking whether the statistics table names are free in this database...",
+        "collision_title": "The connection works, but table names collide",
+        "collision": "Schema {schema} of this database already has a table {table} that is not a traffic statistics table. The journal will work, but the traffic statistics cannot be stored in this schema until that table is moved. If the statistics are to use this connection, choose another schema.",
+        "stats_title": "The statistics table names are taken in this database",
+        "stats": "Schema {schema} of this database already has a table {table} that is not a traffic statistics table. The statistics need that name and will not be stored in this schema until you move it. Choose a connection with another schema or change the schema of the journal bridge in its settings. Nothing is changed or deleted here."
+      },
+      "node_version": {
+        "older": "{node} refused to answer: it uses version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance.",
+        "newer": "{node} refused to answer: it uses the newer version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance."
+      }
     }
   },
   "composer": {

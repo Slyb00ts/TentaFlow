@@ -1526,12 +1526,20 @@ pub(super) async fn bridge_get_v1(
 }
 
 /// The audit row of the confirmation "connect unencrypted" of a `prod` bridge,
-/// stored with the change it confirms.
-fn unencrypted_audit(name: &str) -> (String, String) {
-    (
-        "bus.bridge.unencrypted_confirmed".to_string(),
-        format!("name={name} environment=prod"),
-    )
+/// or of the allowance a PostgreSQL journal needs to connect without TLS in
+/// any environment (`journal::allows_unencrypted`, given now: `newly_allowed`),
+/// stored with the change it confirms. One row when the change does both.
+fn unencrypted_audit(
+    config: &BridgeConfig,
+    confirmed: bool,
+    newly_allowed: bool,
+) -> Option<(String, String)> {
+    (confirmed || newly_allowed).then(|| {
+        (
+            "bus.bridge.unencrypted_confirmed".to_string(),
+            format!("name={} environment={}", config.name, config.environment),
+        )
+    })
 }
 
 pub(super) async fn bridge_create_v1(
@@ -1560,9 +1568,11 @@ pub(super) async fn bridge_create_v1(
     run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE, kind)).await?;
 
     let mut decisions = content_audits(&[], &config);
-    if confirmed {
-        decisions.push(unencrypted_audit(&config.name));
-    }
+    decisions.extend(unencrypted_audit(
+        &config,
+        confirmed,
+        journal::allows_unencrypted(&config),
+    ));
     let (ctx2, g2, config2) = (ctx.clone(), g.clone(), config.clone());
     let created = run_blocking(move || {
         store::create_bridge(
@@ -1650,9 +1660,11 @@ async fn apply_config(
 ) -> Result<(DbBusBridge, bool), ProtocolError> {
     let old_config = config_of_row(row)?;
     let mut decisions = content_audits(&old_config.routes, &config);
-    if unencrypted_confirmed {
-        decisions.push(unencrypted_audit(&config.name));
-    }
+    decisions.extend(unencrypted_audit(
+        &config,
+        unencrypted_confirmed,
+        journal::allows_unencrypted(&config) && !journal::allows_unencrypted(&old_config),
+    ));
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
     require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
     let hosts_changed = endpoint_targets(&old_config) != endpoint_targets(&config);

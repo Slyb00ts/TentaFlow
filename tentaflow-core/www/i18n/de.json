@@ -12813,6 +12813,8 @@
       "field_not_in_pattern": "Das Feld „{field}“ gehört nicht zum Muster {name} des Topics {topic}. Eine Regel kann nur Felder der obersten Ebene dieses Musters nennen.",
       "pattern_change_under_rules": "Das Muster {name} des Topics {topic} lässt sich nicht ändern oder lösen, solange das Topic Feldregeln hat - die Regeln nennen Felder dieses Musters. Löschen Sie zuerst die Regeln im Bereich „Ausblenden von Daten“.",
       "version_drops_required_field": "Der neuen Version des Musters fehlt das Feld „{field}“, das die Schreibregel des Topics {topic} verlangt - jeder Schreibvorgang ins Topic würde abgelehnt. Ändern Sie zuerst diese Regel (Ausblenden von Daten des Topics {topic}) und fügen Sie dann die Version hinzu.",
+      "version_drops_required_field_hidden": "Der neuen Version des Musters fehlt das Feld „{field}“, das die Schreibregel eines Topics verlangt, auf das Sie keinen Zugriff haben - jeder Schreibvorgang in dieses Topic würde abgelehnt. Behalten Sie das Feld im Muster oder bitten Sie einen Administrator, der dieses Topic sieht, die Regel zu ändern.",
+      "schema_used_by_hidden": "Das Muster {name} kann nicht gelöscht werden: Ein Topic, auf das Sie keinen Zugriff haben, verwendet es. Bitten Sie einen Administrator, der dieses Topic sieht, in dessen Einstellungen ein anderes Muster zu wählen.",
       "field_policy_recursive": "Das Feld „{field}“ verweist auf die ganze Nachricht und lässt sich daher nicht ohne die Felder anzeigen, die die Regel ausblendet (Topic {topic}, Muster {name}). Blenden Sie es zusammen mit den Feldern ein oder aus, auf die es zeigt, oder ändern Sie das Muster.",
       "read_rule_needs_validation": "Eine Leseregel für ein Topic mit binären Nachrichten setzt voraus, dass das Topic seine Nachrichten prüft: Bei Topic {topic} (Muster {name}) ist die Prüfung ausgeschaltet. Schalten Sie die Prüfung in den Topic-Einstellungen ein und fügen Sie die Regel dann hinzu.",
       "validation_off_under_read_rules": "Die Prüfung von Topic {topic} lässt sich nicht ausschalten, solange es Leseregeln hat - Regeln für binäre Nachrichten brauchen die Prüfung. Löschen Sie zuerst die Leseregeln im Abschnitt Daten ausblenden.",
@@ -15717,6 +15719,39 @@
         "key_refused": "Das Topic weist den Schlüssel der Brücke „{key}\" ab, weil es nur Regeln für ausgewählte Personen hat. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält."
       },
       "on_note_stopped": "Das Journal ist in den Einstellungen eingeschaltet, steht aber gerade. Den Grund nennt die Warnung oben."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Verbindung ohne Verschlüsselung erlauben",
+        "allow_desc": "Standardmäßig aus. Nur für eine Datenbank in einem vertrauenswürdigen Netz ankreuzen. Solange es nicht angekreuzt ist, lehnt TentaBus eine Verbindung ohne Verschlüsselung ab, auch eine früher gespeicherte.",
+        "off_disabled": "Nicht verfügbar, bis Sie es unten erlauben. Das Journal enthält Verkehrsdaten und läuft daher standardmäßig nur über eine verschlüsselte Verbindung.",
+        "off_allowed": "Passwort und Journaldaten werden im Klartext übertragen. Von einem Administrator erlaubt, im Audit-Protokoll vermerkt.",
+        "pill_disabled": "AUS",
+        "pill_allowed": "ERLAUBT",
+        "warn_title": "Diese Verbindung ist nicht verschlüsselt",
+        "warn": "Jeder mit Zugang zum Netz zwischen TentaBus und der Datenbank kann das Passwort und den Inhalt des Journals lesen. Wählen Sie dies nur für eine Datenbank in einem vertrauenswürdigen Netz, zum Beispiel auf demselben Server. Die Änderung wird im Audit-Protokoll vermerkt.",
+        "off_hint": "Eine Verbindung ohne Verschlüsselung ist aus. Erlauben lässt sie sich im Fenster „Verbindung ändern\".",
+        "off_value": "Ohne Verschlüsselung, von einem Administrator erlaubt",
+        "off_by": "Passwort und Journaldaten werden im Klartext übertragen. Erlaubt von {user}, {when}.",
+        "off_chip": "Nicht empfohlen",
+        "not_allowed": "Eine Verbindung ohne Verschlüsselung ist aus. Kreuzen Sie „Verbindung ohne Verschlüsselung erlauben\" an oder wählen Sie eine verschlüsselte Verbindung."
+      },
+      "table_names": {
+        "step": "Tabellennamen",
+        "chip": "Konflikt",
+        "detail": "Im Schema „{schema}\" steht die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist.",
+        "free": "Keine Tabelle im Schema belegt einen Namen, den die Verkehrsstatistik braucht.",
+        "unknown": "Die Tabellennamen konnten nicht geprüft werden. Die Statistik meldet selbst einen Alarm, falls ein Name belegt ist.",
+        "checking": "Es wird geprüft, ob die Namen der Statistiktabellen in dieser Datenbank frei sind...",
+        "collision_title": "Die Verbindung funktioniert, aber Tabellennamen kollidieren",
+        "collision": "Im Schema {schema} dieser Datenbank steht bereits die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist. Das Journal funktioniert, aber die Verkehrsstatistik kann in diesem Schema nicht gespeichert werden, bis diese Tabelle verschoben ist. Wenn die Statistik diese Verbindung nutzen soll, wählen Sie ein anderes Schema.",
+        "stats_title": "Die Namen der Statistiktabellen sind in dieser Datenbank belegt",
+        "stats": "Im Schema {schema} dieser Datenbank steht bereits die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist. Die Statistik braucht diesen Namen und wird in diesem Schema nicht gespeichert, bis Sie die Tabelle verschieben. Wählen Sie eine Verbindung mit einem anderen Schema oder ändern Sie das Schema der Journal-Brücke in deren Einstellungen. Hier wird nichts geändert oder gelöscht."
+      },
+      "node_version": {
+        "older": "{node} hat die Antwort verweigert: Er nutzt Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz.",
+        "newer": "{node} hat die Antwort verweigert: Er nutzt die neuere Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz."
+      }
     }
   },
   "composer": {

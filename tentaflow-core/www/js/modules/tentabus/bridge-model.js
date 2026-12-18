@@ -268,6 +268,8 @@ export function bridgeErrorText(message, nodeName = (id) => id) {
   }
   if (code === 'bridge_invalid') {
     const m = /\(([a-z0-9_]+)\)\s*$/.exec(text.split('\n')[0]);
+    // A PostgreSQL journal without TLS that nobody allowed (TB-08 #22): the box that allows it is named.
+    if (m?.[1] === 'unencrypted_not_allowed') return TC('encryption.not_allowed');
     const known = m && KNOWN_INVALID.has(m[1]) ? TB(`errors.invalid.${m[1]}`) : null;
     if (known) return known;
     const detail = bridgeErrorDetail(text).slice(0, 200);
@@ -501,6 +503,8 @@ export function newConnectionDraft(kind = 'mqtt') {
     retentionDays: String(JOURNAL_DEFAULTS.retentionDays),
     maxFileMb: String(JOURNAL_DEFAULTS.maxFileMb),
     confirmPlain: false,
+    // A PostgreSQL journal only: `endpoint.allow_unencrypted`, the administrator's leave to connect without TLS (off: TLS only).
+    allowPlain: false,
     secrets: { password: '', clientKeyPem: '', clientKeyPassword: '' },
   };
 }
@@ -561,7 +565,7 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
 function journalEndpoint(draft, base) {
   const out = { ...object(base), backend: draft.backend, retention_days: Number(draft.retentionDays) };
   if (draft.backend === 'sqlite') {
-    for (const key of ['hosts', 'port', 'database', 'schema', 'table', 'schema_mode']) delete out[key];
+    for (const key of ['hosts', 'port', 'database', 'schema', 'table', 'schema_mode', 'allow_unencrypted']) delete out[key];
     out.max_file_mb = Number(draft.maxFileMb);
     return out;
   }
@@ -573,6 +577,9 @@ function journalEndpoint(draft, base) {
   out.schema = draft.schema;
   out.table = draft.table;
   out.schema_mode = draft.schemaMode === 'external' ? 'external' : 'managed';
+  // Absent means not allowed: a bridge saved before the setting existed reads the same as one that never allowed it.
+  if (draft.allowPlain) out.allow_unencrypted = true;
+  else delete out.allow_unencrypted;
   return out;
 }
 
@@ -658,6 +665,7 @@ export function connectionDraftFromConfig(config) {
     draft.schemaMode = endpoint.schema_mode === 'external' ? 'external' : 'managed';
     draft.retentionDays = String(endpoint.retention_days ?? JOURNAL_DEFAULTS.retentionDays);
     draft.maxFileMb = String(endpoint.max_file_mb ?? JOURNAL_DEFAULTS.maxFileMb);
+    draft.allowPlain = endpoint.allow_unencrypted === true;
   } else if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
   else if (draft.kind === 'kafka') {
     draft.clientId = typeof endpoint.client_id === 'string' ? endpoint.client_id : '';
@@ -1639,6 +1647,8 @@ export const newerPoints = (points, lastX) => points.filter((p) => p.x > lastX);
 // ---------------------------------------------------------------------------
 
 export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect', 'places'];
+/** The texts of the PostgreSQL connection settings TB-08 added: the leave to connect without TLS, the table names, a node's version. */
+export const TC = (key, params) => I18n.t(`tentabus.connections.${key}`, params);
 const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'place_maintenance_refused', 'queue_locked']);
 const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
 
@@ -1709,7 +1719,28 @@ function placeRows(step, routes) {
   return rows;
 }
 
+/**
+ * The table names a PostgreSQL journal's schema already gives to something that is not the traffic statistics
+ * (the `names` step of the test, `names_taken`): `{ schema, table, count }` of the first one, or `null` when the
+ * names are free or were not looked at. The statistics settings warn with it before a save.
+ */
+export function namesTaken(result) {
+  const step = (result?.steps || []).find((s) => s.step === 'names' && s.messageCode === 'names_taken');
+  if (!step) return null;
+  const facts = stepFacts(step.detail);
+  return { schema: facts.schema || '', table: facts.table || '', count: Number(facts.count) || 1 };
+}
+
+// The names step: a taken name does not fail the test (the journal itself works), it is a warning for the statistics.
+function namesRow(s) {
+  const taken = namesTaken({ steps: [s] });
+  const unknown = !taken && String(s.detail || '').trim() === 'unknown';
+  const text = taken ? TC('table_names.detail', taken) : TC(unknown ? 'table_names.unknown' : 'table_names.free');
+  return { step: 'names', label: TC('table_names.step'), result: taken ? 'warn' : unknown ? 'skip' : 'ok', ms: unknown ? null : num(s.ms), text, hint: '' };
+}
+
 function oneTestRow(s, fmtDate, routes, kind) {
+  if (s.step === 'names') return namesRow(s);
   const facts = stepFacts(s.detail);
   // A kind with no places to check (MQTT) answers `none`: shown as not tried, never as "exist".
   const notApplicable = s.step === 'places' && s.ok && String(s.detail || '').trim() === 'none';

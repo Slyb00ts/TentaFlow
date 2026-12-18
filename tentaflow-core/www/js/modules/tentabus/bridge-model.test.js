@@ -25,6 +25,47 @@ test('connection draft maps to endpoint, tls and auth; secrets stay out', () => 
 });
 
 // ---------------------------------------------------------------------------
+// TB-08: the leave to connect a journal without TLS, the names of the statistics
+// ---------------------------------------------------------------------------
+
+test('a journal allowed to go without TLS keeps the leave in its endpoint, and a journal without it reads as not allowed', () => {
+  const d = M.newConnectionDraft('message_log');
+  Object.assign(d, { host: 'pg.local', database: 'logs', security: 'off', allowPlain: true });
+  const allowed = M.connectionSections(d).endpoint;
+  assert.equal(allowed.allow_unencrypted, true);
+  const back = M.connectionDraftFromConfig({ kind: 'message_log', endpointJson: JSON.stringify(allowed), tlsJson: '', authJson: '{"username":"journal"}' });
+  assert.equal(back.allowPlain, true);
+  // Taken back, the key goes: a journal saved before the setting existed reads the same as one that never had it.
+  const taken = M.connectionSections({ ...back, allowPlain: false }, { endpointJson: JSON.stringify(allowed) }).endpoint;
+  assert.equal('allow_unencrypted' in taken, false);
+  assert.equal(M.connectionDraftFromConfig({ kind: 'message_log', endpointJson: JSON.stringify(taken) }).allowPlain, false);
+  // A journal in a file has no connection to allow.
+  const file = M.connectionSections({ ...d, backend: 'sqlite' }, { endpointJson: JSON.stringify(allowed) }).endpoint;
+  assert.equal('allow_unencrypted' in file, false);
+  // The server's refusal names the box that allows it.
+  assert.match(M.bridgeErrorText('bus.bridge_invalid: tls: a connection without TLS is off (unencrypted_not_allowed)'), /„Zezwól na połączenie bez szyfrowania"/);
+});
+
+test('a table that takes a name of the statistics is a warning row of a test that still works', () => {
+  const steps = [
+    { step: 'connect', ok: true, messageCode: 'ok', ms: 5, detail: '' },
+    { step: 'names', ok: true, messageCode: 'names_taken', ms: 3, detail: 'schema=tentabus table=traffic_stats_minute count=2' },
+  ];
+  const [, names] = M.testRows(steps, String, [], 'message_log');
+  assert.deepEqual([names.label, names.result], ['Nazwy tabel', 'warn']);
+  assert.equal(names.text, 'W schemacie „tentabus" istnieje tabela traffic_stats_minute, która nie jest tabelą statystyk ruchu.');
+  assert.deepEqual(M.namesTaken({ ok: true, steps }), { schema: 'tentabus', table: 'traffic_stats_minute', count: 2 });
+  assert.deepEqual(M.testSummary({ ok: true, steps }), { ok: true, tone: 'success', step: null });
+  // Free names, and a check that could not run: neither is a collision.
+  const free = [{ step: 'names', ok: true, messageCode: 'ok', ms: 3, detail: '' }];
+  assert.equal(M.namesTaken({ steps: free }), null);
+  assert.equal(M.testRows(free)[0].result, 'ok');
+  const unknown = [{ step: 'names', ok: true, messageCode: 'ok', ms: 3, detail: 'unknown' }];
+  assert.equal(M.namesTaken({ steps: unknown }), null);
+  assert.equal(M.testRows(unknown)[0].result, 'skip');
+});
+
+// ---------------------------------------------------------------------------
 // Kafka
 // ---------------------------------------------------------------------------
 

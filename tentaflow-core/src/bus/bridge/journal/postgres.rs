@@ -24,7 +24,12 @@
 //               DEFAULT partition into them), and drops the partitions older than
 //               the retention. All of it runs at start and every hour, on its own
 //               connection and under `pg_try_advisory_lock`, so of several nodes
-//               one works and the rest skip the run. The session has a
+//               one works and the rest skip the run. What makes the schema runs
+//               in one transaction under the advisory lock of the schema the
+//               traffic statistics take for their migration
+//               (`metrics::traffic::pg::lock_name`), so journals of other tables
+//               and the statistics, which share the schema and `schema_version`,
+//               make them in turn and not side by side. The session has a
 //               `lock_timeout`: a DROP or DDL that cannot get its lock fails (and
 //               is tried again next hour) instead of holding up the writers.
 //               Every step is its own: a failed one does not stop the others, and
@@ -251,6 +256,8 @@ struct Recipe {
     user: String,
     password: Option<BridgeSecret>,
     tls: Option<TlsBuilt>,
+    /// `PgSettings::allow_unencrypted`.
+    allow_unencrypted: bool,
     env: NodeEnvironment,
     application_name: String,
 }
@@ -269,9 +276,8 @@ impl Recipe {
             .map(|secret| BridgeSecret::new(secret.expose().to_string()));
         options.lock_timeout = Some(LOCK_TIMEOUT);
         options.tls = self.tls.clone();
-        // A prod bridge without TLS was confirmed by the administrator when it
-        // was saved (`dispatch/bus_bridge.rs`), and audited.
-        options.allow_unencrypted = true;
+        // Allowed in the settings of the bridge, and audited when it was.
+        options.allow_unencrypted = self.allow_unencrypted;
         options.application_name = self.application_name.clone();
         options.require_read_write = true;
         options
@@ -354,6 +360,7 @@ impl PostgresDriver {
                 PgLogin::Certificate => None,
             },
             tls: spec.tls.clone(),
+            allow_unencrypted: settings.allow_unencrypted,
             env: spec.env,
             application_name: "tentaflow-bus-log".to_string(),
         };
@@ -757,11 +764,16 @@ impl Inner {
             upgrade = newest.is_none_or(|v| v < SCHEMA_VERSION);
         }
         if !all_there || upgrade {
-            conn.timed(
-                conn.client()
-                    .batch_execute(&schema_ddl(schema, table, !schema_exists)),
-            )
-            .await?;
+            // One batch is one transaction, and it begins with the lock of the
+            // schema (the lock of this table is held already): two `CREATE ...
+            // IF NOT EXISTS` of the schema or of `schema_version` at once fail
+            // with SQLSTATE 23505 on the one that comes second.
+            let sql = format!(
+                "SELECT pg_advisory_xact_lock(hashtext('{}'));\n{}",
+                crate::metrics::traffic::pg::lock_name(schema).replace('\'', "''"),
+                schema_ddl(schema, table, !schema_exists)
+            );
+            conn.timed(conn.client().batch_execute(&sql)).await?;
         }
         Ok(())
     }
@@ -1093,6 +1105,15 @@ impl BridgeDriver for PostgresDriver {
                 error,
             }),
         }
+    }
+
+    /// The names of the traffic statistics that tables of the schema which
+    /// are not theirs hold: the statistics may share the schema of a journal.
+    async fn names_taken(&self) -> Option<Result<Vec<String>, DriverError>> {
+        Some(
+            crate::metrics::traffic::pg::names_taken(&self.inner.conn, &self.inner.settings.schema)
+                .await,
+        )
     }
 
     async fn close(&self) {

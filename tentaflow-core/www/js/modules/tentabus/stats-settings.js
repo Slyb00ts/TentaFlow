@@ -9,6 +9,8 @@ import { I18n } from '/js/i18n.js';
 import { patchHtml, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtBytes } from '/js/modules/tentabus/format.js';
 import { openChangeWindow } from '/js/modules/tentabus/windows.js';
+import { missingNodeLine } from '/js/modules/tentabus/stats-model.js';
+import { namesTaken, TC } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-choice-card.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-input.js';
@@ -122,7 +124,7 @@ function healthHtml(settings, ctx) {
   if (settings.storage !== 'postgres') return '';
   const nodes = settings.nodes || [];
   const problems = nodes.flatMap((n) => (n.alarms || []).map((a) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${ctx.alarmText(a)}`));
-  for (const n of settings.nodesMissing || []) problems.push(`${n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '-'}: ${T(`stats.node_missing.${n.reason || 'unreachable'}`)}`);
+  for (const n of settings.nodesMissing || []) problems.push(missingNodeLine(n, n.nodeId ? ctx.nodeName(n.nodeId, n.nodeLabel) : '-', T));
   if (problems.length) return `<tf-alert tone="warning" title="${escapeAttr(S('health_bad'))}" message="${escapeAttr(problems.join(' '))}"></tf-alert>`;
   const backlog = nodes.reduce((sum, n) => sum + Number(n.backlogRows), 0);
   return `<tf-alert tone="success" title="${escapeAttr(S('health_ok'))}" message="${escapeAttr(S('health_ok_text', { count: fmtCount(backlog), n: backlog }))}"></tf-alert>`;
@@ -139,6 +141,14 @@ export async function openStatsSettings(ctx) {
   }
   const current = draftOf(settings);
   let storage = current.storage;
+  // TB-08 #2: a newly chosen connection is tested before a save, and a table of its schema that takes a name the
+  // statistics need (TFS03 `stats_name_taken`) is said and holds the save. `bridgeId` = the connection asked about.
+  let names = { bridgeId: '', checking: false, taken: null };
+  const namesProblem = (draft) => {
+    if (draft.storage !== 'postgres' || !draft.bridge || draft.bridge !== names.bridgeId) return null;
+    if (names.checking) return TC('table_names.checking');
+    return names.taken ? TC('table_names.stats_title') : null;
+  };
 
   return openChangeWindow({
     title: S('title'),
@@ -158,7 +168,11 @@ export async function openStatsSettings(ctx) {
         if (!(settings.candidates || []).length) notes.push(S('no_candidates'));
         if (chosen && !chosen.enabled) notes.push(T('stats.alarm.pg_bridge_disabled'));
         if (chosen) notes.push(S('tables', { schema: chosen.schema }));
-        patchHtml(q('bridge-note'), notes.map((text) => `<div class="tb-stats-note">${escapeHtml(text)}</div>`).join(''));
+        if (chosen && names.checking && names.bridgeId === draft) notes.push(TC('table_names.checking'));
+        const taken = names.taken && names.bridgeId === draft
+          ? `<tf-alert tone="warning" title="${escapeAttr(TC('table_names.stats_title'))}" message="${escapeAttr(TC('table_names.stats', names.taken))}"></tf-alert>`
+          : '';
+        patchHtml(q('bridge-note'), notes.map((text) => `<div class="tb-stats-note">${escapeHtml(text)}</div>`).join('') + taken);
         q('script-box').hidden = !chosen;
       };
       const fill = (values) => {
@@ -171,8 +185,25 @@ export async function openStatsSettings(ctx) {
       const options = (settings.candidates || []).map((c) => ({ value: c.bridgeId, label: S('connection_option', { name: c.name, address: c.address, database: c.database }) }));
       q('bridge').setOptions([{ value: '', label: S('connection_none') }, ...options], current.bridge);
       fill(current);
-      q('storage').addEventListener('change', (e) => { storage = e.detail?.value || storage; paintPg(); sync(); });
-      q('bridge').addEventListener('change', () => { paintPg(); sync(); });
+      // The connection test of the chosen bridge, once per choice; an answer for a connection no longer chosen is dropped.
+      const checkNames = async () => {
+        const bridgeId = storage === 'postgres' ? q('bridge').value : '';
+        if (bridgeId === names.bridgeId) return;
+        names = { bridgeId, checking: Boolean(bridgeId) && bridgeId !== current.bridge, taken: null };
+        if (!names.checking) return;
+        let taken = null;
+        try {
+          taken = namesTaken(await ctx.api('busBridgeTestRequest', { instanceId: ctx.instanceId, bridgeId, draft: null, secrets: [] }));
+        } catch {
+          // A test that cannot run says nothing about the names: the statistics raise their own alarm if one is taken.
+        }
+        if (names.bridgeId !== bridgeId || !win.isConnected) return;
+        names = { bridgeId, checking: false, taken };
+        paintPg();
+        sync();
+      };
+      q('storage').addEventListener('change', (e) => { storage = e.detail?.value || storage; checkNames(); paintPg(); sync(); });
+      q('bridge').addEventListener('change', () => { checkNames(); paintPg(); sync(); });
       q('enabled').addEventListener('change', sync);
       for (const role of ['minute', 'hour']) {
         q(role).addEventListener('input', () => {
@@ -220,7 +251,7 @@ export async function openStatsSettings(ctx) {
     },
     problem: (draft) => {
       const key = draftProblem(draft, settings);
-      return key ? T(key) : null;
+      return key ? T(key) : namesProblem(draft);
     },
     impact: (d) => {
       const lines = [];

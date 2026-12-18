@@ -594,9 +594,10 @@ fn check_write_rules_still_satisfiable(
                 None => continue,
             };
             if let Some(missing) = required.iter().find(|f| !declared.contains(*f)) {
-                return Err(BusServiceError::InvalidArgument(format!(
-                    "{VERSION_DROPS_REQUIRED_FIELD}: field '{missing}' is required by a write rule of topic '{topic}'; change the rule first"
-                )));
+                return Err(BusServiceError::SchemaDropsRequiredField {
+                    field: missing.clone(),
+                    topic: Some(topic),
+                });
             }
         }
     }
@@ -1236,10 +1237,11 @@ pub fn delete(
         .remove(subject)
         .unwrap_or_default();
     if !bound_topics.is_empty() {
-        return Err(BusServiceError::InvalidArgument(format!(
-            "schema subject '{subject}' is bound by topics: {}",
-            bound_topics.join(", ")
-        )));
+        return Err(BusServiceError::SchemaInUse {
+            subject: subject.to_string(),
+            topics: bound_topics,
+            unnamed: false,
+        });
     }
 
     match version {
@@ -1509,10 +1511,10 @@ mod tests {
 
         let err = delete(&db, "tentabus-00000001", "org-1", "orders", None, false).unwrap_err();
         match err {
-            BusServiceError::InvalidArgument(msg) => {
-                assert!(msg.contains("orders.events"), "{msg}");
+            BusServiceError::SchemaInUse { topics, .. } => {
+                assert_eq!(topics, ["orders.events"]);
             }
-            other => panic!("expected InvalidArgument, got {other:?}"),
+            other => panic!("expected SchemaInUse, got {other:?}"),
         }
 
         crate::bus::topics::update_topic(

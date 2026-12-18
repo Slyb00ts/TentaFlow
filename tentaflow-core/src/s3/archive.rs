@@ -316,7 +316,10 @@ mod tests {
             None,
         ));
         let dir = tempfile::tempdir().unwrap();
-        let engine = Engine::open(EngineConfig::new(dir.path().join("vol")), platform).unwrap();
+        // As `start_locked` does: the engine refuses a database behind a link,
+        // and the temporary directory of macOS is one.
+        let vol = super::super::resolve(&dir.path().join("vol")).unwrap();
+        let engine = Engine::open(EngineConfig::new(vol), platform).unwrap();
 
         let log_path = dir.path().join("access_log.db");
         let mut log = access_log::open_db(&log_path).unwrap();

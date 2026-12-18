@@ -473,6 +473,15 @@ pub trait BridgeDriver: Send + Sync {
         Ok(0)
     }
 
+    /// The names of the traffic statistics that tables which are not theirs
+    /// hold where this driver writes (a PostgreSQL journal: its schema), so the
+    /// connection test says before anyone points the statistics there what
+    /// would refuse them (`stats_name_taken`). Only the connection test asks.
+    /// Default: `None`, a driver with no place the statistics could share.
+    async fn names_taken(&self) -> Option<Result<Vec<String>, DriverError>> {
+        None
+    }
+
     /// Ends the connection (the bridge is retired or the node stops).
     async fn close(&self);
 

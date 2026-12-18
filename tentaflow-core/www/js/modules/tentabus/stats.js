@@ -13,7 +13,7 @@ import { T, fmtCount } from '/js/modules/tentabus/format.js';
 import {
   PERIODS, KINDS, DEFAULT_PERIOD, DEFAULT_KIND, MAX_CHART_ROWS, isLivePeriod, kindOf, rangeOf, scopeOf, subjectKey, rowName,
   sortedRows, matchesSearch, totalsOf, coverageOf, chartSeries, fmtLatency, fmtSizes, meanAboveMax, stamp, withoutInternal,
-  isChosen, chosenRows, foldChosen, splitChosen, sourceKey,
+  isChosen, chosenRows, foldChosen, splitChosen, sourceKey, missingNodeLine,
 } from '/js/modules/tentabus/stats-model.js';
 import { STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
 import '/js/components/tf-segmented.js';
@@ -320,7 +320,7 @@ export function createStatsView(ctx) {
       alert('warning', S('flows_partial_title'), S('flows_partial_text', { nodes: listing.missing.map((n) => ctx.nodeName(n.nodeId, n.nodeLabel)).join(', ') }));
     }
     if (missing.length && !answer?.error) {
-      const reasons = missing.map((n) => `${ctx.nodeName(n.nodeId, n.nodeLabel)}: ${S(`node_missing.${n.reason || 'unreachable'}`)}`);
+      const reasons = missing.map((n) => missingNodeLine(n, ctx.nodeName(n.nodeId, n.nodeLabel), T));
       const title = filters.kind === 'step' ? 'steps_missing_title' : 'missing_title';
       alert('warning', S(title, { count: fmtCount(missing.length), n: missing.length }), [...reasons, S('missing_text')].join(' '));
     }

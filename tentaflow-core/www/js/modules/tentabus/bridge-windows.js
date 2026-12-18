@@ -39,13 +39,17 @@ export function renderTestResult(result, routes = [], kind = '') {
   const summary = M.testSummary(result, kind);
   const where = result?.nodeLabel ? TB('test.where', { node: result.nodeLabel }) : '';
   const failedText = TB('test.failed_text', { step: TB(`test.step.${M.TEST_STEPS.includes(summary.step) ? summary.step : 'other'}`) });
+  // The journal works and a table of its schema takes a name the traffic statistics need (TB-08 #2, mockup t14-kreator-krok2-kolizja-nazw).
+  const taken = !summary.step && M.namesTaken(result);
   // Kafka answered and a topic of a route is wrong: the connection works, the route will report an error (mockup x02-krok3-brak-celu).
-  const head = summary.places
+  const head = taken
+    ? `<tf-alert tone="warning" title="${escapeAttr(M.TC('table_names.collision_title'))}" message="${escapeAttr(M.TC('table_names.collision', taken))}"></tf-alert>`
+    : summary.places
     ? `<tf-alert tone="warning" title="${escapeAttr(TB(summary.missing ? 'test.places_title_missing' : 'test.places_title', { count: summary.places, n: summary.places }))}" message="${escapeAttr(TB('test.places_text'))}"></tf-alert>`
     : summary.step
       ? `<tf-alert tone="danger" title="${escapeAttr(TB('test.failed_title'))}" message="${escapeAttr(failedText)}"></tf-alert>`
       : `<tf-alert tone="${summary.ok ? 'success' : 'warning'}" title="${escapeAttr(TB(summary.ok ? 'test.ok_title' : 'test.none_title'))}" message="${escapeAttr(where)}"></tf-alert>`;
-  const chip = (r) => `<span class="tf-chip tf-chip--outline ${r === 'ok' ? 'ok' : r === 'err' ? 'err' : 'neutral'}">${escapeHtml(TB(`test.result_${r}`))}</span>`;
+  const chip = (r) => `<span class="tf-chip tf-chip--outline ${r === 'ok' ? 'ok' : r === 'err' ? 'err' : r === 'warn' ? 'warn' : 'neutral'}">${escapeHtml(r === 'warn' ? M.TC('table_names.chip') : TB(`test.result_${r}`))}</span>`;
   return `${head}
     <table class="tb-test-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('test.col_step'))}</th><th>${escapeHtml(TB('test.col_result'))}</th><th>${escapeHtml(TB('test.col_time'))}</th><th>${escapeHtml(TB('test.col_detail'))}</th></tr></thead>
     <tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td>${chip(r.result)}</td><td>${r.result === 'skip' || r.ms == null ? '-' : escapeHtml(TB('test.ms', { ms: r.ms }))}</td><td>${escapeHtml(r.text)}${r.hint ? `<div class="muted">${escapeHtml(r.hint)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
@@ -98,7 +102,8 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
   const stored = M.connectionDraftFromConfig(detail.config);
   const draft = M.connectionDraftFromConfig(detail.config);
   // A bridge that is stored without encryption was confirmed once: the consent stays ticked, and keeping it is not a change.
-  draft.confirmPlain = stored.confirmPlain = M.isUnencrypted(stored);
+  // A PostgreSQL journal's consent is its leave to connect without TLS (`allowPlain`), which a bridge saved before it lacks.
+  draft.confirmPlain = stored.confirmPlain = M.isUnencrypted(stored) && (stored.kind !== 'message_log' || stored.allowPlain);
   // The names of the secrets that ARE set (`secretNames` lists every name a secret can have). A changed address clears them all.
   const held = (detail.secrets || []).map((s) => s.name);
   const before = M.connectionSections(stored, detail.config);
@@ -120,7 +125,7 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
       const p = form?.problems() || {};
       const first = Object.keys(p)[0];
       if (first) return TB(`connection.lacks.${first in LACKS ? first : 'other'}`);
-      if (draft.security === 'off' && !draft.confirmPlain) return TB('connection.lacks.plain');
+      if (draft.security === 'off' && !draft.confirmPlain) return draft.kind === 'message_log' ? M.TC('encryption.not_allowed') : TB('connection.lacks.plain');
       return null;
     },
     impact: () => {

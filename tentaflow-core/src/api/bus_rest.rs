@@ -478,6 +478,8 @@ fn rest_error(e: &BusServiceError) -> RestError {
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)
+        | BusServiceError::SchemaInUse { .. }
+        | BusServiceError::SchemaDropsRequiredField { .. }
         | BusServiceError::DedupKeyRequired { .. }
         | BusServiceError::NotSubscribed { .. } => RestError::new(
             StatusCode::BAD_REQUEST,

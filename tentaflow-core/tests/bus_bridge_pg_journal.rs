@@ -491,6 +491,154 @@ async fn a_maintenance_that_fails_raises_an_alarm_until_a_run_goes_through() {
     pg::exec(&admin, &format!("DROP ROLE IF EXISTS \"{role}\"")).await;
 }
 
+/// TB-08 #17: a role whose sessions run in `Europe/Warsaw` (an hour or two
+/// ahead of UTC) makes the partitions of UTC days all the same, both the ones
+/// of the first maintenance and the ones a later run makes for the rows the
+/// DEFAULT partition took in: a message at 23:30 UTC lies in the partition of
+/// its UTC day, not of the next local one, and every bound is a UTC midnight.
+#[tokio::test]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn partitions_are_utc_days_when_the_session_runs_in_another_time_zone() {
+    use tentaflow_core::pg::{connect, PgConnectOptions};
+    use tentaflow_protocol::environment::NodeEnvironment;
+
+    let schema = pg::unique_schema();
+    let role = format!("tfz_{}", &schema[3..]);
+    let admin = pg::admin().await;
+    pg::exec(
+        &admin,
+        &format!(
+            "CREATE ROLE \"{role}\" LOGIN PASSWORD 'rolepass'; \
+             ALTER ROLE \"{role}\" SET TimeZone TO 'Europe/Warsaw'; \
+             CREATE SCHEMA \"{schema}\"; \
+             GRANT USAGE, CREATE ON SCHEMA \"{schema}\" TO \"{role}\""
+        ),
+    )
+    .await;
+    let spec = pg::spec_as(
+        pg::server_addr(),
+        &schema,
+        TABLE,
+        30,
+        "managed",
+        &role,
+        "rolepass",
+    );
+    // The sessions of the role do run in Warsaw, or the test proves nothing.
+    let mut options = PgConnectOptions::new(
+        spec.addresses.clone(),
+        pg::database(),
+        role.clone(),
+        NodeEnvironment::Prod,
+    );
+    options.password = Some(BridgeSecret::new("rolepass".to_string()));
+    options.tls = spec.tls.clone();
+    let as_role = connect(&options).await.expect("connect as the role");
+    let zone: String = as_role
+        .client()
+        .query_one("SHOW TimeZone", &[])
+        .await
+        .expect("show")
+        .get(0);
+    assert_eq!(zone, "Europe/Warsaw");
+    drop(as_role);
+
+    let driver = open_spec(spec, 30).await;
+    let today = Utc::now().date_naive();
+    let at = |day: NaiveDate, hour: u32, minute: u32| {
+        day.and_hms_opt(hour, minute, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis()
+    };
+    let (two_ago, yesterday, tomorrow) = (
+        today - Days::days(2),
+        today - Days::days(1),
+        today + Days::days(1),
+    );
+    // Two days without a partition yet (they land in DEFAULT), and the evening
+    // and the next morning of the partitions the journal made when it opened.
+    let sent = driver
+        .send(
+            &pg::route(),
+            vec![
+                pg::message(1, at(two_ago, 23, 30), b"{}"),
+                pg::message(2, at(yesterday, 0, 30), b"{}"),
+                pg::message(3, at(today, 23, 30), b"{}"),
+                pg::message(4, at(tomorrow, 0, 30), b"{}"),
+            ],
+        )
+        .await
+        .expect("send");
+    assert!(
+        sent.iter().all(|o| *o == SendOutcome::Delivered),
+        "{sent:?}"
+    );
+    assert!(driver.maintain_now().await.expect("maintenance"));
+
+    let rows = admin
+        .client()
+        .query(
+            &format!(
+                "SELECT m.msg_offset, c.relname::text FROM \"{schema}\".\"{TABLE}\" m \
+                 JOIN pg_class c ON c.oid = m.tableoid ORDER BY m.msg_offset"
+            ),
+            &[],
+        )
+        .await
+        .expect("where the rows are");
+    let placed: Vec<(i64, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(
+        placed,
+        [
+            (1, partition(two_ago)),
+            (2, partition(yesterday)),
+            (3, partition(today)),
+            (4, partition(tomorrow)),
+        ]
+    );
+
+    // Every bound, read in UTC, is a midnight of the day the name says.
+    pg::exec(&admin, "SET TimeZone TO 'UTC'").await;
+    let bounds = admin
+        .client()
+        .query(
+            "SELECT c.relname::text, pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i \
+             JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent \
+             JOIN pg_namespace n ON n.oid = p.relnamespace \
+             WHERE n.nspname = $1 AND p.relname = $2 AND c.relname <> $3 ORDER BY 1",
+            &[&schema, &TABLE, &format!("{TABLE}_default")],
+        )
+        .await
+        .expect("the bounds");
+    let days: Vec<NaiveDate> = (-2..=3).map(|n| today + Days::days(n)).collect();
+    assert_eq!(
+        bounds.len(),
+        days.len(),
+        "two days moved and four made ahead"
+    );
+    for (row, day) in bounds.iter().zip(&days) {
+        let (name, bound): (String, String) = (row.get(0), row.get(1));
+        assert_eq!(name, partition(*day));
+        assert_eq!(
+            bound,
+            format!(
+                "FOR VALUES FROM ('{} 00:00:00+00') TO ('{} 00:00:00+00')",
+                day,
+                *day + Days::days(1)
+            ),
+            "{name}"
+        );
+    }
+    driver.close().await;
+    drop_schema(&schema).await;
+    pg::exec(
+        &admin,
+        &format!("DROP OWNED BY \"{role}\"; DROP ROLE IF EXISTS \"{role}\""),
+    )
+    .await;
+}
+
 /// The bridge as the browser of the journal reads it (TB-05 D3).
 fn browse_config(schema: &str) -> BridgeConfig {
     let mut endpoint = pg::endpoint(schema, TABLE, 30, "managed");
