@@ -4,7 +4,6 @@
 // =============================================================================
 
 use futures::future::BoxFuture;
-use futures::stream::{FuturesUnordered, StreamExt};
 
 use super::*;
 use crate::bus::replication::frames::{ReplSetChange, ReplSetChangeReply};
@@ -95,17 +94,7 @@ impl Agreed {
     }
 }
 
-fn same_members(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len() && a.iter().all(|node| b.contains(node))
-}
-
 impl PartitionEntry {
-    /// Takes over a row, or the claim of an accepted `Hello`.
-    pub(super) fn place(&mut self, assignment: PartitionAssignment) {
-        self.set_epoch = assignment.leader_epoch;
-        self.assignment = assignment;
-    }
-
     /// The epoch this copy left its replica set for, while the row of that
     /// epoch (or a later one) has not arrived. Until it does the copy stands
     /// for nothing, leads nothing, and follows no leader below that epoch.
@@ -113,13 +102,13 @@ impl PartitionEntry {
         self.agreed
             .as_ref()
             .map(Agreed::epoch)
-            .filter(|epoch| *epoch > self.set_epoch)
+            .filter(|epoch| *epoch > self.assignment.leader_epoch)
     }
 
     /// The replica set this copy stands on.
     pub(super) fn set_ref(&self) -> ReplicaSetRef {
         ReplicaSetRef {
-            epoch: self.set_epoch,
+            epoch: self.assignment.leader_epoch,
             replicas: self.assignment.replicas.clone(),
         }
     }
@@ -146,7 +135,7 @@ impl PartitionEntry {
             };
         };
         self.left_below().is_some_and(|epoch| set.epoch < epoch)
-            || (set.epoch < self.set_epoch
+            || (set.epoch < self.assignment.leader_epoch
                 && !same_members(&set.replicas, &self.assignment.replicas))
     }
 }
@@ -173,7 +162,8 @@ enum Reservation {
     StoreAgain(PartitionAssignment),
     /// This node holds a row that is not older than the change's.
     Placed(PartitionAssignment),
-    /// The epoch, or a later one, went to a candidate or to another change.
+    /// The epoch, or a later one, went to a candidate or to another change, or
+    /// this node is past the row the change starts from.
     GivenAway(PartitionAssignment),
     /// The epoch is the change's now; `displaced` is what the entry held.
     Made {
@@ -325,7 +315,6 @@ impl ReplicationManager {
     ) -> bool {
         self.registry.get(key).is_some_and(|entry| {
             entry.role == LocalRole::Leader
-                && entry.set_epoch == change.base_epoch
                 && entry.assignment.leader_epoch == change.base_epoch
                 && entry.promised_epoch < change.epoch()
                 && same_members(&entry.assignment.replicas, &change.base_replicas)
@@ -352,9 +341,8 @@ impl ReplicationManager {
         runtime.spawn(async move {
             let _ = done.send(work.await);
         });
-        outcome
-            .recv()
-            .map_err(|_| ReplError::Internal("the replication task ended early".to_string()))
+        seam::recv(&outcome)
+            .ok_or_else(|| ReplError::Internal("the replication task ended early".to_string()))
     }
 
     /// What this copy agreed to before it restarted, for the incarnation of
@@ -366,7 +354,7 @@ impl ReplicationManager {
         Box::pin(async move {
             let factory = Arc::clone(&self.follower_factory);
             let row = assignment.clone();
-            let loaded = tokio::task::spawn_blocking(move || {
+            let loaded = seam::spawn_blocking(move || {
                 let problem = match factory.load_set_change(&row) {
                     Ok(None) => return Ok(None),
                     Ok(Some(record)) if record.is_empty() => return Ok(None),
@@ -480,7 +468,7 @@ impl ReplicationManager {
         work: impl FnOnce(&dyn FollowerRunnerFactory) -> Result<T, ReplError> + Send + 'static,
     ) -> Result<T, ReplError> {
         let factory = Arc::clone(&self.follower_factory);
-        tokio::task::spawn_blocking(move || work(factory.as_ref()))
+        seam::spawn_blocking(move || work(factory.as_ref()))
             .await
             .map_err(|e| ReplError::Internal(format!("the partition task failed: {e}")))?
     }
@@ -569,7 +557,7 @@ impl ReplicationManager {
         if row.topic_generation != change.row.topic_generation {
             return no("the topic was created again");
         }
-        if entry.set_epoch >= change.epoch() {
+        if entry.assignment.leader_epoch >= change.epoch() {
             return Reservation::Placed(row);
         }
         match &entry.agreed {
@@ -587,16 +575,30 @@ impl ReplicationManager {
             _ if entry.left_below().is_some() => return no("this node agreed to another change"),
             _ => {}
         }
-        if entry.set_epoch != change.base_epoch
+        // Past the row the change starts from, which this copy never goes back
+        // to: copies that agreed must not wait for it. Not while it leads or
+        // hears a leader, whose writes the fence would stop for nothing; that
+        // leader meets those copies itself and is replaced above the epoch
+        // they agreed to.
+        let led = entry.role == LocalRole::Leader
+            || entry.follower.as_ref().is_some_and(|f| !f.lease_expired());
+        if entry.assignment.leader_epoch > change.base_epoch
+            && !led
+            && !self.elections.contains(key)
+        {
+            if entry.promised_epoch < change.epoch() {
+                entry.promised_epoch = change.epoch();
+                entry.promised_to = None;
+            }
+            return Reservation::GivenAway(row);
+        }
+        if entry.assignment.leader_epoch != change.base_epoch
             || !same_members(&row.replicas, &change.base_replicas)
         {
             return Reservation::Refused(format!(
                 "this node's row is of epoch {}, not {}",
-                entry.set_epoch, change.base_epoch
+                entry.assignment.leader_epoch, change.base_epoch
             ));
-        }
-        if entry.unreconciled || entry.cutting {
-            return no("this node is reconciling its log");
         }
         let in_place = match leading {
             Some(handle) => {
@@ -678,23 +680,61 @@ impl ReplicationManager {
     /// ledger's, which carries every node's epoch slot, or the claim this node
     /// follows ahead of it.
     fn placed_at(&self, epoch: u32, held: PartitionAssignment) -> Answer {
-        let stored = self
-            .assignments
+        match self.row_to_pass_on(epoch, held) {
+            Some(row) => Answer::Placed(row),
+            None => refused("this node holds a later row and knows no leader of it"),
+        }
+    }
+
+    /// `placed_at`'s row. `None` from a node that stepped down, whose claim
+    /// names no leader (`step_down_stale`), and that has no row stored.
+    fn row_to_pass_on(&self, epoch: u32, held: PartitionAssignment) -> Option<PartitionAssignment> {
+        self.assignments
             .get(&self.instance_id, &held.org_id, &held.topic, held.partition)
             .ok()
             .flatten()
             .filter(|row| {
                 row.topic_generation == held.topic_generation && row.leader_epoch >= epoch
-            });
-        match stored {
-            Some(row) => Answer::Placed(row),
-            // A node that stepped down names no leader and an epoch that is
-            // not its row's (`step_down_stale`): nothing to pass on.
-            None if held.leader_node_id.is_empty() => {
-                refused("this node holds a later row and knows no leader of it")
+            })
+            .or_else(|| (!held.leader_node_id.is_empty()).then_some(held))
+    }
+
+    /// The row a candidate on `stands_on`, which gets no vote here, is shown
+    /// when this node runs a later one (`ReplLeoReply::placed`). Of the same
+    /// nodes or not: a copy that agreed to leave them for the next set may wait
+    /// for the candidate to agree too, which takes the row it left.
+    pub(super) fn later_row(
+        &self,
+        key: &PartitionKey,
+        stands_on: &ReplicaSetRef,
+    ) -> Option<PartitionAssignment> {
+        let held = self.registry.get(key)?.assignment.clone();
+        let later = stands_on.epoch < held.leader_epoch;
+        later.then(|| self.row_to_pass_on(stands_on.epoch + 1, held))?
+    }
+
+    /// Takes over `row`, which a peer showed this node when it stood on `held`,
+    /// a row that is over. On a task of its own: the row may name this node
+    /// leader, and winning its term waits for the election that asked.
+    pub(super) fn take_over_row(&self, held: &PartitionAssignment, row: PartitionAssignment) {
+        let of_this_partition = row.instance_id == held.instance_id
+            && key_of(&row) == key_of(held)
+            && row.topic_generation == held.topic_generation;
+        let Some(manager) = self.me.upgrade().filter(|_| of_this_partition) else {
+            return;
+        };
+        tracing::info!(
+            org_id = %row.org_id, topic = %row.topic, partition = row.partition,
+            epoch = row.leader_epoch, held = held.leader_epoch, replicas = ?row.replicas,
+            "replication: taking over a later placement from a peer"
+        );
+        let shutdown = self.shutdown.clone();
+        tokio::spawn(async move {
+            seam::fair_select! {
+                _ = shutdown.cancelled() => {}
+                _ = manager.apply_assignment(row) => {}
             }
-            None => Answer::Placed(held),
-        }
+        });
     }
 
     /// Asks `peers` to agree to `change` until `enough` of them have, one
@@ -834,7 +874,7 @@ impl ReplicationManager {
             }
         }
         let runs = self.registry.get(&key).is_some_and(|entry| {
-            entry.set_epoch >= change.epoch()
+            entry.assignment.leader_epoch >= change.epoch()
                 && change
                     .row
                     .replicas
@@ -894,7 +934,7 @@ impl ReplicationManager {
             let manager = Arc::clone(self);
             let shutdown = self.shutdown.clone();
             tokio::spawn(async move {
-                tokio::select! {
+                seam::fair_select! {
                     _ = shutdown.cancelled() => {}
                     _ = manager.finish_set_change(&key) => {}
                 }

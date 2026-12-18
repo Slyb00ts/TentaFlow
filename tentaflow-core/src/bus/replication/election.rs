@@ -18,7 +18,9 @@
 //           under the new leader (`LogPosition::kept_end`): a tail past the
 //           leader's `leo` in the leader's own epoch, everything above its
 //           own `hw` in any other (in practice: the old leader, rejoining
-//           with an un-replicated tail).
+//           with an un-replicated tail). The leader's handshake does it, the
+//           one place that sees the log as it is (`leader::run_follower_stream`),
+//           never the election, whose replies are old by the time it wins.
 //   K-M2-2: `min_isr_required(rf) = floor(rf/2)+1`, computed from the
 //           REPLICA SET, not the (fast-shrinking) ISR - so `acks=quorum`
 //           never silently degrades to `acks=leader` as ISR shrinks.
@@ -62,11 +64,19 @@
 // (`ReplicationManager::run_election`), after a first that asks for none
 // shows the candidacy would propose - Raft's pre-vote, so a candidate that
 // defers or loses fences nobody out.
+//
+// A row that names a leader without an election (a handover) is not a vote
+// either: it may be made, and arrive, on the minority side of a split whose
+// other side elects a leader at an earlier epoch and acknowledges writes the
+// named node lacks. So from RF 3 that node first wins a vote for the row's own
+// epoch (`Round::Placement`), as Raft's leadership transfer ends in an
+// election of its target (`ReplicationManager::holds_term`).
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::bus::replication::assignment::PartitionAssignment;
+use crate::bus::replication::seam::Instant;
 use crate::sync::ledger::OperationId;
 
 /// K-M2-3: candidate's LeoQuery round trip budget.
@@ -366,10 +376,11 @@ pub enum AbandonReason {
     TooFewReplies { answered: usize, required: usize },
     /// A replier's log ranks above this candidate's, whether or not the
     /// in-sync set this candidate knows names it; or one that will not stand -
-    /// a leader, a log awaiting reconciliation - ranks at least as high; or
-    /// one has records committed past this candidate's `leo`. Winning would
-    /// cut records out of that replier that a client may have been told are
-    /// safe. It stands itself instead, a leader once it steps down
+    /// a leader (from v0.6.0-beta also a log it has yet to cut) - ranks at
+    /// least as high; or one has records committed past this candidate's
+    /// `leo`. Winning would cut records out of that replier that a client may
+    /// have been told are safe. It stands itself instead, a leader once it
+    /// steps down
     /// (`manager.rs`'s quorum-lease step-down).
     Outranked { by: String },
     /// A replier had already promised a newer term than this candidacy's
@@ -397,9 +408,6 @@ pub enum PromotionAction {
     SetLeaderEpoch(u32),
     /// Open/refresh the per-replica feeders (`LeaderHandle`).
     StartFeeders,
-    /// K-M2-1: sent to a replica whose `leo` is ahead of the new leader's
-    /// own `leo` - never to a replica behind it.
-    SendTruncate { node: String, to: u64 },
 }
 
 /// Promotion state machine (PLAN-M2 §1b): `Idle -> Querying -> Proposing ->
@@ -425,9 +433,7 @@ pub enum PromotionState {
         /// The epoch this candidacy stands for (`candidacy_epoch`), fixed when it
         /// starts: repliers promise exactly this term.
         epoch: u32,
-        /// The round asks every replier to promise `epoch`
-        /// (`PromotionEvent::LeaseExpired::vote`).
-        vote: bool,
+        round: Round,
         own: LogPosition,
         isr: Vec<String>,
         replicas: Vec<String>,
@@ -443,14 +449,12 @@ pub enum PromotionState {
         assignment: PartitionAssignment,
         replicas: Vec<String>,
         self_id: String,
-        truncate_targets: Vec<(String, u64)>,
     },
     AwaitingMajority {
         op_id: OperationId,
         epoch: u32,
         replicas: Vec<String>,
         self_id: String,
-        truncate_targets: Vec<(String, u64)>,
         deadline: Instant,
     },
     Promoted {
@@ -459,6 +463,30 @@ pub enum PromotionState {
     Abandoned {
         reason: AbandonReason,
     },
+}
+
+/// What one round of `LeoQuery` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Round {
+    /// Nothing: whether a candidacy would win.
+    PreVote,
+    /// That every replier promises the candidacy's epoch. Only a reply that
+    /// promised exactly that epoch counts: an answer that promised nothing
+    /// describes a log an earlier term may still append to.
+    Vote,
+    /// A vote for the epoch a row gave this node by naming it leader. It
+    /// stands because it was chosen, so it leaves the term neither to a copy
+    /// that is merely as good (`choose_candidate`) nor to the leader that
+    /// handed over, whose log is the same as its own. A better log still
+    /// beats it.
+    Placement,
+}
+
+impl Round {
+    /// Whether the round counts only repliers bound to its epoch.
+    pub fn binds(self) -> bool {
+        self != Round::PreVote
+    }
 }
 
 /// Input to `PromotionState::step`. Every field a transition needs is
@@ -487,11 +515,7 @@ pub enum PromotionEvent {
         /// log in `own` is read, so nothing an earlier term appends after
         /// that read can land.
         epoch: u32,
-        /// Whether this round asks every replier to promise `epoch` (the
-        /// vote) or asks for nothing (the pre-vote). In a vote only a reply
-        /// that promised exactly `epoch` counts: an answer that promised
-        /// nothing describes a log an earlier term may still append to.
-        vote: bool,
+        round: Round,
         /// This node's own local log.
         own: LogPosition,
         isr: Vec<String>,
@@ -507,10 +531,9 @@ pub enum PromotionEvent {
     /// One replica answered a `LeoQuery` (`ReplLeoReply`). `in_isr` is the
     /// REPLYING node's own belief about its ISR membership - carried for
     /// wire-shape completeness (mirrors `ReplLeoReply.in_isr`) but not
-    /// consulted by `step`: candidacy safety comes entirely from
-    /// `choose_candidate` filtering against the CANDIDATE's own `isr`
-    /// (K-M2-3), so a stale self-report from the replying node cannot hide
-    /// a replica that must still be truncated (K-M2-1) or re-admitted to
+    /// consulted by `step`: candidacy safety comes from comparing the logs
+    /// themselves, so a stale self-report from the replying node cannot hide
+    /// a replica that outranks the candidate or is to be re-admitted to
     /// `new_isr` once caught up.
     LeoReply {
         node_id: String,
@@ -575,7 +598,7 @@ impl PromotionState {
                     topic_generation,
                     self_id,
                     epoch,
-                    vote,
+                    round,
                     own,
                     isr,
                     replicas,
@@ -605,7 +628,7 @@ impl PromotionState {
                         topic_generation,
                         self_id,
                         epoch,
-                        vote,
+                        round,
                         own,
                         isr,
                         replicas,
@@ -626,7 +649,7 @@ impl PromotionState {
                     topic_generation,
                     self_id,
                     epoch,
-                    vote,
+                    round,
                     own,
                     isr,
                     replicas,
@@ -659,15 +682,12 @@ impl PromotionState {
                 // partition yet, a verdict that changed while it answered)
                 // may still follow a leader of an earlier term, which could
                 // then commit through it past the log it reported here.
-                let unbound = withheld || (vote && promises && promised != Some(epoch));
+                let unbound = withheld || (round.binds() && promises && promised != Some(epoch));
                 // Recorded regardless of the replying node's own `in_isr`
-                // self-report: candidacy safety comes entirely from
-                // `choose_candidate` filtering against THIS node's own
-                // `isr` (the last assignment's, K-M2-3) - a stale or
-                // over-cautious self-report from the replying node must
-                // not hide a replica that is genuinely ahead of us and
-                // therefore needs a `Truncate` (K-M2-1), nor one that has
-                // caught back up to `own.committed` and belongs in `new_isr`.
+                // self-report: a stale or over-cautious one must not hide a
+                // replica whose log ranks above ours, which this candidacy
+                // must lose to, nor one that has caught back up to
+                // `own.committed` and belongs in `new_isr`.
                 if !unbound && replicas.iter().any(|r| r == &node_id) {
                     ineligible.retain(|id| *id != node_id);
                     if !can_stand {
@@ -687,7 +707,7 @@ impl PromotionState {
                         topic_generation,
                         self_id,
                         epoch,
-                        vote,
+                        round,
                         own,
                         isr,
                         replicas,
@@ -708,7 +728,7 @@ impl PromotionState {
                     topic_generation,
                     self_id,
                     epoch,
-                    vote,
+                    round,
                     own,
                     isr,
                     replicas,
@@ -728,7 +748,7 @@ impl PromotionState {
                             topic_generation,
                             self_id,
                             epoch,
-                            vote,
+                            round,
                             own,
                             isr,
                             replicas,
@@ -755,16 +775,22 @@ impl PromotionState {
                     .cloned()
                     .collect();
                 candidates.push((self_id.clone(), own));
+                let placed = round == Round::Placement;
                 // Any counted log that ranks higher, in the in-sync set this
                 // node knows or not: a copy that caught up after that set was
                 // written may be the only counted one holding a write its
                 // leader acknowledged through it.
                 let outranking = leos.iter().find(|(id, log)| {
                     log.rank() > own.rank()
-                        || (ineligible.contains(id) && log.rank() == own.rank())
+                        || (!placed && ineligible.contains(id) && log.rank() == own.rank())
                         || log.committed > own.leo
                 });
-                match choose_candidate(&isr, &candidates, &self_id) {
+                let winner = if placed {
+                    Some(self_id.clone())
+                } else {
+                    choose_candidate(&isr, &candidates, &self_id)
+                };
+                match winner {
                     Some(winner) if winner == self_id && outranking.is_some() => (
                         PromotionState::Abandoned {
                             reason: AbandonReason::Outranked {
@@ -787,22 +813,6 @@ impl PromotionState {
                         new_isr.sort();
                         new_isr.dedup();
 
-                        // K-M2-1: a replica is cut back to what it keeps of
-                        // its log under this leader - a tail past our `leo`
-                        // in our own epoch, everything above its committed
-                        // offset in any other. Never a replica already behind that point;
-                        // the target is always derived from OUR log, since a
-                        // peer told to truncate to its own `leo` is a silent
-                        // no-op (`Partition::truncate_to_offset` returns the
-                        // unchanged `leo` for any request at or above it).
-                        let truncate_targets: Vec<(String, u64)> = leos
-                            .iter()
-                            .filter_map(|(node, log)| {
-                                let kept = log.kept_end(&own);
-                                (kept < log.leo).then(|| (node.clone(), kept))
-                            })
-                            .collect();
-
                         let assignment = PartitionAssignment {
                             instance_id,
                             org_id,
@@ -822,7 +832,6 @@ impl PromotionState {
                                 assignment,
                                 replicas,
                                 self_id,
-                                truncate_targets,
                             },
                             vec![action],
                         )
@@ -841,7 +850,6 @@ impl PromotionState {
                     assignment,
                     replicas,
                     self_id,
-                    truncate_targets,
                 },
                 PromotionEvent::Proposed { op_id, deadline },
             ) => (
@@ -850,7 +858,6 @@ impl PromotionState {
                     epoch: assignment.leader_epoch,
                     replicas,
                     self_id,
-                    truncate_targets,
                     deadline,
                 },
                 Vec::new(),
@@ -869,22 +876,15 @@ impl PromotionState {
                     epoch,
                     replicas,
                     self_id,
-                    truncate_targets,
                     deadline,
                 },
                 PromotionEvent::AckObserved { acked },
             ) => {
                 if admitted_by_quorum(&acked, &replicas, &self_id) {
-                    let mut actions = vec![
+                    let actions = vec![
                         PromotionAction::SetLeaderEpoch(epoch),
                         PromotionAction::StartFeeders,
                     ];
-                    actions.extend(truncate_targets.iter().map(|(node, leo)| {
-                        PromotionAction::SendTruncate {
-                            node: node.clone(),
-                            to: *leo,
-                        }
-                    }));
                     (PromotionState::Promoted { epoch }, actions)
                 } else {
                     (
@@ -893,7 +893,6 @@ impl PromotionState {
                             epoch,
                             replicas,
                             self_id,
-                            truncate_targets,
                             deadline,
                         },
                         Vec::new(),
@@ -907,7 +906,6 @@ impl PromotionState {
                     epoch,
                     replicas,
                     self_id,
-                    truncate_targets,
                     deadline,
                 },
                 PromotionEvent::Timeout { now, .. },
@@ -919,7 +917,6 @@ impl PromotionState {
                             epoch,
                             replicas,
                             self_id,
-                            truncate_targets,
                             deadline,
                         },
                         Vec::new(),
@@ -1070,7 +1067,7 @@ mod tests {
             topic_generation: 7,
             self_id: s(self_id),
             epoch: epoch_for(epoch, slot_in(replicas, self_id)),
-            vote: false,
+            round: Round::PreVote,
             own: log(epoch, own_leo, own_hw),
             isr: ss(isr),
             replicas: ss(replicas),
@@ -1158,7 +1155,7 @@ mod tests {
         assert!(matches!(state, PromotionState::Promoted { epoch: 64 }));
     }
 
-    // ---- log epochs: an unreconciled tail never wins on offset alone ------
+    // ---- log epochs: an uncommitted tail never wins on offset alone -------
 
     #[test]
     fn choose_candidate_prefers_a_later_epoch_over_a_longer_log() {
@@ -1236,6 +1233,44 @@ mod tests {
             now_ms: 1,
         });
         state
+    }
+
+    /// A node that a row named leader stands against the leader that handed
+    /// over, which will not stand itself and holds the same log, and wins. It
+    /// loses to a better log like any candidate: somebody was elected at an
+    /// earlier epoch meanwhile and acknowledged records the node lacks.
+    #[test]
+    fn a_placed_node_wins_over_an_equal_log_and_loses_to_a_better_one() {
+        let own = log(5, 10, 10);
+        let outcome = |theirs: LogPosition| {
+            let t0 = Instant::now();
+            let mut event = lease_expired(&["f1", "l"], &["l", "f1", "f2"], "f1", 5, 10, 10, t0);
+            if let PromotionEvent::LeaseExpired { round, .. } = &mut event {
+                *round = Round::Placement;
+            }
+            let (state, _) = PromotionState::Idle.step(event);
+            let (state, _) = state.step(PromotionEvent::LeoReply {
+                node_id: s("l"),
+                log: theirs,
+                in_isr: true,
+                can_stand: false,
+                promised: Some(64),
+                promises: true,
+                withheld: false,
+            });
+            let (state, _) = state.step(PromotionEvent::Timeout {
+                now: t0 + LEO_QUERY_TIMEOUT,
+                now_ms: 1,
+            });
+            state
+        };
+        assert!(matches!(outcome(own), PromotionState::Proposing { .. }));
+        assert!(matches!(
+            outcome(log(7, 8, 8)),
+            PromotionState::Abandoned {
+                reason: AbandonReason::Outranked { by }
+            } if by == "l"
+        ));
     }
 
     /// A counted log that ranks above the candidate's stops it although the

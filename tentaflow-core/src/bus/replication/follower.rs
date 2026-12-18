@@ -28,20 +28,16 @@ use tentaflow_bus::{BusError, Partition};
 use tentaflow_protocol::environment::NodeEnvironment;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
-use tokio::time::Instant;
 
 use super::frames::{
     read_frame, write_frame, FrameReader, ReplAck, ReplCodecError, ReplFrame, ReplHello,
     ReplHelloAck, ReplLeoReply, ReplOffsets, ReplReject, LOCAL_BUS_FEATURES,
 };
+use super::seam::{self, now_ms, Instant};
 use crate::bus::dlq::DiscardStore;
 use crate::bus::groups::GroupOffsetStore;
 use crate::bus::producer::{ProducerIdentity, ProducerSeqStore};
 use crate::bus::BusServiceError;
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 /// Ack cadence / lease-watchdog tuning (PLAN-M2 §1b). Defaults match the
 /// plan's own numbers; a test wanting a faster/slower cadence than
@@ -669,14 +665,13 @@ where
                 let mut term_confirmed = false;
                 match frame {
                     ReplFrame::Batch { header, bytes } => {
-                        match partition
-                            .append_replicated_async(
-                                bytes,
-                                header.base_offset,
-                                header.leader_epoch,
-                                header.record_epoch.unwrap_or(header.leader_epoch),
-                            )
-                            .await
+                        match seam::engine(partition.append_replicated_async(
+                            bytes,
+                            header.base_offset,
+                            header.leader_epoch,
+                            header.record_epoch.unwrap_or(header.leader_epoch),
+                        ))
+                        .await
                         {
                             Ok(_) => {}
                             Err(BusError::PartitionDetached) => return Ok(FollowerExit::Detached),
@@ -766,11 +761,10 @@ where
                     }
                     ReplFrame::Truncate(t) => {
                         // The epoch fence comes FIRST, and it is what makes the
-                        // watermark retraction below safe. Both senders stamp
-                        // the leader's live epoch (`leader.rs`'s reopen-truncate
-                        // and its `truncate_rx` forward) and the accepted
-                        // `Hello` already raised this partition's epoch to that
-                        // value, so no legitimate truncate is refused here -
+                        // watermark retraction below safe. The leader stamps
+                        // its live epoch (`leader::run_follower_stream`) and the
+                        // accepted `Hello` already raised this partition's epoch
+                        // to that value, so no legitimate truncate is refused -
                         // only one from a leader that a newer `Hello` on another
                         // stream has since superseded.
                         let have = partition.leader_epoch();
@@ -900,7 +894,7 @@ where
                         // blocking pool, not on this stream's task.
                         let (stores, org_id, topic) =
                             (stores.clone(), expected.org_id.clone(), expected.topic.clone());
-                        tokio::task::spawn_blocking(move || {
+                        seam::spawn_blocking(move || {
                             apply_offsets(&stores, &org_id, &topic, offsets)
                         })
                         .await
@@ -936,6 +930,7 @@ where
                             log_known: true,
                             isr_shrink_acked: false,
                             withheld: false,
+                            placed: None,
                         };
                         write_frame(&mut writer, &ReplFrame::LeoReply(reply)).await?;
                     }
@@ -1196,6 +1191,7 @@ mod tests {
             environment,
             topic_generation: Some(0),
             bus_features: 0,
+            epoch_slots: Default::default(),
         }
     }
 

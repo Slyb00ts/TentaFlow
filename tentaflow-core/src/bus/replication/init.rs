@@ -43,7 +43,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tentaflow_protocol::environment::NodeEnvironment;
 
@@ -56,10 +56,11 @@ use crate::bus::replication::glue::{
 };
 use crate::bus::replication::leader::LeaderConfig;
 use crate::bus::replication::manager::{
-    IrohTransport, ReplicationManager, ReplicationManagerConfig, Transport,
+    AssignmentStore, IrohTransport, ReplicationManager, ReplicationManagerConfig, Transport,
 };
 use crate::bus::replication::metrics::LeaderMetrics;
 use crate::bus::replication::router;
+use crate::bus::replication::seam::{self, Instant};
 use crate::bus::replication::{election, manager as manager_mod};
 use crate::bus::ReplicationCoordinator;
 use crate::db::DbPool;
@@ -317,9 +318,10 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     manager.seed_connected_peers(&cfg.mesh.connected_peers().await);
     spawn_assignment_poll_loop(
         Arc::clone(&manager),
-        Arc::clone(&ledger_store),
+        ledger_store.clone(),
         instance_id,
         cfg.local_node_id.clone(),
+        super::assignment::subscribe_rows_applied(),
     );
     spawn_leader_spread_loop(Arc::clone(&manager), Arc::downgrade(&svc));
     spawn_leader_return_loop(Arc::clone(&manager), Arc::downgrade(&svc));
@@ -488,13 +490,13 @@ pub fn stop(manager: &Arc<ReplicationManager>) {
 /// every partition this node follows for an expired leader lease and
 /// starts an election for it (`ReplicationManager::check_leases`'s own
 /// doc). Ends when `manager.shutdown_token()` is cancelled.
-fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) {
+pub(super) fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) {
     let shutdown = manager.shutdown_token();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::select! {
+            seam::fair_select! {
                 _ = shutdown.cancelled() => return,
                 _ = ticker.tick() => {
                     // "Is the role this node holds still valid?": a leader a
@@ -503,6 +505,7 @@ fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) 
                     manager.check_stale_leadership().await;
                     manager.check_quorum_leases().await;
                     manager.check_alone_rules().await;
+                    manager.publish_lost_rows().await;
                     // A follower whose leader stopped refreshing the lease
                     // elects. Each election runs in a task of its own
                     // (`check_leases` only starts them), so one that waits
@@ -771,7 +774,7 @@ async fn next_poll(
     ticker: &mut tokio::time::Interval,
     applied: &mut tokio::sync::watch::Receiver<u64>,
 ) {
-    tokio::select! {
+    seam::fair_select! {
         _ = ticker.tick() => {}
         _ = applied.changed() => {}
     }
@@ -791,11 +794,12 @@ async fn next_poll(
 /// `ReplicationManager::await_local_assignment` for that partition, so a
 /// row this loop materializes is acted on immediately rather than at the
 /// parked stream's next re-read tick.
-fn spawn_assignment_poll_loop(
+pub(super) fn spawn_assignment_poll_loop(
     manager: Arc<ReplicationManager>,
-    store: Arc<SqliteLedgerAssignmentStore>,
+    store: Arc<dyn AssignmentStore>,
     instance_id: String,
     local_node_id: String,
+    mut applied: tokio::sync::watch::Receiver<u64>,
 ) {
     let shutdown = manager.shutdown_token();
     tokio::spawn(async move {
@@ -803,12 +807,11 @@ fn spawn_assignment_poll_loop(
         let mut unlisted = UnlistedPartitions::default();
         let mut ticker = tokio::time::interval(ASSIGNMENT_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut applied = super::assignment::subscribe_rows_applied();
         loop {
-            tokio::select! {
+            seam::fair_select! {
                 _ = shutdown.cancelled() => return,
                 _ = next_poll(&mut ticker, &mut applied) => {
-                    let rows = tokio::task::block_in_place(|| store.list_for_node(&instance_id, &local_node_id));
+                    let rows = seam::block_in_place(|| store.list_for_node(&instance_id, &local_node_id));
                     let rows: Vec<PartitionAssignment> = match rows {
                         Ok(rows) => rows,
                         Err(e) => {

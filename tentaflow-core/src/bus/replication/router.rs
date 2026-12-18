@@ -498,7 +498,7 @@ async fn spawn_routed_stream(
 ///   only momentarily unregistered (mid `native_on_disable`, between
 ///   `router::unregister` and its manager's own shutdown finishing) also
 ///   answers zero, so a candidate could self-elect on less data than truly
-///   exists and later `SendTruncate` that ahead replica when it reappears.
+///   exists and later cut that ahead replica back when it reappears.
 ///   Split-brain safety does not depend on this reply being accurate (the
 ///   epoch/ISR admission gate is what actually prevents two leaders), so
 ///   this is a data-freshness footgun, not a safety one - worth a fix if
@@ -632,6 +632,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         // committing alone.
                         isr_shrink_acked: query.isr_shrink_epoch.is_some(),
                         withheld: false,
+                        placed: None,
                     });
                     let _ = frames::write_frame(&mut send, &reply).await;
                 }
@@ -941,12 +942,6 @@ mod tests {
         ) -> Result<Option<Vec<u8>>, ReplError> {
             unimplemented!("decoy fixture: never driven")
         }
-        fn cut_to_committed(
-            &self,
-            _assignment: &PartitionAssignment,
-        ) -> Result<LogPosition, ReplError> {
-            unimplemented!("decoy fixture: never driven")
-        }
         fn local_log_position(
             &self,
             _assignment: &PartitionAssignment,
@@ -1050,6 +1045,7 @@ mod tests {
                 environment: NodeEnvironment::Prod,
                 topic_generation: Some(0),
                 bus_features: 0,
+                epoch_slots: Default::default(),
             }),
         )
         .await

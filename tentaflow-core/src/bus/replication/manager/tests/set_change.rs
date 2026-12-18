@@ -11,19 +11,19 @@ use super::super::set_change::Answer;
 use super::*;
 use crate::bus::replication::frames::{ReplSetChange, ReplSetChangeReply};
 
-const BASE_EPOCH: u32 = 4;
-const LOG_END: u64 = 10;
+pub(super) const BASE_EPOCH: u32 = 4;
+pub(super) const LOG_END: u64 = 10;
 
 fn names(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| id.to_string()).collect()
 }
 
-fn orders() -> PartitionKey {
+pub(super) fn orders() -> PartitionKey {
     ("org".to_string(), "orders".to_string(), 0)
 }
 
 /// The row of `set`, led by its first node.
-fn row_of(set: &[&str]) -> PartitionAssignment {
+pub(super) fn row_of(set: &[&str]) -> PartitionAssignment {
     let mut row = assignment("org", "orders", 0, set[0], set, set, BASE_EPOCH);
     row.epoch_slots = row.resolved_epoch_slots();
     row
@@ -31,14 +31,18 @@ fn row_of(set: &[&str]) -> PartitionAssignment {
 
 /// `node` on `row` with the whole log of its leader, on the partition files
 /// `disk` stands for.
-async fn copy_on(node: &str, row: &PartitionAssignment, disk: Arc<FakeFollowerFactory>) -> Fixture {
+pub(super) async fn copy_on(
+    node: &str,
+    row: &PartitionAssignment,
+    disk: Arc<FakeFollowerFactory>,
+) -> Fixture {
     let fx = build_on(node, disk);
     fx.assignments.seed(row.clone());
     fx.manager.apply_assignment(row.clone()).await;
     fx
 }
 
-async fn copy(node: &str, row: &PartitionAssignment) -> Fixture {
+pub(super) async fn copy(node: &str, row: &PartitionAssignment) -> Fixture {
     let disk = FakeFollowerFactory::new();
     disk.local_leo.store(LOG_END, Ordering::SeqCst);
     *disk.local_epoch.lock() = Some(row.leader_epoch);
@@ -62,7 +66,7 @@ fn reach(from: &Fixture, to: &Fixture) {
     );
 }
 
-fn connect(nodes: &[&Fixture]) {
+pub(super) fn connect(nodes: &[&Fixture]) {
     for (i, a) in nodes.iter().enumerate() {
         for b in &nodes[i + 1..] {
             reach(a, b);
@@ -79,11 +83,11 @@ async fn add(fx: &Fixture, set: &[&str]) -> Result<u32, ReplError> {
         .expect("add_replicas task")
 }
 
-fn handle(fx: &Fixture) -> Arc<FakeLeaderHandle> {
+pub(super) fn handle(fx: &Fixture) -> Arc<FakeLeaderHandle> {
     fx.leader_factory.handles.lock()[0].clone()
 }
 
-fn role(fx: &Fixture) -> LocalRole {
+pub(super) fn role(fx: &Fixture) -> LocalRole {
     fx.manager.registry.get(&orders()).expect("entry").role
 }
 
@@ -519,6 +523,7 @@ async fn a_leader_whose_request_goes_unanswered_stops_leading() {
             isr_shrink_acked: false,
             bus_features: frames::LOCAL_BUS_FEATURES,
             withheld: false,
+            placed: None,
         }),
     );
 
@@ -560,6 +565,64 @@ async fn copies_finish_a_change_whose_leader_is_gone() {
     .await;
 }
 
+/// C was down while the set grew, and its ledger store refuses the row for
+/// good: the one it holds carries a later clock. With the best log of all it is
+/// also the copy the others wait for. It learns the row from the answer to its
+/// own pre-vote, epoch slots included.
+#[tokio::test]
+async fn a_copy_whose_ledger_refused_the_next_set_learns_it_from_a_peer() {
+    let base = row_of(&["A", "B", "C"]);
+    let next = change_of(&base, "D").row;
+    let (b, c) = (copy("B", &next).await, copy("C", &base).await);
+    connect(&[&b, &c]);
+
+    c.manager.run_election(orders()).await;
+
+    tick_until(&c, "the next set taken over", || {
+        let held = c.manager.registry.get(&orders()).expect("entry");
+        held.assignment.leader_epoch >= next.leader_epoch
+    })
+    .await;
+    let held = c
+        .manager
+        .registry
+        .get(&orders())
+        .expect("entry")
+        .assignment
+        .clone();
+    assert_eq!(held.replicas, next.replicas);
+    assert_eq!(held.epoch_slots, next.epoch_slots);
+    assert_eq!(c.assignments.stored(&orders()), Some(base));
+}
+
+/// The same for a later row of the very same nodes. B agreed to leave them for
+/// {A,B,C,D} and cannot decide it alone, and C cannot agree as long as its row
+/// is the one before: neither would ever lead or follow.
+#[tokio::test]
+async fn a_copy_behind_the_row_a_change_starts_from_learns_it_and_settles_the_change() {
+    let before = row_of(&["A", "B", "C"]);
+    let mut base = before.clone();
+    base.leader_epoch = election::epoch_for(before.leader_epoch, 0);
+    base.updated_at_ms += 1;
+    let change = change_of(&base, "D");
+    let (b, c) = (copy("B", &base).await, copy("C", &before).await);
+    connect(&[&b, &c]);
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    assert!(!ask_to_agree(&c, "B", &change).await.agreed);
+
+    c.manager.run_election(orders()).await;
+
+    let epoch = |fx: &Fixture| {
+        let held = fx.manager.registry.get(&orders()).expect("entry");
+        held.assignment.leader_epoch
+    };
+    tick_until(&c, "the row before the change taken over", || {
+        epoch(&c) == base.leader_epoch
+    })
+    .await;
+    tick_until(&b, "the change finished", || epoch(&b) == change.epoch()).await;
+}
+
 /// A change of {A,B} that B agreed to and A never will, because A gave the
 /// epoch away before it heard of it, can never be decided: B takes its
 /// agreement back, on disk too, and the two go on as before.
@@ -597,6 +660,28 @@ fn acknowledged_by(fx: &Fixture, by: &[&str]) {
         fx.ledger
             .set_acked(OperationId::from_hash([raw; 32]), names(by));
     }
+}
+
+/// At RF 2 a copy does not stand against a leader the mesh reaches, until that
+/// leader answers that it leads no more: it stepped down over a change that was
+/// not decided, and with the same log on both it leaves the term to A.
+#[tokio::test]
+async fn a_leader_of_a_pair_that_gave_it_up_lets_the_other_copy_lead() {
+    let base = row_of(&["B", "A"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    connect(&[&a, &b]);
+    *a.follower_factory.alone_after.lock() = Duration::from_secs(3600);
+    a.manager.on_peer_connected("B");
+    acknowledged_by(&a, &["B"]);
+    for _ in 0..3 {
+        tokio::time::sleep(FAKE_LEADER_LEASE).await;
+        a.manager.check_leases().await;
+    }
+    assert_eq!(role(&a), LocalRole::Follower, "B leads");
+    assert_eq!(a.assignments.stored(&orders()), Some(base));
+
+    b.manager.abdicate(&orders(), |_| true).expect("B led");
+    tick_until(&a, "A leads", || role(&a) == LocalRole::Leader).await;
 }
 
 /// Round 5, blocker 2. The leader asked for a change, stopped, and asked again
@@ -682,6 +767,70 @@ async fn two_requests_for_one_epoch_do_not_keep_a_healthy_set_from_electing() {
             }
         }
     }
+}
+
+/// Round 6, found by the protocol simulation. D alone holds the row of a
+/// handover that an election overtook. A, elected, asks the others to leave the
+/// set by the row D never got, recognizes the epoch and stops; B and C agreed.
+/// D is past that row for good, so it rules the change out, or B and C would
+/// wait for it and three healthy copies of four could never elect.
+#[tokio::test]
+async fn a_copy_past_the_row_a_change_starts_from_rules_the_change_out() {
+    let base = row_of(&["A", "B", "C", "D"]);
+    let change = change_of(&base, "E");
+    let mut handed_over = base.clone();
+    handed_over.leader_node_id = "B".to_string();
+    handed_over.leader_epoch += 1;
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    let (c, d) = (copy("C", &base).await, copy("D", &handed_over).await);
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    assert!(ask_to_agree(&c, "A", &change).await.agreed);
+    a.manager.abdicate(&orders(), |_| true).expect("A led");
+    a.follower_factory
+        .recognized
+        .store(change.epoch(), Ordering::SeqCst);
+
+    let reply = ask_to_agree(&d, "B", &change).await;
+    assert!(!reply.agreed && reply.never, "{reply:?}");
+    let recognized = d.follower_factory.recognized.load(Ordering::SeqCst);
+    assert_eq!(recognized, change.epoch(), "it says so for good");
+
+    let nodes = [&a, &b, &c, &d];
+    connect(&nodes);
+    for node in nodes {
+        acknowledged_by(node, &["A", "B", "C", "D"]);
+    }
+    let until = Instant::now() + Duration::from_secs(20);
+    while !nodes.iter().any(|n| role(n) == LocalRole::Leader)
+        || nodes.iter().any(|n| left_below(n).is_some())
+    {
+        assert!(Instant::now() < until, "four healthy copies, no leader");
+        for node in nodes {
+            node.manager.check_leases().await;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A leader past that row does not fence its own term over a change it will
+/// never agree to: it only refuses.
+#[tokio::test]
+async fn a_leader_past_the_row_a_change_starts_from_goes_on_leading() {
+    let base = row_of(&["B", "A", "C"]);
+    let change = change_of(&base, "D");
+    let mut elected = base.clone();
+    elected.leader_node_id = "A".to_string();
+    elected.leader_epoch += 1;
+    let a = copy("A", &elected).await;
+    assert_eq!(role(&a), LocalRole::Leader);
+    let recognized = a.follower_factory.recognized.load(Ordering::SeqCst);
+    let reply = ask_to_agree(&a, "C", &change).await;
+    assert!(!reply.agreed && !reply.never, "{reply:?}");
+    assert_eq!(role(&a), LocalRole::Leader);
+    assert_eq!(
+        a.follower_factory.recognized.load(Ordering::SeqCst),
+        recognized
+    );
 }
 
 /// A copy says "never" to a second request only on the strength of what is on
@@ -838,4 +987,41 @@ async fn a_copy_whose_record_cannot_be_read_takes_no_part_until_it_can() {
     })
     .await;
     assert!(ask_to_agree(&restarted, "A", &change).await.agreed);
+}
+
+/// Round 6, found by the protocol simulation. A candidate that never won left
+/// a promise of its epoch on B; C, back from a restart, leads by its old row,
+/// is refused over that promise and steps down. Nobody leads at the promised
+/// epoch. C must not report it as the epoch of its row: A and B would wait for
+/// the leader it seems to speak of, while C loses every tie to them, and three
+/// healthy copies would never elect.
+#[tokio::test]
+async fn a_leader_refused_over_a_promise_alone_leaves_the_set_free_to_elect() {
+    let base = row_of(&["C", "A", "B"]);
+    let (a, b, c) = (
+        copy("A", &base).await,
+        copy("B", &base).await,
+        copy("C", &base).await,
+    );
+    let promised = BASE_EPOCH + 5 * election::EPOCH_SLOTS;
+    let vote = ask_for_vote(&b, "A", Some(&base), promised).await;
+    assert_eq!(vote.promised_epoch, Some(promised));
+
+    handle(&c).note_stale_epoch(promised);
+    c.manager.check_stale_leadership().await;
+    c.manager.settle_step_downs().await;
+    assert_eq!(role(&c), LocalRole::Follower);
+
+    connect(&[&a, &b, &c]);
+    for (node, others) in [(&a, ["B", "C"]), (&b, ["A", "C"]), (&c, ["A", "B"])] {
+        acknowledged_by(node, &others);
+    }
+    let until = Instant::now() + Duration::from_secs(20);
+    while ![&a, &b, &c].iter().any(|n| role(n) == LocalRole::Leader) {
+        assert!(Instant::now() < until, "three healthy copies, no leader");
+        for node in [&a, &b, &c] {
+            node.manager.check_leases().await;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }

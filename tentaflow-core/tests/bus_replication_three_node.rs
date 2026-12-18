@@ -1871,6 +1871,7 @@ async fn z12_environment_mismatch_is_rejected_by_the_transport_gate_and_by_hello
             environment: NodeEnvironment::Prod, // mismatches TEST's own local_env
             topic_generation: Some(0),
             bus_features: 0,
+            epoch_slots: Default::default(),
         }),
     )
     .await
@@ -2611,12 +2612,6 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
             // Read when the assignments are applied.
             Ok(None)
         }
-        fn cut_to_committed(
-            &self,
-            _assignment: &PartitionAssignment,
-        ) -> Result<LogPosition, ReplError> {
-            unimplemented!("this test only ever reaches Reject/UnknownInstance verdicts")
-        }
         fn local_log_position(
             &self,
             _assignment: &PartitionAssignment,
@@ -2780,6 +2775,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);
@@ -2809,6 +2805,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);
@@ -2833,6 +2830,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);

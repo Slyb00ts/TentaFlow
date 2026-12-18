@@ -223,6 +223,14 @@ pub struct ReplHello {
     /// that predates it, which is taken to support none of them.
     #[serde(default)]
     pub bus_features: u32,
+    /// `PartitionAssignment::epoch_slots` of the row the leader serves. A
+    /// follower that adopts `replicas` from here ahead of the ledger row has
+    /// to adopt the slots with them: without the slot of a joining node it
+    /// proposes, once elected, a row in which that node can never stand, while
+    /// the others keep deferring to it. Appended: empty from a peer that
+    /// predates it (`PartitionAssignment::slots_of`).
+    #[serde(default)]
+    pub epoch_slots: std::collections::BTreeMap<String, u32>,
 }
 
 /// Follower's response to `ReplHello`. `accepted = false` always carries a
@@ -297,12 +305,9 @@ pub enum ReplReject {
         theirs: u64,
         ours: u64,
     },
-    /// This node is cutting its own log back to its committed offset after
-    /// stepping down from a term that is over. A stream accepted mid-cut
-    /// would be fed and acknowledged past the cut, and the cut would then
-    /// drop records the leader already counted; the leader retries on its
-    /// normal backoff. An older peer decodes it as `Unknown`, which ends the
-    /// stream the same way.
+    /// The peer is cutting its own log after stepping down from a term that is
+    /// over; the leader retries on its normal backoff. Only builds up to
+    /// v0.6.0-beta send it: a copy no longer cuts its log by itself.
     Reconciling,
     /// A reason this build does not know, because the peer that sent it
     /// runs a NEWER TentaBus that added the variant after this binary was
@@ -653,7 +658,7 @@ pub struct ReplicaSetRef {
 /// against the stream's term (`BusError::RecordEpochAhead`); the protocol
 /// version is deliberately not bumped, since that would stop replication
 /// between old and new nodes during a rolling upgrade.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplLeoReply {
     pub leo: u64,
     pub hw: u64,
@@ -735,6 +740,13 @@ pub struct ReplLeoReply {
     /// predates it.
     #[serde(default)]
     pub withheld: bool,
+    /// With `withheld`, the row the replier runs when it is later than the
+    /// candidate's (`ReplLeoQuery::candidate_set`). The candidate's own ledger
+    /// may have refused that row for good, and others may be waiting for the
+    /// candidate: for its log, the best there is, or for its agreement to the
+    /// next set. Appended: `None` from a peer that predates it.
+    #[serde(default)]
+    pub placed: Option<PartitionAssignment>,
 }
 
 /// The leader of a partition, or a copy completing its change, asks a copy of
@@ -1444,6 +1456,7 @@ mod tests {
             environment: NodeEnvironment::Prod,
             topic_generation: Some(42),
             bus_features: 0,
+            epoch_slots: [("node-a".to_string(), 0), ("node-c".to_string(), 2)].into(),
         }
     }
 
@@ -1590,7 +1603,13 @@ mod tests {
             topic_generation: current.topic_generation,
         };
         match decode_frame(KIND_HELLO, &encode_cbor(&old_hello).unwrap(), Bytes::new()).unwrap() {
-            ReplFrame::Hello(h) => assert_eq!(h, current),
+            ReplFrame::Hello(h) => assert_eq!(
+                h,
+                ReplHello {
+                    epoch_slots: Default::default(),
+                    ..current
+                }
+            ),
             other => panic!("expected Hello, got {other:?}"),
         }
         let old_ack = HelloAckBefore {
@@ -1859,6 +1878,7 @@ mod tests {
             isr_shrink_acked: false,
             bus_features: 0,
             withheld: true,
+            placed: None,
         });
         assert_eq!(roundtrip(lr.clone()).await, lr);
 

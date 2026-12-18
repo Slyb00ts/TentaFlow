@@ -726,8 +726,8 @@ impl BusService {
 
     /// Rewrites the replica order of the stray rows of a unit led by its
     /// preferred node, so that every row names that node first. The leader
-    /// stays; each row is reordered only (`reorder_replicas`: a new epoch of
-    /// the same leader, refused for a row that is no longer the one planned
+    /// stays; each row is reordered only (`reorder_replicas`: the same leader
+    /// at the same epoch, refused for a row that is no longer the one planned
     /// from) and audited.
     fn align_due_unit(
         &self,
@@ -746,9 +746,9 @@ impl BusService {
                 // The row is not the one planned from (a node left, a move
                 // was made): nothing is rewritten, the next look plans anew.
                 Ok(None) => {}
-                Ok(Some(new_epoch)) => {
+                Ok(Some(epoch)) => {
                     aligned += 1;
-                    self.audit_align(&unit.org, topic, *partition, order, new_epoch, &local);
+                    self.audit_align(&unit.org, topic, *partition, order, epoch, &local);
                 }
                 Err(e) => {
                     tracing::warn!(org = %unit.org, %topic, partition, error = %e, "leader return: the preferred node of a partition could not be aligned with its topic");

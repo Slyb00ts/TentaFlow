@@ -3207,11 +3207,11 @@ pub trait ReplicationCoordinator: Send + Sync {
         replicas: &[String],
     ) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
-    /// leads, a new epoch of the same leader. It does nothing, and says so
+    /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
     /// as `order` and is still at `expected_epoch` (the epoch the caller
     /// planned from): a node evicted or a move made since is not undone.
-    /// `Ok(Some(epoch))` is the epoch the new order was proposed at.
+    /// `Ok(Some(epoch))` is the epoch of the row with the new order.
     fn reorder_replicas(
         &self,
         org: &str,
