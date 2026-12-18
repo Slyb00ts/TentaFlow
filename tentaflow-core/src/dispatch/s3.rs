@@ -22,8 +22,8 @@
 // rotate/disable/enable/delete`, `s3.acl.set/clear`, `s3.bucket.archive`
 // (bucket archive mark: `s3.admin`).
 //
-// S3-5: quotas, events, write pause, lifecycle runs and new spaces need
-// `s3.admin` (quota list and templates `s3.read`); audit `s3.bucket.quota`,
+// S3-5: quotas, setting events, write pause, lifecycle runs and new spaces
+// need `s3.admin` (quota list and templates `s3.read`); audit `s3.bucket.quota`,
 // `s3.quota.set`, `s3.bucket.events`, `s3.quiesce`/`s3.resume`,
 // `s3.lifecycle.apply`.
 //
@@ -544,12 +544,23 @@ fn discard_new_bucket(instance_id: &str, name: &str) {
     }
 }
 
+/// A bucket only an administrator of the instance may act on: of the
+/// caller's own organization, as everywhere ([`require_bucket_admin`]).
+fn require_instance_bucket(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<repo::DbS3Bucket, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    require_bucket_admin(ctx, instance_id, bucket)
+}
+
 fn bucket_delete(
     ctx: &HandlerContext,
     instance_id: &str,
     name: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, name)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     block_on(run.engine.delete_bucket(name))?.map_err(engine_err)?;
     Ok(S3Payload::BucketDeleteResponse {
@@ -942,7 +953,7 @@ fn bucket_set_archive(
     bucket: &str,
     archive: bool,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, bucket)?;
     // The bucket database is authoritative for the default retention; the
     // core row only mirrors it (a failed mirror update must not let the mark
     // go while a COMPLIANCE default stays).
@@ -996,7 +1007,7 @@ fn bucket_quota_set(
     limits: S3QuotaLimits,
     project_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, bucket)?;
     if project_id.is_some_and(|p| p.len() > 128) {
         return Err(ProtocolError::bad_request("invalid project id"));
     }
@@ -1105,9 +1116,10 @@ fn quota_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
             &covered,
         )?);
     }
+    let org = org_of(ctx)?;
     for b in rows
         .iter()
-        .filter(|b| b.quota_bytes.is_some() || b.quota_objects.is_some())
+        .filter(|b| b.org_id == org && (b.quota_bytes.is_some() || b.quota_objects.is_some()))
     {
         let info = bucket_info(b, None);
         quotas.push(quota_info(
@@ -1130,7 +1142,7 @@ fn bucket_events_get(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.read")?;
+    require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
     let pending = block_on(run.engine.pending_event_count(bucket))?.map_err(engine_err)?;
@@ -1150,7 +1162,7 @@ fn bucket_events_set(
     bucket: &str,
     events: Option<&S3BucketEvents>,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let config = match events {
         None => None,
@@ -1254,7 +1266,7 @@ fn lifecycle_run(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let now = chrono::Utc::now().timestamp_millis();
     let r = block_on(run.engine.apply_lifecycle(bucket, now))?.map_err(engine_err)?;
@@ -1499,7 +1511,7 @@ fn bucket_policy_set(
     bucket: &str,
     policy: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.admin")?;
+    require_instance_bucket(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let principal = caller_principal(ctx)?;
     block_on(
@@ -2535,13 +2547,13 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         return Ok(());
     };
     match payload {
-        P::BucketEventsGetRequest { .. } => require(ctx, instance_id, "s3.read"),
         P::BucketEncryptionSetRequest { mode, .. } if mode == "none" => {
             super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")
                 .map(|_| ())
         }
         P::AclSetRequest { .. }
         | P::AclClearRequest { .. }
+        | P::BucketEventsGetRequest { .. }
         | P::BucketSecurityGetRequest { .. }
         | P::BucketEncryptionSetRequest { .. }
         | P::BucketPublicAccessBlockSetRequest { .. }
@@ -2565,7 +2577,7 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::ObjectRetentionSetRequest { .. }
         | P::ObjectLegalHoldSetRequest { .. }
         | P::ObjectTagsSetRequest { .. } => objects::require_files(ctx, instance_id),
-        _ => require(ctx, instance_id, "s3.admin"),
+        _ => require_instance_bucket(ctx, instance_id, bucket).map(|_| ()),
     }
 }
 

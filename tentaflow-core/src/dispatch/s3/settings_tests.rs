@@ -528,3 +528,102 @@ async fn a_new_bucket_keeps_its_files_as_asked() {
         assert!(!made.object_lock);
     }
 }
+
+/// `s3.admin` administers the buckets of its own organization: every message
+/// about one bucket of another is refused, and the bucket stays as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bucket_of_another_organization_is_nobodys_to_change() {
+    let l = Live::start("foreign");
+    let owner = l.user("owner", &["s3.read"]);
+    l.bucket(B, &owner, false).await;
+    l.state
+        .db
+        .write()
+        .unwrap()
+        .execute_batch(
+            "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+             VALUES ('org-2', 'org-2', 'org-2', datetime('now')); \
+             UPDATE s3_buckets SET org_id = 'org-2', quota_bytes = 7",
+        )
+        .unwrap();
+    let i = || l.inst.clone();
+    let b = || B.to_string();
+    let requests = vec![
+        S3Payload::BucketDeleteRequest {
+            instance_id: i(),
+            name: b(),
+        },
+        S3Payload::BucketSetArchiveRequest {
+            instance_id: i(),
+            bucket: b(),
+            archive: true,
+        },
+        S3Payload::BucketQuotaSetRequest {
+            instance_id: i(),
+            bucket: b(),
+            limits: Default::default(),
+            project_id: None,
+        },
+        S3Payload::BucketEventsGetRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+        S3Payload::BucketEventsSetRequest {
+            instance_id: i(),
+            bucket: b(),
+            events: None,
+        },
+        S3Payload::LifecycleRunRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+        S3Payload::BucketPolicySetRequest {
+            instance_id: i(),
+            bucket: b(),
+            policy: None,
+        },
+        S3Payload::BucketConfigGetRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+        versions(true)(i(), b()),
+        S3Payload::BucketAccessGetRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+        S3Payload::BucketSecurityGetRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+        S3Payload::AclListRequest {
+            instance_id: i(),
+            bucket: b(),
+        },
+    ];
+    let admin = l.admin.clone();
+    for p in requests {
+        let asked = format!("{p:?}");
+        // Without `s3.keys` the role is named, as everywhere.
+        assert_eq!(why(l.ask(&admin, p)), "role", "{asked}");
+    }
+    l.grant(&admin, "s3.read");
+    let limits = S3Payload::QuotaListRequest { instance_id: i() };
+    match l.ask(&admin, limits).unwrap() {
+        S3Payload::QuotaListResponse { quotas, .. } => {
+            assert!(
+                quotas.iter().all(|q| q.scope != format!("bucket:{B}")),
+                "{quotas:?}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    l.grant(&admin, "s3.keys");
+    let delete = S3Payload::BucketDeleteRequest {
+        instance_id: i(),
+        name: b(),
+    };
+    assert_eq!(why(l.ask(&admin, delete)), "not_administrator");
+    assert!(repo::s3_bucket_get(&l.state.db, &l.inst, B)
+        .unwrap()
+        .is_some());
+}
