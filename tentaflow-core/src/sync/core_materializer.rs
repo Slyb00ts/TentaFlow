@@ -5747,14 +5747,12 @@ fn apply_bus_partition_assignment(
                 )
                 .optional()
                 .map_err(sql_error)?;
-            let admit = match &stored {
-                None => true,
-                Some((stored_epoch, stored_leader)) => {
-                    incoming.leader_epoch > *stored_epoch
-                        || (incoming.leader_epoch == *stored_epoch
-                            && incoming.leader_node_id <= *stored_leader)
-                }
-            };
+            let admit = crate::bus::replication::assignment::claim_admitted(
+                stored
+                    .as_ref()
+                    .map(|(epoch, leader)| (*epoch, leader.as_str())),
+                (incoming.leader_epoch, &incoming.leader_node_id),
+            );
             if !admit {
                 return Ok(AssignmentApplied {
                     rows: 0,

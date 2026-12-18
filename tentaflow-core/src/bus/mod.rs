@@ -2021,7 +2021,10 @@ fn map_repl_error(
         | ReplError::NodeWithoutForwarding { .. }
         | ReplError::ReplicaPlanStale { .. }
         | ReplError::ReplicaRemovalUnsupported { .. }
-        | ReplError::ReplicaAddTooMany { .. } => BusServiceError::PartitionUnavailable {
+        | ReplError::ReplicaAddTooMany { .. }
+        | ReplError::ReplicaAddCopiesNotReady { .. }
+        | ReplError::ReplicaAddNodeOutdated { .. }
+        | ReplError::ReplicaAddUnconfirmed { .. } => BusServiceError::PartitionUnavailable {
             reason: err.to_string(),
         },
         ReplError::NoAssignment { .. }
@@ -3146,22 +3149,50 @@ pub enum ReplError {
         partition: u32,
         node_id: String,
     },
-    /// An addition of copies was refused: only `holding` copies of the
-    /// partition (its leader among them) hold the leader's whole log, and a
-    /// set of more than `max_copies` would have a majority that holds none of
-    /// them - new copies with empty logs could elect a leader without an
-    /// acknowledged record. Nothing was changed; the rest is added once the
-    /// copies have caught up.
+    /// An addition of more than one copy at once was refused: the old set has
+    /// to agree to each step before the next one starts. Nothing was changed.
     #[error(
-        "only {holding} copies of '{topic}'/{partition} hold every acknowledged record, so it \
-         can have at most {max_copies} copies now"
+        "copies of '{topic}'/{partition} are added one at a time, so it can have at most \
+         {max_copies} copies now"
     )]
     ReplicaAddTooMany {
         topic: String,
         partition: u32,
-        holding: u32,
         max_copies: u32,
     },
+    /// An addition of a copy was refused: of the copies there are now only
+    /// `ready` (the leader among them) answer and hold every record the change
+    /// needs them for, out of `needed`. Without them the cut-off part of the
+    /// old set could go on beside the new one. Nothing was changed.
+    #[error(
+        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to add one \
+         are reachable and caught up"
+    )]
+    ReplicaAddCopiesNotReady {
+        topic: String,
+        partition: u32,
+        ready: u32,
+        needed: u32,
+    },
+    /// An addition of a copy was refused: `node_id` holds a copy now and runs a
+    /// build that cannot take part in changing the set. Nothing was changed.
+    #[error(
+        "the copies of '{topic}'/{partition} cannot be changed: node '{node_id}', which holds \
+         one, runs a version that does not support it"
+    )]
+    ReplicaAddNodeOutdated {
+        topic: String,
+        partition: u32,
+        node_id: String,
+    },
+    /// An addition of a copy was begun and did not complete here. The copies
+    /// settle between themselves whether it happens; the caller must read the
+    /// row again before it asks for anything else.
+    #[error(
+        "adding a copy of '{topic}'/{partition} was not confirmed; check its copies before \
+         asking again"
+    )]
+    ReplicaAddUnconfirmed { topic: String, partition: u32 },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
 }
@@ -3430,11 +3461,15 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// made against another row is refused (`ReplicaPlanStale`), and so is
     /// one that drops a copy (`ReplicaRemovalUnsupported`): a copy removed
     /// before the new ones hold the acknowledged writes could leave a
-    /// majority without them. The set grows only while enough of its copies
-    /// hold the leader's whole log that every majority of the grown set meets
-    /// one of them; otherwise the change is refused (`ReplicaAddTooMany`).
-    /// Runs on the partition's leader; returns `1` when copies were added,
-    /// `0` when the set already held them all.
+    /// majority without them. One copy is added at a time
+    /// (`ReplicaAddTooMany`), and only once enough of the copies there now
+    /// answer, hold the leader's whole log and have agreed to leave the old
+    /// set (`bus::replication::set_change`); otherwise the change is refused
+    /// with nothing changed (`ReplicaAddCopiesNotReady`,
+    /// `ReplicaAddNodeOutdated`) or, once it was begun, reported as not
+    /// confirmed (`ReplicaAddUnconfirmed`). Runs on the partition's leader;
+    /// returns `1` when the new set runs, `0` when the set already held every
+    /// node.
     fn add_replicas(
         &self,
         org: &str,
@@ -3455,11 +3490,11 @@ pub trait ReplicationCoordinator: Send + Sync {
         replicas: &[String],
     ) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
-    /// leads, a new epoch of the same leader. It does nothing, and says so
+    /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
     /// as `order` and is still at `expected_epoch` (the epoch the caller
     /// planned from): a node evicted or a move made since is not undone.
-    /// `Ok(Some(epoch))` is the epoch the new order was proposed at.
+    /// `Ok(Some(epoch))` is the epoch of the row with the new order.
     fn reorder_replicas(
         &self,
         org: &str,
@@ -13026,6 +13061,10 @@ impl replication::glue::PartitionProvider for BusService {
         }
         self.partition_handle(org, topic, partition, &cfg)
             .map_err(|e| ReplError::Internal(e.to_string()))
+    }
+
+    fn partition_dir(&self, org: &str, topic: &str, partition: u32) -> Option<std::path::PathBuf> {
+        Some(topics::partition_dir(&self.bus_dir, org, topic, partition))
     }
 
     /// The SAME fjall-backed stores `publish`/`ConsumerHandle::commit`/

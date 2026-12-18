@@ -90,6 +90,7 @@ use std::sync::mpsc as std_mpsc;
 use tokio::sync::oneshot;
 
 use crate::batch::{BatchHeader, BatchView, RecordView, BATCH_HEADER_LEN};
+use crate::disk;
 use crate::epochs::{read_epochs, write_epochs, EpochTable};
 use crate::error::{BusError, Result};
 use crate::index::{
@@ -392,6 +393,8 @@ struct PartitionState {
     /// memory. Every command retries it before acting (`persist_meta_now`
     /// sets and clears it).
     meta_dirty: AtomicBool,
+    /// `PartitionMeta::set_change_stored`.
+    set_change_stored: AtomicBool,
     /// How many serving leader handles of this partition have leader writes
     /// open: a handle opens them when the replication manager installs it as
     /// the serving one (`Partition::open_leader_writes`; a spare is never
@@ -692,6 +695,7 @@ fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
         leader_epoch: state.leader_epoch.load(Ordering::Acquire),
         leo_hint: state.log_end_offset.load(Ordering::Acquire),
         committed_offset: Some(state.committed_offset.load(Ordering::Acquire)),
+        set_change_stored: state.set_change_stored.load(Ordering::Acquire),
     };
     let written = crate::meta::write_meta(dir, &meta);
     state.meta_dirty.store(written.is_err(), Ordering::Release);
@@ -1975,6 +1979,8 @@ fn writer_loop(
     let mut unsynced_since: Option<Instant> = None;
     let mut last_meta_flush = Instant::now();
     let mut last_persisted_hw = state.high_watermark.load(Ordering::Acquire);
+    // A simulation flushes the meta itself, on its own clock.
+    let timed_meta_flush = !disk::is_simulated(&dir);
 
     loop {
         let first =
@@ -2096,7 +2102,10 @@ fn writer_loop(
         }
 
         let hw_now = state.high_watermark.load(Ordering::Acquire);
-        if hw_now != last_persisted_hw && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL {
+        if timed_meta_flush
+            && hw_now != last_persisted_hw
+            && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL
+        {
             let _ =
                 persist_meta_and_track(&dir, &state, &mut last_meta_flush, &mut last_persisted_hw);
         }
@@ -2180,8 +2189,9 @@ struct PartitionInner {
     _lock: File,
     /// The partition directory, for the small files kept beside the log.
     dir: PathBuf,
-    /// Serialises `next_incarnation` among the handles of this partition; they
-    /// share the temporary file it writes. Other partitions are unaffected.
+    /// Serialises `next_incarnation` and `store_set_change` among the handles
+    /// of this partition; they share the temporary files those write. Other
+    /// partitions are unaffected.
     incarnation_lock: parking_lot::Mutex<()>,
     /// One `rewrite_sealed_segment` at a time: two would write the same
     /// `.cleaned` files.
@@ -2535,6 +2545,10 @@ impl Partition {
             epochs: RwLock::new(epochs),
             epochs_dirty: AtomicBool::new(false),
             meta_dirty: AtomicBool::new(false),
+            set_change_stored: AtomicBool::new(
+                persisted_meta.is_some_and(|meta| meta.set_change_stored)
+                    || crate::meta::set_change_path(&dir).exists(),
+            ),
             leader_writes: AtomicU64::new(0),
             committed_offset: AtomicU64::new(initial_committed),
             leo_watch_tx,
@@ -2619,7 +2633,6 @@ impl Partition {
     /// A leader numbers its in-sync shrinks from it, so the numbers of a
     /// restarted leader of the same epoch all exceed the ones before.
     pub fn next_incarnation(&self, floor: u64) -> Result<u64> {
-        use std::io::Write;
         // Two leader handles of one partition can seed at once (a rebuild
         // while the old handle still runs); they share the temporary file
         // below, so the read-increment-store runs one at a time.
@@ -2644,14 +2657,30 @@ impl Partition {
         };
         let next = floor.max(stored.saturating_add(1));
         let tmp = self.inner.dir.join("leader-incarnation.tmp");
-        let mut file = File::create(&tmp).map_err(|e| BusError::io(&tmp, e))?;
-        file.write_all(next.to_string().as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        drop(file);
-        std::fs::rename(&tmp, &path).map_err(|e| BusError::io(&path, e))?;
-        segment::sync_dir_entries(&self.inner.dir)?;
+        crate::meta::replace_file(&self.inner.dir, &tmp, &path, next.to_string().as_bytes())?;
         Ok(next)
+    }
+
+    /// Records the replica-set change this copy agrees to (`payload`, opaque
+    /// to the engine), in place of any earlier one. Durable once this
+    /// returns; `meta::read_set_change` reads it back, also without opening
+    /// the partition.
+    pub fn store_set_change(&self, payload: &[u8]) -> Result<()> {
+        if self.inner.state.detached.load(Ordering::Acquire) {
+            return Err(BusError::PartitionDetached);
+        }
+        let _serial = self.inner.incarnation_lock.lock();
+        crate::meta::write_set_change(&self.inner.dir, payload)?;
+        // The file first: a crash in between leaves it readable, where a
+        // marker without a file would read as an agreement that was lost.
+        let state = &self.inner.state;
+        if !state.set_change_stored.swap(true, Ordering::AcqRel) {
+            if let Err(e) = self.flush_meta() {
+                state.set_change_stored.store(false, Ordering::Release);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Submits one already-built batch to the single writer. Blocks the
@@ -4120,6 +4149,37 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
     }
 
+    /// The file holds a promise: without it the copy must not pass for one
+    /// that never made any.
+    #[test]
+    fn a_set_change_file_that_is_gone_is_an_error_once_one_was_stored() {
+        use crate::meta::{read_set_change, set_change_path};
+        let dir = temp_dir("partition-set-change-gone");
+        let open = || {
+            Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).expect("open partition")
+        };
+        let part = open();
+        part.set_leader_epoch(1).unwrap();
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+        part.store_set_change(b"agreed").unwrap();
+        drop(part);
+
+        std::fs::remove_file(set_change_path(&dir)).unwrap();
+        assert!(read_set_change(&dir).is_err());
+        let part = open();
+        part.set_leader_epoch(2).unwrap();
+        assert!(
+            read_set_change(&dir).is_err(),
+            "a later write of partition.meta must not forget it"
+        );
+        part.store_set_change(b"").unwrap();
+        assert_eq!(
+            read_set_change(&dir).unwrap().as_deref(),
+            Some(&b""[..]),
+            "an agreement taken back is a file too"
+        );
+    }
+
     /// A batch whose group failed its fsync never runs its hook, so what a
     /// feeder reads for the offset the next batch reuses is that batch's own.
     #[test]
@@ -5541,6 +5601,7 @@ mod tests {
                 leader_epoch: 0,
                 leo_hint: 17,
                 committed_offset: Some(14),
+                set_change_stored: false,
             },
         )
         .unwrap();
@@ -5732,6 +5793,7 @@ mod tests {
             leader_epoch: 0,
             leo_hint: 1,
             committed_offset: Some(1),
+            set_change_stored: false,
         };
         let durabilities = [Durability::FsyncBatch, Durability::Os];
 

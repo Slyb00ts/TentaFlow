@@ -1871,6 +1871,7 @@ async fn z12_environment_mismatch_is_rejected_by_the_transport_gate_and_by_hello
             environment: NodeEnvironment::Prod, // mismatches TEST's own local_env
             topic_generation: Some(0),
             bus_features: 0,
+            epoch_slots: Default::default(),
         }),
     )
     .await
@@ -2590,11 +2591,26 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         ) -> Result<u32, ReplError> {
             unimplemented!("this test only ever reaches Reject/UnknownInstance verdicts")
         }
-        fn cut_to_committed(
+        fn fence_for_change(
             &self,
             _assignment: &PartitionAssignment,
-        ) -> Result<LogPosition, ReplError> {
+            _epoch: u32,
+        ) -> Result<Option<LogPosition>, ReplError> {
             unimplemented!("this test only ever reaches Reject/UnknownInstance verdicts")
+        }
+        fn store_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+            _record: &[u8],
+        ) -> Result<(), ReplError> {
+            unimplemented!("this test only ever reaches Reject/UnknownInstance verdicts")
+        }
+        fn load_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+        ) -> Result<Option<Vec<u8>>, ReplError> {
+            // Read when the assignments are applied.
+            Ok(None)
         }
         fn local_log_position(
             &self,
@@ -2759,6 +2775,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);
@@ -2788,6 +2805,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);
@@ -2812,6 +2830,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         environment: NodeEnvironment::Prod,
         topic_generation: Some(0),
         bus_features: 0,
+        epoch_slots: Default::default(),
     })
     .await;
     assert!(!ack.accepted);
@@ -2909,13 +2928,13 @@ async fn publish_until_accepted(node: &TestNode, payload: &str, timeout: Duratio
 /// The node that leads and has a publish of `payload` acknowledged through
 /// it, once one does.
 async fn leader_accepting<'a>(
-    nodes: &'a [TestNode],
+    nodes: impl IntoIterator<Item = &'a TestNode> + Clone,
     payload: &str,
     timeout: Duration,
 ) -> Option<&'a TestNode> {
     let deadline = tokio::time::Instant::now() + timeout;
     while tokio::time::Instant::now() < deadline {
-        for node in nodes {
+        for node in nodes.clone() {
             if matches!(
                 node.manager.role(ORG, TOPIC, 0),
                 PartitionRole::Leader { .. }
@@ -4525,15 +4544,18 @@ async fn a_write_held_across_a_lost_and_regained_leadership_is_never_acknowledge
     }
 }
 
-/// Five nodes (A to E, all `Prod`), the topic created on A at RF 3 with
+/// The nodes `ids` (all `Prod`), the topic created on the first of them with
 /// `acks=quorum` and the `majority` guarantee and its row copied to the
-/// other four, and partition 0 placed on {A,B,C} under A at epoch 1. D and
-/// E hold no copy yet.
-async fn build_five_node_cluster() -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
+/// others, and partition 0 placed on the first `copies` of them under the
+/// first one at epoch 1. The rest hold no copy yet.
+async fn build_cluster_to_grow(
+    ids: &[&str],
+    copies: usize,
+) -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
     init_tracing();
     let ledger = SharedLedger::new();
     let registry = TransportRegistry::new();
-    let nodes: Vec<TestNode> = ["A", "B", "C", "D", "E"]
+    let nodes: Vec<TestNode> = ids
         .iter()
         .map(|id| {
             build_node(
@@ -4551,7 +4573,7 @@ async fn build_five_node_cluster() -> (Vec<TestNode>, Arc<SharedLedger>, Arc<Tra
             TOPIC,
             TopicOptions {
                 partitions: Some(1),
-                replication_factor: Some(3),
+                replication_factor: Some(copies as u32),
                 acks: Some(Acks::Quorum),
                 ack_guarantee: Some(AckGuarantee::Majority),
                 ..Default::default()
@@ -4566,9 +4588,9 @@ async fn build_five_node_cluster() -> (Vec<TestNode>, Arc<SharedLedger>, Arc<Tra
         tentaflow_core::db::repository::bus_topic_create(&node.db, &row)
             .expect("replicate topic row");
     }
-    let placed = assignment(row.generation, &["A", "B", "C"], "A", 1, 0);
+    let placed = assignment(row.generation, &ids[..copies], ids[0], 1, 0);
     ledger.seed(placed.clone());
-    for node in &nodes[..3] {
+    for node in &nodes[..copies] {
         node.manager.apply_assignment(placed.clone()).await;
     }
     (nodes, ledger, registry)
@@ -4614,6 +4636,69 @@ fn runs_epoch(node: &TestNode, epoch: u32) -> bool {
     }
 }
 
+/// Asks `leader` to place partition 0 on `set`, planned against `row`.
+async fn add_copies(
+    leader: &Arc<ReplicationManager>,
+    row: &PartitionAssignment,
+    set: &[String],
+) -> Result<u32, ReplError> {
+    let (manager, set, epoch) = (Arc::clone(leader), set.to_vec(), row.leader_epoch);
+    tokio::task::spawn_blocking(move || {
+        ReplicationCoordinator::add_replicas(&*manager, ORG, TOPIC, 0, epoch, &set)
+    })
+    .await
+    .expect("add task")
+}
+
+/// One step of growing `row` to `target`: asks for every missing copy, and
+/// when that is too many at once, for the first of them.
+async fn add_next_copies(
+    leader: &Arc<ReplicationManager>,
+    row: &PartitionAssignment,
+    target: &[&str],
+) -> Result<u32, ReplError> {
+    let missing = target
+        .iter()
+        .map(|id| id.to_string())
+        .filter(|id| !row.replicas.contains(id));
+    let all: Vec<String> = row.replicas.iter().cloned().chain(missing).collect();
+    match add_copies(leader, row, &all).await {
+        Err(ReplError::ReplicaAddTooMany { .. }) => {
+            add_copies(leader, row, &all[..row.replicas.len() + 1]).await
+        }
+        done => done,
+    }
+}
+
+/// Grows partition 0 to `target` the way "Uzupełnij kopie" does: step after
+/// step through whoever leads, again when a step is refused.
+async fn grow_to(
+    nodes: &[TestNode],
+    ledger: &SharedLedger,
+    target: &[&str],
+    timeout: Duration,
+) -> PartitionAssignment {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut last = None;
+    loop {
+        let row = row_of_partition_0(ledger);
+        if target.iter().all(|id| row.replicas.iter().any(|r| r == id)) {
+            return row;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never grown to {target:?}: {row:?}, last answer {last:?}"
+        );
+        let leader = nodes
+            .iter()
+            .find(|n| matches!(n.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }));
+        if let Some(leader) = leader {
+            last = Some(add_next_copies(&leader.manager, &row, target).await);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// The review's round 3 blocker 2, on five real nodes. RF 3, `majority`,
 /// `acks=quorum`, A leads {A,B,C}. C's data stream is down (the ledger and
 /// queries still work), so X at offset 1 is acknowledged by A and B alone.
@@ -4621,15 +4706,16 @@ fn runs_epoch(node: &TestNode, epoch: u32) -> bool {
 /// too. Had they joined, empty and voting at once, C, D and E would make a
 /// majority of five without X: cut off from A and B, they could elect C and
 /// write Y at offset 1. The only acceptable outcomes after the cut are no
-/// leader among C, D and E, or one holding X at offset 1; the change itself
-/// must be refused, as only two copies hold X.
+/// leader among C, D and E, or one holding X at offset 1. Two copies that
+/// hold X are enough for a set of four, so D may join; they are not enough
+/// for one of five, so E must be refused.
 ///
-/// Once C has X again, three of the five copies hold the whole log and the
-/// same change goes through. Z is acknowledged on the grown set, A and B
-/// are cut off once more, and whoever leads C, D and E holds X and Z.
+/// Once C has X again, three copies hold the whole log and E joins too. Z is
+/// acknowledged on the grown set, A and B are cut off once more, and whoever
+/// leads C, D and E holds X and Z.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowledged_write() {
-    let (nodes, ledger, registry) = build_five_node_cluster().await;
+    let (nodes, ledger, registry) = build_cluster_to_grow(&["A", "B", "C", "D", "E"], 3).await;
     for node in &nodes {
         spawn_background_loops(node);
     }
@@ -4659,28 +4745,21 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
     );
     assert_eq!(text_payloads(c), ["first"], "C must not have X");
 
-    let five: Vec<String> = ["A", "B", "C", "D", "E"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let row = row_of_partition_0(&ledger);
-    let (manager, add) = (Arc::clone(&a.manager), five.clone());
-    let added = tokio::task::spawn_blocking(move || {
-        ReplicationCoordinator::add_replicas(&*manager, ORG, TOPIC, 0, row.leader_epoch, &add)
-    })
-    .await
-    .expect("add task");
-    if added.is_ok() {
-        // The set grew: let C, D and E run the grown row before the cut.
-        let grown = row_of_partition_0(&ledger);
-        assert!(
-            wait_until(Duration::from_secs(10), || nodes[2..]
-                .iter()
-                .all(|n| runs_epoch(n, grown.leader_epoch)))
-            .await,
-            "C, D and E never ran the grown row {grown:?}"
-        );
+    let five = ["A", "B", "C", "D", "E"];
+    let mut added = add_next_copies(&a.manager, &row_of_partition_0(&ledger), &five).await;
+    if added.is_ok() && row_of_partition_0(&ledger).replicas.len() < five.len() {
+        added = add_next_copies(&a.manager, &row_of_partition_0(&ledger), &five).await;
     }
+    // Let C, D and E run the row of every set that grew before the cut.
+    let grown = row_of_partition_0(&ledger);
+    assert!(
+        wait_until(Duration::from_secs(10), || nodes[2..]
+            .iter()
+            .filter(|n| grown.replicas.contains(&n.id))
+            .all(|n| runs_epoch(n, grown.leader_epoch)))
+        .await,
+        "C, D and E never ran the grown row {grown:?}"
+    );
 
     cut_a_and_b_off(&registry);
     if let Some(leader) = leader_accepting(&nodes[2..], "Y", Duration::from_secs(8)).await {
@@ -4694,14 +4773,7 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
     }
     let refused = added.expect_err("only A and B hold X, so the set may not grow to five");
     assert!(
-        matches!(
-            refused,
-            ReplError::ReplicaAddTooMany {
-                holding: 2,
-                max_copies: 4,
-                ..
-            }
-        ),
+        matches!(refused, ReplError::ReplicaAddCopiesNotReady { .. }),
         "{refused:?}"
     );
 
@@ -4719,27 +4791,7 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
         "C never caught up with A: {:?}",
         text_payloads(c)
     );
-    let mut grown = None;
-    for _ in 0..50 {
-        let row = row_of_partition_0(&ledger);
-        let (manager, add) = (Arc::clone(&a.manager), five.clone());
-        let done = tokio::task::spawn_blocking(move || {
-            ReplicationCoordinator::add_replicas(&*manager, ORG, TOPIC, 0, row.leader_epoch, &add)
-        })
-        .await
-        .expect("add task");
-        match done {
-            Ok(1) => {
-                grown = Some(row_of_partition_0(&ledger));
-                break;
-            }
-            Err(ReplError::ReplicaAddTooMany { .. } | ReplError::NotPartitionLeader { .. }) => {
-                tokio::time::sleep(Duration::from_millis(200)).await
-            }
-            other => panic!("adding D and E: {other:?}"),
-        }
-    }
-    let grown = grown.expect("the set grows once three copies hold the whole log");
+    let grown = grow_to(&nodes, &ledger, &five, Duration::from_secs(30)).await;
     assert_eq!(grown.replicas, five);
     for id in ["A", "B", "C"] {
         assert!(grown.isr.iter().any(|n| n == id), "{grown:?}");
@@ -4823,4 +4875,356 @@ async fn a_refused_statistics_question_names_the_version_of_the_node_that_refuse
     let refused = ask(question(WIRE_VERSION - 1)).await.expect("ask task");
     assert_eq!(refused, Err(PeerFailure::RefusedVersion(WIRE_VERSION)));
     shutdown_all(&nodes);
+}
+
+// ===== Round 5: a split between a set's proposal and the old copies ========
+
+/// Partition 0 growing from its first `copies` nodes to all of `nodes`, with
+/// a split right after one of the proposals that grow it.
+struct SplitGrowth<'a> {
+    nodes: &'a [&'a str],
+    copies: usize,
+    /// How many steps go through before the one the split catches.
+    steps_before: usize,
+    /// The leader A's side: it gets the new row, the far side never does.
+    near: &'a [&'a str],
+    far: &'a [&'a str],
+    /// Nodes of the far side whose process restarts during the split.
+    restarted: &'a [&'a str],
+}
+
+/// The leader the nodes settled on: the one the ledger's row names, once it
+/// leads, nobody else does, and nothing has changed for a while. Right after a
+/// heal the leader of either side may still take writes, and which row wins is
+/// not decided by then.
+async fn settled_leader<'a>(
+    nodes: &'a [TestNode],
+    ledger: &SharedLedger,
+    timeout: Duration,
+) -> Option<&'a TestNode> {
+    const STEADY: Duration = Duration::from_secs(3);
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut since: Option<(u32, tokio::time::Instant)> = None;
+    while tokio::time::Instant::now() < deadline {
+        let row = row_of_partition_0(ledger);
+        let leaders: Vec<&TestNode> = nodes
+            .iter()
+            .filter(|n| matches!(n.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }))
+            .collect();
+        let settled = matches!(leaders[..], [leader]
+            if leader.id == row.leader_node_id && runs_epoch(leader, row.leader_epoch));
+        match since {
+            Some((epoch, at)) if settled && epoch == row.leader_epoch => {
+                if at.elapsed() >= STEADY {
+                    return Some(leaders[0]);
+                }
+            }
+            _ => since = settled.then(|| (row.leader_epoch, tokio::time::Instant::now())),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+/// What the two sides of the split acknowledged.
+struct SplitOutcome {
+    near_acked: bool,
+    far_acked: bool,
+}
+
+/// The first of `nodes` to lead partition 0 within `time`.
+async fn leads_within<'a>(nodes: &[&'a TestNode], time: Duration) -> Option<&'a TestNode> {
+    let deadline = tokio::time::Instant::now() + time;
+    while tokio::time::Instant::now() < deadline {
+        let leader = nodes
+            .iter()
+            .find(|n| matches!(n.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }));
+        if let Some(leader) = leader {
+            return Some(*leader);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    None
+}
+
+/// Grows the partition through the split while a client writes X on A's side
+/// and Y on the other, at the same offset. However the two sides fared, the
+/// leader after the heal must hold every write either client saw
+/// acknowledged, nobody on the far side may have led the old set beside the
+/// new one, the growth must go on to the last copy, and all copies must end
+/// with one log.
+async fn grow_through_a_split(growth: SplitGrowth<'_>) -> SplitOutcome {
+    let (mut nodes, ledger, registry) = build_cluster_to_grow(growth.nodes, growth.copies).await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        publish_until_accepted(find_node(&nodes, "A"), "first", Duration::from_secs(30)).await,
+        "A never acknowledged the first write"
+    );
+    let mut acked = vec!["first".to_string()];
+    let before = &growth.nodes[..growth.copies + growth.steps_before];
+    grow_to(&nodes, &ledger, before, Duration::from_secs(30)).await;
+    assert!(
+        leader_accepting(&nodes, "grown", Duration::from_secs(30))
+            .await
+            .is_some_and(|leader| leader.id == "A"),
+        "A does not lead {before:?}"
+    );
+    acked.push("grown".to_string());
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            let a = find_node(&nodes, "A");
+            let (log, in_sync) = (text_payloads(a), live_isr(a));
+            before.iter().all(|id| {
+                in_sync.iter().any(|m| m == id) && text_payloads(find_node(&nodes, id)) == log
+            })
+        })
+        .await,
+        "{before:?} are not all in sync"
+    );
+
+    // The proposal of the next set waits in A's ledger; the split comes before
+    // it lands, so only A's side ever sees it.
+    let (proposing, propose) = ledger.hold_propose("A");
+    let request = {
+        let leader = Arc::clone(&find_node(&nodes, "A").manager);
+        let row = row_of_partition_0(&ledger);
+        let target: Vec<String> = growth.nodes.iter().map(|id| id.to_string()).collect();
+        tokio::spawn(async move {
+            let target: Vec<&str> = target.iter().map(String::as_str).collect();
+            add_next_copies(&leader, &row, &target).await
+        })
+    };
+    if !wait_until(Duration::from_secs(20), || proposing.try_recv().is_ok()).await {
+        request.abort();
+        panic!("A never proposed the next set: {:?}", request.await);
+    }
+    ledger.split_into(&[growth.near, growth.far]);
+    for near in growth.near {
+        for far in growth.far {
+            registry.cut_and_sever(near, far);
+        }
+    }
+    propose.send(()).expect("the proposal waits");
+    for id in growth.restarted {
+        let disk = take_down(&mut nodes, &registry, id);
+        let back = build_node_on(
+            id,
+            NodeEnvironment::Prod,
+            Arc::clone(&ledger),
+            Arc::clone(&registry),
+            disk.bus_dir,
+            disk.db_dir,
+            disk.db,
+        );
+        spawn_background_loops(&back);
+        nodes.push(back);
+    }
+
+    // Long enough for a lone copy to stand: `TEST_ALONE_AFTER` and several
+    // leases.
+    let side =
+        |ids: &[&str]| -> Vec<&TestNode> { ids.iter().map(|id| find_node(&nodes, id)).collect() };
+    let while_split = Duration::from_secs(10);
+    let far = side(growth.far);
+    let (x, y, old_leader) = tokio::join!(
+        leader_accepting(side(growth.near), "X", while_split),
+        leader_accepting(side(growth.far), "Y", while_split),
+        leads_within(&far, while_split),
+    );
+    let old_leader = old_leader.map(|node| node.id.clone());
+    let outcome = SplitOutcome {
+        near_acked: x.is_some(),
+        far_acked: y.is_some(),
+    };
+    for (acknowledged, payload) in [(outcome.near_acked, "X"), (outcome.far_acked, "Y")] {
+        if acknowledged {
+            acked.push(payload.to_string());
+        }
+    }
+
+    ledger.heal();
+    registry.heal();
+    let requested = request.await.expect("request task");
+    let winner = settled_leader(&nodes, &ledger, Duration::from_secs(60))
+        .await
+        .unwrap_or_else(|| {
+            panic!(
+                "no leader settled after the heal: {:?}; the request got {requested:?}",
+                row_of_partition_0(&ledger)
+            )
+        });
+    let log = text_payloads(winner);
+    let lost: Vec<&String> = acked.iter().filter(|w| !log.contains(*w)).collect();
+    assert!(
+        lost.is_empty(),
+        "acknowledged writes lost: {lost:?}; {} leads with {log:?}",
+        winner.id
+    );
+    assert_eq!(
+        old_leader, None,
+        "a node that never saw the new set led the old one beside it"
+    );
+    assert!(
+        leader_accepting(&nodes, "healed", Duration::from_secs(30))
+            .await
+            .is_some(),
+        "nobody takes writes after the heal; the request got {requested:?}"
+    );
+    acked.push("healed".to_string());
+
+    grow_to(&nodes, &ledger, growth.nodes, Duration::from_secs(60)).await;
+    let last = leader_accepting(&nodes, "last", Duration::from_secs(30))
+        .await
+        .expect("the full set takes writes");
+    acked.push("last".to_string());
+    let converged = wait_until(Duration::from_secs(30), || {
+        let log = text_payloads(last);
+        acked.iter().all(|w| log.contains(w)) && nodes.iter().all(|n| text_payloads(n) == log)
+    })
+    .await;
+    let logs: Vec<(String, Vec<String>)> = nodes
+        .iter()
+        .map(|n| (n.id.clone(), text_payloads(n)))
+        .collect();
+    shutdown_all(&nodes);
+    assert!(
+        converged,
+        "the copies differ; acknowledged {acked:?}: {logs:?}"
+    );
+    outcome
+}
+
+/// The review's round 4 blocker B2, on five real nodes. A asks for D and E
+/// beside {A,B,C} and is split from B and C before they get the new row. With
+/// five copies at once, A, D and E acknowledged X while B, elected by B and C
+/// in the old set at a higher epoch, acknowledged Y at the same offset, and
+/// B's row then won.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_split_while_three_copies_grow_to_five_loses_no_acknowledged_write() {
+    grow_through_a_split(SplitGrowth {
+        nodes: &["A", "B", "C", "D", "E"],
+        copies: 3,
+        steps_before: 0,
+        near: &["A", "D", "E"],
+        far: &["B", "C"],
+        restarted: &[],
+    })
+    .await;
+}
+
+/// The same split, with the processes of B and C restarted during it: what
+/// either of them agreed to is on its disk, not only in its memory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_copies_restarted_in_a_split_do_not_bring_the_old_set_back() {
+    grow_through_a_split(SplitGrowth {
+        nodes: &["A", "B", "C", "D", "E"],
+        copies: 3,
+        steps_before: 0,
+        near: &["A", "D", "E"],
+        far: &["B", "C"],
+        restarted: &["B", "C"],
+    })
+    .await;
+}
+
+/// The second step of the same growth, {A,B,C,D} to five, caught by the same
+/// split: A, D and E are a majority of the new set and go on taking writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_new_set_goes_on_when_a_split_cuts_off_old_copies_after_the_change() {
+    let outcome = grow_through_a_split(SplitGrowth {
+        nodes: &["A", "B", "C", "D", "E"],
+        copies: 3,
+        steps_before: 1,
+        near: &["A", "D", "E"],
+        far: &["B", "C"],
+        restarted: &[],
+    })
+    .await;
+    assert!(outcome.near_acked, "A, D and E acknowledged nothing");
+    assert!(!outcome.far_acked, "B and C acknowledged a write");
+}
+
+/// Two copies to three. A lone copy of two may elect itself, so B, cut off
+/// before it gets the new row, would lead {A,B} at a higher epoch while A and
+/// C acknowledge X; its row would win after the heal and X be gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_split_while_two_copies_grow_to_three_loses_no_acknowledged_write() {
+    let outcome = grow_through_a_split(SplitGrowth {
+        nodes: &["A", "B", "C"],
+        copies: 2,
+        steps_before: 0,
+        near: &["A", "C"],
+        far: &["B"],
+        restarted: &[],
+    })
+    .await;
+    assert!(outcome.near_acked, "A and C acknowledged nothing");
+    assert!(!outcome.far_acked, "B acknowledged a write alone");
+}
+
+/// One copy to two to three, the split at the second step. The first step just
+/// made B a full copy, so B could elect itself in {A,B} and lead it beside
+/// {A,B,C}. A's row is the later one here (A has led in its own epoch slot
+/// since the first step), so X would survive that; the two sets at once are
+/// what must not happen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_split_while_one_copy_grows_to_three_loses_no_acknowledged_write() {
+    let outcome = grow_through_a_split(SplitGrowth {
+        nodes: &["A", "B", "C"],
+        copies: 1,
+        steps_before: 1,
+        near: &["A", "C"],
+        far: &["B"],
+        restarted: &[],
+    })
+    .await;
+    assert!(outcome.near_acked, "A and C acknowledged nothing");
+    assert!(!outcome.far_acked, "B acknowledged a write alone");
+}
+
+/// The leader dies once the old copies have left {A,B,C} and before the row
+/// of the next set reaches anyone. The old set is over, so the copies publish
+/// that row themselves and elect a leader in the new set.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn copies_publish_the_set_their_dead_leader_did_not() {
+    let ids = ["A", "B", "C", "D"];
+    let (mut nodes, ledger, registry) = build_cluster_to_grow(&ids, 3).await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    let a = find_node(&nodes, "A");
+    assert!(
+        publish_until_accepted(a, "first", Duration::from_secs(30)).await,
+        "A never acknowledged the first write"
+    );
+    let (proposing, propose) = ledger.hold_propose("A");
+    let request = {
+        let (leader, row) = (Arc::clone(&a.manager), row_of_partition_0(&ledger));
+        tokio::spawn(async move { add_next_copies(&leader, &row, &["A", "B", "C", "D"]).await })
+    };
+    assert!(
+        wait_until(Duration::from_secs(20), || proposing.try_recv().is_ok()).await,
+        "A never proposed the next set"
+    );
+    *ledger.dropping.lock() = Some("A".to_string());
+    for id in &ids[1..] {
+        registry.cut_and_sever("A", id);
+    }
+    let _disk = take_down(&mut nodes, &registry, "A");
+
+    let published = wait_until(Duration::from_secs(20), || {
+        row_of_partition_0(&ledger).replicas == ids
+    })
+    .await;
+    let leader = leader_accepting(&nodes, "second", Duration::from_secs(30)).await;
+    let log = leader.map(text_payloads);
+    let row = row_of_partition_0(&ledger);
+    drop(propose);
+    let _ = request.await;
+    shutdown_all(&nodes);
+    assert!(published, "the new set was never published: {row:?}");
+    let log = log.unwrap_or_else(|| panic!("nobody leads {row:?}"));
+    assert!(log.starts_with(&["first".to_string()]) && log.contains(&"second".to_string()));
 }

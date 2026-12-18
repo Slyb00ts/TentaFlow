@@ -34,7 +34,8 @@ use tokio::sync::Semaphore;
 
 use crate::bus::instance::BusInstanceId;
 use crate::bus::replication::frames::{
-    self, ForwardError, ReplFrame, ReplHelloAck, ReplLeoReply, ReplReject, TransferForwardReply,
+    self, ForwardError, ReplFrame, ReplHelloAck, ReplLeoReply, ReplReject, ReplSetChangeReply,
+    TransferForwardReply,
 };
 use crate::bus::replication::leader::frame_kind_name;
 use crate::bus::replication::manager::{BusRecv, BusSend, ReplicationManager};
@@ -497,7 +498,7 @@ async fn spawn_routed_stream(
 ///   only momentarily unregistered (mid `native_on_disable`, between
 ///   `router::unregister` and its manager's own shutdown finishing) also
 ///   answers zero, so a candidate could self-elect on less data than truly
-///   exists and later `SendTruncate` that ahead replica when it reappears.
+///   exists and later cut that ahead replica back when it reappears.
 ///   Split-brain safety does not depend on this reply being accurate (the
 ///   epoch/ISR admission gate is what actually prevents two leaders), so
 ///   this is a data-freshness footgun, not a safety one - worth a fix if
@@ -630,6 +631,8 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         // drop and cannot stand: nothing keeps the leader from
                         // committing alone.
                         isr_shrink_acked: query.isr_shrink_epoch.is_some(),
+                        withheld: false,
+                        placed: None,
                     });
                     let _ = frames::write_frame(&mut send, &reply).await;
                 }
@@ -712,6 +715,27 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 }
             }
         }
+        Ok(ReplFrame::SetChange(request)) => {
+            let target = BusInstanceId::parse(&request.instance_id)
+                .ok()
+                .and_then(|id| managers().get(&id).map(|e| e.value().clone()));
+            match target {
+                Some(mgr) => mgr.accept_set_change(&remote_hex, request, send).await,
+                None => {
+                    tracing::warn!(
+                        peer = %remote_hex,
+                        instance_id = %truncate_for_log(&request.instance_id),
+                        "replication::router: SetChange named an unregistered/unparseable \
+                         instance - refusing it"
+                    );
+                    let reply = ReplFrame::SetChangeReply(ReplSetChangeReply {
+                        refused: Some("unknown_instance".to_string()),
+                        ..Default::default()
+                    });
+                    let _ = frames::write_frame(&mut send, &reply).await;
+                }
+            }
+        }
         Ok(ReplFrame::TransferForward(request)) => {
             let target = BusInstanceId::parse(&request.instance_id)
                 .ok()
@@ -755,8 +779,8 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 peer = %remote_hex,
                 frame_kind = frame_kind_name(&other),
                 "replication::router: dropped a stream whose first frame is neither \
-                 Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward, StatsQuery nor \
-                 TransferForward"
+                 Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward, StatsQuery, \
+                 SetChange nor TransferForward"
             );
         }
         Err(e) => {
@@ -898,10 +922,24 @@ mod tests {
         ) -> Result<u32, ReplError> {
             unimplemented!("decoy fixture: never driven")
         }
-        fn cut_to_committed(
+        fn fence_for_change(
             &self,
             _assignment: &PartitionAssignment,
-        ) -> Result<LogPosition, ReplError> {
+            _epoch: u32,
+        ) -> Result<Option<LogPosition>, ReplError> {
+            unimplemented!("decoy fixture: never driven")
+        }
+        fn store_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+            _record: &[u8],
+        ) -> Result<(), ReplError> {
+            unimplemented!("decoy fixture: never driven")
+        }
+        fn load_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+        ) -> Result<Option<Vec<u8>>, ReplError> {
             unimplemented!("decoy fixture: never driven")
         }
         fn local_log_position(
@@ -1007,6 +1045,7 @@ mod tests {
                 environment: NodeEnvironment::Prod,
                 topic_generation: Some(0),
                 bus_features: 0,
+                epoch_slots: Default::default(),
             }),
         )
         .await

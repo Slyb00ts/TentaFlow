@@ -41,10 +41,10 @@
 // restart; only a cut below it (`truncated_to`) or the first record at its
 // offset (`with_record`) replaces it.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::{BusError, Result};
+use crate::meta::replace_file;
 
 const MAGIC: u32 = 0x5442_4531; // "TBE1"
 const VERSION: u16 = 1;
@@ -143,7 +143,13 @@ impl EpochTable {
                 offset,
             });
         }
-        next.entries.push((epoch, offset));
+        // Under the claim the log may already end in this very epoch (a node
+        // claimed its own term, never wrote in it, and is fed on by a later
+        // leader): its records simply go on. A second entry would end the
+        // epoch at `offset` and make the file unreadable.
+        if next.entries.is_empty() || epoch > last {
+            next.entries.push((epoch, offset));
+        }
         Ok(Some(next))
     }
 
@@ -228,8 +234,15 @@ impl EpochTable {
             let epoch = u32::from_le_bytes(buf[at..at + 4].try_into().unwrap());
             let start = u64::from_le_bytes(buf[at + 4..at + 12].try_into().unwrap());
             if let Some(&(prev_epoch, prev_start)) = entries.last() {
-                if epoch <= prev_epoch || start < prev_start {
+                if epoch < prev_epoch || start < prev_start {
                     return None;
+                }
+                // v0.6.0-beta wrote an epoch twice when its records went on
+                // under a replaced claim (`with_record`). Refusing the file
+                // would read the whole log as epoch 0 and let an older log
+                // win an election over it.
+                if epoch == prev_epoch {
+                    continue;
                 }
             }
             entries.push((epoch, start));
@@ -240,21 +253,7 @@ impl EpochTable {
 
 /// Writes `table` to `dir`'s `partition.epochs` atomically.
 pub fn write_epochs(dir: &Path, table: &EpochTable) -> Result<()> {
-    let tmp = tmp_path(dir);
-    let final_path = epochs_path(dir);
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp)
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.write_all(&table.encode())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.sync_all().map_err(|e| BusError::io(&tmp, e))?;
-    }
-    std::fs::rename(&tmp, &final_path).map_err(|e| BusError::io(&final_path, e))?;
-    crate::segment::sync_dir_entries(dir)
+    replace_file(dir, &tmp_path(dir), &epochs_path(dir), &table.encode())
 }
 
 /// Reads `dir`'s `partition.epochs`; a missing or corrupt file is an empty
@@ -303,5 +302,24 @@ mod tests {
                 offset: 5
             })
         ));
+    }
+
+    /// A node led term 4 without writing, and the leader of term 5 feeds it
+    /// the records of term 3 it still lacked: one span of term 3, readable
+    /// after a restart.
+    #[test]
+    fn records_that_go_on_under_a_replaced_claim_stay_one_span() {
+        let claimed = table(&[(3, 2)]).with_claim(4, 6).unwrap();
+        let fed = claimed.with_record(3, 6).unwrap().unwrap();
+        assert_eq!(fed, table(&[(3, 2)]));
+        assert_eq!(fed.span_of(3, 8), Some((2, 8)));
+        assert_eq!(EpochTable::decode(&fed.encode()), Some(fed));
+    }
+
+    #[test]
+    fn a_file_that_names_an_epoch_twice_reads_as_one_span() {
+        let written = table(&[(3, 2), (3, 6), (4, 8)]).encode();
+        assert_eq!(EpochTable::decode(&written), Some(table(&[(3, 2), (4, 8)])));
+        assert_eq!(EpochTable::decode(&table(&[(3, 2), (2, 6)]).encode()), None);
     }
 }

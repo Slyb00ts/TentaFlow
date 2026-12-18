@@ -222,6 +222,9 @@ pub(super) fn error_code(e: &ReplError) -> &'static str {
         ReplError::ReplicaPlanStale { .. } => "bus.replica_plan_stale",
         ReplError::ReplicaRemovalUnsupported { .. } => "bus.replica_removal_unsupported",
         ReplError::ReplicaAddTooMany { .. } => "bus.replica_add_too_many",
+        ReplError::ReplicaAddCopiesNotReady { .. } => "bus.replica_add_copies_not_ready",
+        ReplError::ReplicaAddNodeOutdated { .. } => "bus.replica_add_node_outdated",
+        ReplError::ReplicaAddUnconfirmed { .. } => "bus.replica_add_unconfirmed",
         ReplError::Internal(_) => "bus.replication_internal_error",
     }
 }

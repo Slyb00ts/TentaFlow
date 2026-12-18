@@ -33,17 +33,17 @@
 // consistent: the manager opens the FIRST stream; every stream after that
 // is this file's supervisor loop re-dialing.
 
-use std::collections::HashMap;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tentaflow_protocol::environment::NodeEnvironment;
 use tokio::io::{AsyncRead, ReadBuf};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use tentaflow_bus::{HwTracking, Partition};
@@ -63,6 +63,7 @@ use crate::bus::replication::manager::{
     ReplAudit, ReplicaProgress, Transport,
 };
 use crate::bus::replication::metrics::LeaderMetrics;
+use crate::bus::replication::seam::{self, Instant};
 use crate::bus::topics::Acks;
 use crate::bus::{AckOutcome, ReplError, ReplicaLagInfo};
 use crate::db::DbPool;
@@ -74,6 +75,10 @@ const RECONNECT_BACKOFF_MAX: Duration = Duration::from_secs(5);
 /// A stream that stayed up this long was healthy: the next drop is retried at
 /// `RECONNECT_BACKOFF_MIN`, not after the delay an earlier outage grew.
 const STREAM_HEALTHY_AFTER: Duration = Duration::from_secs(5);
+/// How long a replica refuses its leader for want of a ledger row before that
+/// row counts as lost rather than on its way
+/// (`ReplicationManager::publish_lost_rows`).
+const ROW_LOST_AFTER: Duration = Duration::from_secs(15);
 
 /// The delay before re-dialing a follower whose stream ended after `ran_for`,
 /// with `backoff` the delay the failures so far have grown to.
@@ -151,6 +156,13 @@ pub trait PartitionProvider: Send + Sync {
         partition: u32,
         topic_generation: u64,
     ) -> Result<Partition, ReplError>;
+    /// Where the partition's files are, for what is read without opening it
+    /// (`tentaflow_bus::meta::read_set_change`). `None` from a provider that
+    /// keeps none of its own.
+    fn partition_dir(&self, org: &str, topic: &str, partition: u32) -> Option<PathBuf> {
+        let _ = (org, topic, partition);
+        None
+    }
     /// The local group-offset/DLQ-discard/producer-sequence stores a
     /// follower stream applies `Offsets`/`Batch.producer` into
     /// (`follower::FollowerStores`'s own doc).
@@ -342,7 +354,7 @@ impl GlueLeaderFactory {
             .topic_acks(&assignment.org_id, &assignment.topic)
             .unwrap_or(Acks::Quorum);
 
-        let leader = Arc::new(PartitionLeader::new(
+        let leader = PartitionLeader::new(
             assignment.instance_id.clone(),
             assignment.org_id.clone(),
             assignment.topic.clone(),
@@ -356,7 +368,8 @@ impl GlueLeaderFactory {
             partition.clone(),
             self.config.clone(),
             Arc::clone(&self.metrics),
-        ));
+        );
+        let leader = Arc::new(leader.with_epoch_slots(assignment.resolved_epoch_slots()));
         if let Some(rule) = provider.topic_write_rule(&assignment.org_id, &assignment.topic) {
             leader.set_copies_floor(rule.copies_floor(assignment.replicas.len()));
         }
@@ -368,7 +381,7 @@ impl GlueLeaderFactory {
         if assignment.replicas.len() == 2 {
             let seeding = Arc::clone(&leader);
             let seeding_stopped = Arc::clone(&stopped);
-            drop(tokio::task::spawn_blocking(move || {
+            drop(seam::spawn_blocking(move || {
                 seeding.seed_shrink_base(|| seeding_stopped.load(Ordering::SeqCst))
             }));
         }
@@ -378,12 +391,12 @@ impl GlueLeaderFactory {
             partition,
             replica_count: assignment.replicas.len().max(1),
             stopped,
-            truncate_senders: Mutex::new(HashMap::new()),
             tasks: Mutex::new(Vec::new()),
             deferred_epoch: Mutex::new(deferred_epoch),
             stamp_lock: tokio::sync::Mutex::new(()),
             stamped: AtomicBool::new(false),
             stale_epoch: AtomicU32::new(0),
+            row_missing: AtomicBool::new(false),
         });
 
         // Kick the deferred stamp off immediately so a leader with no
@@ -461,17 +474,6 @@ struct GlueLeaderShared {
     replica_count: usize,
     /// Shared with the shrink-base seed task, which skips a stopped handle.
     stopped: Arc<AtomicBool>,
-    /// Current sender for each follower's `Truncate` request channel -
-    /// swapped on every reconnect (a fresh `mpsc` channel per attempt,
-    /// since `run_follower_stream` consumes its receiver by value and a
-    /// finished attempt's receiver cannot be reused). A `send_truncate`
-    /// call that races a reconnect (lands between the old attempt ending
-    /// and the new one registering its sender) is simply dropped - an
-    /// acceptable loss for a rare, admin/promotion-triggered, retried-by-
-    /// nature request (K-M2-1 truncate targets are re-derived from a
-    /// fresh `LeoQuery` on the next election attempt if this one is
-    /// missed).
-    truncate_senders: Mutex<HashMap<String, mpsc::UnboundedSender<u64>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// `Some(epoch)` while the `Deferred` epoch stamp (see `spawn_deferred`)
     /// has not been applied to the local partition yet; `None` once done or
@@ -495,6 +497,8 @@ struct GlueLeaderShared {
     /// so it keeps the MAXIMUM: two peers may answer with different
     /// epochs, and the newest one is the one that matters.
     stale_epoch: AtomicU32,
+    /// `LeaderHandle::take_row_missing`, set by the follower supervisors.
+    row_missing: AtomicBool,
 }
 
 impl GlueLeaderShared {
@@ -516,11 +520,11 @@ impl GlueLeaderShared {
             None => return,
         };
         let partition = self.partition.clone();
-        let result = tokio::task::spawn_blocking(move || partition.set_leader_epoch(epoch)).await;
+        let result = seam::spawn_blocking(move || partition.set_leader_epoch(epoch)).await;
         match result {
             Ok(Ok(())) => {
                 let shared = Arc::clone(self);
-                let _ = tokio::task::spawn_blocking(move || shared.claim_term()).await;
+                let _ = seam::spawn_blocking(move || shared.claim_term()).await;
             }
             Ok(Err(e)) => {
                 // The partition recognizes a term above the one this leader
@@ -697,6 +701,10 @@ fn spawn_follower_supervisor(
         let shared = task_shared;
         let mut backoff = RECONNECT_BACKOFF_MIN;
         let mut pending = initial;
+        // Since when the replica has refused this leader because its own
+        // ledger lacks the row, and whether that was reported.
+        let mut refused_since: Option<Instant> = None;
+        let mut missing_reported = false;
         loop {
             if shared.stopped.load(Ordering::SeqCst) {
                 return;
@@ -723,11 +731,6 @@ fn spawn_follower_supervisor(
                 },
             };
 
-            let (truncate_tx, truncate_rx) = mpsc::unbounded_channel();
-            shared
-                .truncate_senders
-                .lock()
-                .insert(node_id.clone(), truncate_tx);
             let mark_lookup = producer_mark_lookup(
                 Weak::clone(&provider),
                 org_id.clone(),
@@ -757,7 +760,6 @@ fn spawn_follower_supervisor(
                 send,
                 Some(mark_lookup),
                 handled_lookup,
-                truncate_rx,
             )
             .await;
             let end_reason = match &result {
@@ -765,7 +767,6 @@ fn spawn_follower_supervisor(
                 Err(e) => e.to_string(),
             };
             shared.leader.remove_follower(&node_id, &end_reason);
-            shared.truncate_senders.lock().remove(&node_id);
 
             match result {
                 Ok(()) => return,
@@ -789,6 +790,20 @@ fn spawn_follower_supervisor(
                     // check_stale_leadership` owns the actual step-down.
                     if let FollowerStreamError::Rejected(ReplReject::StaleEpoch { have }) = &e {
                         shared.stale_epoch.fetch_max(*have, Ordering::SeqCst);
+                    }
+                    if let FollowerStreamError::Rejected(
+                        ReplReject::TopicUnknown
+                        | ReplReject::NotAReplica
+                        | ReplReject::EpochAheadOfLedger { .. },
+                    ) = &e
+                    {
+                        let since = *refused_since.get_or_insert_with(Instant::now);
+                        if !missing_reported && since.elapsed() >= ROW_LOST_AFTER {
+                            missing_reported = true;
+                            shared.row_missing.store(true, Ordering::SeqCst);
+                        }
+                    } else {
+                        refused_since = None;
                     }
                     // `info`, not `debug`: while the stream is down this
                     // replica contributes nothing to `acks`, so a quorum
@@ -821,6 +836,10 @@ impl LeaderHandle for GlueLeaderHandle {
             0 => None,
             e => Some(e),
         }
+    }
+
+    fn take_row_missing(&self) -> bool {
+        self.0.row_missing.swap(false, Ordering::SeqCst)
     }
 
     fn holds_quorum_lease(&self) -> bool {
@@ -887,7 +906,7 @@ impl LeaderHandle for GlueLeaderHandle {
                 );
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            seam::sleep(Duration::from_millis(10));
         }
     }
 
@@ -901,7 +920,7 @@ impl LeaderHandle for GlueLeaderHandle {
 
     fn claim_term(&self) {
         let shared = Arc::clone(&self.0);
-        tokio::task::spawn_blocking(move || shared.claim_term());
+        seam::spawn_blocking(move || shared.claim_term());
     }
 
     /// Under the `writes` lock `stop()` takes: the close goes through the
@@ -963,7 +982,7 @@ impl LeaderHandle for GlueLeaderHandle {
             .filter_map(|node_id| match leader.follower_state(node_id) {
                 Some(fs) if fs.in_isr => None,
                 Some(fs) => {
-                    let lag_ms = tokio::time::Instant::now()
+                    let lag_ms = Instant::now()
                         .saturating_duration_since(fs.last_ack_at)
                         .as_millis() as u64;
                     let reason = if fs.lag_bytes > config.replica_lag_max_bytes {
@@ -1029,12 +1048,6 @@ impl LeaderHandle for GlueLeaderHandle {
 
     fn note_groups_changed(&self) {
         self.0.leader.note_groups_changed();
-    }
-
-    fn send_truncate(&self, node: &str, to_offset: u64) {
-        if let Some(tx) = self.0.truncate_senders.lock().get(node) {
-            let _ = tx.send(to_offset);
-        }
     }
 
     fn stop(&self) {
@@ -1293,32 +1306,42 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
         }
     }
 
-    fn cut_to_committed(&self, assignment: &PartitionAssignment) -> Result<LogPosition, ReplError> {
+    fn fence_for_change(
+        &self,
+        assignment: &PartitionAssignment,
+        epoch: u32,
+    ) -> Result<Option<LogPosition>, ReplError> {
         let partition = self.open_partition(assignment)?;
-        let new_leo = partition
-            .truncate_to_offset_for_leader_authority(partition.committed_offset())
-            .map_err(|e| {
-                ReplError::Internal(format!("cutting the log to its committed offset: {e}"))
-            })?;
-        // Marks of producers above the cut would outlive the records they
-        // stand for (see `ProducerSeqStore::retract_to`). The provider is
-        // there: `open_partition` just used it.
+        if partition.leader_epoch() >= epoch || self.fence_to_epoch(assignment, epoch)? > epoch {
+            return Ok(None);
+        }
+        Ok(Some(log_position(&partition)))
+    }
+
+    fn store_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+        record: &[u8],
+    ) -> Result<(), ReplError> {
+        self.open_partition(assignment)?
+            .store_set_change(record)
+            .map_err(|e| ReplError::Internal(format!("storing the replica-set change: {e}")))
+    }
+
+    fn load_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+    ) -> Result<Option<Vec<u8>>, ReplError> {
         let provider = self.provider.upgrade().ok_or_else(|| {
             ReplError::Internal("partition provider dropped - engine already stopped".to_string())
         })?;
-        provider
-            .follower_stores()
-            .producer_seq
-            .retract_to(
-                &assignment.org_id,
-                &assignment.topic,
-                assignment.partition,
-                new_leo,
-            )
-            .map_err(|e| {
-                ReplError::Internal(format!("retracting the producer marks of the cut: {e}"))
-            })?;
-        Ok(log_position(&partition))
+        let Some(dir) =
+            provider.partition_dir(&assignment.org_id, &assignment.topic, assignment.partition)
+        else {
+            return Ok(None);
+        };
+        tentaflow_bus::meta::read_set_change(&dir)
+            .map_err(|e| ReplError::Internal(format!("reading the replica-set change: {e}")))
     }
 
     fn spawn(
@@ -1373,6 +1396,7 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
         let task_last_reject = Arc::clone(&last_reject);
         let local_env = self.local_env;
         let config = self.config;
+        let leader_lease = config.leader_lease;
         let node_id = assignment.leader_node_id.clone();
 
         let task = tokio::spawn(async move {
@@ -1433,11 +1457,10 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                 // This is a wake-up, not a verdict: `check_leases` still gates
                 // on `role == Follower` + still-in-ISR + no attempt in flight,
                 // and an intentional teardown never reaches here - `stop()`
-                // aborts this task before the match runs. `Detached`,
-                // `EpochFenced`, `HelloRejected` and `OffsetGap` stay
-                // deliberately quiet (topic gone, a newer leader already exists,
-                // the refusal is the answer, and the manager re-`Hello`s a gap
-                // - none of those is a failover).
+                // aborts this task before the match runs. After `EpochFenced`,
+                // `HelloRejected` and `OffsetGap` the leader, or a newer one,
+                // is expected to dial again, so they get the lease to do it in
+                // (below). `Detached` stays quiet: the topic is gone.
                 Err(e) => {
                     task_lease_expired.store(true, Ordering::SeqCst);
                     tracing::warn!(leader = %node_id, error = %e, "replication: follower stream error");
@@ -1450,6 +1473,16 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                 Ok(other) => {
                     tracing::info!(leader = %node_id, exit = ?other, "replication: follower stream ended");
                 }
+            }
+            // Whatever ended the stream, no leader is heard on it any more. The
+            // term that refused this one may be a mere promise to a candidate
+            // that never won, so a runner that went on vouching for its leader
+            // would keep this node from standing, and every node that asks it
+            // (`ReplLeoReply::leader_alive`), for good. A leader that does dial
+            // replaces this runner and aborts the wait.
+            if !matches!(exit, Ok(FollowerExit::Detached)) {
+                tokio::time::sleep(leader_lease).await;
+                task_lease_expired.store(true, Ordering::SeqCst);
             }
         });
 
@@ -2283,12 +2316,62 @@ mod tests {
             .unwrap();
     }
 
-    /// The producer marks follow the log: a mark of a batch the cut to the
-    /// committed offset took away is retracted with it, and one a log lost
-    /// some other way (a torn tail, a missed `Truncate`) is retracted when the
-    /// partition is next handed to a stream.
+    /// The partition recognizes a term only a candidate asked it to promise, so
+    /// it turns the leader of an earlier one away. The stream that brought the
+    /// refused `Hello` must stop vouching for that leader: the candidate may
+    /// never have won, and a copy that says it follows a live leader keeps
+    /// every other from standing as well.
     #[tokio::test]
-    async fn producer_marks_above_the_log_are_retracted_by_the_cut_and_on_open() {
+    async fn a_copy_that_refused_the_leader_stops_calling_it_alive() {
+        let cluster = FakeNodeProvider::new();
+        let mut a = assignment(&["l", "f1"], "l", &["l", "f1"], 4);
+        a.partition = 5;
+        let part = cluster
+            .partition("org-1", "orders", 5, a.topic_generation)
+            .unwrap();
+        part.set_leader_epoch(64).unwrap();
+        let factory = GlueFollowerFactory::new(
+            "f1",
+            NodeEnvironment::Prod,
+            Arc::clone(&cluster) as Arc<dyn PartitionProvider>,
+            fast_follower_config(),
+        );
+        let hello = ReplHello {
+            instance_id: a.instance_id.clone(),
+            org_id: a.org_id.clone(),
+            topic: a.topic.clone(),
+            partition: a.partition,
+            leader_node_id: "l".to_string(),
+            leader_epoch: 4,
+            replicas: a.replicas.clone(),
+            environment: NodeEnvironment::Prod,
+            topic_generation: Some(a.topic_generation),
+            bus_features: 0,
+            epoch_slots: Default::default(),
+        };
+        let ((_leader_recv, _leader_send), (recv, send)) = duplex_pair();
+        let runner = factory
+            .spawn(&a, hello, Box::new(recv), Box::new(send))
+            .expect("runner");
+        let until = Instant::now() + Duration::from_secs(10);
+        while !runner.lease_expired() {
+            assert!(Instant::now() < until, "still vouching for the leader");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            runner.last_hello_reject(),
+            Some(ReplReject::StaleEpoch { have: 64 })
+        );
+        tokio::task::spawn_blocking(move || runner.stop())
+            .await
+            .unwrap();
+    }
+
+    /// The producer marks follow the log: one of a batch the log lost (a torn
+    /// tail, a missed `Truncate`) is retracted when the partition is next
+    /// handed to a stream.
+    #[tokio::test]
+    async fn producer_marks_above_the_log_are_retracted_on_open() {
         let cluster = FakeNodeProvider::new();
         let mut a = assignment(&["l", "f1"], "l", &["l", "f1"], 4);
         a.partition = 3;
@@ -2330,10 +2413,6 @@ mod tests {
             (seq_of("below"), seq_of("above"), seq_of("past_the_log")),
             (Some(4), Some(8), None)
         );
-
-        // The cut to the committed offset (2) takes the batch at 3 with it.
-        factory.cut_to_committed(&a).expect("cut");
-        assert_eq!((seq_of("below"), seq_of("above")), (Some(4), None));
     }
 
     /// `AuditLogReplAudit::failover` must produce EXACTLY the `dispatch/

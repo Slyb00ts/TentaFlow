@@ -158,8 +158,9 @@ const ERROR_CODES = [
   // The hash key can be made or rotated on an operator node only, and not before it has reached this one.
   'operator_node_required', 'hash_key_not_synced',
   // "Uzupełnij kopie" only adds copies, to the row it was planned at, and only once it is audited;
-  // it adds no more at once than the copies that hold every acknowledged record can vouch for.
+  // one at a time, agreed to by enough of the copies there now.
   'replica_plan_stale', 'replica_removal_unsupported', 'replica_audit_failed', 'replica_add_too_many',
+  'replica_add_copies_not_ready', 'replica_add_node_outdated', 'replica_add_node_outdated_hint', 'replica_add_unconfirmed',
   // A node without a mesh holds one copy; the guarantee of a dead-letter topic is fixed.
   'replication_needs_mesh', 'dlq_guarantee_fixed',
 ];
@@ -174,6 +175,15 @@ for (const [locName, dict] of [['pl', pl], ['en', en], ['de', de], ['es', es], [
     }
   });
 }
+
+test('a change of copies stopped by an older node names that node', () => {
+  const text = helpers.mapBusErrorMessage(
+    "protocol error Conflict: bus.replica_add_node_outdated: 'n2' holds a copy of 'orders'/0 and runs a version that cannot take part in changing the copies; upgrade it first",
+    (path, vars) => (path.endsWith('_hint') ? `Starsza wersja: ${vars.node}.` : makeTranslate(pl)(path)),
+    (id) => `Serwer ${id}`,
+  );
+  assert.equal(text, `${pl.tentabus.errors.replica_add_node_outdated} Starsza wersja: Serwer n2.`);
+});
 
 // ---------------------------------------------------------------------------
 // M2 (PLAN-M2.md §1f) - M06 replication/failover request builders
