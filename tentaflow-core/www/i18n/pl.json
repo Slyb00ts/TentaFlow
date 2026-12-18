@@ -2116,6 +2116,7 @@
     "settings_user": "Ustawienia",
     "analytics": "Analityka",
     "org_structure": "Struktura organizacyjna",
+    "organizations": "Organizacje",
     "documents": "Dokumenty"
   },
   "agents": {
@@ -15771,6 +15772,140 @@
       "node_version": {
         "older": "{node} odmówił odpowiedzi: ma wersję {version} protokołu statystyk, a node, z którego patrzysz, ma {required}. Wersje muszą być takie same. Zaktualizuj wszystkie nody tej instancji.",
         "newer": "{node} odmówił odpowiedzi: ma nowszą wersję {version} protokołu statystyk, a node, z którego patrzysz, ma {required}. Wersje muszą być takie same. Zaktualizuj wszystkie nody tej instancji."
+      }
+    },
+    "orgs": {
+      "title": "Organizacje",
+      "subtitle": "Każda organizacja ma własne topiki, mostki, odbiorców i dziennik. Tę stronę widzi tylko administrator platformy.",
+      "load_error": "Nie udało się wczytać organizacji",
+      "refresh_error": "Nie udało się odświeżyć - widzisz ostatnie wczytane dane.",
+      "deleted_title": "Usunięte",
+      "col_org": "Organizacja",
+      "col_users": "Użytkownicy",
+      "col_topics": "Topiki",
+      "col_data": "Dane",
+      "col_nodes": "Serwery",
+      "col_state": "Stan",
+      "default": "Domyślna",
+      "created": "Utworzona {date}",
+      "default_locked": "Organizacji domyślnej nie można usunąć",
+      "action_delete": "Usuń organizację",
+      "action_progress": "Pokaż przebieg usuwania",
+      "state": {
+        "active": "Aktywna",
+        "running": "Usuwanie trwa",
+        "failed": "Usuwanie: błąd na serwerze {name}",
+        "waiting_node": "Usuwanie: czeka na serwer {name}",
+        "waiting_database": "Usuwanie: czeka na administratora bazy",
+        "done": "Usunięta"
+      },
+      "add": {
+        "button": "Nowa organizacja",
+        "name": "Nazwa organizacji",
+        "hint": "Od 1 do 100 znaków, inna niż nazwy pozostałych organizacji.",
+        "effect": "powstanie pusta organizacja {name}. Topiki, mostki i użytkowników dodasz później.",
+        "save": "Dodaj organizację",
+        "done": "Dodano organizację {name}"
+      },
+      "delete": {
+        "title": "Usuń organizację {name}",
+        "irreversible": "Tego nie da się cofnąć.",
+        "everything": "Organizacja {name} przestanie działać od razu, a jej dane znikną ze wszystkich serwerów. Wpisy w dzienniku audytu zostaną.",
+        "loading": "Sprawdzamy, co ma każdy serwer…",
+        "what": "Co zostanie usunięte",
+        "topics": "Topiki: {names}",
+        "bridges": "Mostki: {names}",
+        "more": "i {count} {n|inny|inne|innych}",
+        "members_kept": "Konta użytkowników zostają ({count}); stracą tylko dostęp do tej organizacji.",
+        "copies_kept": "Nie czyścimy kopii zapasowych ani systemów, do których wiadomości już dotarły.",
+        "retype": "Przepisz nazwę organizacji, aby potwierdzić:",
+        "confirm": "Usuń organizację",
+        "blocked_title": "Nie można jeszcze usunąć tej organizacji"
+      },
+      "blocker": {
+        "default": "To organizacja domyślna. Nie można jej usunąć.",
+        "s3_instance": "Ma zainstalowaną aplikację S3 „{name}”. Jej plików i kluczy szyfrowania nie usuwamy razem z organizacją - najpierw przenieś lub skasuj pliki i odinstaluj tę aplikację.",
+        "s3_data": "Aplikacja S3 {name} tej organizacji ma jeszcze zapisane pliki lub klucze dostępu. Najpierw je usuń.",
+        "s3_kept_keys": "Zostały klucze szyfrowania odinstalowanej aplikacji S3 {name}. Bez nich nie da się odczytać jej plików, więc sami ich nie usuwamy - najpierw zdecyduj, co z nimi zrobić.",
+        "statistics_bridge": "Mostek „{name}” tej organizacji przechowuje historię statystyk całej platformy. Najpierw wybierz w ustawieniach statystyk inny mostek.",
+        "node_unsupported": "Serwer {name} ma starszą wersję TentaFlow i nie usunąłby swoich danych. Najpierw go zaktualizuj."
+      },
+      "place": {
+        "col_where": "Gdzie",
+        "col_what": "Co tam jest",
+        "this_node": "{name} (ten serwer)",
+        "journal": "Dziennik w bazie danych: {name}",
+        "statistics": "Statystyki w bazie danych: {name}",
+        "node_ok": "Działa",
+        "node_off": "Wyłączony",
+        "node_old": "Starsza wersja",
+        "off_since": "od {when}",
+        "off_note": "Usunie swoje dane, gdy wróci.",
+        "old_note": "Usunie swoje dane dopiero po aktualizacji.",
+        "database_silent": "Baza teraz nie odpowiada. Usuniemy wiersze, gdy wróci.",
+        "database_external": "Sami nic tu nie usuniemy. Dostaniesz skrypt dla administratora bazy."
+      },
+      "held": {
+        "nothing": "Nic",
+        "topics": "{count} {n|topik|topiki|topików}",
+        "partitions": "{count} {n|partycja|partycje|partycji}",
+        "groups": "{count} {n|odbiorca|odbiorców|odbiorców}",
+        "bridges": "{count} {n|mostek|mostki|mostków}",
+        "journal_rows": "{count} {n|wpis|wpisy|wpisów} dziennika",
+        "statistics_rows": "{count} {n|wiersz|wiersze|wierszy} statystyk",
+        "rows": "{count} {n|wiersz|wiersze|wierszy}"
+      },
+      "progress": {
+        "title": "Usuwanie organizacji {name}",
+        "requested": "Zlecono: {user}, {when}",
+        "requested_nobody": "Zlecono: {when}",
+        "running_title": "Usuwanie trwa",
+        "running_text": "Organizacja już nie działa, a dane znikają w tle. Możesz zamknąć tę stronę i wrócić do niej z listy organizacji.",
+        "waiting_node_title": "Czeka na serwer {name}",
+        "waiting_node_text": "Pozostałe serwery zrobiły swoje. Ten usunie dane sam, gdy wróci - nic nie trzeba klikać.",
+        "waiting_database_title": "Czeka na administratora bazy danych",
+        "waiting_database_text": "Serwery usunęły już swoje dane. W bazie {name} TentaFlow nie może sam nic usunąć: pokaż skrypt jej administratorowi, a potem potwierdź wykonanie.",
+        "failed_title": "Coś się nie udało na serwerze {name}",
+        "failed_text": "Serwer ponawia próby sam, coraz rzadziej. Organizacja i tak już nie działa. Powód jest w tabeli poniżej.",
+        "done_title": "Organizacja usunięta",
+        "done_text": "Jej dane zostały usunięte na wszystkich serwerach. Wpisy w dzienniku audytu zostały.",
+        "col_removed": "Usunięto",
+        "col_note": "Uwagi",
+        "table_title": "Przebieg na serwerach"
+      },
+      "step": {
+        "done": "Gotowe",
+        "running": "Trwa",
+        "waiting": "Czeka",
+        "waiting_node": "Czeka na serwer {name}",
+        "waiting_database": "Czeka na administratora bazy",
+        "failed": "Błąd",
+        "note_not_told": "Jeszcze nie dostał zlecenia. Dostanie je sam.",
+        "note_off": "Nie odpowiada. Usunie dane, gdy wróci.",
+        "note_off_since": "Wyłączony od {when}. Usunie dane, gdy wróci.",
+        "note_failed": "Ponawia próby sam.",
+        "note_finished": "Zakończono {when}",
+        "note_after_nodes": "Zaczyna się, gdy serwer usunie swoje dane.",
+        "note_confirmed": "Wykonanie skryptu potwierdzono: {user}, {when}",
+        "reason": "Powód: {reason}"
+      },
+      "script": {
+        "button": "Pokaż skrypt",
+        "title": "Skrypt dla administratora bazy: {name}",
+        "lead": "Przekaż ten skrypt administratorowi bazy danych. Usuwa tylko wiersze tej organizacji i można go uruchomić kilka razy.",
+        "download": "Pobierz plik",
+        "confirm": "Potwierdzam wykonanie",
+        "note": "TentaFlow nie sprawdzi tej bazy, więc opiera się na Twoim potwierdzeniu. Zapisze się ono w dzienniku audytu z Twoją nazwą.",
+        "confirmed": "Zapisano potwierdzenie"
+      },
+      "errors": {
+        "not_found": "Nie ma już takiej organizacji. Odśwież listę.",
+        "not_here": "Otwórz tę stronę bezpośrednio na tym serwerze.",
+        "name_invalid": "Nazwa musi mieć od 1 do 100 znaków.",
+        "name_taken": "Jest już organizacja o tej nazwie.",
+        "name_mismatch": "Nazwa się nie zgadza. Niczego nie usunięto.",
+        "blocked": "Tej organizacji nie można teraz usunąć. Niczego nie usunięto. Zamknij okno i otwórz je ponownie, aby zobaczyć powód.",
+        "database_not_waiting": "Ta baza nie czeka już na potwierdzenie."
       }
     }
   },

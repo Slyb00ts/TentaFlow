@@ -2116,6 +2116,7 @@
     "settings_user": "Settings",
     "analytics": "Analytics",
     "org_structure": "Organization structure",
+    "organizations": "Organizations",
     "documents": "Documents"
   },
   "agents": {
@@ -15771,6 +15772,140 @@
       "node_version": {
         "older": "{node} refused to answer: it uses version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance.",
         "newer": "{node} refused to answer: it uses the newer version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance."
+      }
+    },
+    "orgs": {
+      "title": "Organizations",
+      "subtitle": "Every organization has its own topics, bridges, consumers and journal. Only the platform administrator sees this page.",
+      "load_error": "Could not load the organizations",
+      "refresh_error": "Could not refresh - you see the data loaded last.",
+      "deleted_title": "Deleted",
+      "col_org": "Organization",
+      "col_users": "Users",
+      "col_topics": "Topics",
+      "col_data": "Data",
+      "col_nodes": "Servers",
+      "col_state": "State",
+      "default": "Default",
+      "created": "Created {date}",
+      "default_locked": "The default organization cannot be deleted",
+      "action_delete": "Delete organization",
+      "action_progress": "Show the progress of the deletion",
+      "state": {
+        "active": "Active",
+        "running": "Being deleted",
+        "failed": "Deletion: error on server {name}",
+        "waiting_node": "Deletion: waiting for server {name}",
+        "waiting_database": "Deletion: waiting for the database administrator",
+        "done": "Deleted"
+      },
+      "add": {
+        "button": "New organization",
+        "name": "Name of the organization",
+        "hint": "1 to 100 characters, different from the names of the other organizations.",
+        "effect": "an empty organization {name} will be created. You add topics, bridges and users later.",
+        "save": "Add organization",
+        "done": "Organization {name} added"
+      },
+      "delete": {
+        "title": "Delete organization {name}",
+        "irreversible": "This cannot be undone.",
+        "everything": "Organization {name} stops working at once and its data disappears from every server. The entries in the audit log stay.",
+        "loading": "Checking what every server holds…",
+        "what": "What will be deleted",
+        "topics": "Topics: {names}",
+        "bridges": "Bridges: {names}",
+        "more": "and {count} {n|other|others|others}",
+        "members_kept": "User accounts stay ({count}); they only lose access to this organization.",
+        "copies_kept": "Backups and systems the messages have already reached are not cleaned.",
+        "retype": "Type the name of the organization to confirm:",
+        "confirm": "Delete organization",
+        "blocked_title": "This organization cannot be deleted yet"
+      },
+      "blocker": {
+        "default": "This is the default organization. It cannot be deleted.",
+        "s3_instance": "It has the S3 app “{name}” installed. Its files and encryption keys are not deleted with the organization - first move or delete the files and uninstall this app.",
+        "s3_data": "The S3 app {name} of this organization still holds files or access keys. Delete them first.",
+        "s3_kept_keys": "The encryption keys of the uninstalled S3 app {name} are still kept. Its files cannot be read without them, so they are never deleted automatically - first decide what to do with them.",
+        "statistics_bridge": "The bridge “{name}” of this organization holds the statistics history of the whole platform. First choose another bridge in the statistics settings.",
+        "node_unsupported": "Server {name} runs an older version of TentaFlow and would not delete its data. Update it first."
+      },
+      "place": {
+        "col_where": "Where",
+        "col_what": "What is there",
+        "this_node": "{name} (this server)",
+        "journal": "Journal in the database: {name}",
+        "statistics": "Statistics in the database: {name}",
+        "node_ok": "Running",
+        "node_off": "Off",
+        "node_old": "Older version",
+        "off_since": "since {when}",
+        "off_note": "It will delete its data when it comes back.",
+        "old_note": "It will delete its data only after an update.",
+        "database_silent": "The database does not answer now. The rows will be deleted when it comes back.",
+        "database_external": "Nothing is deleted here automatically. You will get a script for the database administrator."
+      },
+      "held": {
+        "nothing": "Nothing",
+        "topics": "{count} {n|topic|topics|topics}",
+        "partitions": "{count} {n|partition|partitions|partitions}",
+        "groups": "{count} {n|consumer|consumers|consumers}",
+        "bridges": "{count} {n|bridge|bridges|bridges}",
+        "journal_rows": "{count} journal {n|entry|entries|entries}",
+        "statistics_rows": "{count} statistics {n|row|rows|rows}",
+        "rows": "{count} {n|row|rows|rows}"
+      },
+      "progress": {
+        "title": "Deletion of organization {name}",
+        "requested": "Requested by {user}, {when}",
+        "requested_nobody": "Requested: {when}",
+        "running_title": "The deletion is running",
+        "running_text": "The organization no longer works and its data is being deleted in the background. You can close this page and come back to it from the list of organizations.",
+        "waiting_node_title": "Waiting for server {name}",
+        "waiting_node_text": "The other servers are done. This one deletes its data by itself when it comes back - nothing to click.",
+        "waiting_database_title": "Waiting for the database administrator",
+        "waiting_database_text": "The servers have deleted their data. TentaFlow cannot delete anything in the database {name} itself: give its administrator the script, then confirm that it was run.",
+        "failed_title": "Something went wrong on server {name}",
+        "failed_text": "The server keeps trying by itself, less and less often. The organization does not work anyway. The reason is in the table below.",
+        "done_title": "Organization deleted",
+        "done_text": "Its data has been deleted on every server. The entries in the audit log remain.",
+        "col_removed": "Deleted",
+        "col_note": "Notes",
+        "table_title": "Progress on the servers"
+      },
+      "step": {
+        "done": "Done",
+        "running": "Running",
+        "waiting": "Waiting",
+        "waiting_node": "Waiting for server {name}",
+        "waiting_database": "Waiting for the database administrator",
+        "failed": "Error",
+        "note_not_told": "It has not received the request yet. It will get it by itself.",
+        "note_off": "It does not answer. It will delete the data when it comes back.",
+        "note_off_since": "Off since {when}. It will delete the data when it comes back.",
+        "note_failed": "It keeps trying by itself.",
+        "note_finished": "Finished {when}",
+        "note_after_nodes": "It starts once the server has deleted its own data.",
+        "note_confirmed": "Running the script was confirmed by {user}, {when}",
+        "reason": "Reason: {reason}"
+      },
+      "script": {
+        "button": "Show the script",
+        "title": "Script for the database administrator: {name}",
+        "lead": "Give this script to the database administrator. It deletes only the rows of this organization and can be run more than once.",
+        "download": "Download the file",
+        "confirm": "I confirm it was run",
+        "note": "TentaFlow will not check this database, so it relies on your confirmation. It is recorded in the audit log under your name.",
+        "confirmed": "Confirmation saved"
+      },
+      "errors": {
+        "not_found": "There is no such organization any more. Refresh the list.",
+        "not_here": "Open this page directly on that server.",
+        "name_invalid": "The name must have 1 to 100 characters.",
+        "name_taken": "There is already an organization of that name.",
+        "name_mismatch": "The name does not match. Nothing was deleted.",
+        "blocked": "This organization cannot be deleted now. Nothing was deleted. Close the window and open it again to see why.",
+        "database_not_waiting": "This database is no longer waiting for a confirmation."
       }
     }
   },

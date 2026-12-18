@@ -2116,6 +2116,7 @@
     "settings_user": "Ajustes",
     "analytics": "Analítica",
     "org_structure": "Estructura organizativa",
+    "organizations": "Organizaciones",
     "documents": "Documentos"
   },
   "agents": {
@@ -15771,6 +15772,140 @@
       "node_version": {
         "older": "{node} se negó a responder: usa la versión {version} del protocolo de estadísticas y el node desde el que miras usa la {required}. Las versiones deben coincidir. Actualiza todos los nodes de esta instancia.",
         "newer": "{node} se negó a responder: usa la versión más nueva {version} del protocolo de estadísticas y el node desde el que miras usa la {required}. Las versiones deben coincidir. Actualiza todos los nodes de esta instancia."
+      }
+    },
+    "orgs": {
+      "title": "Organizaciones",
+      "subtitle": "Cada organización tiene sus propios tópicos, puentes, consumidores y registro de mensajes. Solo el administrador de la plataforma ve esta página.",
+      "load_error": "No se pudieron cargar las organizaciones",
+      "refresh_error": "No se pudo actualizar: ves los últimos datos cargados.",
+      "deleted_title": "Eliminadas",
+      "col_org": "Organización",
+      "col_users": "Usuarios",
+      "col_topics": "Tópicos",
+      "col_data": "Datos",
+      "col_nodes": "Servidores",
+      "col_state": "Estado",
+      "default": "Predeterminada",
+      "created": "Creada el {date}",
+      "default_locked": "La organización predeterminada no se puede eliminar",
+      "action_delete": "Eliminar organización",
+      "action_progress": "Ver el progreso de la eliminación",
+      "state": {
+        "active": "Activa",
+        "running": "Eliminándose",
+        "failed": "Eliminación: error en el servidor {name}",
+        "waiting_node": "Eliminación: espera al servidor {name}",
+        "waiting_database": "Eliminación: espera al administrador de la base de datos",
+        "done": "Eliminada"
+      },
+      "add": {
+        "button": "Nueva organización",
+        "name": "Nombre de la organización",
+        "hint": "De 1 a 100 caracteres, distinto de los nombres de las demás organizaciones.",
+        "effect": "se creará la organización vacía {name}. Los tópicos, puentes y usuarios se añaden después.",
+        "save": "Añadir organización",
+        "done": "Organización {name} añadida"
+      },
+      "delete": {
+        "title": "Eliminar la organización {name}",
+        "irreversible": "Esto no se puede deshacer.",
+        "everything": "La organización {name} dejará de funcionar de inmediato y sus datos desaparecerán de todos los servidores. Las entradas del registro de auditoría se conservan.",
+        "loading": "Comprobando qué tiene cada servidor…",
+        "what": "Qué se eliminará",
+        "topics": "Tópicos: {names}",
+        "bridges": "Puentes: {names}",
+        "more": "y {count} {n|más|más|más}",
+        "members_kept": "Las cuentas de usuario se conservan ({count}); solo pierden el acceso a esta organización.",
+        "copies_kept": "No se limpian las copias de seguridad ni los sistemas a los que ya llegaron los mensajes.",
+        "retype": "Escribe el nombre de la organización para confirmar:",
+        "confirm": "Eliminar organización",
+        "blocked_title": "Esta organización aún no se puede eliminar"
+      },
+      "blocker": {
+        "default": "Es la organización predeterminada. No se puede eliminar.",
+        "s3_instance": "Tiene instalada la aplicación S3 «{name}». Sus archivos y claves de cifrado no se eliminan con la organización: primero mueve o borra los archivos y desinstala esta aplicación.",
+        "s3_data": "La aplicación S3 {name} de esta organización aún guarda archivos o claves de acceso. Elimínalos primero.",
+        "s3_kept_keys": "Aún se conservan las claves de cifrado de la aplicación S3 desinstalada {name}. Sin ellas no se pueden leer sus archivos, así que nunca se eliminan solas: decide primero qué hacer con ellas.",
+        "statistics_bridge": "El puente «{name}» de esta organización guarda el historial de estadísticas de toda la plataforma. Primero elige otro puente en los ajustes de estadísticas.",
+        "node_unsupported": "El servidor {name} tiene una versión anterior de TentaFlow y no eliminaría sus datos. Actualízalo primero."
+      },
+      "place": {
+        "col_where": "Dónde",
+        "col_what": "Qué hay",
+        "this_node": "{name} (este servidor)",
+        "journal": "Registro de mensajes en la base de datos: {name}",
+        "statistics": "Estadísticas en la base de datos: {name}",
+        "node_ok": "En marcha",
+        "node_off": "Apagado",
+        "node_old": "Versión anterior",
+        "off_since": "desde {when}",
+        "off_note": "Eliminará sus datos cuando vuelva.",
+        "old_note": "Eliminará sus datos solo después de actualizarse.",
+        "database_silent": "La base de datos no responde ahora. Eliminaremos las filas cuando vuelva.",
+        "database_external": "Aquí no se elimina nada automáticamente. Recibirás un script para el administrador de la base de datos."
+      },
+      "held": {
+        "nothing": "Nada",
+        "topics": "{count} {n|tópico|tópicos|tópicos}",
+        "partitions": "{count} {n|partición|particiones|particiones}",
+        "groups": "{count} {n|consumidor|consumidores|consumidores}",
+        "bridges": "{count} {n|puente|puentes|puentes}",
+        "journal_rows": "{count} {n|entrada|entradas|entradas} del registro de mensajes",
+        "statistics_rows": "{count} {n|fila|filas|filas} de estadísticas",
+        "rows": "{count} {n|fila|filas|filas}"
+      },
+      "progress": {
+        "title": "Eliminación de la organización {name}",
+        "requested": "Solicitado por {user}, {when}",
+        "requested_nobody": "Solicitado: {when}",
+        "running_title": "La eliminación está en curso",
+        "running_text": "La organización ya no funciona y sus datos se eliminan en segundo plano. Puedes cerrar esta página y volver a ella desde la lista de organizaciones.",
+        "waiting_node_title": "Espera al servidor {name}",
+        "waiting_node_text": "Los demás servidores han terminado. Este eliminará sus datos por sí solo cuando vuelva: no hay que hacer nada.",
+        "waiting_database_title": "Espera al administrador de la base de datos",
+        "waiting_database_text": "Los servidores ya han eliminado sus datos. En la base de datos {name} TentaFlow no puede eliminar nada: entrega el script a su administrador y luego confirma que se ejecutó.",
+        "failed_title": "Algo falló en el servidor {name}",
+        "failed_text": "El servidor lo reintenta por sí solo, cada vez con menos frecuencia. La organización ya no funciona de todos modos. El motivo está en la tabla de abajo.",
+        "done_title": "Organización eliminada",
+        "done_text": "Sus datos se han eliminado en todos los servidores. Las entradas del registro de auditoría se conservan.",
+        "col_removed": "Eliminado",
+        "col_note": "Notas",
+        "table_title": "Progreso en los servidores"
+      },
+      "step": {
+        "done": "Listo",
+        "running": "En curso",
+        "waiting": "En espera",
+        "waiting_node": "Espera al servidor {name}",
+        "waiting_database": "Espera al administrador de la base",
+        "failed": "Error",
+        "note_not_told": "Aún no ha recibido la orden. La recibirá por sí solo.",
+        "note_off": "No responde. Eliminará los datos cuando vuelva.",
+        "note_off_since": "Apagado desde {when}. Eliminará los datos cuando vuelva.",
+        "note_failed": "Lo reintenta por sí solo.",
+        "note_finished": "Terminado {when}",
+        "note_after_nodes": "Empieza cuando el servidor haya eliminado sus datos.",
+        "note_confirmed": "Ejecución del script confirmada por {user}, {when}",
+        "reason": "Motivo: {reason}"
+      },
+      "script": {
+        "button": "Ver el script",
+        "title": "Script para el administrador de la base de datos: {name}",
+        "lead": "Entrega este script al administrador de la base de datos. Elimina solo las filas de esta organización y se puede ejecutar varias veces.",
+        "download": "Descargar el archivo",
+        "confirm": "Confirmo que se ejecutó",
+        "note": "TentaFlow no comprobará esta base de datos, así que se basa en tu confirmación. Queda en el registro de auditoría con tu nombre.",
+        "confirmed": "Confirmación guardada"
+      },
+      "errors": {
+        "not_found": "Esa organización ya no existe. Actualiza la lista.",
+        "not_here": "Abre esta página directamente en ese servidor.",
+        "name_invalid": "El nombre debe tener de 1 a 100 caracteres.",
+        "name_taken": "Ya existe una organización con ese nombre.",
+        "name_mismatch": "El nombre no coincide. No se ha eliminado nada.",
+        "blocked": "Esta organización no se puede eliminar ahora. No se ha eliminado nada. Cierra la ventana y ábrela de nuevo para ver el motivo.",
+        "database_not_waiting": "Esta base de datos ya no espera confirmación."
       }
     }
   },

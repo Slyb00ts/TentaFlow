@@ -1,0 +1,183 @@
+// =============================================================================
+// File: modules/organizations.test.js
+// Description: The page "Organizacje" against the real Polish texts and
+// components: what the delete window says before it lets anybody delete, which
+// organization the request names, and what the progress tells the administrator
+// to do.
+// =============================================================================
+
+import { window } from './tentabus/_test-setup.js';
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
+
+const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+const { Router } = await import('/js/router.js');
+const { default: Screen } = await import('./organizations.js');
+const M = await import('./organizations-model.js');
+
+const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+const settle = () => new Promise((r) => setTimeout(r, 15));
+const typeInto = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('input', { bubbles: true })); };
+
+const org = (orgId, name, over = {}) => ({
+  orgId, name, createdAt: '2026-12-01 08:00:00', isDefault: false, members: 2, topics: 3, bytes: 347_078_656, nodes: ['serwer-a'], deletion: null, ...over,
+});
+const data = (over = {}) => ({ topics: 0, partitions: 0, bytes: 0, groups: 0, bridges: 0, statisticsRows: 0, journalRows: 0, ...over });
+const node = (nodeId, over = {}) => ({
+  nodeId, label: `serwer-${nodeId.toLowerCase()}`, thisNode: false, answer: 'ok', lastSeenMs: null, data: data(), state: 'waiting', error: null, finishedAtMs: null, ...over,
+});
+const database = (over = {}) => ({
+  targetId: 'db1', label: 'dziennik', kind: 'journal', managed: true, rows: 5, state: 'pending', rowsDeleted: 0, error: null, confirmedBy: null, confirmedAtMs: null, script: 'DELETE FROM x;', ...over,
+});
+const preview = (over = {}) => ({
+  orgId: 'org-2', name: 'Szpital', topics: ['wyniki'], bridges: ['mqtt'], members: 2, databases: [], blockers: [],
+  nodes: [node('A', { thisNode: true, data: data({ topics: 1, partitions: 4, bytes: 2048 }) })], ...over,
+});
+
+const realAction = ApiBinary.action;
+const realNavigate = Router.navigate;
+const calls = [];
+const moves = [];
+
+async function open(params, answers) {
+  ApiBinary.action = async (kind, payload) => {
+    calls.push([kind, payload]);
+    const answer = answers[kind];
+    return typeof answer === 'function' ? answer(payload) : answer;
+  };
+  Router.navigate = async (id, to = null) => { moves.push([id, to]); return true; };
+  document.body.innerHTML = `<main id="main">${Screen.render(params)}</main>`;
+  Screen.mount(params);
+  await settle();
+  return document.getElementById('main');
+}
+
+afterEach(() => {
+  Screen.unmount();
+  document.body.innerHTML = '';
+  ApiBinary.action = realAction;
+  Router.navigate = realNavigate;
+  calls.length = 0;
+  moves.length = 0;
+});
+
+const table = (root, role) => root.querySelector(`tf-table[data-role="${role}"]`);
+const cells = (t) => [...t.shadowRoot.querySelectorAll('tbody tr')].map((tr) => norm(tr.textContent));
+const buttonsOf = (t) => [...t.shadowRoot.querySelectorAll('tbody tf-button')];
+
+test('the list keeps the deleted ones apart and locks the default one', async () => {
+  const root = await open({}, {
+    iamOrganizationsOverviewRequest: {
+      orgs: [
+        org('org-default', 'TentaFlow', { isDefault: true }),
+        org('org-2', 'Szpital'),
+        org('org-3', 'Przychodnia', { deletion: { state: 'waiting_node', subject: 'serwer-b' } }),
+        org('org-4', 'Stara', { deletion: { state: 'done', subject: '' } }),
+      ],
+    },
+  });
+  const rows = cells(table(root, 'current'));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /TentaFlow.*Domyślna · Utworzona 01\.12\.2026/);
+  assert.match(rows[1], /331 MB.*Aktywna/);
+  assert.match(rows[2], /Usuwanie: czeka na serwer serwer-b/);
+  assert.deepEqual(cells(table(root, 'deleted')).map((r) => /Stara.*Usunięta/.test(r)), [true]);
+  const [locked, remove, progress] = buttonsOf(table(root, 'current'));
+  assert.ok(locked.hasAttribute('disabled'));
+  assert.equal(locked.title, 'Organizacji domyślnej nie można usunąć');
+  assert.equal(remove.dataset.act, 'delete');
+  progress.click();
+  assert.deepEqual(moves, [['organizations', { org: 'org-3' }]]);
+});
+
+test('deleting names the organization by its id and waits for the answer of the servers and for the retyped name', async () => {
+  let answer = null;
+  const root = await open({}, {
+    iamOrganizationsOverviewRequest: { orgs: [org('org-2', 'Szpital'), org('org-22', 'Szpital 2')] },
+    iamOrganizationDeletionPreviewRequest: () => new Promise((resolve) => { answer = resolve; }),
+    iamDeleteOrganizationRequest: {},
+  });
+  buttonsOf(table(root, 'current'))[0].click();
+  await settle();
+  const win = document.querySelector('tf-window');
+  const button = win.querySelector('[data-action="confirm"]');
+  const input = win.querySelector('#retype-input');
+  typeInto(input, 'Szpital');
+  assert.ok(button.hasAttribute('disabled'), 'nobody deletes before the servers answered');
+  answer({ preview: preview({ nodes: [...preview().nodes, node('B', { answer: 'off', lastSeenMs: Date.now() - 86_400_000 * 9 })], databases: [database(), database({ targetId: 'db2', managed: false, rows: null })] }) });
+  await settle();
+  const places = cells(table(win, 'places'));
+  assert.match(places[0], /serwer-a \(ten serwer\).*Działa.*1 topik, 4 partycje, 2 KB/);
+  assert.match(places[1], /serwer-b.*Wyłączony od .*Usunie swoje dane, gdy wróci\./);
+  assert.match(places[2], /Dziennik w bazie danych: dziennik.*5 wierszy/);
+  assert.match(places[3], /Sami nic tu nie usuniemy\. Dostaniesz skrypt/);
+  typeInto(input, 'Szpital 2');
+  assert.ok(button.hasAttribute('disabled'));
+  typeInto(input, 'Szpital');
+  assert.ok(!button.hasAttribute('disabled'));
+  win.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'confirm' }, cancelable: true }));
+  await settle();
+  assert.deepEqual(calls.at(-1), ['iamDeleteOrganizationRequest', { orgId: 'org-2', confirmName: 'Szpital' }]);
+  assert.deepEqual(moves, [['organizations', { org: 'org-2' }]]);
+});
+
+test('what stands in the way is said, and nothing can be typed or pressed', async () => {
+  const root = await open({}, {
+    iamOrganizationsOverviewRequest: { orgs: [org('org-2', 'Szpital')] },
+    iamOrganizationDeletionPreviewRequest: {
+      preview: preview({ blockers: [{ kind: 's3_instance', subject: 'Archiwum' }, { kind: 'node_unsupported', subject: 'serwer-b' }] }),
+    },
+  });
+  buttonsOf(table(root, 'current'))[0].click();
+  await settle();
+  const win = document.querySelector('tf-window');
+  const reasons = [...win.querySelectorAll('[data-role="blockers"] li')].map((li) => norm(li.textContent));
+  assert.match(reasons[0], /aplikację S3 „Archiwum”.*odinstaluj/);
+  assert.match(reasons[1], /Serwer serwer-b ma starszą wersję/);
+  assert.equal(win.querySelector('.confirm-type').hidden, true);
+  typeInto(win.querySelector('#retype-input'), 'Szpital');
+  assert.ok(win.querySelector('[data-action="confirm"]').hasAttribute('disabled'));
+});
+
+test('the progress says what each server does and takes the word that a script was run', async () => {
+  const progress = {
+    orgId: 'org-2', name: 'Szpital', requestedBy: 'Anna', requestedAtMs: Date.now(), overall: { state: 'waiting_database', subject: 'dziennik' },
+    nodes: [
+      node('A', { thisNode: true, state: 'done', finishedAtMs: Date.now(), data: data({ topics: 3 }) }),
+      node('B', { state: 'failed', error: 'disk is full' }),
+      node('C', { answer: 'off' }),
+      node('D', { answer: 'unsupported' }),
+      node('E', { state: 'running' }),
+    ],
+    databases: [database({ managed: false }), database({ targetId: 'db2', state: 'confirmed', confirmedBy: 'Jan', confirmedAtMs: Date.now() })],
+  };
+  const root = await open({ org: 'org-2' }, {
+    iamOrganizationDeletionProgressRequest: { progress },
+    iamConfirmDatabaseClearedRequest: {},
+  });
+  assert.equal(root.querySelector('[data-role="title"]').textContent, 'Usuwanie organizacji Szpital');
+  assert.equal(root.querySelector('[data-role="overall"] tf-alert').getAttribute('title'), 'Czeka na administratora bazy danych');
+  const rows = cells(table(root, 'steps'));
+  assert.match(rows[0], /Gotowe.*3 topiki.*Zakończono dziś/);
+  assert.match(rows[1], /Błąd.*Ponawia próby sam\..*Powód: disk is full/);
+  assert.match(rows[2], /Czeka na serwer serwer-c.*Nie odpowiada/);
+  assert.match(rows[3], /Czeka na serwer serwer-d.*po aktualizacji/);
+  assert.match(rows[4], /Trwa/);
+  assert.match(rows[5], /Czeka na administratora bazy/);
+  assert.match(rows[6], /Gotowe.*potwierdzono: Jan/);
+  const scripts = buttonsOf(table(root, 'steps')).filter((b) => b.dataset.act === 'script');
+  assert.equal(scripts.length, 1);
+  scripts[0].click();
+  const win = document.querySelector('tf-window');
+  assert.equal(win.querySelector('[data-role="script"]').textContent, 'DELETE FROM x;');
+  win.querySelector('[data-act="confirm"]').click();
+  await settle();
+  assert.deepEqual(calls.find(([kind]) => kind === 'iamConfirmDatabaseClearedRequest')[1], { orgId: 'org-2', targetId: 'db1' });
+});
+
+test('a refusal is told in plain words', () => {
+  assert.equal(M.errorText(new Error('organizations.name_taken: there is an organization of that name')), 'Jest już organizacja o tej nazwie.');
+  assert.equal(M.errorText(new Error('request timed out')), 'request timed out');
+});

@@ -2116,6 +2116,7 @@
     "settings_user": "Einstellungen",
     "analytics": "Analytik",
     "org_structure": "Organisationsstruktur",
+    "organizations": "Organisationen",
     "documents": "Dokumente"
   },
   "agents": {
@@ -15771,6 +15772,140 @@
       "node_version": {
         "older": "{node} hat die Antwort verweigert: Er nutzt Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz.",
         "newer": "{node} hat die Antwort verweigert: Er nutzt die neuere Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz."
+      }
+    },
+    "orgs": {
+      "title": "Organisationen",
+      "subtitle": "Jede Organisation hat eigene Topics, Brücken, Empfänger und ein eigenes Journal. Diese Seite sieht nur der Plattform-Administrator.",
+      "load_error": "Organisationen konnten nicht geladen werden",
+      "refresh_error": "Aktualisierung fehlgeschlagen - Sie sehen die zuletzt geladenen Daten.",
+      "deleted_title": "Gelöscht",
+      "col_org": "Organisation",
+      "col_users": "Benutzer",
+      "col_topics": "Topics",
+      "col_data": "Daten",
+      "col_nodes": "Server",
+      "col_state": "Status",
+      "default": "Standard",
+      "created": "Erstellt am {date}",
+      "default_locked": "Die Standardorganisation kann nicht gelöscht werden",
+      "action_delete": "Organisation löschen",
+      "action_progress": "Fortschritt der Löschung anzeigen",
+      "state": {
+        "active": "Aktiv",
+        "running": "Wird gelöscht",
+        "failed": "Löschung: Fehler auf Server {name}",
+        "waiting_node": "Löschung: wartet auf Server {name}",
+        "waiting_database": "Löschung: wartet auf den Datenbankadministrator",
+        "done": "Gelöscht"
+      },
+      "add": {
+        "button": "Neue Organisation",
+        "name": "Name der Organisation",
+        "hint": "1 bis 100 Zeichen, anders als die Namen der übrigen Organisationen.",
+        "effect": "es entsteht eine leere Organisation {name}. Topics, Brücken und Benutzer fügen Sie später hinzu.",
+        "save": "Organisation hinzufügen",
+        "done": "Organisation {name} hinzugefügt"
+      },
+      "delete": {
+        "title": "Organisation {name} löschen",
+        "irreversible": "Das lässt sich nicht rückgängig machen.",
+        "everything": "Die Organisation {name} funktioniert sofort nicht mehr, und ihre Daten verschwinden von allen Servern. Die Einträge im Audit-Protokoll bleiben.",
+        "loading": "Wir prüfen, was jeder Server hat…",
+        "what": "Was gelöscht wird",
+        "topics": "Topics: {names}",
+        "bridges": "Brücken: {names}",
+        "more": "und {count} {n|weiteres|weitere|weitere}",
+        "members_kept": "Benutzerkonten bleiben ({count}); sie verlieren nur den Zugriff auf diese Organisation.",
+        "copies_kept": "Sicherungskopien und Systeme, die die Nachrichten bereits erhalten haben, werden nicht bereinigt.",
+        "retype": "Geben Sie zur Bestätigung den Namen der Organisation ein:",
+        "confirm": "Organisation löschen",
+        "blocked_title": "Diese Organisation kann noch nicht gelöscht werden"
+      },
+      "blocker": {
+        "default": "Das ist die Standardorganisation. Sie kann nicht gelöscht werden.",
+        "s3_instance": "Sie hat die S3-App „{name}“ installiert. Deren Dateien und Schlüssel werden nicht zusammen mit der Organisation gelöscht - verschieben oder löschen Sie zuerst die Dateien und deinstallieren Sie die App.",
+        "s3_data": "Die S3-App {name} dieser Organisation enthält noch Dateien oder Zugriffsschlüssel. Löschen Sie diese zuerst.",
+        "s3_kept_keys": "Die Schlüssel der deinstallierten S3-App {name} sind noch vorhanden. Ohne sie lassen sich ihre Dateien nicht lesen, deshalb werden sie nie automatisch gelöscht - entscheiden Sie zuerst, was damit geschehen soll.",
+        "statistics_bridge": "Die Brücke „{name}“ dieser Organisation speichert den Statistikverlauf der gesamten Plattform. Wählen Sie zuerst in den Statistikeinstellungen eine andere Brücke.",
+        "node_unsupported": "Server {name} hat eine ältere TentaFlow-Version und würde seine Daten nicht löschen. Aktualisieren Sie ihn zuerst."
+      },
+      "place": {
+        "col_where": "Wo",
+        "col_what": "Was dort liegt",
+        "this_node": "{name} (dieser Server)",
+        "journal": "Journal in der Datenbank: {name}",
+        "statistics": "Statistik in der Datenbank: {name}",
+        "node_ok": "Läuft",
+        "node_off": "Aus",
+        "node_old": "Ältere Version",
+        "off_since": "seit {when}",
+        "off_note": "Löscht seine Daten, wenn er zurückkommt.",
+        "old_note": "Löscht seine Daten erst nach einem Update.",
+        "database_silent": "Die Datenbank antwortet gerade nicht. Die Zeilen werden gelöscht, sobald sie wieder da ist.",
+        "database_external": "Hier wird nichts automatisch gelöscht. Sie erhalten ein Skript für den Datenbankadministrator."
+      },
+      "held": {
+        "nothing": "Nichts",
+        "topics": "{count} {n|Topic|Topics|Topics}",
+        "partitions": "{count} {n|Partition|Partitionen|Partitionen}",
+        "groups": "{count} {n|Empfänger|Empfänger|Empfänger}",
+        "bridges": "{count} {n|Brücke|Brücken|Brücken}",
+        "journal_rows": "{count} {n|Journaleintrag|Journaleinträge|Journaleinträge}",
+        "statistics_rows": "{count} {n|Statistikzeile|Statistikzeilen|Statistikzeilen}",
+        "rows": "{count} {n|Zeile|Zeilen|Zeilen}"
+      },
+      "progress": {
+        "title": "Löschung der Organisation {name}",
+        "requested": "Beauftragt von {user}, {when}",
+        "requested_nobody": "Beauftragt: {when}",
+        "running_title": "Die Löschung läuft",
+        "running_text": "Die Organisation funktioniert nicht mehr, ihre Daten werden im Hintergrund gelöscht. Sie können diese Seite schließen und aus der Liste der Organisationen zurückkehren.",
+        "waiting_node_title": "Wartet auf Server {name}",
+        "waiting_node_text": "Die übrigen Server sind fertig. Dieser löscht seine Daten von selbst, sobald er zurückkommt - Sie müssen nichts tun.",
+        "waiting_database_title": "Wartet auf den Datenbankadministrator",
+        "waiting_database_text": "Die Server haben ihre Daten gelöscht. In der Datenbank {name} darf TentaFlow selbst nichts löschen: Geben Sie das Skript dem Administrator und bestätigen Sie danach die Ausführung.",
+        "failed_title": "Auf Server {name} ist etwas fehlgeschlagen",
+        "failed_text": "Der Server versucht es von selbst weiter, in immer größeren Abständen. Die Organisation funktioniert ohnehin nicht mehr. Der Grund steht in der Tabelle unten.",
+        "done_title": "Organisation gelöscht",
+        "done_text": "Ihre Daten wurden auf allen Servern gelöscht. Die Einträge im Audit-Protokoll sind geblieben.",
+        "col_removed": "Gelöscht",
+        "col_note": "Hinweise",
+        "table_title": "Fortschritt auf den Servern"
+      },
+      "step": {
+        "done": "Fertig",
+        "running": "Läuft",
+        "waiting": "Wartet",
+        "waiting_node": "Wartet auf Server {name}",
+        "waiting_database": "Wartet auf den Datenbankadministrator",
+        "failed": "Fehler",
+        "note_not_told": "Hat den Auftrag noch nicht erhalten. Er bekommt ihn von selbst.",
+        "note_off": "Antwortet nicht. Löscht die Daten, wenn er zurückkommt.",
+        "note_off_since": "Aus seit {when}. Löscht die Daten, wenn er zurückkommt.",
+        "note_failed": "Versucht es von selbst weiter.",
+        "note_finished": "Beendet {when}",
+        "note_after_nodes": "Beginnt, sobald der Server seine eigenen Daten gelöscht hat.",
+        "note_confirmed": "Ausführung des Skripts bestätigt von {user}, {when}",
+        "reason": "Grund: {reason}"
+      },
+      "script": {
+        "button": "Skript anzeigen",
+        "title": "Skript für den Datenbankadministrator: {name}",
+        "lead": "Geben Sie dieses Skript dem Datenbankadministrator. Es löscht nur die Zeilen dieser Organisation und kann mehrmals ausgeführt werden.",
+        "download": "Datei herunterladen",
+        "confirm": "Ausführung bestätigen",
+        "note": "TentaFlow prüft diese Datenbank nicht und verlässt sich auf Ihre Bestätigung. Sie wird mit Ihrem Namen im Audit-Protokoll vermerkt.",
+        "confirmed": "Bestätigung gespeichert"
+      },
+      "errors": {
+        "not_found": "Diese Organisation gibt es nicht mehr. Aktualisieren Sie die Liste.",
+        "not_here": "Öffnen Sie diese Seite direkt auf dem Server.",
+        "name_invalid": "Der Name muss 1 bis 100 Zeichen lang sein.",
+        "name_taken": "Eine Organisation mit diesem Namen gibt es bereits.",
+        "name_mismatch": "Der Name stimmt nicht überein. Es wurde nichts gelöscht.",
+        "blocked": "Diese Organisation kann jetzt nicht gelöscht werden. Es wurde nichts gelöscht. Schließen und öffnen Sie das Fenster erneut, um den Grund zu sehen.",
+        "database_not_waiting": "Diese Datenbank wartet nicht mehr auf eine Bestätigung."
       }
     }
   },
