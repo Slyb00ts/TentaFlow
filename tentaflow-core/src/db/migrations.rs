@@ -2914,6 +2914,9 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
 /// `s3_pending_key_purges`: a purge of a removed instance's keys a peer
 /// asked for, carried out after a grace period unless it is stopped.
 /// `s3_outbox_audits`: the last audit entry each bucket's outbox delivered.
+/// `s3_deleted_keys`: the ids of deleted access keys, which no row another node
+/// still holds brings back; `status_version` orders the changes of a key's
+/// status over all nodes.
 fn s3_cluster(tx: &Connection) -> Result<()> {
     tx.execute_batch(S3_CLUSTER)?;
     s3_grants_by_bucket_id(tx)
@@ -3054,6 +3057,13 @@ CREATE TABLE IF NOT EXISTS s3_outbox_audits (
     last_seq    INTEGER NOT NULL,
     last_seal   TEXT NOT NULL,
     PRIMARY KEY (instance_id, bucket_id)
+);
+ALTER TABLE s3_access_keys ADD COLUMN status_version TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS s3_deleted_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    deleted_at    INTEGER NOT NULL
 );
 "#;
 

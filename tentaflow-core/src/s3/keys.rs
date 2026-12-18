@@ -152,6 +152,7 @@ pub fn create(
         expires_at: spec.expires_at_ms,
         last_used_at: None,
         updated_at: now,
+        status_version: String::new(),
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &row, &secret)?;
@@ -179,7 +180,7 @@ pub fn create(
 
 /// A new key for the identity of `old`; the old key ends `overlap_secs` from
 /// now (or keeps an earlier end). Returns the new row, its secret and the
-/// old key's end.
+/// old key's end; `None` when the old key is gone.
 pub fn rotate(
     db: &DbPool,
     cipher: &Arc<crate::crypto::SettingsCipher>,
@@ -187,55 +188,37 @@ pub fn rotate(
     overlap_secs: u32,
     actor_user_id: &str,
     node_id: Option<&str>,
-) -> Result<(repo::DbS3AccessKey, Zeroizing<String>, i64)> {
+) -> Result<Option<(repo::DbS3AccessKey, Zeroizing<String>, i64)>> {
     if overlap_secs > MAX_ROTATION_OVERLAP_SECS {
         bail!("overlap is longer than 30 days");
     }
-    // Rotating would hand out an active key for an identity someone switched
-    // off.
-    if old.status != "active" {
-        bail!("an inactive key cannot be rotated");
-    }
     let now = chrono::Utc::now().timestamp_millis();
-    let new_row = repo::DbS3AccessKey {
+    let mut new_row = repo::DbS3AccessKey {
         access_key_id: new_access_key_id()?,
         created_at: now,
         created_by: actor_user_id.to_string(),
         last_used_at: None,
         updated_at: now,
         status: "active".into(),
+        status_version: String::new(),
         ..old.clone()
     };
     let secret = new_secret()?;
     let sealed = seal(cipher, &new_row, &secret)?;
-    let new_row = repo::s3_key_insert(
-        db,
-        new_row,
-        &sealed,
-        None,
-        "s3.key.rotate",
-        &format!(
-            "rotated_from={} overlap_secs={overlap_secs}",
-            old.access_key_id
-        ),
-        Some(actor_user_id),
-        node_id,
-    )?;
     let end = now + i64::from(overlap_secs) * 1000;
-    let old_end = old.expires_at.map_or(end, |e| e.min(end));
-    let mut updated = old.clone();
-    updated.expires_at = Some(old_end);
-    updated.updated_at = now;
-    repo::s3_key_update(
+    let rotated = repo::s3_key_rotate(
         db,
-        &updated,
-        "s3.key.rotate_out",
-        &format!(
-            "rotated_to={} expires_at_ms={old_end}",
-            new_row.access_key_id
-        ),
+        &old.access_key_id,
+        &mut new_row,
+        &sealed,
+        end,
+        overlap_secs,
         Some(actor_user_id),
         node_id,
     )?;
-    Ok((new_row, secret, old_end))
+    match rotated {
+        repo::KeyChange::Done(old) => Ok(Some((new_row, secret, old.expires_at.unwrap_or(end)))),
+        repo::KeyChange::Unknown => Ok(None),
+        repo::KeyChange::Inactive => bail!("an inactive key cannot be rotated"),
+    }
 }

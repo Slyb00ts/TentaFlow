@@ -1898,11 +1898,7 @@ mod tests {
 
         // A key disabled while its cache entry is warm stops at once.
         assert!(check(&alice, "GetObject", Some("x"), None).await);
-        let mut off = repo::s3_key_get(&db, &alice.access_key_id)
-            .unwrap()
-            .unwrap();
-        off.status = "inactive".into();
-        repo::s3_key_update(&db, &off, "s3.key.disable", "", None, None).unwrap();
+        repo::s3_key_set_status(&db, &alice.access_key_id, false, true, None, None).unwrap();
         assert!(!check(&alice, "GetObject", Some("x"), None).await);
 
         // A project key needs the project's buckets in its scope and ends
@@ -2705,7 +2701,9 @@ mod tests {
         )
         .unwrap();
         let (rotated, secret2, _) =
-            super::super::keys::rotate(&db, &cipher(), &row, 60, "root", None).unwrap();
+            super::super::keys::rotate(&db, &cipher(), &row, 60, "root", None)
+                .unwrap()
+                .unwrap();
         let conn = db.read().unwrap();
         let tables: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

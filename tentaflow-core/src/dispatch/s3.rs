@@ -198,7 +198,11 @@ fn key_of_instance(
     repo::s3_key_get(&ctx.state.db, access_key_id)
         .map_err(db_err)?
         .filter(|k| k.instance_id == instance_id)
-        .ok_or_else(|| ProtocolError::not_found("no such key"))
+        .ok_or_else(no_such_key)
+}
+
+fn no_such_key() -> ProtocolError {
+    ProtocolError::not_found("no such key")
 }
 
 /// The caller may manage this key: their own (with `s3.keys`), or any key
@@ -554,7 +558,8 @@ fn key_rotate(
     }
     let (row, secret, old_end) =
         keys::rotate(&ctx.state.db, &cipher, &old, overlap_secs, me, Some(&node))
-            .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+            .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?
+            .ok_or_else(no_such_key)?;
     push_to_peers(ctx)?;
     Ok(S3Payload::KeyRotateResponse {
         instance_id: instance_id.to_string(),
@@ -570,7 +575,7 @@ fn key_set_status(
     access_key_id: &str,
     active: bool,
 ) -> Result<S3Payload, ProtocolError> {
-    let mut key = key_of_instance(ctx, instance_id, access_key_id)?;
+    let key = key_of_instance(ctx, instance_id, access_key_id)?;
     require_key_owner(ctx, instance_id, &key)?;
     // The owner may switch a key off; switching one on needs `s3.admin`, so
     // an administrator's disable cannot be undone by the key's owner.
@@ -578,8 +583,6 @@ fn key_set_status(
     if active && !was_active {
         require(ctx, instance_id, "s3.admin")?;
     }
-    key.status = if active { "active" } else { "inactive" }.to_string();
-    key.updated_at = chrono::Utc::now().timestamp_millis();
     let node = app::local_node_id();
     // Sessions of a disabled key are refused while it is off (the parent is
     // looked up on every request); revoking them as well keeps a later
@@ -599,19 +602,25 @@ fn key_set_status(
         )
         .map_err(db_err)?;
     }
-    repo::s3_key_update(
+    let changed = repo::s3_key_set_status(
         &ctx.state.db,
-        &key,
-        if active {
-            "s3.key.enable"
-        } else {
-            "s3.key.disable"
-        },
-        &format!("kind={} subject={}", key.kind, key.subject()),
+        access_key_id,
+        active,
+        was_active,
         Some(user_id(ctx)?),
         Some(&node),
     )
     .map_err(db_err)?;
+    let key = match changed {
+        repo::KeyChange::Done(key) => key,
+        repo::KeyChange::Unknown => return Err(no_such_key()),
+        repo::KeyChange::Inactive => {
+            return Err(ProtocolError::new(
+                ProtocolErrorCode::Conflict,
+                "the key was switched off in the meantime",
+            ))
+        }
+    };
     Ok(S3Payload::KeySetStatusResponse {
         instance_id: instance_id.to_string(),
         key: keys::to_info(&key),
@@ -632,7 +641,8 @@ fn key_delete(
         Some(user_id(ctx)?),
         Some(&node),
     )
-    .map_err(db_err)?;
+    .map_err(db_err)?
+    .ok_or_else(no_such_key)?;
     Ok(S3Payload::KeyDeleteResponse {
         instance_id: instance_id.to_string(),
     })
@@ -3454,6 +3464,49 @@ mod tests {
         assert!(key_set_status(&c, &inst, &key, false).is_err());
         let revoked = app::security::session_revocations(&state.db, &inst).unwrap();
         assert!(revoked.contains_key(&key), "{revoked:?}");
+    }
+
+    /// Review S3-8-1 B4: a key deleted or switched off by somebody else while a
+    /// request about it runs (here between the revocation of its sessions and
+    /// the change itself) is neither made again nor given a successor.
+    #[test]
+    fn a_request_about_a_key_that_went_meanwhile_does_not_bring_it_back() {
+        let (state, inst, admin) = instance();
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let c = ctx(&state, &admin, false);
+        let meanwhile = |what: &str| {
+            repository::with_writer_tx(&state.db, |tx| {
+                Ok(tx.execute_batch(&format!(
+                    "DROP TRIGGER IF EXISTS meanwhile; \
+                     CREATE TRIGGER meanwhile AFTER INSERT ON addon_config BEGIN {what}; END;"
+                ))?)
+            })
+            .unwrap();
+        };
+        let keys = || -> Vec<(String, String)> {
+            repo::s3_key_list(&state.db, &inst)
+                .unwrap()
+                .into_iter()
+                .map(|k| (k.access_key_id, k.status))
+                .collect()
+        };
+        for change in ["disable", "rotate"] {
+            let key = own_key(&c, &inst, change);
+            meanwhile(&format!(
+                "DELETE FROM s3_access_keys WHERE access_key_id = '{key}'"
+            ));
+            let refused = match change {
+                "disable" => key_set_status(&c, &inst, &key, false).unwrap_err(),
+                _ => key_rotate(&c, &inst, &key, 60, true).unwrap_err(),
+            };
+            assert_eq!(refused.code, ProtocolErrorCode::NotFound, "{refused:?}");
+            assert_eq!(refused.message, "no such key");
+            assert_eq!(keys(), [], "{change} brought a key back");
+        }
+        let key = own_key(&c, &inst, "off");
+        meanwhile("UPDATE s3_access_keys SET status = 'inactive'");
+        key_rotate(&c, &inst, &key, 60, true).unwrap_err();
+        assert_eq!(keys(), [(key, "inactive".to_string())]);
     }
 
     fn bucket_row(inst: &str, name: &str, org: &str) -> repo::DbS3Bucket {

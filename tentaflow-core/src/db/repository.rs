@@ -5279,14 +5279,68 @@ fn compliance_processor_fields(
     fields
 }
 
-/// Re-emits the CURRENT state of every core-synced table as a fresh INSERT
+/// Sets aside the version of every row before the reseed writes them again,
+/// except those of the resource types in `replaced`. Returns the last capture
+/// of the journal so far.
+fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>, replaced: &[&str]) -> Result<i64> {
+    // A version of time zero predates the clock and orders nothing.
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS temp.reseed_versions;
+         CREATE TEMP TABLE reseed_versions (
+             resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+             hlc_wall INTEGER NOT NULL, hlc_logical INTEGER NOT NULL, hlc_node TEXT NOT NULL,
+             PRIMARY KEY (resource_type, resource_id)
+         ) WITHOUT ROWID;
+         INSERT INTO temp.reseed_versions
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node
+             FROM core_resource_versions WHERE hlc_wall > 0;",
+    )?;
+    for resource_type in replaced {
+        tx.execute(
+            "DELETE FROM temp.reseed_versions WHERE resource_type = ?1",
+            [resource_type],
+        )?;
+    }
+    Ok(tx.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM __tentaflow_core_sync_captures",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Gives the captures after `first_capture`, and the rows they restate, the
+/// versions set aside by [`reseed_remember_versions`]. Restating a row is no
+/// change of it: with the time of the rebuild it would outrank a change made
+/// elsewhere that this node has not seen yet.
+fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE __tentaflow_core_sync_captures AS c \
+         SET hlc_wall = v.hlc_wall, hlc_logical = v.hlc_logical, hlc_node = v.hlc_node \
+         FROM temp.reseed_versions AS v \
+         WHERE c.rowid > ?1 AND v.resource_type = c.resource_type AND v.resource_id = c.resource_id",
+        [first_capture],
+    )?;
+    tx.execute_batch(
+        "INSERT OR REPLACE INTO core_resource_versions \
+             (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
+             FROM temp.reseed_versions;
+         DROP TABLE temp.reseed_versions;",
+    )?;
+    Ok(())
+}
+
+/// Re-emits the CURRENT state of every core-synced table as an INSERT
 /// capture, one per live row, through the canonical capture path
-/// (`record_core_capture_for_org_tx`). Each capture mints a fresh monotonic HLC
-/// and inherits the live baseline epoch, so the baseline reset replicates the
-/// present snapshot - not the historical write journal - with strictly
-/// increasing, distinct timestamps. The reset wipes the ledger first, so this is
-/// idempotent: a re-run after a crash simply re-emits the same snapshot into an
-/// empty outbox. Returns the number of captures written.
+/// (`record_core_capture_for_org_tx`). Each capture inherits the live baseline
+/// epoch, so the baseline reset replicates the present snapshot - not the
+/// historical write journal. A row keeps the time of its last real change where
+/// this node knows it (`reseed_at_stored_versions`), so a node that missed a
+/// later change does not bring the older state back to the others. The bus
+/// kinds, published after the loop below, still get a fresh time. The reset
+/// wipes the ledger first, so this is idempotent: a re-run after a crash simply
+/// re-emits the same snapshot into an empty outbox. Returns the number of
+/// captures written.
 ///
 /// Reseed must reproduce the exact `(resource_id, changed_fields)` shape the live
 /// repository writes, because peers materialize these operations through the same
@@ -5296,11 +5350,22 @@ fn compliance_processor_fields(
 /// replicate sealed over `SharedSecretsSync`. Each descriptor is reseeded exactly
 /// once, so no resource is duplicated.
 pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
+    reseed_core_state(pool, &[])
+}
+
+/// The same after a donor's baseline was imported: the rows of the kinds it
+/// replaced get a fresh time, their stored versions are of other rows.
+pub fn reseed_core_state_after_import(pool: &DbPool) -> Result<usize> {
+    reseed_core_state(pool, &crate::sync::core_baseline::imported_resource_types())
+}
+
+fn reseed_core_state(pool: &DbPool, replaced: &[&str]) -> Result<usize> {
     use crate::sync::core_registry::{CoreSyncResourceKind as K, CORE_SYNC_DESCRIPTORS};
     use crate::sync::runtime::SqlWriteAction::{Insert, Update};
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let first_capture = reseed_remember_versions(&tx, replaced)?;
     let mut emitted = 0usize;
     // Bus rows are read here (harmless SELECTs inside the tx already held)
     // but published AFTER this function drops its `acquire(pool)` guard -
@@ -7359,6 +7424,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
         }
     }
 
+    reseed_at_stored_versions(&tx, first_capture)?;
     tx.commit()?;
     // Release the writer-mutex guard before the immediate-publish calls
     // below re-acquire it (see the K::BusTopic doc above) - `conn` must not

@@ -1013,6 +1013,18 @@ pub const BASELINE_TABLE_NAMES: &[&str] = &[
     "sync_explicit_shares",
 ];
 
+/// The resource types whose rows an import writes or remaps. The snapshot
+/// carries no versions and those held here were stamped for other rows, so the
+/// reseed after the import gives these a fresh time.
+pub(crate) fn imported_resource_types() -> Vec<&'static str> {
+    BASELINE_TABLE_NAMES
+        .iter()
+        .chain(&["sync_user_org_profiles"])
+        .filter_map(|table| crate::sync::core_registry::descriptor_for_table(table))
+        .map(|descriptor| descriptor.resource_type)
+        .collect()
+}
+
 // =============================================================================
 // Serializacja + chunkowanie (transfer-agnostyczne, krok 2 doklada iroh)
 // =============================================================================

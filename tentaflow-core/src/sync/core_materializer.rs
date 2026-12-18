@@ -131,7 +131,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // instance - same HLC-LWW gate as `BusFieldPolicy`.
             | CoreSyncResourceKind::BusBridge
             // S3 buckets and keys are changed from any node hosting the
-            // instance; a key's revocation must win over an older write.
+            // instance. What is written about one key is merged whatever its
+            // order (`key_merged` in `apply_core_operation`).
             | CoreSyncResourceKind::S3Bucket
             | CoreSyncResourceKind::S3AccessKey
             // A cluster is edited from any node in it, and removing a member is
@@ -251,7 +252,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     let max_merged = descriptor.kind == CoreSyncResourceKind::AddonConfig
         && operation.body.action != ActionType::Delete
         && field_string(operation, "key").is_ok_and(|k| crate::s3::security::is_monotone_key(&k));
-    if lww_tracked && !max_merged && !wins(&tx)? {
+    // So are the rows about one S3 key (`s3_key_apply_tx`): a node that wrote
+    // its old row anew must not bring a revoked key back.
+    let key_merged = descriptor.kind == CoreSyncResourceKind::S3AccessKey;
+    let newest = !lww_tracked || wins(&tx)?;
+    if !newest && !max_merged && !key_merged {
         let merged = if descriptor.kind == CoreSyncResourceKind::BusSchemaSubject {
             merge_losing_bus_schema_subject(&tx, operation)?
         } else {
@@ -385,7 +390,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             authorized = applied.is_some();
             applied.unwrap_or(0)
         }
-        CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation)?,
+        CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation, newest)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
         CoreSyncResourceKind::ProviderAccount => apply_provider_account(&tx, operation)?,
@@ -422,7 +427,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         }
     };
 
-    if lww_tracked && authorized && !max_merged {
+    if lww_tracked && newest && authorized && !max_merged {
         upsert_resource_version(
             &tx,
             &operation.body.resource_type,
@@ -5284,14 +5289,15 @@ fn apply_s3_bucket(
 
 /// Materializes a replicated `core.s3_access_key` op into `s3_access_keys`
 /// (migration v222). The row has no secret field and a payload carrying a
-/// secret-like key is refused; kind, owner and creation stamp are never
-/// overwritten, `last_used_at` stays local, and a delete takes the key's local
-/// secret with it.
+/// secret-like key is refused. What is here of the key and what arrives are
+/// merged, and a delete is final (`s3_key_apply_tx`); `newest` = the ledger
+/// has said nothing later about the key here.
 fn apply_s3_access_key(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
+    newest: bool,
 ) -> LedgerResult<usize> {
-    use crate::db::repository::s3::{key_resource_id, s3_key_upsert_tx, DbS3AccessKey};
+    use crate::db::repository::s3::{key_resource_id, s3_key_apply_tx, DbS3AccessKey};
     let row_json = field_string(operation, "row_json")?;
     let raw: serde_json::Value = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_access_key payload: {e}")))?;
@@ -5313,26 +5319,9 @@ fn apply_s3_access_key(
             "s3_access_key composite id mismatch".to_string(),
         ));
     }
-    let n = match operation.body.action {
-        ActionType::Insert | ActionType::Update => {
-            s3_key_upsert_tx(tx, &row)
-                .map_err(|e| SyncLedgerError::Runtime(format!("s3_access_key apply: {e}")))?;
-            1
-        }
-        ActionType::Delete => {
-            tx.execute(
-                "DELETE FROM s3_access_key_secrets WHERE access_key_id = ?1",
-                rusqlite::params![row.access_key_id],
-            )
-            .map_err(sql_error)?;
-            tx.execute(
-                "DELETE FROM s3_access_keys WHERE access_key_id = ?1",
-                rusqlite::params![row.access_key_id],
-            )
-            .map_err(sql_error)?
-        }
-    };
-    Ok(n)
+    let delete = operation.body.action == ActionType::Delete;
+    s3_key_apply_tx(tx, &row, delete, newest)
+        .map_err(|e| SyncLedgerError::Runtime(format!("s3_access_key apply: {e:#}")))
 }
 
 /// Materializes a replicated `core.bus_schema_subject` op into
@@ -12634,6 +12623,270 @@ mod tests {
         let late = s3_row("late", "id-late", "node-a", 12);
         apply(&s3_op(&late, "node-a", ActionType::Insert, 13));
         assert!(s3_names(&db).is_empty());
+    }
+
+    /// What `actor` writes to the ledger about an access key. The fields are
+    /// given as JSON, so a row of another build can be written too.
+    fn s3_key_op(
+        row: &serde_json::Value,
+        actor: &str,
+        action: ActionType,
+        wall: i64,
+    ) -> SyncOperation {
+        let mut op = matrix_operation(
+            "core.s3_access_key",
+            "s3_access_keys",
+            "access_key_id",
+            &[S3, row["access_key_id"].as_str().unwrap()],
+            action,
+            field_map(&[("row_json", FieldValue::String(row.to_string()))]),
+        );
+        op.body.org_id = "org-lab".into();
+        op.body.actor_node_id = actor.into();
+        op.body.hlc_timestamp.node_id = actor.into();
+        at_wall_time(op, wall)
+    }
+
+    fn s3_key_row(id: &str, changed: &[(&str, serde_json::Value)]) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "access_key_id": id, "instance_id": S3, "org_id": "org-lab", "kind": "user",
+            "user_id": "u-1", "project_id": null, "api_key_uid": null, "name": "k",
+            "scope_json": "{}", "status": "active", "created_at": 10, "created_by": "u-1",
+            "expires_at": null, "updated_at": 10, "status_version": "",
+        });
+        for (field, value) in changed {
+            row[*field] = value.clone();
+        }
+        row
+    }
+
+    fn s3_key_secret(db: &crate::db::DbPool, id: &str) -> bool {
+        let secret = repository::s3::DbS3KeySecret {
+            access_key_id: id.into(),
+            instance_id: S3.into(),
+            org_id: "org-lab".into(),
+            encrypted_secret: "sealed".into(),
+            set_at_ms: 5,
+        };
+        repository::s3::s3_secret_adopt(db, &secret).unwrap()
+    }
+
+    /// The entries `db` would send now, as written by `node`; the journal is
+    /// empty afterwards.
+    fn s3_sent(db: &crate::db::DbPool, node: &str) -> Vec<SyncOperation> {
+        let mut out = Vec::new();
+        crate::sync::core_capture::drain_pending_core_captures_with(db, usize::MAX, |c| {
+            let mut op = rollup_operation(&c.resource_id, c.changed_fields);
+            op.body.org_id = c.org_id;
+            op.body.resource_type = c.resource_type;
+            op.body.table_name = c.table_name;
+            op.body.primary_key = c.primary_key;
+            op.body.action = match c.action {
+                crate::sync::runtime::SqlWriteAction::Insert => ActionType::Insert,
+                crate::sync::runtime::SqlWriteAction::Update => ActionType::Update,
+                crate::sync::runtime::SqlWriteAction::Delete => ActionType::Delete,
+            };
+            op.body.actor_node_id = node.into();
+            op.body.hlc_timestamp = c.hlc;
+            op.body.hlc_timestamp.node_id = node.into();
+            out.push(op);
+            Ok(Some(OperationId::from_hash([7; 32])))
+        })
+        .unwrap();
+        out
+    }
+
+    /// Applies the entries `about` a key in every order, each order to a key of
+    /// its own, and gives `check` the key. Its id ends with the order.
+    fn s3_key_in_every_order(
+        about: impl Fn(&str) -> [SyncOperation; 4],
+        check: impl Fn(&crate::db::DbPool, &str),
+    ) {
+        fn orders(left: &[usize]) -> Vec<Vec<usize>> {
+            if left.is_empty() {
+                return vec![Vec::new()];
+            }
+            let first = |&i: &usize| {
+                let rest: Vec<usize> = left.iter().copied().filter(|&o| o != i).collect();
+                orders(&rest)
+                    .into_iter()
+                    .map(move |o| [vec![i], o].concat())
+            };
+            left.iter().flat_map(first).collect()
+        }
+        let db = s3_node(&["node-a", "node-b"]);
+        for order in orders(&[0, 1, 2, 3]) {
+            let id = format!("AK{}{}{}{}", order[0], order[1], order[2], order[3]);
+            let ops = about(&id);
+            for i in order {
+                apply_core_operation(&db, &ops[i]).unwrap();
+            }
+            check(&db, &id);
+        }
+    }
+
+    /// Review S3-8-1 B1, B4: a key switched off on one node while another one
+    /// shortens it (a rotation that began before), and whose first row a
+    /// third node writes anew much later, is off and ends early on every
+    /// node, whatever the order. An enable later than the disable counts.
+    #[test]
+    fn a_key_switched_off_stays_off_whatever_the_order() {
+        let about = |id: &str| {
+            let made = s3_key_row(id, &[]);
+            let off = s3_key_row(
+                id,
+                &[
+                    ("status", "inactive".into()),
+                    ("status_version", "00000000000000000020.0000000000.b".into()),
+                ],
+            );
+            let rotated = s3_key_row(id, &[("expires_at", 500.into())]);
+            [
+                s3_key_op(&made, "node-a", ActionType::Insert, 10),
+                s3_key_op(&off, "node-b", ActionType::Update, 20),
+                s3_key_op(&rotated, "node-a", ActionType::Update, 30),
+                s3_key_op(&made, "node-c", ActionType::Insert, 1000),
+            ]
+        };
+        s3_key_in_every_order(about, |db, id| {
+            let held = || repository::s3::s3_key_get(db, id).unwrap().unwrap();
+            assert_eq!(held().status, "inactive", "{id} came back");
+            assert_eq!(held().expires_at, Some(500), "{id}");
+            let on = s3_key_row(
+                id,
+                &[("status_version", "00000000000000000040.0000000000.b".into())],
+            );
+            apply_core_operation(db, &s3_key_op(&on, "node-b", ActionType::Update, 40)).unwrap();
+            assert_eq!(held().status, "active", "a later enable of {id} was lost");
+        });
+    }
+
+    /// Review S3-8-1 B4, audit A5: a deleted key is deleted on every node,
+    /// whatever is written about it later and whatever the clocks say, and its
+    /// secret does not come back either.
+    #[test]
+    fn a_deleted_key_never_comes_back_whatever_the_order() {
+        let about = |id: &str| {
+            let made = s3_key_row(id, &[]);
+            let rotated = s3_key_row(id, &[("expires_at", 500.into())]);
+            [
+                s3_key_op(&made, "node-a", ActionType::Insert, 10),
+                s3_key_op(&made, "node-b", ActionType::Delete, 20),
+                s3_key_op(&rotated, "node-a", ActionType::Update, 30),
+                s3_key_op(&made, "node-c", ActionType::Insert, 1000),
+            ]
+        };
+        s3_key_in_every_order(about, |db, id| {
+            let held = repository::s3::s3_key_get(db, id).unwrap();
+            assert!(held.is_none(), "{id} came back");
+            assert!(!s3_key_secret(db, id), "the secret of {id} came back");
+        });
+    }
+
+    /// Review S3-8-1 B1: node A, which has not heard of what node B did to two
+    /// keys, writes its ledger anew from its rows. Both keys stay as B left
+    /// them. What A itself deleted before the rebuild, and had not sent yet,
+    /// reaches B with it.
+    #[test]
+    fn a_rebuilt_ledger_brings_no_revoked_key_back() {
+        let (a, b) = (
+            s3_node(&["node-a", "node-b"]),
+            s3_node(&["node-a", "node-b"]),
+        );
+        for id in ["AKOFF", "AKDEL", "AKMINE"] {
+            let row: repository::s3::DbS3AccessKey =
+                serde_json::from_value(s3_key_row(id, &[])).unwrap();
+            repository::s3::s3_key_insert(&a, row, "sealed", None, "t", "", None, None).unwrap();
+        }
+        let deliver = |ops: Vec<SyncOperation>, to: &crate::db::DbPool| {
+            for op in ops
+                .iter()
+                .filter(|op| op.body.resource_type == "core.s3_access_key")
+            {
+                apply_core_operation(to, op).unwrap();
+            }
+        };
+        deliver(s3_sent(&a, "node-a"), &b);
+        for id in ["AKOFF", "AKDEL", "AKMINE"] {
+            assert!(s3_key_secret(&b, id), "{id}");
+        }
+        let off = s3_key_row(
+            "AKOFF",
+            &[
+                ("status", "inactive".into()),
+                ("status_version", format!("{:020}", i64::MAX).into()),
+            ],
+        );
+        let now = crate::sync::runtime::core_hlc_now().wall_time_ms + 1;
+        apply_core_operation(&b, &s3_key_op(&off, "node-b", ActionType::Update, now)).unwrap();
+        repository::s3::s3_key_delete(&b, "AKDEL", None, None).unwrap();
+        repository::s3::s3_key_delete(&a, "AKMINE", None, None).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::sync::core_capture::clear_core_capture_journal(&a).unwrap();
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        deliver(s3_sent(&a, "node-a"), &b);
+        let held = |id: &str| repository::s3::s3_key_get(&b, id).unwrap();
+        assert_eq!(
+            held("AKOFF").unwrap().status,
+            "inactive",
+            "switched on again"
+        );
+        assert!(held("AKDEL").is_none(), "a deleted key came back");
+        assert!(!s3_key_secret(&b, "AKDEL"), "its secret came back");
+        assert!(held("AKMINE").is_none(), "a delete was lost in the rebuild");
+        assert!(!s3_key_secret(&b, "AKMINE"));
+    }
+
+    /// Review S3-8-1 B1, for every kind of row: a rebuilt ledger states a row
+    /// at the time of its last real change. A node that has not heard of a
+    /// grant taken back elsewhere does not give it back to the others.
+    #[test]
+    fn a_rebuilt_ledger_states_rows_at_the_time_they_changed() {
+        use repository::resource_permissions::set_with_action;
+        let (a, b) = (s3_node(&["node-a"]), s3_node(&["node-a"]));
+        let kind = repository::s3::S3_BUCKET_ACL_TYPE;
+        let bucket = repository::s3::acl_resource_id(S3, "id-1");
+        let set = |db: &crate::db::DbPool, level: &str| {
+            set_with_action(db, kind, &bucket, "user", "u-1", "read", level).unwrap()
+        };
+        let grants = |ops: Vec<SyncOperation>| -> Vec<SyncOperation> {
+            ops.into_iter()
+                .filter(|op| op.body.resource_type == "core.resource_permission")
+                .collect()
+        };
+        let level = |db: &crate::db::DbPool| -> String {
+            db.read()
+                .unwrap()
+                .query_row(
+                    "SELECT access_level FROM resource_permissions WHERE resource_id = ?1",
+                    [&bucket],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        set(&a, "allow");
+        let first = grants(s3_sent(&a, "node-a"));
+        assert_eq!(first.len(), 1);
+        apply_core_operation(&b, &first[0]).unwrap();
+        set(&b, "deny");
+        assert_eq!(level(&b), "deny");
+
+        crate::sync::core_capture::clear_core_capture_journal(&a).unwrap();
+        repository::reseed_core_state_from_current_rows(&a).unwrap();
+        let again = grants(s3_sent(&a, "node-a"));
+        assert_eq!(again.len(), 1);
+        assert_eq!(
+            again[0].body.hlc_timestamp, first[0].body.hlc_timestamp,
+            "the rebuild changed the time of the row"
+        );
+        apply_core_operation(&b, &again[0]).unwrap();
+        assert_eq!(level(&b), "deny", "the rebuild gave a withdrawn grant back");
+        // A change after the rebuild is later than both.
+        set(&a, "allow");
+        let third = grants(s3_sent(&a, "node-a"));
+        apply_core_operation(&b, &third[0]).unwrap();
+        assert_eq!(level(&b), "allow");
     }
 
     /// S3-8 K8.1: two buckets made under one name on two nodes that did not

@@ -8,6 +8,11 @@
 // travels sealed per recipient over `SharedSecretsSync`, to the nodes that host
 // the instance. `last_used_at` stays local, like `api_keys.last_used_at`.
 //
+// What nodes write about one key is merged, never replaced by the last writer
+// (`merge_key`), and `s3_deleted_keys` keeps the id of every deleted one: a key
+// that was switched off, shortened or deleted does not come back with a row
+// another node still had (review S3-8-1 B1, B4).
+//
 // A service key acts through a dedicated general API key without a token
 // (`bus_bridges::NO_TOKEN_VERIFIER_PREFIX`, the bridge pattern): bucket ACL rows
 // name that key (`subject_type = 'api_key'`), so a rotated S3 key keeps its
@@ -425,6 +430,7 @@ pub(crate) fn s3_instance_forget_tx(
         "s3_outbox_audits",
         "s3_access_key_secrets",
         "s3_access_keys",
+        "s3_deleted_keys",
     ] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE instance_id = ?1"),
@@ -472,6 +478,10 @@ pub struct DbS3AccessKey {
     #[serde(skip)]
     pub last_used_at: Option<i64>,
     pub updated_at: i64,
+    /// When the status was last set, in an order all nodes share
+    /// ([`status_stamp`]); empty = the status the key was made with.
+    #[serde(default)]
+    pub status_version: String,
 }
 
 impl std::fmt::Debug for DbS3AccessKey {
@@ -498,7 +508,7 @@ impl DbS3AccessKey {
 
 const KEY_COLUMNS: &str = "access_key_id, instance_id, org_id, kind, user_id, project_id, \
      api_key_uid, name, scope_json, status, created_at, created_by, expires_at, last_used_at, \
-     updated_at";
+     updated_at, status_version";
 
 fn map_key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3AccessKey> {
     Ok(DbS3AccessKey {
@@ -517,18 +527,31 @@ fn map_key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3AccessKey> {
         expires_at: r.get(12)?,
         last_used_at: r.get(13)?,
         updated_at: r.get(14)?,
+        status_version: r.get(15)?,
     })
 }
 
-/// Upsert of a whole key row; `last_used_at` is never overwritten (local).
-pub(crate) fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey) -> Result<()> {
+fn key_tx(tx: &rusqlite::Connection, access_key_id: &str) -> Result<Option<DbS3AccessKey>> {
+    Ok(tx
+        .query_row(
+            &format!("SELECT {KEY_COLUMNS} FROM s3_access_keys WHERE access_key_id = ?1"),
+            rusqlite::params![access_key_id],
+            map_key_row,
+        )
+        .optional()?)
+}
+
+/// Writes a key row. Of a key that is here only its status and its end
+/// change: its identity, name and scope are those it was made with, and
+/// `last_used_at` is local.
+fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey) -> Result<()> {
     tx.execute(
         "INSERT INTO s3_access_keys (access_key_id, instance_id, org_id, kind, user_id, \
          project_id, api_key_uid, name, scope_json, status, created_at, created_by, expires_at, \
-         updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
-         ON CONFLICT(access_key_id) DO UPDATE SET name = excluded.name, \
-         scope_json = excluded.scope_json, status = excluded.status, \
-         expires_at = excluded.expires_at, updated_at = excluded.updated_at",
+         updated_at, status_version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) \
+         ON CONFLICT(access_key_id) DO UPDATE SET status = excluded.status, \
+         status_version = excluded.status_version, expires_at = excluded.expires_at, \
+         updated_at = excluded.updated_at",
         rusqlite::params![
             k.access_key_id,
             k.instance_id,
@@ -544,9 +567,101 @@ pub(crate) fn s3_key_upsert_tx(tx: &rusqlite::Transaction<'_>, k: &DbS3AccessKey
             k.created_by,
             k.expires_at,
             k.updated_at,
+            k.status_version,
         ],
     )?;
     Ok(())
+}
+
+/// The place of a status set now in the order of all nodes: later than the one
+/// it replaces, also when that came from a node whose clock runs ahead.
+fn status_stamp(held: &str) -> String {
+    let now = crate::sync::runtime::core_hlc_now();
+    let stamp = format!(
+        "{:020}.{:010}.{}",
+        now.wall_time_ms, now.logical, now.node_id
+    );
+    if stamp.as_str() > held {
+        stamp
+    } else {
+        format!("{held}+")
+    }
+}
+
+/// What is known of a key from two rows about it. Neither the order they came
+/// in nor the time either was written decides anything: the status is the one
+/// set last (off, when that cannot be told), the end is the earlier one, as
+/// nothing moves the end of a key back.
+fn merge_key(held: &DbS3AccessKey, other: &DbS3AccessKey) -> DbS3AccessKey {
+    let rank = |k: &DbS3AccessKey| (k.status_version.clone(), k.status != "active");
+    let status = if rank(other) > rank(held) {
+        other
+    } else {
+        held
+    };
+    DbS3AccessKey {
+        status: status.status.clone(),
+        status_version: status.status_version.clone(),
+        expires_at: match (held.expires_at, other.expires_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        },
+        updated_at: held.updated_at.max(other.updated_at),
+        ..held.clone()
+    }
+}
+
+/// Whether a key of this id was deleted. An id is never used twice, so nothing
+/// said about the key later counts.
+fn key_deleted_tx(tx: &rusqlite::Connection, access_key_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_deleted_keys WHERE access_key_id = ?1)",
+        [access_key_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Removes a key with its secret and keeps the mark that it was deleted.
+/// Returns the rows changed.
+fn s3_key_remove_tx(tx: &rusqlite::Transaction<'_>, row: &DbS3AccessKey) -> Result<usize> {
+    let mut n = 0;
+    for table in ["s3_access_keys", "s3_access_key_secrets"] {
+        n += tx.execute(
+            &format!("DELETE FROM {table} WHERE access_key_id = ?1"),
+            [&row.access_key_id],
+        )?;
+    }
+    n += tx.execute(
+        "INSERT INTO s3_deleted_keys (access_key_id, instance_id, org_id, deleted_at) \
+         VALUES (?1, ?2, ?3, ?4) ON CONFLICT(access_key_id) DO NOTHING",
+        rusqlite::params![row.access_key_id, row.instance_id, row.org_id, now_ms()],
+    )?;
+    Ok(n)
+}
+
+/// Applies what a peer (or this node) wrote to the ledger about a key, in any
+/// order of arrival. `later` = nothing the ledger said about the key here
+/// before is newer; it counts only for a key that is neither here nor marked:
+/// one deleted before there were marks stays away. Returns the rows changed.
+pub(crate) fn s3_key_apply_tx(
+    tx: &rusqlite::Transaction<'_>,
+    incoming: &DbS3AccessKey,
+    delete: bool,
+    later: bool,
+) -> Result<usize> {
+    if delete {
+        return s3_key_remove_tx(tx, incoming);
+    }
+    if key_deleted_tx(tx, &incoming.access_key_id)? {
+        return Ok(0);
+    }
+    let row = match key_tx(tx, &incoming.access_key_id)? {
+        Some(held) => merge_key(&held, incoming),
+        None if later => incoming.clone(),
+        None => return Ok(0),
+    };
+    s3_key_upsert_tx(tx, &row)?;
+    Ok(1)
 }
 
 /// One row of `s3_access_key_secrets`: the secret sealed with this node's
@@ -652,16 +767,51 @@ fn capture_key_tx(
     Ok(())
 }
 
-/// The rows `reseed_core_state_from_current_rows` writes again: every key, and
-/// the buckets `node` keeps. A bucket of another node is that node's to write:
-/// what this one holds about it may be out of date.
+/// The marks of deleted keys of the installed instances, as rows a delete
+/// entry carries: only the ids in them say anything.
+fn deleted_keys_tx(tx: &rusqlite::Connection) -> Result<Vec<DbS3AccessKey>> {
+    let mut stmt = tx.prepare(
+        "SELECT d.access_key_id, d.instance_id, d.org_id, d.deleted_at FROM s3_deleted_keys d \
+         JOIN addons a ON a.addon_id = d.instance_id \
+         JOIN organizations o ON o.org_id = d.org_id ORDER BY d.instance_id, d.access_key_id",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            let deleted_at: i64 = r.get(3)?;
+            Ok(DbS3AccessKey {
+                access_key_id: r.get(0)?,
+                instance_id: r.get(1)?,
+                org_id: r.get(2)?,
+                kind: "user".into(),
+                user_id: None,
+                project_id: None,
+                api_key_uid: None,
+                name: "deleted".into(),
+                scope_json: "{}".into(),
+                status: "inactive".into(),
+                created_at: deleted_at,
+                created_by: String::new(),
+                expires_at: Some(deleted_at),
+                last_used_at: None,
+                updated_at: deleted_at,
+                status_version: String::new(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The rows `reseed_core_state_from_current_rows` writes again: every key and
+/// every mark of a deleted one, and the buckets `node` keeps. A bucket of
+/// another node is that node's to write: what this one holds about it may be
+/// out of date.
 pub(crate) fn s3_reseed_tx(
     tx: &rusqlite::Transaction<'_>,
     kind: crate::sync::core_registry::CoreSyncResourceKind,
     node: &str,
 ) -> Result<usize> {
     use crate::sync::core_registry::CoreSyncResourceKind as K;
-    use crate::sync::runtime::SqlWriteAction::Insert;
+    use crate::sync::runtime::SqlWriteAction::{Delete, Insert};
     let mut emitted = 0;
     match kind {
         K::S3Bucket => {
@@ -682,6 +832,10 @@ pub(crate) fn s3_reseed_tx(
             };
             for row in rows {
                 capture_key_tx(tx, &row, Insert)?;
+                emitted += 1;
+            }
+            for row in deleted_keys_tx(tx)? {
+                capture_key_tx(tx, &row, Delete)?;
                 emitted += 1;
             }
         }
@@ -1872,19 +2026,7 @@ pub fn s3_key_insert(
             )?;
             row.api_key_uid = Some(key_uid);
         }
-        s3_key_upsert_tx(tx, &row)?;
-        tx.execute(
-            "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                row.access_key_id,
-                row.instance_id,
-                row.org_id,
-                encrypted_secret,
-                now_ms()
-            ],
-        )?;
-        capture_key_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Insert)?;
+        new_key_tx(tx, &row, encrypted_secret)?;
         log_audit_tx(
             tx,
             actor_user_id,
@@ -1901,32 +2043,141 @@ pub fn s3_key_insert(
     Ok(row)
 }
 
-/// Writes a changed key row (status, expiry, scope, name).
-pub fn s3_key_update(
-    pool: &DbPool,
+fn new_key_tx(
+    tx: &rusqlite::Transaction<'_>,
     row: &DbS3AccessKey,
-    audit_action: &str,
-    audit_details: &str,
+    encrypted_secret: &str,
+) -> Result<()> {
+    s3_key_upsert_tx(tx, row)?;
+    tx.execute(
+        "INSERT INTO s3_access_key_secrets (access_key_id, instance_id, org_id, encrypted_secret, set_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            row.access_key_id,
+            row.instance_id,
+            row.org_id,
+            encrypted_secret,
+            now_ms()
+        ],
+    )?;
+    capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Insert)
+}
+
+/// What became of a change of a key. The row is read in the transaction that
+/// changes it: the one its caller looked at may be gone or different by then.
+#[derive(Debug)]
+pub enum KeyChange {
+    Done(DbS3AccessKey),
+    /// No such key (any more).
+    Unknown,
+    /// The key is switched off, or was while the caller thought it was on.
+    Inactive,
+}
+
+/// Switches a key on or off. `was_active` is the status the caller judged the
+/// request by: a request that keeps a key on does not switch on one that was
+/// switched off since.
+pub fn s3_key_set_status(
+    pool: &DbPool,
+    access_key_id: &str,
+    active: bool,
+    was_active: bool,
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
-) -> Result<()> {
-    with_writer_tx(pool, |tx| {
-        s3_key_upsert_tx(tx, row)?;
-        capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)?;
+) -> Result<KeyChange> {
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut row) = key_tx(tx, access_key_id)? else {
+            return Ok(KeyChange::Unknown);
+        };
+        if active && row.status == "active" {
+            // Nothing to say: a new entry could outrank a disable on its way
+            // here from another node.
+            return Ok(KeyChange::Done(row));
+        }
+        if active && was_active {
+            return Ok(KeyChange::Inactive);
+        }
+        row.status = if active { "active" } else { "inactive" }.to_string();
+        row.status_version = status_stamp(&row.status_version);
+        row.updated_at = now_ms();
+        s3_key_upsert_tx(tx, &row)?;
+        capture_key_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(&row.instance_id),
-            audit_action,
-            Some(&format!("s3_key:{}", row.access_key_id)),
-            Some(audit_details),
+            if active {
+                "s3.key.enable"
+            } else {
+                "s3.key.disable"
+            },
+            Some(&format!("s3_key:{access_key_id}")),
+            Some(&format!("kind={} subject={}", row.kind, row.subject())),
             None,
             node_id,
         )?;
-        Ok(())
+        Ok(KeyChange::Done(row))
     })?;
     bump_s3_generation();
-    Ok(())
+    Ok(out)
+}
+
+/// Stores `new`, the successor of the key `old_id`, with the old key's end, and
+/// ends the old key at `end` unless it ends before: both or neither. `Done`
+/// carries the old key as it is now.
+#[allow(clippy::too_many_arguments)]
+pub fn s3_key_rotate(
+    pool: &DbPool,
+    old_id: &str,
+    new: &mut DbS3AccessKey,
+    encrypted_secret: &str,
+    end: i64,
+    overlap_secs: u32,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<KeyChange> {
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut old) = key_tx(tx, old_id)? else {
+            return Ok(KeyChange::Unknown);
+        };
+        // A new key for an identity someone switched off would undo that.
+        if old.status != "active" {
+            return Ok(KeyChange::Inactive);
+        }
+        new.expires_at = old.expires_at;
+        let new = &*new;
+        let audit = |key: &str, action: &str, details: String| {
+            log_audit_tx(
+                tx,
+                actor_user_id,
+                Some(&new.instance_id),
+                action,
+                Some(&format!("s3_key:{key}")),
+                Some(&details),
+                None,
+                node_id,
+            )
+        };
+        new_key_tx(tx, new, encrypted_secret)?;
+        audit(
+            &new.access_key_id,
+            "s3.key.rotate",
+            format!("rotated_from={old_id} overlap_secs={overlap_secs}"),
+        )?;
+        let old_end = old.expires_at.map_or(end, |e| e.min(end));
+        old.expires_at = Some(old_end);
+        old.updated_at = now_ms();
+        s3_key_upsert_tx(tx, &old)?;
+        capture_key_tx(tx, &old, crate::sync::runtime::SqlWriteAction::Update)?;
+        audit(
+            old_id,
+            "s3.key.rotate_out",
+            format!("rotated_to={} expires_at_ms={old_end}", new.access_key_id),
+        )?;
+        Ok(KeyChange::Done(old))
+    })?;
+    bump_s3_generation();
+    Ok(out)
 }
 
 fn delete_key_tx(
@@ -1936,14 +2187,7 @@ fn delete_key_tx(
     node_id: Option<&str>,
     policies_out: &mut Vec<DbBusFieldPolicy>,
 ) -> Result<()> {
-    tx.execute(
-        "DELETE FROM s3_access_keys WHERE access_key_id = ?1",
-        rusqlite::params![row.access_key_id],
-    )?;
-    tx.execute(
-        "DELETE FROM s3_access_key_secrets WHERE access_key_id = ?1",
-        rusqlite::params![row.access_key_id],
-    )?;
+    s3_key_remove_tx(tx, row)?;
     capture_key_tx(tx, row, crate::sync::runtime::SqlWriteAction::Delete)?;
     let mut api_key_removed = false;
     if let Some(uid) = row.api_key_uid.as_deref().filter(|_| row.kind == "service") {
@@ -2002,14 +2246,7 @@ pub fn s3_key_delete(
 ) -> Result<Option<DbS3AccessKey>> {
     let mut policies = Vec::new();
     let out = with_writer_tx(pool, |tx| {
-        let row = tx
-            .query_row(
-                &format!("SELECT {KEY_COLUMNS} FROM s3_access_keys WHERE access_key_id = ?1"),
-                rusqlite::params![access_key_id],
-                map_key_row,
-            )
-            .optional()?;
-        let Some(row) = row else {
+        let Some(row) = key_tx(tx, access_key_id)? else {
             return Ok(None);
         };
         delete_key_tx(tx, &row, actor_user_id, node_id, &mut policies)?;
@@ -2074,9 +2311,12 @@ pub fn s3_secret_list_all(pool: &DbPool) -> Result<Vec<DbS3KeySecret>> {
 /// Stores a secret received from a peer when this node holds the key row of
 /// the same instance and organization, or has not heard of the key yet, and
 /// has no secret for it (a key's secret never changes; rotation makes a new
-/// key). `false` = not adopted.
+/// key). The secret of a deleted key stays away. `false` = not adopted.
 pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
     let adopted = with_writer_tx(pool, |tx| {
+        if key_deleted_tx(tx, &secret.access_key_id)? {
+            return Ok(false);
+        }
         let key_here: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM s3_access_keys \
              WHERE access_key_id = ?1 AND instance_id = ?2 AND org_id = ?3)",
@@ -2085,7 +2325,7 @@ pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
         )?;
         // A key's secret may overtake its row, which comes through the ledger:
         // it is kept for it. A key the ledger has spoken of and that is not
-        // here was deleted.
+        // here was deleted before deleted keys left a mark.
         let spoken_of: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
              WHERE resource_type = 'core.s3_access_key' AND resource_id = ?1)",
