@@ -97,7 +97,7 @@ fn is_bucket_itself(uri: &http::Uri) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::platform::{
         AccessRecord, AuthzRequest, BucketRecord, InstanceKey, KeyEntry, StaticPlatform,
@@ -141,7 +141,7 @@ mod tests {
     const TEXT: &str = "text/plain";
 
     /// A request signed in its header by the key `k` with the secret `s`.
-    fn signed(method: &str, uri: &str, body: &'static str) -> http::Request<s3s::Body> {
+    pub(crate) fn signed(method: &str, uri: &str, body: &str) -> http::Request<s3s::Body> {
         use hmac::{Hmac, KeyInit, Mac};
         use sha2::{Digest, Sha256};
         let now = time::OffsetDateTime::now_utc();
@@ -192,7 +192,7 @@ mod tests {
     }
 
     /// The status and the text of an answer.
-    async fn read(resp: s3s::HttpResponse) -> (u16, String) {
+    pub(crate) async fn read(resp: s3s::HttpResponse) -> (u16, String) {
         let status = resp.status().as_u16();
         let body = http_body_util::BodyExt::collect(resp.into_body());
         let body = body.await.unwrap().to_bytes();

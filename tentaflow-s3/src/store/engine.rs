@@ -343,10 +343,43 @@ pub struct Engine {
     trees: tokio::sync::Mutex<()>,
     /// One lock per upload with a Complete in flight, keyed `bucket_id/upload_id`.
     completing: CompletingMap,
-    /// Set by `close`: no bucket database is opened again afterwards, so a
+    /// Closed by `close`: no bucket database is opened again afterwards, so a
     /// request still in flight on a stopped instance cannot reopen one (and
     /// reset uploads another engine on the same volume is completing).
+    works: Arc<Works>,
+}
+
+/// The work under way on the volume that does not end with the request that
+/// asked for it. The volume lock is given back when the last of it is done:
+/// another engine never works on the volume beside it (review S3-8-1-2 B5).
+#[derive(Default)]
+struct Works {
     closed: std::sync::atomic::AtomicBool,
+    running: Mutex<usize>,
+    idle: parking_lot::Condvar,
+}
+
+impl Works {
+    fn closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Work counted by its engine ([`Engine::work`]) until dropped.
+pub struct Work {
+    works: Arc<Works>,
+    vol: Arc<Volume>,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let mut running = self.works.running.lock();
+        *running -= 1;
+        if *running == 0 && self.works.closed() {
+            self.vol.release();
+            self.works.idle.notify_all();
+        }
+    }
 }
 
 type CompletingMap = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
@@ -385,7 +418,7 @@ impl Engine {
             open_lock: tokio::sync::Mutex::new(()),
             trees: tokio::sync::Mutex::new(()),
             completing: Arc::new(Mutex::new(HashMap::new())),
-            closed: std::sync::atomic::AtomicBool::new(false),
+            works: Arc::default(),
             gate: Arc::new(tokio::sync::RwLock::new(())),
             quota: Arc::new(Mutex::new(QuotaBook::default())),
         }))
@@ -403,14 +436,66 @@ impl Engine {
         &self.config.region
     }
 
-    /// Closes all bucket databases (writers flush and checkpoint).
+    /// Closes all bucket databases (writers flush and checkpoint). The volume
+    /// is given back at once, or when the work still under way is done
+    /// ([`Engine::wait_idle`]).
     pub fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let own = {
+            let mut running = self.works.running.lock();
+            *running += 1;
+            self.works
+                .closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Work {
+                works: self.works.clone(),
+                vol: self.vol.clone(),
+            }
+        };
         let all: Vec<_> = self.buckets.lock().drain().collect();
         for (_, h) in all {
             h.db.close();
         }
-        self.vol.release();
+        drop(own);
+    }
+
+    /// Counts work that may outlive the request it belongs to: from before
+    /// it starts until the guard goes. A closed engine takes none.
+    pub fn work(&self) -> Result<Work> {
+        let mut running = self.works.running.lock();
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
+        *running += 1;
+        Ok(Work {
+            works: self.works.clone(),
+            vol: self.vol.clone(),
+        })
+    }
+
+    /// After [`Engine::close`]: waits until the last work is done and the
+    /// volume is given back. Blocks the thread. `false` = work still runs.
+    pub fn wait_idle(&self, limit: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + limit;
+        let mut running = self.works.running.lock();
+        while *running > 0 {
+            if self.works.idle.wait_until(&mut running, until).timed_out() {
+                return *running == 0;
+            }
+        }
+        true
+    }
+
+    /// Keeps the handle of a bucket under its name and returns the one it
+    /// takes the place of. On an engine closed meanwhile its database closes
+    /// like the others did.
+    fn keep_handle(&self, name: &str, h: Arc<BucketHandle>) -> Option<Arc<BucketHandle>> {
+        let mut g = self.buckets.lock();
+        if self.works.closed() {
+            drop(g);
+            h.db.close();
+            return None;
+        }
+        g.insert(name.to_string(), h)
     }
 
     // ---------------------------------------------------------------- buckets
@@ -428,7 +513,7 @@ impl Engine {
     }
 
     async fn open_bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.works.closed() {
             return Err(Error::Stopped);
         }
         if let Some(h) = self.buckets.lock().get(name) {
@@ -437,9 +522,8 @@ impl Engine {
         // One cold open at a time: opening resets interrupted completes,
         // which is only safe while no handle of that bucket exists.
         let _open = self.open_lock.lock().await;
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::Stopped);
-        }
+        // Shared with the blocking task, which ends on its own time.
+        let work = Arc::new(self.work()?);
         if let Some(h) = self.buckets.lock().get(name) {
             return Ok(h.clone());
         }
@@ -458,13 +542,15 @@ impl Engine {
         // opens at once (reads go on); the others wait for the gate.
         let key = self.audit_key(&record.bucket_id);
         let open = |may_write: bool| {
-            let (path, gate) = (path.clone(), self.gate.clone());
+            let (path, gate, work) = (path.clone(), self.gate.clone(), work.clone());
             async move {
                 tokio::task::spawn_blocking(move || {
-                    MetaDb::open_existing(&path, strict, gate, may_write, key)
+                    let db = MetaDb::open_existing(&path, strict, gate, may_write, key);
+                    (db, work)
                 })
                 .await
                 .map_err(|e| Error::Internal(e.to_string()))?
+                .0
             }
         };
         let db = match self.gate.try_read() {
@@ -478,6 +564,11 @@ impl Engine {
             },
         };
         let mut g = self.buckets.lock();
+        if self.works.closed() {
+            drop(g);
+            db.close();
+            return Err(Error::Stopped);
+        }
         if self.dead.lock().contains(&record.bucket_id) {
             drop(g);
             db.close();
@@ -539,6 +630,7 @@ impl Engine {
         owner: &Principal,
         object_lock: bool,
     ) -> Result<BucketRecord> {
+        let work = Arc::new(self.work()?);
         let record = BucketRecord {
             name: name.to_string(),
             bucket_id: random_hex(16),
@@ -555,9 +647,11 @@ impl Engine {
         let gate = self.gate.clone();
         let w = self.write_permit().await?;
         let key = self.audit_key(&record.bucket_id);
-        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate, key))
+        let held = work.clone();
+        let db = tokio::task::spawn_blocking(move || (MetaDb::open(&p2, strict, gate, key), held))
             .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .0?;
         drop(w);
         // The database names its bucket, so it can be registered again from
         // the volume alone (restore, owner decision P12).
@@ -587,10 +681,7 @@ impl Engine {
                 .bucket_updated(&record, c, Some(owner))
                 .await?;
         }
-        let before = self.buckets.lock().insert(
-            name.to_string(),
-            Arc::new(BucketHandle::new(record.clone(), db)),
-        );
+        let before = self.keep_handle(name, Arc::new(BucketHandle::new(record.clone(), db)));
         // A bucket that had the name until another node's took it, opened
         // here before that.
         if let Some(old) = before {
@@ -636,6 +727,7 @@ impl Engine {
     }
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
+        let _work = self.work()?;
         let h = self.bucket(name).await?;
         // The database goes with the bucket: its undelivered audit entries
         // go to the log first, or the delete is refused (review S3-6-3 W13).
@@ -647,6 +739,13 @@ impl Engine {
         // Emptiness check and closing are one step in the writer: a write
         // either commits before it (and the delete is refused) or fails after.
         h.db.close_if_empty().await?;
+        #[cfg(test)]
+        failpoints::after_close_if_empty(&self.vol).await;
+        // Nothing was removed yet, so a stop ends the delete here: the next
+        // engine on the volume keeps the bucket with what it takes since.
+        if self.works.closed() {
+            return Err(Error::Stopped);
+        }
         let id = h.record.bucket_id.clone();
         // Intent before the registration goes, committed after it went
         // (owner decision P12, review S3-6-3 B4): only a committed mark lets
@@ -875,6 +974,7 @@ impl Engine {
         principal: Option<&Principal>,
         moved_from: Option<&str>,
     ) -> Result<BucketRecord> {
+        let work = Arc::new(self.work()?);
         let _trees = self.trees.lock().await;
         let orphan = self.orphan_locked(&record.bucket_id).await?;
         if !orphan.database {
@@ -895,9 +995,13 @@ impl Engine {
         let w = self.write_permit().await?;
         // A schema with triggers, views or virtual tables is refused here,
         // before the first write (audit S3-6-5 N38).
-        let db = tokio::task::spawn_blocking(move || MetaDb::open_orphan(&path, strict, gate, key))
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+        let held = work.clone();
+        let db = tokio::task::spawn_blocking(move || {
+            (MetaDb::open_orphan(&path, strict, gate, key), held)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?
+        .0?;
         drop(w);
         let h = Arc::new(BucketHandle::new(record.clone(), db));
         let policy = orphan.summary.as_ref().and_then(|s| s.policy.clone());
@@ -993,7 +1097,7 @@ impl Engine {
         }
         let h = Arc::new(BucketHandle::new(stored.clone(), h.db.clone()));
         self.dead.lock().remove(&stored.bucket_id);
-        self.buckets.lock().insert(stored.name.clone(), h.clone());
+        self.keep_handle(&stored.name, h.clone());
         self.deliver_audit_logged(&h).await;
         // The host's copy of the settings. The bucket is registered either
         // way: a failure here is logged, and the next settings change or
@@ -1091,6 +1195,7 @@ impl Engine {
     /// A bucket that has its name back keeps everything. Any failure is
     /// reported, never a success with files left behind (W14).
     pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
+        let _work = self.work()?;
         let _trees = self.trees.lock().await;
         self.purgeable_locked(bucket_id).await?;
         let marked = self.vol.delete_mark(bucket_id)?.is_some();
@@ -1157,11 +1262,13 @@ impl Engine {
             let (strict, gate, p) = (self.vol.strict(), self.gate.clone(), db_path.clone());
             let key = self.audit_key(bucket_id);
             let w = self.write_permit().await?;
+            let held = self.work()?;
             let db = tokio::task::spawn_blocking(move || {
-                MetaDb::open_existing(&p, strict, gate, true, key)
+                (MetaDb::open_existing(&p, strict, gate, true, key), held)
             })
             .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .0?;
             drop(w);
             let name = o
                 .summary
@@ -1855,7 +1962,7 @@ impl Engine {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.works.closed() {
                 return;
             }
             let today = super::lifecycle::floor_midnight(now_ms());
@@ -3255,7 +3362,10 @@ impl Engine {
         // Past this point the Complete runs to its end even when the client
         // goes away (hyper drops this future): an interrupted one would leave
         // the upload `completing`, and its retry would get 409 until the
-        // bucket database is reopened.
+        // bucket database is reopened. A stop closes the database: a Complete
+        // not stored by then takes its segments back, under the volume lock
+        // it still holds.
+        let work = self.work()?;
         let job = complete_locked(
             self.vol.clone(),
             h,
@@ -3272,6 +3382,7 @@ impl Engine {
             drop(turn);
             drop(slot);
             drop(hold);
+            drop(work);
             out
         })
         .await
@@ -4426,6 +4537,42 @@ async fn complete_locked(
 #[cfg(test)]
 pub(crate) mod failpoints {
     use std::cell::{Cell, RefCell};
+
+    use tokio::sync::oneshot;
+
+    use super::Volume;
+
+    /// Where a delete of a bucket on that volume stops once.
+    type Barrier = (
+        std::path::PathBuf,
+        oneshot::Sender<()>,
+        oneshot::Receiver<()>,
+    );
+    static AFTER_CLOSE_IF_EMPTY: parking_lot::Mutex<Option<Barrier>> =
+        parking_lot::Mutex::new(None);
+
+    /// The next bucket delete on the volume at `root` stops between the
+    /// closing of the empty database and its first lasting step: the receiver
+    /// tells that it got there, the sender lets it go on.
+    pub fn stop_after_close_if_empty(
+        root: &std::path::Path,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (there, reached) = oneshot::channel();
+        let (go, on) = oneshot::channel();
+        *AFTER_CLOSE_IF_EMPTY.lock() = Some((root.to_path_buf(), there, on));
+        (reached, go)
+    }
+
+    pub async fn after_close_if_empty(vol: &Volume) {
+        let barrier = {
+            let mut b = AFTER_CLOSE_IF_EMPTY.lock();
+            b.take_if(|(root, ..)| root == vol.root())
+        };
+        if let Some((_, there, on)) = barrier {
+            let _ = there.send(());
+            let _ = on.await;
+        }
+    }
 
     thread_local! {
         static CRASH_BEFORE_COMMIT: Cell<bool> = const { Cell::new(false) };

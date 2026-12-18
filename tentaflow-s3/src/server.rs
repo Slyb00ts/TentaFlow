@@ -867,3 +867,152 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forward::tests::{read, signed};
+    use crate::platform::StaticPlatform;
+    use crate::store::engine::failpoints;
+    use crate::store::EngineConfig;
+    use tokio::io::AsyncWriteExt;
+
+    /// A volume with the empty bucket `box`, for the key `k`.
+    struct Volume {
+        dir: tempfile::TempDir,
+        platform: Arc<StaticPlatform>,
+    }
+
+    impl Volume {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let keys = [("k".to_string(), "s".to_string())];
+            let platform = StaticPlatform::new(keys, Some(dir.path().join("registry.json")));
+            let vol = Self {
+                platform: Arc::new(platform.unwrap()),
+                dir,
+            };
+            let engine = vol.open().unwrap();
+            assert_eq!(ask(&engine, "PUT", "/box", "").await.0, 200);
+            engine.close();
+            vol
+        }
+
+        fn open(&self) -> Result<Arc<Engine>> {
+            let config = EngineConfig::new(self.dir.path().join("vol"));
+            Engine::open(config, self.platform.clone())
+        }
+    }
+
+    fn front(engine: &Arc<Engine>) -> GuardedService {
+        let service = crate::service::s3_service(engine.clone());
+        GuardedService::new(service, engine.clone(), ConnInfo::default())
+    }
+
+    async fn ask(engine: &Arc<Engine>, method: &str, uri: &str, body: &str) -> (u16, String) {
+        let answer = front(engine).serve(signed(method, uri, body)).await;
+        read(answer.ok().unwrap()).await
+    }
+
+    async fn idle(engine: &Arc<Engine>, limit: Duration) -> bool {
+        let engine = engine.clone();
+        tokio::task::spawn_blocking(move || engine.wait_idle(limit))
+            .await
+            .unwrap()
+    }
+
+    /// Review S3-8-1-2 B5: the delete of an empty bucket goes on when its
+    /// client is gone, also while the instance moves to another port. The
+    /// volume stays with the stopped engine until the delete is done, and a
+    /// delete that removed nothing yet gives up: the bucket and what the next
+    /// engine stored in it stay.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delete_without_its_client_never_touches_what_the_next_engine_stores() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = watch::channel(false);
+        let listening = tokio::spawn(serve(
+            listener,
+            crate::service::s3_service(engine.clone()),
+            engine.clone(),
+            ServerOptions::default(),
+            stopped,
+        ));
+
+        let (reached, go) = failpoints::stop_after_close_if_empty(engine.volume().root());
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut head = "DELETE /box HTTP/1.1\r\n".to_string();
+        for (name, value) in signed("DELETE", "/box", "").headers() {
+            head += &format!("{name}: {}\r\n", value.to_str().unwrap());
+        }
+        client.write_all((head + "\r\n").as_bytes()).await.unwrap();
+        reached.await.unwrap();
+        drop(client);
+
+        stop.send(true).unwrap();
+        listening.await.unwrap().unwrap();
+        engine.close();
+        assert!(!idle(&engine, Duration::ZERO).await);
+        assert!(vol.open().is_err(), "two engines hold the volume");
+        go.send(()).unwrap();
+        assert!(idle(&engine, Duration::from_secs(20)).await);
+
+        let next = vol.open().unwrap();
+        assert_eq!(ask(&next, "PUT", "/box/k", "kept").await.0, 200);
+        let kept = (200, "kept".to_string());
+        assert_eq!(ask(&next, "GET", "/box/k", "").await, kept);
+        next.close();
+        assert!(
+            engine.work().is_err(),
+            "a stopped engine takes no more work"
+        );
+        let last = vol.open().unwrap();
+        assert_eq!(ask(&last, "GET", "/box/k", "").await, kept);
+        last.close();
+    }
+
+    /// Review S3-8-1-2 I2: an upload being put together goes on when its
+    /// client is gone, and keeps the places its request held until it is
+    /// done.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_upload_put_together_without_its_client_keeps_the_places_of_the_request() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let between = |text: &str, from: &str, to: &str| {
+            let start = text.find(from).unwrap() + from.len();
+            text[start..start + text[start..].find(to).unwrap()].to_string()
+        };
+        let (_, made) = ask(&engine, "POST", "/box/k?uploads=", "").await;
+        let id = between(&made, "<UploadId>", "</UploadId>");
+        let part = format!("/box/k?partNumber=1&uploadId={id}");
+        assert_eq!(ask(&engine, "PUT", &part, "kept").await.0, 200);
+        let (_, parts) = ask(&engine, "GET", &format!("/box/k?uploadId={id}"), "").await;
+        let list = format!(
+            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{}</ETag></Part>\
+             </CompleteMultipartUpload>",
+            between(&parts, "<ETag>", "</ETag>")
+        );
+
+        // With the writes paused the Complete waits before its first one.
+        let paused = engine.quiesce(Duration::from_secs(5)).await.unwrap();
+        let place = Arc::new(());
+        let mut request = signed("POST", &format!("/box/k?uploadId={id}"), &list);
+        request.extensions_mut().insert(place.clone());
+        let client = tokio::spawn(front(&engine).serve(request));
+        while idle(&engine, Duration::ZERO).await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        client.abort();
+        assert!(client.await.is_err());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(Arc::strong_count(&place) > 1, "the places are free already");
+        drop(paused);
+        assert!(idle(&engine, Duration::from_secs(20)).await);
+        assert_eq!(Arc::strong_count(&place), 1);
+        let kept = (200, "kept".to_string());
+        assert_eq!(ask(&engine, "GET", "/box/k", "").await, kept);
+        engine.close();
+    }
+}

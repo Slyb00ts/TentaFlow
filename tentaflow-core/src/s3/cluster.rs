@@ -848,6 +848,16 @@ struct Home {
     service: S3Service,
     engine: Arc<Engine>,
     cut: tokio::sync::watch::Receiver<bool>,
+    guest: Guest,
+}
+
+/// What a request of another node holds here. It travels in the request's
+/// extensions, so work that goes on after the entry gave up keeps it to its
+/// end (review S3-8-1-2 I2).
+#[derive(Clone)]
+struct Held {
+    _guest: Arc<Guest>,
+    _upload: Option<Arc<tokio::sync::SemaphorePermit<'static>>>,
 }
 
 static UPLOADS_NOW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS);
@@ -920,13 +930,14 @@ async fn serve_stream(
             return Ok(());
         }
     };
-    let run = &guest.0;
+    let run = guest.0.clone();
     match asked {
         Ask::Request(head) => {
             let home = Home {
                 service: run.service.clone(),
                 engine: run.engine.clone(),
                 cut: run.guests.cut.subscribe(),
+                guest,
             };
             serve_request(home, head, send, recv, peer, limits).await
         }
@@ -970,9 +981,9 @@ async fn serve_request(
 ) -> Result<()> {
     let wanted = Arc::new(tokio::sync::Notify::new());
     let headers = headers_in(head.headers)?;
-    let _upload = if head.has_body {
+    let upload = if head.has_body {
         match tokio::time::timeout(limits.upload_wait, UPLOADS_NOW.acquire()).await {
-            Ok(turn) => Some(turn?),
+            Ok(turn) => Some(Arc::new(turn?)),
             Err(_) => {
                 tracing::warn!(peer = %peer, "s3 cluster: {UPLOADS} uploads of other nodes at once, one more refused");
                 send.head(&Answer::Busy).await?;
@@ -999,6 +1010,11 @@ async fn serve_request(
     *req.method_mut() = http::Method::from_bytes(head.method.as_bytes())?;
     *req.uri_mut() = head.uri.parse()?;
     *req.headers_mut() = headers;
+    let held = Held {
+        _guest: Arc::new(home.guest),
+        _upload: upload,
+    };
+    req.extensions_mut().insert(held.clone());
     let conn = ConnInfo {
         ip: head.remote_ip,
         secure: head.secure,
