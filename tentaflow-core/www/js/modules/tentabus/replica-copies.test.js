@@ -8,9 +8,9 @@
 // window (a warning, one change per partition sent to the leading node, a
 // failure keeps the window open and says which partition). The plan names the
 // leader epoch it was made at, and adds nothing to a partition with no leader
-// or whose leader's environment is not known yet (round 3, blocker 2). It adds
-// at most as many copies at once as the partition holds, and says how many are
-// left for a later fill (round 4, blocker 2).
+// or whose leader's environment is not known yet (round 3, blocker 2). Copies
+// are added one at a time, the next one of a partition once the one before it
+// is in sync, with the progress on screen (round 5, blocker B2).
 // =============================================================================
 
 import { window } from './_test-setup.js';
@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
 const { shortOfCopies, computeAlerts } = await import('./alerts.js');
-const { fillPlan, openFillCopies } = await import('./partitions.js');
+const { fillPlan, openFillCopies, runFill } = await import('./partitions.js');
 const { shortCopiesHtml } = await import('./topic-detail.js');
 const { drawOverview } = await import('./overview.js');
 
@@ -111,7 +111,7 @@ test('Przegląd shows both alerts in words, the topic one opening the topic', ()
   body.remove();
 });
 
-test('the plan adds copies on answering nodes of the leader\'s environment, least loaded first, at most as many as it holds', () => {
+test('the plan adds copies on answering nodes of the leader\'s environment, least loaded first', () => {
   const nodes = [
     { nodeId: 'A', environment: 'prod', reachable: true, leaderCount: 5, followerCount: 0 },
     { nodeId: 'B', environment: 'prod', reachable: true, leaderCount: 3, followerCount: 4 },
@@ -124,30 +124,159 @@ test('the plan adds copies on answering nodes of the leader\'s environment, leas
     { partition: 1, copies: 2, configured: 5, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'] },
   ], nodes);
   assert.deepEqual(plan, [
-    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A', 'C'], added: ['C'], missing: 0, later: 1, blocked: null },
-    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A', 'C'], added: ['C'], missing: 1, later: 1, blocked: null },
+    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'], added: ['C', 'B'], missing: 0, blocked: null },
+    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'], added: ['C'], missing: 2, blocked: null },
   ]);
 });
 
-test('new copies start empty, so a partition takes at most as many at once as it holds and the window says the rest comes later', async () => {
-  closeAll();
-  const nodes = ['A', 'B', 'C', 'D', 'E'].map((id, i) => ({ nodeId: id, label: `Serwer ${id}`, environment: 'prod', reachable: true, leaderCount: i, followerCount: 0 }));
-  const plan = fillPlan([
-    { partition: 0, copies: 1, configured: 3, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] },
-    { partition: 1, copies: 2, configured: 4, leaderNodeId: 'A', leaderEpoch: 6, replicas: ['A', 'B'] },
-    { partition: 2, copies: 3, configured: 5, leaderNodeId: 'A', leaderEpoch: 2, replicas: ['A', 'B', 'C'] },
-  ], nodes);
-  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.missing, e.later]), [
-    [0, ['B'], 0, 1],
-    [1, ['C', 'D'], 0, 0],
-    [2, ['D', 'E'], 0, 0],
+// The leading node of a fake partition: adds one copy per request against the
+// epoch it is at, and has a new copy in sync from the moment `catchUp` names it.
+function fakeCluster(rows) {
+  const state = new Map(rows.map((r) => [r.partition, { ...r, isr: [...r.replicas] }]));
+  const sent = [];
+  return {
+    state,
+    sent,
+    catchUp: (partition) => { const row = state.get(partition); row.isr = [...row.replicas]; },
+    fill: async (step) => {
+      const row = state.get(step.partition);
+      sent.push([step.partition, step.leaderNodeId, step.leaderEpoch, step.replicas.join('')]);
+      if (step.leaderNodeId !== row.leaderNodeId) throw new Error('bus.not_leader');
+      if (step.leaderEpoch !== row.leaderEpoch) throw new Error('bus.replica_plan_stale');
+      if (step.replicas.length > row.replicas.length + 1) throw new Error('bus.replica_add_too_many');
+      row.replicas = [...step.replicas];
+      row.leaderEpoch += 64;
+    },
+    readRow: async (run) => structuredClone(state.get(run.partition)),
+  };
+}
+
+test('copies are added one at a time, the next one only once the leading node has the one before it in sync', async () => {
+  const cluster = fakeCluster([
+    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] },
+    { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'] },
   ]);
-  openFillCopies({ topic: 'hl7-adt', plan, nodes, fill: async () => {}, describeError: (e) => e.message });
+  const phases = [];
+  const running = runFill({
+    plan: [
+      { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'], added: ['B', 'C'] },
+      { partition: 1, leaderNodeId: 'B', leaderEpoch: 9, replicas: ['B', 'A'], added: ['C'] },
+    ],
+    fill: cluster.fill,
+    readRow: cluster.readRow,
+    onProgress: (run, phase) => phases.push(`${run.partition}:${phase}:${run.done}`),
+    pollMs: 5,
+  });
+  await tick(40);
+  assert.deepEqual(cluster.sent, [[0, 'A', 4, 'AB'], [1, 'B', 9, 'BAC']], 'every partition gets its first copy, none its second before B is in sync');
+  cluster.catchUp(0);
+  const runs = await running;
+  assert.deepEqual(cluster.sent.at(-1), [0, 'A', 68, 'ABC'], 'the second copy goes against the row the first one made');
+  assert.deepEqual(runs.map((r) => [r.partition, r.done, r.failure]), [[0, 2, null], [1, 1, null]]);
+  assert.deepEqual(phases, ['0:adding:0', '0:waiting:1', '1:adding:0', '1:done:1', '0:waiting:1', '0:adding:1', '0:done:2']);
+});
+
+test('the next copy goes to the node that leads by then, asked itself who is in sync', async () => {
+  const cluster = fakeCluster([{ partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] }]);
+  const asked = [];
+  const running = runFill({
+    plan: [{ partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'], added: ['B', 'C'] }],
+    fill: async (step) => {
+      await cluster.fill(step);
+      if (step.replicas.length === 2) Object.assign(cluster.state.get(0), { leaderNodeId: 'B', leaderEpoch: 200, isr: ['A', 'B'] });
+    },
+    readRow: async (run) => { asked.push(run.leaderNodeId); return cluster.readRow(run); },
+    pollMs: 5,
+  });
+  const [run] = await running;
+  assert.equal(run.failure, null);
+  assert.deepEqual(asked, ['A', 'B'], 'A only names the new leading node; B says who is in sync');
+  assert.deepEqual(cluster.sent.at(-1), [0, 'B', 200, 'ABC']);
+});
+
+test('a partition stops at its first failure, also when the leading node never confirms the copy; the others go on', async () => {
+  const cluster = fakeCluster([
+    { partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] },
+    { partition: 1, leaderNodeId: 'A', leaderEpoch: 5, replicas: ['A'] },
+    { partition: 2, leaderNodeId: 'A', leaderEpoch: 6, replicas: ['A'] },
+  ]);
+  const silent = new Error('silent');
+  const runs = await runFill({
+    plan: [0, 1, 2].map((partition) => ({ partition, leaderNodeId: 'A', leaderEpoch: 4 + partition, replicas: ['A'], added: ['B', 'C'] })),
+    fill: async (step) => {
+      if (step.partition === 0) throw new Error('bus.replica_add_copies_not_ready');
+      await cluster.fill(step);
+      cluster.catchUp(step.partition);
+    },
+    readRow: async (run) => { if (run.partition === 1) throw new Error('timeout'); return cluster.readRow(run); },
+    silent,
+    pollMs: 5,
+    silenceMs: 30,
+  });
+  assert.deepEqual(runs.map((r) => [r.partition, r.done, r.failure?.message ?? null]), [
+    [0, 0, 'bus.replica_add_copies_not_ready'],
+    [1, 1, 'silent'],
+    [2, 2, null],
+  ]);
+});
+
+test('the window says which copy is being added and that it waits for it, and can be closed while it waits', async () => {
+  closeAll();
+  const nodes = ['A', 'B', 'C'].map((id) => ({ nodeId: id, label: `Serwer ${id}`, environment: 'prod', reachable: true }));
+  const cluster = fakeCluster([{ partition: 0, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] }]);
+  const plan = fillPlan([{ partition: 0, copies: 1, configured: 3, leaderNodeId: 'A', leaderEpoch: 4, replicas: ['A'] }], nodes);
+  let release = null;
+  let done = null;
+  const open = () => openFillCopies({
+    topic: 'hl7-adt',
+    plan,
+    nodes,
+    fill: async (step) => { await new Promise((r) => { release = r; }); await cluster.fill(step); },
+    readRow: cluster.readRow,
+    describeError: (e) => e.message,
+    onDone: (r) => { done = r; },
+    pollMs: 5,
+  });
+  const win = open();
   await tick();
-  const items = [...document.querySelectorAll('tf-window.tb-fill-window [data-role="plan"] li')].map((li) => norm(li.textContent));
-  assert.equal(items[0], 'Partycja 0: nowa kopia na Serwer B; jeszcze 1 kopia - gdy nowe dogonią, uzupełnij kopie ponownie');
-  assert.doesNotMatch(items[1], /jeszcze/);
-  assert.doesNotMatch(items[2], /jeszcze/);
+  const progress = () => norm(win.querySelector('li[data-partition="0"] [data-role="progress"]').textContent);
+  const cancel = win.querySelector('[data-act="cancel"]');
+  assert.match(norm(win.querySelector('[data-role="plan"] li').textContent), /^Partycja 0: nowe kopie na Serwer B i Serwer C$/);
+  assert.equal(progress(), '');
+
+  win.querySelector('[data-act="fill"]').click();
+  await tick();
+  assert.equal(progress(), 'Dodawanie kopii 1 z 2…');
+  assert.ok(cancel.hasAttribute('disabled'), 'the outcome of a change being made is not known yet');
+  release();
+  await tick();
+  assert.equal(progress(), 'Dodawanie kopii 1 z 2, czekam, aż nowa dogoni…');
+  assert.equal(cancel.hasAttribute('disabled'), false);
+  assert.equal(cancel.textContent, 'Przerwij');
+  cluster.catchUp(0);
+  await tick(40);
+  assert.equal(progress(), 'Dodawanie kopii 2 z 2…');
+  release();
+  await tick();
+  assert.deepEqual(done, { filled: [0] });
+  assert.equal(cluster.state.get(0).replicas.join(''), 'ABC');
+
+  // Closed while the first copy catches up: it stays, the second is not added.
+  closeAll();
+  done = null;
+  Object.assign(cluster.state.get(0), { leaderEpoch: 4, replicas: ['A'], isr: ['A'] });
+  const again = open();
+  await tick();
+  again.querySelector('[data-act="fill"]').click();
+  await tick();
+  release();
+  await tick();
+  again.querySelector('[data-act="cancel"]').click();
+  await tick();
+  assert.deepEqual(done, { filled: [0] });
+  cluster.catchUp(0);
+  await tick(40);
+  assert.equal(cluster.state.get(0).replicas.join(''), 'AB');
   closeAll();
 });
 
@@ -163,10 +292,10 @@ test('the plan adds nothing while the leader\'s environment is unknown, nor to a
     { partition: 1, copies: 1, configured: 2, leaderNodeId: 'B', leaderEpoch: 3, replicas: ['B'] },
     { partition: 2, copies: 0, configured: 2, leaderNodeId: null, leaderEpoch: 0, replicas: [] },
   ], [...nodes, { nodeId: 'B', reachable: true }]);
-  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.blocked, e.missing, e.later]), [
-    [0, [], 'leader_env_unknown', 1, 0],
-    [1, [], 'leader_env_unknown', 1, 0],
-    [2, [], 'unplaced', 2, 0],
+  assert.deepEqual(plan.map((e) => [e.partition, e.added, e.blocked, e.missing]), [
+    [0, [], 'leader_env_unknown', 1],
+    [1, [], 'leader_env_unknown', 1],
+    [2, [], 'unplaced', 2],
   ]);
 });
 
@@ -196,8 +325,8 @@ test('"Uzupełnij kopie" warns, sends one change per partition to its leader and
   closeAll();
   const nodes = [{ nodeId: 'A', label: 'Serwer A', environment: 'prod' }, { nodeId: 'B', label: 'Serwer B', environment: 'prod' }];
   const plan = [
-    { partition: 0, leaderNodeId: 'A', replicas: ['A', 'B'], added: ['B'], missing: 0 },
-    { partition: 2, leaderNodeId: 'B', replicas: ['B', 'A'], added: ['A'], missing: 0 },
+    { partition: 0, leaderNodeId: 'A', replicas: ['A'], added: ['B'], missing: 0 },
+    { partition: 2, leaderNodeId: 'B', replicas: ['B'], added: ['A'], missing: 0 },
     { partition: 3, leaderNodeId: 'A', replicas: ['A'], added: [], missing: 1 },
   ];
   const sent = [];

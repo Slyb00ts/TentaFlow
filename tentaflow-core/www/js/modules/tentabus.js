@@ -208,6 +208,9 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
           if (hintText !== 'tentabus.errors.not_leader_hint') return `${translated} ${hintText}`;
         }
       }
+      // A change of copies names the node whose version stops it.
+      const outdated = code === 'replica_add_node_outdated' && /'([^']+)' holds a copy/.exec(message);
+      if (outdated) return `${translated} ${translate('errors.replica_add_node_outdated_hint', { node: nodeName(outdated[1]) })}`;
       return translated;
     }
   }
@@ -2314,6 +2317,10 @@ async function openPartitionTransfer(topic, partition, from) {
   });
 }
 
+// The leading node counts the copies that hold its log, asks them to agree to the new one and only then changes the set:
+// a few seconds at worst, and an answer given up on early would leave the outcome unknown.
+const FILL_STEP_TIMEOUT_MS = 20_000;
+
 // "Uzupełnij kopie" from a topic's Partycje i kopie (R1): each short partition's change goes to the node that leads it,
 // the only one that may add copies; the result lands as a note on the section.
 function openFillCopiesWindow(topic) {
@@ -2324,15 +2331,20 @@ function openFillCopiesWindow(topic) {
   const instanceId = state.instanceId;
   const nodes = state.shell.nodes || [];
   const localId = nodes.find((n) => n.isLocal)?.nodeId || null;
+  const atNode = (nodeId) => (nodeId && nodeId !== localId ? { targetNodeId: nodeId } : {});
   openFillCopies({
     topic,
     plan: fillPlan(short.partitions, nodes),
     nodes,
-    fill: (entry) => busCall(
+    fill: (step) => busCall(
       'busReassignRequest',
-      { instanceId: requireInstanceId(instanceId), topic, partition: entry.partition, replicas: entry.replicas, expectedLeaderEpoch: entry.leaderEpoch },
-      entry.leaderNodeId && entry.leaderNodeId !== localId ? { targetNodeId: entry.leaderNodeId, timeoutMs: LEADER_WAIT_MS } : undefined,
+      { instanceId: requireInstanceId(instanceId), topic, partition: step.partition, replicas: step.replicas, expectedLeaderEpoch: step.leaderEpoch },
+      { timeoutMs: FILL_STEP_TIMEOUT_MS, ...atNode(step.leaderNodeId) },
     ),
+    readRow: async (run) => {
+      const answer = await busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic), { timeoutMs: REMOTE_READ_MS, ...atNode(run.leaderNodeId) });
+      return (answer.partitions || []).find((p) => Number(p.partition) === run.partition) || null;
+    },
     describeError: describeBusError,
     onDone: async ({ filled }) => {
       if (state.instanceId !== instanceId) return;
