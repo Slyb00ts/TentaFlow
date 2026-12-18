@@ -10,6 +10,7 @@
 #                steps 2-3 with cross reads
 #            G4  warp (information only, no verdict; plan 8.3)
 #            G5  negative cases (bad key, stale signature, expired presign, ...)
+#            cluster  one instance on three tentaflow processes (stage S3-8)
 #
 #          Model: scripts/bus-bridge-gates.sh (PASS/FAIL/BLOCKED, counted
 #          scenarios, logs). Every scenario a driver runs prints one line
@@ -48,6 +49,7 @@
 #   S3_GATES_UPDATE_RATCHET=1 S3_STAGES=g1 ./scripts/s3-gates.sh   # add new s3-tests passes
 #   S3_PAB=on S3_STAGES=g5 ./scripts/s3-gates.sh        # G5 in the default configuration
 #   S3_SERVER=tentaflow S3_STAGES=restore ./scripts/s3-gates.sh   # restore into a fresh node
+#   S3_SERVER=tentaflow S3_STAGES=cluster ./scripts/s3-gates.sh   # three nodes, host approval, forwarding
 #
 # Variables:
 #   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
@@ -59,6 +61,8 @@
 #   S3_GATES_PROFILE         cargo profile of the server build (default release-fast)
 #   S3_GATES_JOBS            cargo -j of the tentaflow build (default 4)
 #   S3_TF_API_PORT           API port of the scratch tentaflow node (default 19310)
+#   S3_CLUSTER_PORT          first of the ports the nodes of the cluster stage
+#                            use on 127.0.0.1 (default 19400)
 #   S3_HOST                  address the server listens on and the clients use
 #                            (default: gateway of the docker bridge network)
 #   S3_PORT / S3_PLAIN_PORT  TLS and plain-HTTP ports (default 19300 / 19301)
@@ -121,6 +125,7 @@ S3_GATES_PROFILE="${S3_GATES_PROFILE:-release-fast}"
 S3_PORT="${S3_PORT:-19300}"
 S3_PLAIN_PORT="${S3_PLAIN_PORT:-19301}"
 S3_TF_API_PORT="${S3_TF_API_PORT:-19310}"
+S3_CLUSTER_PORT="${S3_CLUSTER_PORT:-19400}"
 S3_DURABILITY="${S3_DURABILITY:-strict}"
 S3_KEEP_STACK="${S3_KEEP_STACK:-0}"
 export S3_G2_BIG_MB="${S3_G2_BIG_MB:-1024}"
@@ -643,6 +648,16 @@ PY
     judge_stage restore
 }
 
+# One instance on three nodes (plan section 9.3, stage S3-8): own processes,
+# homes and ports, apart from the server the other stages use.
+stage_cluster() {
+    if [[ "$S3_SERVER" == "tentaflow" ]]; then
+        run_driver "cluster" python3 "$GATES/cluster/run.py" --bin "$TF_BIN" \
+            --work "$LOG_DIR/cluster" --base-port "$S3_CLUSTER_PORT"
+    fi
+    judge_stage cluster
+}
+
 stage_g4() {
     # Information only (owner decision 15.12: no durable 500 MB/s verdict on rig26).
     run_driver "g4 warp" bash "$GATES/g4/run.sh"
@@ -666,6 +681,7 @@ elif start_server; then
             g4) stage_g4 ;;
             g5) stage_g5 ;;
             restore) stage_restore ;;
+            cluster) stage_cluster ;;
             *) record "s3: unknown stage '$stage'" FAIL ;;
         esac
     done
