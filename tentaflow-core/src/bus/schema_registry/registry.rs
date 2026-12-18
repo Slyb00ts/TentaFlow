@@ -594,9 +594,10 @@ fn check_write_rules_still_satisfiable(
                 None => continue,
             };
             if let Some(missing) = required.iter().find(|f| !declared.contains(*f)) {
-                return Err(BusServiceError::InvalidArgument(format!(
-                    "{VERSION_DROPS_REQUIRED_FIELD}: field '{missing}' is required by a write rule of topic '{topic}'; change the rule first"
-                )));
+                return Err(BusServiceError::SchemaDropsRequiredField {
+                    field: missing.clone(),
+                    topic: Some(topic),
+                });
             }
         }
     }
@@ -1236,10 +1237,11 @@ pub fn delete(
         .remove(subject)
         .unwrap_or_default();
     if !bound_topics.is_empty() {
-        return Err(BusServiceError::InvalidArgument(format!(
-            "schema subject '{subject}' is bound by topics: {}",
-            bound_topics.join(", ")
-        )));
+        return Err(BusServiceError::SchemaInUse {
+            subject: subject.to_string(),
+            topics: bound_topics,
+            unnamed: false,
+        });
     }
 
     match version {

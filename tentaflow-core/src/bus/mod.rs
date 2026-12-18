@@ -898,6 +898,23 @@ pub enum BusServiceError {
     },
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+    /// A hard delete of a message pattern topics are bound to. `topics` are
+    /// all of them when the registry answers; a surface passes the refusal
+    /// through [`BusServiceError::naming_only`] before it reaches a caller,
+    /// and `unnamed` then says that some were left out.
+    #[error("invalid argument: {}", schema_in_use_text(.subject, .topics, *.unnamed))]
+    SchemaInUse {
+        subject: String,
+        topics: Vec<String>,
+        unnamed: bool,
+    },
+    /// A new version of a pattern without a field that a write rule of a topic
+    /// bound to it requires. `topic` is `None` once `naming_only` left it out.
+    #[error("invalid argument: {}", schema_drops_field_text(.field, .topic.as_deref()))]
+    SchemaDropsRequiredField {
+        field: String,
+        topic: Option<String>,
+    },
     /// plan-app-platform §7 W4 finding 1: `ctx.instance_id` does not match
     /// the engine `check_instance` ran on. The last-line defence for
     /// "nothing may ever mix" - even a caller that resolved the wrong
@@ -1412,6 +1429,60 @@ fn schema_error_to_service_error(
     e: schema_registry::SchemaError,
 ) -> BusServiceError {
     BusServiceError::InvalidArgument(format!("subject '{subject}': {e}"))
+}
+
+/// The refusal to delete a pattern in use. The dashboard recognizes both
+/// phrases (`schema-windows.js` `boundTopics`, `schemas.js` `busRefusalText`):
+/// reword them together.
+pub(crate) fn schema_in_use_text(subject: &str, topics: &[String], unnamed: bool) -> String {
+    let named = format!("is bound by topics: {}", topics.join(", "));
+    let hidden = "is bound by topics the caller may not see";
+    match (unnamed, topics.is_empty()) {
+        (false, _) => format!("schema subject '{subject}' {named}"),
+        (true, true) => format!("schema subject '{subject}' {hidden}"),
+        (true, false) => format!("schema subject '{subject}' {hidden}, and {named}"),
+    }
+}
+
+/// The refusal of a version that drops a required field; the dashboard
+/// recognizes it (`schemas.js` `busRefusalText`).
+pub(crate) fn schema_drops_field_text(field: &str, topic: Option<&str>) -> String {
+    let topic = match topic {
+        Some(topic) => format!("topic '{topic}'"),
+        None => "a topic the caller may not see".to_string(),
+    };
+    format!(
+        "{}: field '{field}' is required by a write rule of {topic}; change the rule first",
+        schema_registry::registry::VERSION_DROPS_REQUIRED_FIELD
+    )
+}
+
+impl BusServiceError {
+    /// The refusal as a caller that may know about only some topics gets it:
+    /// the topics `known` refuses are left out, the fact that they exist stays,
+    /// because the caller has to learn why its change was refused.
+    pub fn naming_only(self, known: impl Fn(&str) -> bool) -> Self {
+        match self {
+            Self::SchemaInUse {
+                subject,
+                mut topics,
+                unnamed,
+            } => {
+                let all = topics.len();
+                topics.retain(|topic| known(topic));
+                Self::SchemaInUse {
+                    unnamed: unnamed || topics.len() < all,
+                    subject,
+                    topics,
+                }
+            }
+            Self::SchemaDropsRequiredField { field, topic } => Self::SchemaDropsRequiredField {
+                field,
+                topic: topic.filter(|topic| known(topic)),
+            },
+            other => other,
+        }
+    }
 }
 
 fn deny(action: BusAction, topic: &str) -> BusServiceError {
@@ -9044,8 +9115,11 @@ impl BusService {
 
     /// The Consume check (denial audited, windowed) + topic lookup + Z12
     /// fencing every metadata read of a topic starts with, done once so a
-    /// caller walking all partitions does not repeat it per partition.
-    fn authorized_topic(
+    /// caller walking all partitions does not repeat it per partition. A
+    /// surface that judges a request by the topic's config asks this first:
+    /// what it then refuses with must not tell the config to a caller that may
+    /// not read the topic.
+    pub(crate) fn authorized_topic(
         &self,
         ctx: &BusCallContext,
         topic: &str,

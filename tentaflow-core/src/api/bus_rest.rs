@@ -357,6 +357,8 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)
+        | BusServiceError::SchemaInUse { .. }
+        | BusServiceError::SchemaDropsRequiredField { .. }
         | BusServiceError::DedupKeyRequired { .. }
         | BusServiceError::NotSubscribed { .. } => error_response(
             StatusCode::BAD_REQUEST,
