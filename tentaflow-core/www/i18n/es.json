@@ -15672,6 +15672,39 @@
         "key_refused": "El tópico rechaza la clave del puente \"{key}\" porque solo tiene reglas para sujetos concretos. Nada llega al registro. Añade una regla para la clave; el puente se pone al día mientras el tópico conserve los mensajes."
       },
       "on_note_stopped": "El diario está activado en los ajustes, pero ahora está detenido. El aviso de arriba indica el motivo."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Permitir la conexión sin cifrado",
+        "allow_desc": "Desactivado por defecto. Márcalo solo para una base de datos en una red de confianza. Mientras no lo marques, TentaBus rechaza la conexión sin cifrado, también la guardada antes.",
+        "off_disabled": "No disponible hasta que lo permitas abajo. El registro contiene datos de tráfico, así que por defecto solo viaja por una conexión cifrada.",
+        "off_allowed": "La contraseña y los datos del registro viajan en texto plano. Permitido por un administrador, anotado en el registro de auditoría.",
+        "pill_disabled": "DESACTIVADO",
+        "pill_allowed": "PERMITIDO",
+        "warn_title": "Esta conexión no está cifrada",
+        "warn": "Cualquiera con acceso a la red entre TentaBus y la base de datos puede leer la contraseña y el contenido del registro. Elígelo solo para una base de datos en una red de confianza, por ejemplo en el mismo servidor. El cambio se anota en el registro de auditoría.",
+        "off_hint": "La conexión sin cifrado está desactivada. Se puede permitir en la ventana «Cambiar la conexión».",
+        "off_value": "Sin cifrado, permitido por un administrador",
+        "off_by": "La contraseña y los datos del registro viajan en texto plano. Lo permitió {user}, {when}.",
+        "off_chip": "No recomendado",
+        "not_allowed": "La conexión sin cifrado está desactivada. Marca «Permitir la conexión sin cifrado» o elige una conexión cifrada."
+      },
+      "table_names": {
+        "step": "Nombres de tablas",
+        "chip": "en conflicto",
+        "detail": "En el esquema «{schema}» hay una tabla {table} que no es una tabla de estadísticas de tráfico.",
+        "free": "Ninguna tabla del esquema ocupa un nombre que necesiten las estadísticas de tráfico.",
+        "unknown": "No se pudieron comprobar los nombres de las tablas. Las estadísticas darán su propia alarma si un nombre resulta ocupado.",
+        "checking": "Comprobando si los nombres de las tablas de estadísticas están libres en esta base de datos...",
+        "collision_title": "La conexión funciona, pero los nombres de tablas chocan",
+        "collision": "En el esquema {schema} de esta base de datos ya hay una tabla {table} que no es una tabla de estadísticas de tráfico. El registro funcionará, pero las estadísticas de tráfico no podrán guardarse en este esquema hasta que se mueva esa tabla. Si las estadísticas van a usar esta conexión, elige otro esquema.",
+        "stats_title": "Los nombres de las tablas de estadísticas están ocupados en esta base de datos",
+        "stats": "En el esquema {schema} de esta base de datos ya hay una tabla {table} que no es una tabla de estadísticas de tráfico. Las estadísticas necesitan ese nombre y no se guardarán en este esquema hasta que la muevas. Elige una conexión con otro esquema o cambia el esquema del puente del registro en sus ajustes. Aquí no se cambia ni se borra nada."
+      },
+      "node_version": {
+        "older": "{node} se negó a responder: tiene la versión {version} y esta función requiere al menos la {required}. Actualiza todos los nodes de esta instancia.",
+        "newer": "{node} se negó a responder: tiene la versión más nueva {version} y el node desde el que miras tiene la {required}. Actualiza todos los nodes de esta instancia."
+      }
     }
   },
   "composer": {

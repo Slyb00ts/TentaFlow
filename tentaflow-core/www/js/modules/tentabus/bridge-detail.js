@@ -331,6 +331,19 @@ function connectionExtraRows(d, c, protocol) {
   return vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : '');
 }
 
+/**
+ * A PostgreSQL journal's security row (TB-08 #22, mockups t14-mostek-dziennik-pg-polaczenie-*): without TLS it says
+ * that the administrator allowed it, and who and when when the bridge's journal is loaded; with TLS, that a
+ * connection without it stays off until allowed in "Zmień".
+ */
+function journalSecurityRow(view, c) {
+  if (c.security !== 'off') return vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.allowPlain ? '' : M.TC('encryption.off_hint'));
+  if (!c.allowPlain) return vrow(TB('connection.row_security'), `${escapeHtml(TB('form.security_off'))} ${chip('err', M.TC('encryption.pill_disabled'))}`, M.TC('encryption.not_allowed'));
+  const allowed = (view.journal || []).find((e) => String(e.code || e.action || '').replace(/^bus\.bridge\./, '') === 'unencrypted_confirmed');
+  const hint = allowed ? M.TC('encryption.off_by', { user: allowed.actorLabel || '-', when: M.journalWhen(allowed, (ms) => fmtDayTime(ms, view.nowMs)) }) : M.TC('encryption.off_allowed');
+  return vrow(TB('connection.row_security'), `${escapeHtml(M.TC('encryption.off_value'))} ${chip('warn', M.TC('encryption.off_chip'))}`, hint);
+}
+
 function paintConnection(root, view) {
   const d = view.detail;
   const c = M.connectionDraftFromConfig(d.config);
@@ -343,7 +356,7 @@ function paintConnection(root, view) {
     // Every server of the connection, in the order the bridge tries them.
     vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
     connectionExtraRows(d, c, protocol),
-    vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
+    d.config.kind === 'message_log' ? journalSecurityRow(view, c) : vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
     vrow(TB('connection.row_login'), escapeHtml(M.loginText(c))),
     c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
     c.security !== 'off' && c.pin ? vrow(TB('form.pin'), `<span class="mono">${escapeHtml(c.pin)}</span>`) : '',

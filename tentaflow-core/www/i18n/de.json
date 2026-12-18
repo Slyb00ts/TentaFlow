@@ -15672,6 +15672,39 @@
         "key_refused": "Das Topic weist den Schlüssel der Brücke „{key}\" ab, weil es nur Regeln für ausgewählte Personen hat. Nichts davon gelangt ins Journal. Fügen Sie eine Regel für den Schlüssel hinzu; die Brücke holt auf, solange das Topic die Nachrichten hält."
       },
       "on_note_stopped": "Das Journal ist in den Einstellungen eingeschaltet, steht aber gerade. Den Grund nennt die Warnung oben."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Verbindung ohne Verschlüsselung erlauben",
+        "allow_desc": "Standardmäßig aus. Nur für eine Datenbank in einem vertrauenswürdigen Netz ankreuzen. Solange es nicht angekreuzt ist, lehnt TentaBus eine Verbindung ohne Verschlüsselung ab, auch eine früher gespeicherte.",
+        "off_disabled": "Nicht verfügbar, bis Sie es unten erlauben. Das Journal enthält Verkehrsdaten und läuft daher standardmäßig nur über eine verschlüsselte Verbindung.",
+        "off_allowed": "Passwort und Journaldaten werden im Klartext übertragen. Von einem Administrator erlaubt, im Audit-Protokoll vermerkt.",
+        "pill_disabled": "AUS",
+        "pill_allowed": "ERLAUBT",
+        "warn_title": "Diese Verbindung ist nicht verschlüsselt",
+        "warn": "Jeder mit Zugang zum Netz zwischen TentaBus und der Datenbank kann das Passwort und den Inhalt des Journals lesen. Wählen Sie dies nur für eine Datenbank in einem vertrauenswürdigen Netz, zum Beispiel auf demselben Server. Die Änderung wird im Audit-Protokoll vermerkt.",
+        "off_hint": "Eine Verbindung ohne Verschlüsselung ist aus. Erlauben lässt sie sich im Fenster „Verbindung ändern\".",
+        "off_value": "Ohne Verschlüsselung, von einem Administrator erlaubt",
+        "off_by": "Passwort und Journaldaten werden im Klartext übertragen. Erlaubt von {user}, {when}.",
+        "off_chip": "Nicht empfohlen",
+        "not_allowed": "Eine Verbindung ohne Verschlüsselung ist aus. Kreuzen Sie „Verbindung ohne Verschlüsselung erlauben\" an oder wählen Sie eine verschlüsselte Verbindung."
+      },
+      "table_names": {
+        "step": "Tabellennamen",
+        "chip": "Konflikt",
+        "detail": "Im Schema „{schema}\" steht die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist.",
+        "free": "Keine Tabelle im Schema belegt einen Namen, den die Verkehrsstatistik braucht.",
+        "unknown": "Die Tabellennamen konnten nicht geprüft werden. Die Statistik meldet selbst einen Alarm, falls ein Name belegt ist.",
+        "checking": "Es wird geprüft, ob die Namen der Statistiktabellen in dieser Datenbank frei sind...",
+        "collision_title": "Die Verbindung funktioniert, aber Tabellennamen kollidieren",
+        "collision": "Im Schema {schema} dieser Datenbank steht bereits die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist. Das Journal funktioniert, aber die Verkehrsstatistik kann in diesem Schema nicht gespeichert werden, bis diese Tabelle verschoben ist. Wenn die Statistik diese Verbindung nutzen soll, wählen Sie ein anderes Schema.",
+        "stats_title": "Die Namen der Statistiktabellen sind in dieser Datenbank belegt",
+        "stats": "Im Schema {schema} dieser Datenbank steht bereits die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist. Die Statistik braucht diesen Namen und wird in diesem Schema nicht gespeichert, bis Sie die Tabelle verschieben. Wählen Sie eine Verbindung mit einem anderen Schema oder ändern Sie das Schema der Journal-Brücke in deren Einstellungen. Hier wird nichts geändert oder gelöscht."
+      },
+      "node_version": {
+        "older": "{node} hat die Antwort verweigert: Dort läuft Version {version}, diese Funktion braucht mindestens {required}. Aktualisieren Sie alle Nodes dieser Instanz.",
+        "newer": "{node} hat die Antwort verweigert: Dort läuft die neuere Version {version}, auf dem Node, von dem aus Sie schauen, {required}. Aktualisieren Sie alle Nodes dieser Instanz."
+      }
     }
   },
   "composer": {

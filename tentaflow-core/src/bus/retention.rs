@@ -5,11 +5,12 @@
 // Execution model: delete WHOLE closed segments (unlink = O(1) per segment,
 // independent of record count). Never touches the active segment (the
 // engine's `sealed_segments()`/`delete_sealed_segment()` already refuse
-// that categorically - see `tentaflow_bus::Partition`) and never needs a
-// high-watermark check of its own: M1 has no replication, so
-// `high_watermark() == log_end_offset()` always, and a sealed segment's
-// offsets are by definition below the active segment's base, hence below
-// the watermark.
+// that categorically - see `tentaflow_bus::Partition`). With replication
+// (`bus/replication`) every node runs this sweep on its own copy of each
+// partition, leader or follower alike, by the same age and byte budgets.
+// The sweep does not look at the high watermark: a sealed segment goes
+// when its age or the byte budget says so, whether or not every replica
+// has caught up with it.
 //
 // Byte-budget accounting only considers SEALED segments (the deletable
 // set), not the active one - the active segment's size is bounded by its

@@ -15672,6 +15672,39 @@
         "key_refused": "Le topic refuse la clé du pont « {key} » car ses règles ne visent que certaines personnes. Rien n’arrive dans le journal. Ajoutez une règle pour la clé ; le pont rattrape tant que le topic conserve les messages."
       },
       "on_note_stopped": "La journalisation est activée dans les réglages, mais elle est arrêtée pour le moment. L'avertissement ci-dessus indique pourquoi."
+    },
+    "connections": {
+      "encryption": {
+        "allow": "Autoriser la connexion sans chiffrement",
+        "allow_desc": "Désactivé par défaut. Cochez-le seulement pour une base sur un réseau de confiance. Tant que ce n'est pas coché, TentaBus refuse une connexion sans chiffrement, y compris une connexion enregistrée auparavant.",
+        "off_disabled": "Indisponible tant que vous ne l'autorisez pas ci-dessous. Le journal contient des données de trafic, il passe donc par défaut uniquement par une connexion chiffrée.",
+        "off_allowed": "Le mot de passe et les données du journal circulent en clair. Autorisé par un administrateur, consigné dans le journal d'audit.",
+        "pill_disabled": "DÉSACTIVÉ",
+        "pill_allowed": "AUTORISÉ",
+        "warn_title": "Cette connexion n'est pas chiffrée",
+        "warn": "Toute personne ayant accès au réseau entre TentaBus et la base peut lire le mot de passe et le contenu du journal. Choisissez ceci uniquement pour une base sur un réseau de confiance, par exemple sur le même serveur. La modification est consignée dans le journal d'audit.",
+        "off_hint": "La connexion sans chiffrement est désactivée. Elle peut être autorisée dans la fenêtre « Modifier la connexion ».",
+        "off_value": "Sans chiffrement, autorisé par un administrateur",
+        "off_by": "Le mot de passe et les données du journal circulent en clair. Autorisé par {user}, {when}.",
+        "off_chip": "Déconseillé",
+        "not_allowed": "La connexion sans chiffrement est désactivée. Cochez « Autoriser la connexion sans chiffrement » ou choisissez une connexion chiffrée."
+      },
+      "table_names": {
+        "step": "Noms des tables",
+        "chip": "en conflit",
+        "detail": "Le schéma « {schema} » contient une table {table} qui n'est pas une table des statistiques de trafic.",
+        "free": "Aucune table du schéma n'occupe un nom dont les statistiques de trafic ont besoin.",
+        "unknown": "Les noms des tables n'ont pas pu être vérifiés. Les statistiques lèveront leur propre alarme si un nom s'avère pris.",
+        "checking": "Vérification que les noms des tables de statistiques sont libres dans cette base...",
+        "collision_title": "La connexion fonctionne, mais des noms de tables entrent en conflit",
+        "collision": "Le schéma {schema} de cette base contient déjà une table {table} qui n'est pas une table des statistiques de trafic. Le journal fonctionnera, mais les statistiques de trafic ne pourront pas être enregistrées dans ce schéma tant que cette table n'est pas déplacée. Si les statistiques doivent utiliser cette connexion, choisissez un autre schéma.",
+        "stats_title": "Les noms des tables de statistiques sont pris dans cette base",
+        "stats": "Le schéma {schema} de cette base contient déjà une table {table} qui n'est pas une table des statistiques de trafic. Les statistiques ont besoin de ce nom et ne seront pas enregistrées dans ce schéma tant que vous ne la déplacez pas. Choisissez une connexion avec un autre schéma ou changez le schéma du pont du journal dans ses paramètres. Rien n'est modifié ni supprimé ici."
+      },
+      "node_version": {
+        "older": "{node} a refusé de répondre : il a la version {version}, et cette fonction exige au moins la {required}. Mettez à jour tous les nodes de cette instance.",
+        "newer": "{node} a refusé de répondre : il a la version plus récente {version}, et le node depuis lequel vous consultez a la {required}. Mettez à jour tous les nodes de cette instance."
+      }
     }
   },
   "composer": {

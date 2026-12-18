@@ -12,9 +12,11 @@
 //     verifies the certificate against (`verify-full`), or the `server_name`
 //     of the TLS settings.
 //   * With TLS the mode is `require`: the server must speak TLS, there is no
-//     fall back to plain text. Without TLS a `prod` node refuses to connect
-//     unless the administrator confirmed it (the same rule as every bridge:
-//     `dispatch/bus_bridge.rs`, `check_unencrypted_confirmed`).
+//     fall back to plain text. Without TLS no node connects, whatever its
+//     environment, unless the caller says the administrator allowed it
+//     (`allow_unencrypted`; the journal bridges keep that in their settings,
+//     `journal::PgSettings::allow_unencrypted`): the password of the role and
+//     the rows would cross the network in plain text.
 //   * SCRAM channel binding (SCRAM-SHA-256-PLUS) is on when the server offers
 //     it (`prefer`), or mandatory with `require_channel_binding`.
 //   * Every connect and every statement has a time limit (`lock_timeout` too,
@@ -56,7 +58,8 @@ pub struct PgConnectOptions {
     /// `None` means no encryption (see `allow_unencrypted`).
     pub tls: Option<TlsBuilt>,
     pub env: NodeEnvironment,
-    /// The administrator confirmed an unencrypted connection of a `prod` node.
+    /// The administrator allowed a connection without TLS; without it `tls`
+    /// must be set, on every node.
     pub allow_unencrypted: bool,
     pub application_name: String,
     /// The whole connect: TCP, TLS and login.
@@ -159,10 +162,10 @@ impl Drop for PgConnection {
 /// failures the one that tells most is returned: a refused login, then a
 /// configuration error, then a transient one.
 pub async fn connect(options: &PgConnectOptions) -> Result<PgConnection, DriverError> {
-    if options.tls.is_none() && options.env == NodeEnvironment::Prod && !options.allow_unencrypted {
+    if options.tls.is_none() && !options.allow_unencrypted {
         return Err(DriverError::config(
             "tls_required",
-            "a prod node connects to PostgreSQL over TLS only (set up TLS or confirm the unencrypted connection)",
+            "PostgreSQL is reached over TLS only (set up TLS or allow the connection without encryption)",
         ));
     }
     let candidates = net::candidates(&options.hosts, false)

@@ -115,6 +115,10 @@ pub const STEP_ADDRESS: &str = "address";
 pub const STEP_TLS: &str = "tls";
 pub const STEP_CONNECT: &str = "connect";
 pub const STEP_PLACES: &str = "places";
+/// A PostgreSQL journal: whether tables of its schema hold names the traffic
+/// statistics need (`BridgeDriver::names_taken`). A collision is no failure of
+/// the bridge: the step passes and says it (`names_taken`).
+pub const STEP_NAMES: &str = "names";
 
 /// One step of the test.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,8 +436,11 @@ async fn run_within(
                     let started = Instant::now();
                     let routes = probe_routes(config);
                     let probed = tokio::time::timeout(budget(), driver.probe(&routes)).await;
-                    driver.close().await;
                     steps.push(places_step(probed, started));
+                    let started = Instant::now();
+                    let taken = tokio::time::timeout(budget(), driver.names_taken()).await;
+                    driver.close().await;
+                    steps.extend(names_step(taken, config, started));
                     return steps;
                 }
                 Ok(Err(fault)) => {
@@ -505,6 +512,37 @@ fn connect_failure(
         detail.push(format!("code={}", e.code));
     }
     TestStep::failed(STEP_CONNECT, started, code, hint, detail.join(" "))
+}
+
+/// The `names` step from what the driver found (`None`: the driver has no
+/// place the statistics could share). The first name taken is said with its
+/// schema; a read that failed or took too long passes with `unknown`: the
+/// bridge itself works, and the statistics say it again when they start.
+fn names_step(
+    taken: Result<Option<Result<Vec<String>, DriverError>>, tokio::time::error::Elapsed>,
+    config: &BridgeConfig,
+    started: Instant,
+) -> Option<TestStep> {
+    let schema = super::journal::JournalSettings::parse(&config.endpoint, &config.auth)
+        .ok()
+        .and_then(|settings| settings.postgres)
+        .map(|pg| pg.schema)
+        .unwrap_or_default();
+    Some(match taken {
+        Ok(None) => return None,
+        Ok(Some(Ok(names))) => match names.first() {
+            None => TestStep::ok(STEP_NAMES, started, String::new()),
+            Some(table) => TestStep {
+                message_code: "names_taken",
+                ..TestStep::ok(
+                    STEP_NAMES,
+                    started,
+                    format!("schema={schema} table={table} count={}", names.len()),
+                )
+            },
+        },
+        Ok(Some(Err(_))) | Err(_) => TestStep::ok(STEP_NAMES, started, "unknown".to_string()),
+    })
 }
 
 /// The routes whose places the test looks at: the enabled ones only, so a

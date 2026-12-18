@@ -1015,6 +1015,13 @@ pub struct StatsNodeWire {
     pub node_label: String,
     #[serde(default)]
     pub reason: Option<String>,
+    /// With `reason` `refused`: the version of the statistics question the
+    /// node speaks, other than `required_version`, the one the node that
+    /// answers the GUI asks in. A build from before TB-08 does not say it.
+    #[serde(default)]
+    pub peer_version: Option<u32>,
+    #[serde(default)]
+    pub required_version: Option<u32>,
 }
 
 /// Something wrong with a node's sending of its statistics to the shared
@@ -3503,7 +3510,9 @@ mod tests {
             nodes_missing: vec![StatsNodeWire {
                 node_id: "b".to_string(),
                 node_label: "Server B".to_string(),
-                reason: Some("unreachable".to_string()),
+                reason: Some("refused".to_string()),
+                peer_version: Some(4),
+                required_version: Some(5),
             }],
         });
 

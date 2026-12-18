@@ -17,6 +17,14 @@
 // with the reason `unsupported`, the same way an old build is for any other
 // forwarded request), and a node that is not a member of the instance is left
 // out altogether.
+//
+// A node that refuses a question of another version than its own
+// (`cluster::answer`: `request_version`) names its version in the refusal
+// (TB-08 #11), so the console can say which node needs an update. It travels
+// in `ForwardError::numbers`, a field every build that has this frame already
+// reads with `#[serde(default)]` (TB-04, before the statistics frame came):
+// an older console ignores it and says "refused" as before, and the refusal
+// of an older node has no number, which a newer console reads the same way.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -48,6 +56,37 @@ pub(crate) fn refusal(reason: &str) -> StatsQueryReply {
             texts: vec![reason.to_string()],
             ..ForwardError::default()
         }),
+    }
+}
+
+/// The reason of a refusal of a question of another version, which names the
+/// version of this node in `numbers`.
+const REQUEST_VERSION: &str = "request_version";
+
+/// [`refusal`] of the statistics' own answer: one of a question of another
+/// version names the version this node speaks ([`cluster::WIRE_VERSION`]).
+fn stats_refusal(reason: &str) -> StatsQueryReply {
+    let mut reply = refusal(reason);
+    if reason == REQUEST_VERSION {
+        if let Some(error) = reply.error.as_mut() {
+            error.numbers = vec![u64::from(cluster::WIRE_VERSION)];
+        }
+    }
+    reply
+}
+
+/// What a refusal of a peer says: the version the peer speaks when it refused
+/// the question for being of another, the reason it gave otherwise.
+fn refused(error: Option<ForwardError>) -> PeerFailure {
+    let Some(error) = error else {
+        return PeerFailure::Refused("refused".to_string());
+    };
+    let reason = error.texts.into_iter().next();
+    match error.numbers.first().map(|n| u32::try_from(*n)) {
+        Some(Ok(version)) if reason.as_deref() == Some(REQUEST_VERSION) => {
+            PeerFailure::RefusedVersion(version)
+        }
+        _ => PeerFailure::Refused(reason.unwrap_or_else(|| "refused".to_string())),
     }
 }
 
@@ -178,11 +217,7 @@ impl PeerLink for MeshLink {
             Ok(StatsQueryReply {
                 reply: Some(reply), ..
             }) => Ok(reply.into_vec()),
-            Ok(StatsQueryReply { error, .. }) => Err(PeerFailure::Refused(
-                error
-                    .and_then(|e| e.texts.into_iter().next())
-                    .unwrap_or_else(|| "refused".to_string()),
-            )),
+            Ok(StatsQueryReply { error, .. }) => Err(refused(error)),
             Err(ForwardUnavailable::Unsupported | ForwardUnavailable::PeerCannotForward(_)) => {
                 Err(PeerFailure::Unsupported)
             }
@@ -237,7 +272,7 @@ impl BusService {
                     reason,
                     "traffic statistics: a peer's question was refused"
                 );
-                refusal(reason)
+                stats_refusal(reason)
             }
         }
     }
@@ -268,10 +303,7 @@ impl BusService {
             // the status is not the whole picture. Not kept for the next read.
             return PeerBridges {
                 snapshots: Vec::new(),
-                missing: vec![NodeMissing {
-                    node_id: String::new(),
-                    reason: "membership_unknown".to_string(),
-                }],
+                missing: vec![NodeMissing::new("", "membership_unknown")],
             };
         };
         let read = if peers.is_empty() {

@@ -37,6 +37,10 @@
 //   * nodes that open a schema of layout 1 at once all open it, and a
 //     partition a job attaches meanwhile moves with the table (round 5,
 //     important 6).
+//   * journals of two tables and the statistics that make one schema at once
+//     all open it, under the advisory lock of the schema, and the connection
+//     test of a journal names a table that takes a name of the statistics
+//     (TB-08 #22 and #2).
 //   The server cut off for two minutes is `traffic_stats_pg_chaos.rs`.
 //
 //   scripts/bus-bridge-gates.sh          (BRIDGE_PROTOCOLS=postgres BRIDGE_STAGES=tests)
@@ -1737,9 +1741,11 @@ async fn a_schema_a_test_build_left_is_refused_and_the_documented_reset_keeps_th
 /// or `traffic_minute`. A node of either mode and the script refuse the
 /// statistics (`stats_name_taken`, SQLSTATE TFS03): the message names the
 /// table, the hint says to keep the statistics in another schema or rename
-/// that table, never to reset. The journal keeps its messages, its view, its
-/// very table and partitions and its versions, and its bridge goes on
-/// logging; with another schema the statistics work beside it.
+/// that table, never to reset. The connection test of the journal's bridge
+/// names the same table first (TB-08 #2), so the console warns before the
+/// statistics are pointed at the schema. The journal keeps its messages, its
+/// view, its very table and partitions and its versions, and its bridge goes
+/// on logging; with another schema the statistics work beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
 async fn a_journal_under_a_name_of_the_statistics_keeps_it_and_they_go_to_another_schema() {
@@ -1811,6 +1817,12 @@ async fn a_journal_under_a_name_of_the_statistics_keeps_it_and_they_go_to_anothe
         let driver = PostgresDriver::open(&spec, settings, 30, true)
             .await
             .unwrap_or_else(|e| panic!("{table}: the journal opens: {e}"));
+        let taken = driver
+            .names_taken()
+            .await
+            .expect("a journal in PostgreSQL looks at the names")
+            .expect("the names are read");
+        assert_eq!(taken.first().map(String::as_str), Some(table), "{taken:?}");
         let sent = driver
             .send(
                 &pg::route(),
@@ -2661,4 +2673,92 @@ async fn a_partition_attached_while_the_schema_moves_moves_with_it() {
         &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
     )
     .await;
+}
+
+/// TB-08 #22: the journals of two tables and the statistics, opened at the
+/// same moment by two nodes each on a schema nobody made yet, all open it.
+/// Each makes the schema and `schema_version` under the advisory lock of the
+/// schema (`metrics::traffic::pg::lock_name`), so no `CREATE ... IF NOT
+/// EXISTS` meets another one half way (SQLSTATE 23505). The real tables of the
+/// statistics beside a journal are not names taken from them (TB-08 #2).
+/// Eight rounds, a new schema each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn journals_and_statistics_that_make_one_schema_at_once_all_open_it() {
+    let addr = pg::server_addr();
+    let admin = pg::admin().await;
+    // The layouts a schema records when the statistics make it alone.
+    let alone = pg::unique_schema();
+    opened(addr, &alone, true)
+        .await
+        .expect("the statistics alone");
+    let expected = layouts(&admin, &alone).await;
+    pg::exec(
+        &admin,
+        &format!("DROP SCHEMA IF EXISTS \"{alone}\" CASCADE"),
+    )
+    .await;
+    for round in 0..8 {
+        let schema = pg::unique_schema();
+        let journals: Vec<_> = ["message_log", "audit_log", "message_log", "audit_log"]
+            .into_iter()
+            .map(|table| {
+                let spec = pg::spec(addr, &schema, table, 30);
+                tokio::spawn(async move {
+                    let settings = pg::settings_of(&spec).postgres.expect("postgres settings");
+                    PostgresDriver::open(&spec, settings, 30, true)
+                        .await
+                        .map_err(|e| format!("{table}: {e}"))
+                })
+            })
+            .collect();
+        let statistics: Vec<_> = (0..2)
+            .map(|_| {
+                let schema = schema.clone();
+                tokio::spawn(async move { opened(addr, &schema, true).await.map(|_| ()) })
+            })
+            .collect();
+        let mut drivers = Vec::new();
+        for journal in journals {
+            drivers.push(
+                journal
+                    .await
+                    .unwrap()
+                    .unwrap_or_else(|e| panic!("round {round}: a journal: {e}")),
+            );
+        }
+        for open in statistics {
+            open.await
+                .unwrap()
+                .unwrap_or_else(|e| panic!("round {round}: the statistics: {e}"));
+        }
+        assert_eq!(layouts(&admin, &schema).await, expected, "round {round}");
+        for table in ["message_log", "audit_log", "traffic_minute", "traffic_hour"] {
+            assert_eq!(
+                relkind(&admin, &schema, table).await.as_deref(),
+                Some("p"),
+                "round {round}: {table}"
+            );
+        }
+        let journal_versions = pg::scalar(
+            &admin,
+            &format!("SELECT count(*) FROM \"{schema}\".schema_version WHERE version > 0"),
+        )
+        .await;
+        assert!(journal_versions > 0, "round {round}: the journal's version");
+        let taken = drivers[0]
+            .names_taken()
+            .await
+            .expect("looked at")
+            .expect("read");
+        assert!(taken.is_empty(), "round {round}: {taken:?}");
+        for driver in drivers {
+            driver.close().await;
+        }
+        pg::exec(
+            &admin,
+            &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
+        )
+        .await;
+    }
 }

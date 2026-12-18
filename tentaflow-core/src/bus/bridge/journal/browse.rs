@@ -464,7 +464,7 @@ impl PgBrowser {
         let mut options = crate::pg::PgConnectOptions::new(resolved, pg.database, pg.user, env);
         options.password = password;
         options.tls = built;
-        options.allow_unencrypted = config.confirmed_unencrypted();
+        options.allow_unencrypted = pg.allow_unencrypted;
         // The role of the bridge may write; this session never does.
         options.read_only = true;
         options.application_name = "tentaflow-bus-log-browser".to_string();
