@@ -247,8 +247,7 @@ impl EpochTable {
                 }
                 // v0.6.0-beta wrote an epoch twice when its records went on
                 // under a replaced claim (`with_record`). Refusing the file
-                // would read the whole log as epoch 0 and let an older log
-                // win an election over it.
+                // would keep the partition closed after an upgrade.
                 if epoch == prev_epoch {
                     continue;
                 }

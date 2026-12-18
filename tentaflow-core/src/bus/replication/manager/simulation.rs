@@ -1574,7 +1574,7 @@ fn run_seeds(first: u64, count: u64) {
 /// the epoch of the first, or when a log is cut after its epoch table.
 #[test]
 fn no_seed_loses_an_acknowledged_write_or_leaves_a_healthy_cluster_stuck() {
-    run_seeds(1, 1_000);
+    run_seeds(1, 1_500);
 }
 
 /// What makes a failing seed worth printing.
