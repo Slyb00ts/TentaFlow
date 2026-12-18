@@ -755,14 +755,44 @@ fn map_repl_error(e: ReplError) -> ProtocolError {
         ReplError::ReplicaAddTooMany {
             topic,
             partition,
-            holding,
             max_copies,
         } => ProtocolError::new(
             ProtocolErrorCode::Conflict,
             format!(
-                "bus.replica_add_too_many: only {holding} copies of '{topic}'/{partition} hold \
-                 every acknowledged record, so it can have at most {max_copies} copies now; add \
-                 the rest once the copies have caught up"
+                "bus.replica_add_too_many: copies of '{topic}'/{partition} are added one at a \
+                 time, so it can have at most {max_copies} copies now"
+            ),
+        ),
+        ReplError::ReplicaAddCopiesNotReady {
+            topic,
+            partition,
+            ready,
+            needed,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_copies_not_ready: only {ready} of the {needed} present copies \
+                 of '{topic}'/{partition} needed to add one are reachable and caught up; nothing \
+                 was changed, bring them back and try again"
+            ),
+        ),
+        ReplError::ReplicaAddNodeOutdated {
+            topic,
+            partition,
+            node_id,
+        } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_node_outdated: '{node_id}' holds a copy of \
+                 '{topic}'/{partition} and runs a version that cannot take part in changing the \
+                 copies; upgrade it first"
+            ),
+        ),
+        ReplError::ReplicaAddUnconfirmed { topic, partition } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "bus.replica_add_unconfirmed: adding a copy of '{topic}'/{partition} was not \
+                 confirmed; refresh and check its copies before trying again"
             ),
         ),
         ReplError::Internal(msg) => {

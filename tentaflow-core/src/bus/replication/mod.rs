@@ -37,6 +37,7 @@ pub mod leader;
 pub mod manager;
 pub mod metrics;
 pub mod router;
+pub mod set_change;
 pub mod stats_forward;
 #[cfg(test)]
 pub(crate) mod test_support;

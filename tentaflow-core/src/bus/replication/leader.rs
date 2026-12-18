@@ -1532,6 +1532,8 @@ pub(crate) fn frame_kind_name(frame: &ReplFrame) -> &'static str {
         ReplFrame::CommitForwardReply(_) => "CommitForwardReply",
         ReplFrame::StatsQuery(_) => "StatsQuery",
         ReplFrame::StatsQueryReply(_) => "StatsQueryReply",
+        ReplFrame::SetChange(_) => "SetChange",
+        ReplFrame::SetChangeReply(_) => "SetChangeReply",
     }
 }
 
@@ -2109,6 +2111,7 @@ fn cut_barrier_query(leader: &PartitionLeader) -> ReplLeoQuery {
         isr_shrink_generation: 0,
         isr_shrink_seq: 0,
         leaving_epoch: None,
+        candidate_set: None,
     }
 }
 
@@ -2396,6 +2399,7 @@ mod tests {
             instance_unhosted: false,
             log_known: true,
             isr_shrink_acked: false,
+            withheld: false,
         }
     }
 

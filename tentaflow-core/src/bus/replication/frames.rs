@@ -33,6 +33,9 @@ use serde::{Deserialize, Serialize};
 use tentaflow_protocol::environment::NodeEnvironment;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::assignment::PartitionAssignment;
+use super::set_change::SetChange;
+
 /// Upper bound on one frame's total wire size (kind byte + both
 /// length-prefixed sections). PLAN-M2 §1b's own number: generous for a
 /// control frame (Hello/Ack/Heartbeat/…, all well under 1 KiB even with
@@ -60,6 +63,8 @@ const KIND_COMMIT_FORWARD: u8 = 15;
 const KIND_COMMIT_FORWARD_REPLY: u8 = 16;
 const KIND_STATS_QUERY: u8 = 17;
 const KIND_STATS_QUERY_REPLY: u8 = 18;
+const KIND_SET_CHANGE: u8 = 19;
+const KIND_SET_CHANGE_REPLY: u8 = 20;
 
 /// `ReplHello::bus_features` / `ReplHelloAck::bus_features` bit: this node
 /// accepts `ReplFrame::ProduceForward` on a fresh stream and answers with
@@ -127,6 +132,13 @@ pub const BUS_FEATURE_STATS_QUERY: u32 = 1 << 7;
 /// a browsing console nor reachable by an explicit forward of the browse.
 pub const BUS_FEATURE_JOURNAL_BROWSE: u32 = 1 << 8;
 
+/// `bus_features` bit: this node accepts `ReplFrame::SetChange` on a fresh
+/// stream, answers with `SetChangeReply`, and keeps what it agreed to
+/// (`set_change::SetChange`): it no longer votes, leads or acknowledges under
+/// the replica set it agreed to leave. A node without it cannot leave an old
+/// set, so a leader changes no set such a node belongs to.
+pub const BUS_FEATURE_SET_CHANGE: u32 = 1 << 9;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -164,7 +176,8 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_STREAM_SEQ
     | BUS_FEATURE_MESSAGE_LOG
     | BUS_FEATURE_STATS_QUERY
-    | BUS_FEATURE_JOURNAL_BROWSE;
+    | BUS_FEATURE_JOURNAL_BROWSE
+    | BUS_FEATURE_SET_CHANGE;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -608,6 +621,19 @@ pub struct ReplLeoQuery {
     /// `ReplLeoReply::isr_shrink_acked`. Appended.
     #[serde(default)]
     pub leaving_epoch: Option<u32>,
+    /// The replica set the candidate stands on. A replier that agreed to
+    /// leave it, or holds the row of a later set, withholds its vote
+    /// (`ReplLeoReply::withheld`). Appended: `None` from a peer that predates
+    /// it, and in a query that asks for no vote.
+    #[serde(default)]
+    pub candidate_set: Option<ReplicaSetRef>,
+}
+
+/// A replica set and the epoch of the row it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaSetRef {
+    pub epoch: u32,
+    pub replicas: Vec<String>,
 }
 
 /// Everything after `in_isr` is appended. A peer on an older build omits it
@@ -703,6 +729,39 @@ pub struct ReplLeoReply {
     /// `false` from a peer that predates it.
     #[serde(default)]
     pub isr_shrink_acked: bool,
+    /// The candidate stands on a replica set the replier has left
+    /// (`ReplLeoQuery::candidate_set`): it promised nothing and its answer
+    /// must not count toward a vote. Appended: `false` from a peer that
+    /// predates it.
+    #[serde(default)]
+    pub withheld: bool,
+}
+
+/// The leader of a partition, or a copy completing its change, asks a copy of
+/// the old replica set to leave that set for the one in `change`: the first
+/// frame of a fresh stream. `set_change.rs` states what an agreement means.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplSetChange {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub change: SetChange,
+}
+
+/// The answer to `ReplSetChange`: one of `agreed`, `placed` and `refused`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplSetChangeReply {
+    /// The replier left the old set for exactly this change, durably.
+    pub agreed: bool,
+    /// The row the replier already runs when it is not older than the one the
+    /// change would publish: the question is settled.
+    pub placed: Option<PartitionAssignment>,
+    /// Why it did not agree, for the log of the node that asked.
+    pub refused: Option<String>,
+    /// A refusal that stands: the replier gave the epoch of the change to a
+    /// candidate, durably, so it can never agree to it.
+    pub never: bool,
 }
 
 /// K-M2-5: consumer-group offset/attempts/discard state, replicated
@@ -1077,6 +1136,8 @@ pub enum ReplFrame {
     CommitForwardReply(CommitForwardReply),
     StatsQuery(StatsQueryForward),
     StatsQueryReply(StatsQueryReply),
+    SetChange(ReplSetChange),
+    SetChangeReply(ReplSetChangeReply),
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
@@ -1133,6 +1194,8 @@ fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecErro
         ReplFrame::CommitForwardReply(v) => (KIND_COMMIT_FORWARD_REPLY, encode_cbor(v)?, &[][..]),
         ReplFrame::StatsQuery(v) => (KIND_STATS_QUERY, encode_cbor(v)?, &[][..]),
         ReplFrame::StatsQueryReply(v) => (KIND_STATS_QUERY_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::SetChange(v) => (KIND_SET_CHANGE, encode_cbor(v)?, &[][..]),
+        ReplFrame::SetChangeReply(v) => (KIND_SET_CHANGE_REPLY, encode_cbor(v)?, &[][..]),
     })
 }
 
@@ -1206,6 +1269,8 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
         KIND_COMMIT_FORWARD_REPLY => ReplFrame::CommitForwardReply(decode_cbor(cbor)?),
         KIND_STATS_QUERY => ReplFrame::StatsQuery(decode_cbor(cbor)?),
         KIND_STATS_QUERY_REPLY => ReplFrame::StatsQueryReply(decode_cbor(cbor)?),
+        KIND_SET_CHANGE => ReplFrame::SetChange(decode_cbor(cbor)?),
+        KIND_SET_CHANGE_REPLY => ReplFrame::SetChangeReply(decode_cbor(cbor)?),
         other => return Err(ReplCodecError::UnknownKind(other)),
     })
 }
@@ -1630,9 +1695,11 @@ mod tests {
         assert_eq!(KIND_COMMIT_FORWARD_REPLY, 16);
         assert_eq!(KIND_STATS_QUERY, 17);
         assert_eq!(KIND_STATS_QUERY_REPLY, 18);
+        assert_eq!(KIND_SET_CHANGE, 19);
+        assert_eq!(KIND_SET_CHANGE_REPLY, 20);
         assert!(matches!(
-            decode_frame(19, &[], Bytes::new()),
-            Err(ReplCodecError::UnknownKind(19))
+            decode_frame(21, &[], Bytes::new()),
+            Err(ReplCodecError::UnknownKind(21))
         ));
     }
 
@@ -1768,6 +1835,10 @@ mod tests {
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: Some(ReplicaSetRef {
+                epoch: 9,
+                replicas: vec!["A".to_string(), "B".to_string()],
+            }),
         });
         assert_eq!(roundtrip(lq.clone()).await, lq);
 
@@ -1787,8 +1858,53 @@ mod tests {
             log_known: false,
             isr_shrink_acked: false,
             bus_features: 0,
+            withheld: true,
         });
         assert_eq!(roundtrip(lr.clone()).await, lr);
+
+        let row = PartitionAssignment {
+            instance_id: "tentabus-00000001".to_string(),
+            org_id: "org".to_string(),
+            topic: "orders".to_string(),
+            partition: 0,
+            leader_node_id: "A".to_string(),
+            replicas: vec!["A".to_string(), "B".to_string()],
+            isr: vec!["A".to_string()],
+            leader_epoch: 64,
+            updated_at_ms: 1,
+            topic_generation: 2,
+            epoch_slots: [("A".to_string(), 0), ("B".to_string(), 1)].into(),
+        };
+        let sc = ReplFrame::SetChange(ReplSetChange {
+            instance_id: "tentabus-00000001".to_string(),
+            environment: NodeEnvironment::Prod,
+            change: SetChange {
+                base_epoch: 3,
+                base_replicas: vec!["A".to_string()],
+                log_epoch: 3,
+                log_end: 17,
+                row: row.clone(),
+            },
+        });
+        assert_eq!(roundtrip(sc.clone()).await, sc);
+        for reply in [
+            ReplSetChangeReply {
+                agreed: true,
+                ..Default::default()
+            },
+            ReplSetChangeReply {
+                placed: Some(row),
+                ..Default::default()
+            },
+            ReplSetChangeReply {
+                refused: Some("promised".to_string()),
+                never: true,
+                ..Default::default()
+            },
+        ] {
+            let frame = ReplFrame::SetChangeReply(reply);
+            assert_eq!(roundtrip(frame.clone()).await, frame);
+        }
 
         let off = ReplFrame::Offsets(ReplOffsets {
             leader_epoch: 7,

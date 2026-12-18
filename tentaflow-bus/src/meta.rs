@@ -126,20 +126,23 @@ impl PartitionMeta {
 /// Writes `meta` to `dir`'s `partition.meta`, atomically (tmp file, fsync,
 /// rename, directory fsync). Overwrites whatever was there before.
 pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
-    let tmp = tmp_path(dir);
-    let final_path = meta_path(dir);
+    replace_file(dir, &tmp_path(dir), &meta_path(dir), &meta.encode())
+}
+
+/// Replaces `final_path` in `dir` with `bytes`, durable once this returns: a
+/// crash leaves either the old content or the new, never a mix.
+fn replace_file(dir: &Path, tmp: &Path, final_path: &Path, bytes: &[u8]) -> Result<()> {
     {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
-            .open(&tmp)
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.write_all(&meta.encode())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.sync_all().map_err(|e| BusError::io(&tmp, e))?;
+            .open(tmp)
+            .map_err(|e| BusError::io(tmp, e))?;
+        f.write_all(bytes).map_err(|e| BusError::io(tmp, e))?;
+        f.sync_all().map_err(|e| BusError::io(tmp, e))?;
     }
-    std::fs::rename(&tmp, &final_path).map_err(|e| BusError::io(&final_path, e))?;
+    std::fs::rename(tmp, final_path).map_err(|e| BusError::io(final_path, e))?;
     // fsync the directory so the rename itself (the new/replaced directory
     // entry) is durable - `segment::fsync_dir`'s exact reasoning, applied
     // here to this sidecar file's rename instead of a segment roll.
@@ -147,6 +150,53 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
         .and_then(|f| f.sync_all())
         .map_err(|e| BusError::io(dir, e))?;
     Ok(())
+}
+
+/// The replica-set change this copy agreed to
+/// (`Partition::store_set_change`): `[u32 crc32c][payload]`, the payload
+/// opaque to the engine.
+pub fn set_change_path(dir: &Path) -> PathBuf {
+    dir.join("set-change")
+}
+
+/// Writes `payload` as `dir`'s `set-change`, with the same discipline as
+/// `write_meta`.
+pub(crate) fn write_set_change(dir: &Path, payload: &[u8]) -> Result<()> {
+    let mut bytes = crc32c::crc32c(payload).to_le_bytes().to_vec();
+    bytes.extend_from_slice(payload);
+    replace_file(
+        dir,
+        &dir.join("set-change.tmp"),
+        &set_change_path(dir),
+        &bytes,
+    )
+}
+
+/// Reads what `write_set_change` stored in `dir`; `None` when this copy never
+/// agreed to a change. Unlike `read_meta` a file that is there and cannot be
+/// read is an error, never "missing": what it records is a promise, and a
+/// copy that forgets one may vote or lead where it must not.
+pub fn read_set_change(dir: &Path) -> Result<Option<Vec<u8>>> {
+    let path = set_change_path(dir);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(BusError::io(&path, e)),
+    };
+    let damaged = || {
+        BusError::io(
+            &path,
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the checksum does not match",
+            ),
+        )
+    };
+    let (crc, payload) = bytes.split_at_checked(4).ok_or_else(damaged)?;
+    if crc != crc32c::crc32c(payload).to_le_bytes() {
+        return Err(damaged());
+    }
+    Ok(Some(payload.to_vec()))
 }
 
 /// Reads `dir`'s `partition.meta`. Returns `None` for a missing file (the
@@ -235,5 +285,25 @@ mod tests {
             Some((42, 7, 100))
         );
         assert_eq!(&meta.encode()[..V1_LEN], &v1_bytes(42, 7, 100)[..]);
+    }
+
+    #[test]
+    fn a_stored_set_change_reads_back_and_a_damaged_one_is_an_error() {
+        let dir = crate::test_support::temp_dir("set-change");
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+        write_set_change(&dir, b"first").unwrap();
+        write_set_change(&dir, b"second").unwrap();
+        assert_eq!(
+            read_set_change(&dir).unwrap().as_deref(),
+            Some(&b"second"[..])
+        );
+
+        let path = set_change_path(&dir);
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(read_set_change(&dir).is_err());
+        std::fs::write(&path, b"ab").unwrap();
+        assert!(read_set_change(&dir).is_err());
     }
 }

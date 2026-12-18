@@ -94,6 +94,15 @@ pub fn copies_every_majority_meets(replication_factor: usize) -> usize {
     replication_factor - replication_factor / 2
 }
 
+/// How many copies of a set of `replication_factor` must agree to leave it
+/// before the next set may act (`set_change::SetChange`). A majority: it meets
+/// every group that could still elect a leader or acknowledge a write on the
+/// old set (`availability_quorum`, at RF 2 each copy by itself, so both are
+/// asked), and two different changes of one set can never both gather it.
+pub fn agreements_to_leave(replication_factor: usize) -> usize {
+    min_isr_required(replication_factor)
+}
+
 /// The smallest group of replicas that may act for a partition without the
 /// rest: elect a leader (`TooFewReplies`, `admitted_by_quorum`), keep one
 /// leading (`PartitionLeader::has_quorum_lease`), and accept an
@@ -506,6 +515,10 @@ pub enum PromotionEvent {
         /// that predates them is counted as before in a vote, since it
         /// could not have promised anything; see the CHANGELOG upgrade note.
         promises: bool,
+        /// The replier has left the replica set this candidate stands on
+        /// (`ReplLeoReply::withheld`): its answer counts neither in the
+        /// pre-vote nor in the vote.
+        withheld: bool,
     },
     /// A previously-scheduled deadline elapsed (or a poll tick fired before
     /// it - `step` re-checks `now` against the state's own deadline either
@@ -613,6 +626,7 @@ impl PromotionState {
                     can_stand,
                     promised,
                     promises,
+                    withheld,
                 },
             ) => {
                 // Epochs are unique per leader (`epoch_for`), so a promise
@@ -630,7 +644,7 @@ impl PromotionState {
                 // partition yet, a verdict that changed while it answered)
                 // may still follow a leader of an earlier term, which could
                 // then commit through it past the log it reported here.
-                let unbound = vote && promises && promised != Some(epoch);
+                let unbound = withheld || (vote && promises && promised != Some(epoch));
                 // Recorded regardless of the replying node's own `in_isr`
                 // self-report: candidacy safety comes entirely from
                 // `choose_candidate` filtering against THIS node's own
@@ -947,6 +961,29 @@ mod tests {
         }
     }
 
+    /// The copies that agreed to leave a set are in every group that could
+    /// still act for it, and in every other group of that size; no smaller
+    /// number does both. And what the new set needs of the old log is met too:
+    /// its elections hear a copy of it.
+    #[test]
+    fn the_copies_that_left_a_set_meet_every_group_that_could_act_for_it() {
+        for rf in 1..=7usize {
+            let left = agreements_to_leave(rf);
+            assert!(left <= rf, "rf={rf}");
+            assert!(left + availability_quorum(rf) > rf, "rf={rf}");
+            assert!(left + min_isr_required(rf) > rf, "rf={rf}");
+            assert!(2 * left > rf && 2 * (left - 1) <= rf, "rf={rf}");
+            let holders = copies_every_majority_meets(rf + 1);
+            assert!(
+                holders + availability_quorum(rf + 1) > rf || rf < 2,
+                "rf={rf}"
+            );
+        }
+        assert_eq!(agreements_to_leave(2), 2);
+        assert_eq!(agreements_to_leave(3), 2);
+        assert_eq!(agreements_to_leave(4), 3);
+    }
+
     /// Every majority of a set meets that many copies, and one fewer is not
     /// enough: some majority avoids them all.
     #[test]
@@ -1053,6 +1090,7 @@ mod tests {
             can_stand: true,
             promised: None,
             promises: true,
+            withheld: false,
         });
         assert!(actions.is_empty());
 
@@ -1135,6 +1173,7 @@ mod tests {
             can_stand: false,
             promised: None,
             promises: true,
+            withheld: false,
         });
         let (state, actions) = state.step(PromotionEvent::Timeout {
             now: t0 + LEO_QUERY_TIMEOUT,

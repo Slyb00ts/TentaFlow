@@ -66,7 +66,7 @@ use crate::bus::replication::forward::{self, ForwardUnavailable, ForwardedPublis
 use crate::bus::replication::frames::{
     self, CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ForwardError,
     ProduceForward, ProduceForwardReply, ReplFrame, ReplHello, ReplHelloAck, ReplLeoQuery,
-    ReplLeoReply, ReplReject, StatsQueryForward, StatsQueryReply, TransferForward,
+    ReplLeoReply, ReplReject, ReplicaSetRef, StatsQueryForward, StatsQueryReply, TransferForward,
     TransferForwardReply,
 };
 use crate::bus::replication::stats_forward;
@@ -77,6 +77,11 @@ use crate::bus::{
 };
 use crate::mesh::iroh_manager::{IrohMeshEvent, IrohMeshManager};
 use crate::sync::ledger::{OperationId, SyncLedgerStore};
+
+mod set_change;
+
+use crate::bus::replication::set_change::SetChange;
+use set_change::Agreed;
 
 /// `(org_id, topic, partition)` - the registry's key everywhere in this
 /// file.
@@ -691,6 +696,32 @@ pub trait FollowerRunnerFactory: Send + Sync {
         assignment: &PartitionAssignment,
         epoch: u32,
     ) -> Result<u32, ReplError>;
+    /// Raises the local partition's recognized epoch to `epoch` for a change
+    /// of the replica set, durably like `fence_to_epoch`, and returns the log
+    /// read after it: no write of an earlier term lands behind that read.
+    /// `None` when the partition had recognized `epoch` or a later one
+    /// already: that epoch may have been given to a candidate, and it is given
+    /// once. Blocking; called on the blocking pool.
+    fn fence_for_change(
+        &self,
+        assignment: &PartitionAssignment,
+        epoch: u32,
+    ) -> Result<Option<LogPosition>, ReplError>;
+    /// Stores the replica-set change this copy agreed to beside its log
+    /// (`Partition::store_set_change`), in place of any earlier one; an empty
+    /// record takes it back. Durable once this returns. Blocking.
+    fn store_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+        record: &[u8],
+    ) -> Result<(), ReplError>;
+    /// What `store_set_change` stored last for the assignment's partition,
+    /// `None` when there is nothing. An error means there is a record that
+    /// cannot be read, never that there is none. Blocking.
+    fn load_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+    ) -> Result<Option<Vec<u8>>, ReplError>;
     /// The widest random delay before this node stands for a partition -
     /// drawn afresh when its lease expires and after it loses to a newer
     /// promise (`PartitionEntry::stand_after`). Small against the lease: it
@@ -710,6 +741,9 @@ enum Promise {
     /// has moved on from the row the candidacy stood on, which makes a
     /// candidacy of this node moot (`ReplicationManager::promise_term`).
     LeaderLive,
+    /// Refused: the candidate stands on a replica set this node has left
+    /// (`PartitionEntry::withholds_vote`).
+    Withheld,
     /// The partition could not record it.
     Failed,
 }
@@ -767,7 +801,17 @@ pub trait ReplAudit: Send + Sync {
 // ===== Registry entry =======================================================
 
 struct PartitionEntry {
+    /// Set through `place` only, except where a step-down raises its epoch to
+    /// the one it lost to.
     assignment: PartitionAssignment,
+    /// The epoch of the row (or accepted `Hello`) `assignment.replicas` came
+    /// from. `assignment.leader_epoch` runs ahead of it after a step-down
+    /// (`step_down_stale`), and a set must never look newer than it is.
+    set_epoch: u32,
+    /// The change of the replica set this copy agreed to last
+    /// (`set_change.rs`). Kept once its row has arrived, which is what
+    /// `left_below` tells.
+    agreed: Option<Agreed>,
     role: LocalRole,
     /// `Arc`, not `Box`: `await_acks` clones the handle out of the registry
     /// and blocks on the clone, so no DashMap shard guard is held for a
@@ -1049,6 +1093,11 @@ pub struct ReplicationManager {
     elections: Arc<dashmap::DashSet<PartitionKey>>,
     /// Partitions whose step-down from a stale leadership is running in a task.
     stepping_down: Arc<dashmap::DashSet<PartitionKey>>,
+    /// Partitions whose leader is carrying out a change of the replica set
+    /// (`add_replicas`). The copies that agreed refuse it as stale and stop
+    /// acknowledging, which is the change working and no reason to step down;
+    /// its writes are closed all the while.
+    changing_set: dashmap::DashSet<PartitionKey>,
     election_slots: Arc<tokio::sync::Semaphore>,
     transport: Arc<dyn Transport>,
     ledger: Arc<dyn LedgerAdmission>,
@@ -1399,6 +1448,7 @@ impl ReplicationManager {
             started_at: process_started_at(),
             elections: Arc::new(dashmap::DashSet::new()),
             stepping_down: Arc::new(dashmap::DashSet::new()),
+            changing_set: dashmap::DashSet::new(),
             election_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_ELECTIONS)),
             majority_await_timeout: config.majority_await_timeout,
             shutdown: CancellationToken::new(),
@@ -1534,6 +1584,9 @@ impl ReplicationManager {
             }
             Ok(ReplFrame::StatsQuery(request)) => {
                 self.accept_stats_query(&remote_hex, request, send).await;
+            }
+            Ok(ReplFrame::SetChange(request)) => {
+                self.accept_set_change(&remote_hex, request, send).await;
             }
             _ => return,
         }
@@ -1855,8 +1908,15 @@ impl ReplicationManager {
         // Judged here and again when the reply is built; a leader that turns
         // up in between only finds its next append refused, which is the
         // promise doing its job.
+        //
+        // Nor to a candidate that stands on a replica set this node has left:
+        // a vote for it could elect a leader beside the one of the next set.
+        let asks_for_vote = query.candidate_epoch.is_some() || query.candidate_set.is_some();
+        let withheld = |entry: &PartitionEntry| {
+            asks_for_vote && entry.withholds_vote(candidate, query.candidate_set.as_ref())
+        };
         let promise_target = query.candidate_epoch.filter(|_| serving).and_then(|epoch| {
-            let entry = self.registry.get(&key)?;
+            let entry = self.registry.get(&key).filter(|entry| !withheld(entry))?;
             let (leading, leader_alive) = match entry.role {
                 LocalRole::Leader => (
                     entry
@@ -1886,6 +1946,7 @@ impl ReplicationManager {
                 instance_unhosted: false,
                 log_known: false,
                 isr_shrink_acked: false,
+                withheld: false,
             };
             election_deferral(&seen, query.known_epoch)
                 .is_none()
@@ -1893,11 +1954,15 @@ impl ReplicationManager {
         });
         let promised = match promise_target {
             Some((epoch, assignment)) => {
-                match self.promise_term(&key, &assignment, epoch, candidate).await {
+                let set = query.candidate_set.as_ref();
+                match self
+                    .promise_term(&key, &assignment, epoch, candidate, set)
+                    .await
+                {
                     Promise::Made(recognized) => Some(recognized),
                     // (`LeaderLive` is only ever the answer to this node's own
                     // candidacy.)
-                    Promise::Declined | Promise::LeaderLive => None,
+                    Promise::Declined | Promise::Withheld | Promise::LeaderLive => None,
                     // Asked for a promise it cannot make durable: no answer
                     // at all rather than one that looks like a vote.
                     Promise::Failed => return,
@@ -1921,6 +1986,7 @@ impl ReplicationManager {
             instance_unhosted: false,
             log_known: false,
             isr_shrink_acked: false,
+            withheld: false,
         };
         // Read from the local log outside the registry guard: that opens
         // the partition, which may touch the disk.
@@ -1949,6 +2015,7 @@ impl ReplicationManager {
                         // Reported to every candidate, pre-vote included: a
                         // candidacy below it would only be refused here.
                         promised_epoch: (entry.promised_epoch > 0).then_some(entry.promised_epoch),
+                        withheld: withheld(&entry),
                         ..zeros
                     };
                     match entry.role {
@@ -2129,6 +2196,7 @@ impl ReplicationManager {
                     isr_shrink_generation: generation,
                     isr_shrink_seq: 0,
                     leaving_epoch: Some(epoch),
+                    candidate_set: None,
                 });
                 // Asked again while the leader answers with an epoch below the
                 // notice's (a new leader that has not applied its row yet), and
@@ -2389,7 +2457,7 @@ impl ReplicationManager {
                 // adopt the peer's view so the accept below sees a
                 // `Follower` entry at the peer's epoch.
                 fenced = entry.leader.take();
-                entry.assignment = PartitionAssignment {
+                let claimed = PartitionAssignment {
                     leader_node_id: hello.leader_node_id.clone(),
                     leader_epoch: hello.leader_epoch,
                     // The Hello carries no ISR of its own; the full replica
@@ -2405,6 +2473,7 @@ impl ReplicationManager {
                     epoch_slots: entry.assignment.resolved_epoch_slots(),
                     ..entry.assignment.clone()
                 };
+                entry.place(claimed);
                 entry.role = LocalRole::Follower;
                 entry.leader_heard = false;
                 entry.leadership = self.next_leadership();
@@ -2499,7 +2568,7 @@ impl ReplicationManager {
                 // the middle of the leader's writes. Adopted, that row is a
                 // metadata update.
                 if claim_outranks(hello.leader_epoch, &hello.leader_node_id, &entry.assignment) {
-                    entry.assignment = PartitionAssignment {
+                    let claimed = PartitionAssignment {
                         leader_node_id: hello.leader_node_id.clone(),
                         leader_epoch: hello.leader_epoch,
                         isr: hello.replicas.clone(),
@@ -2508,6 +2577,7 @@ impl ReplicationManager {
                         epoch_slots: entry.assignment.resolved_epoch_slots(),
                         ..entry.assignment.clone()
                     };
+                    entry.place(claimed);
                 }
                 entry.unfollowed_since = Instant::now();
                 entry.leader_heard = true;
@@ -2756,11 +2826,23 @@ impl ReplicationManager {
             }
         }
         let is_replica = assignment.replicas.iter().any(|r| r == &self.local_node_id);
+        // The first row this process sees of the partition: what this copy
+        // agreed to before the restart still holds.
+        let held = self.registry.get(&key).map(|e| e.agreed.clone());
+        let agreed = match held {
+            Some(agreed) => agreed,
+            None if is_replica => self.load_agreed(&assignment).await,
+            None => None,
+        };
         let abdicated = self
             .registry
             .get(&key)
             .and_then(|e| e.abdicated_epoch)
-            .is_some_and(|epoch| assignment.leader_epoch <= epoch);
+            .is_some_and(|epoch| assignment.leader_epoch <= epoch)
+            // Nor by a row of the set this node agreed to leave.
+            || agreed
+                .as_ref()
+                .is_some_and(|agreed| assignment.leader_epoch < agreed.epoch());
         let new_role = if !is_replica {
             LocalRole::NotReplica
         } else if assignment.leader_node_id == self.local_node_id && !abdicated {
@@ -2816,7 +2898,7 @@ impl ReplicationManager {
                 // later edit hold both guards on the same shard and deadlock.
                 if let Some(mut e) = self.registry.get_mut(&key) {
                     if !assignment_superseded(&assignment, &e.assignment) {
-                        e.assignment = assignment;
+                        e.place(assignment);
                     }
                 }
                 self.notify_assignments_changed();
@@ -2861,7 +2943,7 @@ impl ReplicationManager {
             old_leader = e.leader.take();
             old_follower = e.follower.take();
             e.unfollowed_since = Instant::now();
-            e.assignment = assignment.clone();
+            e.place(assignment.clone());
             if new_role != LocalRole::Leader {
                 e.leadership = self.next_leadership();
             }
@@ -2905,18 +2987,20 @@ impl ReplicationManager {
                 // fences it (`open_gate`).
                 let gated = previous.is_none() && self.holds_records(&assignment).await;
                 match self.leader_factory.spawn_deferred(&assignment, Vec::new()) {
-                    Ok(handle) => match self.attach_leader(&key, &assignment, handle, !gated) {
-                        Ok(serving) if gated => self.spawn_write_gate(key.clone(), serving),
-                        Ok(serving) => serving.claim_term(),
-                        // Either a handle another task attached while this
-                        // one was blocked, or - when the entry has since
-                        // moved on - the handle just spawned here. Stopping
-                        // it is not optional: neither `GlueLeaderHandle` nor
-                        // `GlueFollowerRunner` implements `Drop`, so a
-                        // handle that is merely dropped leaves its feeder
-                        // tasks running and still writing to the partition.
-                        Err(orphan) => orphan.stop(),
-                    },
+                    Ok(handle) => {
+                        match self.attach_leader(&key, &assignment, handle, !gated, agreed) {
+                            Ok(serving) if gated => self.spawn_write_gate(key.clone(), serving),
+                            Ok(serving) => serving.claim_term(),
+                            // Either a handle another task attached while this
+                            // one was blocked, or - when the entry has since
+                            // moved on - the handle just spawned here. Stopping
+                            // it is not optional: neither `GlueLeaderHandle` nor
+                            // `GlueFollowerRunner` implements `Drop`, so a
+                            // handle that is merely dropped leaves its feeder
+                            // tasks running and still writing to the partition.
+                            Err(orphan) => orphan.stop(),
+                        }
+                    }
                     Err(e) => {
                         // The re-stamp above may have left this key holding a
                         // Leader entry with no handle. Drop it - but only if it
@@ -2939,7 +3023,7 @@ impl ReplicationManager {
                 // call may have installed one meanwhile
                 // (`install_follower_entry`).
                 if !restamped {
-                    self.install_follower_entry(key, assignment);
+                    self.install_follower_entry(key, assignment, agreed);
                 }
             }
         }
@@ -2955,10 +3039,20 @@ impl ReplicationManager {
     /// judged like any existing entry, not overwritten: overwriting a leader
     /// entry dropped its handle without `stop()`, leaving its feeders
     /// running and its leader writes open.
-    fn install_follower_entry(&self, key: PartitionKey, assignment: PartitionAssignment) {
+    fn install_follower_entry(
+        &self,
+        key: PartitionKey,
+        assignment: PartitionAssignment,
+        agreed: Option<Agreed>,
+    ) {
+        // An agreement is a promise as well: no leader below its epoch.
+        let (promised_epoch, promised_to) =
+            agreed.as_ref().map(Agreed::promise).unwrap_or((0, None));
         let displaced = match self.registry.entry(key) {
             dashmap::mapref::entry::Entry::Vacant(vacant) => {
                 vacant.insert(PartitionEntry {
+                    set_epoch: assignment.leader_epoch,
+                    agreed,
                     assignment,
                     role: LocalRole::Follower,
                     leader: None,
@@ -2971,8 +3065,8 @@ impl ReplicationManager {
                     log_read_warned: false,
                     quorum_lost_since: None,
                     abdicated_epoch: None,
-                    promised_epoch: 0,
-                    promised_to: None,
+                    promised_epoch,
+                    promised_to,
                     stand_after: None,
                     promotion: PromotionState::Idle,
                     leadership: self.next_leadership(),
@@ -2989,7 +3083,7 @@ impl ReplicationManager {
                     // Already following this exact term, possibly with a
                     // runner attached since: stopping it would only force a
                     // redial and drop this replica from the ISR.
-                    e.assignment = assignment;
+                    e.place(assignment);
                     None
                 } else {
                     let leader = e.leader.take();
@@ -2998,7 +3092,7 @@ impl ReplicationManager {
                         e.leadership = self.next_leadership();
                         e.leader_heard = false;
                     }
-                    e.assignment = assignment;
+                    e.place(assignment);
                     e.role = LocalRole::Follower;
                     e.unfollowed_since = Instant::now();
                     e.promotion = PromotionState::Idle;
@@ -3176,6 +3270,7 @@ impl ReplicationManager {
         assignment: &PartitionAssignment,
         handle: Box<dyn LeaderHandle>,
         open: bool,
+        agreed: Option<Agreed>,
     ) -> Result<Arc<dyn LeaderHandle>, Arc<dyn LeaderHandle>> {
         let handle: Arc<dyn LeaderHandle> = Arc::from(handle);
         // One `entry` call decides between "occupied" and "vacant" under the
@@ -3207,6 +3302,8 @@ impl ReplicationManager {
                 // ran no `stop()` and so raced nothing), or another call
                 // removed it, and the next assignment poll reconciles it.
                 vacant.insert(PartitionEntry {
+                    set_epoch: assignment.leader_epoch,
+                    agreed,
                     assignment: assignment.clone(),
                     role: LocalRole::Leader,
                     leader: Some({
@@ -3323,7 +3420,7 @@ impl ReplicationManager {
         let replies = futures::future::join_all(
             others
                 .iter()
-                .map(|peer| self.ask_leo(key, peer, None, deadline, Duration::ZERO)),
+                .map(|peer| self.ask_leo(key, peer, None, None, deadline, Duration::ZERO)),
         )
         .await;
         let epoch = assignment.leader_epoch;
@@ -3680,7 +3777,7 @@ impl ReplicationManager {
             .registry
             .iter()
             .filter_map(|entry| {
-                if entry.role != LocalRole::Leader {
+                if entry.role != LocalRole::Leader || self.changing_set.contains(entry.key()) {
                     return None;
                 }
                 let have = entry.leader.as_ref()?.observed_stale_epoch()?;
@@ -3897,44 +3994,58 @@ impl ReplicationManager {
                 continue;
             }
             let since = *entry.quorum_lost_since.get_or_insert(now);
-            if now.saturating_duration_since(since) > lease {
+            if now.saturating_duration_since(since) > lease
+                && !self.changing_set.contains(entry.key())
+            {
                 due.push((entry.key().clone(), entry.leadership));
             }
         }
         for (key, leadership) in due {
-            let Some(mut entry) = self.registry.get_mut(&key) else {
-                continue;
-            };
             // The leadership that lost its quorum, not a later one this node
             // won between the scan and now.
-            if entry.role != LocalRole::Leader || entry.leadership != leadership {
-                continue;
+            if let Some(epoch) = self.abdicate(&key, |entry| entry.leadership == leadership) {
+                tracing::warn!(
+                    org_id = %key.0, topic = %key.1, partition = key.2, epoch,
+                    "replication: stepped down - no quorum of replicas has acknowledged \
+                     within the leader lease"
+                );
             }
-            tracing::warn!(
-                org_id = %key.0, topic = %key.1, partition = key.2,
-                epoch = entry.assignment.leader_epoch,
-                "replication: stepping down - no quorum of replicas has acknowledged \
-                 within the leader lease"
-            );
-            let handle = entry.leader.take();
-            entry.abdicated_epoch = Some(entry.assignment.leader_epoch);
-            entry.quorum_lost_since = None;
-            entry.role = LocalRole::Follower;
-            entry.leader_heard = false;
-            entry.leadership = self.next_leadership();
-            entry.follower = None;
-            // Its own leadership is what just lapsed: no dial is coming to
-            // wait for, so it may stand on the next tick.
-            entry.unfollowed_since = now
-                .checked_sub(self.follower_factory.undialed_lease())
-                .unwrap_or(now);
-            entry.promotion = PromotionState::Idle;
-            drop(entry);
-            if let Some(handle) = handle {
-                handle.stop();
-            }
-            self.notify_assignments_changed();
         }
+    }
+
+    /// Gives up this node's leadership of `key`, if `still` says it is the one
+    /// meant: it becomes an ordinary follower that may stand on the next tick
+    /// and never leads by the same row again. Returns the epoch given up.
+    fn abdicate(
+        &self,
+        key: &PartitionKey,
+        still: impl FnOnce(&PartitionEntry) -> bool,
+    ) -> Option<u32> {
+        let mut entry = self.registry.get_mut(key)?;
+        if entry.role != LocalRole::Leader || !still(&entry) {
+            return None;
+        }
+        let epoch = entry.assignment.leader_epoch;
+        let handle = entry.leader.take();
+        entry.abdicated_epoch = Some(epoch);
+        entry.quorum_lost_since = None;
+        entry.role = LocalRole::Follower;
+        entry.leader_heard = false;
+        entry.leadership = self.next_leadership();
+        entry.follower = None;
+        // Its own leadership is what just ended: no dial is coming to wait
+        // for, so it may stand on the next tick.
+        let now = Instant::now();
+        entry.unfollowed_since = now
+            .checked_sub(self.follower_factory.undialed_lease())
+            .unwrap_or(now);
+        entry.promotion = PromotionState::Idle;
+        drop(entry);
+        if let Some(handle) = handle {
+            handle.stop();
+        }
+        self.notify_assignments_changed();
+        Some(epoch)
     }
 
     /// The RF 2 rule for a leader whose follower left its in-sync set: it
@@ -4244,6 +4355,7 @@ impl ReplicationManager {
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: None,
         });
         let exchange = async {
             let (mut recv, mut send) = self.transport.open_query_stream(peer).await.ok()?;
@@ -4281,6 +4393,7 @@ impl ReplicationManager {
             isr_shrink_generation: generation,
             isr_shrink_seq: seq,
             leaving_epoch: None,
+            candidate_set: None,
         });
         let exchange = async {
             let (mut recv, mut send) = self.transport.open_query_stream(peer).await.ok()?;
@@ -4365,6 +4478,7 @@ impl ReplicationManager {
             let manager = Arc::clone(self);
             tokio::spawn(async move { manager.cut_stepped_down_log(&key).await });
         }
+        self.finish_set_changes();
         let now = Instant::now();
         let due: Vec<PartitionKey> = self
             .registry
@@ -4372,6 +4486,7 @@ impl ReplicationManager {
             .filter_map(|mut entry| {
                 if entry.role != LocalRole::Follower
                     || entry.unreconciled
+                    || entry.left_below().is_some()
                     || self.elections.contains(entry.key())
                 {
                     return None;
@@ -4592,13 +4707,25 @@ impl ReplicationManager {
         key: &PartitionKey,
         vote: bool,
     ) -> Option<(PromotionState, PartitionAssignment)> {
-        let (assignment, promised, election_isr) = self.registry.get(key).map(|e| {
-            (
-                e.assignment.clone(),
-                e.promised_epoch,
-                self.isr_for_election(&e),
-            )
-        })?;
+        let (assignment, promised, election_isr, stands_on, left) =
+            self.registry.get(key).map(|e| {
+                (
+                    e.assignment.clone(),
+                    e.promised_epoch,
+                    self.isr_for_election(&e),
+                    e.set_ref(),
+                    e.left_below().is_some(),
+                )
+            })?;
+        if left {
+            tracing::debug!(
+                org_id = %key.0, topic = %key.1, partition = key.2,
+                "replication: not standing - this node agreed to leave the replica set its \
+                 placement names"
+            );
+            self.set_promotion(key, PromotionState::Idle);
+            return None;
+        }
         let Some(slot) = assignment.epoch_slot(&self.local_node_id) else {
             // Only a set adopted from a leader's Hello, ahead of its ledger
             // row, can name this node without a slot; the row brings one.
@@ -4640,7 +4767,10 @@ impl ReplicationManager {
         // when the first one found nobody to defer to (logged below).
         let self_id = self.local_node_id.clone();
         if vote && election_isr.iter().any(|m| m == &self.local_node_id) {
-            match self.promise_term(key, &assignment, epoch, &self_id).await {
+            match self
+                .promise_term(key, &assignment, epoch, &self_id, Some(&stands_on))
+                .await
+            {
                 Promise::Made(recognized) if recognized > epoch => {
                     tracing::debug!(
                         org_id = %key.0, topic = %key.1, partition = key.2,
@@ -4656,7 +4786,7 @@ impl ReplicationManager {
                     return None;
                 }
                 Promise::Made(_) => {}
-                Promise::LeaderLive => {
+                Promise::LeaderLive | Promise::Withheld => {
                     self.set_promotion(key, PromotionState::Idle);
                     return None;
                 }
@@ -4753,9 +4883,17 @@ impl ReplicationManager {
         } else {
             Duration::ZERO
         };
+        let stands_on = &stands_on;
         let replies = futures::future::join_all(to.into_iter().map(|peer| async move {
             let reply = self
-                .ask_leo(key, &peer, candidacy, leo_deadline, patience)
+                .ask_leo(
+                    key,
+                    &peer,
+                    candidacy,
+                    Some(stands_on),
+                    leo_deadline,
+                    patience,
+                )
                 .await;
             if let Some(reply) = &reply {
                 if reply.leading {
@@ -4771,9 +4909,12 @@ impl ReplicationManager {
         // when it carries a real log and, in a vote, is bound to this term:
         // a peer whose bus is not up yet answers with zeros that look like an
         // empty log (`ReplLeoReply::log_known`), and one that promised nothing
-        // may still follow a leader of an earlier term.
+        // may still follow a leader of an earlier term. One that withheld its
+        // vote has left this candidate's set.
         let counts = |reply: &ReplLeoReply| {
-            reply.log_known && (!vote || reply.promised_epoch.is_some_and(|p| p >= epoch))
+            reply.log_known
+                && !reply.withheld
+                && (!vote || reply.promised_epoch.is_some_and(|p| p >= epoch))
         };
         // Only where one replica may win alone (`availability_quorum` of 1,
         // RF <= 2). From RF 3 a candidate needs a majority of the logs bound to
@@ -4847,6 +4988,7 @@ impl ReplicationManager {
                 can_stand: !reply.ineligible,
                 promised: reply.promised_epoch,
                 promises: reply.promises,
+                withheld: reply.withheld,
             });
             state = next;
         }
@@ -5041,6 +5183,7 @@ impl ReplicationManager {
         key: &PartitionKey,
         peer: &str,
         candidacy: Option<u32>,
+        stands_on: Option<&ReplicaSetRef>,
         leo_deadline: Instant,
         patience: Duration,
     ) -> Option<ReplLeoReply> {
@@ -5049,7 +5192,7 @@ impl ReplicationManager {
         } else {
             leo_deadline + patience
         };
-        let mut query = Box::pin(self.query_leo(key, peer, candidacy));
+        let mut query = Box::pin(self.query_leo(key, peer, candidacy, stands_on));
         loop {
             match tokio::time::timeout_at(give_up_at.into(), &mut query).await {
                 Ok(Some(reply)) => return Some(reply),
@@ -5061,7 +5204,7 @@ impl ReplicationManager {
                         return None;
                     }
                     tokio::time::sleep_until(retry_at.into()).await;
-                    query = Box::pin(self.query_leo(key, peer, candidacy));
+                    query = Box::pin(self.query_leo(key, peer, candidacy, stands_on));
                 }
             }
         }
@@ -5099,6 +5242,7 @@ impl ReplicationManager {
     /// on the entry. Reserved under the registry guard first, so of two
     /// candidates asking for one epoch at once only the first is promised
     /// it. A promise made earlier and newer than `epoch` is reported as is.
+    /// `stands_on` is the replica set the candidate stands on, when it said.
     /// On the blocking pool: the fence persists partition meta. A partition
     /// that cannot be opened is retried on every lease tick, so it is
     /// reported once, like an unreadable log
@@ -5109,6 +5253,7 @@ impl ReplicationManager {
         assignment: &PartitionAssignment,
         epoch: u32,
         candidate: &str,
+        stands_on: Option<&ReplicaSetRef>,
     ) -> Promise {
         let previous = {
             let Some(mut entry) = self.registry.get_mut(key) else {
@@ -5116,6 +5261,12 @@ impl ReplicationManager {
             };
             if entry.assignment.topic_generation != assignment.topic_generation {
                 return Promise::Failed;
+            }
+            // Under the guard that reserves the promise: this node agrees to
+            // leave a set under the same one (`agree_to`), so it does one or
+            // the other, never both.
+            if entry.withholds_vote(candidate, stands_on) {
+                return Promise::Withheld;
             }
             // This node's own candidacy: a leader's stream accepted before this
             // reservation (`accept_hello` refuses what comes after it) makes
@@ -5218,6 +5369,7 @@ impl ReplicationManager {
         key: &PartitionKey,
         peer: &str,
         candidate_epoch: Option<u32>,
+        stands_on: Option<&ReplicaSetRef>,
     ) -> Option<ReplLeoReply> {
         let (mut recv, mut send) = self.transport.open_query_stream(peer).await.ok()?;
         let known_epoch = self
@@ -5236,6 +5388,7 @@ impl ReplicationManager {
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: stands_on.cloned(),
         });
         frames::write_frame(&mut send, &query).await.ok()?;
         match frames::read_frame(&mut recv).await.ok()? {
@@ -5274,13 +5427,13 @@ impl ReplicationManager {
         ))
     }
 
-    /// Proposes `assignment` with `replicas` as its replica set, in a term of
-    /// its own: the in-sync set keeps only the members that stay (a joining
-    /// node enters it once it has caught up), and a joining node gets an
-    /// epoch slot no node ever held here. `in_sync` names members the caller
-    /// saw hold the leader's whole log with its writes closed; they enter
-    /// the in-sync set of the new row. Returns the row proposed.
-    fn propose_replica_set(
+    /// The row that places `assignment` on `replicas`, in a term of its own:
+    /// the in-sync set keeps only the members that stay (a joining node enters
+    /// it once it has caught up), and a joining node gets an epoch slot no
+    /// node ever held here. `in_sync` names members the caller saw hold the
+    /// leader's whole log with its writes closed; they enter the in-sync set
+    /// of the new row.
+    fn next_placement(
         &self,
         key: &PartitionKey,
         mut assignment: PartitionAssignment,
@@ -5308,27 +5461,7 @@ impl ReplicationManager {
             .map_err(|_| slots_exhausted(key))?;
         assignment.leader_epoch = self.next_term(key, &assignment, &assignment.leader_node_id)?;
         assignment.updated_at_ms = now_ms();
-        self.assignments.propose(assignment.clone())?;
         Ok(assignment)
-    }
-
-    /// The entry of `key` has moved past the handle `old` that led before
-    /// `proposed`: it runs that row (or a newer one) on another handle, or
-    /// no longer leads.
-    fn runs_newer_handle(
-        &self,
-        key: &PartitionKey,
-        proposed: &PartitionAssignment,
-        old: &Arc<dyn LeaderHandle>,
-    ) -> bool {
-        self.registry.get(key).is_none_or(|entry| {
-            entry.role != LocalRole::Leader
-                || (entry.assignment.leader_epoch >= proposed.leader_epoch
-                    && entry
-                        .leader
-                        .as_ref()
-                        .is_some_and(|handle| !Arc::ptr_eq(handle, old)))
-        })
     }
 
     /// The newest row of `key` this node knows: the ledger's materialized
@@ -5582,9 +5715,11 @@ impl ReplicationManager {
                         // promotion - a peer's Hello was accepted while the
                         // election ran and its row has not landed yet - or
                         // promised a newer candidacy meanwhile, whose voters
-                        // refuse this term. The settle check above read the
-                        // ledger only.
+                        // refuse this term, or left the set it stood on. The
+                        // settle check above read the ledger only.
                         let outranked = e.promised_epoch > assignment.leader_epoch
+                            || e.left_below()
+                                .is_some_and(|epoch| assignment.leader_epoch < epoch)
                             || (e.role == LocalRole::Follower
                                 && claim_superseded(
                                     assignment.leader_epoch,
@@ -5618,7 +5753,7 @@ impl ReplicationManager {
                                 if e.role != LocalRole::Leader {
                                     e.leadership = self.next_leadership();
                                 }
-                                e.assignment = assignment.clone();
+                                e.place(assignment.clone());
                                 e.role = LocalRole::Leader;
                                 e.promotion = PromotionState::Idle;
                                 handle
@@ -5976,6 +6111,20 @@ impl ReplicationCoordinator for ReplicationManager {
             if !assignment.replicas.iter().any(|r| r == node_id) {
                 continue;
             }
+            // This node has left the set that row names for one whose row it
+            // does not have yet: a row made from the old one would undo it.
+            if self
+                .registry
+                .get(&key)
+                .is_some_and(|entry| entry.left_below().is_some())
+            {
+                tracing::warn!(
+                    org_id = %key.0, topic = %key.1, partition = key.2, evicted = %node_id,
+                    "replication: not evicting a node from a partition whose replica set is \
+                     being changed"
+                );
+                continue;
+            }
             let isr_before = assignment.isr.len();
             let slots = assignment.resolved_epoch_slots();
             assignment.replicas.retain(|r| r != node_id);
@@ -6101,22 +6250,17 @@ impl ReplicationCoordinator for ReplicationManager {
             let Some(assignment) = self.current_row(&key) else {
                 continue;
             };
-            // A joining node takes a fresh slot. Only the leader hands them
-            // out, one change at a time (`reconfiguring`): two nodes adding
-            // members to one row at once would each give the same next slot
-            // to a different node, and those two would mint the same epochs.
-            // Removing members takes no slot, so any node may do it - a
-            // topic delete (`replicas` empty) runs everywhere.
-            let joins = replicas.iter().any(|r| !assignment.replicas.contains(r));
-            if joins && assignment.leader_node_id != self.local_node_id {
-                return Err(ReplError::NotPartitionLeader {
-                    topic: key.1.clone(),
-                    partition: key.2,
-                    leader: assignment.leader_node_id.clone(),
-                    leader_epoch: assignment.leader_epoch,
-                });
+            // A node joins only through `add_replicas`: the set has to agree
+            // to it first. Removing members takes no epoch slot, so any node
+            // may do it - a topic delete (`replicas` empty) runs everywhere.
+            if replicas.iter().any(|r| !assignment.replicas.contains(r)) {
+                return Err(ReplError::Internal(format!(
+                    "{}/{}/{}: a copy is only added through the change of copies",
+                    key.0, key.1, key.2
+                )));
             }
-            self.propose_replica_set(&key, assignment, replicas.to_vec(), &[])?;
+            let row = self.next_placement(&key, assignment, replicas.to_vec(), &[])?;
+            self.assignments.propose(row)?;
             // An empty replica set is `delete_topic`/`purge_org`'s "stop
             // replicating this" signal: tear the local state down now rather
             // than when the assignment poll notices the rows are gone.
@@ -6189,23 +6333,23 @@ impl ReplicationCoordinator for ReplicationManager {
                 leader_epoch: assignment.leader_epoch,
             });
         }
-        // The joining copies start empty and vote at once. A write the old
-        // set acknowledged is held by a majority of the OLD set only, so a
-        // majority of the grown set made of the new copies and the old ones
-        // that missed it could elect a leader without it. The set therefore
-        // grows only once enough old copies hold the leader's whole log that
-        // every majority of the grown set meets one of them (`needed`); a
-        // candidate that lacks a record such a copy holds is outranked by it.
-        let needed = election::copies_every_majority_meets(next.len());
-        let too_many = |holding: usize| ReplError::ReplicaAddTooMany {
+        // One copy at a time: only then can a majority of the copies there now
+        // be enough both to end the old set and to keep its records in the new
+        // one (`bus::replication::set_change`).
+        let copies = assignment.replicas.len();
+        if next.len() > copies + 1 {
+            return Err(ReplError::ReplicaAddTooMany {
+                topic: topic.to_string(),
+                partition,
+                max_copies: copies as u32 + 1,
+            });
+        }
+        let not_leading = || ReplError::NotPartitionLeader {
             topic: topic.to_string(),
             partition,
-            holding: holding as u32,
-            max_copies: (2 * holding).max(assignment.replicas.len()) as u32,
+            leader: String::new(),
+            leader_epoch: assignment.leader_epoch,
         };
-        if assignment.replicas.len() < needed {
-            return Err(too_many(assignment.replicas.len()));
-        }
         let handle = self
             .registry
             .get(&key)
@@ -6228,55 +6372,56 @@ impl ReplicationCoordinator for ReplicationManager {
             // claimed) or is being replaced: they could open while the
             // copies are counted. Refused as retryable, like a write that
             // finds no leader at work.
-            return Err(ReplError::NotPartitionLeader {
-                topic: topic.to_string(),
-                partition,
-                leader: String::new(),
-                leader_epoch: assignment.leader_epoch,
-            });
+            return Err(not_leading());
         }
         let mut reopen = ReopenWritesUnlessProposed {
             handle: &handle,
             armed: true,
         };
-        let log_end = handle.log_end_offset();
-        let holders = || -> Vec<String> {
-            let live_isr = handle.isr();
-            assignment
-                .replicas
-                .iter()
-                .filter(|node_id| {
-                    let node_id = node_id.as_str();
-                    node_id == self.local_node_id
-                        || (live_isr.iter().any(|n| n == node_id)
-                            && handle
-                                .replica_progress(node_id)
-                                .is_some_and(|p| p.leo >= log_end))
-                })
-                .cloned()
-                .collect()
-        };
+        let log = (handle.log_epoch(), handle.log_end_offset());
+        // The joining copy starts empty and votes at once. The set grows only
+        // once enough old copies hold the leader's whole log that every
+        // majority of the grown set meets one of them; a candidate that lacks
+        // a record such a copy holds is outranked by it.
+        let needed = election::copies_every_majority_meets(next.len());
         let catch_up_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
         let holding = loop {
-            let holding = holders();
+            let holding = self.copies_holding(&assignment, &handle, log.1);
             if holding.len() >= needed {
                 break holding;
             }
             if Instant::now() >= catch_up_until {
-                return Err(too_many(holding.len()));
+                return Err(ReplError::ReplicaAddCopiesNotReady {
+                    topic: topic.to_string(),
+                    partition,
+                    ready: holding.len() as u32,
+                    needed: needed as u32,
+                });
             }
             std::thread::sleep(TRANSFER_CATCH_UP_POLL);
         };
-        let proposed = self.propose_replica_set(&key, assignment.clone(), next, &holding)?;
-        // Proposed: it may be admitted from here on, and a write the old
-        // handle took now would be acknowledged by a majority of the old set
-        // alone. The writes stay closed until the grown set's handle runs.
-        reopen.armed = false;
-        super::assignment::notify_rows_applied();
-        let switch_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
-        while Instant::now() < switch_until && !self.runs_newer_handle(&key, &proposed, &handle) {
-            std::thread::sleep(TRANSFER_CATCH_UP_POLL);
+        let change = SetChange {
+            base_epoch: assignment.leader_epoch,
+            base_replicas: assignment.replicas.clone(),
+            log_epoch: log.0,
+            log_end: log.1,
+            row: self.next_placement(&key, assignment.clone(), next, &holding)?,
+        };
+        let ready = self.copies_ready_to_agree(&change)?;
+        let Some(_changing) = self.begin_set_change(&key) else {
+            return Err(not_leading());
+        };
+        // The waits above held no lock: the handle must still lead, unrivalled,
+        // the row everything was judged by.
+        if !self.still_leads(&key, &change, &handle) {
+            return Err(not_leading());
         }
+        // From the first request on a copy may have left the old set, so this
+        // leader never takes another write under it: either the new row runs
+        // below, or it gives the partition up.
+        reopen.armed = false;
+        let manager = self.me.upgrade().ok_or_else(not_leading)?;
+        self.wait_for(manager.carry_out_change(change, ready, Arc::clone(&handle)))??;
         Ok(1)
     }
 
@@ -6304,6 +6449,12 @@ impl ReplicationCoordinator for ReplicationManager {
             || assignment.leader_epoch != expected_epoch
             || !same_nodes
             || assignment.replicas == order
+            // The row may outlive this node's leadership of it: a leader that
+            // gave it up places nothing from it.
+            || !self
+                .registry
+                .get(&key)
+                .is_some_and(|entry| entry.role == LocalRole::Leader)
         {
             return Ok(None);
         }
@@ -6994,7 +7145,7 @@ impl ReplicationManager {
                     // than its own and defer, not a leaderless old one it
                     // would stand over.
                     if let Some(row) = shown_move {
-                        entry.assignment = row;
+                        entry.place(row);
                     }
                     entry.role = LocalRole::NotReplica;
                 } else {
@@ -7315,7 +7466,10 @@ fn repl_error_to_wire(e: &ReplError) -> ForwardError {
         // refuses this way; a transfer never does.
         ReplError::ReplicaPlanStale { .. }
         | ReplError::ReplicaRemovalUnsupported { .. }
-        | ReplError::ReplicaAddTooMany { .. } => {
+        | ReplError::ReplicaAddTooMany { .. }
+        | ReplError::ReplicaAddCopiesNotReady { .. }
+        | ReplError::ReplicaAddNodeOutdated { .. }
+        | ReplError::ReplicaAddUnconfirmed { .. } => {
             (CODE_REPLICATION_INTERNAL, vec![e.to_string()], Vec::new())
         }
         ReplError::Internal(message) => {
@@ -7472,6 +7626,7 @@ async fn probe_features(
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: None,
         });
         frames::write_frame(&mut send, &query)
             .await
@@ -8255,6 +8410,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use tokio::io::split;
 
+    mod set_change;
+
     fn assignment(
         org: &str,
         topic: &str,
@@ -8293,6 +8450,12 @@ mod tests {
         /// Answers this reply, promising an asking candidacy unless the
         /// reply names a promise of its own.
         Reply(ReplLeoReply),
+        /// Another fixture's manager, which sees this node as `from` and
+        /// answers for itself - every frame, not only a `LeoQuery`.
+        Node {
+            manager: Arc<ReplicationManager>,
+            from: String,
+        },
         Unreachable,
     }
 
@@ -8396,6 +8559,7 @@ mod tests {
                         log_known: !unhosted,
                         isr_shrink_acked: false,
                         bus_features: features,
+                        withheld: false,
                     };
                     let _ = frames::write_frame(&mut peer_send, &ReplFrame::LeoReply(reply)).await;
                 }
@@ -8470,6 +8634,20 @@ mod tests {
                 .map(|s| s.clone())
                 .unwrap_or(PeerScript::Unreachable);
             let (ours, theirs) = tokio::io::duplex(16 * 1024);
+            let (our_recv, our_send) = split(ours);
+            let ours: (BusRecv, BusSend) = (Box::new(our_recv), Box::new(our_send));
+            let script = match script {
+                PeerScript::Node { manager, from } => {
+                    let (peer_recv, peer_send) = split(theirs);
+                    tokio::spawn(async move {
+                        manager
+                            .accept_stream(from, Box::new(peer_recv), Box::new(peer_send))
+                            .await;
+                    });
+                    return ours;
+                }
+                script => script,
+            };
             tokio::spawn(async move {
                 let (mut peer_recv, mut peer_send) = split(theirs);
                 if let Ok(ReplFrame::LeoQuery(query)) = frames::read_frame(&mut peer_recv).await {
@@ -8491,18 +8669,18 @@ mod tests {
                             // A current build acknowledges a shrink notice.
                             isr_shrink_acked: query.isr_shrink_epoch.is_some(),
                             bus_features: 0,
+                            withheld: false,
                         },
                         PeerScript::Reply(reply) => ReplLeoReply {
                             promised_epoch: reply.promised_epoch.or(query.candidate_epoch),
                             ..reply
                         },
-                        PeerScript::Unreachable => return,
+                        PeerScript::Node { .. } | PeerScript::Unreachable => return,
                     };
                     let _ = frames::write_frame(&mut peer_send, &ReplFrame::LeoReply(reply)).await;
                 }
             });
-            let (our_recv, our_send) = split(ours);
-            (Box::new(our_recv), Box::new(our_send))
+            ours
         }
     }
 
@@ -9156,6 +9334,14 @@ mod tests {
         caught_up: AtomicBool,
         /// How many times the manager said it led a partition.
         led_calls: std::sync::atomic::AtomicU32,
+        /// The replica-set change stored beside the log. A test that restarts
+        /// the node gives the next fixture the same factory, as the next
+        /// process finds the same disk.
+        set_change: Mutex<Option<Vec<u8>>>,
+        /// Every `store_set_change` fails while set.
+        store_fails: AtomicBool,
+        /// Every `load_set_change` fails while set.
+        load_fails: AtomicBool,
     }
 
     impl FakeFollowerFactory {
@@ -9179,6 +9365,9 @@ mod tests {
                 fence_delay: Mutex::new(Duration::ZERO),
                 caught_up: AtomicBool::new(true),
                 led_calls: std::sync::atomic::AtomicU32::new(0),
+                set_change: Mutex::new(None),
+                store_fails: AtomicBool::new(false),
+                load_fails: AtomicBool::new(false),
             })
         }
     }
@@ -9296,6 +9485,42 @@ mod tests {
                 .max(epoch))
         }
 
+        fn fence_for_change(
+            &self,
+            assignment: &PartitionAssignment,
+            epoch: u32,
+        ) -> Result<Option<LogPosition>, ReplError> {
+            if self.recognized.load(Ordering::SeqCst) >= epoch
+                || self.fence_to_epoch(assignment, epoch)? > epoch
+            {
+                return Ok(None);
+            }
+            self.local_log_position(assignment).map(Some)
+        }
+
+        fn store_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+            record: &[u8],
+        ) -> Result<(), ReplError> {
+            if self.store_fails.load(Ordering::SeqCst) {
+                return Err(ReplError::Internal("forced record store failure".into()));
+            }
+            self.events.lock().push("store".to_string());
+            *self.set_change.lock() = Some(record.to_vec());
+            Ok(())
+        }
+
+        fn load_set_change(
+            &self,
+            _assignment: &PartitionAssignment,
+        ) -> Result<Option<Vec<u8>>, ReplError> {
+            if self.load_fails.load(Ordering::SeqCst) {
+                return Err(ReplError::Internal("forced record read failure".into()));
+            }
+            Ok(self.set_change.lock().clone())
+        }
+
         fn cut_to_committed(
             &self,
             assignment: &PartitionAssignment,
@@ -9376,11 +9601,16 @@ mod tests {
     }
 
     fn build(local_node_id: &str) -> Fixture {
+        build_on(local_node_id, FakeFollowerFactory::new())
+    }
+
+    /// A node on the partition files `follower_factory` stands for: after a
+    /// restart, the ones the last process left.
+    fn build_on(local_node_id: &str, follower_factory: Arc<FakeFollowerFactory>) -> Fixture {
         let transport = Arc::new(FakeTransport::new());
         let ledger = Arc::new(FakeLedger::new());
         let assignments = Arc::new(FakeAssignmentStore::new());
         let leader_factory = FakeLeaderFactory::new();
-        let follower_factory = FakeFollowerFactory::new();
         let audit = Arc::new(FakeAudit::default());
         let manager = ReplicationManager::new(ReplicationManagerConfig {
             instance_id: "tentabus-00000001".to_string(),
@@ -10492,6 +10722,7 @@ mod tests {
             log_known: true,
             isr_shrink_acked: false,
             bus_features: 0,
+            withheld: false,
         })
     }
 
@@ -10659,6 +10890,7 @@ mod tests {
                 log_known: true,
                 isr_shrink_acked: false,
                 bus_features: 0,
+                withheld: false,
             }),
         );
         for raw in 1u8..=8 {
@@ -10882,6 +11114,7 @@ mod tests {
             instance_unhosted: true,
             log_known: false,
             isr_shrink_acked: false,
+            withheld: false,
         }
     }
 
@@ -10931,6 +11164,7 @@ mod tests {
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: None,
         })
     }
 
@@ -10974,181 +11208,6 @@ mod tests {
         promised.leader_epoch = 9;
         let ack = hello_roundtrip(Arc::clone(&fx.manager), hello_from(&promised)).await;
         assert!(ack.accepted, "{:?}", ack.reject);
-    }
-
-    /// Round 3, blocker 2: "Uzupełnij kopie" only adds, and only to the row
-    /// it was planned against. A plan made before the copies changed is
-    /// refused, and so is one that drops a copy, either of which could
-    /// leave a majority without an acknowledged write; nothing is proposed
-    /// for either. A plan for the current row appends the new copy after
-    /// the ones already there, under a new epoch.
-    #[tokio::test]
-    async fn adding_copies_refuses_a_stale_plan_and_any_removal() {
-        let row = assignment("org", "orders", 0, "A", &["A", "B"], &["A", "B"], 4);
-        let key = ("org".to_string(), "orders".to_string(), 0u32);
-        let a = build("A");
-        a.assignments.seed(row.clone());
-        a.manager.apply_assignment(row.clone()).await;
-        let names = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let before = a.assignments.stored(&key);
-
-        let stale = a
-            .manager
-            .add_replicas("org", "orders", 0, 3, &names(&["A", "B", "C"]))
-            .expect_err("planned against an older row");
-        assert!(
-            matches!(
-                stale,
-                ReplError::ReplicaPlanStale {
-                    expected_epoch: 3,
-                    leader_epoch: 4,
-                    ..
-                }
-            ),
-            "{stale:?}"
-        );
-        let shrink = a
-            .manager
-            .add_replicas("org", "orders", 0, 4, &names(&["A", "C"]))
-            .expect_err("B would lose its copy");
-        assert!(
-            matches!(&shrink, ReplError::ReplicaRemovalUnsupported { node_id, .. } if node_id == "B"),
-            "{shrink:?}"
-        );
-        assert_eq!(a.assignments.stored(&key), before, "nothing proposed");
-
-        let added = a
-            .manager
-            .add_replicas("org", "orders", 0, 4, &names(&["C", "A", "B"]))
-            .expect("add C");
-        assert_eq!(added, 1);
-        let grown = a.assignments.stored(&key).expect("grown row");
-        assert_eq!(grown.replicas, names(&["A", "B", "C"]));
-        assert!(grown.leader_epoch > row.leader_epoch, "{grown:?}");
-        assert_eq!(
-            a.manager
-                .add_replicas(
-                    "org",
-                    "orders",
-                    0,
-                    grown.leader_epoch,
-                    &names(&["A", "B", "C"])
-                )
-                .expect("nothing to add"),
-            0
-        );
-    }
-
-    /// Round 4, blocker 2: copies join empty and vote at once, so {A,B,C}
-    /// grows to five only while three of its copies hold the leader's whole
-    /// log. With C behind, C, D and E would make a majority of five without
-    /// a record A and B acknowledged: the change is refused after the wait
-    /// for C, nothing is proposed, and the writes closed for the count open
-    /// again. Once C holds the log the set grows, C enters the in-sync set
-    /// of the new row, and the old handle's writes stay closed until the new
-    /// set's handle runs.
-    #[tokio::test]
-    async fn copies_are_added_only_while_every_majority_of_the_grown_set_meets_the_whole_log() {
-        let row = assignment("org", "orders", 0, "A", &["A", "B", "C"], &["A", "B"], 4);
-        let key = ("org".to_string(), "orders".to_string(), 0u32);
-        let a = build("A");
-        a.assignments.seed(row.clone());
-        a.manager.apply_assignment(row.clone()).await;
-        let handle = a.leader_factory.handles.lock()[0].clone();
-        handle.leo.store(10, Ordering::SeqCst);
-        handle.set_isr(vec!["A".to_string(), "B".to_string(), "C".to_string()]);
-        handle.set_progress("C", 9, 0);
-        let five: Vec<String> = ["A", "B", "C", "D", "E"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let before = a.assignments.stored(&key);
-
-        let manager = a.manager.clone();
-        let add = five.clone();
-        let started = Instant::now();
-        let refused =
-            tokio::task::spawn_blocking(move || manager.add_replicas("org", "orders", 0, 4, &add))
-                .await
-                .unwrap()
-                .expect_err("C lacks the last record");
-        assert!(
-            matches!(
-                refused,
-                ReplError::ReplicaAddTooMany {
-                    holding: 2,
-                    max_copies: 4,
-                    ..
-                }
-            ),
-            "{refused:?}"
-        );
-        assert!(
-            started.elapsed() >= TRANSFER_CATCH_UP_MAX,
-            "C was not waited for"
-        );
-        assert_eq!(a.assignments.stored(&key), before, "nothing proposed");
-        let events = handle.events.lock().clone();
-        assert_eq!(events.first(), Some(&"close"), "events: {events:?}");
-        assert_eq!(events.last(), Some(&"reopen"), "events: {events:?}");
-
-        handle.set_progress("C", 10, 0);
-        handle.events.lock().clear();
-        let manager = a.manager.clone();
-        let add = five.clone();
-        let adding =
-            tokio::task::spawn_blocking(move || manager.add_replicas("org", "orders", 0, 4, &add));
-        let grown = loop {
-            if let Some(stored) = a.assignments.stored(&key).filter(|r| r.replicas == five) {
-                break stored;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
-        assert!(grown.leader_epoch > row.leader_epoch, "{grown:?}");
-        for node_id in ["A", "B", "C"] {
-            assert!(grown.isr.iter().any(|n| n == node_id), "{grown:?}");
-        }
-        assert!(!grown.isr.iter().any(|n| n == "D" || n == "E"), "{grown:?}");
-        assert!(
-            !adding.is_finished(),
-            "returned before the new set's handle ran"
-        );
-        let switched = Instant::now();
-        a.manager.apply_assignment(grown.clone()).await;
-        assert_eq!(adding.await.unwrap().expect("C holds the whole log"), 1);
-        assert!(
-            switched.elapsed() < TRANSFER_CATCH_UP_MAX,
-            "the new handle was not seen"
-        );
-        assert_eq!(a.leader_factory.handles.lock().len(), 2);
-        let events = handle.events.lock().clone();
-        assert_eq!(events.first(), Some(&"close"), "events: {events:?}");
-        assert!(!events.contains(&"reopen"), "events: {events:?}");
-        assert!(handle.writes_closed.load(Ordering::SeqCst));
-
-        // One copy cannot become three: the two new ones would be a majority
-        // that never held a record. Refused before any write is held.
-        let lone = assignment("org", "audit", 0, "A", &["A"], &["A"], 4);
-        a.assignments.seed(lone.clone());
-        a.manager.apply_assignment(lone).await;
-        let lone_handle = a.leader_factory.handles.lock().last().unwrap().clone();
-        let three: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
-        let refused = a
-            .manager
-            .add_replicas("org", "audit", 0, 4, &three)
-            .expect_err("one copy cannot vouch for a majority of three");
-        assert!(
-            matches!(
-                refused,
-                ReplError::ReplicaAddTooMany {
-                    holding: 1,
-                    max_copies: 2,
-                    ..
-                }
-            ),
-            "{refused:?}"
-        );
-        assert!(lone_handle.events.lock().is_empty(), "writes were held");
     }
 
     /// Review round 6, finding 2: epoch 6 on {A,B,C}, A crashed. B evicts C
@@ -11219,15 +11278,25 @@ mod tests {
         let a = build("A");
         a.assignments.seed(evicted.clone());
         a.manager.apply_assignment(evicted.clone()).await;
-        a.manager
-            .add_replicas(
-                "org",
-                "orders",
-                0,
-                evicted.leader_epoch,
-                &["A".to_string(), "B".to_string(), "D".to_string()],
-            )
-            .expect("add a copy");
+        // B, on the same row with the same log, has to agree to it.
+        a.transport.set_script(
+            "B",
+            PeerScript::Node {
+                manager: Arc::clone(&b.manager),
+                from: "A".to_string(),
+            },
+        );
+        a.leader_factory.handles.lock()[0]
+            .log_epoch
+            .store(evicted.leader_epoch, Ordering::SeqCst);
+        let (leader, epoch) = (Arc::clone(&a.manager), evicted.leader_epoch);
+        tokio::task::spawn_blocking(move || {
+            let set = ["A".to_string(), "B".to_string(), "D".to_string()];
+            leader.add_replicas("org", "orders", 0, epoch, &set)
+        })
+        .await
+        .unwrap()
+        .expect("add a copy");
         let joined = a.assignments.stored(&key).expect("add row");
         assert_eq!(joined.epoch_slots.get("D"), Some(&3));
         assert_eq!(joined.epoch_slots.get("C"), Some(&2));

@@ -1,0 +1,654 @@
+// =============================================================================
+// File: bus/replication/manager/tests/set_change.rs - leaving one replica set
+// for the next, between real managers on fake partitions
+// =============================================================================
+//
+// Every node has an assignment store of its own, so a row one of them
+// publishes reaches the others only when a test hands it over or they ask for
+// it: the case of a copy that never receives the new row is the default here.
+
+use super::*;
+use crate::bus::replication::frames::{ReplSetChange, ReplSetChangeReply};
+
+const BASE_EPOCH: u32 = 4;
+const LOG_END: u64 = 10;
+
+fn names(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+fn orders() -> PartitionKey {
+    ("org".to_string(), "orders".to_string(), 0)
+}
+
+/// The row of `set`, led by its first node.
+fn row_of(set: &[&str]) -> PartitionAssignment {
+    let mut row = assignment("org", "orders", 0, set[0], set, set, BASE_EPOCH);
+    row.epoch_slots = row.resolved_epoch_slots();
+    row
+}
+
+/// `node` on `row` with the whole log of its leader, on the partition files
+/// `disk` stands for.
+async fn copy_on(node: &str, row: &PartitionAssignment, disk: Arc<FakeFollowerFactory>) -> Fixture {
+    let fx = build_on(node, disk);
+    fx.assignments.seed(row.clone());
+    fx.manager.apply_assignment(row.clone()).await;
+    fx
+}
+
+async fn copy(node: &str, row: &PartitionAssignment) -> Fixture {
+    let disk = FakeFollowerFactory::new();
+    disk.local_leo.store(LOG_END, Ordering::SeqCst);
+    *disk.local_epoch.lock() = Some(row.leader_epoch);
+    disk.recognized.store(row.leader_epoch, Ordering::SeqCst);
+    let fx = copy_on(node, row, disk).await;
+    if let Some(handle) = fx.leader_factory.handles.lock().first() {
+        handle.leo.store(LOG_END, Ordering::SeqCst);
+        handle.log_epoch.store(row.leader_epoch, Ordering::SeqCst);
+    }
+    fx
+}
+
+/// Lets `from` reach `to` (one way).
+fn reach(from: &Fixture, to: &Fixture) {
+    from.transport.set_script(
+        &to.manager.local_node_id,
+        PeerScript::Node {
+            manager: Arc::clone(&to.manager),
+            from: from.manager.local_node_id.clone(),
+        },
+    );
+}
+
+fn connect(nodes: &[&Fixture]) {
+    for (i, a) in nodes.iter().enumerate() {
+        for b in &nodes[i + 1..] {
+            reach(a, b);
+            reach(b, a);
+        }
+    }
+}
+
+async fn add(fx: &Fixture, set: &[&str]) -> Result<u32, ReplError> {
+    let manager = Arc::clone(&fx.manager);
+    let set = names(set);
+    tokio::task::spawn_blocking(move || manager.add_replicas("org", "orders", 0, BASE_EPOCH, &set))
+        .await
+        .expect("add_replicas task")
+}
+
+fn handle(fx: &Fixture) -> Arc<FakeLeaderHandle> {
+    fx.leader_factory.handles.lock()[0].clone()
+}
+
+fn role(fx: &Fixture) -> LocalRole {
+    fx.manager.registry.get(&orders()).expect("entry").role
+}
+
+fn left_below(fx: &Fixture) -> Option<u32> {
+    fx.manager
+        .registry
+        .get(&orders())
+        .expect("entry")
+        .left_below()
+}
+
+/// The change whose agreement is on the node's disk.
+fn recorded(fx: &Fixture) -> Option<SetChange> {
+    let record = fx.follower_factory.set_change.lock().clone()?;
+    (!record.is_empty()).then(|| SetChange::decode(&record).expect("a readable record"))
+}
+
+/// Asks `voter` to elect `candidate`, which stands on `set`, at `epoch`.
+async fn ask_for_vote(
+    voter: &Fixture,
+    candidate: &str,
+    set: Option<&PartitionAssignment>,
+    epoch: u32,
+) -> ReplLeoReply {
+    let query = ReplFrame::LeoQuery(ReplLeoQuery {
+        instance_id: "tentabus-00000001".to_string(),
+        org_id: "org".to_string(),
+        topic: "orders".to_string(),
+        partition: 0,
+        known_epoch: set.map_or(BASE_EPOCH, |row| row.leader_epoch),
+        candidate_epoch: Some(epoch),
+        isr_shrink_epoch: None,
+        isr_shrink_generation: 0,
+        isr_shrink_seq: 0,
+        leaving_epoch: None,
+        candidate_set: set.map(|row| ReplicaSetRef {
+            epoch: row.leader_epoch,
+            replicas: row.replicas.clone(),
+        }),
+    });
+    match accept_roundtrip_from(Arc::clone(&voter.manager), candidate, &query).await {
+        ReplFrame::LeoReply(reply) => reply,
+        other => panic!("expected LeoReply, got {other:?}"),
+    }
+}
+
+/// The change from `base` to `base` and `joining`, asked for by its leader.
+fn change_of(base: &PartitionAssignment, joining: &str) -> SetChange {
+    let mut row = base.clone();
+    row.replicas.push(joining.to_string());
+    row.epoch_slots.clear();
+    row.epoch_slots = row.resolved_epoch_slots();
+    let slot = row.epoch_slot(&row.leader_node_id).expect("leader slot");
+    row.leader_epoch = election::epoch_for(base.leader_epoch, slot);
+    SetChange {
+        base_epoch: base.leader_epoch,
+        base_replicas: base.replicas.clone(),
+        log_epoch: base.leader_epoch,
+        log_end: LOG_END,
+        row,
+    }
+}
+
+async fn ask_to_agree(copy: &Fixture, from: &str, change: &SetChange) -> ReplSetChangeReply {
+    let request = ReplFrame::SetChange(ReplSetChange {
+        instance_id: "tentabus-00000001".to_string(),
+        environment: NodeEnvironment::Prod,
+        change: change.clone(),
+    });
+    match accept_roundtrip_from(Arc::clone(&copy.manager), from, &request).await {
+        ReplFrame::SetChangeReply(reply) => reply,
+        other => panic!("expected SetChangeReply, got {other:?}"),
+    }
+}
+
+/// Runs the lease tick until `done`.
+async fn tick_until(fx: &Fixture, what: &str, done: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < until, "never happened: {what}");
+        fx.manager.check_leases().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The row is published only once a majority of the old set has left it, on
+/// disk: {A,B,C} with C cut off needs both A and B.
+#[tokio::test]
+async fn a_new_set_is_published_only_after_a_majority_of_the_old_one_left_it() {
+    let base = row_of(&["A", "B", "C"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    connect(&[&a, &b]);
+    let at_propose = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&at_propose);
+    let disks = [
+        Arc::clone(&a.follower_factory),
+        Arc::clone(&b.follower_factory),
+    ];
+    *a.assignments.on_propose.lock() = Some(Box::new(move || {
+        *seen.lock() = disks.iter().map(|d| d.set_change.lock().clone()).collect();
+    }));
+
+    assert_eq!(add(&a, &["A", "B", "C", "D"]).await.expect("add D"), 1);
+
+    let grown = a.assignments.stored(&orders()).expect("grown row");
+    assert_eq!(grown.replicas, names(&["A", "B", "C", "D"]));
+    assert!(grown.leader_epoch > BASE_EPOCH, "{grown:?}");
+    let records = at_propose.lock().clone();
+    assert_eq!(records.len(), 2);
+    for record in &records {
+        let record = record
+            .as_ref()
+            .expect("agreed before the row was published");
+        assert_eq!(SetChange::decode(record).unwrap().row, grown);
+    }
+    assert_eq!(a.leader_factory.handles.lock().len(), 2, "the new set runs");
+    assert!(
+        !handle(&a).events.lock().contains(&"reopen"),
+        "the old row took writes again"
+    );
+    assert_eq!(left_below(&a), None);
+}
+
+/// Round 3, blocker 2: "Uzupełnij kopie" only adds, and only to the row it was
+/// planned against. A plan made before the copies changed is refused, and so
+/// is one that drops a copy, either of which could leave a majority without an
+/// acknowledged write; nothing is proposed for either. A plan for the current
+/// row appends the new copy after the ones already there, under a new epoch.
+#[tokio::test]
+async fn adding_copies_refuses_a_stale_plan_and_any_removal() {
+    let base = row_of(&["A", "B"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    connect(&[&a, &b]);
+
+    let stale = a
+        .manager
+        .add_replicas("org", "orders", 0, 3, &names(&["A", "B", "C"]))
+        .expect_err("planned against an older row");
+    assert!(
+        matches!(
+            stale,
+            ReplError::ReplicaPlanStale {
+                expected_epoch: 3,
+                leader_epoch: BASE_EPOCH,
+                ..
+            }
+        ),
+        "{stale:?}"
+    );
+    let shrink = add(&a, &["A", "C"])
+        .await
+        .expect_err("B would lose its copy");
+    assert!(
+        matches!(&shrink, ReplError::ReplicaRemovalUnsupported { node_id, .. } if node_id == "B"),
+        "{shrink:?}"
+    );
+    assert_eq!(
+        a.assignments.stored(&orders()),
+        Some(base),
+        "nothing proposed"
+    );
+
+    assert_eq!(add(&a, &["C", "A", "B"]).await.expect("add C"), 1);
+    let grown = a.assignments.stored(&orders()).expect("grown row");
+    assert_eq!(grown.replicas, names(&["A", "B", "C"]));
+    assert!(grown.leader_epoch > BASE_EPOCH, "{grown:?}");
+    assert_eq!(
+        a.manager
+            .add_replicas("org", "orders", 0, grown.leader_epoch, &grown.replicas)
+            .expect("nothing to add"),
+        0
+    );
+}
+
+/// Round 4, blocker 2: a copy joins empty and votes at once, so {A,B,C} grows
+/// to four only while two of its copies hold the leader's whole log. With B
+/// and C behind, they and D would make a majority of four without a record A
+/// holds: the change is refused after the wait, nothing is proposed, and the
+/// writes closed for the count open again. Once B holds the log the set grows
+/// and B enters the in-sync set of the new row.
+#[tokio::test]
+async fn a_copy_is_added_only_while_every_majority_of_the_grown_set_meets_the_whole_log() {
+    let mut base = row_of(&["A", "B", "C"]);
+    base.isr = names(&["A"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    let c = copy("C", &base).await;
+    connect(&[&a, &b, &c]);
+    let leading = handle(&a);
+    leading.set_isr(names(&["A", "B", "C"]));
+    leading.set_progress("B", LOG_END - 1, 0);
+    leading.set_progress("C", LOG_END - 1, 0);
+
+    let started = Instant::now();
+    let refused = add(&a, &["A", "B", "C", "D"])
+        .await
+        .expect_err("B and C lack the last record");
+    assert!(
+        matches!(
+            refused,
+            ReplError::ReplicaAddCopiesNotReady {
+                ready: 1,
+                needed: 2,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        started.elapsed() >= TRANSFER_CATCH_UP_MAX,
+        "nobody was waited for"
+    );
+    assert_eq!(
+        a.assignments.stored(&orders()),
+        Some(base),
+        "nothing proposed"
+    );
+    let events = leading.events.lock().clone();
+    assert_eq!(events.first(), Some(&"close"), "events: {events:?}");
+    assert_eq!(events.last(), Some(&"reopen"), "events: {events:?}");
+
+    leading.set_progress("B", LOG_END, 0);
+    leading.events.lock().clear();
+    assert_eq!(add(&a, &["A", "B", "C", "D"]).await.expect("add D"), 1);
+    let grown = a.assignments.stored(&orders()).expect("grown row");
+    assert_eq!(grown.isr, names(&["A", "B"]), "{grown:?}");
+    assert!(!leading.events.lock().contains(&"reopen"));
+    assert!(leading.writes_closed.load(Ordering::SeqCst));
+}
+
+/// A change that cannot be carried out is refused before anybody is asked to
+/// leave the set: nothing is recorded or published, and writes go on.
+#[tokio::test]
+async fn a_change_the_old_copies_cannot_agree_to_is_refused_and_changes_nothing() {
+    struct Case {
+        what: &'static str,
+        base: &'static [&'static str],
+        to: &'static [&'static str],
+        b: PeerScript,
+        expected: fn(&ReplError) -> bool,
+    }
+    // A build without set changes: an ordinary reply, no feature bit.
+    let outdated = PeerScript::LeoReply {
+        leo: LOG_END,
+        in_isr: true,
+    };
+    let cases = [
+        Case {
+            what: "two copies at once",
+            base: &["A", "B"],
+            to: &["A", "B", "C", "D"],
+            b: outdated.clone(),
+            expected: |e| matches!(e, ReplError::ReplicaAddTooMany { max_copies: 3, .. }),
+        },
+        Case {
+            what: "the other of two copies is unreachable",
+            base: &["A", "B"],
+            to: &["A", "B", "C"],
+            b: PeerScript::Unreachable,
+            expected: |e| {
+                matches!(
+                    e,
+                    ReplError::ReplicaAddCopiesNotReady {
+                        ready: 1,
+                        needed: 2,
+                        ..
+                    }
+                )
+            },
+        },
+        Case {
+            what: "an old copy runs a build that cannot agree",
+            base: &["A", "B", "C"],
+            to: &["A", "B", "C", "D"],
+            b: outdated.clone(),
+            expected: |e| matches!(e, ReplError::ReplicaAddNodeOutdated { node_id, .. } if node_id == "B"),
+        },
+    ];
+    for case in cases {
+        let base = row_of(case.base);
+        let a = copy("A", &base).await;
+        a.transport.set_script("B", case.b);
+        let c = copy("C", &base).await;
+        if case.base.contains(&"C") {
+            reach(&a, &c);
+        }
+
+        let refused = add(&a, case.to).await.expect_err(case.what);
+
+        assert!((case.expected)(&refused), "{}: {refused:?}", case.what);
+        assert_eq!(a.assignments.stored(&orders()), Some(base), "{}", case.what);
+        assert_eq!(role(&a), LocalRole::Leader, "{}", case.what);
+        assert!(
+            !handle(&a).writes_closed.load(Ordering::SeqCst),
+            "{}: writes stayed closed",
+            case.what
+        );
+        assert!(recorded(&a).is_none(), "{}", case.what);
+        assert!(recorded(&c).is_none(), "{}", case.what);
+    }
+}
+
+/// B agreed to leave {A,B,C} and never hears of the next row. It gives a
+/// candidate of the old set no vote at any later epoch and follows no leader
+/// of it, and neither does the process that starts on its disk afterwards.
+/// Once the row arrives it votes in the new set, still not in the old one.
+#[tokio::test]
+async fn a_copy_that_agreed_gives_the_old_set_nothing_also_after_a_restart() {
+    let base = row_of(&["A", "B", "C"]);
+    let change = change_of(&base, "D");
+    let b = copy("B", &base).await;
+    let reply = ask_to_agree(&b, "A", &change).await;
+    assert!(reply.agreed, "{reply:?}");
+    assert_eq!(recorded(&b), Some(change.clone()));
+
+    let restarted = copy_on("B", &base, Arc::clone(&b.follower_factory)).await;
+    for (what, node) in [("running", &b), ("restarted", &restarted)] {
+        assert_eq!(left_below(node), Some(change.epoch()), "{what}");
+        for epoch in [change.epoch() - 1, change.epoch(), change.epoch() + 1000] {
+            let vote = ask_for_vote(node, "C", Some(&base), epoch).await;
+            assert!(vote.withheld, "{what} at {epoch}: {vote:?}");
+            assert_ne!(vote.promised_epoch, Some(epoch), "{what}");
+        }
+        // A build that does not say what it stands on may stand on that set.
+        let vote = ask_for_vote(node, "C", None, change.epoch() + 1000).await;
+        assert!(vote.withheld, "{what}: {vote:?}");
+        assert!(
+            !node
+                .follower_factory
+                .events
+                .lock()
+                .contains(&format!("fence:{}", change.epoch() + 1000)),
+            "{what}: a refused candidate moved the epoch"
+        );
+        let ack = hello_roundtrip(Arc::clone(&node.manager), hello_from(&base)).await;
+        assert!(!ack.accepted, "{what}: followed the old row's leader");
+        // Nor does it stand itself.
+        tokio::time::sleep(FAKE_UNDIALED_LEASE * 2).await;
+        node.manager.check_leases().await;
+        node.manager.settle_elections().await;
+        assert_eq!(role(node), LocalRole::Follower, "{what}");
+        assert_eq!(node.assignments.stored(&orders()), Some(base.clone()));
+    }
+
+    restarted.manager.apply_assignment(change.row.clone()).await;
+    assert_eq!(left_below(&restarted), None);
+    let next = change.epoch() + 1000;
+    let old = ask_for_vote(&restarted, "C", Some(&base), next).await;
+    assert!(old.withheld, "{old:?}");
+    let new = ask_for_vote(&restarted, "D", Some(&change.row), next).await;
+    assert_eq!((new.withheld, new.promised_epoch), (false, Some(next)));
+}
+
+/// One epoch is given to a candidate of the old set or to the change, never
+/// to both, in whichever order they ask.
+#[tokio::test]
+async fn an_epoch_goes_to_a_candidate_or_to_the_change_never_to_both() {
+    let base = row_of(&["A", "B", "C"]);
+    let change = change_of(&base, "D");
+
+    let b = copy("B", &base).await;
+    let vote = ask_for_vote(&b, "C", Some(&base), change.epoch()).await;
+    assert_eq!(vote.promised_epoch, Some(change.epoch()));
+    let reply = ask_to_agree(&b, "A", &change).await;
+    assert!(!reply.agreed && reply.never, "{reply:?}");
+    assert_eq!(left_below(&b), None);
+    assert!(recorded(&b).is_none());
+    // The promise was made by the last process: only the partition knows.
+    let restarted = copy_on("B", &base, Arc::clone(&b.follower_factory)).await;
+    let reply = ask_to_agree(&restarted, "A", &change).await;
+    assert!(!reply.agreed && reply.never, "{reply:?}");
+    assert_eq!(left_below(&restarted), None);
+
+    let b = copy("B", &base).await;
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    let vote = ask_for_vote(&b, "C", Some(&base), change.epoch()).await;
+    assert!(vote.withheld, "{vote:?}");
+    // The same request again changes nothing.
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+}
+
+/// A copy refuses a change that does not know the end of its log, that comes
+/// from outside the set, or that adds more than one copy.
+#[tokio::test]
+async fn a_copy_agrees_only_to_one_step_by_its_own_set_that_covers_its_log() {
+    let base = row_of(&["A", "B", "C"]);
+    let change = change_of(&base, "D");
+
+    let ahead = copy("B", &base).await;
+    ahead
+        .follower_factory
+        .local_leo
+        .store(LOG_END + 1, Ordering::SeqCst);
+    let reply = ask_to_agree(&ahead, "A", &change).await;
+    assert!(!reply.agreed && reply.refused.is_some(), "{reply:?}");
+    assert_eq!(left_below(&ahead), None);
+    assert!(recorded(&ahead).is_none());
+
+    let b = copy("B", &base).await;
+    assert!(!ask_to_agree(&b, "D", &change).await.agreed, "not a member");
+    let mut two = change.clone();
+    two.row.replicas.push("E".to_string());
+    assert!(!ask_to_agree(&b, "A", &two).await.agreed, "two steps");
+    let mut other = change.clone();
+    other.base_epoch -= 1;
+    assert!(!ask_to_agree(&b, "A", &other).await.agreed, "another row");
+    assert_eq!(left_below(&b), None);
+}
+
+/// The leader asked and got no answer: a copy may have agreed all the same,
+/// so it never writes under the old row again and reports that the change is
+/// not confirmed.
+#[tokio::test]
+async fn a_leader_whose_request_goes_unanswered_stops_leading() {
+    let base = row_of(&["A", "B"]);
+    let a = copy("A", &base).await;
+    // Able to agree by its answer to the probe, silent when asked to.
+    a.transport.set_script(
+        "B",
+        PeerScript::Reply(ReplLeoReply {
+            leo: LOG_END,
+            hw: LOG_END,
+            leader_epoch: BASE_EPOCH,
+            in_isr: true,
+            log_epoch: Some(BASE_EPOCH),
+            leading: false,
+            ineligible: false,
+            committed: Some(LOG_END),
+            leader_alive: true,
+            promised_epoch: None,
+            promises: true,
+            instance_unhosted: false,
+            log_known: true,
+            isr_shrink_acked: false,
+            bus_features: frames::LOCAL_BUS_FEATURES,
+            withheld: false,
+        }),
+    );
+
+    let refused = add(&a, &["A", "B", "C"]).await.expect_err("no agreement");
+
+    assert!(
+        matches!(refused, ReplError::ReplicaAddUnconfirmed { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(a.assignments.stored(&orders()), Some(base));
+    assert_eq!(role(&a), LocalRole::Follower);
+    let handle = handle(&a);
+    assert!(handle.stopped.load(Ordering::SeqCst));
+    assert!(!handle.events.lock().contains(&"reopen"));
+    assert!(recorded(&a).is_none(), "the leader agrees last");
+}
+
+/// The leader is gone between the agreements and the row: the copies that
+/// agreed publish the very row it had asked for.
+#[tokio::test]
+async fn copies_finish_a_change_whose_leader_is_gone() {
+    let base = row_of(&["A", "B", "C"]);
+    let change = change_of(&base, "D");
+    let (b, c) = (copy("B", &base).await, copy("C", &base).await);
+    connect(&[&b, &c]);
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+
+    // C never heard of the change; B asks it.
+    tick_until(&b, "the change finished", || {
+        b.assignments.stored(&orders()) == Some(change.row.clone())
+    })
+    .await;
+    assert_eq!(recorded(&c), Some(change.clone()));
+    tick_until(&b, "the new row taken over", || left_below(&b).is_none()).await;
+    // C learns of the row from B although its own store never gets it.
+    tick_until(&c, "the new row learned from a peer", || {
+        left_below(&c).is_none()
+    })
+    .await;
+}
+
+/// A change of {A,B} that B agreed to and A never will, because A gave the
+/// epoch away before it heard of it, can never be decided: B takes its
+/// agreement back, on disk too, and the two go on as before.
+#[tokio::test]
+async fn an_agreement_is_taken_back_only_when_the_change_can_no_longer_be_decided() {
+    let base = row_of(&["A", "B"]);
+    let change = change_of(&base, "C");
+    let b = copy("B", &base).await;
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+
+    // A out of reach: the agreement stands, however long it takes.
+    for _ in 0..5 {
+        tokio::time::sleep(FAKE_LEADER_LEASE).await;
+        b.manager.check_leases().await;
+    }
+    assert_eq!(left_below(&b), Some(change.epoch()));
+    assert_eq!(recorded(&b), Some(change.clone()));
+
+    // A back after a crash, having promised itself that epoch.
+    let a = copy("A", &base).await;
+    a.manager.abdicate(&orders(), |_| true).expect("A led");
+    a.follower_factory
+        .recognized
+        .store(change.epoch(), Ordering::SeqCst);
+    connect(&[&a, &b]);
+    tick_until(&b, "the agreement taken back", || left_below(&b).is_none()).await;
+    assert!(recorded(&b).is_none());
+    let vote = ask_for_vote(&b, "A", Some(&base), change.epoch() + 1000).await;
+    assert_eq!(vote.promised_epoch, Some(change.epoch() + 1000));
+}
+
+/// An agreement that could not be stored does not count, but the write may
+/// have landed: the copy keeps to it, and the change goes through once the
+/// disk works again.
+#[tokio::test]
+async fn an_agreement_that_could_not_be_stored_does_not_count_and_is_kept() {
+    let base = row_of(&["A", "B"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    connect(&[&a, &b]);
+    b.follower_factory.store_fails.store(true, Ordering::SeqCst);
+
+    let refused = add(&a, &["A", "B", "C"])
+        .await
+        .expect_err("B stored nothing");
+    assert!(
+        matches!(refused, ReplError::ReplicaAddUnconfirmed { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(a.assignments.stored(&orders()), Some(base.clone()));
+    assert!(
+        left_below(&b).is_some(),
+        "B keeps to what may be on its disk"
+    );
+
+    b.follower_factory
+        .store_fails
+        .store(false, Ordering::SeqCst);
+    tick_until(&b, "the change finished", || {
+        b.assignments
+            .stored(&orders())
+            .is_some_and(|row| row.replicas == names(&["A", "B", "C"]))
+    })
+    .await;
+    assert!(recorded(&a).is_some() && recorded(&b).is_some());
+}
+
+/// A record that cannot be read may say anything: the copy takes no part
+/// below the epoch its partition recognized until it can be read again.
+#[tokio::test]
+async fn a_copy_whose_record_cannot_be_read_takes_no_part_until_it_can() {
+    let base = row_of(&["A", "B", "C"]);
+    let change = change_of(&base, "D");
+    let b = copy("B", &base).await;
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    b.follower_factory.load_fails.store(true, Ordering::SeqCst);
+
+    let restarted = copy_on("B", &base, Arc::clone(&b.follower_factory)).await;
+    assert_eq!(left_below(&restarted), Some(change.epoch()));
+    let vote = ask_for_vote(&restarted, "C", Some(&base), change.epoch() + 1000).await;
+    assert!(vote.withheld, "{vote:?}");
+    assert!(!ask_to_agree(&restarted, "A", &change).await.agreed);
+
+    b.follower_factory.load_fails.store(false, Ordering::SeqCst);
+    tokio::time::sleep(FAKE_LEADER_LEASE * 2).await;
+    tick_until(&restarted, "the record read again", || {
+        matches!(
+            restarted.manager.registry.get(&orders()).unwrap().agreed,
+            Some(Agreed::Change { .. })
+        )
+    })
+    .await;
+    assert!(ask_to_agree(&restarted, "A", &change).await.agreed);
+}

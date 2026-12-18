@@ -1809,8 +1809,9 @@ struct PartitionInner {
     _lock: File,
     /// The partition directory, for the small files kept beside the log.
     dir: PathBuf,
-    /// Serialises `next_incarnation` among the handles of this partition; they
-    /// share the temporary file it writes. Other partitions are unaffected.
+    /// Serialises `next_incarnation` and `store_set_change` among the handles
+    /// of this partition; they share the temporary files those write. Other
+    /// partitions are unaffected.
     incarnation_lock: parking_lot::Mutex<()>,
 }
 
@@ -2246,6 +2247,18 @@ impl Partition {
             .and_then(|dir| dir.sync_all())
             .map_err(|e| BusError::io(&self.inner.dir, e))?;
         Ok(next)
+    }
+
+    /// Records the replica-set change this copy agrees to (`payload`, opaque
+    /// to the engine), in place of any earlier one. Durable once this
+    /// returns; `meta::read_set_change` reads it back, also without opening
+    /// the partition.
+    pub fn store_set_change(&self, payload: &[u8]) -> Result<()> {
+        if self.inner.state.detached.load(Ordering::Acquire) {
+            return Err(BusError::PartitionDetached);
+        }
+        let _serial = self.inner.incarnation_lock.lock();
+        crate::meta::write_set_change(&self.inner.dir, payload)
     }
 
     /// Submits one already-built batch to the single writer. Blocks the

@@ -34,6 +34,7 @@
 // is this file's supervisor loop re-dialing.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
@@ -151,6 +152,13 @@ pub trait PartitionProvider: Send + Sync {
         partition: u32,
         topic_generation: u64,
     ) -> Result<Partition, ReplError>;
+    /// Where the partition's files are, for what is read without opening it
+    /// (`tentaflow_bus::meta::read_set_change`). `None` from a provider that
+    /// keeps none of its own.
+    fn partition_dir(&self, org: &str, topic: &str, partition: u32) -> Option<PathBuf> {
+        let _ = (org, topic, partition);
+        None
+    }
     /// The local group-offset/DLQ-discard/producer-sequence stores a
     /// follower stream applies `Offsets`/`Batch.producer` into
     /// (`follower::FollowerStores`'s own doc).
@@ -1291,6 +1299,44 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                 "fencing the partition at epoch {epoch}: {e}"
             ))),
         }
+    }
+
+    fn fence_for_change(
+        &self,
+        assignment: &PartitionAssignment,
+        epoch: u32,
+    ) -> Result<Option<LogPosition>, ReplError> {
+        let partition = self.open_partition(assignment)?;
+        if partition.leader_epoch() >= epoch || self.fence_to_epoch(assignment, epoch)? > epoch {
+            return Ok(None);
+        }
+        Ok(Some(log_position(&partition)))
+    }
+
+    fn store_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+        record: &[u8],
+    ) -> Result<(), ReplError> {
+        self.open_partition(assignment)?
+            .store_set_change(record)
+            .map_err(|e| ReplError::Internal(format!("storing the replica-set change: {e}")))
+    }
+
+    fn load_set_change(
+        &self,
+        assignment: &PartitionAssignment,
+    ) -> Result<Option<Vec<u8>>, ReplError> {
+        let provider = self.provider.upgrade().ok_or_else(|| {
+            ReplError::Internal("partition provider dropped - engine already stopped".to_string())
+        })?;
+        let Some(dir) =
+            provider.partition_dir(&assignment.org_id, &assignment.topic, assignment.partition)
+        else {
+            return Ok(None);
+        };
+        tentaflow_bus::meta::read_set_change(&dir)
+            .map_err(|e| ReplError::Internal(format!("reading the replica-set change: {e}")))
     }
 
     fn cut_to_committed(&self, assignment: &PartitionAssignment) -> Result<LogPosition, ReplError> {
