@@ -53,7 +53,7 @@ test('a table that takes a name of the statistics is a warning row of a test tha
   ];
   const [, names] = M.testRows(steps, String, [], 'message_log');
   assert.deepEqual([names.label, names.result], ['Nazwy tabel', 'warn']);
-  assert.equal(names.text, 'W schemacie „tentabus" stoi tabela traffic_stats_minute, która nie jest tabelą statystyk ruchu.');
+  assert.equal(names.text, 'W schemacie „tentabus" istnieje tabela traffic_stats_minute, która nie jest tabelą statystyk ruchu.');
   assert.deepEqual(M.namesTaken({ ok: true, steps }), { schema: 'tentabus', table: 'traffic_stats_minute', count: 2 });
   assert.deepEqual(M.testSummary({ ok: true, steps }), { ok: true, tone: 'success', step: null });
   // Free names, and a check that could not run: neither is a collision.
