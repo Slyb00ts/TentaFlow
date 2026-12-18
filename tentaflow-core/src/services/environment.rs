@@ -50,6 +50,21 @@ pub fn try_node_environment(pool: &DbPool) -> Result<NodeEnvironment> {
         .unwrap_or_default())
 }
 
+/// [`try_node_environment`] inside a transaction that already holds the writer.
+pub(crate) fn node_environment_tx(conn: &rusqlite::Connection) -> Result<NodeEnvironment> {
+    use rusqlite::OptionalExtension;
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            rusqlite::params![NODE_ENVIRONMENT_SETTING_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value
+        .and_then(|v| NodeEnvironment::parse(&v))
+        .unwrap_or_default())
+}
+
 /// Persists the node's declared environment. Callers are responsible for the
 /// accompanying ledger wipe+reseed (`sync::runtime::switch_node_environment`)
 /// - this function only updates the `settings` row.

@@ -58,7 +58,7 @@ use super::{pump_in, pump_out, BRIDGE_ORIGIN};
 
 /// How long one pump gets to end after it was told to stop, before it is
 /// dropped at its next await point.
-const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
+pub(crate) const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
 /// How long the sources get to drop what they keep for a route that is gone.
 const DISCARD_BUDGET: Duration = Duration::from_secs(3);
 /// Ticks on which a group deleted by a removal is deleted once more.
@@ -516,8 +516,13 @@ impl BridgeSupervisor {
             return;
         }
         let this = self.clone();
-        let rows = match blocking(move || {
-            store::list_instance(this.svc.db(), this.svc.instance_id())
+        let rows = match blocking(move || -> anyhow::Result<_> {
+            let mut rows = store::list_instance(this.svc.db(), this.svc.instance_id())?;
+            // The bridges of a deleted organization end as deleted ones do, and
+            // none starts again after a restart of the node.
+            let deleted = crate::db::repository::erasures::deleted_org_ids(this.svc.db())?;
+            rows.retain(|row| !deleted.contains(&row.org_id));
+            Ok(rows)
         })
         .await
         {

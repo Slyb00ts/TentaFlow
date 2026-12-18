@@ -6227,6 +6227,23 @@ impl ReplicationCoordinator for ReplicationManager {
         }
     }
 
+    fn forget_topic(&self, org: &str, topic: &str, through_generation: u64) {
+        let keys: Vec<PartitionKey> = self
+            .registry
+            .iter()
+            .filter(|e| {
+                let (entry_org, entry_topic, _) = e.key();
+                entry_org == org
+                    && entry_topic == topic
+                    && e.assignment.topic_generation <= through_generation
+            })
+            .map(|e| e.key().clone())
+            .collect();
+        for key in keys {
+            self.forget_partition(&key);
+        }
+    }
+
     fn note_dlq_handled(&self, org: &str, dlq_topic: &str, partition: u32, offset: u64) {
         let key: PartitionKey = (org.to_string(), dlq_topic.to_string(), partition);
         if let Some(entry) = self.registry.get(&key) {
@@ -10860,6 +10877,26 @@ mod tests {
                 leader_node_id: "x".to_string(),
                 epoch: 1,
             }
+        );
+    }
+
+    /// The word that a topic was deleted can come after it was created again:
+    /// only the incarnations up to the deleted one are forgotten.
+    #[tokio::test]
+    async fn a_deleted_topic_is_forgotten_and_a_later_incarnation_is_not() {
+        let fx = build("f");
+        for (topic, generation) in [("orders.gone", 5), ("orders.again", 9)] {
+            let mut a = assignment("org", topic, 0, "x", &["x", "f"], &["x", "f"], 1);
+            a.topic_generation = generation;
+            fx.assignments.seed(a.clone());
+            fx.manager.apply_assignment(a).await;
+        }
+        for topic in ["orders.gone", "orders.again"] {
+            fx.manager.forget_topic("org", topic, 5);
+        }
+        assert_eq!(
+            fx.manager.registered_partitions(),
+            [("org".to_string(), "orders.again".to_string(), 0)]
         );
     }
 

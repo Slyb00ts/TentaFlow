@@ -24,21 +24,17 @@ pub enum OrgError {
     #[error("org DB error: {0}")]
     DbError(String),
 
-    /// GDPR/RODO erasure: `delete_organization` flipped the row to
-    /// `status = 'deleted'` (that half committed and is NOT rolled back by
-    /// this error), but `BusService::purge_org` failed on at least one
-    /// running TentaBus instance holding this org's data. Every failure is
-    /// also written to `audit_log` (`bus.org.purge_failed`) before this is
-    /// returned, so the outcome is never silent - see
-    /// `services::org::repo::purge_bus_data_for_org`'s doc for why a retry
-    /// is safe to drive through the same call.
+    /// `update_organization` was asked to delete: that has refusals and a record
+    /// of the work, and goes through `delete_organization`.
+    #[error("an organization is not deleted by an edit of its status")]
+    DeletedByEdit,
+
+    /// The administrator has to deal with these first; nothing was changed.
     #[error(
-        "organization {org_id} soft-deleted, but BusService::purge_org failed on {failures:?}"
+        "the organization cannot be deleted yet: {}",
+        .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
     )]
-    BusPurgeFailed {
-        org_id: String,
-        failures: Vec<String>,
-    },
+    DeletionBlocked(Vec<super::repo::OrgDeletionBlocker>),
 }
 
 pub type Result<T> = std::result::Result<T, OrgError>;

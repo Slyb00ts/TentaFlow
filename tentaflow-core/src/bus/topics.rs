@@ -217,7 +217,8 @@ pub const MAX_ORG_ID_LEN: usize = 64;
 /// `..` is additionally checked explicitly because it is expressible using
 /// only allowed characters (two literal dots) and, as a whole path
 /// segment, is exactly what would let `bus_dir.join(org_id)` escape
-/// `bus_dir`.
+/// `bus_dir`. A single `.` is `bus_dir` itself: purging it would remove the data
+/// of every organization.
 pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
     let bytes = org_id.as_bytes();
     if bytes.is_empty() || bytes.len() > MAX_ORG_ID_LEN {
@@ -231,9 +232,9 @@ pub fn validate_org_id(org_id: &str) -> Result<(), BusServiceError> {
              directories such as '_meta')"
         )));
     }
-    if org_id == ".." || org_id.contains("..") {
+    if org_id == "." || org_id.contains("..") {
         return Err(BusServiceError::InvalidArgument(format!(
-            "invalid org_id '{org_id}': must not contain '..'"
+            "invalid org_id '{org_id}': must not be '.' or contain '..'"
         )));
     }
     if bytes.iter().any(|&b| !is_name_char(b)) {
@@ -1370,6 +1371,52 @@ pub fn partition_dir(
     topic_dir(bus_dir, org_id, topic).join(format!("p{partition:04}"))
 }
 
+/// What the log directory of an organization holds on this node.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrgLogOnDisk {
+    pub topics: std::collections::BTreeSet<String>,
+    pub partitions: u32,
+    /// Length of the segment files.
+    pub bytes: u64,
+}
+
+/// Read from the files, without opening a partition: the rows say how many
+/// partitions a topic has, not how many have a copy on this node, and a
+/// partition opened only to be measured would lock out a producer for a moment.
+pub fn org_log_on_disk(bus_dir: &std::path::Path, org_id: &str) -> OrgLogOnDisk {
+    let directories = |path: &std::path::Path| {
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+            .collect::<Vec<_>>()
+    };
+    let mut held = OrgLogOnDisk::default();
+    for (topic, topic_path) in directories(&bus_dir.join(org_id)) {
+        for (name, path) in directories(&topic_path) {
+            let is_partition = name
+                .strip_prefix('p')
+                .is_some_and(|n| n.parse::<u32>().is_ok());
+            if !is_partition {
+                continue;
+            }
+            held.partitions += 1;
+            held.bytes += std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|file| file.path().extension().is_some_and(|ext| ext == "log"))
+                .filter_map(|file| file.metadata().ok())
+                .map(|meta| meta.len())
+                .sum::<u64>();
+        }
+        held.topics.insert(topic);
+    }
+    held
+}
+
 // ---- SUM/tentabus/PLAN-F3.md §3: schema binding guards -----------------
 
 /// Fires ONLY when this call explicitly sets `schema_id` or `validation`
@@ -2118,6 +2165,10 @@ mod tests {
         assert!(validate_org_id("../x").is_err(), "traversal via '/'");
         assert!(validate_org_id("/abs").is_err(), "absolute path");
         assert!(validate_org_id("..").is_err(), "bare parent-dir component");
+        assert!(
+            validate_org_id(".").is_err(),
+            "the bus directory itself: the data of every organization"
+        );
         assert!(
             validate_org_id("org/../other").is_err(),
             "traversal embedded past the first segment"

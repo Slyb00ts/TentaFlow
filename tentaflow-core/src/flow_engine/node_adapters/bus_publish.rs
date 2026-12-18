@@ -287,6 +287,9 @@ fn publish_failure_reason(error: &bus::BusServiceError, target: &str) -> String 
             format!("no {action} permission on topic {topic}")
         }
         bus::BusServiceError::TopicNotFound { name } => format!("topic {name} not found"),
+        bus::BusServiceError::OrganizationDeleted { .. } => {
+            "the organization is deleted".to_string()
+        }
         bus::BusServiceError::QuotaExceeded { .. }
         | bus::BusServiceError::QuotaRequestTooLarge { .. } => "org quota exceeded".to_string(),
         bus::BusServiceError::NotLeader { .. }

@@ -976,6 +976,14 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         ));
 
+        // Removes the data of deleted topics and organizations, starting with what
+        // was deleted while this node was off.
+        crate::services::org::erasure::spawn(
+            self.db.clone(),
+            Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
         // Without a running mesh nothing refreshes the local node's live
         // metrics: the heartbeat sender does it only while broadcasting.
         if mesh.and_then(|m| m.quic_mesh.as_ref()).is_none() {

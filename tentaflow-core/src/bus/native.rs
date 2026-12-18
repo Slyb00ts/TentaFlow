@@ -794,6 +794,109 @@ pub fn native_on_disable(ctx: &NativeAppContext) {
     crate::bus::stop_instance(&instance_id);
 }
 
+/// The TentaBus instances installed on this node, enabled or not.
+pub fn installed_instances(db: &DbPool) -> Result<Vec<String>> {
+    let conn = db
+        .read()
+        .map_err(|e| anyhow::anyhow!("addons: db lock: {e}"))?;
+    let mut stmt =
+        conn.prepare_cached("SELECT addon_id FROM addons WHERE package_id = ?1 ORDER BY addon_id")?;
+    let ids = stmt
+        .query_map([PACKAGE_ID], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Runs `work` on the engine of an instance: the one that runs or, for an
+/// instance that is disabled or not started yet, one opened for this alone. Data
+/// of a deleted topic or organization goes from a disabled instance as well,
+/// where it would otherwise wait for somebody to enable it. Blocking.
+pub(crate) fn with_engine<T>(
+    db: &DbPool,
+    addon_id: &str,
+    work: impl FnOnce(&crate::bus::BusService) -> T,
+) -> Result<T> {
+    let instance_id = BusInstanceId::parse(addon_id)
+        .map_err(|e| anyhow::anyhow!("'{addon_id}' is not a valid TentaBus instance id: {e}"))?;
+    if let Some(running) = crate::bus::instance(&instance_id) {
+        return Ok(work(&running));
+    }
+    // Nothing enables the instance while its files are open here.
+    let _guard = ENABLE_DISABLE_LOCK.lock();
+    if let Some(running) = crate::bus::instance(&instance_id) {
+        return Ok(work(&running));
+    }
+    let org_id = crate::services::org::DEFAULT_ORG_ID;
+    let data_dir = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id)
+        .map_err(|e| anyhow::anyhow!("the data directory of '{addon_id}': {e:?}"))?;
+    let engine = crate::bus::BusService::new(BusInitConfig {
+        instance_id: instance_id.clone(),
+        bus_dir: data_dir.join("log"),
+        db: db.clone(),
+        local_db: open_db(db, org_id, addon_id)?,
+        // Nobody calls through this engine: a checker that was never filled
+        // refuses everyone.
+        authorizer: Arc::new(InstanceBusAuthorizer::new(
+            db.clone(),
+            instance_id,
+            Arc::new(PermissionChecker::new(db.clone())),
+        )),
+        retention_interval: None,
+        dedup_expected_rate_per_sec: DEFAULT_DEDUP_RATE_PER_SEC,
+        partition_handle_lru: None,
+        publish_ack_timeout: DEFAULT_PUBLISH_ACK_TIMEOUT,
+        settings_cipher: None,
+    })?;
+    let done = work(&engine);
+    engine.shutdown();
+    Ok(done)
+}
+
+/// What one instance keeps of an organization on this node.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OrgFootprint {
+    pub topics: u64,
+    pub partitions: u64,
+    pub bytes: u64,
+    pub groups: u64,
+}
+
+/// Counted from the rows and the files, without opening or making anything.
+pub fn org_footprint(db: &DbPool, addon_id: &str, org_id: &str) -> Result<OrgFootprint> {
+    let topics = crate::db::repository::bus_topic_list(db, addon_id, org_id)?.len() as u64;
+    let running = BusInstanceId::parse(addon_id)
+        .ok()
+        .and_then(|id| crate::bus::instance(&id));
+    let (on_disk, groups) = match running {
+        Some(service) => (
+            crate::bus::topics::org_log_on_disk(service.bus_dir(), org_id),
+            crate::db::repository::bus_group_list(service.local_db(), org_id)?.len() as u64,
+        ),
+        None => {
+            let ctx = NativeAppContext {
+                db,
+                addon_id,
+                org_id: crate::services::org::DEFAULT_ORG_ID,
+                data_dir: crate::addon::fs_sandbox::addon_data_dir_no_create(
+                    crate::services::org::DEFAULT_ORG_ID,
+                    addon_id,
+                )
+                .map_err(|e| anyhow::anyhow!("the data directory of '{addon_id}': {e:?}"))?,
+            };
+            (
+                crate::bus::topics::org_log_on_disk(&ctx.data_dir.join("log"), org_id),
+                u64::from(count_bus_groups(&ctx, Some(org_id))),
+            )
+        }
+    };
+    Ok(OrgFootprint {
+        topics: topics.max(on_disk.topics.len() as u64),
+        partitions: u64::from(on_disk.partitions),
+        bytes: on_disk.bytes,
+        groups,
+    })
+}
+
 /// Counts rows of one of the six instance-scoped core tables
 /// (`table` is always one of this module's own literals, never caller
 /// input) for `instance_id`.
@@ -830,7 +933,7 @@ fn count_core_rows(db: &DbPool, table: &str, instance_id: &str) -> Result<u32> {
 /// `db_file`, or a missing file all fold into the same honest "0 groups",
 /// not an error - `native_teardown_plan` must keep working for a disabled,
 /// or even never-fully-provisioned, instance.
-fn count_bus_groups(ctx: &NativeAppContext) -> u32 {
+fn count_bus_groups(ctx: &NativeAppContext, org_id: Option<&str>) -> u32 {
     let Some(db_path) = resolve_content_db_path(ctx) else {
         return 0;
     };
@@ -851,9 +954,11 @@ fn count_bus_groups(ctx: &NativeAppContext) -> u32 {
             return 0;
         }
     };
-    conn.query_row("SELECT COUNT(*) FROM bus_groups", [], |row| {
-        row.get::<_, i64>(0)
-    })
+    conn.query_row(
+        "SELECT COUNT(*) FROM bus_groups WHERE ?1 IS NULL OR org_id = ?1",
+        rusqlite::params![org_id],
+        |row| row.get::<_, i64>(0),
+    )
     .map(|n| n as u32)
     .unwrap_or(0)
 }
@@ -921,7 +1026,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
         ctx.db,
         &acl_prefix,
     )?;
-    let groups = count_bus_groups(ctx);
+    let groups = count_bus_groups(ctx, None);
     let bridges = count_core_rows(ctx.db, "bus_bridges", ctx.addon_id)?;
 
     let description = format!(
@@ -1015,6 +1120,8 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
         .len();
     }
     let topics = crate::db::repository::bus_topics_delete_by_instance(ctx.db, instance_id)?;
+    // The data directory goes as a whole: no topic of it is left to clear.
+    crate::db::repository::erasures::topic_erasures_forget(ctx.db, instance_id, None)?;
     let assignments =
         crate::db::repository::bus_partition_assignments_delete_by_instance(ctx.db, instance_id)?;
     let field_policies =
@@ -1158,6 +1265,46 @@ mod tests {
     fn unique_addon_id() -> String {
         let hex = uuid::Uuid::new_v4().simple().to_string();
         format!("tentabus-{}", &hex[..8])
+    }
+
+    /// Data of a deleted organization goes from an instance nobody runs, too.
+    #[test]
+    fn a_disabled_instance_is_counted_and_cleared_like_a_running_one() {
+        let _home = locked_test_home();
+        let db = test_db();
+        let addon_id = unique_addon_id();
+        let addon_id = addon_id.as_str();
+        install_row(&db, addon_id);
+        assert_eq!(installed_instances(&db).unwrap(), [addon_id]);
+        let dir = crate::addon::fs_sandbox::addon_data_dir(
+            crate::services::org::DEFAULT_ORG_ID,
+            addon_id,
+        )
+        .unwrap()
+        .join("log");
+        for (org, bytes) in [("org-1", 100), ("org-1-2", 40)] {
+            let partition = dir.join(org).join("orders.created").join("p0000");
+            std::fs::create_dir_all(&partition).unwrap();
+            std::fs::write(partition.join("00000000000000000000.log"), vec![1u8; bytes]).unwrap();
+        }
+        let held = OrgFootprint {
+            topics: 1,
+            partitions: 1,
+            bytes: 100,
+            groups: 0,
+        };
+        assert_eq!(org_footprint(&db, addon_id, "org-1").unwrap(), held);
+
+        let report = with_engine(&db, addon_id, |engine| engine.purge_org("org-1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((report.topics_deleted, report.bytes_deleted), (1, 100));
+        assert!(!dir.join("org-1").exists());
+        assert_eq!(org_footprint(&db, addon_id, "org-1-2").unwrap().bytes, 40);
+        assert!(
+            crate::bus::instance(&BusInstanceId::parse(addon_id).unwrap()).is_none(),
+            "it was opened for the work alone"
+        );
     }
 
     #[test]

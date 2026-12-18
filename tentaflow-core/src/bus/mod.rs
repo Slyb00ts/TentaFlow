@@ -43,19 +43,11 @@
 // calling them directly from an `async fn` blocks that worker thread for
 // the call's full duration, including the long-poll wait.
 //
-// GDPR/RODO org purge: `BusService::purge_org` hard-deletes
-// everything this module holds for an org (topic/group rows, fjall offset
-// and producer-sequence keys, the on-disk directory). SUM/tentabus/
-// DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`: `services::org::repo::
-// delete_organization`'s row flip (`status = 'deleted'`) is the ONLY place
-// an org's deletion becomes irreversible in this codebase today - no
-// separate two-step hard-delete/compliance-erasure flow exists - so that
-// function now calls `purge_org` for every `running_instances()` entry
-// right after the flip commits, aggregating per-instance failures into one
-// `OrgError::BusPurgeFailed` and auditing every outcome
-// (`bus.org.purge`/`bus.org.purge_failed`) rather than leaving a failed
-// purge silent. See `services::org::repo::purge_bus_data_for_org`'s doc for
-// the retry story.
+// DELETING: a topic goes by its row, an organization by its status
+// (`services::org::repo::delete_organization`), both replicated. Every node then
+// removes what it keeps of it by itself, without a restart and, when it was off,
+// at its next start (`bus::erasure`, `services::org::erasure`).
+// `BusService::purge_org` is the bus part of the latter.
 //
 // PARTITION HANDLE LIFETIME (M1): `open_consumer` opens and keeps a full
 // `Partition` (writer thread + directory flock included, not a read-only
@@ -94,6 +86,7 @@ pub mod correlation;
 pub mod db;
 pub mod dedup;
 pub mod dlq;
+pub mod erasure;
 pub mod field_hash_key;
 pub mod field_policies;
 pub mod groups;
@@ -823,6 +816,11 @@ pub enum BusServiceError {
     TopicAlreadyExists { name: String },
     #[error("topic '{name}' not found")]
     TopicNotFound { name: String },
+    /// The organization is deleted (replicated status): every node refuses its
+    /// publishes, reads and new topics, the automatic ones included, before
+    /// and while its data is cleared (`services::org::erasure`).
+    #[error("organization '{org_id}' is deleted")]
+    OrganizationDeleted { org_id: String },
     #[error("permission denied: {action} on topic '{topic}'")]
     PermissionDenied { action: &'static str, topic: String },
     #[error("org quota exceeded, retry after {retry_after_ms} ms")]
@@ -1274,7 +1272,10 @@ pub enum BusServiceError {
 
 impl From<anyhow::Error> for BusServiceError {
     fn from(e: anyhow::Error) -> Self {
-        BusServiceError::Db(e.to_string())
+        match e.downcast::<crate::db::repository::OrganizationDeleted>() {
+            Ok(deleted) => BusServiceError::OrganizationDeleted { org_id: deleted.0 },
+            Err(e) => BusServiceError::Db(e.to_string()),
+        }
     }
 }
 impl From<fjall::Error> for BusServiceError {
@@ -3367,6 +3368,13 @@ pub trait ReplicationCoordinator: Send + Sync {
     fn note_group_rows_changed(&self, org: &str, topic: &str) {
         let _ = (org, topic);
     }
+    /// Stops everything this node replicates of `topic` up to the incarnation
+    /// `through_generation`, without proposing a row: the topic is deleted and
+    /// its rows are gone or going. A later incarnation is left alone. Returns
+    /// once nothing of it writes here any more.
+    fn forget_topic(&self, org: &str, topic: &str, through_generation: u64) {
+        let _ = (org, topic, through_generation);
+    }
     /// Removes `node_id` from every replica set it belongs to (PLAN §4.4:
     /// environment-change fencing) - returns the number of assignments
     /// touched.
@@ -4301,7 +4309,7 @@ pub struct BusService {
     /// Shared with every `ConsumerHandle` this service opens - see
     /// `OffsetResets`' doc.
     offset_resets: Arc<OffsetResets>,
-    /// `org_id -> purge count`, bumped by `purge_org`. A `ConsumerHandle`
+    /// `org_id -> purge count`, bumped by `block_org`. A `ConsumerHandle`
     /// snapshots the current count for its org at `open_consumer` time; if
     /// a later `commit`/`seek_to_earliest` observes a different count, the
     /// whole org was purged (GDPR/RODO) after this handle was opened, and
@@ -4794,17 +4802,19 @@ impl BusService {
         Ok(svc)
     }
 
-    /// Startup half of migration v173: removes the local state of every
-    /// topic directory whose `bus_topics` row is gone. Builds before v172
-    /// left such directories behind whenever a delete reached a node through
-    /// the ledger - the row went, the log stayed, and a later topic of the
-    /// same name would have reopened it. Runs before anything can open a
-    /// partition, so no handle exists yet.
+    /// Removes the local state of every topic directory whose topic is known to
+    /// be deleted. Builds before v235 left such directories behind whenever a
+    /// delete reached a node through the ledger. Runs before anything can open
+    /// a partition, so no handle exists yet.
     ///
-    /// Conservative on every doubt: a directory whose name is not a valid
-    /// org or topic name, that holds neither a partition directory nor an
-    /// incarnation marker, or whose row cannot be read, is left alone. A
-    /// topic whose row exists is never touched. Each removal is logged.
+    /// A missing row is no proof: a `tentaflow.db` that was restored, replaced
+    /// or has not caught up yet lists no topic either. A directory goes only
+    /// when this node recorded the delete of the incarnation it belongs to
+    /// (`core_materializer::topic_deleted_through`); any other one stays and
+    /// is named in the log. So does one whose name is not a valid org or topic
+    /// name, or that holds neither a partition directory nor an incarnation
+    /// marker. An organization that is deleted is cleared as a whole
+    /// (`services::org::erasure`).
     fn sweep_orphan_topic_dirs(&self) {
         let Ok(orgs) = std::fs::read_dir(&self.bus_dir) else {
             return;
@@ -4817,6 +4827,12 @@ impl BusService {
                 continue;
             };
             if topics::validate_org_id(&org_id).is_err() {
+                continue;
+            }
+            if !matches!(
+                crate::db::repository::erasures::org_is_deleted(&self.db, &org_id),
+                Ok(false)
+            ) {
                 continue;
             }
             let Ok(topic_dirs) = std::fs::read_dir(org.path()) else {
@@ -4837,18 +4853,14 @@ impl BusService {
                 if !holds_a_topic_log(&topic_dir.path()) {
                     continue;
                 }
-                match crate::db::repository::bus_topic_get(
-                    &self.db,
-                    &self.instance_id,
-                    &org_id,
-                    &name,
-                ) {
-                    Ok(None) => {}
-                    Ok(Some(_)) => continue,
+                match self.log_of_a_deleted_topic(&org_id, &name) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
                     Err(e) => {
                         tracing::warn!(
                             org_id, topic = %name, error = %e,
-                            "bus init: topic row unreadable; its log directory is left alone"
+                            "bus init: the topic of a log directory cannot be read; \
+                             the directory is left alone"
                         );
                         continue;
                     }
@@ -4862,8 +4874,7 @@ impl BusService {
                         ..
                     }) => tracing::info!(
                         org_id, topic = %name, offset_keys_purged, groups_purged,
-                        "bus init: removed the log of a topic deleted before this node \
-                         cleaned up after deletes (no topic row)"
+                        "bus init: removed the log of a topic this node knows is deleted"
                     ),
                     Ok(LocalTopicPurge {
                         log_removed: Err(e),
@@ -4879,6 +4890,36 @@ impl BusService {
                 }
             }
         }
+    }
+
+    /// Whether the log directory of `name` belongs to an incarnation this node
+    /// recorded the delete of. `false` for a topic that exists and for one
+    /// nothing is known about.
+    fn log_of_a_deleted_topic(&self, org_id: &str, name: &str) -> Result<bool, BusServiceError> {
+        if crate::db::repository::bus_topic_get(&self.db, &self.instance_id, org_id, name)?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let deleted_through = crate::sync::core_materializer::topic_deleted_through(
+            &self.db,
+            &self.instance_id,
+            org_id,
+            name,
+        )
+        .map_err(|e| BusServiceError::Db(e.to_string()))?;
+        let local = read_topic_incarnation(&self.bus_dir, org_id, name)?;
+        if deleted_through.is_some_and(|deleted| local <= deleted) {
+            return Ok(true);
+        }
+        tracing::warn!(
+            org_id,
+            topic = %name,
+            generation = local,
+            "bus init: a log directory belongs to no topic this node knows, and no delete of it \
+             is recorded here; it is left alone"
+        );
+        Ok(false)
     }
 
     /// The TentaBus instance every table this service touches is scoped to.
@@ -5576,6 +5617,15 @@ impl BusService {
             }
         }
         self.topic_config_db_loads.fetch_add(1, Ordering::Relaxed);
+        // A deleted organization is refused from the moment its status is here,
+        // whether or not its topic rows are gone yet. Every publish, read and
+        // look at a topic passes here, and a status that arrives retires the
+        // cached entries, so the hot path asks nothing.
+        if crate::db::repository::erasures::org_is_deleted(&self.db, org_id)? {
+            return Err(BusServiceError::OrganizationDeleted {
+                org_id: org_id.to_string(),
+            });
+        }
         let cfg =
             topics::get_topic(&self.db, &self.instance_id, org_id, topic)?.ok_or_else(|| {
                 BusServiceError::TopicNotFound {
@@ -5636,6 +5686,7 @@ impl BusService {
             }
         });
         self.detach_consumer_partitions(org_id, Some(name));
+        self.wait_for_commits(org_id);
         // Dedup stores are mmapped: dropping the `Arc` here unmaps the file
         // before it is unlinked below, rather than leaving the mapping open
         // against a deleted inode.
@@ -5683,6 +5734,23 @@ impl BusService {
         })
     }
 
+    /// Waits out every commit of `org_id` that is being written. A commit checks
+    /// under its group's mutex that its partition is still attached, so after
+    /// the partitions are detached and this returns no commit can write an
+    /// offset of the deleted topic behind the purge - a topic created again
+    /// under the name would start its groups there and skip records.
+    fn wait_for_commits(&self, org_id: &str) {
+        let locks: Vec<_> = self
+            .commit_locks
+            .iter()
+            .filter(|e| e.key().0 == org_id)
+            .map(|e| Arc::clone(e.value()))
+            .collect();
+        for lock in locks {
+            drop(lock.lock());
+        }
+    }
+
     /// Makes sure the local log of `topic` belongs to incarnation
     /// `topic_generation` before any handle is opened on it from disk -
     /// every such open goes through `partition_handle`, whichever path asks
@@ -5708,6 +5776,31 @@ impl BusService {
         topic_generation: u64,
     ) -> Result<(), BusServiceError> {
         let _incarnation = self.topic_incarnation_lock.lock();
+        // A call that read the topic before its delete reached this node gets
+        // here after the data was removed: without this it would make the
+        // directory of a deleted topic again, with nothing left to remove it.
+        // Asked under the lock the removal holds, and only on the first open
+        // of a topic.
+        match crate::db::repository::bus_topic_get(&self.db, &self.instance_id, org_id, topic)? {
+            Some(row) if row.generation == topic_generation => {}
+            // Made again meanwhile: stamping the asked one would claim the name
+            // for an incarnation that is gone.
+            Some(row) if row.generation > topic_generation => {
+                self.invalidate_topic_config_cache(org_id, topic);
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: format!(
+                        "topic '{topic}' was asked for incarnation {topic_generation}, \
+                         the topic is at {}",
+                        row.generation
+                    ),
+                });
+            }
+            _ => {
+                return Err(BusServiceError::TopicNotFound {
+                    name: topic.to_string(),
+                })
+            }
+        }
         let local = read_topic_incarnation(&self.bus_dir, org_id, topic)?;
         if local == topic_generation {
             self.topic_incarnations
@@ -5770,6 +5863,49 @@ impl BusService {
             "bus: dropped the local log of a deleted topic incarnation"
         );
         Ok(())
+    }
+
+    /// A removal of the topic's data that ran between the incarnation check of
+    /// `partition_handle` and its open took every handle there was, not the one
+    /// that open then made - which would keep a directory of the deleted topic,
+    /// without a marker and with nothing left to remove it. The removal drops
+    /// the incarnation this process recorded, so a record that no longer names
+    /// `topic_generation` says it ran; the fresh handle goes then, and with it
+    /// the directory, unless a later incarnation already claimed the name.
+    fn drop_handle_of_a_removed_incarnation(
+        &self,
+        key: &(String, String, u32),
+        topic_generation: u64,
+    ) -> Result<(), BusServiceError> {
+        let (org_id, topic, _) = key;
+        let recorded = |service: &Self| {
+            service
+                .topic_incarnations
+                .get(&(org_id.clone(), topic.clone()))
+                .map(|g| *g)
+        };
+        if recorded(self) == Some(topic_generation) {
+            return Ok(());
+        }
+        let _incarnation = self.topic_incarnation_lock.lock();
+        let now = recorded(self);
+        if now == Some(topic_generation) {
+            return Ok(());
+        }
+        if let Some((_, part)) = self.partitions.remove(key) {
+            part.detach();
+        }
+        let dir = topics::topic_dir(&self.bus_dir, org_id, topic);
+        if now.is_none() && !dir.join(TOPIC_INCARNATION_FILE).exists() {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(org_id, topic, error = %e, "bus: a directory opened for a deleted topic was not removed");
+                }
+            }
+        }
+        Err(BusServiceError::TopicNotFound {
+            name: topic.clone(),
+        })
     }
 
     /// Stored bytes of every partition this topic has on disk, in the unit
@@ -5863,6 +5999,7 @@ impl BusService {
         if checked != Some(cfg.generation) {
             self.ensure_topic_incarnation(org_id, topic, cfg.generation)?;
         }
+        let mut opened = false;
         let part = {
             let entry = self.partitions.entry(key.clone()).or_try_insert_with(|| {
                 if let Some(live) = self
@@ -5873,6 +6010,7 @@ impl BusService {
                     return Ok(live);
                 }
                 let dir = topics::partition_dir(&self.bus_dir, org_id, topic, partition);
+                opened = true;
                 tentaflow_bus::Partition::open(
                     &dir,
                     tentaflow_bus::RollPolicy::default(),
@@ -5882,6 +6020,9 @@ impl BusService {
             })?;
             entry.clone()
         };
+        if opened {
+            self.drop_handle_of_a_removed_incarnation(&key, cfg.generation)?;
+        }
         // M2 (PLAN-M2 §1e, A9 debt): record this access and, if
         // `partition_handle_lru` is configured, evict idle handles above
         // the cap. `None` - which is every construction in the tree,
@@ -7640,9 +7781,9 @@ impl BusService {
             self.purge_local_topic_state(&ctx.org_id, name)?
         };
         // The row is gone and every handle is detached, so the delete has
-        // happened; files that could not be removed now are an orphan
-        // directory the next start's sweep (`sweep_orphan_topic_dirs`)
-        // removes, and a re-created topic purges before its first open.
+        // happened; files that could not be removed now are removed by the
+        // erasure worker, from the mark the delete left
+        // (`repository::erasures`), with the statistics of the topic.
         let released_bytes = match log_removed {
             Ok(()) => released_bytes,
             Err(e) => {
@@ -7672,6 +7813,7 @@ impl BusService {
             None,
             None,
         );
+        erasure::wake();
         Ok(())
     }
 
@@ -7743,6 +7885,16 @@ impl BusService {
         // waited for it, and a follower's offset write is never read.
         let replication = self.replication_state();
         check_leader_role(&replication, &ctx.org_id, topic, partition)?;
+        // And the topic: the removal of a deleted one waits this lock out after
+        // the row is gone (`wait_for_commits`), so an offset is never written
+        // behind it for a topic created again under the name.
+        if crate::db::repository::bus_topic_get(&self.db, &self.instance_id, &ctx.org_id, topic)?
+            .is_none_or(|row| row.generation != cfg.generation)
+        {
+            return Err(BusServiceError::TopicNotFound {
+                name: topic.to_string(),
+            });
+        }
         // `force_commit`, not `commit`: this is the one legitimate
         // path allowed to move an offset BACKWARD, gated on `bus.admin` and
         // audited right below - `commit`'s own monotonicity guard exists
@@ -10442,6 +10594,27 @@ impl BusService {
                 name: topics_in.first().cloned().unwrap_or_default(),
             });
         }
+        // Same for a single topic deleted inside this call's window: its data
+        // was removed, the group row written above may have come after that.
+        if let Some(gone) = partitions.iter().find(|cp| cp.reader.is_detached()) {
+            let topic = gone.topic.clone();
+            let _incarnation = self.topic_incarnation_lock.lock();
+            if crate::db::repository::bus_topic_get(
+                &self.db,
+                &self.instance_id,
+                &ctx.org_id,
+                &topic,
+            )?
+            .is_none()
+            {
+                crate::db::repository::bus_groups_delete_by_topic(
+                    &self.local_db,
+                    &ctx.org_id,
+                    &topic,
+                )?;
+            }
+            return Err(BusServiceError::TopicNotFound { name: topic });
+        }
 
         Ok(ConsumerHandle {
             instance_id: self.instance_id.clone(),
@@ -12749,6 +12922,27 @@ impl BusService {
 
     // ---- GDPR/RODO org purge ---------------------------------
 
+    /// Ends everything that runs on `org_id` here, at once: every open reader
+    /// and writer of it is refused from now on. What is opened after this is
+    /// refused by the status of the organization (`cached_topic`); this reaches
+    /// what was opened before it.
+    pub(crate) fn block_org(&self, org_id: &str) {
+        // Before the handles are detached (see `purged_orgs`).
+        self.purged_orgs
+            .entry(org_id.to_string())
+            .and_modify(|e| *e += 1)
+            .or_insert(1);
+        self.partitions.retain(|k, v| {
+            if k.0 == org_id {
+                v.detach();
+                false
+            } else {
+                true
+            }
+        });
+        self.detach_consumer_partitions(org_id, None);
+    }
+
     /// Hard-deletes everything TentaBus holds for `org_id`: in-memory caches
     /// (partition handles, dedup stores, topic config, round-robin
     /// counters), `bus_topics`/`bus_groups` rows, every fjall key under
@@ -12759,15 +12953,14 @@ impl BusService {
     /// by a hard-delete/compliance-erasure flow that already runs with full
     /// system privileges, not by a per-request caller.
     ///
-    /// Called by `services::org::repo::delete_organization` for every
-    /// `running_instances()` entry right after its `status = 'deleted'`
-    /// flip commits (`C2-purge-org-no-caller`) - see this file's module doc.
+    /// Called by the erasure of a deleted organization
+    /// (`services::org::erasure`) on every node, for every instance installed
+    /// there, and safe to repeat: an error means something may be left, and the
+    /// erasure runs it again.
     ///
-    /// Best-effort on the on-disk removal (`dir_removed = false` if the
-    /// directory did not exist or could not be removed) - the DB rows and
-    /// fjall keys are the parts a caller can act on if this needs a retry;
-    /// a missing directory is not itself a failure (an org that never wrote
-    /// any bus data has none).
+    /// The directory goes last; one that cannot be removed is an error. A missing
+    /// one is not (`dir_removed = false`): an organization that never wrote has
+    /// none.
     pub fn purge_org(&self, org_id: &str) -> Result<PurgeReport, BusServiceError> {
         // A traversal/reserved org_id must never reach `bus_dir.join` below
         // (`remove_dir_all` on an attacker-chosen path) or collide with the
@@ -12808,81 +13001,47 @@ impl BusService {
         }
         self.leader_since.retain(|k, _| k.0 != org_id);
 
-        // Bumped before any topic data is touched, so a `ConsumerHandle` opened for this
+        // Before any topic data is touched, so a `ConsumerHandle` opened for this
         // org concurrently with (or racing right after) this call is on the
         // conservative side of the race: it either captured the OLD count
         // (and will be refused by its own epoch check on its next
         // `commit`/`seek_to_earliest`) or the NEW one (nothing to refuse,
-        // since it was opened after the purge already happened).
-        self.purged_orgs
-            .entry(org_id.to_string())
-            .and_modify(|e| *e += 1)
-            .or_insert(1);
+        // since it was opened after the purge already happened). A live
+        // producer or consumer gets a prompt `BusError::PartitionDetached`
+        // instead of racing the `remove_dir_all` below for a raw ENOENT.
+        self.block_org(org_id);
 
-        // M2 (PLAN-M2 §1e): stop replication for every one of this org's
-        // topics BEFORE detaching local handles/removing the directory
-        // below - same ordering rule as `delete_topic`'s own coordinator
-        // call, applied per topic since `reassign` addresses one topic at
-        // a time. Best-effort: listing topics (or a single `reassign`
-        // call) failing must not block the purge itself.
+        let on_disk = topics::org_log_on_disk(&self.bus_dir, org_id);
+        let mut names = on_disk.topics.clone();
+        names.extend(
+            crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id)?
+                .into_iter()
+                .map(|t| t.name),
+        );
+        // Replication ends before the directory goes, and before the incarnation
+        // lock is taken: ending a replica waits for its writer, which may be
+        // waiting for that lock to open a partition.
         if let Some(coordinator) = self.replication() {
-            match crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id) {
-                Ok(topics) => {
-                    for t in topics {
-                        if let Err(e) = coordinator.reassign(org_id, &t.name, None, &[]) {
-                            tracing::warn!(
-                                org_id = %org_id, topic = %t.name, error = %e,
-                                "purge_org: failed to stop replication before purge"
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        org_id = %org_id, error = %e,
-                        "purge_org: failed to list topics for replication teardown"
-                    );
-                }
+            for name in &names {
+                coordinator.forget_topic(org_id, name, u64::MAX);
             }
         }
-        let assignments_deleted = match crate::db::repository::bus_assignment_delete_by_org(
+        let assignments_deleted = crate::db::repository::bus_assignment_delete_by_org(
             &self.db,
             &self.instance_id,
             org_id,
-        ) {
-            Ok(n) => n as u32,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %org_id, error = %e,
-                    "purge_org: failed to delete partition assignments"
-                );
-                0
-            }
-        };
+        )? as u32;
 
-        // Drop cached in-process state FIRST so nothing under this process
-        // still holds an open file descriptor/mmap into the directory this
-        // is about to remove. Every partition handle for this org is
-        // `detach()`ed before it is dropped from the map - a live
-        // `ConsumerHandle`/producer that already cloned one of these
-        // (Arc-backed) gets a prompt `BusError::PartitionDetached` on its
-        // next read/write instead of racing the `remove_dir_all` below for
-        // a raw ENOENT (the bug that used to make `fetch` loop forever).
-        self.partitions.retain(|k, v| {
-            if k.0 == org_id {
-                v.detach();
-                false
-            } else {
-                true
-            }
-        });
-        // Reaches partitions a live `ConsumerHandle` is holding that
-        // `run_retention_sweep` had already removed from `self.partitions`
-        // above BEFORE this purge ran - without this, that handle's clone
-        // would survive untouched (see `consumer_partitions`'s doc) and, in
-        // `AtMostOnce` mode, `fetch` would keep committing offsets for an
-        // org this call just erased everywhere else.
-        self.detach_consumer_partitions(org_id, None);
+        // Held until the directory is gone: every first open of a topic takes it
+        // and reads the topic row under it, so none can make a directory behind
+        // the removal.
+        let _incarnation = self.topic_incarnation_lock.lock();
+        let topics_deleted =
+            crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?
+                as u32;
+        // Once more: what was opened between the block above and the lock.
+        self.block_org(org_id);
+        self.wait_for_commits(org_id);
         self.dedup_stores.retain(|k, _| k.0 != org_id);
         self.topic_config_cache.retain(|k, _| k.0 != org_id);
         self.topic_incarnations.retain(|k, _| k.0 != org_id);
@@ -12893,13 +13052,7 @@ impl BusService {
         self.audit_windows.remove_org(org_id);
         self.commit_locks.retain(|k, _| k.0 != org_id);
         self.quota.remove_org(org_id);
-        // The org's whole log tree is removed below, so zero is the exact
-        // new total, not an "unknown" this would have to re-measure.
-        self.clear_org_stored_bytes(org_id);
 
-        let topics_deleted =
-            crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?
-                as u32;
         // The persisted quota row too (migration v154), not just the
         // in-memory buckets `remove_org` above dropped - otherwise the next
         // restart would replay a purged org's ceiling straight back into the
@@ -12908,7 +13061,10 @@ impl BusService {
         let groups_deleted =
             crate::db::repository::bus_groups_delete_by_org(&self.local_db, org_id)? as u32;
         // The history names the org's groups and topics - erased with them.
-        lag_history::delete_org(&self.local_db, org_id)?;
+        {
+            let _history = self.lag_history_lock.lock();
+            lag_history::delete_org(&self.local_db, org_id)?;
+        }
         self.lag_trends.retain(|(org, _, _), _| org != org_id);
         // Review finding #9: the DB rows themselves (admin schema text,
         // `created_by` attribution) used to survive a purge - `bus_field_
@@ -12957,11 +13113,33 @@ impl BusService {
         let producer_seq_keys_deleted = self.producer_seq.purge_org(org_id)? as u32;
         let discarded_keys_deleted = self.discarded.purge_org(org_id)? as u32;
 
-        let dir = self.bus_dir.join(org_id);
-        let dir_removed = std::fs::remove_dir_all(&dir).is_ok();
+        let dir_removed = match std::fs::remove_dir_all(self.bus_dir.join(org_id)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: format!(
+                        "the log directory of the organization could not be removed: {e}"
+                    ),
+                })
+            }
+        };
+        // The org's whole log tree is gone, so zero is the exact new total, not
+        // an "unknown" this would have to re-measure.
+        self.clear_org_stored_bytes(org_id);
+        // What the deleted topics left to do on this node is done with the rest.
+        crate::db::repository::erasures::topic_erasures_forget(
+            &self.db,
+            &self.instance_id,
+            Some(org_id),
+        )?;
 
         let report = PurgeReport {
-            topics_deleted,
+            // A topic whose row another node's delete already took still had
+            // its log here.
+            topics_deleted: topics_deleted.max(on_disk.topics.len() as u32),
+            partitions_deleted: on_disk.partitions,
+            bytes_deleted: on_disk.bytes,
             groups_deleted,
             offset_keys_deleted,
             producer_seq_keys_deleted,
@@ -12972,6 +13150,10 @@ impl BusService {
             schema_subjects_deleted,
             bridges_deleted,
         };
+        // Run again after a failure or a restart it finds nothing and says nothing.
+        if report == PurgeReport::default() {
+            return Ok(report);
+        }
         let _ = crate::db::repository::log_audit(
             &self.db,
             None,
@@ -12981,8 +13163,10 @@ impl BusService {
             Some(&audit_details(
                 org_id,
                 Some(&format!(
-                    "topics_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={} bridges_deleted={}",
+                    "topics_deleted={} partitions_deleted={} bytes_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={} bridges_deleted={}",
                     report.topics_deleted,
+                    report.partitions_deleted,
+                    report.bytes_deleted,
                     report.groups_deleted,
                     report.offset_keys_deleted,
                     report.producer_seq_keys_deleted,
@@ -13137,9 +13321,12 @@ impl replication::glue::PartitionProvider for BusService {
 }
 
 /// Result of one `BusService::purge_org` call (GDPR/RODO).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PurgeReport {
     pub topics_deleted: u32,
+    /// Copies of partitions this node had, and the size of their log files.
+    pub partitions_deleted: u32,
+    pub bytes_deleted: u64,
     pub groups_deleted: u32,
     pub offset_keys_deleted: u32,
     pub producer_seq_keys_deleted: u32,
@@ -13271,6 +13458,19 @@ pub struct ConsumerHandle {
     binary_projector: Arc<binary_projection::BinaryProjector>,
     /// `Some` for a message journal's reader (`open_consumer_journal`).
     journal: Option<JournalRead>,
+}
+
+/// Refuses a partition whose topic was deleted under the handle. For a write of
+/// an offset, asked under the group's commit mutex: the removal detaches first
+/// and then waits that mutex out (`BusService::wait_for_commits`), so no offset
+/// of the deleted topic is written behind it.
+fn check_attached(cp: &ConsumerPartition) -> Result<(), BusServiceError> {
+    if cp.reader.is_detached() {
+        return Err(BusServiceError::TopicNotFound {
+            name: cp.topic.clone(),
+        });
+    }
+    Ok(())
 }
 
 impl ConsumerHandle {
@@ -13417,6 +13617,7 @@ impl ConsumerHandle {
         }
         let lock = self.commit_lock();
         let _guard = lock.lock();
+        check_attached(cp)?;
         self.apply_offset_resets_locked()?;
         let mut cursor = cp.cursor.lock();
         if cursor.next != from {
@@ -13891,6 +14092,7 @@ impl ConsumerHandle {
                     topic: tp.topic.clone(),
                     partition: tp.partition,
                 })?;
+            check_attached(cp)?;
             self.check_environment(cp)?;
             check_leader_role(&coordinator, &self.org_id, &tp.topic, tp.partition)?;
             if style == CommitStyle::Idempotent {
@@ -14058,11 +14260,7 @@ impl ConsumerHandle {
             self.check_not_purged(&cp.topic)?;
             self.check_environment(cp)?;
             check_leader_role(&coordinator, &self.org_id, &cp.topic, cp.partition)?;
-            if cp.reader.is_detached() {
-                return Err(BusServiceError::TopicNotFound {
-                    name: cp.topic.clone(),
-                });
-            }
+            check_attached(cp)?;
             let start = first_offset_of_new_group(
                 &cp.reader,
                 created_at_ms,
@@ -14121,11 +14319,9 @@ impl ConsumerHandle {
         // exactly the gap `check_not_purged` above does not cover (that
         // guards the ORG-purge race, not a `delete_topic` whose org was
         // never purged at all).
-        if cp.reader.is_detached() {
-            return Err(BusServiceError::TopicNotFound {
-                name: topic.to_string(),
-            });
-        }
+        let lock = self.commit_lock();
+        let _guard = lock.lock();
+        check_attached(cp)?;
         let earliest = cp.reader.earliest_offset();
         self.offsets.commit(
             &self.org_id,
@@ -14158,11 +14354,7 @@ impl ConsumerHandle {
             // partition would otherwise report a frozen, stale watermark
             // instead of the `TopicNotFound` `fetch` already returns for
             // the same condition.
-            if cp.reader.is_detached() {
-                return Err(BusServiceError::TopicNotFound {
-                    name: cp.topic.clone(),
-                });
-            }
+            check_attached(cp)?;
             let hw = cp.reader.high_watermark();
             let l = self
                 .offsets
@@ -16223,6 +16415,13 @@ pub(crate) mod tests {
         let err = svc.purge_org("../escape").unwrap_err();
         assert!(matches!(err, BusServiceError::InvalidArgument(_)));
 
+        // Neither may the bus directory itself: it holds every organization.
+        let other = topics::topic_dir(&svc.bus_dir, "org-2", "orders.new");
+        std::fs::create_dir_all(&other).unwrap();
+        let err = svc.purge_org(".");
+        assert!(other.exists(), "the data of another organization is gone");
+        assert!(matches!(err, Err(BusServiceError::InvalidArgument(_))));
+
         // `_meta` is reserved: it is the real fjall directory this
         // service's own offsets/producer-seq keyspaces live under.
         let err = svc.purge_org("_meta").unwrap_err();
@@ -16648,6 +16847,57 @@ pub(crate) mod tests {
             .check("org-1", "orders.reincarnated", 0, &identity)
             .unwrap();
         assert_eq!(outcome, producer::CheckOutcome::Fresh);
+    }
+
+    /// A call that read the topic before its delete and opens a partition after
+    /// the data was removed makes no directory nobody would remove, and does not
+    /// claim the name back from a topic created again.
+    #[test]
+    fn a_call_that_read_a_topic_before_its_delete_opens_nothing_after_it() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let options = || topics::TopicOptions {
+            partitions: Some(1),
+            ..Default::default()
+        };
+        let publish = |payload: &str| {
+            svc.publish(
+                &ctx,
+                "orders.created",
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![record(payload)],
+                },
+            )
+        };
+        let generation = || {
+            topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders.created")
+                .unwrap()
+                .unwrap()
+                .generation
+        };
+        svc.create_topic(&ctx, "orders.created", options()).unwrap();
+        publish("old").unwrap();
+        let old = generation();
+        svc.delete_topic(&ctx, "orders.created").unwrap();
+
+        assert!(matches!(
+            svc.ensure_topic_incarnation("org-1", "orders.created", old),
+            Err(BusServiceError::TopicNotFound { .. })
+        ));
+        assert!(!topics::topic_dir(&svc.bus_dir, "org-1", "orders.created").exists());
+
+        svc.create_topic(&ctx, "orders.created", options()).unwrap();
+        publish("new").unwrap();
+        assert!(svc
+            .ensure_topic_incarnation("org-1", "orders.created", old)
+            .is_err());
+        assert_eq!(
+            read_topic_incarnation(&svc.bus_dir, "org-1", "orders.created").unwrap(),
+            generation()
+        );
+        publish("newer").unwrap();
     }
 
     // =========================================================================

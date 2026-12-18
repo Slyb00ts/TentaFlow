@@ -257,10 +257,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         } else {
             0
         };
+        // A deletion is not undone by an edit made elsewhere at a later instant.
+        let deleted = descriptor.kind == CoreSyncResourceKind::Organization
+            && apply_organization_deletion(&tx, operation)?;
         tx.commit()
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        drop(conn);
         if merged > 0 {
             crate::bus::schema_registry::bump_generation();
+        }
+        if deleted {
+            crate::services::org::erasure::organization_deleted(&operation.body.resource_id);
         }
         return Ok(0);
     }
@@ -269,8 +276,13 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // order. Arms with no ownership rule of their own are authorized by the
     // descriptor alone, so they keep the old behaviour.
     let mut authorized = true;
+    let mut organization_deleted = false;
     let rows = match descriptor.kind {
-        CoreSyncResourceKind::Organization => apply_organization(&tx, operation)?,
+        CoreSyncResourceKind::Organization => {
+            let rows = apply_organization(&tx, operation)?;
+            organization_deleted = apply_organization_deletion(&tx, operation)?;
+            rows
+        }
         CoreSyncResourceKind::UserAccount => apply_user_account(&tx, operation)?,
         CoreSyncResourceKind::UserGroup => apply_user_group(&tx, operation)?,
         CoreSyncResourceKind::GroupMember => apply_group_member(&tx, operation)?,
@@ -434,6 +446,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // writer mutex itself.
     drop(conn);
 
+    if organization_deleted {
+        crate::services::org::erasure::organization_deleted(&operation.body.resource_id);
+    }
+
     // A row that moves a partition to this node (a transfer) is acted on by the
     // replication manager's poll, which this wakes instead of leaving the row to
     // wait for the poll's next tick. Only rows that came from a peer: a row
@@ -520,6 +536,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // enforcing the old settings until it restarts.
     if rows > 0 && descriptor.kind == CoreSyncResourceKind::BusTopic {
         crate::bus::topics::bump_config_generation();
+    }
+    // An op that removed a topic or replaced its incarnation left a mark of the
+    // data this node still has of it (`record_topic_erasure`).
+    if descriptor.kind == CoreSyncResourceKind::BusTopic {
+        crate::bus::erasure::wake();
     }
     // The S3 key cache of a serving instance revalidates when the generation
     // moves; bumped only after the commit, so a reader that sees the new
@@ -1236,6 +1257,8 @@ fn apply_addon_visibility(
     }
 }
 
+/// `deleted` is the end of an organization: no operation takes it back, whatever
+/// its order, because by the time one arrives the data may be gone.
 fn apply_organization(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -1249,7 +1272,7 @@ fn apply_organization(
                  ON CONFLICT(org_id) DO UPDATE SET \
                  name = excluded.name, slug = excluded.slug, contact_email = excluded.contact_email, \
                  dpo_contact = excluded.dpo_contact, retention_policy_json = excluded.retention_policy_json, \
-                 status = excluded.status",
+                 status = CASE WHEN organizations.status = 'deleted' THEN 'deleted' ELSE excluded.status END",
                 rusqlite::params![
                     operation.body.resource_id,
                     field_string(operation, "name")?,
@@ -1257,7 +1280,7 @@ fn apply_organization(
                     field_optional_string(operation, "contact_email")?,
                     field_optional_string(operation, "dpo_contact")?,
                     field_optional_string(operation, "retention_policy_json")?,
-                    field_string_or(operation, "status", "active")?,
+                    organization_status(operation)?.unwrap_or_else(|| "active".to_string()),
                 ],
             )
             .map_err(sql_error),
@@ -1268,7 +1291,7 @@ fn apply_organization(
                  contact_email = CASE WHEN ?3 THEN ?4 ELSE contact_email END, \
                  dpo_contact = CASE WHEN ?5 THEN ?6 ELSE dpo_contact END, \
                  retention_policy_json = CASE WHEN ?7 THEN ?8 ELSE retention_policy_json END, \
-                 status = COALESCE(?9, status) \
+                 status = CASE WHEN status = 'deleted' THEN 'deleted' ELSE COALESCE(?9, status) END \
                  WHERE org_id = ?1",
                 rusqlite::params![
                     operation.body.resource_id,
@@ -1279,18 +1302,62 @@ fn apply_organization(
                     nullable_update_string(operation, "dpo_contact")?.1,
                     nullable_update_string(operation, "retention_policy_json")?.0,
                     nullable_update_string(operation, "retention_policy_json")?.1,
-                    optional_present_string(operation, "status")?,
+                    organization_status(operation)?,
                 ],
             )
             .map_err(sql_error)
             .and_then(require_existing(operation)),
-        ActionType::Delete => tx
-            .execute(
-                "UPDATE organizations SET status = 'deleted' WHERE org_id = ?1",
-                rusqlite::params![operation.body.resource_id],
-            )
-            .map_err(sql_error),
+        // `apply_organization_deletion` writes it.
+        ActionType::Delete => Ok(1),
     }
+}
+
+/// The status an operation gives its organization, short of deleting it.
+fn organization_status(operation: &SyncOperation) -> LedgerResult<Option<String>> {
+    Ok(optional_present_string(operation, "status")?.filter(|status| status != "deleted"))
+}
+
+/// What an operation says about the end of its organization, applied whether it
+/// won the last-writer order or lost it: the deletion itself, with the record
+/// that this node has data to clear, and the word of the administrator that an
+/// external database was cleared. `true` when the organization is deleted by it.
+/// The default organization is never deleted, whoever says so.
+fn apply_organization_deletion(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<bool> {
+    use crate::db::repository::erasures;
+    let org_id = &operation.body.resource_id;
+    let failed = |e: anyhow::Error| SyncLedgerError::Runtime(format!("organization delete: {e}"));
+    let deletes = org_id != crate::services::org::DEFAULT_ORG_ID
+        && (operation.body.action == ActionType::Delete
+            || optional_present_string(operation, "status")?.as_deref() == Some("deleted"));
+    let mut deleted = false;
+    if deletes {
+        tx.execute(
+            "UPDATE organizations SET status = 'deleted' WHERE org_id = ?1 AND status != 'deleted'",
+            rusqlite::params![org_id],
+        )
+        .map_err(sql_error)?;
+        if erasures::org_is_deleted_tx(tx, org_id).map_err(sql_error)? {
+            let request = optional_present_string(operation, erasures::REQUEST_FIELD)?
+                .and_then(|json| serde_json::from_str(&json).ok())
+                // Asked for on a build that does not say by whom.
+                .unwrap_or_else(|| erasures::OrgErasureRequest {
+                    request_id: String::new(),
+                    requested_by: None,
+                    requested_on_node: operation.body.actor_node_id.clone(),
+                    requested_at_ms: operation.body.hlc_timestamp.wall_time_ms,
+                });
+            deleted = erasures::org_erasure_begin_tx(tx, org_id, &request).map_err(failed)?;
+        }
+    }
+    if let Some(confirmed) = optional_present_string(operation, erasures::CONFIRMATION_FIELD)?
+        .and_then(|json| serde_json::from_str::<erasures::DatabaseConfirmation>(&json).ok())
+    {
+        erasures::org_erasure_database_confirm_tx(tx, org_id, &confirmed).map_err(failed)?;
+    }
+    Ok(deleted)
 }
 
 fn apply_user_account(
@@ -4251,11 +4318,21 @@ fn apply_code_workspace_allowlist(
 /// check observes this transaction's own prior writes and stays inside the
 /// one all-or-nothing commit boundary every other guard in this file
 /// already uses.
-fn bus_instance_is_local(
+///
+/// Nothing of a deleted organization comes back either: an operation written
+/// where the delete was not known yet, or a late one, is taken and writes
+/// nothing. A delete still applies.
+fn bus_row_belongs_here(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
     instance_id: &str,
+    org_id: &str,
 ) -> LedgerResult<bool> {
+    if operation.body.action != ActionType::Delete
+        && crate::db::repository::erasures::org_is_deleted_tx(tx, org_id).map_err(sql_error)?
+    {
+        return Ok(false);
+    }
     if crate::sync::runtime::local_node_id().as_deref()
         == Some(operation.body.actor_node_id.as_str())
     {
@@ -4292,7 +4369,7 @@ fn apply_bus_topic(
     let row_json = field_string(operation, "row_json")?;
     let mut row: crate::db::repository::DbBusTopic = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid bus_topic payload: {e}")))?;
-    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &row.instance_id, &row.org_id)? {
         return Ok(0);
     }
     // Defensive: the op's own resource_id must match the composite key
@@ -4478,6 +4555,18 @@ fn apply_bus_topic(
                     let created = generation_instant(row.generation);
                     drop_topic_rules_written_before(tx, &row, &created)?;
                     drop_dead_letter_topic(tx, &row, Some(row.generation))?;
+                    // And its data: the delete of the held incarnation will
+                    // find this row and win nothing here any more.
+                    if let Some(replaced) = held {
+                        crate::db::repository::erasures::topic_erasure_mark_tx(
+                            tx,
+                            &row.instance_id,
+                            &row.org_id,
+                            &row.name,
+                            replaced,
+                        )
+                        .map_err(sql_error)?;
+                    }
                 }
                 Ok(rows)
             }),
@@ -4865,8 +4954,35 @@ fn bus_topic_op_wins(
     }
 }
 
+/// Up to which incarnation this node recorded the delete of the topic `name`;
+/// `None` when it recorded none. Only the record counts for a decision to remove
+/// data: the place of the name in the write order (`topic_incarnation`) is there
+/// for every topic that was ever written, deleted or not.
+pub(crate) fn topic_deleted_through(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    name: &str,
+) -> LedgerResult<Option<u64>> {
+    let conn = pool
+        .read()
+        .map_err(|e| SyncLedgerError::Runtime(format!("database lock: {e}")))?;
+    let removed: Option<i64> = conn
+        .query_row(
+            "SELECT generation FROM bus_topic_tombstones \
+             WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3",
+            rusqlite::params![instance_id, org_id, name],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    Ok(removed.map(|generation| generation as u64))
+}
+
 /// Which generation a delete removed - the stored half of
-/// `bus_topic_op_wins`'s order key for a deleted name.
+/// `bus_topic_op_wins`'s order key for a deleted name - and the mark that this
+/// node still has to remove the data of it (`bus::erasure`). Every way a topic
+/// row goes passes here, so none leaves data nobody removes.
 /// Never lowered: once a generation is known removed, an older delete
 /// arriving later does not bring its incarnation back into the order.
 pub(crate) fn record_bus_topic_tombstone(
@@ -4884,7 +5000,14 @@ pub(crate) fn record_bus_topic_tombstone(
         rusqlite::params![instance_id, org_id, name, removed_generation as i64],
     )
     .map_err(sql_error)?;
-    Ok(())
+    crate::db::repository::erasures::topic_erasure_mark_tx(
+        tx,
+        instance_id,
+        org_id,
+        name,
+        removed_generation,
+    )
+    .map_err(sql_error)
 }
 
 fn drop_placements_of_other_incarnations(
@@ -4974,7 +5097,7 @@ fn apply_bus_field_policy(
     let row_json = field_string(operation, "row_json")?;
     let row: crate::db::repository::DbBusFieldPolicy = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid bus_field_policy payload: {e}")))?;
-    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &row.instance_id, &row.org_id)? {
         return Ok(0);
     }
     let expected_id = crate::sync::resource_id::composite_resource_id(&[
@@ -5084,7 +5207,7 @@ fn apply_bus_bridge(
     let row_json = field_string(operation, "row_json")?;
     let row: DbBusBridge = serde_json::from_str(&row_json)
         .map_err(|e| SyncLedgerError::Runtime(format!("invalid bus_bridge payload: {e}")))?;
-    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &row.instance_id, &row.org_id)? {
         return Ok(0);
     }
     let expected_id = crate::sync::resource_id::composite_resource_id(&[
@@ -5497,7 +5620,7 @@ fn decode_bus_schema_subject(
         serde_json::from_str(&row_json).map_err(|e| invalid(e.to_string()))?;
     let incoming = parse_deprecated_versions(&row.subject, row.deprecated_versions_json.as_deref())
         .map_err(|e| invalid(e.to_string()))?;
-    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &row.instance_id, &row.org_id)? {
         return Ok(None);
     }
     let expected_id = crate::sync::resource_id::composite_resource_id(&[
@@ -5631,7 +5754,7 @@ fn apply_bus_schema_version(
         serde_json::from_str(&row_json).map_err(|e| {
             SyncLedgerError::Runtime(format!("invalid bus_schema_version payload: {e}"))
         })?;
-    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &row.instance_id, &row.org_id)? {
         return Ok(0);
     }
     let version_str = row.version.to_string();
@@ -5825,7 +5948,7 @@ fn apply_bus_partition_assignment(
         serde_json::from_str(&payload).map_err(|e| {
             SyncLedgerError::Runtime(format!("invalid bus_partition_assignment payload: {e}"))
         })?;
-    if !bus_instance_is_local(tx, operation, &incoming.instance_id)? {
+    if !bus_row_belongs_here(tx, operation, &incoming.instance_id, &incoming.org_id)? {
         // Skip BEFORE the `bus_topics` lookup below: for a non-local
         // instance that topic row is never materialized either (this same
         // guard in `apply_bus_topic`), so reaching that lookup would read
@@ -8760,7 +8883,7 @@ mod tests {
     }
 
     /// Marks `instance_id` as installed on this node (`addons` row,
-    /// `package_id = "tentabus"`) - the precondition `bus_instance_is_local`
+    /// `package_id = "tentabus"`) - the precondition `bus_row_belongs_here`
     /// checks. `is_enabled` is irrelevant to that check (see its own doc),
     /// so this always installs enabled; no test needs a disabled row.
     fn seed_bus_instance_installed(pool: &crate::db::DbPool, instance_id: &str) {

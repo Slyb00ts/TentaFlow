@@ -139,6 +139,13 @@ pub const BUS_FEATURE_JOURNAL_BROWSE: u32 = 1 << 8;
 /// set, so a leader changes no set such a node belongs to.
 pub const BUS_FEATURE_SET_CHANGE: u32 = 1 << 9;
 
+/// `bus_features` bit: this build removes the data of a deleted topic and of a
+/// deleted organization by itself (`bus::erasure`, `services::org::erasure`) and
+/// answers what it has of an organization and how far the removal is
+/// (`IamPayload::ReqOrganizationsOnNode`). An older node keeps the data, so an
+/// organization is not deleted while one is in the mesh.
+pub const BUS_FEATURE_ERASURE_STATUS: u32 = 1 << 10;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -177,7 +184,8 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_MESSAGE_LOG
     | BUS_FEATURE_STATS_QUERY
     | BUS_FEATURE_JOURNAL_BROWSE
-    | BUS_FEATURE_SET_CHANGE;
+    | BUS_FEATURE_SET_CHANGE
+    | BUS_FEATURE_ERASURE_STATUS;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b

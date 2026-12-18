@@ -429,6 +429,7 @@ fn rest_error(e: &BusServiceError) -> RestError {
         // org, the same class as an ACL one, not a malformed request.
         // Package K: data hiding with no topic-wide rule refuses a key.
         BusServiceError::PermissionDenied { .. }
+        | BusServiceError::OrganizationDeleted { .. }
         | BusServiceError::AutocreateDisabled { .. }
         | BusServiceError::KeyNeedsTopicWideRule { .. } => {
             RestError::new(StatusCode::FORBIDDEN, "permission_error", e.to_string())

@@ -832,6 +832,66 @@
                     </master_item>
                 </item>
                 <item>
+                    <uuid>ba603a68745e417297eadaae1faaa4c0</uuid>
+                    <name>Deletions that failed on this node</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_erasures_failing</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_erasures_failing</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>59f7a2134b1d41a2baccba2b55c28ff1</uuid>
+                            <expression>last(/TentaFlow Node/tentaflow_erasures_failing)&gt;0</expression>
+                            <name>TentaFlow: data of a deleted organization or topic is still on the node</name>
+                            <priority>HIGH</priority>
+                            <description>The node could not remove the data of a deleted organization or topic. It tries again by itself, with pauses that grow to an hour. The console says what failed: Organizacje, the deleted organization; a deleted topic is in the node log. A database that cannot be reached is the usual cause.</description>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <uuid>4d876b2b09ec478a8f1a6525c218f10a</uuid>
+                    <name>Databases waiting to be cleared by their administrator</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_erasure_databases_waiting</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_erasure_databases_waiting</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                    <triggers>
+                        <trigger>
+                            <uuid>e0ecf213913f456ab764ede8c9146aa3</uuid>
+                            <expression>min(/TentaFlow Node/tentaflow_erasure_databases_waiting,1d)&gt;0</expression>
+                            <name>TentaFlow: rows of a deleted organization wait for the administrator of a database</name>
+                            <priority>WARNING</priority>
+                            <description>A deleted organization has rows in a PostgreSQL database the nodes may not delete from. The console has the script for its administrator: Organizacje, the deleted organization. The deletion is complete when somebody confirms there that the script was run.</description>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
                     <uuid>91d5bf0d66b74c9f9fc0caebcdd80854</uuid>
                     <name>Addon audit rows waiting for the audit log</name>
                     <type>DEPENDENT</type>

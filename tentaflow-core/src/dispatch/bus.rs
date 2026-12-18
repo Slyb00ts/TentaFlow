@@ -325,6 +325,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::TopicNotFound { name } => {
             ProtocolError::not_found(format!("bus.topic_not_found: '{name}'"))
         }
+        BusServiceError::OrganizationDeleted { org_id } => ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            format!("bus.organization_deleted: '{org_id}'"),
+        ),
         BusServiceError::PermissionDenied { action, topic } => ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             format!("bus.permission_denied: {action} on '{topic}'"),

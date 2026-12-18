@@ -1,0 +1,1159 @@
+// =============================================================================
+// File: services/org/erasure_tests.rs - topics and organizations deleted on a
+//       mesh of two nodes
+// =============================================================================
+// A node here is what a process has: a core database, a data directory and a
+// TentaBus engine on it. The mesh is a replay of the operations one node
+// recorded on the database of the other, at the moment the test wants them to
+// arrive. Writes of topics go to the ledger directly, which no test has one per
+// node of, so `create_topic` and `delete_topic` keep theirs (`topic_writes`). Both nodes host the same instance, and the registry of running
+// instances is one per process, so only one node at a time is registered
+// (`start`); the other one is off, or its engine is called directly.
+// =============================================================================
+
+use super::*;
+
+use std::path::Path;
+
+use crate::bus::instance::BusInstanceId;
+use crate::bus::{
+    BusAction, BusAuthorizer, BusCallContext, BusInitConfig, BusService, BusServiceError,
+    ConsumerConfig, PublishBatch, PublishRecord,
+};
+use crate::db::repository;
+use crate::dispatch::run_sync_handler;
+use crate::services::org::{
+    confirm_database_cleared, create_organization, delete_organization, get_organization,
+    DEFAULT_ORG_ID,
+};
+use crate::sync::core_capture::CoreWriteCapture;
+use crate::sync::ledger::{
+    ActionType, BaselineEpoch, HybridLogicalTimestamp, OperationId, PartitionId, SyncLedgerError,
+    SyncOperation, SyncOperationBody,
+};
+use crate::sync::runtime::SqlWriteAction;
+
+struct AllowAll;
+impl BusAuthorizer for AllowAll {
+    fn authorize(&self, _: &BusCallContext, _: BusAction, _: &str) -> Result<(), BusServiceError> {
+        Ok(())
+    }
+    fn authorize_group(
+        &self,
+        _: &BusCallContext,
+        _: BusAction,
+        _: &str,
+        _: &str,
+    ) -> Result<(), BusServiceError> {
+        Ok(())
+    }
+    fn generation(&self) -> u64 {
+        0
+    }
+}
+
+/// An instance id no other test registers.
+fn unique_instance() -> BusInstanceId {
+    let hex = uuid::Uuid::new_v4().simple().to_string();
+    BusInstanceId::parse(&format!("tentabus-{}", &hex[..8])).unwrap()
+}
+
+/// What stays of a node while it is off.
+struct Node {
+    dir: tempfile::TempDir,
+    pool: DbPool,
+    instance: BusInstanceId,
+    topic_writes: std::sync::Mutex<Vec<CoreWriteCapture>>,
+}
+
+/// A node that runs; dropping it is the process ending.
+struct Running<'a> {
+    node: &'a Node,
+    bus: Arc<BusService>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        crate::bus::stop_instance(&self.node.instance);
+    }
+}
+
+impl Node {
+    fn new(instance: &BusInstanceId) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::init(&dir.path().join("node.db")).unwrap();
+        pool.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO addons (addon_id, package_id, name, version, display_name) \
+                 VALUES (?1, 'tentabus', ?1, '0.0.0', ?1)",
+                [instance.as_str()],
+            )
+            .unwrap();
+        Self {
+            dir,
+            pool,
+            instance: instance.clone(),
+            topic_writes: Default::default(),
+        }
+    }
+
+    fn config(&self) -> BusInitConfig {
+        let local = rusqlite::Connection::open(self.dir.path().join("tentabus.db")).unwrap();
+        crate::bus::db::migrate(&local).unwrap();
+        BusInitConfig {
+            instance_id: self.instance.clone(),
+            bus_dir: self.bus_dir(),
+            db: self.pool.clone(),
+            local_db: Arc::new(crate::db::Db::from_connection(local)),
+            authorizer: Arc::new(AllowAll),
+            retention_interval: None,
+            dedup_expected_rate_per_sec: 1_000,
+            partition_handle_lru: None,
+            publish_ack_timeout: Duration::from_secs(5),
+            settings_cipher: Some(Arc::new(SettingsCipher::new(&[7u8; 32]))),
+        }
+    }
+
+    /// The engine, known to this test only.
+    fn engine(&self) -> BusService {
+        BusService::new(self.config()).unwrap()
+    }
+
+    /// The engine, known to the whole process as a started node's is.
+    fn start(&self) -> Running<'_> {
+        assert!(
+            crate::bus::instance(&self.instance).is_none(),
+            "the other node still runs"
+        );
+        Running {
+            node: self,
+            bus: crate::bus::init_instance(self.config()).unwrap(),
+        }
+    }
+
+    fn bus_dir(&self) -> PathBuf {
+        self.dir.path().join("log")
+    }
+
+    fn topic_dir(&self, org: &str, topic: &str) -> PathBuf {
+        crate::bus::topics::topic_dir(&self.bus_dir(), org, topic)
+    }
+
+    fn eraser(&self) -> Eraser {
+        Eraser::new(
+            self.pool.clone(),
+            Some(Arc::new(SettingsCipher::new(&[7u8; 32]))),
+            self.dir.path().to_path_buf(),
+        )
+    }
+
+    fn ctx(&self, org: &str) -> BusCallContext {
+        BusCallContext {
+            instance_id: self.instance.clone(),
+            org_id: org.to_string(),
+            actor: Some("test-actor".to_string()),
+            actor_kind: crate::auth::actor::ActorKind::User,
+            correlation_id: None,
+            origin: "test".to_string(),
+        }
+    }
+
+    fn create_topic(&self, bus: &BusService, org: &str, topic: &str) {
+        bus.create_topic(
+            &self.ctx(org),
+            topic,
+            crate::bus::topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        self.note_topic_write(org, topic, SqlWriteAction::Insert);
+    }
+
+    fn delete_topic(&self, bus: &BusService, org: &str, topic: &str) {
+        self.note_topic_write(org, topic, SqlWriteAction::Delete);
+        bus.delete_topic(&self.ctx(org), topic).unwrap();
+    }
+
+    fn note_topic_write(&self, org: &str, topic: &str, action: SqlWriteAction) {
+        let row = repository::bus_topic_get(&self.pool, self.instance.as_str(), org, topic)
+            .unwrap()
+            .expect("the topic exists");
+        self.topic_writes
+            .lock()
+            .unwrap()
+            .push(repository::bus_topic_write_capture(&row, action).unwrap());
+    }
+
+    fn publish(
+        &self,
+        bus: &BusService,
+        org: &str,
+        topic: &str,
+        text: &str,
+    ) -> Result<(), BusServiceError> {
+        let batch = PublishBatch {
+            partition: None,
+            producer: None,
+            records: vec![PublishRecord {
+                key: None,
+                headers: vec![],
+                payload: bytes::Bytes::from(text.to_string()),
+                timestamp_ms: crate::bus::now_ms(),
+                schema_id: 0,
+                seq: None,
+            }],
+        };
+        run_sync_handler(|| bus.publish(&self.ctx(org), topic, batch)).map(|_| ())
+    }
+
+    /// The messages of the one partition of `topic`, oldest first.
+    fn messages(&self, bus: &BusService, org: &str, topic: &str) -> Vec<String> {
+        bus.peek(&self.ctx(org), topic, 0, 0, 100, 1 << 20)
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| String::from_utf8_lossy(&record.payload).into_owned())
+            .collect()
+    }
+
+    fn generation(&self, org: &str, topic: &str) -> u64 {
+        repository::bus_topic_get(&self.pool, self.instance.as_str(), org, topic)
+            .unwrap()
+            .expect("the topic exists")
+            .generation
+    }
+
+    fn marks(&self) -> Vec<erasures::TopicErasure> {
+        erasures::topic_erasures_due(&self.pool, self.instance.as_str(), i64::MAX).unwrap()
+    }
+
+    fn erasure(&self, org: &str) -> Option<OrgErasure> {
+        erasures::org_erasure_get(&self.pool, org).unwrap()
+    }
+
+    fn status(&self, org: &str) -> String {
+        get_organization(&self.pool, org).unwrap().unwrap().status
+    }
+
+    fn audit(&self, action: &str, resource: &str) -> Vec<(Option<String>, String)> {
+        self.pool
+            .read()
+            .unwrap()
+            .prepare(
+                "SELECT user_id, details FROM audit_log WHERE action = ?1 AND resource = ?2 \
+                 ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([action, resource], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+}
+
+/// The operations one node recorded, for the other to apply.
+fn operations_of(node: &Node) -> Vec<SyncOperation> {
+    let conn = node.pool.read().unwrap();
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT capture_id FROM __tentaflow_core_sync_captures ORDER BY created_at_ms, rowid",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut captures: Vec<CoreWriteCapture> = ids
+        .iter()
+        .map(|id| {
+            crate::sync::core_capture::load_core_write_capture(&conn, id)
+                .unwrap()
+                .unwrap()
+        })
+        .collect();
+    captures.extend(node.topic_writes.lock().unwrap().iter().cloned());
+    captures.sort_by_key(|capture| (capture.hlc.wall_time_ms, capture.hlc.logical));
+    captures
+        .iter()
+        .map(|capture| SyncOperation {
+            op_id: OperationId::from_hash([9; 32]),
+            operation_hash: [9; 32],
+            body: SyncOperationBody {
+                org_id: capture.org_id.clone(),
+                partition_id: PartitionId::new("core/org/test/erasure").unwrap(),
+                node_seq: 1,
+                addon_id: crate::sync::core_registry::CORE_SYNC_ADDON_ID.to_string(),
+                resource_type: capture.resource_type.clone(),
+                resource_id: capture.resource_id.clone(),
+                table_name: capture.table_name.clone(),
+                primary_key: capture.primary_key.clone(),
+                action: match capture.action {
+                    SqlWriteAction::Insert => ActionType::Insert,
+                    SqlWriteAction::Update => ActionType::Update,
+                    SqlWriteAction::Delete => ActionType::Delete,
+                },
+                changed_fields: capture.changed_fields.clone(),
+                before_hash: None,
+                after_hash: None,
+                actor_user_id: String::new(),
+                actor_device_id: "peer".to_string(),
+                actor_node_id: "peer".to_string(),
+                hlc_timestamp: HybridLogicalTimestamp {
+                    wall_time_ms: capture.hlc.wall_time_ms,
+                    logical: capture.hlc.logical,
+                    node_id: "peer".to_string(),
+                },
+                epoch: BaselineEpoch::default(),
+                environment: crate::sync::ledger::NodeEnvironment::default(),
+                prev_node_hash: None,
+                payload_hash: [0; 32],
+                acl_snapshot_hash: [0; 32],
+                policy_epoch: 0,
+                encryption_info: None,
+            },
+            signature: Vec::new(),
+        })
+        .collect()
+}
+
+/// An operation whose row it refers to is not here yet waits for the next round,
+/// as in the inbox of a node.
+fn apply(operations: &[SyncOperation], to: &Node) {
+    let mut waiting: Vec<&SyncOperation> = operations.iter().collect();
+    while !waiting.is_empty() {
+        let before = waiting.len();
+        waiting.retain(|operation| {
+            match crate::sync::core_materializer::apply_core_operation(&to.pool, operation) {
+                Ok(_) => false,
+                Err(SyncLedgerError::DeferredOrdering(_)) => true,
+                Err(e) => panic!(
+                    "{} {:?} {}: {e:?}",
+                    operation.body.resource_type, operation.body.action, operation.body.resource_id
+                ),
+            }
+        });
+        assert!(waiting.len() < before, "these never apply: {waiting:?}");
+    }
+}
+
+/// Everything `from` recorded reaches `to`: again what it already has, which is
+/// what a node that was off gets too.
+fn deliver(from: &Node, to: &Node) {
+    apply(&operations_of(from), to);
+}
+
+/// An organization with an id of this test's own, on one node.
+fn insert_org(node: &Node, org: &str, name: &str) {
+    node.pool
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO organizations (org_id, name, slug, status, created_at) \
+             VALUES (?1, ?2, ?1, 'active', '2026-01-01T00:00:00Z')",
+            [org, name],
+        )
+        .unwrap();
+}
+
+fn user(node: &Node) -> String {
+    repository::create_user_account(
+        &node.pool,
+        "erasure-admin",
+        "hash",
+        "Admin",
+        "a@example.test",
+    )
+    .unwrap()
+}
+
+/// Two nodes that know the organization.
+fn two_nodes_with_org() -> (Node, Node, String) {
+    let instance = unique_instance();
+    let (a, b) = (Node::new(&instance), Node::new(&instance));
+    let org = create_organization(&a.pool, "Oddział", "oddzial", None, None, None, None)
+        .unwrap()
+        .org_id;
+    deliver(&a, &b);
+    (a, b, org)
+}
+
+/// A journal file as the SQLite journal of a bridge leaves it: rows by
+/// organization.
+fn write_journal(node: &Node, file: &str, rows: &[(&str, usize)]) -> PathBuf {
+    let dir = node.dir.path().join("bus-log");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{file}.db"));
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE message_log (org_id TEXT NOT NULL, payload TEXT NOT NULL)")
+        .unwrap();
+    for (org, count) in rows {
+        for n in 0..*count {
+            conn.execute(
+                "INSERT INTO message_log VALUES (?1, ?2)",
+                rusqlite::params![org, format!("secret {n} of {org}")],
+            )
+            .unwrap();
+        }
+    }
+    path
+}
+
+fn journal_rows(path: &Path, org: &str) -> i64 {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM message_log WHERE org_id = ?1",
+            [org],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// One statistics row of `topic` in the file of this process.
+fn count_traffic(instance: &str, org: &str, topic: &str) {
+    traffic::service::install_test_store();
+    traffic::recorder()
+        .cell(
+            traffic::recorder::TrafficKind::Publish,
+            instance,
+            org,
+            topic,
+        )
+        .record_call(1, 10, Some(100), false);
+    let taken = traffic::recorder().take_where(|key| key.org_id == org);
+    traffic::service::store()
+        .unwrap()
+        .dump(&taken, crate::bus::now_ms() / 60_000 * 60_000)
+        .unwrap();
+}
+
+fn traffic_rows(org: &str) -> u64 {
+    traffic::service::store().unwrap().org_rows(org).unwrap()
+}
+
+// =============================================================================
+// Topics
+// =============================================================================
+
+#[test]
+fn a_deleted_topic_goes_from_every_node_without_a_restart() {
+    let (a, b, org) = two_nodes_with_org();
+    let (bus_a, bus_b) = (a.engine(), b.engine());
+    a.create_topic(&bus_a, &org, "orders.created");
+    a.create_topic(&bus_a, &org, "orders.kept");
+    deliver(&a, &b);
+    for (node, bus) in [(&a, &bus_a), (&b, &bus_b)] {
+        for topic in ["orders.created", "orders.kept"] {
+            node.publish(bus, &org, topic, "one").unwrap();
+        }
+    }
+    let reader = bus_b
+        .open_consumer(
+            &b.ctx(&org),
+            "lab",
+            &["orders.created".to_string()],
+            ConsumerConfig {
+                commit_mode: crate::bus::groups::CommitMode::Explicit,
+            },
+        )
+        .unwrap();
+    assert_eq!(reader.fetch(1 << 20, 0).unwrap().records.len(), 1);
+
+    let row = repository::bus_topic_get(&a.pool, a.instance.as_str(), &org, "orders.created")
+        .unwrap()
+        .unwrap();
+    a.delete_topic(&bus_a, &org, "orders.created");
+    assert!(!a.topic_dir(&org, "orders.created").exists());
+    deliver(&a, &b);
+    let now = crate::bus::now_ms();
+    let left = bus_b.erase_deleted_topics(now);
+    assert_eq!(left.len(), 1, "its rows in the shared statistics are next");
+
+    assert!(!b.topic_dir(&org, "orders.created").exists());
+    assert!(
+        matches!(
+            reader.fetch(1 << 20, 0),
+            Err(BusServiceError::TopicNotFound { .. })
+        ),
+        "the reader is told the topic is gone"
+    );
+    assert!(
+        repository::bus_group_list(bus_b.local_db(), &org)
+            .unwrap()
+            .is_empty(),
+        "its consumer group goes with it"
+    );
+    assert_eq!(b.audit("bus.topic.data_removed", "orders.created").len(), 1);
+
+    assert_eq!(b.messages(&bus_b, &org, "orders.kept"), ["one"]);
+    assert_eq!(a.messages(&bus_a, &org, "orders.kept"), ["one"]);
+
+    topics::finish_topic(&b.pool, b.instance.as_str(), &left[0].mark).unwrap();
+    assert!(b.marks().is_empty());
+    deliver(&a, &b);
+    assert!(bus_b.erase_deleted_topics(now).is_empty(), "once is enough");
+
+    // Had A stopped before it told anybody, its worker would.
+    erasures::topic_erasure_announce_tx(&a.pool.write().unwrap(), &row).unwrap();
+    assert!(a.marks()[0].announce_json.is_some());
+    bus_a.erase_deleted_topics(now);
+    assert!(a.marks()[0].announce_json.is_none());
+}
+
+#[test]
+fn a_topic_created_again_while_a_node_was_off_drops_the_old_data_and_keeps_the_new() {
+    let (a, b, org) = two_nodes_with_org();
+    let bus_a = a.engine();
+    a.create_topic(&bus_a, &org, "orders.created");
+    deliver(&a, &b);
+    {
+        let bus_b = b.engine();
+        b.publish(&bus_b, &org, "orders.created", "old").unwrap();
+        bus_b.shutdown();
+    }
+    // B is off: deleted and created again, all of it arrives at once.
+    let first = a.generation(&org, "orders.created");
+    a.delete_topic(&bus_a, &org, "orders.created");
+    a.create_topic(&bus_a, &org, "orders.created");
+    let second = a.generation(&org, "orders.created");
+    assert!(second > first);
+    deliver(&a, &b);
+
+    let bus_b = b.engine();
+    // Written before the worker had its turn: it must tell the two apart.
+    b.publish(&bus_b, &org, "orders.created", "new").unwrap();
+    assert_eq!(b.messages(&bus_b, &org, "orders.created"), ["new"]);
+    let left = bus_b.erase_deleted_topics(crate::bus::now_ms());
+    assert_eq!(b.messages(&bus_b, &org, "orders.created"), ["new"]);
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        left[0].before_ms,
+        Some((second >> 16) as i64),
+        "only statistics from before the new topic go"
+    );
+    topics::finish_topic(&b.pool, b.instance.as_str(), &left[0].mark).unwrap();
+
+    // The same operations again, and a mark that is late on top.
+    deliver(&a, &b);
+    erasures::topic_erasure_mark_tx(
+        &b.pool.write().unwrap(),
+        b.instance.as_str(),
+        &org,
+        "orders.created",
+        first,
+    )
+    .unwrap();
+    bus_b.erase_deleted_topics(crate::bus::now_ms());
+    assert_eq!(b.messages(&bus_b, &org, "orders.created"), ["new"]);
+    assert_eq!(b.generation(&org, "orders.created"), second);
+}
+
+#[test]
+fn the_old_log_of_a_topic_created_again_goes_although_nobody_uses_the_new_one() {
+    let (a, b, org) = two_nodes_with_org();
+    let bus_a = a.engine();
+    a.create_topic(&bus_a, &org, "orders.created");
+    deliver(&a, &b);
+    let bus_b = b.engine();
+    b.publish(&bus_b, &org, "orders.created", "old").unwrap();
+    let log = b.topic_dir(&org, "orders.created");
+    let bytes = |dir: &Path| crate::bus::topics::org_log_on_disk(dir, &org).bytes;
+    assert!(bytes(&b.bus_dir()) > 0);
+
+    a.delete_topic(&bus_a, &org, "orders.created");
+    a.create_topic(&bus_a, &org, "orders.created");
+    deliver(&a, &b);
+    bus_b.erase_deleted_topics(crate::bus::now_ms());
+    assert_eq!(bytes(&b.bus_dir()), 0, "{}", log.display());
+    assert!(b.messages(&bus_b, &org, "orders.created").is_empty());
+}
+
+/// A core database that was restored, or has not caught up yet, lists no topic
+/// either: at a start a log goes only with a recorded delete of its incarnation.
+#[test]
+fn a_start_leaves_a_log_no_recorded_delete_is_about() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let topics = ["orders.deleted", "orders.later", "orders.unknown"];
+    let generations: Vec<u64> = {
+        let bus = node.engine();
+        for topic in topics {
+            node.create_topic(&bus, &org, topic);
+            node.publish(&bus, &org, topic, "one").unwrap();
+        }
+        bus.shutdown();
+        topics.map(|topic| node.generation(&org, topic)).to_vec()
+    };
+    {
+        let conn = node.pool.write().unwrap();
+        conn.execute("DELETE FROM bus_topics WHERE org_id = ?1", [&org])
+            .unwrap();
+        // What every topic written on a mesh leaves, deleted or not.
+        for topic in topics {
+            conn.execute(
+                "INSERT INTO core_resource_versions \
+                 (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+                 VALUES ('core.bus_topic', ?1, ?2, 0, 'n') \
+                 ON CONFLICT(resource_type, resource_id) DO UPDATE SET hlc_wall = excluded.hlc_wall",
+                rusqlite::params![
+                    crate::sync::resource_id::composite_resource_id(&[
+                        node.instance.as_str(),
+                        &org,
+                        topic
+                    ]),
+                    crate::bus::now_ms() + 1_000
+                ],
+            )
+            .unwrap();
+        }
+        // The second log is of an incarnation made after the recorded delete.
+        for (topic, deleted) in [
+            ("orders.deleted", generations[0]),
+            ("orders.later", generations[1] - 1),
+        ] {
+            crate::sync::core_materializer::record_bus_topic_tombstone(
+                &conn,
+                node.instance.as_str(),
+                &org,
+                topic,
+                deleted,
+            )
+            .unwrap();
+        }
+    }
+    let bus = node.engine();
+    let held = || topics.map(|topic| node.topic_dir(&org, topic).exists());
+    assert_eq!(held(), [false, true, true]);
+    bus.erase_deleted_topics(crate::bus::now_ms());
+    assert_eq!(held(), [false, true, true], "nor does the worker");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_worker_finishes_a_deleted_topic_after_a_restart() {
+    let (a, b, org) = two_nodes_with_org();
+    let bus_a = a.engine();
+    a.create_topic(&bus_a, &org, "orders.created");
+    deliver(&a, &b);
+    {
+        let running = b.start();
+        b.publish(&running.bus, &org, "orders.created", "one")
+            .unwrap();
+    }
+    count_traffic(b.instance.as_str(), &org, "orders.created");
+    count_traffic(b.instance.as_str(), &org, "orders.kept");
+    a.delete_topic(&bus_a, &org, "orders.created");
+    deliver(&a, &b);
+    assert!(b.topic_dir(&org, "orders.created").exists());
+
+    let _running = b.start();
+    b.eraser().round(crate::bus::now_ms()).await;
+    assert!(!b.topic_dir(&org, "orders.created").exists());
+    assert!(b.marks().is_empty());
+    assert_eq!(
+        traffic_rows(&org),
+        1,
+        "only the row of the deleted topic goes"
+    );
+}
+
+// =============================================================================
+// Organizations
+// =============================================================================
+
+/// A row of everything a node keeps of `org`.
+fn fill(node: &Node, bus: &BusService, org: &str) {
+    node.create_topic(bus, org, "orders.created");
+    node.publish(bus, org, "orders.created", "patient").unwrap();
+    bus.open_consumer(
+        &node.ctx(org),
+        "lab",
+        &["orders.created".to_string()],
+        ConsumerConfig {
+            commit_mode: crate::bus::groups::CommitMode::Explicit,
+        },
+    )
+    .unwrap();
+    count_traffic(node.instance.as_str(), org, "orders.created");
+}
+
+fn assert_clear(node: &Node, org: &str) {
+    assert!(!node.bus_dir().join(org).exists(), "the log directory");
+    assert!(
+        repository::bus_topic_list(&node.pool, node.instance.as_str(), org)
+            .unwrap()
+            .is_empty(),
+        "the topic rows"
+    );
+    assert_eq!(traffic_rows(org), 0, "the statistics");
+    assert_eq!(
+        crate::bus::bridge::journal::sqlite::org_journals(node.dir.path(), org)
+            .unwrap()
+            .rows,
+        0,
+        "the journals"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organization_deleted_while_a_node_was_off_is_cleared_there_at_its_start() {
+    let (a, b, org) = two_nodes_with_org();
+    {
+        let running = b.start();
+        fill(&b, &running.bus, &org);
+        write_journal(&b, "journal-b", &[(&org, 3)]);
+    }
+
+    let admin = user(&a);
+    {
+        let running = a.start();
+        a.create_topic(&running.bus, &org, "orders.created");
+        a.publish(&running.bus, &org, "orders.created", "one")
+            .unwrap();
+        assert!(delete_organization(&a.pool, &org, Some(&admin)).unwrap());
+        assert!(matches!(
+            a.publish(&running.bus, &org, "orders.created", "late"),
+            Err(BusServiceError::OrganizationDeleted { .. })
+        ));
+        a.eraser().round(crate::bus::now_ms()).await;
+        assert!(!a.bus_dir().join(&org).exists());
+        assert!(a.erasure(&org).unwrap().done);
+        let asked = a.audit("org.deleted", &org);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0.as_deref(), Some(admin.as_str()));
+        assert_eq!(a.audit("org.data_removed", &org).len(), 1);
+    }
+
+    let running = b.start();
+    assert_eq!(
+        b.messages(&running.bus, &org, "orders.created"),
+        ["patient"]
+    );
+    deliver(&a, &b);
+    assert_eq!(b.status(&org), "deleted");
+    let asked = a.erasure(&org).unwrap().request;
+    assert_eq!(b.erasure(&org).unwrap().request, asked, "the same request");
+    // Refused from the status on, before anything is cleared, and a topic that
+    // a flow would make on the way is not made.
+    for topic in ["orders.created", "orders.new"] {
+        assert!(matches!(
+            b.publish(&running.bus, &org, topic, "late"),
+            Err(BusServiceError::OrganizationDeleted { .. })
+        ));
+        assert!(running.bus.autocreate_topic(&b.ctx(&org), topic).is_err());
+    }
+    assert!(matches!(
+        running.bus.create_topic(
+            &b.ctx(&org),
+            "orders.new",
+            crate::bus::topics::TopicOptions::default()
+        ),
+        Err(BusServiceError::OrganizationDeleted { .. })
+    ));
+    assert!(running
+        .bus
+        .peek(&b.ctx(&org), "orders.created", 0, 0, 10, 1 << 20)
+        .is_err());
+
+    b.eraser().round(crate::bus::now_ms()).await;
+    assert_clear(&b, &org);
+    let account = b.erasure(&org).unwrap();
+    assert!(account.done && account.finished_at_ms.is_some());
+    assert_eq!(
+        (
+            account.removed.topics,
+            account.removed.partitions,
+            account.removed.groups,
+            account.removed.journal_rows
+        ),
+        (1, 1, 1, 3)
+    );
+    assert!(account.removed.bytes > 0);
+    assert!(b.audit("org.data_removed", &org)[0]
+        .1
+        .contains(&asked.request_id));
+
+    // Nothing brings it back: not a late publish, not the same operations again.
+    assert!(b
+        .publish(&running.bus, &org, "orders.created", "late")
+        .is_err());
+    deliver(&a, &b);
+    b.eraser().round(crate::bus::now_ms() + 10_000).await;
+    assert_clear(&b, &org);
+    assert_eq!(b.audit("org.data_removed", &org).len(), 1, "cleared once");
+}
+
+/// The rule the rest stands on: an organization is found by its id. Ids that
+/// begin the same are others.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_named_organization_goes() {
+    let node = Node::new(&unique_instance());
+    let org = format!("o{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let shorter = org[..org.len() - 1].to_string();
+    let longer = format!("{org}-2");
+    let others = [shorter.as_str(), longer.as_str()];
+    insert_org(&node, &org, "Szpital");
+    insert_org(&node, &shorter, "Szpital");
+    insert_org(&node, &longer, "Szpital 2");
+
+    let running = node.start();
+    for id in [org.as_str(), others[0], others[1]] {
+        fill(&node, &running.bus, id);
+    }
+    let shared = write_journal(
+        &node,
+        "shared",
+        &[(&org, 2), (others[0], 2), (others[1], 2)],
+    );
+    let foreign = write_journal(&node, "foreign", &[(others[0], 1)]);
+    let own = write_journal(&node, "own", &[(&org, 5)]);
+
+    assert!(delete_organization(&node.pool, &org, None).unwrap());
+    node.eraser().round(crate::bus::now_ms()).await;
+
+    assert_clear(&node, &org);
+    assert!(node.erasure(&org).unwrap().removed.statistics_rows >= 1);
+    assert!(!own.exists());
+    assert_eq!(journal_rows(&shared, &org), 0);
+    for other in others {
+        assert_eq!(node.status(other), "active");
+        assert!(node.erasure(other).is_none());
+        assert_eq!(
+            node.messages(&running.bus, other, "orders.created"),
+            ["patient"]
+        );
+        assert!(traffic_rows(other) >= 1);
+        assert_eq!(journal_rows(&shared, other), 2);
+        node.publish(&running.bus, other, "orders.created", "still")
+            .unwrap();
+    }
+    assert_eq!(journal_rows(&foreign, others[0]), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_with_nothing_marked_removes_nothing() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    {
+        let running = node.start();
+        fill(&node, &running.bus, &org);
+    }
+    let journal = write_journal(&node, "journal", &[(&org, 2)]);
+    // Set aside is not deleted.
+    node.pool
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE organizations SET status = 'suspended' WHERE org_id = ?1",
+            [&org],
+        )
+        .unwrap();
+    let running = node.start();
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert!(node.erasure(&org).is_none());
+    assert_eq!(journal_rows(&journal, &org), 2);
+    assert!(traffic_rows(&org) >= 1);
+    assert_eq!(
+        node.messages(&running.bus, &org, "orders.created"),
+        ["patient"]
+    );
+
+    // A record of work that the status does not back is not acted on.
+    node.pool
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO org_erasures (org_id, org_name, request_id, requested_on_node, requested_at_ms) \
+             VALUES (?1, 'Szpital', 'r', 'n', 1)",
+            [&org],
+        )
+        .unwrap();
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert_eq!(
+        node.messages(&running.bus, &org, "orders.created"),
+        ["patient"]
+    );
+    assert_eq!(journal_rows(&journal, &org), 2);
+    assert!(!node.erasure(&org).unwrap().done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_after_any_step_leaves_work_the_next_start_finishes() {
+    for done in 0..=STEPS.len() {
+        let node = Node::new(&unique_instance());
+        let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+            .unwrap()
+            .org_id;
+        write_journal(&node, "journal", &[(&org, 4)]);
+        {
+            let running = node.start();
+            fill(&node, &running.bus, &org);
+            delete_organization(&node.pool, &org, None).unwrap();
+            let job = node.erasure(&org).unwrap();
+            let eraser = node.eraser();
+            for step in &STEPS[..done] {
+                eraser.run(*step, &job).await.unwrap();
+            }
+            // The process ends here: nothing said that the work was finished.
+        }
+        assert!(!node.erasure(&org).unwrap().done, "after {done} steps");
+        let _running = node.start();
+        node.eraser().round(crate::bus::now_ms()).await;
+        assert_clear(&node, &org);
+        let account = node.erasure(&org).unwrap();
+        assert!(account.done, "after {done} steps: {:?}", account.last_error);
+        assert_eq!(
+            (account.removed.topics, account.removed.journal_rows),
+            (1, 4),
+            "counted once, after {done} steps"
+        );
+    }
+}
+
+/// The rows of the topics go before their files: a node that stopped between the
+/// two still finds the files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_between_the_rows_and_the_files_leaves_no_files() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    {
+        let running = node.start();
+        fill(&node, &running.bus, &org);
+        delete_organization(&node.pool, &org, None).unwrap();
+        repository::bus_topics_delete_by_org(&node.pool, node.instance.as_str(), &org).unwrap();
+    }
+    assert!(node.topic_dir(&org, "orders.created").exists());
+    let _running = node.start();
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert_clear(&node, &org);
+    assert_eq!(node.erasure(&org).unwrap().removed.topics, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_is_told_and_tried_again_after_a_pause() {
+    use std::os::unix::fs::PermissionsExt;
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    fill(&node, &running.bus, &org);
+    delete_organization(&node.pool, &org, None).unwrap();
+    assert_eq!(alarms(&node.pool).unwrap(), ErasureAlarms::default());
+
+    let dir = node.topic_dir(&org, "orders.created");
+    let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    allow(0o500).unwrap();
+    let eraser = node.eraser();
+    eraser.round(crate::bus::now_ms()).await;
+    let failed = node.erasure(&org).unwrap();
+    assert!(!failed.done && failed.last_error.is_some());
+    assert_eq!(failed.attempts, 1);
+    assert_eq!(alarms(&node.pool).unwrap().failing, 1);
+    assert_eq!(node.audit("org.data_removal_failed", &org).len(), 1);
+    assert!(
+        node.publish(&running.bus, &org, "orders.created", "x")
+            .is_err(),
+        "nothing is written to what could not be removed"
+    );
+
+    allow(0o700).unwrap();
+    eraser.round(failed.next_attempt_at_ms - 1).await;
+    assert_eq!(
+        node.erasure(&org).unwrap().attempts,
+        1,
+        "not before its time"
+    );
+    eraser.round(failed.next_attempt_at_ms).await;
+    assert!(node.erasure(&org).unwrap().done);
+    assert_clear(&node, &org);
+    assert_eq!(alarms(&node.pool).unwrap(), ErasureAlarms::default());
+}
+
+#[test]
+fn a_deletion_is_not_undone_by_a_later_edit_and_wins_over_one_it_lost_to() {
+    let (a, b, org) = two_nodes_with_org();
+    delete_organization(&a.pool, &org, None).unwrap();
+    let deletion = operations_of(&a).pop().unwrap();
+    assert_eq!(deletion.body.resource_id, org);
+
+    // An edit made on another node a minute later, before it heard of it.
+    let mut edit = deletion.clone();
+    edit.body.hlc_timestamp.wall_time_ms += 60_000;
+    edit.body.changed_fields = [("name", "Nowa nazwa"), ("status", "active")]
+        .into_iter()
+        .map(|(field, value)| {
+            (
+                field.to_string(),
+                crate::sync::ledger::FieldValue::String(value.to_string()),
+            )
+        })
+        .collect();
+
+    // On B the edit is there first, and the deletion is the older operation.
+    apply(std::slice::from_ref(&edit), &b);
+    assert_eq!(b.status(&org), "active");
+    assert!(b.erasure(&org).is_none());
+    apply(&[deletion], &b);
+    assert_eq!(b.status(&org), "deleted");
+    assert!(b.erasure(&org).is_some());
+
+    // On A the edit comes after the deletion.
+    apply(&[edit], &a);
+    assert_eq!(a.status(&org), "deleted");
+}
+
+/// Operations of a node that had not heard of the deletion yet do not bring a
+/// row of the organization back.
+#[test]
+fn a_topic_of_a_deleted_organization_does_not_arrive() {
+    let (a, b, org) = two_nodes_with_org();
+    let bus_b = b.engine();
+    let arrived = || {
+        repository::bus_topic_list(&a.pool, a.instance.as_str(), &org)
+            .unwrap()
+            .into_iter()
+            .map(|topic| topic.name)
+            .collect::<Vec<_>>()
+    };
+    b.create_topic(&bus_b, &org, "orders.early");
+    deliver(&b, &a);
+    assert_eq!(arrived(), ["orders.early"]);
+    b.create_topic(&bus_b, &org, "orders.late");
+    delete_organization(&a.pool, &org, None).unwrap();
+    deliver(&b, &a);
+    assert_eq!(arrived(), ["orders.early"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_organization_is_never_deleted() {
+    let (a, b, org) = two_nodes_with_org();
+    delete_organization(&a.pool, &org, None).unwrap();
+    let mut forged = operations_of(&a).pop().unwrap();
+    forged.body.resource_id = DEFAULT_ORG_ID.to_string();
+    forged.body.org_id = DEFAULT_ORG_ID.to_string();
+    apply(&[forged.clone()], &b);
+    forged.body.action = ActionType::Delete;
+    forged.body.hlc_timestamp.wall_time_ms += 1;
+    apply(&[forged], &b);
+    assert_eq!(b.status(DEFAULT_ORG_ID), "active");
+
+    // Also when a database says so already.
+    b.pool
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE organizations SET status = 'deleted' WHERE org_id = ?1",
+            [DEFAULT_ORG_ID],
+        )
+        .unwrap();
+    assert!(!erasures::org_erasures_reconcile(&b.pool)
+        .unwrap()
+        .contains(&DEFAULT_ORG_ID.to_string()));
+    assert!(b.erasure(DEFAULT_ORG_ID).is_none());
+}
+
+/// Deleted by a build that only set the status: its data is still here.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organization_deleted_before_this_build_is_cleared() {
+    let node = Node::new(&unique_instance());
+    let org = create_organization(&node.pool, "Szpital", "szpital", None, None, None, None)
+        .unwrap()
+        .org_id;
+    let running = node.start();
+    fill(&node, &running.bus, &org);
+    node.pool
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE organizations SET status = 'deleted' WHERE org_id = ?1",
+            [&org],
+        )
+        .unwrap();
+    node.eraser().round(crate::bus::now_ms()).await;
+    assert!(node.erasure(&org).unwrap().done);
+    assert_clear(&node, &org);
+}
+
+/// A journal in a database the nodes may not delete from.
+fn add_external_journal(node: &Node, org: &str) {
+    node.pool
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, \
+                 environment, endpoint_json, tls_json, auth_json, routes_json, key_uid, \
+                 created_at_ms, updated_at_ms) \
+             VALUES (?1, ?2, 'b-1', 'Baza szpitala', 'message_log', 0, 'prod', ?3, '{}', ?4, \
+                 '[]', ?5, 1, 1)",
+            rusqlite::params![
+                node.instance.as_str(),
+                org,
+                r#"{"backend":"postgres","hosts":["db.example.test:5432"],"database":"audit",
+                    "schema":"szpital","table":"message_log","schema_mode":"external",
+                    "retention_days":30}"#,
+                r#"{"mechanism":"scram_sha_256","username":"tf"}"#,
+                uuid::Uuid::new_v4().to_string(),
+            ],
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_external_database_waits_for_its_administrator_on_every_node() {
+    let (a, b, org) = two_nodes_with_org();
+    add_external_journal(&a, &org);
+    add_external_journal(&b, &org);
+    let admin = user(&a);
+    {
+        let _running = a.start();
+        delete_organization(&a.pool, &org, Some(&admin)).unwrap();
+        a.eraser().round(crate::bus::now_ms()).await;
+    }
+    deliver(&a, &b);
+    {
+        let _running = b.start();
+        b.eraser().round(crate::bus::now_ms()).await;
+    }
+    let databases = |node: &Node| erasures::org_erasure_databases(&node.pool, &org).unwrap();
+    for node in [&a, &b] {
+        assert!(node.erasure(&org).unwrap().done, "its own part is done");
+        let found = databases(node);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].managed);
+        assert_eq!(found[0].state, erasures::ErasureDatabaseState::Pending);
+        assert_eq!(found[0].label, "Baza szpitala");
+        assert_eq!(database_tables(&found[0]), ["message_log"]);
+        assert_eq!(alarms(&node.pool).unwrap().waiting_for_confirmation, 1);
+    }
+
+    let target = databases(&a)[0].target_id.clone();
+    assert!(!confirm_database_cleared(&a.pool, &org, "another", &admin).unwrap());
+    assert!(confirm_database_cleared(&a.pool, &org, &target, &admin).unwrap());
+    assert!(
+        !confirm_database_cleared(&a.pool, &org, &target, &admin).unwrap(),
+        "once"
+    );
+    deliver(&a, &b);
+    for node in [&a, &b] {
+        let found = databases(node);
+        assert_eq!(found[0].state, erasures::ErasureDatabaseState::Confirmed);
+        assert_eq!(found[0].confirmed_by.as_deref(), Some(admin.as_str()));
+        assert_eq!(alarms(&node.pool).unwrap(), ErasureAlarms::default());
+    }
+    assert_eq!(a.audit("bus.org.database_cleared", &org).len(), 1);
+}

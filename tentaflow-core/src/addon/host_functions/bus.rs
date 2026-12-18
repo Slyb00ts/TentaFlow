@@ -350,7 +350,9 @@ fn resolve_bus_instance(
 fn map_bus_error(e: &BusServiceError) -> AbiError {
     match e {
         BusServiceError::TopicNotFound { .. } => AbiError::NotFound,
-        BusServiceError::PermissionDenied { .. } => AbiError::Permission,
+        BusServiceError::PermissionDenied { .. } | BusServiceError::OrganizationDeleted { .. } => {
+            AbiError::Permission
+        }
         BusServiceError::QuotaExceeded { .. }
         | BusServiceError::QuotaRequestTooLarge { .. }
         | BusServiceError::MaxTopicsExceeded { .. }

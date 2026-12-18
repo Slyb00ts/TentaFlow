@@ -1441,6 +1441,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "bus_topic_ack_guarantee",
             MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
         ),
+        (235, "erasure_jobs", MigrationStep::Sql(ERASURE_JOBS)),
     ]
 }
 
@@ -2860,6 +2861,70 @@ ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
 const BUS_TOPIC_ACK_GUARANTEE: &str = r#"
 ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
     CHECK(ack_guarantee IN ('majority','available'));
+"#;
+
+/// v235 - what this node still has to erase (TB-08 F5). Every table is local
+/// and never replicated: each node clears its own data and keeps its own
+/// account of it.
+///
+/// `bus_topic_erasures`: deleted topic incarnations whose log, groups, keys and
+/// statistics are still here. Written in the transaction that removes the topic
+/// row, whoever removed it, and keyed by the removed generation, so a topic
+/// created again under the name is never mistaken for the deleted one.
+/// `announce_json` is the removed row while the other nodes are still to be told
+/// of the delete, so a node that stops between the two tells them later.
+///
+/// `org_erasures`: one row per deleted organization, written with the status
+/// `deleted`. It stays after the work is done as the node's account of it.
+///
+/// `org_erasure_databases`: the PostgreSQL databases this node may have written
+/// rows of the organization to, copied (secrets still sealed) before the
+/// bridges that name them are removed.
+const ERASURE_JOBS: &str = r#"
+CREATE TABLE IF NOT EXISTS bus_topic_erasures (
+    instance_id        TEXT NOT NULL,
+    org_id             TEXT NOT NULL,
+    topic              TEXT NOT NULL,
+    generation         INTEGER NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    announce_json      TEXT,
+    local_done         INTEGER NOT NULL DEFAULT 0,
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    PRIMARY KEY (instance_id, org_id, topic)
+);
+CREATE TABLE IF NOT EXISTS org_erasures (
+    org_id             TEXT PRIMARY KEY NOT NULL,
+    org_name           TEXT NOT NULL,
+    request_id         TEXT NOT NULL,
+    requested_by       TEXT,
+    requested_on_node  TEXT NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    state              TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (state IN ('pending', 'done')),
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    removed_json       TEXT NOT NULL DEFAULT '{}',
+    finished_at_ms     INTEGER
+);
+CREATE TABLE IF NOT EXISTS org_erasure_databases (
+    org_id          TEXT NOT NULL,
+    target_id       TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('journal', 'statistics')),
+    managed         INTEGER NOT NULL CHECK (managed IN (0, 1)),
+    label           TEXT NOT NULL,
+    bridge_json     TEXT NOT NULL,
+    secrets_json    TEXT NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (state IN ('pending', 'done', 'confirmed')),
+    rows_deleted    INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT,
+    confirmed_by    TEXT,
+    confirmed_at_ms INTEGER,
+    PRIMARY KEY (org_id, target_id)
+);
 "#;
 
 /// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
@@ -16243,6 +16308,7 @@ mod tests {
                 (232, "s3_removed_instances_and_host_announcements".into()),
                 (233, "document_generation".into()),
                 (234, "bus_topic_ack_guarantee".into()),
+                (235, "erasure_jobs".into()),
             ]
         );
         conn.execute(
@@ -16296,7 +16362,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 234);
+        assert_eq!(head, 235);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16317,7 +16383,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 55);
+        assert_eq!(applied_after_179.len(), 56);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16364,6 +16430,7 @@ mod tests {
         );
         assert_eq!(applied_after_179[53], "document_generation");
         assert_eq!(applied_after_179[54], "bus_topic_ack_guarantee");
+        assert_eq!(applied_after_179[55], "erasure_jobs");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

@@ -180,6 +180,12 @@ pub struct ExportedMetrics {
     pub flow_latency_p95_us: u64,
     /// How many times a group of statistics keys began to spill into `__other`.
     pub traffic_stats_overflowed_total: u64,
+    /// Deleted organizations and topics whose data the last attempt left on
+    /// this node.
+    pub erasures_failing: u64,
+    /// Databases with rows of a deleted organization that wait for the word of
+    /// their administrator.
+    pub erasure_databases_waiting: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
     // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
@@ -337,6 +343,7 @@ pub fn collect(
 
     let bus_instances = collect_bus_metrics(db);
     let sla = collect_sla_metrics(db);
+    let erasures = crate::services::org::erasure::alarms(db).unwrap_or_default();
     // Best-effort like every source here: an event log that is not open yet
     // reports an empty backlog rather than failing the scrape.
     let addon_audit_outbox_backlog = crate::events::db::pool()
@@ -390,6 +397,8 @@ pub fn collect(
             None,
         ),
         traffic_stats_overflowed_total: crate::metrics::traffic::recorder().overflowed_total(),
+        erasures_failing: erasures.failing,
+        erasure_databases_waiting: erasures.waiting_for_confirmation,
         bus_instances,
         s3_instances: collect_s3_metrics(),
     }
@@ -1120,6 +1129,12 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         "tentaflow_traffic_stats_overflowed_total",
         m.traffic_stats_overflowed_total,
     );
+    push_int(&mut lines, "tentaflow_erasures_failing", m.erasures_failing);
+    push_int(
+        &mut lines,
+        "tentaflow_erasure_databases_waiting",
+        m.erasure_databases_waiting,
+    );
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
@@ -1659,6 +1674,8 @@ mod tests {
             collab_control_overflow_total: 0,
             flow_latency_p95_us: 0,
             traffic_stats_overflowed_total: 0,
+            erasures_failing: 0,
+            erasure_databases_waiting: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so
