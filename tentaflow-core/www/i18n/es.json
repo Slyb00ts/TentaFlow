@@ -15702,8 +15702,8 @@
         "stats": "En el esquema {schema} de esta base de datos ya hay una tabla {table} que no es una tabla de estadísticas de tráfico. Las estadísticas necesitan ese nombre y no se guardarán en este esquema hasta que la muevas. Elige una conexión con otro esquema o cambia el esquema del puente del registro en sus ajustes. Aquí no se cambia ni se borra nada."
       },
       "node_version": {
-        "older": "{node} se negó a responder: tiene la versión {version} y esta función requiere al menos la {required}. Actualiza todos los nodes de esta instancia.",
-        "newer": "{node} se negó a responder: tiene la versión más nueva {version} y el node desde el que miras tiene la {required}. Actualiza todos los nodes de esta instancia."
+        "older": "{node} se negó a responder: usa la versión {version} del protocolo de estadísticas y el node desde el que miras usa la {required}. Las versiones deben coincidir. Actualiza todos los nodes de esta instancia.",
+        "newer": "{node} se negó a responder: usa la versión más nueva {version} del protocolo de estadísticas y el node desde el que miras usa la {required}. Las versiones deben coincidir. Actualiza todos los nodes de esta instancia."
       }
     }
   },

@@ -15692,18 +15692,18 @@
       "table_names": {
         "step": "Nazwy tabel",
         "chip": "koliduje",
-        "detail": "W schemacie „{schema}\" stoi tabela {table}, która nie jest tabelą statystyk ruchu.",
+        "detail": "W schemacie „{schema}\" istnieje tabela {table}, która nie jest tabelą statystyk ruchu.",
         "free": "Żadna tabela w schemacie nie zajmuje nazw, których potrzebują statystyki ruchu.",
         "unknown": "Nie udało się sprawdzić nazw tabel. Statystyki same zgłoszą alarm, jeśli nazwa okaże się zajęta.",
         "checking": "Sprawdzam, czy nazwy tabel statystyk są wolne w tej bazie...",
         "collision_title": "Połączenie działa, ale nazwy tabel kolidują",
-        "collision": "W schemacie {schema} tej bazy stoi już tabela {table}, która nie jest tabelą statystyk ruchu. Dziennik zadziała, ale statystyki ruchu nie zapiszą się w tym schemacie, dopóki tej tabeli nie przeniesiesz. Jeśli statystyki mają korzystać z tego połączenia, wskaż inny schemat.",
+        "collision": "W schemacie {schema} tej bazy istnieje już tabela {table}, która nie jest tabelą statystyk ruchu. Dziennik zadziała, ale statystyki ruchu nie zapiszą się w tym schemacie, dopóki tej tabeli nie przeniesiesz. Jeśli statystyki mają korzystać z tego połączenia, wskaż inny schemat.",
         "stats_title": "Nazwy tabel statystyk są zajęte w tej bazie",
-        "stats": "W schemacie {schema} tej bazy stoi już tabela {table}, która nie jest tabelą statystyk ruchu. Statystyki potrzebują tej nazwy i nie zapiszą się w tym schemacie, dopóki jej nie przeniesiesz. Wybierz połączenie z innym schematem albo zmień schemat mostka dziennika w jego ustawieniach. Nic tu nie zostanie zmienione ani usunięte."
+        "stats": "W schemacie {schema} tej bazy istnieje już tabela {table}, która nie jest tabelą statystyk ruchu. Statystyki potrzebują tej nazwy i nie zapiszą się w tym schemacie, dopóki jej nie przeniesiesz. Wybierz połączenie z innym schematem albo zmień schemat mostka dziennika w jego ustawieniach. Nic tu nie zostanie zmienione ani usunięte."
       },
       "node_version": {
-        "older": "{node} odmówił odpowiedzi: ma wersję {version}, a ta funkcja wymaga co najmniej {required}. Zaktualizuj wszystkie nody tej instancji.",
-        "newer": "{node} odmówił odpowiedzi: ma nowszą wersję {version}, a node, z którego patrzysz, ma {required}. Zaktualizuj wszystkie nody tej instancji."
+        "older": "{node} odmówił odpowiedzi: ma wersję {version} protokołu statystyk, a node, z którego patrzysz, ma {required}. Wersje muszą być takie same. Zaktualizuj wszystkie nody tej instancji.",
+        "newer": "{node} odmówił odpowiedzi: ma nowszą wersję {version} protokołu statystyk, a node, z którego patrzysz, ma {required}. Wersje muszą być takie same. Zaktualizuj wszystkie nody tej instancji."
       }
     }
   },

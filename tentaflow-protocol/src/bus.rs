@@ -717,9 +717,10 @@ pub struct BusSchemaSubjectWire {
     pub created_by: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
-    /// Topics of this org whose `schema_id` names this subject - the same
-    /// set the hard-delete guard refuses on. Empty on a peer built before
-    /// this field existed.
+    /// Topics of this org whose `schema_id` names this subject, of those the
+    /// caller may know about (the same ones `TopicList` shows). The hard-delete
+    /// guard refuses on every such topic, so a delete can be refused although
+    /// this list is empty. Empty on a peer built before this field existed.
     #[serde(default)]
     pub used_by_topics: Vec<String>,
     /// `created_by` resolved to a display name (a user's name, or an API
