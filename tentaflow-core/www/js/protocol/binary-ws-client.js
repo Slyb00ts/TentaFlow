@@ -552,8 +552,12 @@ export class BinaryWsClient {
       const pending = this.pending.get(correlationKey);
       if (pending) {
         this.pending.delete(correlationKey);
+        // `reason` ({ code, params }) is what a screen says in its own words.
         pending.reject(
-          new Error(`protocol error ${body.code ?? 'Unknown'}: ${body.message ?? ''}`),
+          Object.assign(
+            new Error(`protocol error ${body.code ?? 'Unknown'}: ${body.message ?? ''}`),
+            { reason: body.reason ?? null },
+          ),
         );
       } else {
         this.onProtocolError(body);

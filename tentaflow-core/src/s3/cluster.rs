@@ -795,14 +795,19 @@ impl Default for Guests {
     }
 }
 
-/// A request of another node in the instance it works with. Made by
-/// [`super::guest`] only, under the lock a stop takes the instance away with.
+/// A request of another node, or of the console, in the instance it works
+/// with. Made by [`super::guest`] only, under the lock a stop takes the
+/// instance away with.
 pub struct Guest(Arc<super::Running>);
 
 impl Guest {
     pub fn enter(run: &Arc<super::Running>) -> Self {
         run.guests.count.send_modify(|n| *n += 1);
         Self(run.clone())
+    }
+
+    pub fn running(&self) -> &Arc<super::Running> {
+        &self.0
     }
 }
 
@@ -1127,6 +1132,7 @@ mod tests {
             region: "us-east-1".into(),
             tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
             tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
+            public_url: None,
             durability: "relaxed".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,

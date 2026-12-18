@@ -1807,6 +1807,25 @@ pub fn s3_key_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3AccessKey
     Ok(rows)
 }
 
+/// The keys of one kind a person has in the instance, oldest first.
+pub fn s3_keys_of_user(
+    pool: &DbPool,
+    instance_id: &str,
+    kind: &str,
+    user_id: &str,
+) -> Result<Vec<DbS3AccessKey>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {KEY_COLUMNS} FROM s3_access_keys \
+         WHERE instance_id = ?1 AND kind = ?2 AND user_id = ?3 \
+         ORDER BY created_at, access_key_id"
+    ))?;
+    let rows = stmt
+        .query_map(rusqlite::params![instance_id, kind, user_id], map_key_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub fn s3_key_get(pool: &DbPool, access_key_id: &str) -> Result<Option<DbS3AccessKey>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(

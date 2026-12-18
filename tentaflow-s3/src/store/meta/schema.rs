@@ -147,6 +147,11 @@ pub const MIGRATIONS: &[&str] = &[
       event   TEXT NOT NULL
     );
     "#,
+    // v7 (S3-7): who deleted an object, on its delete marker
+    // (`Principal::owner_id`; the lifecycle leaves none).
+    r#"
+    ALTER TABLE versions ADD COLUMN deleted_by TEXT;
+    "#,
 ];
 
 pub fn head() -> i64 {

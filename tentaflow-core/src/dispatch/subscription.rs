@@ -207,6 +207,7 @@ impl SubscriptionRegistry {
                     code: tentaflow_protocol::ProtocolErrorCode::StreamCancelled,
                     message: "subscription cancelled".to_string(),
                     trace_id: None,
+                    reason: None,
                 },
             ));
             debug!(correlation_id, "subscription cancelled");

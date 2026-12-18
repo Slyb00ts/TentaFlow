@@ -890,6 +890,18 @@ impl CorePlatform {
         )
     }
 
+    /// The matrix as the database has it now; the process refreshes the
+    /// checker it shares, a test has one for each instance.
+    #[cfg(test)]
+    pub fn refresh_matrix(&self) {
+        self.checker.refresh_all();
+    }
+
+    /// A request signed with the key would be accepted now.
+    pub fn usable(&self, access_key: &str) -> anyhow::Result<bool> {
+        Ok(self.key(access_key)?.is_some())
+    }
+
     /// Steps 2-4 for an already valid key.
     fn decide(
         &self,

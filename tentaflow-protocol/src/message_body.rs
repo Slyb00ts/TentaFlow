@@ -576,6 +576,19 @@ pub struct ProtocolError {
     pub message: String,
     /// Opcjonalny trace_id do korelacji z logami serwera.
     pub trace_id: Option<String>,
+    /// What a screen shows as a sentence of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ErrorReason>,
+}
+
+/// Why a request was refused, for a client that says it in its own language:
+/// a stable code and the values the sentence needs. `message` stays the text
+/// for logs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, SerdeSerialize, SerdeDeserialize)]
+pub struct ErrorReason {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 impl ProtocolError {
@@ -585,7 +598,24 @@ impl ProtocolError {
             code,
             message: message.into(),
             trace_id: None,
+            reason: None,
         }
+    }
+
+    /// The same error with the reason a screen shows.
+    pub fn because<K: Into<String>, V: Into<String>>(
+        mut self,
+        code: impl Into<String>,
+        params: impl IntoIterator<Item = (K, V)>,
+    ) -> Self {
+        self.reason = Some(ErrorReason {
+            code: code.into(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        });
+        self
     }
 
     /// Convenience: BadRequest z message.

@@ -296,6 +296,9 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "S3HostListRequest",
     "S3KeyListRequest",
     "S3NodeStatusRequest",
+    "S3ObjectHeadRequest",
+    "S3ObjectListRequest",
+    "S3ObjectVersionListRequest",
     "S3QuotaListRequest",
     "S3RemovedInstanceKeysListRequest",
     "S3SecurityGetRequest",
@@ -358,7 +361,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "VoiceProfileListRequest",
 ];
 
-fn is_read_only_variant(variant: &str) -> bool {
+pub(crate) fn is_read_only_variant(variant: &str) -> bool {
     READ_ONLY_VARIANTS.binary_search(&variant).is_ok()
 }
 

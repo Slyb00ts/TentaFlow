@@ -177,6 +177,50 @@ pub fn create(
     Ok((row, secret))
 }
 
+/// The key a person's console session signs with (`console.rs`): the
+/// person's own rights, an end, and no name of theirs.
+pub fn create_console(
+    db: &DbPool,
+    cipher: &Arc<crate::crypto::SettingsCipher>,
+    instance_id: &str,
+    org_id: &str,
+    user_id: &str,
+    expires_at_ms: i64,
+    node_id: &str,
+) -> Result<(repo::DbS3AccessKey, Zeroizing<String>)> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let row = repo::DbS3AccessKey {
+        access_key_id: new_access_key_id()?,
+        instance_id: instance_id.to_string(),
+        org_id: org_id.to_string(),
+        kind: super::console::KIND.into(),
+        user_id: Some(user_id.to_string()),
+        project_id: None,
+        api_key_uid: None,
+        name: "console".into(),
+        scope_json: serde_json::to_string(&S3KeyScope::default())?,
+        status: "active".into(),
+        created_at: now,
+        created_by: user_id.to_string(),
+        expires_at: Some(expires_at_ms),
+        last_used_at: None,
+        updated_at: now,
+    };
+    let secret = new_secret()?;
+    let sealed = seal(cipher, &row, &secret)?;
+    let row = repo::s3_key_insert(
+        db,
+        row,
+        &sealed,
+        None,
+        "s3.console_key.create",
+        &format!("user={user_id} expires_at_ms={expires_at_ms}"),
+        Some(user_id),
+        Some(node_id),
+    )?;
+    Ok((row, secret))
+}
+
 /// A new key for the identity of `old`; the old key ends `overlap_secs` from
 /// now (or keeps an earlier end). Returns the new row, its secret and the
 /// old key's end.

@@ -22,6 +22,7 @@
 pub mod access_log;
 pub mod archive;
 pub mod cluster;
+pub mod console;
 pub mod events;
 pub mod key_bundle;
 pub mod keys;
@@ -73,6 +74,7 @@ pub fn default_settings(volume_path: String) -> S3NodeSettings {
         region: "us-east-1".into(),
         tls_cert_path: None,
         tls_key_path: None,
+        public_url: None,
         durability: "strict".into(),
         access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
         access_log_archive_days: archive::DEFAULT_ARCHIVE_DAYS,
@@ -118,6 +120,20 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     let empty = |p: &Option<String>| p.as_deref().is_none_or(str::is_empty);
     if empty(&s.tls_cert_path) != empty(&s.tls_key_path) {
         bail!("tls_cert_path and tls_key_path go together");
+    }
+    if let Some(u) = s.public_url.as_deref().filter(|u| !u.is_empty()) {
+        let plain = url::Url::parse(u).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.host_str().is_some()
+                && u.path() == "/"
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.username().is_empty()
+                && u.password().is_none()
+        });
+        if !plain {
+            bail!("public_url must be https://name or https://name:port");
+        }
     }
     if !(1..=3650).contains(&s.access_log_retention_days) {
         bail!("access_log_retention_days must be 1-3650");
@@ -672,7 +688,12 @@ fn tls_paths(settings: &S3NodeSettings) -> Result<(PathBuf, PathBuf)> {
 }
 
 fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionChecker> {
-    crate::addon::permissions::global_permission_checker().unwrap_or_else(|| {
+    // Tests run side by side: the checker of the process is of whichever of
+    // them made an addon manager last, with a database of its own.
+    let shared = (!cfg!(test))
+        .then(crate::addon::permissions::global_permission_checker)
+        .flatten();
+    shared.unwrap_or_else(|| {
         let checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
             db.clone(),
         ));
@@ -1012,6 +1033,7 @@ mod tests {
             region: "us-east-1".into(),
             tls_cert_path: None,
             tls_key_path: None,
+            public_url: None,
             durability: "strict".into(),
             access_log_retention_days: 30,
             access_log_archive_days: 365,

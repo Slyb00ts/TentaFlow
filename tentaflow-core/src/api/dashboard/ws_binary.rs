@@ -1016,6 +1016,7 @@ pub async fn handle_ws_connection<S>(
                                                               overflow - stream requires resync"
                                                             .to_string(),
                                                         trace_id: None,
+                                                        reason: None,
                                                     }),
                                                     EnvelopeFlags::IS_ERROR
                                                         | EnvelopeFlags::IS_STREAM_END,
@@ -1382,6 +1383,7 @@ async fn send_protocol_error(
         code,
         message: message.to_string(),
         trace_id: None,
+        reason: None,
     });
     send_body(
         control_tx,

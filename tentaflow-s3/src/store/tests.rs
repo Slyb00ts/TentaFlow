@@ -2178,6 +2178,7 @@ async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
              ALTER TABLE bucket_config DROP COLUMN encryption;
              ALTER TABLE bucket_config DROP COLUMN policy;
              ALTER TABLE bucket_config DROP COLUMN public_access_block;
+             ALTER TABLE versions DROP COLUMN deleted_by;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -4240,6 +4241,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
             "DROP TABLE identity;
              DROP TABLE audit_outbox;
              ALTER TABLE bucket_config DROP COLUMN policy_principals;
+             ALTER TABLE versions DROP COLUMN deleted_by;
              PRAGMA user_version = 5;",
         )
         .unwrap();
@@ -4322,4 +4324,71 @@ async fn a_volume_that_cannot_be_written_keeps_its_identity() {
         super::volume::identity(&vol).unwrap().unwrap().instance_id,
         "s3-b"
     );
+}
+
+/// What the console says about a deleted file: who deleted it, which version
+/// a restore brings back and until when; and about a version the lock keeps.
+#[tokio::test]
+async fn version_states_name_the_deleter_the_hidden_version_and_its_end() {
+    use super::lifecycle::{due_after, LifecycleConfig, LifecycleRule, NoncurrentExpiration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 1);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let rule = LifecycleRule {
+        id: "old".into(),
+        enabled: true,
+        prefix: None,
+        filter: None,
+        expiration: None,
+        noncurrent: Some(NoncurrentExpiration {
+            days: 30,
+            newer_versions: None,
+        }),
+        abort_mpu_days: None,
+    };
+    let cfg = LifecycleConfig { rules: vec![rule] };
+    e.put_bucket_lifecycle("b", Some(cfg), None).await.unwrap();
+
+    for data in [&b"one"[..], &b"second"[..]] {
+        e.put_object("b", "a", body(data), locked(data, None, false))
+            .await
+            .unwrap();
+    }
+    e.put_object(
+        "b",
+        "held",
+        body(b"x"),
+        locked(b"x", Some(LockMode::Governance), true),
+    )
+    .await
+    .unwrap();
+    let marker = e
+        .delete_object("b", "a", None, false, Some(&owner()))
+        .await
+        .unwrap()
+        .version_id
+        .unwrap();
+
+    let asked = vec![
+        ("a".to_string(), None),
+        ("held".to_string(), None),
+        ("a".to_string(), Some("nothing".to_string())),
+    ];
+    let mut got = e.version_states("b", asked).await.unwrap().into_iter();
+    let a = got.next().flatten().unwrap();
+    assert_eq!(
+        (a.version_id.as_str(), a.deleted_by.as_deref()),
+        (marker.as_str(), Some("owner"))
+    );
+    let hidden = a.hidden.unwrap();
+    assert_eq!(hidden.size, 6);
+    assert_eq!(
+        hidden.removed_at_ms,
+        Some(due_after(a.last_modified_ms, 30))
+    );
+    let held = got.next().flatten().unwrap();
+    assert!(held.legal_hold && held.retention.is_some());
+    assert_eq!((held.removed_at_ms, held.hidden), (None, None));
+    assert_eq!(got.next().unwrap(), None);
 }

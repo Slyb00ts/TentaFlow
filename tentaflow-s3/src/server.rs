@@ -23,7 +23,8 @@ use crate::error::{Error, Result};
 use crate::forward::{is_create_bucket, path_bucket, ForwardRequest, Forwarded, Placement};
 use crate::platform::{AccessRecord, Platform};
 use crate::relay::{ClientSlots, Relay, RelayedBody};
-use crate::store::cors::CorsRule;
+use crate::sign;
+use crate::store::cors::{CorsConfig, CorsRule};
 use crate::store::Engine;
 
 /// rustls crypto provider. `ring` is the product choice (as in tentaflow-core);
@@ -413,12 +414,30 @@ fn cors_headers(h: &mut http::HeaderMap, rule: &CorsRule, origin: &str) {
     }
 }
 
+/// The rule of a link of the console, for the page it was made for: an
+/// upload needs the `ETag` of every part, a refusal its request id.
+fn link_cors(origin: String) -> CorsConfig {
+    CorsConfig {
+        rules: vec![CorsRule {
+            id: None,
+            allowed_origins: vec![origin],
+            allowed_methods: ["GET", "PUT", "POST", "DELETE"].map(String::from).to_vec(),
+            allowed_headers: vec!["*".into()],
+            expose_headers: ["ETag", "x-amz-version-id", "x-amz-request-id"]
+                .map(String::from)
+                .to_vec(),
+            max_age_secs: Some(600),
+        }],
+    }
+}
+
 /// Answers a CORS preflight from the bucket's rules (as S3: 400 without
 /// `Origin` or `Access-Control-Request-Method`, 403 when no rule allows it).
 async fn preflight(
     engine: &Engine,
     bucket: Option<&str>,
     headers: &http::HeaderMap,
+    link: Option<&CorsConfig>,
 ) -> Result<HttpResponse, HttpError> {
     let origin = header_str(headers, http::header::ORIGIN);
     let method = header_str(headers, http::header::ACCESS_CONTROL_REQUEST_METHOD);
@@ -432,6 +451,9 @@ async fn preflight(
         return forbidden("CORSResponse: This CORS request is not allowed.");
     };
     let cfg = match engine.cors_of(bucket).await {
+        Ok(_) if link.is_some_and(|l| l.actual(&origin, &method).is_some()) => {
+            link.cloned().unwrap_or_default()
+        }
         Ok(Some(c)) => c,
         Ok(None) => return forbidden("CORSResponse: CORS is not enabled for this bucket."),
         Err(Error::NoSuchBucket) => {
@@ -624,8 +646,10 @@ impl GuardedService {
             bytes_out: 0,
         };
         let engine = self.engine.clone();
+        let link = sign::link_origin(req.uri().query()).map(link_cors);
         if req.method() == http::Method::OPTIONS {
-            let resp = match preflight(&engine, bucket.as_deref(), req.headers()).await {
+            let asked = preflight(&engine, bucket.as_deref(), req.headers(), link.as_ref());
+            let resp = match asked.await {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(rec) = finish.rec.as_mut() {
@@ -664,7 +688,9 @@ impl GuardedService {
         // Cross-origin request: the headers of the bucket's matching
         // rule, on errors too (a browser reads neither otherwise).
         if let (Some(origin), Some(b)) = (origin, bucket) {
-            if let Ok(Some(cfg)) = engine.cors_of(&b).await {
+            if let Some(rule) = link.as_ref().and_then(|l| l.actual(&origin, &method)) {
+                cors_headers(&mut parts.headers, rule, &origin);
+            } else if let Ok(Some(cfg)) = engine.cors_of(&b).await {
                 if let Some(rule) = cfg.actual(&origin, &method) {
                     cors_headers(&mut parts.headers, rule, &origin);
                 }

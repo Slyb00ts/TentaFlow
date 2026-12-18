@@ -344,6 +344,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
                 code: ProtocolErrorCode::NotImplemented,
                 message: format!("no handler registered for {}", variant_name),
                 trace_id: None,
+                reason: None,
             }),
             true,
         );
@@ -358,6 +359,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
                     variant_name, handler.required_auth
                 ),
                 trace_id: None,
+                reason: None,
             }),
             true,
         );
@@ -449,12 +451,14 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
         return true;
     }
     // S3 key secrets, shown once to the caller that created or rotated the key,
-    // and the key bundle with its passphrase (plan decision P9).
+    // links to files, which need no other key, and the key bundle with its
+    // passphrase (plan decision P9).
     if matches!(
         body,
         MessageBody::S3Body(
             tentaflow_protocol::s3::S3Payload::KeyCreateResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyRotateResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::ObjectPresignResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyBundleExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyBundleExportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportRequest { .. }
@@ -3359,6 +3363,26 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::HostListResponse { .. } => "S3HostListResponse",
                 S::HostRemoveRequest { .. } => "S3HostRemoveRequest",
                 S::HostRemoveResponse { .. } => "S3HostRemoveResponse",
+                S::ObjectListRequest { .. } => "S3ObjectListRequest",
+                S::ObjectListResponse { .. } => "S3ObjectListResponse",
+                S::ObjectVersionListRequest { .. } => "S3ObjectVersionListRequest",
+                S::ObjectVersionListResponse { .. } => "S3ObjectVersionListResponse",
+                S::ObjectHeadRequest { .. } => "S3ObjectHeadRequest",
+                S::ObjectHeadResponse { .. } => "S3ObjectHeadResponse",
+                S::ObjectPresignRequest { .. } => "S3ObjectPresignRequest",
+                S::ObjectPresignResponse { .. } => "S3ObjectPresignResponse",
+                S::ObjectDeleteRequest { .. } => "S3ObjectDeleteRequest",
+                S::ObjectDeleteResponse { .. } => "S3ObjectDeleteResponse",
+                S::ObjectRestoreRequest { .. } => "S3ObjectRestoreRequest",
+                S::ObjectRestoreResponse { .. } => "S3ObjectRestoreResponse",
+                S::ObjectPurgeRequest { .. } => "S3ObjectPurgeRequest",
+                S::ObjectPurgeResponse { .. } => "S3ObjectPurgeResponse",
+                S::ObjectRetentionSetRequest { .. } => "S3ObjectRetentionSetRequest",
+                S::ObjectRetentionSetResponse { .. } => "S3ObjectRetentionSetResponse",
+                S::ObjectLegalHoldSetRequest { .. } => "S3ObjectLegalHoldSetRequest",
+                S::ObjectLegalHoldSetResponse { .. } => "S3ObjectLegalHoldSetResponse",
+                S::ObjectTagsSetRequest { .. } => "S3ObjectTagsSetRequest",
+                S::ObjectTagsSetResponse { .. } => "S3ObjectTagsSetResponse",
             }
         }
     }
