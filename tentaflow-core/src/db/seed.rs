@@ -272,8 +272,8 @@ fn replace_em_dash_in_seeded_rows(conn: &Connection) -> Result<()> {
 }
 
 /// Seeduje domyslne dane. Leci przy kazdym starcie i jest idempotentne
-/// (INSERT OR IGNORE), wiec dopelnia braki na istniejacych bazach - m.in.
-/// org_membership admina. Caly seed w jednej transakcji (jedno fsync).
+/// (INSERT OR IGNORE), wiec dopelnia braki na istniejacych bazach. Caly seed w
+/// jednej transakcji (jedno fsync).
 pub fn seed_defaults(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
 
@@ -334,29 +334,6 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
     // Seed user_accounts - domyslny admin z hashem argon2
     seed_user_accounts(&tx)?;
 
-    // KAZDY aktywny user w `user_accounts` musi miec wiersz `org_memberships` w
-    // `org-default` - inaczej binary-WS rozwiazuje sesje do `org_context=None`
-    // i kazda sciezka filtrowana po org (kamery, nagrania, frame_url,
-    // compliance, ML Studio) odrzuca request. Rola org mapuje sie z roli konta:
-    // admin → org_admin, power_user → org_operator, reszta → org_viewer.
-    // Login dashboardu idzie wylacznie przez `user_accounts`, wiec to jedyna
-    // tabela istotna dla membership. Musi byc PO `seed_user_accounts`.
-    // Idempotentne przez PK (org_id, user_id) - backfilluje tez konta zalozone
-    // zanim ten krok obejmowal nie-adminow (seed leci przy kazdym starcie).
-    tx.execute(
-        "INSERT OR IGNORE INTO org_memberships \
-            (org_id, user_id, role_id, granted_at, granted_by) \
-         SELECT 'org-default', CAST(u.id AS TEXT), \
-                CASE \
-                    WHEN u.is_admin = 1 OR u.role = 'admin' THEN 'role-org-admin' \
-                    WHEN u.role = 'power_user' THEN 'role-org-operator' \
-                    ELSE 'role-org-viewer' \
-                END, \
-                strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'system' \
-         FROM user_accounts u WHERE u.is_active = 1",
-        [],
-    )?;
-
     tx.commit()?;
     Ok(())
 }
@@ -387,6 +364,16 @@ fn seed_user_accounts(conn: &Connection) -> Result<()> {
             "INSERT INTO user_accounts (id, username, password_hash, display_name, is_admin, role, must_change_password) \
              VALUES (?1, 'admin', ?2, 'Administrator', 1, 'admin', 1)",
             rusqlite::params![DEFAULT_ADMIN_ID, password_hash],
+        )?;
+        // Given with the account and never again: a membership an administrator
+        // removes must not come back with the next start. Not captured, because
+        // every node creates this very account, and the fresh stamp of a new
+        // node would undo a removal the others already made.
+        conn.execute(
+            "INSERT OR IGNORE INTO org_memberships \
+             (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES (?1, ?2, 'role-org-admin', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'system')",
+            rusqlite::params![crate::services::org::DEFAULT_ORG_ID, DEFAULT_ADMIN_ID],
         )?;
         // Dodaj admina do grupy admins. Po migracji v53 identyfikatory grup i
         // userow sa TEXT UUID, wiec wiazemy po realnych id (grupa 'admins' ma

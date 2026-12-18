@@ -6804,6 +6804,13 @@ export const encode = {
     );
   },
 
+  /** Subscribe - an approved addon client module. payload: { addonId, sha256 (Uint8Array) }. Chunks = AddonClientModuleChunk, the last one as the end body. */
+  addonClientModuleRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonClientModuleRequest(String(payload.addonId ?? ''), payload.sha256);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::AddonOAuthConfigListRequest - lista konfiguracji (zero secretow). */
   addonOAuthConfigListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();

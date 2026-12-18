@@ -158,7 +158,8 @@ impl CollabError {
         match self {
             CollabError::Busy | CollabError::Store(_) => true,
             CollabError::Write(e) => {
-                matches!(e, StorageSqlError::Timeout | StorageSqlError::Internal(_))
+                e.is_store_outage()
+                    || matches!(e, StorageSqlError::Timeout | StorageSqlError::Internal(_))
             }
             _ => false,
         }
@@ -2602,7 +2603,7 @@ fn write_locked(
     for attempt in 1..=WRITE_ATTEMPTS {
         if attempt == WRITE_ATTEMPTS {
             let (queued, stored) = persist_queue(room);
-            fx.merge(queued);
+            fx.merge_write(queued);
             if !stored || !room.begin_commit(None) {
                 return Err(CollabError::Busy);
             }
@@ -2620,7 +2621,7 @@ fn write_locked(
         }
         let prepared = prepare_write(room, client_id, request)?;
         let (queued, stored) = persist_queue(room);
-        fx.merge(queued);
+        fx.merge_write(queued);
         if !stored {
             return Err(CollabError::Busy);
         }
@@ -2704,11 +2705,26 @@ fn write_batch(room: &Room) -> Effects {
 /// built on is queued before it, so a crash or a refusal between two
 /// writes would store an update without what it needs. Called under
 /// `first_write_lock`. Returns the batch's effects and whether everything
-/// queued was written.
+/// queued was written: a retried batch is written alone, and what was
+/// queued behind it follows at once, or a caller that drops the room or
+/// reads the store next (shutdown, a rebuild) would lose it.
 fn persist_queue(room: &Room) -> (Effects, bool) {
-    let Some(batch) = room.take_batch() else {
-        return (Effects::default(), true);
-    };
+    let mut fx = Effects::default();
+    loop {
+        let Some(batch) = room.take_batch() else {
+            return (fx, true);
+        };
+        let left_queued = batch.left_queued;
+        let (more, stored) = persist_batch(room, batch);
+        fx.merge_write(more);
+        if !stored || !left_queued {
+            return (fx, stored);
+        }
+    }
+}
+
+/// Writes one batch taken by [`Room::take_batch`] and schedules its retry.
+fn persist_batch(room: &Room, batch: room::Batch) -> (Effects, bool) {
     let started = Instant::now();
     let pending = room.pending_create_row();
     let runs: Vec<(&str, &[NewRow])> = batch
@@ -2728,11 +2744,10 @@ fn persist_queue(room: &Room) -> (Effects, bool) {
         "collab: batch written"
     );
     let stored = outcome.is_ok();
-    let retry = matches!(&outcome, Err(e) if e.is_retryable());
     let mut fx = room.finish_batch(batch, outcome);
     fx.created = created;
     store_epoch(room);
-    if retry {
+    if fx.retry {
         // Retried after a pause, not in a tight loop.
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let room_key = room.key.clone();

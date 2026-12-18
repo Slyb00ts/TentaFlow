@@ -50,8 +50,9 @@ fn is_admin(ctx: &HandlerContext) -> bool {
     )
 }
 
-/// A matrix row takes effect at once: every gate answers from the checker's
-/// cache, which otherwise catches up only on its 5-minute background refresh.
+/// A matrix, visibility or `admin_only` row takes effect at once: every gate
+/// answers from the checker's cache, which otherwise catches up only on its
+/// 5-minute background refresh, and the refresh ends the panels it hid.
 fn refresh_checker(ctx: &HandlerContext, addon_id: &str) {
     if let Some(checker) = ctx.state.permission_checker.as_ref() {
         checker.refresh_addon(addon_id);
@@ -301,6 +302,7 @@ pub fn addon_visibility_set(
         updated_by.as_deref(),
     )
     .map_err(db_err)?;
+    refresh_checker(ctx, &payload.addon_id);
     audit(
         ctx,
         "addon_visibility_set",
@@ -352,6 +354,7 @@ pub fn addon_admin_only_set(
         repository::peek_addon_admin_only(&ctx.state.db, &payload.addon_id).map_err(db_err)?;
     repository::set_addon_admin_only(&ctx.state.db, &payload.addon_id, payload.admin_only)
         .map_err(db_err)?;
+    refresh_checker(ctx, &payload.addon_id);
     audit(
         ctx,
         "addon_admin_only_set",
@@ -749,3 +752,95 @@ pub fn addon_show_in_catalog_set(
     ))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::addon::ui_session::SessionRegistry;
+    use crate::dispatch::state::AppState;
+    use tentaflow_protocol::{AddonAdminOnlySetRequest, AddonVisibilitySetRequest};
+    use tentaflow_sdk_spec::{Envelope, ErrorCode, UiPayload};
+
+    /// Regression (independent review, 4; verification review, 1): hiding
+    /// an addon from a group, or making it `admin_only`, left the panels
+    /// non-admin sessions already had open, with their collab handles, until
+    /// they closed them. A session that no longer sees the addon loses them
+    /// at the write; an admin session keeps its own.
+    #[test]
+    fn hiding_an_addon_ends_the_panels_of_sessions_that_no_longer_see_it() {
+        let state = AppState::for_test();
+        let (grouped, admin_only) = ("hidden-addon", "admin-only-addon");
+        let admin = uuid::Uuid::from_bytes([9u8; 16]).to_string();
+        {
+            let conn = state.db.write().unwrap();
+            for addon in [grouped, admin_only] {
+                conn.execute(
+                    "INSERT INTO addons (addon_id, name, version, package_id, package_version, \
+                     manifest_json, is_enabled) VALUES (?1, ?1, '1.0.0', ?1, '1.0.0', '', 1)",
+                    [addon],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO user_accounts (id, username, password_hash, display_name, role) \
+                 VALUES (?1, 'visibility-admin', '', 'Admin', 'admin')",
+                [&admin],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO user_groups (id, name) VALUES ('g-ops', 'ops')", [])
+                .unwrap();
+        }
+        let registry = &state.ui_sessions;
+        let user = registry.register(1, "member-of-nothing", false, SessionRegistry::test_org());
+        let owner = registry.register(2, &admin, true, SessionRegistry::test_org());
+        for (connection, addon) in [(1, grouped), (2, grouped), (1, admin_only), (2, admin_only)] {
+            registry.open_panel(connection, addon, "main").unwrap();
+        }
+        while user.pop_encoded().is_some() {}
+        while owner.pop_encoded().is_some() {}
+
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [9u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            origin: crate::dispatch::RequestOrigin::Local,
+            org_context: None,
+        };
+        let payloads = |outbox: &crate::addon::ui_session::UiOutbox| {
+            std::iter::from_fn(|| outbox.pop_encoded())
+                .map(|b| minicbor::decode::<Envelope<UiPayload>>(&b).unwrap().payload)
+                .collect::<Vec<_>>()
+        };
+        let hidden = |addon: &str| {
+            assert!(
+                matches!(
+                    payloads(&user).as_slice(),
+                    [UiPayload::PanelError(e)] if e.code == ErrorCode::AddonUnloaded && e.addon_id == addon
+                ),
+                "the hidden session kept its panel of {addon}"
+            );
+            assert!(!registry.get(1).unwrap().lock().has_open_panel_for_addon(addon));
+            assert!(payloads(&owner).is_empty());
+            assert!(registry.get(2).unwrap().lock().has_open_panel_for_addon(addon));
+        };
+
+        let req = MessageBody::AddonVisibilitySetRequestBody(AddonVisibilitySetRequest {
+            addon_id: grouped.to_string(),
+            group_id: "g-ops".to_string(),
+            visible: true,
+        });
+        addon_visibility_set(&req, &ctx).expect("visibility set");
+        hidden(grouped);
+
+        let req = MessageBody::AddonAdminOnlySetRequestBody(AddonAdminOnlySetRequest {
+            addon_id: admin_only.to_string(),
+            admin_only: true,
+        });
+        addon_admin_only_set(&req, &ctx).expect("admin only set");
+        hidden(admin_only);
+    }
+}

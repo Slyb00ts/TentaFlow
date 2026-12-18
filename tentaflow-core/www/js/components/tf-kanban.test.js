@@ -8,7 +8,7 @@
 import { window } from '../lib/actions/_test-setup.js';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { deepActiveElement } from './tf-menu.js';
+import { deepActiveElement } from './overlay-stack.js';
 
 await import('./tf-kanban.js');
 

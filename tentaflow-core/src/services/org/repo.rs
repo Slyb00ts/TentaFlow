@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use super::error::{OrgError, Result};
 use super::{Organization, Role};
 use crate::db::DbPool;
+use crate::sync::resource_id::org_membership_resource_id;
 
 fn map_db<E: std::fmt::Display>(e: E) -> OrgError {
     OrgError::DbError(e.to_string())
@@ -81,10 +82,6 @@ fn organization_changed_fields(
     fields
 }
 
-fn org_membership_resource_id(org_id: &str, user_id: &str) -> String {
-    format!("{}:{}", org_id, user_id)
-}
-
 fn org_membership_changed_fields(
     org_id: &str,
     user_id: &str,
@@ -112,38 +109,17 @@ fn record_core_capture_tx(
     changed_fields: BTreeMap<String, crate::sync::ledger::FieldValue>,
     actor_user_id: Option<String>,
 ) -> Result<()> {
-    let resource_id = resource_id.into();
-    // Mint the HLC inside this write transaction so the capture, the drained
-    // ledger operation and the local resource-version index share one instant.
-    let hlc = crate::sync::runtime::core_hlc_now();
-    let epoch = crate::sync::runtime::core_epoch();
-    let descriptor = crate::sync::core_registry::descriptor_for_kind(kind);
-    let capture = crate::sync::core_capture::CoreWriteCapture::new(
+    crate::db::repository::record_core_capture_for_org_tx(
+        tx,
         kind,
         org_id,
-        resource_id.clone(),
+        resource_id,
         action,
         changed_fields,
         actor_user_id,
-        hlc.clone(),
-        epoch,
-    );
-    crate::sync::core_capture::record_core_write_capture(tx, &capture).map_err(map_db)?;
-    tx.execute(
-        "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
-         hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
-        params![
-            descriptor.resource_type,
-            resource_id,
-            hlc.wall_time_ms,
-            hlc.logical as i64,
-            hlc.node_id,
-        ],
     )
-    .map_err(map_db)?;
-    Ok(())
+    .map(|_| ())
+    .map_err(map_db)
 }
 
 // Civil-from-days (Howard Hinnant). Computes (year, month, day) from days
@@ -647,6 +623,97 @@ pub fn confirm_database_cleared(
     Ok(true)
 }
 
+/// Ends what this node has cached about a user's rights in an organization. Call
+/// it with the writer released: the next check reads the database again. The gate
+/// cache goes as a whole, it has no index by user or organization.
+pub(crate) fn membership_changed(org_id: &str, user_id: &str) {
+    crate::services::rbac::PermissionMatrix::global().invalidate(user_id, org_id);
+    crate::services::policy::GateCheckCache::global().invalidate_all();
+}
+
+/// Gives a user a role in an organization inside the caller's transaction, with
+/// the capture that takes it to the other nodes. False when there already is a
+/// membership, which is left as it is.
+pub(crate) fn add_membership_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+    role_id: &str,
+    granted_by: &str,
+) -> Result<bool> {
+    let added = tx
+        .execute(
+            "INSERT OR IGNORE INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![org_id, user_id, role_id, now_utc(), granted_by],
+        )
+        .map_err(map_db)?;
+    if added == 0 {
+        return Ok(false);
+    }
+    record_core_capture_tx(
+        tx,
+        org_id,
+        crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
+        org_membership_resource_id(org_id, user_id),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
+        None,
+    )?;
+    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, org_id).map_err(map_db)?;
+    Ok(true)
+}
+
+fn remove_membership_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool> {
+    let removed = tx
+        .execute(
+            "DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2",
+            params![org_id, user_id],
+        )
+        .map_err(map_db)?;
+    if removed == 0 {
+        return Ok(false);
+    }
+    record_core_capture_tx(
+        tx,
+        org_id,
+        crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
+        org_membership_resource_id(org_id, user_id),
+        crate::sync::runtime::SqlWriteAction::Delete,
+        org_membership_changed_fields(org_id, user_id, None, None),
+        None,
+    )?;
+    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, org_id).map_err(map_db)?;
+    Ok(true)
+}
+
+/// Removes every membership of an account that is being deleted and answers with
+/// the organizations it left; the caller passes each to [`membership_changed`]
+/// after the commit.
+pub(crate) fn remove_account_memberships_tx(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: &str,
+) -> Result<Vec<String>> {
+    let orgs: Vec<String> = {
+        let mut stmt = tx
+            .prepare("SELECT org_id FROM org_memberships WHERE user_id = ?1")
+            .map_err(map_db)?;
+        let rows = stmt
+            .query_map([user_id], |row| row.get(0))
+            .map_err(map_db)?;
+        rows.collect::<std::result::Result<_, _>>()
+            .map_err(map_db)?
+    };
+    for org_id in &orgs {
+        remove_membership_tx(tx, org_id, user_id)?;
+    }
+    Ok(orgs)
+}
+
 pub fn add_membership(
     pool: &DbPool,
     org_id: &str,
@@ -681,74 +748,30 @@ pub fn add_membership(
         return Err(OrgError::RoleNotFound(role_id.to_string()));
     }
 
-    let granted_at = now_utc();
-    let n = tx
-        .execute(
-            "INSERT OR IGNORE INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![org_id, user_id, role_id, granted_at, granted_by],
-        )
-        .map_err(map_db)?;
-    if n > 0 {
-        record_core_capture_tx(
-            &tx,
-            org_id,
-            crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
-            org_membership_resource_id(org_id, user_id),
-            crate::sync::runtime::SqlWriteAction::Insert,
-            org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
-            None,
-        )?;
-    }
+    let added = add_membership_tx(&tx, org_id, user_id, role_id, granted_by)?;
     tx.commit().map_err(map_db)?;
     drop(conn);
-    if n > 0 {
-        crate::db::repository::bump_sync_permission_epoch(pool, org_id).map_err(map_db)?;
-        // Drop the DB guard before touching the RBAC cache so a future cache
-        // implementation that re-reads the DB cannot deadlock on the same pool.
-        crate::services::rbac::PermissionMatrix::global().invalidate(user_id, org_id);
-        // Membership rebinds can flip gate decisions (a role's permission set
-        // implicitly affects gate eligibility). Flush the gate-check cache
-        // wholesale - keyed by ctx_hash, no reverse index by user/org exists.
-        crate::services::policy::GateCheckCache::global().invalidate_all();
+    if added {
+        membership_changed(org_id, user_id);
     }
-    Ok(n > 0)
+    Ok(added)
 }
 
 pub fn remove_membership(pool: &DbPool, org_id: &str, user_id: &str) -> Result<bool> {
     let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
     let tx = conn.transaction().map_err(map_db)?;
-    let n = tx
-        .execute(
-            "DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2",
-            params![org_id, user_id],
-        )
-        .map_err(map_db)?;
-    if n > 0 {
-        record_core_capture_tx(
-            &tx,
-            org_id,
-            crate::sync::core_registry::CoreSyncResourceKind::OrgMembership,
-            org_membership_resource_id(org_id, user_id),
-            crate::sync::runtime::SqlWriteAction::Delete,
-            org_membership_changed_fields(org_id, user_id, None, None),
-            None,
-        )?;
+    let removed = remove_membership_tx(&tx, org_id, user_id)?;
+    if removed {
         // Someone who left the organization no longer holds its positions.
         crate::services::org_structure::end_user_assignments_tx(&tx, org_id, user_id, None)
             .map_err(map_db)?;
     }
     tx.commit().map_err(map_db)?;
     drop(conn);
-    if n > 0 {
-        crate::db::repository::bump_sync_permission_epoch(pool, org_id).map_err(map_db)?;
-        crate::services::rbac::PermissionMatrix::global().invalidate(user_id, org_id);
-        // Membership rebinds can flip gate decisions (a role's permission set
-        // implicitly affects gate eligibility). Flush the gate-check cache
-        // wholesale - keyed by ctx_hash, no reverse index by user/org exists.
-        crate::services::policy::GateCheckCache::global().invalidate_all();
+    if removed {
+        membership_changed(org_id, user_id);
     }
-    Ok(n > 0)
+    Ok(removed)
 }
 
 /// The organizations `user_id` can act in. A deleted one gives nobody a context.

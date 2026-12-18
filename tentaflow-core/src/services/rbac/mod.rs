@@ -14,5 +14,5 @@
 pub mod middleware;
 pub mod permissions;
 
-pub use middleware::{resolve_org_context, OrgContext, OrgContextError};
+pub use middleware::{resolve_org_context, OrgContext, OrgContextError, SessionOrgContext};
 pub use permissions::{PermissionDecision, PermissionError, PermissionMatrix};

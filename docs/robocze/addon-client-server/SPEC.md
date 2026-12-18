@@ -1687,6 +1687,7 @@ sprawdza kanoniczność CBOR i rozmiar (`max_arg_bytes`, `max_reply_bytes`), wra
 | `background/jobs.rs:606` (tylko `Background`) | bez zmian |
 | nowe `call_context_v1` (§3.1) | `kind = 1`; dla `tf_auth__` `kind = 2` z tym samym stemplem |
 
+- `ServerCall` wymaga uprawnienia `ui`, tak jak renderowanie panelu. Uprawnienie `llm` dotyczy modeli i agentów.
 - Te same sprawdzenia przy przyjęciu i po wyjściu z toru: sesja, addon włączony i widoczny, panel w
   epoce z powłoką (lustro, §2.2), generacja przypięta do zadania (§2.8), `client_code_admitted` i
   zgodność bajtów modułu wykonawcy (K9, także przed `tf_auth__` i przed wydaniem zapisanego wyniku),
@@ -1934,6 +1935,7 @@ przed zamknięciem (zasada 10); dokumentacja protokołu w tym samym pakiecie co 
 | W8 Przeglądarka: runtime klienta | §4, `client_unavailable` (toast przy pierwszym użyciu, ukryte pozycje palety, K9), K11 (walidator fragmentów, lustro `declared_actions` §4.3), `include_state` dla `Handler::Client` zbierane w chwili zdarzenia (§3.2), maszyna stanów K14, `Handler.Client` w `LocalActionExecutor` (Core przestaje go odrzucać), pomiar §2.9 | `www/js/sdk-runtime/{client-host.js,client-module-loader.js,client-imports.js,client-limits.js}` (nowe), `local-actions.js`, `action-perf.js`, `addon-app.js`, `tentaflow-ui-validate-wasm/` (nowy), `src/addon/host_functions/ui.rs` (`validate_handler`) | W1, W5, W6, W7 |
 | W9 Notatki | §2.4 (część Notatek), §2.7, §8, kontekst Notatek z `ServerCx` przed każdym wywołaniem (§3.1), `include_state` przypięcia, dialogów i tagów, `persist_shapes`, migracja `note_drafts` + `note_draft_key`, `[client]` w manifeście, i18n we wszystkich pięciu locale | `tentaflow-core/addons/notes/{manifest.toml,migrations/,i18n/,src/{lib.rs,ui.rs,ui_workspace.rs,ui_links.rs,drafts.rs,db.rs,folders.rs,feed.rs}}` | W2, W6, W7 (część klienta: W8) |
 | W10 Odbiór i dokumentacja | §1.4, e2e §2.10 i §9, budżety, rozmiary | `tests/e2e/addon-action-budget.spec.js`, nowe e2e Notatek, `scripts/check-wasm-size.sh`, `docs/ADDON_BINARY_PROTOCOL_v1.md` (§6.2, §6.5.2, §20.2-§20.3, nowa sekcja kodu klienta), `docs/ADDON_UI_COMPONENT_CATALOG_v1.md`, `CLAUDE.md` ("Addon UI channel") | W9 |
+| W11 Core: synchronizacja tożsamości i uprawnień (dopisany 2026-12-18 na polecenie właściciela; błędy istniejące przed tym planem, znalezione w W2 czytaniem kodu) | (a) Operacja rdzenia, KV i plików, której zastosowanie nie powiodło się przez stan węzła (główna baza zajęta, pełny dysk, błąd wejścia/wyjścia), czeka na ponowienie, a nie trafia do konfliktów; konflikt tylko dla operacji, której ten węzeł nigdy nie zastosuje. (b) `GroupMember`, `OrgMembership`, `UserIdentityKey`, `NodeUserAssignment`: późniejsze usunięcie nie może zostać wyprzedzone przez wcześniejsze dodanie czekające na brakujący wiersz (użytkownika, grupę, organizację, węzeł). Najpierw test odtwarzający każdy z błędów, potem poprawka. Bez regresji W2: ograniczone okno listy, brak zagłodzenia innych autorów, odświeżenie `PermissionChecker` po zwolnieniu blokady zapisu | `tentaflow-core/src/sync/{runtime.rs,core_materializer.rs,core_registry.rs}`, `src/sync/ledger/` | W5 (tylko kolejność edycji Core) |
 
 Kolejność: W1, potem równolegle W2 i W4; W5 i W6 po nich; W7 po W2; W8 po W5-W7; W9 może zacząć część
 fundamentu po W2 + W7, a część klienta po W8. Numer W3 nie jest używany (scalony z W2: lustro paneli
@@ -2123,9 +2125,12 @@ mesh. Defekty cyklu życia instancji i replikacji ujawnione przy próbach szersz
     PermissionDenied` bez wyniku.
   - Odczyt progu, sprawdzenie klucza i rezerwacja w JEDNEJ transakcji (`BEGIN IMMEDIATE`), więc
     sprzątanie podnoszące próg nie wchodzi między sprawdzenie a rezerwację.
-  - Atomowe zajęcie (`INSERT ... ON CONFLICT DO NOTHING RETURNING`); po restarcie `running` →
-    `unknown`; przejścia `running` → `done` / `failed` / `unknown` dla pułapki, timeoutu toru,
-    nieudanego zapisu wyniku, wyparcia po starcie; `running` nigdy nie jest usuwane przez sprzątanie.
+  - Atomowe zajęcie (`INSERT ... ON CONFLICT DO NOTHING RETURNING`). Odmowa przed wejściem do
+    eksportu zwalnia rezerwację. Poprawnie zakończona mutacja otrzymuje `done` także po wyparciu
+    lub utracie panelu albo praw. Wydanie wyniku przy ponowieniu wymaga ponownego sprawdzenia
+    dostępu i zgody `tf_auth__`. Błąd argumentów daje `failed`, a pułapka, przerwanie przez termin
+    toru i nieudany zapis wyniku dają `unknown`. Sprzątanie pomija `running`. Po restarcie
+    pozostałe wpisy `running` przechodzą w `unknown`.
   - Limit wierszy na (użytkownik, addon); wynik ≤ `max_reply_bytes` ≤ 64 KiB (jedna granica z §3.1
     i K13); ponad limit wierszy `rate_limited`; wynik ponad `max_reply_bytes` = `unknown` (§5.3).
 - **Kryterium.** Testy: dwa równoległe wywołania z jednym kluczem → jedno wykonanie i jedna

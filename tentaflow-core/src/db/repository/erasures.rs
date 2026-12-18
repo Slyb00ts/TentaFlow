@@ -1,7 +1,7 @@
 // =============================================================================
 // File: db/repository/erasures.rs - what this node still has to erase
 // =============================================================================
-// Rows of migration v235, local to the node and never replicated: the deleted
+// Rows of migration v239, local to the node and never replicated: the deleted
 // topic incarnations whose data is still here (`bus_topic_erasures`) and the
 // deleted organizations with the databases their rows may be in
 // (`org_erasures`, `org_erasure_databases`). Who does the work:

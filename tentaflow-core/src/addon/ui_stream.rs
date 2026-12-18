@@ -37,7 +37,7 @@ use super::host_functions::ui::{route_ui_payload, RoutePolicy};
 use super::rate_limiter::{AddonRateLimiter, ResourceType};
 use super::ui_session::{
     ClosedPanel, CompletionClaim, CompletionMark, LaneTicket, SessionRegistry, SessionState,
-    UiCallKind, UiCallStamp,
+    SupersedeKey, UiCallKind, UiCallStamp,
 };
 
 /// How often accumulated text is written into the panel. Tokens arrive far
@@ -177,7 +177,7 @@ struct Binding {
     addon_id: String,
     panel_id: String,
     panel_epoch: u64,
-    action_id: Option<String>,
+    supersede_key: Option<SupersedeKey>,
     text_path: StatePath,
     flag_path: StatePath,
     /// Refuses the binding's patches from the moment it is ended, even one
@@ -379,13 +379,13 @@ impl UiStreams {
         connection_id: u64,
         addon_id: &str,
         panel_id: &str,
-        action_id: &str,
+        key: &SupersedeKey,
     ) -> usize {
         self.end_where(|b| {
             b.connection_id == connection_id
                 && b.addon_id == addon_id
                 && b.panel_id == panel_id
-                && b.action_id.as_deref() == Some(action_id)
+                && b.supersede_key.as_ref() == Some(key)
         })
     }
 
@@ -583,8 +583,10 @@ pub fn bind_llm_stream(
     rate_limiter: Option<Arc<AddonRateLimiter>>,
 ) -> Result<(), AbiError> {
     let call = call.ok_or(AbiError::Operation)?;
-    if call.kind != UiCallKind::Action {
-        return Err(AbiError::Operation);
+    match call.kind {
+        UiCallKind::Action => {}
+        UiCallKind::ServerCall | UiCallKind::AuthReplay | UiCallKind::PanelOpen
+        | UiCallKind::StreamCompletion | UiCallKind::Background => return Err(AbiError::Operation),
     }
     if call.ticket.is_superseded() {
         return Err(AbiError::Operation);
@@ -615,7 +617,7 @@ pub fn bind_llm_stream(
             Some(
                 registry
                     .completions()
-                    .claim(addon_id, &user_id, &call.panel_id, action_id),
+                    .claim(&call.org_id, addon_id, &user_id, &call.panel_id, action_id),
             )
         }
         None => None,
@@ -647,7 +649,7 @@ pub fn bind_llm_stream(
         addon_id: addon_id.to_owned(),
         panel_id: stamp.panel_id.clone(),
         panel_epoch: stamp.panel_epoch,
-        action_id: stamp.action_id.clone(),
+        supersede_key: stamp.supersede_key.clone(),
         text_path: paths.text_path.clone(),
         flag_path: paths.flag_path.clone(),
         ticket: Arc::clone(&stamp.ticket),
@@ -1032,7 +1034,7 @@ mod tests {
             intent,
             kind: UiCallKind::Action,
             lane,
-            action_id: Some(action.into()),
+            supersede_key: Some(SupersedeKey::Action(action.into())),
             ticket: LaneTicket::new(),
         }
     }
@@ -1278,7 +1280,7 @@ mod tests {
                 key.clone(),
                 LaneJob {
                     connection_id: CONN,
-                    action_id: Some(action.into()),
+                    supersede_key: Some(SupersedeKey::Action(action.into())),
                     lane,
                     host_only: false,
                     ticket: LaneTicket::new(),
@@ -1408,6 +1410,8 @@ mod tests {
         let panel = open_panel();
         let (cb, tx) = register_test_stream(&panel.addon).unwrap();
         let mut open = stamp(&panel, 5, ActionLane::Stream, "search");
+        open.kind = UiCallKind::ServerCall;
+        assert_eq!(bind(&panel, &open, input(cb, None)), Err(AbiError::Operation));
         open.kind = UiCallKind::PanelOpen;
         assert_eq!(
             bind(&panel, &open, input(cb, None)),
@@ -1598,7 +1602,7 @@ mod tests {
                 intent: 1,
                 kind: UiCallKind::Action,
                 lane: ActionLane::Stream,
-                action_id: Some("search".into()),
+                supersede_key: Some(SupersedeKey::Action("search".into())),
                 ticket: LaneTicket::new(),
             };
             let (cb, tx) = register_test_stream(&addon).unwrap();
@@ -1617,7 +1621,7 @@ mod tests {
             intent: 1,
             kind: UiCallKind::Action,
             lane: ActionLane::Stream,
-            action_id: Some("search".into()),
+            supersede_key: Some(SupersedeKey::Action("search".into())),
             ticket: LaneTicket::new(),
         };
         let (cb, tx) = register_test_stream(&addon).unwrap();
@@ -1699,7 +1703,7 @@ mod tests {
         panel
             .registry
             .completions()
-            .is_live(&panel.addon, "user-1", PANEL, DONE)
+            .is_live(crate::services::org::DEFAULT_ORG_ID, &panel.addon, "user-1", PANEL, DONE)
     }
 
     /// From the bind until the completion has run, its id is a host-only
@@ -2039,7 +2043,7 @@ mod tests {
             },
             LaneJob {
                 connection_id: CONN,
-                action_id: Some("search".into()),
+                supersede_key: Some(SupersedeKey::Action("search".into())),
                 lane: ActionLane::Stream,
                 host_only: false,
                 ticket: LaneTicket::new(),
@@ -2158,7 +2162,7 @@ mod tests {
                 },
                 LaneJob {
                     connection_id: CONN,
-                    action_id: Some("caption".into()),
+                    supersede_key: Some(SupersedeKey::Action("caption".into())),
                     lane,
                     host_only: false,
                     ticket: LaneTicket::new(),

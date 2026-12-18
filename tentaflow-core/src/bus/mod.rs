@@ -4826,7 +4826,7 @@ impl BusService {
     }
 
     /// Removes the local state of every topic directory whose topic is known to
-    /// be deleted. Builds before v235 left such directories behind whenever a
+    /// be deleted. Builds before v239 left such directories behind whenever a
     /// delete reached a node through the ledger. Runs before anything can open
     /// a partition, so no handle exists yet.
     ///

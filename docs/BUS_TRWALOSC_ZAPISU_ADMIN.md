@@ -26,7 +26,7 @@ Topik ma liczbę kopii (RF) ustawioną przy tworzeniu. Gwarancja zapisu mówi, n
 | „Większość kopii (zalecane)” | `majority` | Rekord jest na większości **wszystkich skonfigurowanych** kopii topiku: przy RF 1 na 1, przy RF 2 na 2, przy RF 3 na 2, przy RF 5 na 3. Liczy się RF topiku, nie bieżący zestaw kopii zgodnych (ISR), który zmniejsza się, gdy kopia odpadnie. |
 | „Dostępność - potwierdzaj też na części kopii” | `available` | Dawne zachowanie: lider liczy tylko kopie z bieżącego ISR. Przy RF 2 lider, który stracił drugą kopię, potwierdza sam. |
 
-`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 234 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego. Zmiana topiku DLQ, która przełącza go na `available` albo obniża `acks`, jest odrzucana (`bus.dlq_guarantee_fixed`, REST 409); podniesienie `acks` jest dozwolone. Wiersz DLQ osłabiony wcześniej (np. przez starszą wersję) jest czytany jako `majority`.
+`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 238 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego. Zmiana topiku DLQ, która przełącza go na `available` albo obniża `acks`, jest odrzucana (`bus.dlq_guarantee_fixed`, REST 409); podniesienie `acks` jest dozwolone. Wiersz DLQ osłabiony wcześniej (np. przez starszą wersję) jest czytany jako `majority`.
 
 Ustawienie `acks` (karta „Zapis i kopie”) dalej mówi, na które kopie z ISR lider czeka. Gwarancja dokłada do tego dolną granicę: przy `majority` także `acks=leader` czeka na większość skonfigurowanych kopii.
 
@@ -263,7 +263,7 @@ Gdy plik jest uszkodzony na stałe:
 
 ## Zmiany na drucie i w bazie (dla wdrożenia)
 
-- Migracja bazy 234 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`).
+- Migracja bazy 238 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`).
 - Protokół konsoli (CBOR, pola dopisane na końcu z wartością domyślną, starszy serwer ich nie wysyła): `ack_guarantee` w opcjach i konfiguracji topiku, `configured_replicas` w opisie partycji i `replication` (stan replikacji noda) w odpowiedzi listy kopii, `expected_leader_epoch` w żądaniu zmiany kopii (`ReassignRequest`). Serwer odrzuca `ReassignRequest` bez `expected_leader_epoch` albo bez numeru partycji, więc konsola sprzed tej zmiany nie uzupełni kopii na nowym nodzie.
 - Nowe kody błędów: `bus.replica_plan_stale`, `bus.replica_removal_unsupported`, `bus.replica_add_too_many`, `bus.replica_add_copies_not_ready`, `bus.replica_add_node_outdated`, `bus.replica_add_unconfirmed`, `bus.replica_audit_failed`, `bus.replication_needs_mesh`, `bus.dlq_guarantee_fixed`.
 - Replikacja między nodami: dwie nowe ramki (`SetChange`, `SetChangeReply`), bit funkcji `BUS_FEATURE_SET_CHANGE` i pola dopisane na końcu (`candidate_set` w pytaniu kandydata, `withheld` i `placed` w odpowiedzi, `epoch_slots` w `Hello`). Starszy node ich nie zna i nie dostaje nowych ramek; liczby kopii partycji, którą trzyma, nie da się zmienić, dopóki nie zostanie zaktualizowany.

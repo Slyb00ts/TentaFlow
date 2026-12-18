@@ -95,28 +95,21 @@ pub fn run_sync_retention() -> LedgerResult<Option<RetentionReport>> {
     Ok(Some(report))
 }
 
-/// An addon-SQL operation, as opposed to core, KV and blob operations that
-/// share the ledger (the same split `apply_unapplied_inbox_round` makes).
-pub(super) fn is_addon_sql_operation(operation: &SyncOperation) -> bool {
-    operation.body.addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
-        && operation.body.resource_type != "core.blob"
-        && operation.body.resource_type != "addon.kv"
-        && operation.body.changed_fields.contains_key("sql")
-}
-
 /// An inbox row key with the operation it holds.
 type InboxRow = (Vec<u8>, OperationId);
 
-type PrimaryKeyCache = HashMap<(String, String, String), Option<Vec<String>>>;
+pub(super) type PrimaryKeyCache = HashMap<(String, String, String), Option<Vec<String>>>;
 
 /// What one addon-SQL operation writes, as far as its text tells.
 enum RowWrite {
     /// One row, named by its full primary key. `update` is the statement
-    /// identity of an UPDATE, the only write a later one may supersede.
+    /// identity of an UPDATE of that row alone, the only write a later one may
+    /// supersede. `may_write_another`: it counts as an unkeyed write as well.
     Row {
         row_key: [u8; 32],
         table_key: [u8; 32],
         update: Option<[u8; 32]>,
+        may_write_another: bool,
     },
     /// Rows of the table its text does not identify (a predicate, a partial
     /// key, `INSERT ... SELECT`, a table this node lacks).
@@ -130,6 +123,50 @@ fn length_prefixed_hash<'a>(parts: impl IntoIterator<Item = &'a str>) -> [u8; 32
         hasher.update(part.as_bytes());
     }
     hasher.finalize().into()
+}
+
+/// The row the text of an addon write names.
+pub(super) struct NamedRow {
+    /// Its primary-key values.
+    pub(super) key: Vec<serde_json::Value>,
+    /// The write may touch another row too, or instead.
+    pub(super) may_write_another: bool,
+}
+
+/// The one row an addon write names, `None` when its text does not identify a
+/// row (a predicate, a partial key, `INSERT ... SELECT`, a table this node
+/// lacks).
+pub(super) fn named_row(
+    capture: &SqlWriteCapture,
+    pk_cache: &mut PrimaryKeyCache,
+) -> Option<NamedRow> {
+    use crate::addon::sql_shape::{insert_key_params, may_write_another_row, statement_key_params};
+    let primary_key = pk_cache
+        .entry((
+            capture.org_id.clone(),
+            capture.addon_id.clone(),
+            capture.table_name.to_ascii_lowercase(),
+        ))
+        .or_insert_with_key(|(org, addon, table)| {
+            crate::addon::storage_sql_exec::primary_key_columns(org, addon, table)
+                .ok()
+                .flatten()
+        })
+        .as_deref()?;
+    let key_params = match capture.action {
+        SqlWriteAction::Update | SqlWriteAction::Delete => {
+            statement_key_params(&capture.query, primary_key)
+        }
+        SqlWriteAction::Insert => insert_key_params(&capture.query, primary_key),
+    };
+    let key = key_params?
+        .into_iter()
+        .map(|param| capture.params.get(param.checked_sub(1)?).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    Some(NamedRow {
+        key,
+        may_write_another: may_write_another_row(&capture.query, primary_key),
+    })
 }
 
 impl SyncRuntime {
@@ -157,9 +194,11 @@ impl SyncRuntime {
     /// later write of the same author to the same row is already held. Applying
     /// it now would replay that author's writes to the row out of order - it is
     /// what happens when a peer re-sends an operation another peer compacted
-    /// before relaying the chain - so the position stays a placeholder.
+    /// before relaying the chain - so the position stays a placeholder. A later
+    /// write that names the row counts even if it may have written another one:
+    /// an old DELETE applied over it could not be taken back.
     pub(super) fn overtaken_on_this_node(&self, operation: &SyncOperation) -> LedgerResult<bool> {
-        if !is_addon_sql_operation(operation)
+        if operation.addon_store().is_none()
             || !matches!(
                 operation.body.action,
                 ActionType::Update | ActionType::Delete
@@ -239,7 +278,7 @@ impl SyncRuntime {
         let snapshots_held = self.ledger.has_snapshots()?;
         let mut applied: BTreeMap<(String, String), Vec<InboxRow>> = BTreeMap::new();
         for (key, entry) in page {
-            if !is_addon_sql_operation(&entry.operation) {
+            if entry.operation.addon_store().is_none() {
                 continue;
             }
             let terminal_conflict =
@@ -378,7 +417,7 @@ impl SyncRuntime {
                 if operation.body.epoch != current_epoch {
                     continue;
                 }
-                if is_addon_file_operation(&operation) {
+                if operation.is_addon_file() {
                     self.ledger.add_file_compaction_candidate(op_id)?;
                     report.candidates_queued += 1;
                     continue;
@@ -393,7 +432,12 @@ impl SyncRuntime {
                         row_key,
                         table_key,
                         update,
+                        may_write_another,
                     }) => {
+                        if may_write_another {
+                            self.ledger
+                                .set_retention_unkeyed_seq(author, &table_key, node_seq)?;
+                        }
                         if let (Some(update), Some(previous)) =
                             (update, self.ledger.retention_row(author, &row_key)?)
                         {
@@ -431,8 +475,7 @@ impl SyncRuntime {
         operation: &SyncOperation,
         pk_cache: &mut PrimaryKeyCache,
     ) -> Option<RowWrite> {
-        use crate::addon::sql_shape::{insert_key_params, statement_key_params};
-        if !is_addon_sql_operation(operation) {
+        if operation.addon_store().is_none() {
             return None;
         }
         let body = &operation.body;
@@ -440,41 +483,21 @@ impl SyncRuntime {
         let table = body.table_name.to_ascii_lowercase();
         let table_key =
             length_prefixed_hash([body.org_id.as_str(), body.addon_id.as_str(), table.as_str()]);
-        let primary_key = pk_cache
-            .entry((body.org_id.clone(), body.addon_id.clone(), table.clone()))
-            .or_insert_with_key(|(org, addon, table)| {
-                crate::addon::storage_sql_exec::primary_key_columns(org, addon, table)
-                    .ok()
-                    .flatten()
-            });
-        let Some(primary_key) = primary_key.as_deref() else {
+        let Some(row) = named_row(&capture, pk_cache) else {
             return Some(RowWrite::Unkeyed { table_key });
         };
-        let key_params = match body.action {
-            ActionType::Update | ActionType::Delete => {
-                statement_key_params(&capture.query, primary_key)
-            }
-            ActionType::Insert => insert_key_params(&capture.query, primary_key),
-        };
-        let values: Option<Vec<String>> = key_params.and_then(|params| {
-            params
-                .into_iter()
-                .map(|p| Some(capture.params.get(p.checked_sub(1)?)?.to_string()))
-                .collect()
-        });
-        let Some(values) = values else {
-            return Some(RowWrite::Unkeyed { table_key });
-        };
+        let values: Vec<String> = row.key.iter().map(|value| value.to_string()).collect();
         let table_hex = hex::encode(table_key);
         let row_key = length_prefixed_hash(
             std::iter::once(table_hex.as_str()).chain(values.iter().map(String::as_str)),
         );
-        let update = matches!(body.action, ActionType::Update)
+        let update = (matches!(body.action, ActionType::Update) && !row.may_write_another)
             .then(|| length_prefixed_hash([table_hex.as_str(), capture.query.as_str()]));
         Some(RowWrite::Row {
             row_key,
             table_key,
             update,
+            may_write_another: row.may_write_another,
         })
     }
 

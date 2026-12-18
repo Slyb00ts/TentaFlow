@@ -425,6 +425,16 @@ pub fn apply_bundle(
                  model_pattern = excluded.model_pattern, priority = excluded.priority",
             rusqlite::params![b.id, b.flow_id, b.model_pattern, b.priority],
         )?;
+        // The whole row travels either way, and an insert is applied as an upsert.
+        repository::record_core_capture_for_org_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::FlowModelBinding,
+            crate::services::org::DEFAULT_ORG_ID,
+            b.id.clone(),
+            crate::sync::runtime::SqlWriteAction::Insert,
+            repository::flow_binding_changed_fields(&b.flow_id, &b.model_pattern, b.priority),
+            None,
+        )?;
         imported += 1;
     }
 
@@ -540,5 +550,34 @@ mod tests {
         bundle.format_version = FORMAT_VERSION + 1;
         let bytes = serde_json::to_vec(&bundle).unwrap();
         assert!(parse_bundle(&bytes).is_err());
+    }
+
+    /// Regression (W11): an imported binding was written without a version, so
+    /// it stayed on this node and any older write of a peer replaced it.
+    #[test]
+    fn an_imported_binding_is_captured_and_versioned() {
+        let (donor, local) = (test_pool(), test_pool());
+        for pool in [&donor, &local] {
+            seed_flow(pool, "f1", "flow one", VALID_FLOW_JSON);
+        }
+        repository::create_flow_model_binding(&donor, "f1", "gemma*", 1).unwrap();
+        let bundle = export_bundle(&donor, "donor-node").unwrap().bundle;
+        let id = &bundle.flow_model_bindings[0].id;
+        let selected = [format!("flow_model_bindings:{id}")];
+        apply_bundle(&local, &bundle, &selected, None).unwrap();
+        let versioned: i64 = local
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM __tentaflow_core_sync_captures c \
+                 JOIN core_resource_versions v \
+                   ON v.resource_type = c.resource_type AND v.resource_id = c.resource_id \
+                  AND v.hlc_wall = c.hlc_wall AND v.hlc_logical = c.hlc_logical \
+                 WHERE c.resource_type = 'core.flow_model_binding' AND c.resource_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(versioned, 1);
     }
 }

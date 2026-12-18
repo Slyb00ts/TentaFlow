@@ -197,6 +197,7 @@ export const requests = {
   encodeAddonPermissionSetRequest: (addonId, subjectType, subjectId, permissionId, grantMode) => encode('', 'AddonPermissionSetRequestBody', { addon_id: addonId, subject_type: subjectType, subject_id: subjectId, permission_id: permissionId, grant_mode: grantMode }),
   encodeAddonPermissionDefaultSetRequest: (addonId, permissionId, grantMode) => encode('', 'AddonPermissionDefaultSetRequestBody', { addon_id: addonId, permission_id: permissionId, grant_mode: grantMode }),
   encodeAddonPermissionCheckRequest: (addonId, permissionId, userId) => encode('', 'AddonPermissionCheckRequestBody', { addon_id: addonId, permission_id: permissionId, user_id: userId }),
+  encodeAddonClientModuleRequest: (addonId, sha256) => encodeBlobs('', 'AddonClientModuleRequest', { addon_id: addonId, sha256: { $bytes: 0 } }, [sha256]),
   encodeAddonOAuthConfigListRequest: (addonId) => encode('', 'AddonOAuthConfigListRequestBody', { addon_id: addonId }),
   encodeAddonOAuthConfigSetRequest: (addonId, providerId, clientId, clientSecret, redirectUri, enabled, oauthMode) => encode('', 'AddonOAuthConfigSetRequestBody', { addon_id: addonId, provider_id: providerId, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, enabled, oauth_mode: oauthMode }),
   encodeAddonOAuthConfigClearSecretRequest: (addonId, providerId) => encode('', 'AddonOAuthConfigClearSecretRequestBody', { addon_id: addonId, provider_id: providerId }),

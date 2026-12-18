@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::Transaction;
 
+use crate::sync::core_materializer::sql_error;
 use crate::sync::core_registry::CoreSyncResourceKind as Kind;
 use crate::sync::ledger::{ActionType, FieldValue, LedgerResult, SyncLedgerError, SyncOperation};
 use crate::sync::runtime::SqlWriteAction;
@@ -355,7 +356,7 @@ pub fn row_is_owned_elsewhere(
         [&operation.body.resource_id, &operation.body.org_id],
         |r| r.get(0),
     )
-    .map_err(|e| SyncLedgerError::Runtime(e.to_string()))
+    .map_err(sql_error)
 }
 
 /// Applies one replicated operation. The whole row travels on every write, so
@@ -370,7 +371,6 @@ pub fn apply(tx: &Transaction<'_>, kind: Kind, operation: &SyncOperation) -> Led
     let spec = spec_for(kind);
     let id = &operation.body.resource_id;
     let org_id = &operation.body.org_id;
-    let sql_error = |e: rusqlite::Error| SyncLedgerError::Runtime(e.to_string());
     match operation.body.action {
         ActionType::Delete => tx
             .execute(

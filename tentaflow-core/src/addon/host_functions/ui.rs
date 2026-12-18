@@ -38,8 +38,8 @@ use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, Handler};
 use tentaflow_sdk_spec::protocol::ui::panel::{I18nTable, PanelShell};
 use tentaflow_sdk_spec::protocol::ui::slot::{SlotDefault, SlotOwner};
 use tentaflow_sdk_spec::protocol::ui::walk::{
-    validate_shell, validate_tree, walk_component, walk_shell, Site, TreeError, TreeReport,
-    TreeScope, TreeVisitor, WalkContext, WalkError,
+    check_client_declarations, validate_shell_tree, validate_tree, walk_component, walk_shell, Site,
+    TreeError, TreeReport, TreeScope, TreeVisitor, WalkContext, WalkError,
 };
 use tentaflow_sdk_spec::NotifyLevel;
 use tentaflow_sdk_spec::{
@@ -162,6 +162,55 @@ pub fn ui_render_cbor_to_v1(
         }
     };
     render(caller, cbor_ptr, cbor_len, Some(audience))
+}
+
+pub fn call_context_v1(
+    mut caller: WasmCaller<'_, AddonState>,
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+) -> i32 {
+    use tentaflow_sdk_spec::protocol::ui::client_abi::{CallContext, CallContextKind};
+    let Some(memory) = get_memory(&mut caller) else {
+        return ABI_ERR_OPERATION;
+    };
+    let state = caller.data();
+    let (Some(stamp), Some(user_id)) = (&state.call_provenance.ui, &state.user_id) else {
+        return ABI_ERR_OPERATION;
+    };
+    let locale = crate::addon::ui_session::global_registry()
+        .and_then(|r| r.get(stamp.connection_id))
+        .filter(|c| c.belongs_to(user_id, &stamp.org_id))
+        .and_then(|c| {
+            c.lock()
+                .panel_at_epoch(&state.addon_id, &stamp.panel_id, stamp.panel_epoch)
+                .ok()?
+                .locale
+                .clone()
+        });
+    let context = CallContext {
+        user_id: user_id.clone(),
+        panel_id: stamp.panel_id.clone(),
+        panel_epoch: stamp.panel_epoch,
+        locale,
+        kind: match stamp.kind {
+            UiCallKind::Action => CallContextKind::Action,
+            UiCallKind::ServerCall => CallContextKind::ServerCall,
+            UiCallKind::AuthReplay => CallContextKind::AuthReplay,
+            UiCallKind::PanelOpen => CallContextKind::PanelOpen,
+            UiCallKind::Background => CallContextKind::Job,
+            UiCallKind::StreamCompletion => CallContextKind::Completion,
+        },
+    };
+    super::cbor_io::write_cbor_capped(
+        &memory,
+        &mut caller,
+        &context,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 /// Audience of `ui_render_cbor_to_v1`: a canonical CBOR array of 1..=256
@@ -653,7 +702,8 @@ pub(crate) fn route_ui_payload(
             .get(stamp.connection_id)
             .ok_or(RouteError::Rejected("connection_closed"))?;
         let (correlation, basis) = match stamp.kind {
-            UiCallKind::Action | UiCallKind::PanelOpen => (Some(stamp.intent), Some(stamp.intent)),
+            UiCallKind::AuthReplay => return Err(RouteError::Rejected("replay_render")),
+            UiCallKind::Action | UiCallKind::ServerCall | UiCallKind::PanelOpen => (Some(stamp.intent), Some(stamp.intent)),
             // Continues the call that started it, or runs on its behalf when
             // its stream ended: no request to answer, but the same panel
             // instance and a basis the host chose.
@@ -981,12 +1031,9 @@ fn payload_panel_id(payload: &UiPayload) -> Option<&str> {
 /// What a message (or one batch member) declares, found by `inspect`.
 #[derive(Debug, Default)]
 struct MemberDecl {
+    report: TreeReport,
     /// Backend actions with their lanes; the declaration read last wins.
     actions: HashMap<String, ActionLane>,
-    /// Templates and collections a slot fragment names; they must belong to
-    /// the panel's shell.
-    templates: BTreeSet<String>,
-    collections: BTreeSet<String>,
 }
 
 /// Local action kinds a message may use, read once and only when the
@@ -1045,7 +1092,7 @@ fn inspect_member(payload: &UiPayload, caps: &mut Capabilities<'_>) -> Result<Me
             if shell.client.is_some() || shell.client_unavailable.is_some() {
                 return Err("client_module_host_only");
             }
-            let report = validate_shell(shell).map_err(|e| tree_refusal(&e))?;
+            let report = validate_shell_tree(shell).map_err(|e| tree_refusal(&e))?;
             caps.allow_report(&report)?;
             if shell.initial_commands.len() > MAX_COMMANDS_PER_MESSAGE {
                 return Err("too_many_commands");
@@ -1054,26 +1101,20 @@ fn inspect_member(payload: &UiPayload, caps: &mut Capabilities<'_>) -> Result<Me
                 validate_command(command, caps)?;
             }
             Ok(MemberDecl {
+                report,
                 actions: shell_actions(shell),
-                ..MemberDecl::default()
             })
         }
         UiPayload::SlotContent(content) => {
             let report =
                 validate_tree(&content.fragment, TreeScope::Panel).map_err(|e| tree_refusal(&e))?;
-            // No addon has an admitted client module yet, so a fragment can
-            // name no client handler the panel could run.
-            if !report.client_handlers.is_empty() {
-                return Err("unknown_action");
-            }
             caps.allow_report(&report)?;
             let mut actions = ActionCollector::default();
             // Validated just above, so the walk cannot fail.
             let _ = walk_component(&content.fragment, false, &mut actions);
             Ok(MemberDecl {
                 actions: actions.0,
-                templates: report.template_refs,
-                collections: report.collection_refs,
+                report,
             })
         }
         UiPayload::CollectionDelta(delta) => {
@@ -1306,6 +1347,7 @@ fn prepare(
                 Some(Err(reason)) => shell.client_unavailable = Some(*reason),
                 None => {}
             }
+            check_client_declarations(shell, &decl.report).map_err(|e| tree_refusal(&e))?;
             if encoded_len(&*shell) > UI_MESSAGE_MAX_BYTES {
                 return Err(SHELL_TOO_LARGE);
             }
@@ -1335,6 +1377,10 @@ fn prepare(
                     Vec::new(),
                 )
                 .map_err(|e| e.kind())?;
+            state
+                .get_panel_mut(addon_id, &shell.panel_id)
+                .ok_or("panel_not_open")?
+                .client = policy.client.cloned();
             let templates = shell.templates.iter().map(|t| t.id.clone()).collect();
             state
                 .register_shell_catalog(
@@ -1365,15 +1411,29 @@ fn prepare(
             let ownership = state
                 .get_panel(addon_id, &content.panel_id)
                 .ok_or("panel_not_open")?;
+            if decl
+                .report
+                .client_handlers
+                .iter()
+                .any(|name| match &ownership.client {
+                    Some(Ok(module)) => !module.client_fns.contains(name),
+                    Some(Err(_)) => false,
+                    None => true,
+                })
+            {
+                return Err("unknown_action");
+            }
             if !decl
-                .templates
+                .report
+                .template_refs
                 .iter()
                 .all(|t| ownership.declared_templates.contains(t))
             {
                 return Err("template_not_declared");
             }
             if !decl
-                .collections
+                .report
+                .collection_refs
                 .iter()
                 .all(|c| ownership.declares_collection(c))
             {
@@ -2001,7 +2061,7 @@ mod tests {
             intent,
             kind,
             lane: ActionLane::Serial,
-            action_id: None,
+            supersede_key: None,
             ticket: LaneTicket::new(),
         }
     }
@@ -2867,10 +2927,24 @@ mod tests {
         assert!(drain(&outbox).is_empty());
     }
 
-    /// No client module is admitted yet, so a client handler must not reach
-    /// the browser: not in a shell, not in a fragment, not inside a Batch.
     #[test]
-    fn client_handlers_are_unknown_actions() {
+    fn client_handlers_follow_the_recipient_shell_including_batches() {
+        use crate::addon::bundled::{client_fixture, panel_client};
+        let dir = tempfile::tempdir().unwrap();
+        let (db, packages) = client_fixture(dir.path());
+        let unavailable = panel_client(&db, ADDON, 7, &packages);
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE addons SET installed_bundle_hash=?1 WHERE addon_id=?2",
+                rusqlite::params![packages[0].hash, ADDON],
+            )
+            .unwrap();
+        let mut module = panel_client(&db, ADDON, 7, &packages).unwrap().unwrap();
+        module.client_fns = vec!["toggle".into()];
+        let allowed = Some(Ok(module.clone()));
+        module.client_fns.clear();
+        let missing = Some(Ok(module));
         let client = || {
             with_handler(
                 "go",
@@ -2882,24 +2956,55 @@ mod tests {
             )
         };
         let reg = SessionRegistry::new();
-        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
-        let s = stamp(1, epoch, 2, UiCallKind::Action);
-        let batch = UiPayload::Batch(Batch {
-            atomic: true,
-            members: vec![BatchMember {
-                tag: tentaflow_sdk_spec::UiTag::SlotContent,
-                body: slot_with(epoch, "content", client()),
-            }],
-        });
-        assert_eq!(
-            route(&reg, Some("u"), Some(&s), batch),
-            Err(RouteError::Rejected("unknown_action"))
-        );
-        assert_eq!(
-            route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(panel_shell(epoch, client()))),
-            Err(RouteError::Rejected("unknown_action"))
-        );
-        assert!(drain(&outbox).is_empty());
+        for (conn, status, accepts) in [
+            (1, allowed, true),
+            (2, unavailable, true),
+            (3, None, false),
+            (4, missing, false),
+        ] {
+            let outbox = reg.register(conn, "u", false, SessionRegistry::test_org());
+            let epoch = reg.open_panel(conn, ADDON, "main").unwrap();
+            let open = stamp(conn, epoch, 1, UiCallKind::PanelOpen);
+            let policy = RoutePolicy {
+                client: status.as_ref(),
+                ..RoutePolicy::default()
+            };
+            let result = route_with(
+                &reg,
+                Some("u"),
+                Some(&open),
+                shell(epoch, client()),
+                &policy,
+            );
+            if !accepts {
+                assert_eq!(result, Err(RouteError::Rejected("unknown_action")));
+                assert!(drain(&outbox).is_empty());
+                route_with(
+                    &reg,
+                    Some("u"),
+                    Some(&open),
+                    shell(epoch, text("root")),
+                    &policy,
+                )
+                .unwrap();
+            } else {
+                result.unwrap();
+            }
+            let s = stamp(conn, epoch, 2, UiCallKind::ServerCall);
+            let batch = UiPayload::Batch(Batch {
+                atomic: true,
+                members: vec![BatchMember {
+                    tag: tentaflow_sdk_spec::UiTag::SlotContent,
+                    body: slot_with(epoch, "content", client()),
+                }],
+            });
+            let result = route(&reg, Some("u"), Some(&s), batch);
+            if accepts {
+                result.unwrap();
+            } else {
+                assert_eq!(result, Err(RouteError::Rejected("unknown_action")));
+            }
+        }
     }
 
     #[test]
@@ -3244,7 +3349,12 @@ mod tests {
     fn background_deltas_only_advance_the_workers_organization() {
         let reg = SessionRegistry::new();
         let open = |conn, org: &str| {
-            let outbox = reg.register(conn, "u", false, Arc::new(Some(org.to_owned()).into()));
+            let outbox = reg.register(
+                conn,
+                "u",
+                false,
+                Arc::new(crate::services::rbac::SessionOrgContext::fixed(org)),
+            );
             let epoch = reg.open_panel(conn, ADDON, "main").unwrap();
             let mut st = stamp(conn, epoch, 1, UiCallKind::PanelOpen);
             st.org_id = org.to_owned();
@@ -4477,7 +4587,7 @@ mod bundled_panel_sweep {
             intent,
             kind,
             lane: ActionLane::Serial,
-            action_id: action.map(str::to_owned),
+            supersede_key: action.map(|id| crate::addon::ui_session::SupersedeKey::Action(id.to_owned())),
             ticket: LaneTicket::new(),
         }
     }
@@ -4612,7 +4722,7 @@ mod bundled_panel_sweep {
                     // The walker's own error names the component; routing
                     // reports only the stable kind.
                     let detail = match &payload {
-                        UiPayload::PanelShell(shell) => validate_shell(shell).err(),
+                        UiPayload::PanelShell(shell) => tentaflow_sdk_spec::protocol::ui::walk::validate_shell(shell).err(),
                         UiPayload::SlotContent(slot) => {
                             validate_tree(&slot.fragment, TreeScope::Panel).err()
                         }

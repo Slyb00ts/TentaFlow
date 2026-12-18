@@ -166,6 +166,7 @@ pub struct ExportedMetrics {
     /// Addon UI handler runs (actions, panel opens) that took longer than the
     /// 2 s budget. The addon and action of each run are in the warn log.
     pub addon_ui_action_over_budget_total: u64,
+    pub addon_clock_rollback_total: u64,
     /// UI connections closed because host answers outgrew the outbox
     /// reserve (close 4008).
     pub addon_ui_outbox_reserve_exhausted_total: u64,
@@ -388,6 +389,7 @@ pub fn collect(
         sla_inflight: sla.inflight,
         addon_audit_outbox_backlog,
         addon_audit_lost_total: crate::events::addon_audit_outbox::lost_total(),
+        addon_clock_rollback_total: crate::addon::server_call::clock_rollback_total(),
         addon_ui_action_over_budget_total: crate::dispatch::ui_lanes::over_budget_total(),
         addon_ui_outbox_reserve_exhausted_total: crate::addon::ui_session::reserve_exhausted_total(),
         addon_ui_retained_overflow_total: crate::addon::ui_session::retained_overflow_total(),
@@ -1101,6 +1103,11 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
     );
     push_int(
         &mut lines,
+        "tentaflow_addon_clock_rollback_total",
+        m.addon_clock_rollback_total,
+    );
+    push_int(
+        &mut lines,
         "tentaflow_addon_ui_action_over_budget_total",
         m.addon_ui_action_over_budget_total,
     );
@@ -1668,6 +1675,7 @@ mod tests {
             sla_inflight: 0,
             addon_audit_outbox_backlog: 0,
             addon_audit_lost_total: 0,
+            addon_clock_rollback_total: 0,
             addon_ui_action_over_budget_total: 0,
             addon_ui_outbox_reserve_exhausted_total: 0,
             addon_ui_retained_overflow_total: 0,

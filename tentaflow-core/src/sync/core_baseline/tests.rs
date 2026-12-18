@@ -1666,6 +1666,128 @@ fn merge_identity_remaps_security_tables_no_dangling_refs() {
     );
 }
 
+/// Regression (W11): access the donor had taken away stayed in the joiner, and
+/// the reseed after the import handed it back to the whole mesh as a new grant.
+/// What hangs on a person, group or node only the joiner has stays.
+#[test]
+fn adoption_ends_what_the_donor_no_longer_grants() {
+    use crate::services::org::DEFAULT_ORG_ID as ORG;
+    use crate::services::rbac::PermissionMatrix;
+    let (donor, joiner) = (new_pool(), new_pool());
+    let run = |pool: &DbPool, sql: &str| pool.write().unwrap().execute_batch(sql).unwrap();
+    for pool in [&donor, &joiner] {
+        seed_org(pool, ORG, "default");
+        seed_role_perms(pool, "role-user", "user", r#"["w11.cached"]"#);
+        seed_user(pool, "w11-kept", "kept", Some("kept@x.io"));
+        seed_user(pool, "w11-out", "out", None);
+        seed_sync_node(pool, "n-both", "both");
+        seed_membership(pool, ORG, "w11-kept", "role-user");
+        run(
+            pool,
+            "INSERT INTO user_groups (id, name) VALUES ('g-both', 'both'); \
+             INSERT INTO node_user_assignments (node_id, user_id, assignment_mode) \
+             VALUES ('n-both', 'w11-kept', 'primary')",
+        );
+    }
+    // A grant of an organization the donor has deleted is none of the one the
+    // joiner adopts: neither a new one nor a reason to keep one.
+    seed_org(&donor, "org-old", "old");
+    seed_explicit_share(&donor, "org-old", "w11-out", "w11-kept");
+    seed_explicit_share(&donor, "org-old", "w11-kept", "w11-kept");
+    run(
+        &donor,
+        "UPDATE organizations SET status = 'deleted' WHERE org_id = 'org-old'",
+    );
+    // The joiner did not hear of these removals, and ended an assignment the
+    // donor has active.
+    seed_membership(&joiner, ORG, "w11-out", "role-user");
+    seed_identity_key(&joiner, "k-out", "w11-out", "OUT");
+    seed_explicit_share(&joiner, ORG, "w11-out", "w11-kept");
+    run(
+        &joiner,
+        "INSERT INTO group_members (group_id, user_id) VALUES ('g-both', 'w11-out'); \
+         INSERT INTO node_user_assignments (node_id, user_id, assignment_mode) \
+         VALUES ('n-both', 'w11-out', 'primary'); \
+         UPDATE node_user_assignments SET valid_until = '2026-01-01T00:00:00Z' \
+         WHERE user_id = 'w11-kept'",
+    );
+    // Having written a legal document is no membership either.
+    joiner
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO legal_documents (id, org_id, variant, generated_at, \
+             generated_by_user_id, content_hash, pdf_path) \
+             VALUES ('00000000-0000-4000-8000-000000000001', ?1, 'short', 1, 'w11-out', ?2, '')",
+            params![ORG, "a".repeat(64)],
+        )
+        .unwrap();
+    // Only the joiner knows this person, this group and the twin account of
+    // `w11-kept`, whose own membership goes with the account.
+    seed_user(&joiner, "w11-local", "local", None);
+    seed_user(&joiner, "w11-twin", "twin", Some("kept@x.io"));
+    seed_membership(&joiner, ORG, "w11-local", "role-user");
+    seed_membership(&joiner, ORG, "w11-twin", "role-user");
+    seed_identity_key(&joiner, "k-local", "w11-local", "LOCAL");
+    seed_explicit_share(&joiner, ORG, "w11-local", "w11-kept");
+    run(
+        &joiner,
+        "INSERT INTO user_groups (id, name) VALUES ('g-local', 'local'); \
+         INSERT INTO group_members (group_id, user_id) \
+         VALUES ('g-both', 'w11-local'), ('g-local', 'w11-out'), ('g-local', 'w11-twin'); \
+         INSERT INTO node_user_assignments (node_id, user_id, assignment_mode) \
+         VALUES ('n-both', 'w11-local', 'primary')",
+    );
+    let permitted = |user: &str| {
+        PermissionMatrix::global()
+            .has_permission(&joiner, user, ORG, "w11.cached")
+            .unwrap_or(false)
+    };
+    assert!(permitted("w11-out"));
+    let epoch_of = || crate::db::repository::get_sync_permission_epoch(&joiner, ORG).unwrap();
+    let epoch_before = epoch_of();
+
+    import(&joiner, &donor_snapshot(&donor, 2), "donor-node").unwrap();
+
+    let still_permitted = permitted("w11-out");
+    let epoch_moved = epoch_of() > epoch_before;
+    crate::db::repository::reseed_core_state_from_current_rows(&joiner).unwrap();
+    let mut stated: Vec<String> = {
+        let conn = joiner.read().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT resource_type || ' ' || resource_id FROM __tentaflow_core_sync_captures \
+                 WHERE resource_type IN ('core.group_member', 'core.org_membership', \
+                       'core.user_identity_key', 'core.node_user_assignment', \
+                       'core.sync_explicit_share')",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    stated.sort();
+    let composite = |parts: &[&str]| crate::sync::resource_id::composite_resource_id(parts);
+    let assignment = |user| composite(&["n-both", user, "primary"]);
+    let share = |user| composite(&[ORG, "addon-x", "rt", "rid", "user", user, "read"]);
+    let mut expected = vec![
+        "core.group_member g-both:w11-local".to_string(),
+        "core.group_member g-local:w11-kept".to_string(),
+        "core.group_member g-local:w11-out".to_string(),
+        format!("core.node_user_assignment {}", assignment("w11-kept")),
+        format!("core.node_user_assignment {}", assignment("w11-local")),
+        format!("core.org_membership {ORG}:w11-kept"),
+        format!("core.org_membership {ORG}:w11-local"),
+        format!("core.sync_explicit_share {}", share("w11-local")),
+        "core.user_identity_key k-local".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(stated, expected);
+    // Nor was the one of the deleted organization taken over and then ended.
+    assert_eq!(explicit_share_count(&joiner, ORG, "w11-kept"), 0);
+    assert!(!still_permitted, "a cached permission outlived the import");
+    assert!(epoch_moved);
+}
+
 // =============================================================================
 // HIGH 5: suffix-probe terminuje przy max-dlugiej bazie (nie petli do u32::MAX)
 // =============================================================================
@@ -1956,4 +2078,79 @@ fn reseed_after_import_survives_a_joiner_with_its_own_organization() {
 
     crate::db::repository::reseed_core_state_from_current_rows(&joiner)
         .expect("reseed of a merged database with a leftover joiner organization");
+}
+
+/// Memberships, identity keys and assignments are last-writer-wins, so the
+/// baseline must not carry a removal of the joiner's discarded world into the
+/// donor's, restate a membership under an id its live writes do not use, or
+/// bring an ended assignment back as an active one.
+#[test]
+fn a_baseline_starts_the_order_of_memberships_over() {
+    let donor = new_pool();
+    let joiner = new_pool();
+    let org = crate::services::org::DEFAULT_ORG_ID;
+    seed_org(&donor, org, "default");
+    seed_org(&joiner, org, "default");
+    seed_role(&donor, "role-user", "user");
+    seed_user(&donor, "u-donor", "alice", Some("alice@x.io"));
+    seed_membership(&donor, org, "u-donor", "role-user");
+    seed_sync_node(&donor, "n-ended", "N1");
+    seed_sync_node(&donor, "n-active", "N2");
+    donor
+        .write()
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO node_user_assignments (node_id, user_id, assignment_mode, valid_until) \
+             VALUES ('n-ended', 'u-donor', 'primary', '2026-12-01T00:00:00Z'), \
+                    ('n-active', 'u-donor', 'primary', NULL)",
+        )
+        .unwrap();
+    let ordered = [
+        "core.group_member",
+        "core.org_membership",
+        "core.user_identity_key",
+        "core.node_user_assignment",
+        "core.sync_explicit_share",
+        "core.flow_model_binding",
+        "core.flow_version",
+    ];
+    for resource_type in ordered {
+        joiner
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO core_resource_versions \
+                 (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+                 VALUES (?1, 'g1:u-donor', ?2, 0, 'joiner-local-node')",
+                rusqlite::params![resource_type, i64::MAX],
+            )
+            .unwrap();
+    }
+    let versions = |pool: &DbPool, resource_type: &str| -> Vec<String> {
+        let conn = pool.read().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT resource_id FROM core_resource_versions WHERE resource_type = ?1")
+            .unwrap();
+        let ids = stmt.query_map([resource_type], |r| r.get(0)).unwrap();
+        ids.collect::<Result<_, _>>().unwrap()
+    };
+
+    let snap = donor_snapshot(&donor, 3);
+    let assigned: Vec<_> = snap
+        .node_user_assignments
+        .iter()
+        .map(|a| a.node_id.as_str())
+        .collect();
+    assert_eq!(assigned, ["n-active"]);
+    import(&joiner, &snap, "donor-node").unwrap();
+    for resource_type in ordered {
+        assert!(versions(&joiner, resource_type).is_empty(), "{resource_type}");
+    }
+
+    crate::db::repository::reseed_core_state_from_current_rows(&donor).expect("reseed");
+    assert_eq!(
+        versions(&donor, "core.org_membership"),
+        [format!("{org}:u-donor")]
+    );
+    assert_eq!(versions(&donor, "core.node_user_assignment").len(), 1);
 }
