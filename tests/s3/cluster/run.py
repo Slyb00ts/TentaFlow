@@ -3,12 +3,13 @@ stage S3-8; run by scripts/s3-gates.sh or by hand).
 
 Three `tentaflow` processes on this host are paired into one mesh. Node `a`
 installs the instance; `b` and `c` become hosts of it, and then requests sent
-to one node are served by another. The stage proves, against real processes
-and real connections:
-  approval    a node that announced itself gets no instance key and serves
-              nothing until an administrator of an approved host approved it
+to one node are served by another. A fourth one, `d`, is never paired. The
+stage proves, against real processes and real connections:
+  joining     a paired node becomes a host by its settings alone: the first
+              host makes the instance's keys once, sends them at once, and
+              the new host starts by itself
   placement   a bucket goes to the node that was chosen, or to the one with
-              room; a dead or unapproved node is named in the refusal
+              room; a node that is no host is named in the refusal
   forwarding  objects written and read through a node that does not keep the
               bucket, byte for byte, with the rights, the access log (caller
               address, entry node) and the audit on the home node
@@ -17,7 +18,14 @@ and real connections:
               short download that looks complete
   names       two nodes making one bucket name at the same moment, and while
               they cannot see each other
-  rejection   a rejected host stops, gets no new keys, is not served
+  stalled     a client that reads none of its downloads holds up nobody else
+              and loses them within two minutes
+  unpaired    a node that was never paired, and believes it is a host, gets
+              nothing
+  mesh-removal  a host removed from the mesh in the middle of work loses the
+              connections it has and gets no secret made afterwards, also
+              when its own database says it is still paired
+  removal     a host that is gone for good goes with its settings
 
 Prints one RESULT line per scenario. Scratch data only: every node has a home
 under --work.
@@ -27,6 +35,7 @@ Usage: run.py --bin target/release-fast/tentaflow --work DIR [--base-port 19400]
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -45,9 +54,10 @@ MB = 1024 * 1024
 class Cluster:
     def __init__(self, binary, work, base_port, wrap=((), (), ())):
         os.makedirs(work, exist_ok=True)
-        self.a, self.b, self.c = (
-            Node(binary, work, n, base_port + 10 * i, wrap=wrap[i]) for i, n in enumerate("abc"))
-        self.nodes = [self.a, self.b, self.c]
+        self.binary, self.work, self.base_port = binary, work, base_port
+        self.nodes = [Node(binary, work, n, base_port + 10 * i, wrap=wrap[i]) for i, n in enumerate("abc")]
+        self.a, self.b, self.c = self.nodes
+        self.d = None
         self.inst = None
         self.key = None
 
@@ -83,8 +93,8 @@ class Cluster:
         r = self.join(self.a)
         check(r["running"], f"the first host did not start: {r}")
 
-    def service_key(self, name, create_buckets):
-        k = self.a.s3("KeyCreateRequest", {"instance_id": self.inst, "spec": {
+    def service_key(self, name, create_buckets, on=None):
+        k = (on or self.a).s3("KeyCreateRequest", {"instance_id": self.inst, "spec": {
             "kind": "service", "name": name, "project_id": None,
             "scope": {"buckets": [], "prefixes": [], "actions": [],
                       "create_buckets": create_buckets},
@@ -92,14 +102,15 @@ class Cluster:
         return k["key"]["access_key_id"], k["secret"]
 
     def join(self, node):
-        """The node's settings for the instance: it announces itself as a host."""
+        """The node's settings for the instance: they make it a host."""
         wait_for(f"the instance on {node.name}", lambda: node.query(
             "SELECT 1 FROM addons WHERE addon_id = ? AND is_enabled = 1", self.inst))
         return node.s3("NodeSettingsSetRequest",
                        {"instance_id": self.inst, "settings": node.settings()})
 
-    def approve(self, on, node):
-        return on.s3("HostApproveRequest", {"instance_id": self.inst, "node_id": node.node_id})
+    def secrets_of(self, node, access_key):
+        return node.query("SELECT COUNT(*) FROM s3_access_key_secrets WHERE access_key_id = ?",
+                          access_key)[0][0]
 
     def bucket_on(self, via, name, node):
         return via.s3("BucketCreateRequest", {
@@ -137,56 +148,38 @@ def check(ok, what):
 
 # ---- scenarios ---------------------------------------------------------------
 
-def approval(cl):
+def joining(cl):
     a, b, c = cl.nodes
     cl.install()
-    st = cl.status(a)
-    check(st["host_state"] == "approved" and st["running"], f"first host: {st}")
-    # A host on its own makes a key when it needs one; this is the one a
-    # waiting host must not get.
+    check(list(cl.hosts(a)) == [a.node_id] and cl.status(a)["running"], f"first host: {cl.status(a)}")
+    # A host on its own makes a key when it needs one.
     check(not cl.key_ids(a), f"keys before any use: {cl.key_ids(a)}")
-    a.s3("KekRotateRequest", {"instance_id": cl.inst})
-    check({k for k, _ in cl.key_ids(a)} == {"kek"}, f"the first key: {cl.key_ids(a)}")
     cl.key = cl.service_key("cluster", create_buckets=True)
-
+    wait_for("the instance on b", lambda: b.query("SELECT 1 FROM addons WHERE addon_id = ?", cl.inst))
+    # A key made on a node that is no host is as good as any other.
+    early, _ = cl.service_key("early", create_buckets=False, on=b)
+    wait_for("the host has its secret", lambda: cl.secrets_of(a, early) == 1, 30)
+    began = time.time()
     for n in (b, c):
-        r = cl.join(n)
-        check(not r["running"] and "approve" in (r["error"] or ""), f"{n.name} unapproved: {r}")
+        cl.join(n)
     for n in (b, c):
-        h = wait_for(f"{a.name} sees {n.name}", lambda n=n: cl.hosts(a).get(n.node_id))
-        check(h["state"] == "pending" and h["hosting"], f"on a: {h}")
-        check(cl.status(n)["host_state"] == "pending", "the waiting node knows it waits")
-    # Two rounds of the key exchange (one a minute) bring a waiting host
-    # nothing.
-    time.sleep(130)
-    for n in (b, c):
-        check(not cl.key_ids(n), f"{n.name} holds keys before the approval: {cl.key_ids(n)}")
-        secret = n.query("SELECT COUNT(*) FROM s3_access_key_secrets WHERE access_key_id = ?", cl.key[0])
-        check(secret == [(0,)], f"{n.name} holds key secrets before the approval")
-        check(not cl.status(n)["running"], f"{n.name} runs before the approval")
-    # A node that is no approved host decides nothing, also not about itself.
-    text = refused(lambda: cl.approve(b, b))
-    check("not an approved host" in text, text)
-    text = refused(lambda: cl.approve(b, c))
-    check("not an approved host" in text, text)
-
-    for n in (b, c):
-        r = cl.approve(a, n)
-        check(r["host"]["state"] == "approved", f"approval: {r}")
+        wait_for(f"{n.name} runs", lambda n=n: cl.status(n)["running"], 90)
+    took = time.time() - began
     first_keys = cl.key_ids(a)
     check({k for k, _ in first_keys} == {"kek", "sts", "token"}, f"first keys: {first_keys}")
     for n in (b, c):
-        wait_for(f"{n.name} runs after the approval", lambda n=n: cl.status(n)["running"], 90)
-        wait_for(f"{n.name} has the keys", lambda n=n: cl.key_ids(n) == first_keys, 90)
-        wait_for(f"{n.name} has the secret of the key", lambda n=n: n.query(
-            "SELECT COUNT(*) FROM s3_access_key_secrets WHERE access_key_id = ?", cl.key[0]) == [(1,)], 90)
-        wait_for(f"{n.name} knows every host", lambda n=n: all(
-            h["state"] == "approved" for h in cl.hosts(n).values()) and len(cl.hosts(n)) == 3, 90)
-    audit = [r[0] for r in a.query(
-        "SELECT action FROM audit_log WHERE action LIKE 's3.instance.host%' ORDER BY id")]
-    check(audit.count("s3.instance.host_approve") == 3 and
-          audit.count("s3.instance.host_added") >= 3, f"audit on a: {audit}")
-    return "two waiting hosts had no key for two key rounds and decided nothing; approved on a they run with its keys"
+        check(cl.key_ids(n) == first_keys, f"{n.name} runs with keys of its own: {cl.key_ids(n)}")
+        made = n.query("SELECT COUNT(*) FROM audit_log WHERE action = 's3.instance_key.create'")
+        check(made == [(0,)], f"{n.name} made {made} instance keys")
+    for n in cl.nodes:
+        for k in (cl.key[0], early):
+            wait_for(f"{n.name} has the secret of a key", lambda n=n, k=k: cl.secrets_of(n, k) == 1, 90)
+        wait_for(f"{n.name} knows every host", lambda n=n: set(cl.hosts(n)) == {
+            m.node_id for m in cl.nodes}, 90)
+    check(took < 30, f"the new hosts ran after {took:.1f} s, the keys waited for a round")
+    audit = a.query("SELECT COUNT(*) FROM audit_log WHERE action = 's3.instance.host_added'")
+    check(audit[0][0] >= 2, f"new hosts in the audit of a: {audit}")
+    return f"two nodes got their settings and ran {took:.1f} s later with the keys of the first host"
 
 
 def placement(cl):
@@ -202,7 +195,7 @@ def placement(cl):
     home = next(n for n in cl.nodes if n.node_id == r["home_node"])
     cl.everywhere("anywhere", home)
     text = refused(lambda: cl.bucket_on(a, "nowhere", type("N", (), {"node_id": "f" * 64})))
-    check("f" * 64 in text and "not an approved host" in text, text)
+    check("f" * 64 in text and "not a host" in text, text)
     # A client creates a bucket through any node and can use it at once.
     s3 = cl.client(c)
     status, _, body = s3.call("PUT", "/by-client")
@@ -219,7 +212,7 @@ def placement(cl):
         return {e.text for e in ET.fromstring(body).iter() if e.tag.endswith("}Name")}
     wait_for("ListBuckets on c names every bucket", lambda: {
         "on-a", "on-b", "on-c", "anywhere", "by-client"} <= listed(), 30, every=0.1)
-    return (f"buckets on the chosen nodes, an unknown node named in the refusal, ListBuckets on c names "
+    return (f"buckets on the chosen nodes, a node that is no host named in the refusal, ListBuckets on c names "
             f"the new bucket after {time.time() - began:.1f} s")
 
 
@@ -417,10 +410,19 @@ def home_killed(cl):
     check(isinstance(up, str) or up and up[0] >= 500, f"the upload was answered {up}")
     # While it is down: a clear refusal that names the node, quickly.
     began = time.time()
-    status, _, body = s3.call("GET", "/on-b/big")
+    status, h, body = s3.call("GET", "/on-b/big")
     took = time.time() - began
-    check(status == 503 and b.node_id.encode() in body, f"home offline: {status} {body[:300]}")
+    check(status == 503 and b"ServiceUnavailable" in body, f"home offline: {status} {body[:300]}")
+    check(b.node_id.encode() not in body, f"the refusal names the node: {body[:300]}")
     check(took < 8, f"the refusal took {took:.1f} s")
+    # Which node and why is for the administrator, in the log of the entry.
+    request_id = h["x-amz-request-id"]
+    line = next((x for x in open(a.log, errors="replace") if request_id in x), "")
+    check(b.node_id in line, f"the log of a about request {request_id}: {line!r}")
+    # Without a valid signature it is a bucket like any that does not exist.
+    nobody = S3(a, "nobody", "nothing")
+    (s1, _, gone), (s2, _, none) = (nobody.call("GET", p) for p in ("/on-b/big", "/no-such-bucket/big"))
+    check(s1 == s2 != 503 and b.node_id.encode() not in gone, f"told a stranger: {s1} {gone[:300]} / {s2} {none[:300]}")
     text = refused(lambda: cl.bucket_on(a, "while-down", b))
     check(b.node_id in text, f"bucket on a dead node: {text}")
     status, _, _ = s3.call("GET", "/on-a")
@@ -432,7 +434,7 @@ def home_killed(cl):
     status, _, body = s3.call("GET", "/on-b/big")
     check(hashlib.md5(body).hexdigest() == hashlib.md5(blob(64 * MB + 12345, 1)).hexdigest(),
           "the object differs after the kill")
-    return f"download broken off after {result['down_after']} s, upload {up}, 503 names the node, all back after the restart"
+    return f"download broken off after {result['down_after']} s, upload {up}, 503 with the node in the log only, all back after the restart"
 
 
 def names(cl):
@@ -486,35 +488,195 @@ def names(cl):
     return f"{both} of 10 raced names made once; after a split the earlier bucket keeps the name, the other's data waits on c ({audit[0]})"
 
 
-def rejection(cl):
+def stalled(cl):
+    """One client asks for 64 downloads through `a` and reads none (audit
+    S3-8-1 B5): everybody else's requests go on, its own further ones wait,
+    and within two minutes its places are free again. An upload that brings
+    nothing more is given up as well."""
+    a, b, _ = cl.nodes
+    s3 = cl.client(a, source="127.0.0.21")
+    other = cl.client(a, source="127.0.0.22")
+    upload = other.open("PUT", "/on-b/half-stalled", length=200 * MB)
+    upload.send(blob(MB, 6))
+    held = []
+    for _ in range(64):
+        held.append(s3.open("GET", "/on-b/big"))
+    began = time.time()
+    time.sleep(5)
+    slowest = 0
+    for i in range(20):
+        t = time.time()
+        status, _, body = other.call("GET", "/on-b/parts", headers={"range": "bytes=0-65535"}, timeout=20)
+        check(status == 206 and len(body) == 65536, f"another client: {status} {body[:200]}")
+        slowest = max(slowest, time.time() - t)
+    check(slowest < 5, f"another client waited {slowest:.1f} s")
+    status, _, body = s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})
+    check(status == 503 and b"SlowDown" in body, f"one request too many: {status} {body[:200]}")
+
+    def free():
+        return s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})[0] == 206
+    wait_for("the stalled downloads are dropped", free, 90, every=2)
+    freed = time.time() - began
+    check(freed > 50, f"dropped after {freed:.0f} s, before the minute was over")
+    # Each goes between one and two minutes after its client stopped.
+    time.sleep(max(0, began + 125 - time.time()))
+    cut = 0
+    for c in held:
+        try:
+            r = c.getresponse()
+            if len(r.read()) < 64 * MB:
+                cut += 1
+        except Exception:  # noqa: BLE001 - a broken connection is the point
+            cut += 1
+        c.close()
+    check(cut == 64, f"only {cut} of 64 downloads nobody read were dropped")
+    upload.sock.settimeout(5)
+    try:
+        gave_up = upload.getresponse().status
+        check(gave_up >= 400, f"a stalled upload: {gave_up}")
+    except TimeoutError:
+        raise AssertionError("a stalled upload is still waited for") from None
+    except (OSError, http.client.HTTPException) as e:
+        gave_up = type(e).__name__
+    upload.close()
+    check(visible(cl, b, "/on-b/half-stalled") == 404, "a stalled upload is visible")
+    return (f"64 unread downloads: another client waited {slowest:.2f} s at most, the 65th request got "
+            f"SlowDown, the first place was free after {freed:.0f} s and all within 125 s; a stalled upload ended with {gave_up}")
+
+
+# What makes a node believe it is paired with others.
+TRUST = ("trusted_nodes", "sync_nodes", "peer_persisted", "peer_hints")
+
+
+def unpaired(cl):
+    """Node `d` was never paired with anybody. Its database is written so that
+    it believes it is, and that it is a host of the instance: it dials the
+    others like a host does."""
     a, b, c = cl.nodes
-    text = refused(lambda: a.s3("HostRejectRequest", {"instance_id": cl.inst, "node_id": a.node_id}))
-    check("does not reject itself" in text, text)
-    r = a.s3("HostRejectRequest", {"instance_id": cl.inst, "node_id": c.node_id})
-    check(r["host"]["state"] == "rejected" and r["rotate_keys"], f"reject: {r}")
-    # At once, before c may have heard of it: a and b serve nothing it asks.
-    st = wait_for("c stops", lambda: (lambda s: s if not s["running"] else None)(cl.status(c)), 90)
-    check(st["host_state"] == "rejected" and "rejected" in (st["error"] or ""), f"c: {st}")
-    before = cl.key_ids(c)
-    # The KEK is younger than its minimum rotation age on a fresh instance;
-    # a new access key is enough to see that nothing more arrives.
-    k, _ = cl.service_key("after-rejection", create_buckets=False)
-    secret = "SELECT COUNT(*) FROM s3_access_key_secrets WHERE access_key_id = ?"
-    wait_for("b has the new secret", lambda: b.query(secret, k) == [(1,)], 130)
+    d = cl.d = Node(cl.binary, cl.work, "d", cl.base_port + 30)
+    d.prepare()
+    d.start()
+    d.identity()
+    d.stop()
+    d.put_rows(*(c.rows(t) for t in TRUST), c.rows("addons", "addon_id = ?", cl.inst),
+               c.rows("addon_config", "addon_id = ?", cl.inst),
+               c.rows("s3_buckets", "instance_id = ?", cl.inst),
+               c.rows("s3_access_keys", "instance_id = ?", cl.inst))
+    d.start()
+    cl.join(d)
+    d.stop()
+    # The first host of all, so it waits for nobody's keys.
+    d.execute("UPDATE addon_config SET value = json_set(value, '$.host_since', 1) WHERE key = ?",
+              f"__s3_node/{d.node_id}")
+    d.start()
+    wait_for("d runs", lambda: cl.status(d)["running"], 60)
+    check(set(cl.hosts(d)) == {n.node_id for n in (*cl.nodes, d)}, f"d believes: {cl.hosts(d)}")
+    for home, key in ((b, "/on-b/big"), (a, "/on-a")):
+        for _ in range(2):
+            status, _, body = cl.client(d).call("GET", key)
+            check(status >= 400 and len(body) < 2000, f"{key} through d: {status} {body[:200]}")
+        said = [x for x in open(home.log, errors="replace") if "s3: untrusted peer" in x and d.node_id in x]
+        check(said, f"{home.name} was never asked over the S3 connection")
+    # One round of the key exchange (one a minute).
     time.sleep(65)
-    check(c.query(secret, k) == [(0,)] and cl.key_ids(c) == before, "c still gets secrets")
+    keys, mine = cl.key_ids(a), cl.key_ids(d)
+    check(not keys & mine, "d holds instance keys")
+    check(cl.secrets_of(d, cl.key[0]) == 0, "d holds the secret of a key")
+    for n in cl.nodes:
+        check(d.node_id not in cl.hosts(n) and cl.key_ids(n) == keys, f"{n.name} heard d")
+    d.stop()
+    return "its requests are refused before they are read, it holds no key and no secret, and nobody heard of it"
+
+
+def mesh_removal(cl):
+    """`a` removes `c` from the mesh while `c` passes a download and an
+    upload on to `b`. Then `c` comes back with a database that says it is
+    still paired."""
+    a, b, c = cl.nodes
+    trust = [c.rows(t) for t in TRUST]
+    keys = cl.key_ids(c)
+    s3 = cl.client(c)
+    up = s3.open("PUT", "/on-b/half-removed", length=200 * MB)
+    up.send(blob(40 * MB, 6))
+    down = s3.open("GET", "/on-b/big")
+    r = down.getresponse()
+    check(r.status == 200, f"GET: {r.status}")
+    r.read(MB)
+    began = time.time()
+    a.call("MeshTrustRevokeRequestBody", {"node_id": c.node_id})
+    for n in (a, b):
+        wait_for(f"{n.name} removed c", lambda n=n: n.query(
+            "SELECT 1 FROM revoked_nodes WHERE node_id = ?", c.node_id), 30, every=0.1)
+    time.sleep(3)
+    try:
+        ended = len(r.read())
+    except Exception as e:  # noqa: BLE001 - a broken connection is the point
+        ended = type(e).__name__
+    check(isinstance(ended, str), f"the download of a removed host went on for {ended} bytes")
+    broken = time.time() - began
+    up.close()
+    check(visible(cl, b, "/on-b/half-removed") == 404, "half an object is visible")
+    for n in (a, b):
+        check(c.node_id not in cl.hosts(n), f"{n.name} still counts c as a host")
     status, _, body = cl.client(a).call("GET", "/on-c")
-    check(status == 503 and c.node_id.encode() in body, f"bucket of a rejected host: {status} {body[:300]}")
-    r = a.s3("HostApproveRequest", {"instance_id": cl.inst, "node_id": c.node_id})
-    wait_for("c runs again", lambda: cl.status(c)["running"], 90)
-    wait_for("the bucket of c is back", lambda: cl.client(a).call("GET", "/on-c")[0] == 200, 90)
-    return "a rejected host stops, gets no new secret, its bucket answers 503; approved again it serves"
+    check(status == 503 and b"ServiceUnavailable" in body, f"bucket of a removed host: {status} {body[:300]}")
+
+    c.stop()
+    c.put_rows(*trust)
+    c.start()
+    wait_for("c runs", lambda: cl.status(c)["running"], 120)
+    check(cl.client(c).call("GET", "/on-c")[0] == 200, "c does not serve its own bucket")
+    since = os.path.getsize(b.log)
+    for _ in range(3):
+        status, _, body = cl.client(c).call("GET", "/on-b/big")
+        check(status == 503, f"c is served as an entry: {status}, {len(body)} bytes")
+        time.sleep(1)
+    with open(b.log, errors="replace") as log:
+        log.seek(since)
+        check("s3: untrusted peer" in log.read(), "b was never asked by c")
+    # A key made and one rotated after the removal.
+    made, _ = cl.service_key("after-removal", create_buckets=False)
+    old, _ = cl.service_key("to-rotate", create_buckets=False)
+    rotated = a.s3("KeyRotateRequest", {"instance_id": cl.inst, "access_key_id": old, "overlap_secs": 0,
+                                        "revoke_sessions": True})["key"]["access_key_id"]
+    a.s3("StsRotateRequest", {"instance_id": cl.inst})
+    for k in (made, rotated):
+        wait_for("b has the new secret", lambda k=k: cl.secrets_of(b, k) == 1, 30)
+    wait_for("b has the new STS key", lambda: cl.key_ids(b) == cl.key_ids(a) != keys, 30)
+    time.sleep(65)
+    check(cl.key_ids(c) == keys, f"c got instance keys: {cl.key_ids(c) - keys}")
+    for k in (made, rotated):
+        check(cl.secrets_of(c, k) == 0, "c got the secret of a new key")
+    return (f"the download through it broke off ({ended}, at most {broken:.1f} s after the removal), its upload is not "
+            "visible; with its trust written back by hand it is refused and gets no new secret")
 
 
-SCENARIOS = [approval, placement, forwarding, rights_on_home, broken_client, entry_killed,
-             home_killed, names, rejection]
+def removal(cl):
+    """`c` is gone for good; its settings for the instance go everywhere."""
+    a, b, c = cl.nodes
+    c.kill()
+
+    def remove(node, confirm):
+        return a.s3("HostRemoveRequest", {"instance_id": cl.inst, "node_id": node.node_id, "confirm": confirm})
+    text = refused(lambda: remove(c, "c"))
+    check("type the node id" in text, text)
+    text = refused(lambda: remove(b, b.node_id))
+    check("is connected" in text, text)
+    r = remove(c, c.node_id)
+    check("on-c" in r["buckets"], f"the buckets that stay behind: {r['buckets']}")
+    for n in (a, b):
+        wait_for(f"{n.name} dropped the settings of c", lambda n=n: not n.query(
+            "SELECT 1 FROM addon_config WHERE key = ?", f"__s3_node/{c.node_id}"), 90)
+        check(set(cl.hosts(n)) == {a.node_id, b.node_id}, f"hosts on {n.name}: {cl.hosts(n)}")
+        check(cl.knows(n, "on-c", c), f"{n.name} forgot the bucket of c")
+    check(cl.client(b).call("GET", "/on-a")[0] == 200, "the two others serve on")
+    return f"its settings are gone on both others, {len(r['buckets'])} buckets named; a connected host is not removed"
+
+
+SCENARIOS = [joining, placement, forwarding, rights_on_home, broken_client, entry_killed,
+             home_killed, names, stalled, unpaired, mesh_removal, removal]
 # They make the instance, its buckets and the objects the others use.
-NEEDED = (approval, placement, forwarding)
+NEEDED = (joining, placement, forwarding)
 
 
 def main():
@@ -541,13 +703,13 @@ def main():
                 print(f"RESULT {sid} FAIL {type(e).__name__}: {str(e)[:600]}", flush=True)
                 if s in NEEDED:
                     break
-        for n in cl.nodes:
+        for n in filter(None, [*cl.nodes, cl.d]):
             text = open(n.log, errors="replace").read()
             if "panicked at" in text:
                 failed = True
                 print(f"RESULT cluster.no-panic FAIL the log of {n.name} has a panic", flush=True)
     finally:
-        for n in cl.nodes:
+        for n in filter(None, [*cl.nodes, cl.d]):
             n.stop()
     return 1 if failed else 0
 

@@ -113,12 +113,15 @@ restore.upload               ONLY tentaflow an upload started before the copy co
 restore.sweeper              ONLY tentaflow only the exact paths listed before the start went (parts of the completed upload, the delete mark); no data file, database or open upload part
 
 # ---- One instance on three nodes (S3_SERVER=tentaflow S3_STAGES=cluster; plan section 9.3, S3-8)
-cluster.approval             ONLY tentaflow a new host gets no instance key and serves nothing until an administrator approved it
-cluster.placement            ONLY tentaflow a bucket goes to the chosen node or the one with room; a dead or unapproved one is named in the refusal
+cluster.joining              ONLY tentaflow a paired node becomes a host by its settings alone and starts with the keys of the first host
+cluster.placement            ONLY tentaflow a bucket goes to the chosen node or the one with room; a node that is no host is named in the refusal
 cluster.forwarding           ONLY tentaflow objects through a node that does not keep the bucket, byte for byte
 cluster.rights-on-home       ONLY tentaflow rights, locks, quota, access log and audit apply on the home node, with the caller's address
 cluster.broken-client        ONLY tentaflow a client gone in the middle of a forwarded upload leaves nothing visible
 cluster.entry-killed         ONLY tentaflow the entry node killed in the middle of an upload and a download
 cluster.home-killed          ONLY tentaflow the home node killed in the middle of an upload and a download
 cluster.names                ONLY tentaflow one bucket name made on two nodes at once, and while they cannot see each other
-cluster.rejection            ONLY tentaflow a rejected host stops, gets no new keys and is not served
+cluster.stalled              ONLY tentaflow a client that reads none of its 64 downloads holds up nobody else and loses them
+cluster.unpaired             ONLY tentaflow a node that was never paired gets no answer, key or secret, whatever its database says
+cluster.mesh-removal         ONLY tentaflow a host removed from the mesh in the middle of work loses its open connections and gets no new secret
+cluster.removal              ONLY tentaflow a host that is gone for good is removed with its settings, its buckets are named

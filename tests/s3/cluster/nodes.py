@@ -164,6 +164,31 @@ class Node:
         finally:
             conn.close()
 
+    def rows(self, table, where="1", *args):
+        """Rows of a table, for `put_rows` on another node."""
+        conn = sqlite3.connect(f"file:{os.path.join(self.home, 'data/tentaflow.db')}?mode=ro", uri=True, timeout=10)
+        try:
+            cur = conn.execute(f"SELECT * FROM {table} WHERE {where}", args)
+            return table, [c[0] for c in cur.description], cur.fetchall()
+        finally:
+            conn.close()
+
+    def execute(self, sql, *args, rows=None):
+        """Changes the database of this node, which is stopped: what somebody
+        who owns the machine can do to it."""
+        if self.proc:
+            raise RuntimeError(f"{self.name} is running")
+        conn = sqlite3.connect(os.path.join(self.home, "data/tentaflow.db"), timeout=10)
+        with conn:
+            conn.executemany(sql, [args] if rows is None else rows)
+        conn.close()
+
+    def put_rows(self, *tables):
+        """Writes what `rows` read on another node into this one."""
+        for table, columns, rows in tables:
+            self.execute(f"INSERT OR REPLACE INTO {table} ({', '.join(columns)}) "
+                         f"VALUES ({', '.join('?' * len(columns))})", rows=rows)
+
     def access_log(self, instance):
         """Path of the instance's access log, relative to the home."""
         for base, _, files in os.walk(self.home):
@@ -187,11 +212,18 @@ def pair(a, b):
     """`b` joins `a` with the invite PIN of `a`'s dashboard."""
     i = a.identity()
     b.identity()
-    b.call("MeshPairingStartRequestBody", {
-        "remote_address": i["node_id"], "pin_hint": i["invite_pin"],
-        "remote_public_key": i["public_key"],
-        "remote_addresses": [f"{lan_address()}:{a.port}"],
-        "remote_relay_url": "", "remote_hostname": i["hostname"]})
+    try:
+        b.call("MeshPairingStartRequestBody", {
+            "remote_address": i["node_id"], "pin_hint": i["invite_pin"],
+            "remote_public_key": i["public_key"],
+            "remote_addresses": [f"{lan_address()}:{a.port}"],
+            "remote_relay_url": "", "remote_hostname": i["hostname"]})
+    except RuntimeError as e:
+        # On a host with several addresses the mesh may drop the first link
+        # as soon as it is made (plan, open points outside S3-8). The nodes
+        # are paired and connect again by themselves.
+        if "pairing completed" not in str(e):
+            raise
 
     def trusts(x, y):
         r = x.call("MeshTrustedListRequest", None)

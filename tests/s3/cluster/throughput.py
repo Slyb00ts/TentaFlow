@@ -86,8 +86,6 @@ def main():
         cl.install()
         cl.key = cl.service_key("throughput", create_buckets=True)
         cl.join(home)
-        wait_for("the new host announced", lambda: cl.hosts(entry).get(home.node_id))
-        cl.approve(entry, home)
         wait_for("the second host runs", lambda: cl.status(home)["running"])
         cl.bucket_on(entry, "far", home)
         wait_for("both know the bucket", lambda: all(cl.knows(n, "far", home) for n in (entry, home)))

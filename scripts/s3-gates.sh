@@ -49,7 +49,7 @@
 #   S3_GATES_UPDATE_RATCHET=1 S3_STAGES=g1 ./scripts/s3-gates.sh   # add new s3-tests passes
 #   S3_PAB=on S3_STAGES=g5 ./scripts/s3-gates.sh        # G5 in the default configuration
 #   S3_SERVER=tentaflow S3_STAGES=restore ./scripts/s3-gates.sh   # restore into a fresh node
-#   S3_SERVER=tentaflow S3_STAGES=cluster ./scripts/s3-gates.sh   # three nodes, host approval, forwarding
+#   S3_SERVER=tentaflow S3_STAGES=cluster ./scripts/s3-gates.sh   # three nodes, forwarding, a node outside the mesh
 #
 # Variables:
 #   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
