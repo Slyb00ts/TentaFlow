@@ -912,8 +912,10 @@ impl Run {
     }
 
     /// A copy leaves the set for another environment, often right after a
-    /// write that only it and the leader have. Then the leader may go too: the
-    /// copies that stay must hold everything between them.
+    /// write that only it and the leader have. The leader may stop in the
+    /// middle of taking it out, and the copies finish that without it. Once the
+    /// copy has left, the leader may go too: the copies that stay must hold
+    /// everything between them.
     async fn a_node_leaves(&self) {
         let world = &self.world;
         let names = &world.names;
@@ -946,6 +948,9 @@ impl Run {
             return;
         };
         let process = node.process;
+        if let Some(leader) = world.node(at).filter(|_| leaving != at && chance(40)) {
+            self.crash_after(&leader, roll(3));
+        }
         let request = leave(world, node, pick(&[2_000, 20_000]));
         if chance(50) {
             tokio::time::sleep(Duration::from_millis(roll(300))).await;
