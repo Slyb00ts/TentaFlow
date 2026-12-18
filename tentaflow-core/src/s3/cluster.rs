@@ -185,6 +185,12 @@ enum Ask {
         bucket: String,
         bucket_id: String,
     },
+    /// The host asked for this name and does not register it after all.
+    ReleaseName {
+        instance_id: String,
+        bucket: String,
+        bucket_id: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -236,6 +242,7 @@ enum Answer {
         bytes: u64,
     },
     Name(NameAnswer),
+    Released,
 }
 
 /// What a host says about a bucket name another one wants to register.
@@ -756,18 +763,19 @@ fn waits_for_go(has_body: bool, length: Option<u64>) -> bool {
 }
 
 async fn ask(node: &str, question: &Ask) -> Result<Answer> {
-    let asked = async {
-        let c = connection(node).await?;
-        let (send, recv) = c.open_bi().await?;
-        let mut send = Sender::new(send);
-        send.head(question).await?;
-        send.finish();
-        Heads::new(recv).next::<Answer>().await
-    };
+    let asked = async { ask_on(&connection(node).await?, question).await };
     match tokio::time::timeout(ASK_WAIT, asked).await {
         Ok(r) => r,
         Err(_) => bail!("no answer within {} s", ASK_WAIT.as_secs()),
     }
+}
+
+async fn ask_on(c: &Connection, question: &Ask) -> Result<Answer> {
+    let (send, recv) = c.open_bi().await?;
+    let mut send = Sender::new(send);
+    send.head(question).await?;
+    send.finish();
+    Heads::new(recv).next::<Answer>().await
 }
 
 /// Free bytes on the volume of a host.
@@ -796,6 +804,25 @@ pub async fn claim_name(
     };
     match ask(node, &q).await? {
         Answer::Name(a) => Ok(a),
+        Answer::Refused { why } => bail!("{why}"),
+        other => bail!("unexpected answer {other:?}"),
+    }
+}
+
+/// Gives back a name [`claim_name`] got for this bucket id.
+pub async fn release_name(
+    instance_id: &str,
+    node: &str,
+    bucket: &str,
+    bucket_id: &str,
+) -> Result<()> {
+    let q = Ask::ReleaseName {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        bucket_id: bucket_id.to_string(),
+    };
+    match ask(node, &q).await? {
+        Answer::Released => Ok(()),
         Answer::Refused { why } => bail!("{why}"),
         other => bail!("unexpected answer {other:?}"),
     }
@@ -838,7 +865,8 @@ pub fn claim_here(instance_id: &str, bucket: &str, node: &str, bucket_id: &str) 
     true
 }
 
-/// A bucket was deleted: its name is free again at once.
+/// The bucket was deleted or is not registered after all: its name is free
+/// again at once. A name kept for another bucket stays.
 pub fn forget_claim(instance_id: &str, bucket: &str, bucket_id: &str) {
     let key = (instance_id.to_string(), bucket.to_string());
     let mut claims = CLAIMS.lock();
@@ -981,7 +1009,8 @@ async fn serve_stream(
     let recv = heads.recv;
     let (Ask::Request(RequestHead { instance_id, .. })
     | Ask::FreeSpace { instance_id }
-    | Ask::ClaimName { instance_id, .. }) = &asked;
+    | Ask::ClaimName { instance_id, .. }
+    | Ask::ReleaseName { instance_id, .. }) = &asked;
     let guest = match admitted(security, instance_id, peer) {
         Ok(guest) => guest,
         Err(why) => {
@@ -1014,6 +1043,16 @@ async fn serve_stream(
         } => {
             let a = run.platform.name_asked(&bucket, &bucket_id, peer)?;
             send.head(&Answer::Name(a)).await?;
+            send.finish();
+            Ok(())
+        }
+        Ask::ReleaseName {
+            instance_id,
+            bucket,
+            bucket_id,
+        } => {
+            forget_claim(&instance_id, &bucket, &bucket_id);
+            send.head(&Answer::Released).await?;
             send.finish();
             Ok(())
         }
@@ -1329,6 +1368,30 @@ mod tests {
         let answer = send(c.clone(), "").await.unwrap();
         assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
         assert_eq!(answer.headers()["x-amz-request-id"], "0123456789ABCDEF");
+
+        // Review S3-8-1-2 I3: a name this node keeps for another one is free
+        // when that one gives it back, but only the bucket it was kept for.
+        let name = |bucket_id: &str| Ask::ClaimName {
+            instance_id: INSTANCE.into(),
+            bucket: "new-name".into(),
+            bucket_id: bucket_id.into(),
+        };
+        let give_back = |bucket_id: &str| Ask::ReleaseName {
+            instance_id: INSTANCE.into(),
+            bucket: "new-name".into(),
+            bucket_id: bucket_id.into(),
+        };
+        let asked = ask_on(&c, &name("id-1")).await.unwrap();
+        assert!(matches!(asked, Answer::Name(NameAnswer::Yours)));
+        let third = |id: &str| claim_here(INSTANCE, "new-name", "third-node", id);
+        for (what, id, free) in [
+            ("another bucket's", "id-0", false),
+            ("its own", "id-1", true),
+        ] {
+            let answer = ask_on(&c, &give_back(id)).await.unwrap();
+            assert!(matches!(answer, Answer::Released), "{what}: {answer:?}");
+            assert_eq!(third("id-3"), free, "{what}");
+        }
 
         let uploads = super::super::running(INSTANCE).unwrap().uploads.clone();
         let all = uploads.acquire_many(UPLOADS as u32).await.unwrap();

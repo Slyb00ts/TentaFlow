@@ -441,10 +441,14 @@ impl CorePlatform {
     /// node down does not stop new buckets; if two buckets of one name come
     /// of it, the earlier registration keeps the name
     /// (`repository::s3::s3_bucket_apply_tx`).
-    async fn claim_name(&self, record: &BucketRecord) -> tentaflow_s3::Result<()> {
+    ///
+    /// Returns the hosts that keep the name for this bucket now; when one
+    /// refuses, the others are told at once that they need not.
+    async fn claim_name(&self, record: &BucketRecord) -> tentaflow_s3::Result<Vec<String>> {
+        let mut given = Vec::new();
         let view = self.cluster_view().map_err(internal)?;
         if view.hosts.iter().all(|h| *h == self.node_id) {
-            return Ok(());
+            return Ok(given);
         }
         for node in &view.hosts {
             let answer = if *node == self.node_id {
@@ -452,26 +456,49 @@ impl CorePlatform {
             } else {
                 cluster::claim_name(&self.instance_id, node, &record.name, &record.bucket_id).await
             };
-            match answer {
-                Ok(NameAnswer::Yours) => {}
-                Ok(NameAnswer::Busy) => {
-                    return Err(tentaflow_s3::Error::OperationAborted(
-                        "Another node is creating a bucket of this name. Please try again.".into(),
-                    ))
+            let refused = match answer {
+                Ok(NameAnswer::Yours) => {
+                    given.push(node.clone());
+                    continue;
                 }
-                Ok(NameAnswer::Taken { owner }) if owner == record.owner_id => {
-                    return Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou)
+                Err(e) => {
+                    tracing::warn!(
+                        instance = %self.instance_id, peer = %node, bucket = %record.name,
+                        "s3: the node was not asked for the bucket name: {e:#}"
+                    );
+                    continue;
                 }
-                Ok(NameAnswer::Taken { .. }) => {
-                    return Err(tentaflow_s3::Error::BucketAlreadyExists)
-                }
-                Err(e) => tracing::warn!(
-                    instance = %self.instance_id, peer = %node, bucket = %record.name,
-                    "s3: the node was not asked for the bucket name: {e:#}"
+                Ok(NameAnswer::Busy) => tentaflow_s3::Error::OperationAborted(
+                    "Another node is creating a bucket of this name. Please try again.".into(),
                 ),
-            }
+                Ok(NameAnswer::Taken { owner }) if owner == record.owner_id => {
+                    tentaflow_s3::Error::BucketAlreadyOwnedByYou
+                }
+                Ok(NameAnswer::Taken { .. }) => tentaflow_s3::Error::BucketAlreadyExists,
+            };
+            self.release_name(&given, record).await;
+            return Err(refused);
         }
-        Ok(())
+        Ok(given)
+    }
+
+    /// Gives back the name the hosts `given` keep for a bucket that is not
+    /// registered after all (review S3-8-1-2 I3). Only a host that does not
+    /// answer now keeps it until its time limit.
+    async fn release_name(&self, given: &[String], record: &BucketRecord) {
+        let (id, bucket) = (self.instance_id.as_str(), record.name.as_str());
+        let each = given.iter().map(|node| async move {
+            if *node == self.node_id {
+                cluster::forget_claim(id, bucket, &record.bucket_id);
+            } else if let Err(e) = cluster::release_name(id, node, bucket, &record.bucket_id).await
+            {
+                tracing::warn!(
+                    instance = %id, peer = %node, %bucket,
+                    "s3: the bucket name was not given back: {e:#}"
+                );
+            }
+        });
+        futures::future::join_all(each).await;
     }
 
     /// The entry for the main audit log: resource and details.
@@ -1302,16 +1329,18 @@ impl Platform for CorePlatform {
         {
             return Err(tentaflow_s3::Error::BucketAlreadyExists);
         }
-        self.claim_name(&record).await?;
         let row = self.new_row(&record)?;
+        let given = self.claim_name(&record).await?;
         let actor = (row.owner_kind == "user").then_some(row.owner_id.as_str());
-        match blocking(|| repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id)))
-            .map_err(internal)?
-        {
-            repo::BucketInsert::Created => Ok(()),
-            repo::BucketInsert::OwnedByYou => Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou),
-            repo::BucketInsert::Taken => Err(tentaflow_s3::Error::BucketAlreadyExists),
-        }
+        let insert = || repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id));
+        let refused = match blocking(insert).map_err(internal) {
+            Ok(repo::BucketInsert::Created) => return Ok(()),
+            Ok(repo::BucketInsert::OwnedByYou) => tentaflow_s3::Error::BucketAlreadyOwnedByYou,
+            Ok(repo::BucketInsert::Taken) => tentaflow_s3::Error::BucketAlreadyExists,
+            Err(e) => e,
+        };
+        self.release_name(&given, &record).await;
+        Err(refused)
     }
 
     /// Registers a bucket of this node's volume again (owner decision

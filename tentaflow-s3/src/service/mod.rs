@@ -649,6 +649,7 @@ impl S3Engine {
                 bucket: Some(bucket),
                 key,
                 list_prefix: None,
+                away: false,
                 facts: Facts {
                     version_id: version_id.map(str::to_string),
                     ..Default::default()

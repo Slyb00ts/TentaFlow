@@ -18,6 +18,7 @@ stage proves, against real processes and real connections:
               short download that looks complete
   names       two nodes making one bucket name at the same moment, and while
               they cannot see each other
+  name-given-back  a name one host refuses is free on the others at once
   stalled     a client that reads none of its downloads holds up nobody else
               and loses them within two minutes
   crowd       several clients together, each within its own limit, do not
@@ -490,6 +491,37 @@ def names(cl):
     return f"{both} of 10 raced names made once; after a split the earlier bucket keeps the name, the other's data waits on c ({audit[0]})"
 
 
+def name_given_back(cl):
+    """Two hosts keep a new name for one that asks, the last one refuses it
+    (review S3-8-1-2 I3): the next one to ask gets it at once, not after the
+    minute a name is kept for a node that does not answer any more."""
+    first, second, last = sorted(cl.nodes, key=lambda n: n.node_id)
+    table, columns, rows = last.rows("s3_buckets", "instance_id = ? AND bucket = 'on-b'", cl.inst)
+    # A bucket only the last node to be asked knows of.
+    theirs = dict(zip(columns, rows[0])) | {
+        "bucket": "given-back", "bucket_id": "known-to-one-node", "home_node": "0" * 64}
+    last.stop()
+    last.put_rows((table, columns, [tuple(theirs[c] for c in columns)]))
+    last.start()
+    wait_for(f"{last.name} runs", lambda: cl.status(last)["running"], 120)
+    reaches = lambda: cl.client(first).call("GET", f"/on-{last.name}")[0] == 200  # noqa: E731
+    wait_for(f"{first.name} reaches {last.name}", reaches, 90)
+    text = refused(lambda: cl.bucket_on(first, "given-back", first))
+    check("taken" in text, f"a name the last node knows: {text}")
+    last.stop()
+    last.execute("DELETE FROM s3_buckets WHERE bucket_id = ?", "known-to-one-node")
+    began = time.time()
+    r = cl.bucket_on(second, "given-back", second)
+    took = time.time() - began
+    check(r["home_node"] == second.node_id, f"made on {r}")
+    check(took < 30, f"the name was free after {took:.1f} s")
+    last.start()
+    wait_for(f"{last.name} runs", lambda: cl.status(last)["running"], 120)
+    cl.everywhere("given-back", second)
+    wait_for(f"{first.name} reaches {last.name}", reaches, 90)
+    return f"refused by one of three hosts, the name was another node's {took:.1f} s later"
+
+
 def stalled(cl):
     """One client asks for 64 downloads through `a` and reads none (audit
     S3-8-1 B5): everybody else's requests go on, its own further downloads
@@ -681,10 +713,11 @@ def mesh_removal(cl):
     old, _ = cl.service_key("to-rotate", create_buckets=False)
     rotated = a.s3("KeyRotateRequest", {"instance_id": cl.inst, "access_key_id": old, "overlap_secs": 0,
                                         "revoke_sessions": True})["key"]["access_key_id"]
-    a.s3("StsRotateRequest", {"instance_id": cl.inst})
     for k in (made, rotated):
         wait_for("b has the new secret", lambda k=k: cl.secrets_of(b, k) == 1, 30)
-    wait_for("b has the new STS key", lambda: cl.key_ids(b) == cl.key_ids(a) != keys, 30)
+    # Sent by itself at once, not with the next exchange within a minute.
+    a.s3("StsRotateRequest", {"instance_id": cl.inst})
+    wait_for("b has the new STS key", lambda: cl.key_ids(b) == cl.key_ids(a) != keys, 10)
     time.sleep(65)
     check(cl.key_ids(c) == keys, f"c got instance keys: {cl.key_ids(c) - keys}")
     for k in (made, rotated):
@@ -716,7 +749,7 @@ def removal(cl):
 
 
 SCENARIOS = [joining, placement, forwarding, rights_on_home, broken_client, entry_killed,
-             home_killed, names, stalled, crowd, unpaired, mesh_removal, removal]
+             home_killed, names, name_given_back, stalled, crowd, unpaired, mesh_removal, removal]
 # They make the instance, its buckets and the objects the others use.
 NEEDED = (joining, placement, forwarding)
 

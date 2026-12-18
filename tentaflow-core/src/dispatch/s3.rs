@@ -1076,10 +1076,12 @@ fn bucket_events_get(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require(ctx, instance_id, "s3.read")?;
+    // The topic and how far behind it is are the bucket's administrators'
+    // business, not everybody's who may read something of the instance.
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
-    let pending = block_on(run.engine.pending_event_count(bucket))?.map_err(engine_err)?;
+    let cfg = on_bucket(&row, run.engine.bucket_config(bucket))?;
+    let pending = on_bucket(&row, run.engine.pending_event_count(bucket))?;
     Ok(S3Payload::BucketEventsGetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
@@ -1622,6 +1624,7 @@ fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
         &app::local_node_id(),
     )
     .map_err(rotation_err)?;
+    push_to_peers(ctx)?;
     Ok(S3Payload::KekRotateResponse {
         instance_id: instance_id.to_string(),
         kek_id,
@@ -1642,6 +1645,7 @@ fn sts_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
         &app::local_node_id(),
     )
     .map_err(rotation_err)?;
+    push_to_peers(ctx)?;
     Ok(S3Payload::StsRotateResponse {
         instance_id: instance_id.to_string(),
         sts_key_id,
@@ -2330,6 +2334,8 @@ fn host_remove(
     {
         return Err(ProtocolError::not_found("no such host of the instance"));
     }
+    // The other nodes hear of it through the ledger; this one wrote it.
+    app::hosts_changed(db, instance_id);
     let buckets = repo::s3_bucket_list(db, instance_id)
         .map_err(db_err)?
         .into_iter()
@@ -2418,13 +2424,13 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         return Ok(());
     };
     match payload {
-        P::BucketEventsGetRequest { .. } => require(ctx, instance_id, "s3.read"),
         P::BucketEncryptionSetRequest { mode, .. } if mode == "none" => {
             super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")
                 .map(|_| ())
         }
         P::AclSetRequest { .. }
         | P::AclClearRequest { .. }
+        | P::BucketEventsGetRequest { .. }
         | P::BucketSecurityGetRequest { .. }
         | P::BucketEncryptionSetRequest { .. }
         | P::BucketPublicAccessBlockSetRequest { .. } => {
@@ -3252,6 +3258,72 @@ mod tests {
         assert_eq!(hosts(), [local].into());
         assert_eq!(repo::s3_bucket_list(&state.db, &inst).unwrap().len(), 1);
         assert_eq!(audit(&state, "s3.instance.host_remove").len(), 1);
+    }
+
+    /// Review S3-8-1-2 I1: a node that waits for the instance's keys from the
+    /// first host starts when that host is removed on this very node, which
+    /// no ledger entry of another node tells about.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn removing_the_first_host_here_starts_the_instance_that_waited_for_it() {
+        let (state, inst, admin) = instance();
+        host(&state, &inst, "node-x");
+        // The path is refused by a start, and by nothing before it: the
+        // error tells that one was tried.
+        let mut settings =
+            serde_json::to_value(app::default_settings("relative/volume".into())).unwrap();
+        settings["host_since"] = 1.into();
+        let key = format!("{}{}", repo::S3_NODE_SETTINGS_PREFIX, app::local_node_id());
+        let settings = settings.to_string();
+        repository::upsert_addon_config_value(&state.db, &inst, &key, &settings, false, None)
+            .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        assert!(!app::start(&state.db, &inst, data.path()).unwrap());
+        let why = || app::last_error(&inst).unwrap_or_default();
+        assert!(why().contains("waits for the instance's keys"), "{}", why());
+
+        send(
+            &ctx(&state, &admin, true),
+            S3Payload::HostRemoveRequest {
+                instance_id: inst.clone(),
+                node_id: "node-x".into(),
+                confirm: "node-x".into(),
+            },
+        )
+        .unwrap();
+        let tried = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while !why().contains("absolute path") {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        });
+        assert!(tried.await.is_ok(), "still waits: {}", why());
+    }
+
+    /// Audit S3-8-1-3 W2: where the events of a bucket go is told to its
+    /// administrators only, by the node that keeps it and by the one that
+    /// passes the request on.
+    #[test]
+    fn the_events_of_a_bucket_are_shown_to_its_administrators_only() {
+        let (state, inst, admin) = instance();
+        their_bucket(&state, &inst);
+        let reader =
+            repository::create_user_account(&state.db, "s3-reader", "$test$hash", "s3-reader", "")
+                .unwrap();
+        test_support::grant(&state, &inst, &reader, "s3.read");
+        let request = S3Payload::BucketEventsGetRequest {
+            instance_id: inst.clone(),
+            bucket: "theirs".into(),
+        };
+        for (who, refused) in [(&reader, true), (&admin, false)] {
+            let c = ctx(&state, who, false);
+            let here = bucket_events_get(&c, &inst, "theirs").unwrap_err();
+            assert_eq!(
+                here.code == ProtocolErrorCode::PolicyDenied,
+                refused,
+                "{here:?}"
+            );
+            let passed_on = require_home_request(&c, &request);
+            assert_eq!(passed_on.is_err(), refused, "{passed_on:?}");
+        }
     }
 
     /// Audit S3-8-1 A-2: a console user without rights on a bucket another

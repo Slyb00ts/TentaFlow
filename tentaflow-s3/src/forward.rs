@@ -308,6 +308,8 @@ pub(crate) mod tests {
         asked: parking_lot::Mutex<Vec<String>>,
         answer: Option<Answer>,
         unavailable: Option<&'static str>,
+        /// The only bucket the key `k` is for.
+        scope: Option<&'static str>,
         /// The id `b` has for this node.
         knows: &'static str,
         log: parking_lot::Mutex<Vec<AccessRecord>>,
@@ -324,6 +326,7 @@ pub(crate) mod tests {
                 asked: Default::default(),
                 answer,
                 unavailable: None,
+                scope: None,
                 knows: "b1",
                 log: Default::default(),
             }
@@ -336,7 +339,12 @@ pub(crate) mod tests {
             self.inner.lookup_key(access_key).await
         }
         async fn authorize(&self, req: &AuthzRequest<'_>) -> Result<()> {
-            self.inner.authorize(req).await
+            match self.scope {
+                Some(scope) if req.bucket != Some(scope) => {
+                    Err(crate::Error::AccessDenied("not in the scope".into()))
+                }
+                _ => self.inner.authorize(req).await,
+            }
         }
         async fn list_buckets(&self) -> Result<Vec<BucketRecord>> {
             self.inner.list_buckets().await
@@ -544,6 +552,36 @@ pub(crate) mod tests {
             0,
             "the answer of a client that takes nothing is still held"
         );
+    }
+
+    /// Audit S3-8-1-3 W2: that a bucket cannot be reached now is told to a
+    /// valid signature only when the scope of its key allows that bucket.
+    #[tokio::test]
+    async fn a_key_for_another_bucket_learns_nothing_about_one_that_is_away() {
+        for (scope, status, code) in [
+            ("bucket", 503, "ServiceUnavailable"),
+            ("another", 403, "AccessDenied"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut entry = Entry::new(dir.path(), None);
+            entry.unavailable = Some("bucket");
+            entry.scope = Some(scope);
+            let platform = std::sync::Arc::new(entry);
+            let engine = Engine::open(EngineConfig::new(dir.path().join("vol")), platform).unwrap();
+            let service = GuardedService::new(
+                crate::service::s3_service(engine.clone()),
+                engine.clone(),
+                ConnInfo::default(),
+            );
+            let answer = service.serve(signed("GET", "/bucket/k", "")).await;
+            let (got, text) = read(answer.ok().unwrap()).await;
+            assert_eq!(
+                (got, text.contains(code)),
+                (status, true),
+                "{scope}: {text}"
+            );
+            engine.close();
+        }
     }
 
     /// Audit S3-8-1-3 W1: the access log names a key only for a request it

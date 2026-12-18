@@ -142,6 +142,9 @@ pub struct Question<'a> {
     pub key: Option<&'a str>,
     /// `prefix` of a listing, for prefix-scoped keys of the platform.
     pub list_prefix: Option<&'a str>,
+    /// The bucket is kept by a node that cannot be asked now. What its policy
+    /// might allow a signed caller is left open; the rest is refused as ever.
+    pub away: bool,
     /// Request facts for policy conditions; the connection and the time are
     /// filled in here.
     pub facts: Facts,
@@ -190,6 +193,7 @@ pub async fn authorize_access(engine: &Engine, caller: &Caller, q: Question<'_>)
         bucket: q.bucket,
         key: q.key,
         list_prefix: q.list_prefix,
+        away: q.away,
         facts: q.facts.clone(),
     };
     match authorize(engine, caller, q).await {
@@ -316,6 +320,7 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             Grant::NeedsPolicy if caller.principal.is_none() => {
                 Err(denied("Anonymous access is not allowed."))
             }
+            Grant::NeedsPolicy if q.away => Ok(()),
             Grant::NeedsPolicy => Err(denied("Access Denied")),
         },
     }
@@ -853,6 +858,7 @@ mod tests {
                     bucket: Some("b"),
                     key: *key,
                     list_prefix: None,
+                    away: false,
                     facts: Facts::default(),
                 },
             )

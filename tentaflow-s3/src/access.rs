@@ -525,18 +525,13 @@ impl S3Access for PlatformAccess {
         if let (Some(slot), Some(p)) = (&slot, &caller.principal) {
             slot.inner.lock().owner_id = Some(p.owner_id.clone());
         }
-        // The signature is valid: this caller may know that the bucket
-        // cannot be reached. Anybody else is answered as for any bucket this
-        // node does not have.
-        if let (Some(u), Some(_)) = (unserved, &caller.principal) {
-            return Err(u.answer());
-        }
         let prefix = list_prefix(&op, query.as_deref());
         let q = Question {
             operation: &op,
             bucket: bucket.as_deref(),
             key: key.as_deref(),
             list_prefix: prefix.as_deref(),
+            away: unserved.is_some(),
             facts,
         };
         match authz::authorize_access(&self.engine, &caller, q).await {
@@ -555,7 +550,11 @@ impl S3Access for PlatformAccess {
                 return Err(s3_error!(InternalError));
             }
         }
-        // Its body was left out: it never gets as far as the operation.
+        // Only a caller with a valid signature and a key whose scope allows
+        // this bucket comes here and is told that it cannot be reached
+        // (audits S3-8-1 A-2, S3-8-1-3 W2); anybody else was answered as for
+        // any bucket this node does not have. The body was left out: the
+        // request never gets as far as the operation.
         if let Some(u) = unserved {
             return Err(u.answer());
         }
