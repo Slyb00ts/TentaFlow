@@ -75,6 +75,24 @@ impl Agreed {
     fn is(&self, other: &SetChange) -> bool {
         matches!(self, Agreed::Change { change, .. } if change == other)
     }
+
+    /// Whether this agreement means the copy never agrees to `other`, not even
+    /// once it has taken this one back: another change, stored here, of the
+    /// same epoch or a later one. The partition recognized that epoch before
+    /// the record was written and an agreement needs one it has not recognized
+    /// yet (`FollowerRunnerFactory::fence_for_change`), so each epoch is given
+    /// to one change at most, and taking it back does not free it.
+    ///
+    /// Not while the record is still to be stored: until then the fence may
+    /// not be on disk. Nor for one that cannot be read, which may be of
+    /// `other` itself.
+    fn rules_out(&self, other: &SetChange) -> bool {
+        matches!(
+            self,
+            Agreed::Change { change, durable: true, .. }
+                if change != other && change.epoch() >= other.epoch()
+        )
+    }
 }
 
 fn same_members(a: &[String], b: &[String]) -> bool {
@@ -155,7 +173,7 @@ enum Reservation {
     StoreAgain(PartitionAssignment),
     /// This node holds a row that is not older than the change's.
     Placed(PartitionAssignment),
-    /// The epoch, or a later one, went to a candidate.
+    /// The epoch, or a later one, went to a candidate or to another change.
     GivenAway(PartitionAssignment),
     /// The epoch is the change's now; `displaced` is what the entry held.
     Made {
@@ -490,7 +508,7 @@ impl ReplicationManager {
                 Reservation::Agreed => Answer::Agreed,
                 Reservation::Placed(row) => self.placed_at(epoch, row),
                 Reservation::GivenAway(row) => Answer::Refused {
-                    why: "this node promised that epoch or a later one".to_string(),
+                    why: "this node gave that epoch or a later one away".to_string(),
                     // Made durable, so the node that asked need not wait for this
                     // copy any more.
                     for_good: self
@@ -561,6 +579,11 @@ impl ReplicationManager {
                     _ => Reservation::StoreAgain(row),
                 }
             }
+            // Two requests for one epoch, the second a retry after the leader
+            // stopped in the middle of the first. Each copy that agreed to one
+            // answers for the other that it never will, or neither could be
+            // decided and neither taken back.
+            Some(held) if held.rules_out(change) => return Reservation::GivenAway(row),
             _ if entry.left_below().is_some() => return no("this node agreed to another change"),
             _ => {}
         }

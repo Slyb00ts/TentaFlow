@@ -7,6 +7,7 @@
 // publishes reaches the others only when a test hands it over or they ask for
 // it: the case of a copy that never receives the new row is the default here.
 
+use super::super::set_change::Answer;
 use super::*;
 use crate::bus::replication::frames::{ReplSetChange, ReplSetChangeReply};
 
@@ -596,6 +597,125 @@ fn acknowledged_by(fx: &Fixture, by: &[&str]) {
         fx.ledger
             .set_acked(OperationId::from_hash([raw; 32]), names(by));
     }
+}
+
+/// Round 5, blocker 2. The leader asked for a change, stopped, and asked again
+/// after it came back, at the same epoch: B holds the first request, C the
+/// second, and A recognized the epoch on disk but stopped before it stored
+/// either. No request can be decided. With everyone back each copy learns that
+/// from the others, takes its agreement back, and the old set elects a leader.
+/// The second request may differ in its timestamp only, or add another node.
+#[tokio::test]
+async fn two_requests_for_one_epoch_do_not_keep_a_healthy_set_from_electing() {
+    let base = row_of(&["A", "B", "C"]);
+    let first = change_of(&base, "D");
+    let mut retried = first.clone();
+    retried.row.updated_at_ms += 5_000;
+    let elsewhere = change_of(&base, "E");
+    for (what, second) in [("another time", retried), ("another node", elsewhere)] {
+        assert_eq!(first.epoch(), second.epoch(), "{what}");
+        assert_ne!(first, second, "{what}");
+        let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+        let c = copy("C", &base).await;
+        assert!(ask_to_agree(&b, "A", &first).await.agreed, "{what}");
+        assert!(ask_to_agree(&c, "A", &second).await.agreed, "{what}");
+        // A recognizes the epoch and stops before its own record.
+        a.follower_factory.store_fails.store(true, Ordering::SeqCst);
+        let serving = a.manager.registry.get(&orders()).unwrap().leader.clone();
+        let answer = a.manager.agree_to(&second, serving.as_ref()).await;
+        assert!(matches!(answer, Answer::Refused { .. }), "{what}");
+        assert!(recorded(&a).is_none(), "{what}");
+        assert_eq!(
+            a.follower_factory.recognized.load(Ordering::SeqCst),
+            second.epoch(),
+            "{what}"
+        );
+        a.follower_factory
+            .store_fails
+            .store(false, Ordering::SeqCst);
+        let a = copy_on("A", &base, Arc::clone(&a.follower_factory)).await;
+        // Its partition refuses the term it would lead at (`stale_epoch`).
+        a.manager.abdicate(&orders(), |_| true).expect("A led");
+
+        // One of the two alone settles nothing: A may still come back with
+        // either agreement.
+        reach(&b, &c);
+        reach(&c, &b);
+        for _ in 0..5 {
+            tokio::time::sleep(FAKE_LEADER_LEASE).await;
+            b.manager.check_leases().await;
+            c.manager.check_leases().await;
+        }
+        assert_eq!(recorded(&b), Some(first.clone()), "{what}");
+        assert_eq!(recorded(&c), Some(second.clone()), "{what}");
+
+        connect(&[&a, &b, &c]);
+        for (node, others) in [(&a, ["B", "C"]), (&b, ["A", "C"]), (&c, ["A", "B"])] {
+            acknowledged_by(node, &others);
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        // Two copies are enough to elect: the first of B and C to take its
+        // agreement back and A. The other learns of the row they elected by,
+        // which is past the epoch its own agreement binds it to.
+        while ![&a, &b, &c].iter().any(|n| role(n) == LocalRole::Leader)
+            || [&a, &b, &c].iter().any(|n| left_below(n).is_some())
+        {
+            assert!(
+                Instant::now() < until,
+                "{what}: leaders {:?}, left below: {:?} {:?} {:?}",
+                [&a, &b, &c].map(|n| role(n) == LocalRole::Leader),
+                left_below(&a),
+                left_below(&b),
+                left_below(&c)
+            );
+            for node in [&a, &b, &c] {
+                node.manager.check_leases().await;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Taking it back does not free the epoch: neither request is agreed
+        // to any more.
+        for node in [&b, &c] {
+            for change in [&first, &second] {
+                let reply = ask_to_agree(node, "A", change).await;
+                assert!(!reply.agreed, "{what}: {reply:?}");
+            }
+        }
+    }
+}
+
+/// A copy says "never" to a second request only on the strength of what is on
+/// its disk. While its first agreement is not stored, or the record cannot be
+/// read, it only refuses.
+#[tokio::test]
+async fn a_second_request_is_ruled_out_only_by_a_stored_agreement() {
+    let base = row_of(&["A", "B", "C"]);
+    let (first, second) = (change_of(&base, "D"), change_of(&base, "E"));
+    let b = copy("B", &base).await;
+    b.follower_factory.store_fails.store(true, Ordering::SeqCst);
+    assert!(!ask_to_agree(&b, "A", &first).await.agreed);
+    let reply = ask_to_agree(&b, "A", &second).await;
+    assert!(!reply.agreed && !reply.never, "{reply:?}");
+
+    b.follower_factory
+        .store_fails
+        .store(false, Ordering::SeqCst);
+    assert!(ask_to_agree(&b, "A", &first).await.agreed);
+    let reply = ask_to_agree(&b, "A", &second).await;
+    assert!(!reply.agreed && reply.never, "{reply:?}");
+    assert!(
+        ask_to_agree(&b, "A", &first).await.agreed,
+        "the first stands"
+    );
+    let mut later = second.clone();
+    later.row.leader_epoch += election::EPOCH_SLOTS;
+    let reply = ask_to_agree(&b, "A", &later).await;
+    assert!(!reply.agreed && !reply.never, "a later epoch: {reply:?}");
+
+    b.follower_factory.load_fails.store(true, Ordering::SeqCst);
+    let restarted = copy_on("B", &base, Arc::clone(&b.follower_factory)).await;
+    let reply = ask_to_agree(&restarted, "A", &second).await;
+    assert!(!reply.agreed && !reply.never, "unreadable: {reply:?}");
 }
 
 /// Round 5, blocker 1. {A,B} grew to {A,B,C}; its row names A and B in sync. C
