@@ -895,6 +895,27 @@
                     </master_item>
                 </item>
                 <item>
+                    <uuid>731e0caab52c4cb99f38c349cfdff6a9</uuid>
+                    <name>Addon mutation calls below clock floor (total)</name>
+                    <type>DEPENDENT</type>
+                    <key>tentaflow_addon_clock_rollback_total</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_addon_clock_rollback_total</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
+                <item>
                     <uuid>b395a28afd734e29abe31e3659b9223f</uuid>
                     <name>Addon UI connections closed: outbox reserve exhausted (total)</name>
                     <type>DEPENDENT</type>

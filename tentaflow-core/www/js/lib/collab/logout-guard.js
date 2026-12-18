@@ -8,8 +8,10 @@
 //          decision ends the session; every way out without one (Escape,
 //          the close button, the backdrop), also while the save is awaited,
 //          keeps the user signed in. A forced logout (expired token, another login) never
-//          comes here - it wipes the store at once, and closes this dialog
-//          if it is open, so no note title outlives the session.
+//          comes here - it wipes the store at once, cancels this logout and
+//          removes its dialog, so no note title outlives the session. The
+//          deliberate logout's own session change removes the dialog the same
+//          way, before the login screen shows.
 // Example: if (await confirmLogout()) { ApiBinary.clearSession(); ... }
 // =============================================================================
 
@@ -104,15 +106,26 @@ export async function confirmLogout(store = docStoreIfStarted()) {
     refresh('logout_unsaved_lead');
 
     let waiting = false;
-    // The session ended meanwhile (another login, a rejected token): the
-    // store is already empty and the user is signed out, so the dialog goes
-    // without a logout of its own, at once rather than faded, so no note
-    // title outlives the session.
-    const offSession = ApiBinary.onSessionChange(() => win.remove());
-    const settle = showModalWindow(win, false, (result) => {
-      offSession();
-      resolve(result);
+    // A decision counts only for the session it was asked in.
+    const current = () => ApiBinary.sessionGeneration() === generation;
+    let decided = false;
+    const decide = (result) => {
+      if (decided) return;
+      decided = true;
+      resolve(result && current());
+    };
+    const settle = showModalWindow(win, false, decide);
+    // Any session change while the window is in the page - another login or
+    // a rejected token, but also this logout's own `clearSession` - takes it
+    // away at once rather than faded, so no note title outlives the session
+    // or shows over the login screen. One that comes before a decision
+    // settles this logout as cancelled there and then: the store it empties
+    // resolves a pending wait, and that wait must not end the new session.
+    const offSession = ApiBinary.onSessionChange(() => {
+      decide(false);
+      win.remove();
     });
+    win.addEventListener('closed', () => offSession());
 
     win.addEventListener('action', (e) => {
       const action = e.detail?.action;
@@ -130,6 +143,7 @@ export async function confirmLogout(store = docStoreIfStarted()) {
         lead.textContent = t('logout_unsaved_saving');
         store.waitSaved(LOGOUT_SAVE_WAIT_MS).then(() => {
           waiting = false;
+          if (!current()) return;
           // Saved: the session ends. Whatever is still unsaved stays listed
           // for the user's decision, never dropped silently.
           if (refresh('logout_unsaved_left').length === 0) settle(true);

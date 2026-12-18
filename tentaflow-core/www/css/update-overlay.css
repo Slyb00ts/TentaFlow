@@ -1,71 +1,31 @@
 /* =============================================================================
    Plik: update-overlay.css
-   Opis: Okno "Nowa wersja aplikacji" (js/modules/update-overlay.js). Modal w
-         stylu connection-overlay - animowana karta, pulsujaca ikona, wariant
-         "wymagana aktualizacja" (amber). Ukryte domyslnie.
+   Opis: Okno "Nowa wersja aplikacji" (js/modules/update-overlay.js) - tresc
+         systemowego tf-modal: pulsujaca kropka w naglowku, animowana ikona,
+         porownanie wersji, wariant "wymagana aktualizacja" (amber).
    ============================================================================= */
 
-.update-overlay {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  z-index: 9998;
-  background: rgba(5, 8, 24, 0.55);
-  backdrop-filter: blur(2px);
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s ease, visibility 0s linear 0.3s;
+tf-modal.update-overlay {
   --uo-accent: var(--tf-info);
   --uo-accent-rgb: 96, 165, 250;
 }
-.update-overlay.visible {
-  opacity: 1;
-  visibility: visible;
-  transition: opacity 0.3s ease, visibility 0s linear 0s;
-}
-.update-overlay.required {
+tf-modal.update-overlay.required {
   --uo-accent: var(--tf-warning);
   --uo-accent-rgb: 245, 158, 11;
 }
 
-/* Pauzuj infinite animations gdy niewidoczne - zero CPU gdy okno ukryte.
+/* Pauzuj infinite animations gdy zamkniete - zero CPU gdy okno ukryte.
    Pierscien uoRingPulse jest na ::before, ktorego `*` nie obejmuje. */
-.update-overlay:not(.visible),
-.update-overlay:not(.visible) *,
-.update-overlay:not(.visible) *::before,
-.update-overlay:not(.visible) *::after {
+tf-modal.update-overlay:not([open]) *,
+tf-modal.update-overlay:not([open]) *::before,
+tf-modal.update-overlay:not([open]) *::after {
   animation-play-state: paused !important;
 }
 
-.update-overlay-card {
-  width: 100%;
-  max-width: 480px;
-  background: var(--tf-bg-card);
-  border: 1px solid var(--tf-border);
-  border-radius: var(--tf-radius-lg);
-  box-shadow: var(--tf-shadow-lg);
-  overflow: hidden;
-  animation: uoCardIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-@keyframes uoCardIn {
-  from { opacity: 0; transform: translateY(22px) scale(0.95); }
-  to { opacity: 1; transform: none; }
-}
-
-.update-overlay-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  background: var(--tf-bg-2);
-  border-bottom: 1px solid var(--tf-border);
-}
-.update-overlay-head .dot {
+.update-overlay-dot {
   width: 10px;
   height: 10px;
+  flex: 0 0 auto;
   border-radius: 50%;
   background: var(--uo-accent);
   animation: uoDotPulse 1.8s ease-in-out infinite;
@@ -75,25 +35,9 @@
   60%  { box-shadow: 0 0 0 9px rgba(var(--uo-accent-rgb), 0); }
   100% { box-shadow: 0 0 0 0 rgba(var(--uo-accent-rgb), 0); }
 }
-.update-overlay-head h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--tf-text);
-  flex: 1;
-}
-.update-overlay-head .ver {
-  font-family: 'JetBrains Mono', 'Menlo', monospace;
-  font-size: 11px;
-  color: var(--tf-text-3);
-  padding: 3px 8px;
-  border: 1px solid var(--tf-border);
-  border-radius: 999px;
-  background: var(--tf-bg-input);
-}
 
 .update-overlay-body {
-  padding: 30px 26px 20px;
+  padding: 12px 6px 4px;
   text-align: center;
 }
 
@@ -214,7 +158,4 @@
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  padding: 14px 18px;
-  background: var(--tf-bg-2);
-  border-top: 1px solid var(--tf-border);
 }

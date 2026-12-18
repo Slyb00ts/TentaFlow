@@ -402,7 +402,7 @@ function resolveI18n(bindRef, store) {
 /// `{name|one|few|many}` (forms in the language's CLDR order; a missing form
 /// takes the last one, so two forms work for every language). Placeholders
 /// without a matching argument stay as written.
-function formatI18nText(template, vars, locale) {
+export function formatI18nText(template, vars, locale) {
   return template
     .replace(/\{(\w+)\|([^}]*)\}/g, (match, name, forms) => (
       Object.prototype.hasOwnProperty.call(vars, name)

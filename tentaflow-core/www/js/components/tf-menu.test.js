@@ -13,7 +13,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { deepActiveElement } = await import('./tf-menu.js');
+const { deepActiveElement } = await import('./overlay-stack.js');
 await import('./tf-button.js');
 await import('./tf-modal.js');
 await import('./tf-window.js');
@@ -195,6 +195,50 @@ test('closing the palette opened from a tree row menu returns focus to the row',
   }
 });
 
+// Regression (round 24 #3): the same path into a dialog. "Rename" from the
+// menu of a folder that is not selected opened the addon's dialog with focus
+// on the row's more button, which the stylesheet hides once focus leaves the
+// row; Escape left focus on the body.
+test('a dialog opened from a tree row menu returns focus to the row', async () => {
+  const css = readFileSync(new URL('../../css/controls.css', import.meta.url), 'utf8');
+  const style = document.createElement('style');
+  style.textContent = css.slice(css.indexOf('.tf-tree__more { display: none'), css.indexOf('@media (hover: none)', css.indexOf('.tf-tree__more { display: none')));
+  document.head.appendChild(style);
+  try {
+    bootstrapSdkRuntime();
+    const store = new StateStore({ addon_id: 'a', panel_id: 'p', panel_epoch: 1n });
+    const key = (value) => [{ kind: 'key', value }];
+    store.applySnapshot({
+      entries: [{ path: key('nodes'), value: [{ id: 'f1', label: 'Folder' }, { id: 'f2', label: 'Other' }] }, { path: key('exp'), value: [] }],
+      state_revision: 0, truncated: false,
+    });
+    const engine = new ComponentRenderer({ store, eventDispatcher: { emit() {} }, locale: 'en-US' });
+    const item = [[0, 'rename'], [1, { kind: 'literal', value: 'Rename' }], [5, false], [7, false]];
+    const el = engine.render({
+      tag: TREE_TAG, id: 'folders',
+      fields: [[0, key('nodes')], [1, { kind: 'bound', path: key('exp') }], [3, 'default'], [4, false], [5, [item]]],
+      handlers: null, bind: null, a11y: null, visibility: null, test_id: null,
+    });
+    const dialog = document.createElement('tf-modal');
+    dialog.innerHTML = '<div slot="body"><input id="rename-field"></div>';
+    // The addon answers the pick with its dialog after a round trip.
+    el.addEventListener('contextmenu', () => setTimeout(() => dialog.setAttribute('open', ''), 0));
+    document.body.append(el, dialog);
+    const row = el.querySelectorAll('.tf-tree__row')[1];
+    row.focus();
+    press(row, 'F10', { shiftKey: true });
+    press(document.activeElement, 'Enter');
+    await sleep(0);
+    await Promise.resolve();
+    assert.ok(document.activeElement === document.getElementById('rename-field'), 'the dialog took focus');
+    press(document.activeElement, 'Escape');
+    await Promise.resolve();
+    assert.ok(document.activeElement === row, 'focus is back on the row');
+  } finally {
+    style.remove();
+  }
+});
+
 // Round 19 #6: an item that opens a window at once made the window remember
 // the item, removed with its menu, so closing the window left focus nowhere.
 test('a window opened by an action menu item gives focus back to the menu trigger', async () => {
@@ -211,6 +255,7 @@ test('a window opened by an action menu item gives focus back to the menu trigge
   await sleep(50);
   assert.ok(win.contains(deepActiveElement()), 'the window took focus');
   win.remove();
+  await Promise.resolve();
   assert.ok(document.activeElement === anchor, 'focus is back on the trigger');
 });
 

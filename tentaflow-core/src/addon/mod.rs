@@ -31,6 +31,7 @@ pub mod permissions;
 pub mod rate_limiter;
 pub mod runtime;
 pub mod sdk_version;
+pub(crate) mod server_call;
 pub mod signature;
 pub(crate) mod sql_shape;
 pub mod state_flusher;
@@ -1253,8 +1254,15 @@ fn is_store_unavailable(e: &anyhow::Error) -> bool {
 /// not answer, wherever in the chain that was recorded. Narrower than
 /// [`is_store_unavailable`]: a migration SQLite refused is the package's.
 fn is_store_outage(e: &anyhow::Error) -> bool {
-    e.chain()
-        .any(|cause| cause.is::<AddonStoreUnavailable>() || cause.is::<crate::db::DbError>())
+    e.chain().any(|cause| {
+        cause.is::<AddonStoreUnavailable>()
+            || cause.is::<crate::db::DbError>()
+            // Also from a check that reads the addon database with plain
+            // rusqlite calls.
+            || cause
+                .downcast_ref::<rusqlite::Error>()
+                .is_some_and(|e| storage_sql::store_outage(e).is_some())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1361,6 +1369,17 @@ pub enum RuntimeState {
     Removed,
 }
 
+/// What the runtime of an instance is built from, as a sync reconcile reads
+/// it from the instance row and the package catalog. A replicated op that
+/// leaves it unchanged (a repeated enable, a renamed instance) swaps nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReconciledRow {
+    package_id: String,
+    package_version: String,
+    manifest: String,
+    bundle_hash: String,
+}
+
 /// How long a `PanelOpen` waits for a swap of its addon to end.
 pub const PANEL_OPEN_SWAP_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
@@ -1435,6 +1454,7 @@ pub struct AddonManager {
     /// compiled in: a lookup for another generation compiles again, so a
     /// module of the old package never comes out under a newer number.
     compiled_modules: Arc<PlRwLock<HashMap<String, (u64, CompiledAddon)>>>,
+    server_rates: Arc<server_call::Rates>,
     /// Per-account mutex map used to serialize OAuth refresh_token calls.
     oauth_refresh_guard: Arc<oauth_refresh_guard::OAuthRefreshGuard>,
     /// Zarejestrowane narzedzia ze wszystkich addonow
@@ -1468,6 +1488,10 @@ pub struct AddonManager {
     /// [`AddonManager::activation_gate`]). Never held while taking
     /// `addon_op_locks`.
     activation_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The row each enabled WASM runtime a sync reconcile registered came
+    /// from; anything else that takes the runtime down drops the entry
+    /// ([`Self::unregister_addon_runtime`]).
+    reconciled_rows: Mutex<HashMap<String, ReconciledRow>>,
     /// instance_id'y zarezerwowane dla pętli serwisowej (on_tick). Ścieżki
     /// user-facing (call_tool/call_panel_open) pomijają je przy wyborze z puli,
     /// żeby tick nie kolidował z obsługą żądań (i odwrotnie).
@@ -1648,6 +1672,14 @@ impl crate::sync::runtime::AddonSyncReconciler for AddonManager {
     fn refresh_addon_permissions(&self, addon_id: &str) {
         self.permission_checker.refresh_addon(addon_id);
     }
+
+    fn prepare_org_storage(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+    ) -> std::result::Result<(), crate::sync::runtime::OrgStorageError> {
+        self.prepare_org_for_sync(addon_id, org_id)
+    }
 }
 
 /// Returns the subset of `owned` alias names that should be activated on
@@ -1742,6 +1774,7 @@ impl AddonManager {
             permission_checker,
             settings_cipher,
             compiled_modules: Arc::new(PlRwLock::new(HashMap::new())),
+            server_rates: Arc::default(),
             oauth_refresh_guard: Arc::new(oauth_refresh_guard::OAuthRefreshGuard::new()),
             registered_tools: Arc::new(PlRwLock::new(Vec::new())),
             router: Arc::new(PlRwLock::new(None)),
@@ -1751,6 +1784,7 @@ impl AddonManager {
             enabled_gates: Mutex::new(HashMap::new()),
             apply_gates: Mutex::new(HashMap::new()),
             activation_locks: Mutex::new(HashMap::new()),
+            reconciled_rows: Mutex::new(HashMap::new()),
             service_instance_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             instance_total: Arc::new(Mutex::new(HashMap::new())),
             pool_generations: Arc::new(Mutex::new(HashMap::new())),
@@ -1788,34 +1822,88 @@ impl AddonManager {
         // disable waits for a swap and ends the panels it reset.
         let op = self.addon_op_lock(addon_id);
         let _op_guard = op.lock();
-        let gate = self.enabled_gate(addon_id);
-        let _held = gate.lock();
-        let updated = crate::db::repository::set_addon_enabled(&self.db, addon_id, enabled)?;
-        // Before the panels close: a PanelOpen admitted meanwhile reads it
-        // after registering its epoch, a pinned start reads it under the op
-        // lock held here. A failed runtime stays failed either way, and a
-        // removed one removed: an uninstall that failed after taking the
-        // runtime down kept the row, and only a registration brings it back.
-        if updated
-            && !matches!(
+        let updated = {
+            let gate = self.enabled_gate(addon_id);
+            let _held = gate.lock();
+            // A failed runtime stays failed either way, and a removed one
+            // removed: an uninstall that failed after taking the runtime down
+            // kept the row, and only a registration brings it back.
+            let marked = !matches!(
                 self.runtime_state(addon_id),
                 Some(RuntimeState::Failed | RuntimeState::Removed)
-            )
-        {
-            self.set_runtime_state(addon_id, (!enabled).then_some(RuntimeState::Disabled));
-        }
-        if updated && enabled {
-            crate::collab::global().reopen_addon(addon_id);
-        } else {
-            // Panels first (§2.8 step 1): their documents close `Expired` and
-            // their pending opens `Cancelled`, not `Revoked`, which would
-            // start the revocation flow and shelve unsaved edits.
-            if updated {
-                self.unload_panels(addon_id);
+            );
+            // An enable ends `Disabled` before the flag says enabled, so a
+            // PanelOpen never reads the new flag and the old state; one that
+            // reads the old flag is refused by it. A failed write puts the
+            // state back.
+            let was_disabled =
+                enabled && marked && self.runtime_state(addon_id) == Some(RuntimeState::Disabled);
+            if was_disabled {
+                self.set_runtime_state(addon_id, None);
             }
-            crate::collab::global().close_addon(addon_id);
+            let updated = crate::db::repository::set_addon_enabled(&self.db, addon_id, enabled);
+            #[cfg(test)]
+            test_hooks::after_enabled_write();
+            if was_disabled && !matches!(updated, Ok(true)) {
+                self.set_runtime_state(addon_id, Some(RuntimeState::Disabled));
+            }
+            let updated = updated?;
+            // A disable marks the runtime before its panels close: a
+            // PanelOpen admitted meanwhile reads it after registering its
+            // epoch, a pinned start reads it under the op lock held here.
+            if updated && marked && !enabled {
+                self.set_runtime_state(addon_id, Some(RuntimeState::Disabled));
+            }
+            if updated && enabled {
+                crate::collab::global().reopen_addon(addon_id);
+            } else {
+                // Panels first (§2.8 step 1): their documents close `Expired`
+                // and their pending opens `Cancelled`, not `Revoked`, which
+                // would start the revocation flow and shelve unsaved edits.
+                if updated {
+                    self.unload_panels(addon_id);
+                }
+                crate::collab::global().close_addon(addon_id);
+            }
+            updated
+        };
+        // Outside the enabled gate: the registration takes it itself.
+        if updated && enabled {
+            self.retry_outage_failure(addon_id);
         }
         Ok(updated)
+    }
+
+    /// Registers again the runtime of an enabled addon that a database which
+    /// did not answer left `Failed`: nothing is recorded against its package
+    /// then, and the outage may be over. Without this only a restart brought
+    /// it back, and every panel heard `AddonUnloaded` until then. A failure
+    /// the package caused (`runtime_failed`, `wire_rev_refused`) is no
+    /// outage and stays until an update, a reconcile or a restart registers
+    /// the runtime. Called under the op lock.
+    fn retry_outage_failure(&self, addon_id: &str) {
+        if self.runtime_state(addon_id) != Some(RuntimeState::Failed)
+            || matches!(
+                native_apps::node_status(&self.db, addon_id).as_deref(),
+                Some(RUNTIME_FAILED_STATUS | WIRE_REV_REFUSED_STATUS)
+            )
+        {
+            return;
+        }
+        // The failed swap may have died before the derived state of the new
+        // version (flow templates, `[[engine_flow]]`, skill) was written: a
+        // registration alone would bring back a runtime without them.
+        let registered = self.load_addon_manifest(addon_id).and_then(|manifest| {
+            let (package_id, version) = self.addon_package_ref(addon_id)?;
+            let pkg_dir = bundled::package_dir(&package_id, &version);
+            if !manifest.is_native() {
+                self.materialize_derived_state(&manifest, &pkg_dir)?;
+            }
+            self.register_admitted(&manifest, &pkg_dir)
+        });
+        if let Err(e) = registered {
+            warn!(addon = %addon_id, "the runtime is still not registered: {e:#}");
+        }
     }
 
     /// Opens collab documents of an instance whose runtime registered only
@@ -2140,6 +2228,52 @@ impl AddonManager {
         }
         current.activated.insert(org_id.to_owned());
         Ok(())
+    }
+
+    /// Prepares `org_id`'s SQL storage of an installed instance for a
+    /// replicated write of that organization, from the manifest the instance
+    /// row names now. Under the activation gate, like every preparation, so
+    /// it neither runs a migration beside an activation nor writes store
+    /// declarations over the ones an update wrote.
+    ///
+    /// A database that does not answer is an outage, whatever step met it;
+    /// anything else (a removed instance, a migration SQLite refuses) is
+    /// the addon's.
+    fn prepare_org_for_sync(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+    ) -> std::result::Result<(), crate::sync::runtime::OrgStorageError> {
+        use crate::sync::runtime::OrgStorageError;
+        let read = |e: anyhow::Error| {
+            if is_store_unavailable(&e) {
+                OrgStorageError::Outage(e)
+            } else {
+                OrgStorageError::Refused(e)
+            }
+        };
+        let lock = self.activation_gate(addon_id);
+        let _activating = lock.lock();
+        if self.runtime_state(addon_id) == Some(RuntimeState::Removed) {
+            return Err(OrgStorageError::Refused(anyhow::anyhow!(
+                "addon '{addon_id}' was removed"
+            )));
+        }
+        let manifest = self.load_addon_manifest(addon_id).map_err(read)?;
+        let (package_id, package_version) = self.addon_package_ref(addon_id).map_err(read)?;
+        lifecycle::prepare_org_sql_storage(
+            &manifest,
+            &bundled::package_dir(&package_id, &package_version),
+            &self.db,
+            org_id,
+        )
+        .map_err(|e| {
+            if is_store_outage(&e) {
+                OrgStorageError::Outage(e)
+            } else {
+                OrgStorageError::Refused(e)
+            }
+        })
     }
 
     /// Whether a service loop (`on_tick`) of the addon runs. Workers built on
@@ -2514,14 +2648,39 @@ impl AddonManager {
         // A WASM runtime is swapped like an update: its open panels close
         // first and hear how the swap ended.
         if !manifest.is_native() {
+            // A runtime that is ready and built from this very row stays: a
+            // swap would reset every open panel and end the service loops
+            // for nothing.
+            let row = crate::db::repository::get_package_bundle_hash(
+                &self.db,
+                &addon.package_id,
+                &addon.package_version,
+            )
+            .ok()
+            .map(|hash| ReconciledRow {
+                package_id: addon.package_id.clone(),
+                package_version: addon.package_version.clone(),
+                manifest: addon.manifest_json.clone(),
+                bundle_hash: hash.unwrap_or_default(),
+            });
+            if row.is_some()
+                && self.runtime_state(addon_id).is_none()
+                && self.reconciled_rows.lock().get(addon_id) == row.as_ref()
+            {
+                tracing::debug!("sync reconcile addon '{addon_id}': runtime unchanged - no swap");
+                return;
+            }
             let panels = self.begin_swap(addon_id);
             self.unregister_addon_runtime(addon_id);
             let registered = self.register_reconciled(addon_id, &manifest, &pkg_dir);
             self.finish_swap(addon_id, panels, registered.as_ref().map(|_| ()));
+            if let (Ok(()), Some(row)) = (registered, row) {
+                self.reconciled_rows.lock().insert(addon_id.to_owned(), row);
+            }
             return;
         }
         self.unregister_addon_runtime(addon_id);
-        if Self::materialize_reconciled(addon_id, &self.db, &manifest, &pkg_dir).is_err() {
+        if self.materialize_reconciled(addon_id, &manifest, &pkg_dir).is_err() {
             return;
         }
         // Native instance replicated from another node: instead of the WASM
@@ -2594,17 +2753,26 @@ impl AddonManager {
         }
     }
 
+    /// Rebuilds the instance's derived state from its package under the
+    /// activation gate, as an update does: an activation preparing the same
+    /// organization beside it would run the same migrations twice, and the
+    /// second ALTER fails on the column the first one added.
+    fn materialize_derived_state(&self, manifest: &AddonManifest, pkg_dir: &Path) -> Result<()> {
+        let gate = self.activation_gate(&manifest.addon_id);
+        let _activation = gate.lock();
+        crate::addon::lifecycle::materialize_addon_derived_state(&self.db, manifest, pkg_dir)
+    }
+
     /// Materialization must succeed BEFORE the runtime registers, or an
     /// enabled addon would load without its SQL migrations, metadata and
     /// flows.
     fn materialize_reconciled(
+        &self,
         addon_id: &str,
-        db: &DbPool,
         manifest: &AddonManifest,
         pkg_dir: &Path,
     ) -> Result<()> {
-        crate::addon::lifecycle::materialize_addon_derived_state(db, manifest, pkg_dir)
-            .map(|_| ())
+        self.materialize_derived_state(manifest, pkg_dir)
             .inspect_err(|e| {
                 warn!(
                     "sync reconcile addon '{addon_id}': blad materializacji stanu - NIE laduje runtime: {e:#}"
@@ -2615,7 +2783,7 @@ impl AddonManager {
     /// The registration half of a reconcile of an enabled WASM instance.
     /// Fails with the reason its runtime is not registered.
     fn register_reconciled(&self, addon_id: &str, manifest: &AddonManifest, pkg_dir: &Path) -> Result<()> {
-        Self::materialize_reconciled(addon_id, &self.db, manifest, pkg_dir)?;
+        self.materialize_reconciled(addon_id, manifest, pkg_dir)?;
         self.admit_for_registration(addon_id)?;
         self.register_addon_runtime(manifest, pkg_dir).inspect_err(|e| {
             warn!("sync reconcile addon '{addon_id}': blad rejestracji runtime: {e}");
@@ -2645,9 +2813,7 @@ impl AddonManager {
                 return;
             }
         };
-        if let Err(e) =
-            crate::addon::lifecycle::materialize_addon_derived_state(&self.db, &manifest, &pkg_dir)
-        {
+        if let Err(e) = self.materialize_derived_state(&manifest, &pkg_dir) {
             warn!(
                 "sync reconcile addon '{}': blad materializacji stanu wylaczonej instancji: {e}",
                 addon.addon_id
@@ -3040,6 +3206,7 @@ impl AddonManager {
         if self.runtime_state(addon_id) != Some(RuntimeState::Updating) {
             self.unload_panels(addon_id);
         }
+        self.reconciled_rows.lock().remove(addon_id);
         crate::collab::global().close_addon(addon_id);
         if let Err(e) = self.stop_addon_instances(addon_id) {
             warn!(
@@ -3163,7 +3330,11 @@ impl AddonManager {
             .unwrap_or_default();
             let installed_hash =
                 crate::db::repository::get_instance_installed_bundle_hash(&self.db, addon_id)?;
-            if catalog_hash.is_empty() || catalog_hash == installed_hash {
+            // A runtime the last swap left `Failed` is swapped again: a
+            // repeated update is one of the ways out of that state.
+            if (catalog_hash.is_empty() || catalog_hash == installed_hash)
+                && self.runtime_state(addon_id) != Some(RuntimeState::Failed)
+            {
                 info!(
                     "Instancja '{}' juz na wersji {} bez zmian tresci - pomijam update",
                     addon_id, target_version
@@ -3192,6 +3363,10 @@ impl AddonManager {
             let old_manifest = self.load_addon_manifest(addon_id).ok();
             let old_ref = self.installed_ref(addon_id);
             let old_pkg_dir = bundled::package_dir(&package_id, &current);
+            // A runtime already `Failed` has no working state to fall back to:
+            // the derived state the failed swap left missing is rebuilt only by
+            // a materialization that succeeds.
+            let was_failed = self.runtime_state(addon_id) == Some(RuntimeState::Failed);
             let panels = self.begin_swap(addon_id);
 
             // 1. Zdejmij runtime: stop wasm instancji + czysc cache modulu +
@@ -3222,8 +3397,9 @@ impl AddonManager {
                     // engine flows): the row then names the new version and
                     // the old runtime is no rollback. Only a row still on the
                     // old version and content, read without error, is one.
-                    let rolled_back =
-                        old_ref.is_some() && self.installed_ref(addon_id) == old_ref;
+                    let rolled_back = !was_failed
+                        && old_ref.is_some()
+                        && self.installed_ref(addon_id) == old_ref;
                     let restored = old_manifest
                         .filter(|_| rolled_back)
                         .map(|om| self.register_admitted(&om, &old_pkg_dir));
@@ -4664,17 +4840,12 @@ impl AddonManager {
             .clone()
     }
 
-    /// Toggle `is_enabled` flagi w DB + runtime side-effects:
-    /// - `enabled = false`: zatrzymuje wszystkie running instances tego addonu
-    ///   (anulujac service tick loops). Konfiguracja zostaje w DB, mozna
-    ///   wlaczyc z powrotem bez deinstalacji.
-    /// - `enabled = true`: aktualizuje flage; jezeli addon ma service mode,
-    ///   startuje swiezo instancje.
-    /// Brings a service-mode addon's background tick in line with its enabled
-    /// flag (already written by the caller): stops every running instance on
-    /// disable, starts one on enable. Without this a toggle only flipped the DB
-    /// row - a disabled addon kept ticking and an enabled one stayed idle until
-    /// the next process start.
+    /// Brings the addon's runtime in line with the enabled flag the caller
+    /// already wrote ([`Self::write_enabled`]). A disable stops every running
+    /// instance, its service loops included, and ends the pool generation;
+    /// the configuration stays. An enable of a service-mode addon starts its
+    /// service in the default organization and in every organization
+    /// recorded in `addon_service_orgs`.
     ///
     /// `enabled` is the flag the caller wrote, holding [`Self::toggle_gate`]
     /// from its read of the old flag through this apply and its hooks, so
@@ -7258,6 +7429,21 @@ pub(crate) mod test_hooks {
             hook();
         }
     }
+
+    thread_local! {
+        static AFTER_ENABLED_WRITE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right after `write_enabled` wrote the flag.
+    pub(crate) fn set_after_enabled_write(hook: impl FnOnce() + 'static) {
+        AFTER_ENABLED_WRITE.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn after_enabled_write() {
+        if let Some(hook) = AFTER_ENABLED_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
+    }
 }
 
 /// The `PanelOpenContext` an addon reads: the browser's, with what only
@@ -8482,6 +8668,47 @@ mod tests {
         });
     }
 
+    /// Regression (independent review, 2): a sync reconcile ran the
+    /// instance's migrations without the activation gate, so an activation
+    /// of the same organization (a panel closed during the swap saves its
+    /// collab rooms) ran them beside it, and the second ALTER recorded the
+    /// migration failed. Enabled and disabled rows alike.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_reconcile_runs_its_migrations_under_the_activation_gate() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "reconcile-gated";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install_sql(&db, addon);
+            let manifest: String = db
+                .read()
+                .unwrap()
+                .query_row("SELECT manifest_json FROM addons WHERE addon_id = ?1", [addon], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            std::fs::write(bundled::package_dir(addon, "1.0.0").join("manifest.toml"), manifest)
+                .unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            for enabled in [true, false] {
+                crate::db::repository::set_addon_enabled(&db, addon, enabled).unwrap();
+                let gate = manager.activation_gate(addon);
+                let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+                let seen = ran.clone();
+                crate::addon::migrations::hooks::set_after_prior_read(move || {
+                    assert!(gate.try_lock().is_none(), "a migration ran outside the activation gate");
+                    seen.set(true);
+                });
+                manager.reconcile_synced_addon(addon);
+                assert!(ran.get(), "the reconcile (enabled = {enabled}) ran no migration");
+            }
+        });
+    }
+
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     fn install_ticker(db: &DbPool, addon: &str) {
         let module = deadline_fixture::slow_addon_wat()
@@ -9019,7 +9246,7 @@ mod tests {
             intent: 40,
             kind: ui_session::UiCallKind::Action,
             lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
-            action_id: Some("save".into()),
+            supersede_key: Some(crate::addon::ui_session::SupersedeKey::Action("save".into())),
             ticket: ui_session::LaneTicket::new(),
         });
 
@@ -9184,6 +9411,232 @@ mod tests {
                 .any(|row| row.value.contains(RUNTIME_FAILED_STATUS)));
             assert!(manager.write_enabled(addon, true).unwrap());
             assert_eq!(manager.runtime_state(addon), None);
+        });
+    }
+
+    /// Regression (independent review, 3): an update whose registration
+    /// found the database unavailable left the addon `Failed` in memory, and
+    /// only a restart cleared it: a repeated update of the same version and
+    /// content answered ok doing nothing, and a disable and enable kept
+    /// `Failed`, so every panel heard `AddonUnloaded`. The enable's retry
+    /// registered without the derived state of the version (verification
+    /// review, 3).
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_runtime_an_outage_left_failed_comes_back_on_enable_and_on_update() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "outage-failed";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            deadline_fixture::catalog_version(&db, addon, "1.0.0", "", true);
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET installed_bundle_hash = '1.0.0' WHERE addon_id = ?1",
+                    [addon],
+                )
+                .unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let outage: anyhow::Error = AddonStoreUnavailable {
+                addon_id: addon.to_owned(),
+                reason: "pool timed out".to_owned(),
+            }
+            .into();
+
+            manager.finish_swap(addon, Vec::new(), Err(&outage));
+            assert!(manager.write_enabled(addon, false).unwrap());
+            // The swap may have died before the derived state was written;
+            // its resource-limit row stands for all of it.
+            let limits = || -> i64 {
+                db.read()
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM addon_resource_limits WHERE addon_id = ?1",
+                        [addon],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            db.write()
+                .unwrap()
+                .execute("DELETE FROM addon_resource_limits WHERE addon_id = ?1", [addon])
+                .unwrap();
+            assert!(manager.write_enabled(addon, true).unwrap());
+            assert_eq!(manager.runtime_state(addon), None, "an enable after the outage");
+            assert_eq!(limits(), 1, "the retry registered without the derived state");
+
+            manager.finish_swap(addon, Vec::new(), Err(&outage));
+            manager.update_instance(addon, "1.0.0").expect("update");
+            assert_eq!(manager.runtime_state(addon), None, "a repeated update after the outage");
+        });
+    }
+
+    /// Regression (final review, 3): a repeated update of a `Failed` runtime
+    /// whose materialization failed again left the row on its version and
+    /// content, was taken for a rollback, and made the addon ready without
+    /// the migrations and metadata that update was to write.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_failed_retry_of_an_update_keeps_the_runtime_failed() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "failed-update-retry";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            deadline_fixture::catalog_version(
+                &db,
+                addon,
+                "1.0.0",
+                "[storage]\nsql = true\nsql_backends = [\"sqlite\"]\n",
+                true,
+            );
+            let migrations = bundled::package_dir(addon, "1.0.0").join("migrations");
+            std::fs::create_dir_all(&migrations).unwrap();
+            std::fs::write(migrations.join("001_init.sql"), "NOT SQL AT ALL;").unwrap();
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET installed_bundle_hash = '1.0.0' WHERE addon_id = ?1",
+                    [addon],
+                )
+                .unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let outage: anyhow::Error = AddonStoreUnavailable {
+                addon_id: addon.to_owned(),
+                reason: "pool timed out".to_owned(),
+            }
+            .into();
+            manager.finish_swap(addon, Vec::new(), Err(&outage));
+
+            assert!(manager.update_instance(addon, "1.0.0").is_err());
+            assert_eq!(manager.runtime_state(addon), Some(RuntimeState::Failed));
+        });
+    }
+
+    /// Regression (verification review, 2): preparing an organization for a
+    /// replicated write tells a database that did not answer from a refusal
+    /// of the addon, so the sync drain retries the first and parks the second.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_read_the_pool_refused_is_an_outage_of_the_org_preparation() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "org-prep-outage";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("core.db");
+            let writer = rusqlite::Connection::open(&path).unwrap();
+            crate::db::migrations::run(&writer).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::with_one_reader(
+                writer,
+                &path,
+                std::time::Duration::from_millis(50),
+            ));
+            deadline_fixture::install(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let held = db.read().expect("the one reader");
+            assert!(matches!(
+                manager.prepare_org_for_sync(addon, "org-b"),
+                Err(crate::sync::runtime::OrgStorageError::Outage(_))
+            ));
+            drop(held);
+            assert!(matches!(
+                manager.prepare_org_for_sync("not-installed", "org-b"),
+                Err(crate::sync::runtime::OrgStorageError::Refused(_))
+            ));
+            // A busy addon database met by a schema check (final review
+            // follow-up, E), or a full disk (round 7).
+            for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_FULL] {
+                let outage =
+                    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+                assert!(is_store_outage(&anyhow::Error::from(outage).context("schema check")));
+            }
+        });
+    }
+
+    /// Regression (independent review, 5): enabling an enabled addon wrote
+    /// and replicated the unchanged flag, and every other node swapped the
+    /// runtime for it: its panels got `PanelReset`, its collab handles closed
+    /// and its service loops ended. The unchanged flag is not captured, and a
+    /// reconcile of an unchanged row keeps the runtime.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn a_repeated_enable_neither_replicates_nor_swaps() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let addon = "repeated-enable";
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let state = crate::dispatch::state::AppState::for_test();
+            let db = state.db.clone();
+            deadline_fixture::install(&db, addon);
+            deadline_fixture::catalog_version(&db, addon, "1.0.0", "", true);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            let captures = || -> i64 {
+                db.read()
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM __tentaflow_core_sync_captures \
+                         WHERE resource_type = 'core.addon_instance' AND resource_id = ?1",
+                        [addon],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            let before = captures();
+            assert!(manager.write_enabled(addon, true).unwrap());
+            assert_eq!(captures(), before, "an unchanged flag was replicated");
+
+            manager.reconcile_synced_addon(addon);
+            assert_eq!(manager.runtime_state(addon), None);
+            let registry = ui_session::global_registry().expect("registry");
+            let conn = uuid::Uuid::new_v4().as_u64_pair().0;
+            let outbox = registry.register(conn, "u", false, ui_session::SessionRegistry::test_org());
+            registry.open_panel(conn, addon, "main").unwrap();
+            while outbox.pop_encoded().is_some() {}
+            let generation = manager.pool_generation(addon);
+            manager.reconcile_synced_addon(addon);
+            assert!(outbox.pop_encoded().is_none(), "the panel heard of a swap");
+            assert!(registry.get(conn).unwrap().lock().has_open_panel_for_addon(addon));
+            assert_eq!(manager.pool_generation(addon), generation);
+            registry.remove(conn);
+        });
+    }
+
+    /// Regression (independent review, 7): an enable wrote the flag before it
+    /// ended `Disabled`, so a `PanelOpen` in between passed the flag check
+    /// and was refused by the stale state.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn an_enable_never_shows_the_new_flag_beside_disabled() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _runtime = rt.enter();
+            let (db, manager) = deadline_fixture::manager("enable-order");
+            let manager = Arc::new(manager);
+            assert!(manager.write_enabled("enable-order", false).unwrap());
+            assert_eq!(manager.runtime_state("enable-order"), Some(RuntimeState::Disabled));
+            let probe = manager.clone();
+            test_hooks::set_after_enabled_write(move || {
+                assert_eq!(
+                    crate::db::repository::get_addon_enabled(&db, "enable-order").unwrap(),
+                    Some(true)
+                );
+                assert_eq!(
+                    probe.runtime_state("enable-order"),
+                    None,
+                    "the flag says enabled while the runtime is still Disabled"
+                );
+            });
+            assert!(manager.write_enabled("enable-order", true).unwrap());
         });
     }
 

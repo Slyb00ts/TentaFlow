@@ -961,15 +961,28 @@ export class StateStore {
     };
   }
 
-  /// A LocalAction's write (§10.3.1): `op` is `{ kind: 'set', value }` or
-  /// `{ kind: 'delete' }` at `path` under `__draft`, `__optimistic` or `__ui`.
-  /// Applied at once and kept as written - ordering against server messages
-  /// is the freshness gate's job (the caller records the intent). Returns
-  /// false when the path is outside those roots or cannot hold the value.
+  /// A local write at `path` under `__draft`, `__optimistic` or `__ui`: a
+  /// LocalAction's `set` / `delete` (§10.3.1), or any PatchOp kind of a
+  /// client module's `state_write` (SPEC §4.2). Applied at once and kept as
+  /// written - ordering against server messages is the freshness gate's job
+  /// (the caller records the intent). Returns false when the path is outside
+  /// those roots or the state cannot take the op.
   applyLocal(path, op) {
     this._assertAlive();
     assertPath(path, 'StateStore.applyLocal');
     if (path.length < 2 || !LOCAL_WRITABLE_ROOTS.has(rootKey(path))) return false;
+    if (op.kind !== 'set' && op.kind !== 'delete') {
+      // The op's result becomes a `set`, so `__ui` and the tree take it alike.
+      const scratch = stateMap();
+      const current = this.read(path);
+      if (current !== undefined) scratch.v = cloneStateValue(current);
+      try {
+        applyOpInPlace(scratch, { path: [{ kind: 'key', value: 'v' }], op });
+      } catch {
+        return false;
+      }
+      op = { kind: 'set', value: scratch.v };
+    }
     if (isUiPath(path)) {
       if (op.kind === 'delete') {
         this._ui.delete(path);

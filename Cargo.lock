@@ -16468,6 +16468,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tentaflow-ui-validate-wasm"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "minicbor",
+ "tentaflow-sdk-spec",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "tentaflow-voice"
 version = "0.1.0"
 dependencies = [

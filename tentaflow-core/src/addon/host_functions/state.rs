@@ -332,8 +332,9 @@ fn write_is_current(tier: Tier, stamp: Option<&UiCallStamp>) -> bool {
 /// per-tab view state by the panel epoch, which is unique per tab: without
 /// this, every opened tab would leave its keys behind until LRU eviction.
 fn note_panel_key(scope: &StateScope, stamp: &UiCallStamp, key: &str) {
-    if !matches!(stamp.kind, UiCallKind::Action | UiCallKind::PanelOpen) {
-        return;
+    match stamp.kind {
+        UiCallKind::Action | UiCallKind::ServerCall | UiCallKind::PanelOpen => {}
+        UiCallKind::AuthReplay | UiCallKind::StreamCompletion | UiCallKind::Background => return,
     }
     let Some(connection) = global_registry().and_then(|r| r.get(stamp.connection_id)) else {
         return;
@@ -611,7 +612,7 @@ mod tests {
             intent: 9,
             kind: UiCallKind::Action,
             lane: ActionLane::Latest,
-            action_id: Some("open_note".into()),
+            supersede_key: Some(crate::addon::ui_session::SupersedeKey::Action("open_note".into())),
             ticket: LaneTicket::new(),
         };
         assert!(write_is_current(Tier::Ephemeral, Some(&stamp)));

@@ -72,6 +72,7 @@ members = [
     "tentaflow-slam",
     "tentaflow-transport",
     "tentaflow-ui",
+    "tentaflow-ui-validate-wasm",
     "tentaflow-voice",
     "tentaflow-voxel-wasm",
     "tentaflow-wrappers",

@@ -101,6 +101,25 @@ impl HlcClock {
     }
 }
 
+/// `stamp`, moved just above `floor` when it is not later already. The clock it
+/// came from is left where it is: `floor` is the version of one resource, and
+/// one written by a clock far ahead must not pull every later stamp of this
+/// node along.
+pub(crate) fn raised_above(
+    stamp: HybridLogicalTimestamp,
+    floor: &HybridLogicalTimestamp,
+) -> HybridLogicalTimestamp {
+    if (stamp.wall_time_ms, stamp.logical) > (floor.wall_time_ms, floor.logical) {
+        return stamp;
+    }
+    let (wall_time_ms, logical) = bump_logical(floor.wall_time_ms, floor.logical);
+    HybridLogicalTimestamp {
+        wall_time_ms,
+        logical,
+        node_id: stamp.node_id,
+    }
+}
+
 /// Zwraca `(wall, base + 1)`, a przy przepelnieniu u32 przenosi nadmiar do
 /// czasu sciennego: `(wall + 1, 0)`. Dzieki temu kolejny znacznik jest zawsze
 /// scisle wiekszy nawet gdy licznik logiczny osiagnal `u32::MAX`.

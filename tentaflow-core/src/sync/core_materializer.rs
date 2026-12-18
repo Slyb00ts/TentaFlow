@@ -7,6 +7,7 @@ use super::core_registry::{descriptor_for_table, CoreSyncResourceKind, CORE_SYNC
 use super::ledger::{
     ActionType, FieldValue, HybridLogicalTimestamp, LedgerResult, SyncLedgerError, SyncOperation,
 };
+use crate::addon::storage_sql::{store_outage, StoreOutage};
 use crate::db::migrations::{
     knowledge_agent_params, knowledge_agent_prompt, knowledge_agent_tools, upgraded_flow_json,
 };
@@ -15,9 +16,10 @@ use rusqlite::OptionalExtension;
 
 /// Resource kinds that multiple nodes may edit concurrently. Their writes go
 /// through HLC last-writer-wins: an incoming operation is applied only when its
-/// HLC strictly exceeds the version recorded in `core_resource_versions`. The
-/// remaining kinds are either insert-only (group_members, org_memberships) or
-/// keyed so that concurrent edits never collide, so they bypass LWW.
+/// HLC strictly exceeds the version recorded in `core_resource_versions`. A kind
+/// whose rows are removed or revoked belongs here even when its rows never
+/// change: the recorded version of the removal is what stops an older add that
+/// arrives, or stops waiting for its user or group, only afterwards.
 fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
     matches!(
         kind,
@@ -28,6 +30,13 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::UserAccount
             | CoreSyncResourceKind::Organization
             | CoreSyncResourceKind::Role
+            | CoreSyncResourceKind::GroupMember
+            | CoreSyncResourceKind::OrgMembership
+            | CoreSyncResourceKind::UserIdentityKey
+            | CoreSyncResourceKind::NodeUserAssignment
+            | CoreSyncResourceKind::SyncExplicitShare
+            | CoreSyncResourceKind::FlowModelBinding
+            | CoreSyncResourceKind::FlowVersion
             // `sync_nodes` is deliberately NOT here. Whole-row last-writer-wins
             // would let a node freeze its entire registry row - including the
             // operator flag it may not write - simply by describing itself with
@@ -124,8 +133,7 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // any node - same HLC-LWW gate as `BusFieldPolicy`.
             // `BusSchemaVersion` is deliberately ABSENT here: version rows
             // are immutable after insert, so they use insert-if-absent
-            // semantics in `apply_bus_schema_version` instead of HLC-LWW -
-            // the same reasoning that keeps `FlowVersion` off this list.
+            // semantics in `apply_bus_schema_version` instead of HLC-LWW.
             | CoreSyncResourceKind::BusSchemaSubject
             // M5: a bridge's configuration is edited from any node hosting the
             // instance - same HLC-LWW gate as `BusFieldPolicy`.
@@ -178,6 +186,44 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
     )
 }
 
+/// The id an operation's row has in `core_resource_versions`, the one its local
+/// writes use. For rows named by several columns it comes from those columns:
+/// `core.org_membership` has been restated by peers under another spelling of
+/// the resource id, and two ids for one row would be two orders.
+fn version_resource_id(
+    kind: CoreSyncResourceKind,
+    operation: &SyncOperation,
+) -> LedgerResult<String> {
+    let field = |name| field_string(operation, name);
+    Ok(match kind {
+        CoreSyncResourceKind::GroupMember => {
+            crate::db::repository::group_member_resource_id(&field("group_id")?, &field("user_id")?)
+        }
+        CoreSyncResourceKind::OrgMembership => {
+            super::resource_id::org_membership_resource_id(&field("org_id")?, &field("user_id")?)
+        }
+        CoreSyncResourceKind::NodeUserAssignment => {
+            crate::db::repository::node_user_assignment_core_id(
+                &field("node_id")?,
+                &field("user_id")?,
+                &field("assignment_mode")?,
+            )
+        }
+        CoreSyncResourceKind::SyncExplicitShare => {
+            super::resource_id::scoped_explicit_share_resource_id(
+                &field("org_id")?,
+                &field("addon_id")?,
+                &field("resource_type")?,
+                &field("resource_id")?,
+                &field("subject_type")?,
+                &field("subject_id")?,
+                &field("action")?,
+            )
+        }
+        _ => operation.body.resource_id.clone(),
+    })
+}
+
 thread_local! {
     /// Set while this thread applies an operation its own node just minted.
     static APPLYING_OWN_OPERATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -225,12 +271,15 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     crate::sync::runtime::observe_core_hlc(&operation.body.hlc_timestamp);
 
     let lww_tracked = is_lww_tracked(descriptor.kind);
+    let version_id = version_resource_id(descriptor.kind, operation)?;
     let mut conn = pool
         .write()
         .map_err(|e| SyncLedgerError::Runtime(format!("Błąd blokady bazy: {e}")))?;
+    // The write lock is taken up front, so a database that does not grant it
+    // fails here and not in the middle of an arm.
     let tx = conn
-        .transaction()
-        .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
 
     // HLC last-writer-wins gate: drop stale concurrent edits before touching the
     // target row, so a slower-but-older write never clobbers a newer one.
@@ -242,7 +291,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         _ => incoming_hlc_wins(
             tx,
             &operation.body.resource_type,
-            &operation.body.resource_id,
+            &version_id,
             &operation.body.hlc_timestamp,
         ),
     };
@@ -262,14 +311,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         } else {
             0
         };
-        tx.commit()
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        tx.commit().map_err(sql_error)?;
         if merged > 0 {
             crate::bus::schema_registry::bump_generation();
         }
         return Ok(0);
     }
 
+    let rights_before = match descriptor.kind {
+        CoreSyncResourceKind::UserAccount => account_rights(&tx, &operation.body.resource_id)?,
+        _ => None,
+    };
     // Only an operation whose author had a title earns a place in the LWW
     // order. Arms with no ownership rule of their own are authorized by the
     // descriptor alone, so they keep the old behaviour.
@@ -282,7 +334,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::Role => apply_role(&tx, operation)?,
         CoreSyncResourceKind::OrgMembership => apply_org_membership(&tx, operation)?,
         CoreSyncResourceKind::SyncNode => apply_sync_node(&tx, operation)?,
-        CoreSyncResourceKind::UserIdentityKey => apply_user_identity_key(&tx, operation)?,
+        CoreSyncResourceKind::UserIdentityKey => {
+            let applied = apply_user_identity_key(&tx, operation)?;
+            authorized = applied.authorized;
+            applied.rows
+        }
         CoreSyncResourceKind::NodeUserAssignment => apply_node_user_assignment(&tx, operation)?,
         CoreSyncResourceKind::SyncUserOrgProfile => apply_sync_user_org_profile(&tx, operation)?,
         CoreSyncResourceKind::Flow => apply_flow(&tx, operation)?,
@@ -303,7 +359,11 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::AddonVisibility => apply_addon_visibility(&tx, operation)?,
         CoreSyncResourceKind::ApiKey => apply_api_key(&tx, operation)?,
         CoreSyncResourceKind::ResourcePermission => apply_resource_permission(&tx, operation)?,
-        CoreSyncResourceKind::FlowVersion => apply_flow_version(&tx, operation)?,
+        CoreSyncResourceKind::FlowVersion => {
+            let applied = apply_flow_version(&tx, operation)?;
+            authorized = applied.authorized;
+            applied.rows
+        }
         CoreSyncResourceKind::PiiRule => apply_pii_rule(&tx, operation)?,
         CoreSyncResourceKind::SttCorrection => apply_stt_correction(&tx, operation)?,
         CoreSyncResourceKind::TtsReadingRule => apply_tts_reading_rule(&tx, operation)?,
@@ -431,17 +491,52 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         upsert_resource_version(
             &tx,
             &operation.body.resource_type,
-            &operation.body.resource_id,
+            &version_id,
             &operation.body.hlc_timestamp,
         )?;
     }
+    // The outbox trusts its cached targets until the permission epoch moves, so a
+    // revocation from another node has to move it like a local one.
+    if rows > 0 {
+        use crate::db::repository as db;
+        let moved = match descriptor.kind {
+            CoreSyncResourceKind::OrgMembership | CoreSyncResourceKind::SyncExplicitShare => {
+                let org_id = field_string(operation, "org_id")?;
+                db::bump_sync_permission_epoch_with_conn(&tx, &org_id).map(|_| ())
+            }
+            CoreSyncResourceKind::NodeUserAssignment => {
+                db::bump_every_sync_permission_epoch_with_conn(&tx)
+            }
+            CoreSyncResourceKind::UserAccount
+                if account_rights(&tx, &operation.body.resource_id)? != rights_before =>
+            {
+                db::bump_every_sync_permission_epoch_with_conn(&tx)
+            }
+            _ => Ok(()),
+        };
+        moved.map_err(|e| store_error("sync permission epoch", e))?;
+    }
 
-    tx.commit()
-        .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    tx.commit().map_err(sql_error)?;
     // The writer lock goes before any post-commit hook: several of them read
     // the applied rows back, and on a pool without readers `read()` is the
     // writer mutex itself.
     drop(conn);
+
+    // A change of rights made on another node ends what this one has cached the
+    // way a local one does.
+    if rows > 0 {
+        match descriptor.kind {
+            CoreSyncResourceKind::OrgMembership => crate::services::org::repo::membership_changed(
+                &field_string(operation, "org_id")?,
+                &field_string(operation, "user_id")?,
+            ),
+            CoreSyncResourceKind::Role => {
+                crate::services::rbac::PermissionMatrix::global().invalidate_all()
+            }
+            _ => {}
+        }
+    }
 
     // A row that moves a partition to this node (a transfer) is acted on by the
     // replication manager's poll, which this wakes instead of leaving the row to
@@ -591,6 +686,21 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     Ok(rows)
 }
 
+/// What an account allows in every organization: whether it is active and an
+/// administrator's. `None` when there is no such account.
+fn account_rights(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: &str,
+) -> LedgerResult<Option<(bool, bool)>> {
+    tx.query_row(
+        "SELECT is_active, is_admin FROM user_accounts WHERE id = ?1",
+        [user_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
 /// True when the operation writes an account, role or membership row. The
 /// addon permission checker keeps the admin list and the per-member expansion
 /// of group grants in memory, so an applied one must refresh it the way the
@@ -623,43 +733,83 @@ pub(crate) fn incoming_hlc_wins(
     resource_id: &str,
     incoming: &HybridLogicalTimestamp,
 ) -> LedgerResult<bool> {
-    let existing: Option<(i64, i64, String)> = tx
-        .query_row(
-            "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
-             WHERE resource_type = ?1 AND resource_id = ?2",
-            rusqlite::params![resource_type, resource_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(sql_error)?;
-    match existing {
-        None => Ok(true),
-        Some((wall, logical, node)) => {
-            let current = HybridLogicalTimestamp {
-                wall_time_ms: wall,
-                logical: logical as u32,
-                node_id: node,
-            };
-            Ok(*incoming > current)
+    let current = stored_resource_version(tx, resource_type, resource_id).map_err(sql_error)?;
+    Ok(current.is_none_or(|current| *incoming > current))
+}
+
+pub(crate) fn stored_resource_version(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    resource_id: &str,
+) -> rusqlite::Result<Option<HybridLogicalTimestamp>> {
+    tx.query_row(
+        "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
+         WHERE resource_type = ?1 AND resource_id = ?2",
+        rusqlite::params![resource_type, resource_id],
+        |row| {
+            Ok(HybridLogicalTimestamp {
+                wall_time_ms: row.get(0)?,
+                logical: row.get::<_, i64>(1)? as u32,
+                node_id: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// Mints the stamp of a local write to a resource and records it as the
+/// resource's version. It is above the version stored, whatever this process's
+/// clock has seen of it: a process without the sync runtime (the CLI) has seen
+/// nothing, and every replica would refuse a write stamped below the last one.
+/// Nor does such a process know which node it is, and the operation goes out
+/// under the node's own id: the stamp takes it from the database.
+pub(crate) fn stamp_local_write(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    resource_id: &str,
+) -> rusqlite::Result<HybridLogicalTimestamp> {
+    let mut hlc = super::runtime::core_hlc_now();
+    if hlc.node_id == super::runtime::UNIDENTIFIED_NODE {
+        if let Some(node_id) = local_node_id(tx)? {
+            hlc.node_id = node_id;
         }
     }
+    // A write to a node's row may state the operator flag, which is ordered on
+    // a slot of its own.
+    let operator_slot = (resource_type
+        == super::core_registry::descriptor_for_kind(CoreSyncResourceKind::SyncNode).resource_type)
+        .then_some(OPERATOR_VERSION_RESOURCE_TYPE);
+    for slot in std::iter::once(resource_type).chain(operator_slot) {
+        if let Some(stored) = stored_resource_version(tx, slot, resource_id)? {
+            hlc = super::hlc::raised_above(hlc, &stored);
+        }
+    }
+    write_resource_version(tx, resource_type, resource_id, &hlc)?;
+    Ok(hlc)
 }
 
 /// Stamps a resource's position in the LWW order.
 ///
-/// The slot is meant to move FORWARD ONLY: it is what `is_newer_than_stored`
+/// The slot is meant to move FORWARD ONLY: it is what `incoming_hlc_wins`
 /// compares an incoming operation against, so a stamp that moves it backwards
 /// makes an already-rejected operation acceptable again. This function does not
-/// enforce that today - every caller happens to stamp a timestamp it just
-/// minted - and making it enforce the rule touches ~50 resource kinds at once,
-/// which is why it is a step of its own rather than a line here. Until then:
-/// stamp with the clock you just took, never with one you received.
+/// enforce it: stamp with the HLC of an operation that won, or with the one
+/// `stamp_local_write` minted.
 pub(crate) fn upsert_resource_version(
     tx: &rusqlite::Transaction<'_>,
     resource_type: &str,
     resource_id: &str,
     hlc: &HybridLogicalTimestamp,
 ) -> LedgerResult<()> {
+    write_resource_version(tx, resource_type, resource_id, hlc).map_err(sql_error)
+}
+
+pub(crate) fn write_resource_version(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    resource_id: &str,
+    hlc: &HybridLogicalTimestamp,
+) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
          VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -674,7 +824,6 @@ pub(crate) fn upsert_resource_version(
         ],
     )
     .map(|_| ())
-    .map_err(sql_error)
 }
 
 fn apply_shared_setting_secret(
@@ -823,7 +972,7 @@ fn apply_addon_instance(
                     &format!("DELETE FROM {table} WHERE addon_id = ?1"),
                     rusqlite::params![addon_id],
                 )
-                .ok();
+                .map_err(sql_error)?;
             }
             // The addon's materialized skill goes too (mirrors the local
             // uninstall cleanup). The origin also emits a core.skill Delete op,
@@ -833,9 +982,9 @@ fn apply_addon_instance(
                 "DELETE FROM skills WHERE source = 'addon' AND source_ref = ?1",
                 rusqlite::params![addon_id],
             )
-            .ok();
+            .map_err(sql_error)?;
             crate::db::repository::s3::s3_instance_forget_tx(tx, addon_id)
-                .map_err(|e| SyncLedgerError::Runtime(format!("s3 instance removal: {e:#}")))?;
+                .map_err(|e| store_error("s3 instance removal", e))?;
             tx.execute(
                 "DELETE FROM addons WHERE addon_id = ?1",
                 rusqlite::params![addon_id],
@@ -1698,14 +1847,13 @@ pub(crate) fn node_is_operator(
 /// mutation of that call site can be caught. `sync::runtime::init` records the
 /// same id in `settings` (`LOCAL_NODE_ID_SETTING`) precisely so this decision can
 /// be made from data every test can seed.
-fn local_node_id(tx: &rusqlite::Transaction<'_>) -> LedgerResult<Option<String>> {
+fn local_node_id(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<Option<String>> {
     tx.query_row(
         "SELECT value FROM settings WHERE key = ?1",
         rusqlite::params![crate::db::repository::LOCAL_NODE_ID_SETTING],
         |row| row.get::<_, String>(0),
     )
     .optional()
-    .map_err(sql_error)
 }
 
 /// How many nodes this registry currently counts as operators - the same
@@ -1863,7 +2011,7 @@ fn apply_sync_node(
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
     let changes_nothing = sync_node_operation_changes_nothing(tx, operation)?;
-    let local = local_node_id(tx)?;
+    let local = local_node_id(tx).map_err(sql_error)?;
     let scope = match authorize_sync_node_origin(tx, operation, local.as_deref()) {
         Ok(scope) => scope,
         // An operation that asks for exactly what the row already holds
@@ -2053,7 +2201,7 @@ fn apply_peer_node_row(
                         tx,
                         operation.body.resource_id.as_str(),
                     )
-                    .map_err(|error| SyncLedgerError::Runtime(format!("{error:#}")))?;
+                    .map_err(|e| store_error("removed node's accounts", e))?;
                 }
                 Ok(removed)
             }),
@@ -2089,10 +2237,28 @@ fn authorize_user_identity_key_origin(
     )))
 }
 
+/// Whether an update of a key revokes it. A writer that revokes says so with
+/// `status`, and one that does not leaves no time of revocation; an update that
+/// says both, or only half of one, is refused whatever the row holds.
+fn revokes_identity_key(operation: &SyncOperation) -> LedgerResult<bool> {
+    let status = optional_present_string(operation, "status")?;
+    let revoked_at = nullable_update_string(operation, "revoked_at")?;
+    match (status.as_deref(), revoked_at) {
+        (Some("revoked"), (false, _) | (true, Some(_))) => Ok(true),
+        (None, (false, _)) => Ok(false),
+        (Some(status), (true, None)) if status != "revoked" => Ok(false),
+        (status, (_, revoked_at)) => Err(SyncLedgerError::Runtime(format!(
+            "update of identity key '{}' contradicts itself: status {status:?}, \
+             revoked_at {revoked_at:?}",
+            operation.body.resource_id
+        ))),
+    }
+}
+
 fn apply_user_identity_key(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
-) -> LedgerResult<usize> {
+) -> LedgerResult<AppliedRow> {
     // A restatement of a key everybody already agrees on exercises no authority,
     // so it needs none - `reseed_core_state_from_current_rows` replays this whole
     // table after every baseline reset, from whichever node happens to reset.
@@ -2104,11 +2270,11 @@ fn apply_user_identity_key(
             std::slice::from_ref(&operation.body.resource_id),
             operation,
         )? {
-            return Ok(0);
+            return Ok(AppliedRow::REFUSED);
         }
         return Err(error);
     }
-    match operation.body.action {
+    let rows = match operation.body.action {
         ActionType::Insert => tx
             .execute(
                 "INSERT INTO user_identity_keys (key_id, user_id, key_type, public_key, purpose, status, revoked_at) \
@@ -2127,8 +2293,9 @@ fn apply_user_identity_key(
                 ],
             )
             .map_err(sql_error),
-        ActionType::Update => tx
-            .execute(
+        ActionType::Update => {
+            let revokes = revokes_identity_key(operation)?;
+            tx.execute(
                 "UPDATE user_identity_keys SET \
                  status = COALESCE(?2, status), revoked_at = CASE WHEN ?3 THEN ?4 ELSE revoked_at END \
                  WHERE key_id = ?1",
@@ -2140,14 +2307,19 @@ fn apply_user_identity_key(
                 ],
             )
             .map_err(sql_error)
-            .and_then(require_existing(operation)),
+            .and_then(require_existing_unless(revokes, operation))
+        }
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM user_identity_keys WHERE key_id = ?1",
                 rusqlite::params![operation.body.resource_id],
             )
             .map_err(sql_error),
-    }
+    }?;
+    Ok(AppliedRow {
+        rows,
+        authorized: true,
+    })
 }
 
 /// Provenance gate for `node_user_assignments`.
@@ -2205,7 +2377,10 @@ fn apply_node_user_assignment(
                 ],
             )
             .map_err(sql_error)
-            .and_then(require_existing(operation)),
+            .and_then(require_existing_unless(
+                optional_present_string(operation, "valid_until")?.is_some(),
+                operation,
+            )),
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM node_user_assignments WHERE node_id = ?1 AND user_id = ?2 AND assignment_mode = ?3",
@@ -2367,8 +2542,14 @@ fn apply_flow_model_binding(
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
     let id = &operation.body.resource_id;
+    // An update that states the whole row puts it back where an older deletion
+    // has removed it, and waits for nothing but the flow.
+    let states_whole_row = operation.body.action == ActionType::Insert
+        || ["flow_id", "model_pattern", "priority"]
+            .iter()
+            .all(|field| operation.body.changed_fields.contains_key(*field));
     match operation.body.action {
-        ActionType::Insert => tx
+        ActionType::Insert | ActionType::Update if states_whole_row => tx
             .execute(
                 "INSERT INTO flow_model_bindings (id, flow_id, model_pattern, priority) \
                  VALUES (?1, ?2, ?3, ?4) \
@@ -2382,7 +2563,7 @@ fn apply_flow_model_binding(
                 ],
             )
             .map_err(sql_error),
-        ActionType::Update => tx
+        ActionType::Insert | ActionType::Update => tx
             .execute(
                 "UPDATE flow_model_bindings SET flow_id = COALESCE(?2, flow_id), \
                  model_pattern = COALESCE(?3, model_pattern), priority = COALESCE(?4, priority) \
@@ -2849,7 +3030,10 @@ fn apply_sync_explicit_share(
                 ],
             )
             .map_err(sql_error)
-            .and_then(require_existing(operation)),
+            .and_then(require_existing_unless(
+                optional_present_string(operation, "revoked_at")?.is_some(),
+                operation,
+            )),
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM sync_explicit_shares \
@@ -2884,9 +3068,9 @@ fn apply_sync_explicit_share(
 fn apply_flow_version(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
-) -> LedgerResult<usize> {
+) -> LedgerResult<AppliedRow> {
     let id = &operation.body.resource_id;
-    match operation.body.action {
+    let rows = match operation.body.action {
         ActionType::Insert | ActionType::Update => {
             let flow_id = field_string(operation, "flow_id")?;
             let flow_exists: bool = tx
@@ -2947,14 +3131,20 @@ fn apply_flow_version(
         }
         // A factory row (`<flow id>-factory`) is seeded by every node for
         // itself and compared with by its seed; a peer's delete (a prune by a
-        // build that did not spare it) never removes it.
+        // build that did not spare it) never removes it, and earns no place in
+        // the order of the row it was refused for.
+        ActionType::Delete if id.ends_with("-factory") => return Ok(AppliedRow::REFUSED),
         ActionType::Delete => tx
             .execute(
-                "DELETE FROM flow_versions WHERE id = ?1 AND id <> flow_id || '-factory'",
+                "DELETE FROM flow_versions WHERE id = ?1",
                 rusqlite::params![id],
             )
             .map_err(sql_error),
-    }
+    }?;
+    Ok(AppliedRow {
+        rows,
+        authorized: true,
+    })
 }
 
 /// Apply a replicated PII redaction rule. Insert/Update are full-row upserts
@@ -3747,12 +3937,20 @@ fn apply_model_pricing(
     }
 }
 
-/// Outcome of applying an alias operation. `authorized` is false when the
-/// operation was refused because the alias is local to this node, so a refused
-/// write does not advance the alias's position in the LWW order.
-struct AppliedModelAlias {
+/// Outcome of applying an operation its author may have no title to.
+/// `authorized` is false when it was refused for that, so a refused write does
+/// not advance the row's position in the LWW order.
+#[derive(Debug)]
+struct AppliedRow {
     rows: usize,
     authorized: bool,
+}
+
+impl AppliedRow {
+    const REFUSED: Self = Self {
+        rows: 0,
+        authorized: false,
+    };
 }
 
 /// Aliases are keyed by name; the local integer `id` is kept on conflict
@@ -3764,22 +3962,17 @@ struct AppliedModelAlias {
 fn apply_model_alias(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
-) -> LedgerResult<AppliedModelAlias> {
+) -> LedgerResult<AppliedRow> {
     let alias = &operation.body.resource_id;
-    let refused = AppliedModelAlias {
-        rows: 0,
-        authorized: false,
-    };
     if alias.trim().is_empty() {
-        return Ok(refused);
+        return Ok(AppliedRow::REFUSED);
     }
-    let replicates = crate::db::repository::model_alias_replicates(tx, alias).map_err(|e| {
-        SyncLedgerError::Runtime(e.to_string())
-    })?;
+    let replicates = crate::db::repository::model_alias_replicates(tx, alias)
+        .map_err(|e| store_error("model alias owner", e))?;
     match operation.body.action {
         ActionType::Insert | ActionType::Update => {
             if !replicates {
-                return Ok(refused);
+                return Ok(AppliedRow::REFUSED);
             }
             let rows = tx
                 .execute(
@@ -3798,14 +3991,14 @@ fn apply_model_alias(
                     ],
                 )
                 .map_err(sql_error)?;
-            Ok(AppliedModelAlias {
+            Ok(AppliedRow {
                 rows,
                 authorized: true,
             })
         }
         ActionType::Delete => {
             if !replicates || crate::db::seed::is_platform_seeded_alias(alias) {
-                return Ok(refused);
+                return Ok(AppliedRow::REFUSED);
             }
             let rows = tx
                 .execute(
@@ -3813,7 +4006,7 @@ fn apply_model_alias(
                     rusqlite::params![alias],
                 )
                 .map_err(sql_error)?;
-            Ok(AppliedModelAlias {
+            Ok(AppliedRow {
                 rows,
                 authorized: true,
             })
@@ -5284,7 +5477,7 @@ fn apply_s3_bucket(
         ActionType::Delete => s3_bucket_unregister_tx(tx, &row),
     }
     .map(Some)
-    .map_err(|e| SyncLedgerError::Runtime(format!("s3_bucket apply: {e:#}")))
+    .map_err(|e| store_error("s3_bucket apply", e))
 }
 
 /// Materializes a replicated `core.s3_access_key` op into `s3_access_keys`
@@ -5320,8 +5513,7 @@ fn apply_s3_access_key(
         ));
     }
     let delete = operation.body.action == ActionType::Delete;
-    s3_key_apply_tx(tx, &row, delete, newest)
-        .map_err(|e| SyncLedgerError::Runtime(format!("s3_access_key apply: {e:#}")))
+    s3_key_apply_tx(tx, &row, delete, newest).map_err(|e| store_error("s3_access_key apply", e))
 }
 
 /// Materializes a replicated `core.bus_schema_subject` op into
@@ -5379,7 +5571,7 @@ fn apply_bus_schema_subject(
                     &row.subject,
                     row.generation,
                 )
-                .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+                .map_err(|e| store_error("bus_schema_subject tombstone", e))?;
             }
             tx.execute(
                 "INSERT INTO bus_schema_subjects \
@@ -5428,7 +5620,7 @@ fn apply_bus_schema_subject(
                 &row.subject,
                 removed,
             )
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+            .map_err(|e| store_error("bus_schema_subject tombstone", e))?;
             tx.execute(
                 "DELETE FROM bus_schema_subjects WHERE instance_id = ?1 AND org_id = ?2 \
                  AND subject = ?3",
@@ -5611,7 +5803,7 @@ fn bus_schema_subject_op_wins(
         &row.org_id,
         &row.subject,
     )
-    .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    .map_err(|e| store_error("bus_schema_subject tombstone", e))?;
     match deleted {
         Some(deleted) if deleted != 0 && incoming != 0 => Ok(incoming > deleted),
         _ => hlc_wins(),
@@ -5726,7 +5918,7 @@ fn apply_bus_schema_version(
                         &row.org_id,
                         &row.subject,
                     )
-                    .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+                    .map_err(|e| store_error("bus_schema_subject tombstone", e))?;
                     if matches!(deleted, Some(d) if d != 0 && incoming != 0 && incoming <= d) {
                         return Ok(0);
                     }
@@ -6063,6 +6255,22 @@ fn require_existing(operation: &SyncOperation) -> impl FnOnce(usize) -> LedgerRe
             )))
         } else {
             Ok(rows)
+        }
+    }
+}
+
+/// [`require_existing`] for the update of a grant. One that `revokes` it does not
+/// wait for the row: its version alone refuses the older insert, while waiting
+/// would let that insert take effect once the update ran out of tries.
+fn require_existing_unless(
+    revokes: bool,
+    operation: &SyncOperation,
+) -> impl FnOnce(usize) -> LedgerResult<usize> + '_ {
+    move |rows| {
+        if revokes {
+            Ok(rows)
+        } else {
+            require_existing(operation)(rows)
         }
     }
 }
@@ -6599,7 +6807,7 @@ fn apply_agent_runtime_engine(
     // own `claude-code` is installed, and the matrix would show an install this
     // machine never made - the operator would then route work to a node with no
     // binary. Terminal, not deferred: no later state makes this operation legal.
-    if local_node_id(tx)?.as_deref() == Some(node_id.as_str())
+    if local_node_id(tx).map_err(sql_error)?.as_deref() == Some(node_id.as_str())
         && operation.body.actor_node_id != node_id
     {
         return Err(SyncLedgerError::Runtime(format!(
@@ -6941,7 +7149,24 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> SyncLedgerError {
     ) {
         return SyncLedgerError::DeferredOrdering(error.to_string());
     }
-    SyncLedgerError::Runtime(error.to_string())
+    ledger_error(store_outage(&error), error.to_string())
+}
+
+/// [`sql_error`] for a storage helper that answers with `anyhow`: the SQLite
+/// error is found in its chain.
+pub(crate) fn store_error(step: &str, error: anyhow::Error) -> SyncLedgerError {
+    let outage = error
+        .chain()
+        .find_map(|cause| store_outage(cause.downcast_ref::<rusqlite::Error>()?));
+    ledger_error(outage, format!("{step}: {error:#}"))
+}
+
+fn ledger_error(outage: Option<StoreOutage>, message: String) -> SyncLedgerError {
+    match outage {
+        Some(StoreOutage::Busy) => SyncLedgerError::StoreBusy(message),
+        Some(StoreOutage::Failing) => SyncLedgerError::StoreFailing(message),
+        None => SyncLedgerError::Runtime(message),
+    }
 }
 
 #[cfg(test)]
@@ -7369,7 +7594,8 @@ mod tests {
         let factory_id = format!("{ingest_id}-factory");
         let mut prune = flow_version_operation(&factory_id, ingest_id, 1);
         prune.body.action = ActionType::Delete;
-        apply_flow_version(&tx, &prune).unwrap();
+        let pruned = apply_flow_version(&tx, &prune).unwrap();
+        assert!(!pruned.authorized, "a refused delete takes no place in the order of the row");
         let kept: i64 = tx
             .query_row("SELECT COUNT(*) FROM flow_versions WHERE id = ?1", [&factory_id], |r| r.get(0))
             .unwrap();
@@ -7468,7 +7694,9 @@ mod tests {
         );
 
         assert_eq!(
-            apply_user_identity_key(&tx, &key_op("node-op", "real")).unwrap(),
+            apply_user_identity_key(&tx, &key_op("node-op", "real"))
+                .unwrap()
+                .rows,
             1
         );
         let stored: String = tx
@@ -7495,11 +7723,11 @@ mod tests {
         assert_eq!(unchanged, "real");
 
         // And a restatement of the key everybody agrees on is ignored, not
-        // refused: the reseed replays this table from whichever node resets.
-        assert_eq!(
-            apply_user_identity_key(&tx, &key_op("node-plain", "real")).unwrap(),
-            0
-        );
+        // refused: the reseed replays this table from whichever node resets. It
+        // takes no place in the order either, or its fresh timestamp would turn
+        // an operator's slightly older revocation away.
+        let restated = apply_user_identity_key(&tx, &key_op("node-plain", "real")).unwrap();
+        assert_eq!((restated.rows, restated.authorized), (0, false));
     }
 
     /// The provenance rule of `apply_sync_node`, all four ways through it: a
@@ -9550,6 +9778,56 @@ mod tests {
         .unwrap();
         let refused = conn.execute("INSERT INTO t VALUES ('api_key')", []).unwrap_err();
         assert!(matches!(sql_error(refused), SyncLedgerError::Runtime(_)));
+    }
+
+    /// The storage helpers of other modules answer with `anyhow`: an outage in
+    /// their chain must not turn into the text of a terminal error.
+    #[test]
+    fn an_outage_behind_a_storage_helper_stays_an_outage() {
+        let failed = |code| {
+            let sqlite = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            store_error("apply", anyhow::Error::from(sqlite).context("upsert"))
+        };
+        assert!(matches!(
+            failed(rusqlite::ffi::SQLITE_BUSY),
+            SyncLedgerError::StoreBusy(_)
+        ));
+        assert!(matches!(
+            failed(rusqlite::ffi::SQLITE_FULL),
+            SyncLedgerError::StoreFailing(_)
+        ));
+        assert!(matches!(
+            failed(rusqlite::ffi::SQLITE_CONSTRAINT),
+            SyncLedgerError::Runtime(_)
+        ));
+
+        // The helpers themselves: each used to hand over a text or nothing.
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let mut conn = db.write().unwrap();
+        conn.pragma_update(None, "query_only", true).unwrap();
+        let tx = conn.transaction().unwrap();
+        let refused = crate::provider_accounts::repository::forget_node_tx(&tx, "n").unwrap_err();
+        assert!(matches!(
+            store_error("removed node's accounts", refused),
+            SyncLedgerError::StoreFailing(_)
+        ));
+        drop(tx);
+        conn.pragma_update(None, "query_only", false).unwrap();
+        conn.execute_batch("DROP TABLE vm_access_decisions; DROP TABLE vm_access_requests")
+            .unwrap();
+        assert!(crate::tentavm::access::load(&conn, "i", "o", "r").is_err());
+        conn.execute_batch("DROP TABLE addon_visibility").unwrap();
+        let tx = conn.transaction().unwrap();
+        let uninstall = bus_operation(
+            DEFAULT_ORG_ID,
+            "core.addon_instance",
+            "w11-addon",
+            "addons",
+            "addon_id",
+            ActionType::Delete,
+            BTreeMap::new(),
+        );
+        assert!(apply_addon_instance(&tx, &uninstall).is_err());
     }
 
     /// A key deleted on one node takes its own field-policy rules with it on

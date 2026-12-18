@@ -4350,8 +4350,6 @@ fn spawn_permission_backfill() {
     });
 }
 
-static SYNC_MAINTENANCE_RUNNING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 /// Wall-clock ms of the last retention pass; 0 = none yet in this process.
 static SYNC_RETENTION_LAST_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Minimum spacing of two retention passes. Each pass does bounded work, so a
@@ -4366,13 +4364,11 @@ const SCHEMA_REOPEN_DRAIN_LIMIT: usize = 1000;
 /// time.
 fn spawn_sync_maintenance() {
     use std::sync::atomic::Ordering;
-    if SYNC_MAINTENANCE_RUNNING
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
+    let Some(running) = crate::sync::runtime::begin_maintenance() else {
         return;
-    }
-    tokio::task::spawn_blocking(|| {
+    };
+    tokio::task::spawn_blocking(move || {
+        let _running = running;
         if let Err(e) =
             crate::sync::runtime::apply_reopened_schema_writes(SCHEMA_REOPEN_DRAIN_LIMIT)
         {
@@ -4385,7 +4381,6 @@ fn spawn_sync_maintenance() {
                 warn!("sync repair: retention pass failed: {}", e);
             }
         }
-        SYNC_MAINTENANCE_RUNNING.store(false, Ordering::Release);
     });
 }
 

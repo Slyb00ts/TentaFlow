@@ -1,9 +1,9 @@
 // =============================================================================
 // File: dispatch/ui_channel.rs
 // Browser side of the addon UI channel. A `UiChannelCbor` frame (PanelOpen,
-// PanelClose, PanelReady, Action) is taken off the socket before the generic
-// dispatcher, checked against the connection's UI session and handed to the
-// panel's execution lane. Every answer - shell, slots, state, ActionAck,
+// PanelClose, PanelReady, Action, ServerCall) bypasses the generic dispatcher.
+// It is checked against the connection's UI session and handed to the panel's
+// execution lane. Every answer - shell, slots, state, ActionAck, ServerReply,
 // PanelError - goes back only through the connection's ordered UI outbox.
 // Example:
 //   ui_channel::handle_ui_frame(&state, ui_lanes::global(), &caller, intent, &cbor)?;
@@ -15,7 +15,9 @@ use std::time::Instant;
 use minicbor::Decode;
 use tentaflow_protocol::ProtocolError;
 use tentaflow_sdk_spec::protocol::control::CborMap;
-use tentaflow_sdk_spec::protocol::ui::action::{Action, ActionAck, ActionStatus};
+use tentaflow_sdk_spec::protocol::ui::action::{
+    Action, ActionAck, ActionStatus, ServerCall, ServerReply,
+};
 use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
 use tentaflow_sdk_spec::protocol::ui::panel::{PanelError, PanelOpen, PanelReady};
 use tentaflow_sdk_spec::protocol::value::Value as SpecValue;
@@ -27,7 +29,7 @@ use super::state::AppState;
 use super::ui_lanes::{self, LaneJob, LaneKey, Rejection, UiLanes};
 use crate::addon::ui_session::{
     is_host_reserved_param, session_sees_addon, EnqueueOutcome, LaneTicket, OutboxItem,
-    SessionError, SessionRegistry, UiCallKind, UiCallStamp, HOST_COMPLETION_PARAM,
+    SessionError, SessionRegistry, SupersedeKey, UiCallKind, UiCallStamp, HOST_COMPLETION_PARAM,
 };
 use crate::addon::ui_stream::StreamCompletion;
 use crate::addon::{AddonUnloaded, CallDeadlineExceeded, RuntimeState, PANEL_OPEN_SWAP_WAIT};
@@ -116,12 +118,9 @@ pub(crate) fn handle_ui_frame(
             Ok(())
         }
         UiPayload::Action(action) => submit_action(state, lanes, caller, intent, action),
-        // No addon has a client module before Core serves them, so no page
-        // has a server function to call.
-        UiPayload::ServerCall(call) => Err(ProtocolError::bad_request(format!(
-            "ServerCall {} refused: addon {} declares no server functions",
-            call.name, call.addon_id
-        ))),
+        UiPayload::ServerCall(call) => {
+            run_blocking(|| submit_server_call(state, lanes, caller, intent, call))
+        }
         other => Err(ProtocolError::bad_request(format!(
             "tag 0x{:04X} is addon->frontend only and cannot be sent from the browser",
             other.tag().as_u16()
@@ -364,7 +363,7 @@ fn open_admitted_panel(
         intent,
         kind: UiCallKind::PanelOpen,
         lane: ActionLane::Serial,
-        action_id: None,
+        supersede_key: None,
         ticket: Arc::clone(&ticket),
     };
     let key = LaneKey {
@@ -380,7 +379,7 @@ fn open_admitted_panel(
         key,
         LaneJob {
             connection_id,
-            action_id: None,
+            supersede_key: None,
             lane: ActionLane::Serial,
             host_only: false,
             ticket,
@@ -687,8 +686,14 @@ fn rejection_for(error: &SessionError) -> ActionStatus {
 /// Whether the browser names the completion action of a live job or stream
 /// binding of its user's panel. Core alone runs a completion; an addon that
 /// declared the same id in a later slot must not let the page call it.
-fn is_live_completion(registry: &SessionRegistry, user_id: &str, action: &Action) -> bool {
+fn is_live_completion(
+    registry: &SessionRegistry,
+    org_id: &str,
+    user_id: &str,
+    action: &Action,
+) -> bool {
     registry.completions().is_live(
+        org_id,
         &action.addon_id,
         user_id,
         &action.panel_id,
@@ -721,6 +726,120 @@ fn push_ack(
         },
         Some(intent),
     );
+}
+
+fn lane_rejection(why: Rejection) -> ActionStatus {
+    match why {
+        Rejection::Superseded => {
+            rejected(ErrorCode::ActionSuperseded, "superseded by a newer call")
+        }
+        Rejection::RateLimited => ActionStatus::RateLimited {
+            retry_after_ms: RATE_LIMIT_RETRY_MS,
+        },
+        Rejection::Expired => {
+            rejected(ErrorCode::QueueWaitExpired, "call waited too long to start")
+        }
+        Rejection::Unavailable => ActionStatus::Error {
+            error_code: ErrorCode::InternalError.as_u16(),
+            message: "call could not run".to_owned(),
+        },
+    }
+}
+
+fn submit_server_call(
+    state: &Arc<AppState>,
+    lanes: &Arc<UiLanes>,
+    caller: &UiCaller,
+    intent: u64,
+    call: ServerCall,
+) -> Result<(), ProtocolError> {
+    use crate::addon::server_call::Rpc;
+
+    let connection_id = caller.connection_id;
+    if state.ui_sessions.get(connection_id).is_none() {
+        return Err(ProtocolError::bad_request(
+            "no UI session on this connection",
+        ));
+    }
+    let call = Arc::new(call);
+    let sessions = Arc::clone(&state.ui_sessions);
+    let answer = {
+        let call = Arc::clone(&call);
+        move |result: Result<Vec<u8>, ActionStatus>| {
+            let (status, result) = match result {
+                Ok(bytes) => (ActionStatus::Ok, Some(bytes)),
+                Err(status) => (status, None),
+            };
+            push(
+                &sessions,
+                connection_id,
+                OutboxItem {
+                    payload: UiPayload::ServerReply(ServerReply {
+                        addon_id: call.addon_id.clone(),
+                        panel_id: call.panel_id.clone(),
+                        panel_epoch: call.panel_epoch,
+                        name: call.name.clone(),
+                        status,
+                        result,
+                    }),
+                    correlation_id: Some(intent),
+                    basis_seq: Some(intent),
+                },
+                Some(intent),
+            );
+        }
+    };
+    let (Some(manager), Some(org)) = (state.addon_manager.clone(), caller.org_id.as_deref()) else {
+        answer(Err(rejected(
+            ErrorCode::CapabilityNotGranted,
+            "server function unavailable",
+        )));
+        return Ok(());
+    };
+    let rpc = match Rpc::admit(
+        &manager,
+        &state.ui_sessions,
+        connection_id,
+        &caller.user_id,
+        org,
+        intent,
+        Arc::clone(&call),
+    ) {
+        Ok(rpc) => rpc,
+        Err(status) => {
+            answer(Err(status));
+            return Ok(());
+        }
+    };
+    let registry = Arc::clone(&state.ui_sessions);
+    let reject = answer.clone();
+    lanes.submit(
+        LaneKey {
+            addon_id: call.addon_id.clone(),
+            user_id: caller.user_id.clone(),
+            panel_id: call.panel_id.clone(),
+        },
+        LaneJob {
+            connection_id,
+            supersede_key: rpc.stamp.supersede_key.clone(),
+            lane: rpc.stamp.lane,
+            host_only: false,
+            ticket: Arc::clone(&rpc.stamp.ticket),
+            run: Box::new(move || {
+                let started = Instant::now();
+                let result = rpc.run(&manager, &registry);
+                ui_lanes::record_handler_duration(
+                    "ui_server_call",
+                    &call.addon_id,
+                    &call.name,
+                    started.elapsed(),
+                );
+                answer(result);
+            }),
+            reject: Box::new(move |why| reject(Err(lane_rejection(why)))),
+        },
+    );
+    Ok(())
 }
 
 fn submit_action(
@@ -779,7 +898,7 @@ fn submit_action(
             return Ok(());
         }
     };
-    if is_live_completion(&state.ui_sessions, &caller.user_id, &action) {
+    if is_live_completion(&state.ui_sessions, &caller_org, &caller.user_id, &action) {
         tracing::debug!(addon = %action.addon_id, action = %action.action_id, "UI action refused: host-only completion");
         push_ack(
             &state.ui_sessions,
@@ -803,7 +922,7 @@ fn submit_action(
         intent,
         kind: UiCallKind::Action,
         lane,
-        action_id: Some(action.action_id.clone()),
+        supersede_key: Some(SupersedeKey::Action(action.action_id.clone())),
         ticket: Arc::clone(&ticket),
     };
     let key = LaneKey {
@@ -820,27 +939,13 @@ fn submit_action(
         key,
         LaneJob {
             connection_id,
-            action_id: Some(action.action_id.clone()),
+            supersede_key: Some(SupersedeKey::Action(action.action_id.clone())),
             lane,
             host_only: false,
             ticket,
             run: Box::new(move || run_action(&run_state, &user_id, &run_action_msg, stamp)),
             reject: Box::new(move |why| {
-                let status = match why {
-                    Rejection::Superseded => {
-                        rejected(ErrorCode::ActionSuperseded, "superseded by a newer call")
-                    }
-                    Rejection::RateLimited => ActionStatus::RateLimited {
-                        retry_after_ms: RATE_LIMIT_RETRY_MS,
-                    },
-                    Rejection::Expired => {
-                        rejected(ErrorCode::QueueWaitExpired, "action waited too long to start")
-                    }
-                    Rejection::Unavailable => ActionStatus::Error {
-                        error_code: ErrorCode::InternalError.as_u16(),
-                        message: "action could not run".to_owned(),
-                    },
-                };
+                let status = lane_rejection(why);
                 push_ack(
                     &reject_state.ui_sessions,
                     connection_id,
@@ -921,7 +1026,7 @@ fn run_action(state: &AppState, user_id: &str, action: &Action, stamp: UiCallSta
     }
     // A job or stream started while this call waited in the lane may have
     // made its id a completion since it was admitted.
-    if is_live_completion(registry, user_id, action) {
+    if is_live_completion(registry, &stamp.org_id, user_id, action) {
         push_ack(
             registry,
             connection_id,
@@ -1053,7 +1158,7 @@ fn submit_stream_completion(state: &Arc<AppState>, lanes: &Arc<UiLanes>, done: S
         key,
         LaneJob {
             connection_id: done.connection_id,
-            action_id: Some(done.action_id.clone()),
+            supersede_key: Some(SupersedeKey::Action(done.action_id.clone())),
             lane: COMPLETION_LANE,
             // Reserved room: a lane full of browser calls must not drop it.
             host_only: true,
@@ -1094,7 +1199,7 @@ fn completion_stamp(
         intent: done.binding_intent.max(session.last_completed_intent()),
         kind: UiCallKind::StreamCompletion,
         lane: COMPLETION_LANE,
-        action_id: Some(done.action_id.clone()),
+        supersede_key: Some(SupersedeKey::Action(done.action_id.clone())),
         ticket,
     };
     Some((stamp, connection.user_id.clone()))
@@ -1642,7 +1747,7 @@ mod tests {
             intent: 31,
             kind: UiCallKind::Action,
             lane: ActionLane::Serial,
-            action_id: Some("save".into()),
+            supersede_key: Some(SupersedeKey::Action("save".into())),
             ticket: LaneTicket::new(),
         };
         // What the handler renders while it runs ...
@@ -1916,7 +2021,7 @@ mod tests {
                 intent: 1,
                 kind: UiCallKind::PanelOpen,
                 lane: ActionLane::Serial,
-                action_id: None,
+                supersede_key: None,
                 ticket: LaneTicket::new(),
             };
 
@@ -1963,7 +2068,7 @@ mod tests {
                 intent: 1,
                 kind: UiCallKind::PanelOpen,
                 lane: ActionLane::Serial,
-                action_id: None,
+                supersede_key: None,
                 ticket: LaneTicket::new(),
             };
 
@@ -2013,7 +2118,7 @@ mod tests {
                 intent: 1,
                 kind: UiCallKind::Action,
                 lane: ActionLane::Serial,
-                action_id: Some("quick".into()),
+                supersede_key: Some(SupersedeKey::Action("quick".into())),
                 ticket,
             };
             let quick = match minicbor::decode::<UiPayload>(&action(epoch, "quick")) {
@@ -2106,7 +2211,7 @@ mod tests {
             state
                 .ui_sessions
                 .completions()
-                .claim("contacts", "user-1", "main", "search_done");
+                .claim(crate::services::org::DEFAULT_ORG_ID, "contacts", "user-1", "main", "search_done");
 
         handle_ui_frame(&state, &lanes, &caller, 82, &action(epoch, "search_done")).unwrap();
         let env = drain(&outbox).pop().unwrap();
@@ -2124,7 +2229,7 @@ mod tests {
             state
                 .ui_sessions
                 .completions()
-                .claim("contacts", "user-2", "main", "search_done");
+                .claim(crate::services::org::DEFAULT_ORG_ID, "contacts", "user-2", "main", "search_done");
         handle_ui_frame(&state, &lanes, &caller, 83, &action(epoch, "search_done")).unwrap();
         let env = next(&outbox).await;
         assert_eq!(env.correlation_id, Some(83));
@@ -2133,6 +2238,498 @@ mod tests {
             "{:?}",
             ack_status(&env)
         );
+    }
+
+    type RpcTab = (UiCaller, u64, Arc<UiOutbox>);
+
+    struct RpcFixture {
+        state: Arc<AppState>,
+        lanes: Arc<UiLanes>,
+        now: i64,
+    }
+
+    impl RpcFixture {
+        fn call(&self, epoch: u64, arg: u8) -> ServerCall {
+            use tentaflow_sdk_spec::protocol::ids::IdempotencyKey;
+            let mut key = [arg; 16];
+            key[..8].copy_from_slice(&self.now.to_be_bytes());
+            ServerCall {
+                addon_id: "server".into(),
+                panel_id: "main".into(),
+                panel_epoch: epoch,
+                name: "save".into(),
+                args: vec![arg],
+                idempotency_key: Some(IdempotencyKey::from_bytes(key)),
+                user_gesture: false,
+            }
+        }
+
+        fn admit(
+            &self,
+            tab: &RpcTab,
+            intent: u64,
+            arg: u8,
+        ) -> Result<crate::addon::server_call::Rpc, ActionStatus> {
+            crate::addon::server_call::Rpc::admit(
+                self.state.addon_manager.as_ref().unwrap(),
+                &self.state.ui_sessions,
+                tab.0.connection_id,
+                &tab.0.user_id,
+                tab.0.org_id.as_deref().unwrap(),
+                intent,
+                Arc::new(self.call(tab.1, arg)),
+            )
+        }
+
+        fn send(&self, tab: &RpcTab, intent: u64, arg: u8) -> ServerReply {
+            let bytes = encode(&UiPayload::ServerCall(self.call(tab.1, arg)));
+            handle_ui_frame(&self.state, &self.lanes, &tab.0, intent, &bytes).unwrap();
+            let env = tokio::runtime::Handle::current().block_on(next(&tab.2));
+            assert_eq!(env.correlation_id, Some(intent));
+            let UiPayload::ServerReply(reply) = env.payload else {
+                panic!("missing reply")
+            };
+            assert_eq!(reply.result.is_some(), reply.status == ActionStatus::Ok);
+            reply
+        }
+    }
+
+    fn with_server_rpc(test: impl FnOnce(&RpcFixture, &RpcTab, &RpcTab)) {
+        use crate::addon::{bundled, AddonManager};
+        use crate::services::org::DEFAULT_ORG_ID;
+
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let mut state = AppState::for_test();
+            let package = bundled::local_packages()
+                .iter()
+                .find(|p| p.addon.id == "server")
+                .unwrap();
+            let dir = bundled::package_dir("server", "1.0.0");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("addon.wasm"), package.addon.wasm_bytes).unwrap();
+            let db = state.db.clone();
+            let user = crate::db::repository::create_user_account(
+                &db,
+                "rpc",
+                "hash",
+                "RPC",
+                "rpc@example.org",
+            )
+            .unwrap();
+            {
+                let w = db.write().unwrap();
+                w.execute(
+                    "INSERT INTO org_memberships (org_id,user_id,role_id,granted_at,granted_by)
+                    VALUES ('org-default',?1,'role-org-admin','now','system')",
+                    [&user],
+                )
+                .unwrap();
+                w.execute("INSERT INTO addons (addon_id,name,version,package_id,package_version,manifest_json,is_enabled,installed_bundle_hash)
+                    VALUES ('server','Server','1.0.0','server','1.0.0',?1,1,?2)",
+                    rusqlite::params![package.addon.manifest_toml,package.hash]).unwrap();
+                w.execute(
+                    "INSERT INTO addon_permission_defaults (addon_id,permission_id,grant_mode)
+                    VALUES ('server','ui','allow')",
+                    [],
+                )
+                .unwrap();
+            }
+            let manager = Arc::new(
+                AddonManager::new(
+                    db.clone(),
+                    Arc::new(crate::crypto::SettingsCipher::new(&[0; 32])),
+                )
+                .unwrap(),
+            );
+            let shared = Arc::get_mut(&mut state).unwrap();
+            shared.addon_manager = Some(manager.clone());
+            shared.ui_sessions = crate::addon::ui_session::global_registry().unwrap().clone();
+            let lanes = Arc::new(UiLanes::default());
+            let login = uuid::Uuid::new_v4();
+            let tab = |locale: &str| {
+                let id = uuid::Uuid::new_v4().as_u64_pair().0;
+                let outbox =
+                    state
+                        .ui_sessions
+                        .register(id, &user, false, SessionRegistry::test_org());
+                let connection = state.ui_sessions.get(id).unwrap();
+                connection.login.set(login).ok().unwrap();
+                let epoch = state.ui_sessions.open_panel(id, "server", "main").unwrap();
+                let mut session = connection.lock();
+                session.get_panel_mut("server", "main").unwrap().locale = Some(locale.into());
+                session
+                    .register_shell(
+                        "server",
+                        "main",
+                        epoch,
+                        HashSet::new(),
+                        HashMap::new(),
+                        vec![],
+                        vec![],
+                    )
+                    .unwrap();
+                assert!(session.commit_shells());
+                (
+                    UiCaller {
+                        connection_id: id,
+                        user_id: user.clone(),
+                        org_id: Some(DEFAULT_ORG_ID.into()),
+                        is_admin: false,
+                    },
+                    epoch,
+                    outbox,
+                )
+            };
+            let first = tab("pl");
+            let second = tab("en");
+            let now = chrono::Utc::now().timestamp_millis();
+            let rpc = RpcFixture { state, lanes, now };
+            test(&rpc, &first, &second);
+            rpc.state.ui_sessions.remove(first.0.connection_id);
+            rpc.state.ui_sessions.remove(second.0.connection_id);
+        });
+    }
+
+    #[test]
+    fn server_rpc_rechecks_approval_and_authenticates_replay_on_a_pooled_worker() {
+        use tentaflow_sdk_spec::protocol::ui::{
+            client_abi::{CallContext, CallContextKind},
+            client_module::ServerFnResult,
+        };
+
+        with_server_rpc(|rpc, first, second| {
+            let state = &rpc.state;
+            let db = &state.db;
+            let user = &first.0.user_id;
+            let manager = state.addon_manager.as_ref().unwrap();
+            let package = crate::addon::bundled::client_code_admitted(db, "server")
+                .unwrap()
+                .unwrap();
+            let saved = rpc.send(first, 1, 0);
+            assert_eq!(saved.status, ActionStatus::Ok);
+            let result: ServerFnResult<CallContext, u8> =
+                minicbor::decode(saved.result.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                result,
+                ServerFnResult::Ok(CallContext {
+                    user_id: user.clone(),
+                    panel_id: "main".into(),
+                    panel_epoch: first.1,
+                    locale: Some("pl".into()),
+                    kind: CallContextKind::ServerCall
+                })
+            );
+            assert_eq!(rpc.send(second, 2, 0).result, saved.result);
+            assert_eq!(rpc.send(second, 3, 1).status, ActionStatus::Ok);
+            assert!(
+                matches!(rpc.send(first,4,1).status,ActionStatus::Rejected {error_code,..}
+                if error_code == ErrorCode::PermissionDenied.as_u16())
+            );
+            let denied: String = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT error_message FROM audit_log WHERE action='server.replay'
+                 AND result='error' AND resource_id='ui.main.save'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(denied, ErrorCode::PermissionDenied.as_u16().to_string());
+            let queued = rpc.admit(first, 5, 0).unwrap();
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET installed_bundle_hash='' WHERE addon_id='server'",
+                    [],
+                )
+                .unwrap();
+            for status in [
+                queued.run(manager, &state.ui_sessions).unwrap_err(),
+                rpc.send(second, 6, 0).status,
+            ] {
+                assert!(
+                    matches!(status,ActionStatus::Rejected {error_code,..} if error_code == ErrorCode::CapabilityNotGranted.as_u16())
+                );
+            }
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE addons SET installed_bundle_hash=?1 WHERE addon_id='server'",
+                    [&package.hash],
+                )
+                .unwrap();
+            assert!(
+                matches!(rpc.send(first,7,2).status,ActionStatus::Error {error_code,..} if error_code == ErrorCode::MessageTooLarge.as_u16())
+            );
+            assert!(matches!(
+                rpc.send(first, 8, 3).status,
+                ActionStatus::Error { .. }
+            ));
+            assert_eq!(
+                db.read()
+                    .unwrap()
+                    .query_row(
+                        "SELECT count(*) FROM addon_idempotency WHERE status='unknown'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                2
+            );
+            db.write().unwrap().execute(
+                "DELETE FROM addon_permission_defaults WHERE addon_id='server' AND permission_id='ui'",
+                [],
+            ).unwrap();
+            manager.permission_checker().refresh_addon("server");
+            assert!(matches!(
+                queued.run(manager, &state.ui_sessions),
+                Err(ActionStatus::Rejected { error_code, .. })
+                    if error_code == ErrorCode::PermissionDenied.as_u16()
+            ));
+            db.write()
+                .unwrap()
+                .execute("UPDATE addons SET is_enabled=0 WHERE addon_id='server'", [])
+                .unwrap();
+            assert!(matches!(
+                queued.run(manager, &state.ui_sessions),
+                Err(ActionStatus::Rejected { error_code, .. })
+                    if error_code == ErrorCode::AddonUnloaded.as_u16()
+            ));
+        });
+    }
+
+    #[test]
+    fn server_rpc_withholds_a_completed_mutation_until_authorized_replay() {
+        with_server_rpc(|rpc, first, second| {
+            let db = &rpc.state.db;
+            db.write()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER revoke_during_save AFTER INSERT ON audit_log
+                 WHEN NEW.action='storage.get' AND NEW.resource_id='save' BEGIN
+                     UPDATE user_accounts SET is_active=0 WHERE id=NEW.user_id;
+                 END;",
+                )
+                .unwrap();
+            assert!(matches!(rpc.send(first, 1, 0).status,
+                ActionStatus::Error { error_code, .. } if error_code == ErrorCode::PermissionDenied.as_u16()));
+            let saved: Vec<u8> = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT result FROM addon_idempotency WHERE status='done'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE user_accounts SET is_active=1 WHERE id=?1",
+                    [&first.0.user_id],
+                )
+                .unwrap();
+            assert_eq!(rpc.send(second, 2, 0).result, Some(saved));
+            let counts: (i64, i64) = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT sum(action='server.call'),sum(action='server.replay') FROM audit_log
+                 WHERE resource_id='ui.main.save' AND addon_id='server' AND user_id=?1",
+                    [&first.0.user_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(counts, (1, 1));
+        });
+    }
+
+    #[test]
+    fn server_rpc_releases_the_key_if_the_panel_closes_before_export() {
+        with_server_rpc(|rpc, first, second| {
+            let sessions = rpc.state.ui_sessions.clone();
+            let queued = rpc.admit(first, 1, 0).unwrap();
+            let id = first.0.connection_id;
+            let epoch = first.1;
+            crate::addon::test_hooks::set_before_idle_lock(move || {
+                assert!(sessions.close_panel(id, "server", "main", epoch));
+            });
+            assert!(matches!(
+                queued.run(rpc.state.addon_manager.as_ref().unwrap(), &rpc.state.ui_sessions),
+                Err(ActionStatus::Rejected { error_code, .. }) if error_code == ErrorCode::StalePanelEpoch.as_u16()
+            ));
+            assert!(matches!(rpc.send(first, 2, 0).status,
+                ActionStatus::Rejected { error_code, .. } if error_code == ErrorCode::StalePanelEpoch.as_u16()));
+            assert_eq!(rpc.send(second, 3, 0).status, ActionStatus::Ok);
+        });
+    }
+
+    #[test]
+    fn server_rpc_refusal_after_allocation_preserves_the_worker_and_releases_the_key() {
+        with_server_rpc(|rpc, first, _| {
+            let manager = rpc.state.addon_manager.as_ref().unwrap();
+            let db = &rpc.state.db;
+            assert_eq!(rpc.send(first, 1, 1).status, ActionStatus::Ok);
+            let workers = crate::addon::deadline_fixture::pooled(manager, "server");
+            assert!(!workers.is_empty());
+            db.write()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER revoke_during_alloc AFTER INSERT ON audit_log
+                 WHEN NEW.action='storage.get' AND NEW.resource_id='alloc' BEGIN
+                     UPDATE user_accounts SET is_active=0 WHERE id=NEW.user_id;
+                 END;",
+                )
+                .unwrap();
+            assert!(matches!(rpc.send(first, 2, 0).status,
+                ActionStatus::Rejected { error_code, .. } if error_code == ErrorCode::PermissionDenied.as_u16()));
+            assert_eq!(
+                crate::addon::deadline_fixture::pooled(manager, "server"),
+                workers
+            );
+            db.write()
+                .unwrap()
+                .execute_batch(
+                    "DROP TRIGGER revoke_during_alloc;
+                 UPDATE user_accounts SET is_active=1 WHERE username='rpc';",
+                )
+                .unwrap();
+            assert_eq!(rpc.send(first, 3, 0).status, ActionStatus::Ok);
+        });
+    }
+
+    #[test]
+    fn server_rpc_failed_finish_blocks_another_execution() {
+        with_server_rpc(|rpc, first, second| {
+            let db = &rpc.state.db;
+            db.write()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER fail_finish BEFORE UPDATE ON addon_idempotency
+                 BEGIN SELECT RAISE(ABORT,'write refused'); END;",
+                )
+                .unwrap();
+            assert!(matches!(
+                rpc.send(first, 1, 0).status,
+                ActionStatus::Error { .. }
+            ));
+            db.write()
+                .unwrap()
+                .execute_batch("DROP TRIGGER fail_finish")
+                .unwrap();
+            assert!(matches!(rpc.send(second, 2, 0).status,
+                ActionStatus::Rejected { error_code, .. } if error_code == ErrorCode::CallInProgress.as_u16()));
+            crate::addon::server_call::recover(db).unwrap();
+            assert!(matches!(rpc.send(second, 3, 0).status,
+                ActionStatus::Rejected { error_code, .. } if error_code == ErrorCode::StaleIdempotencyKey.as_u16()));
+        });
+    }
+
+    #[test]
+    fn server_rpc_deletion_erases_replies_without_releasing_keys() {
+        with_server_rpc(|rpc, first, _| {
+            assert_eq!(rpc.send(first, 1, 0).status, ActionStatus::Ok);
+            let db = &rpc.state.db;
+            let other = crate::db::repository::create_user_account(
+                db,
+                "other",
+                "hash",
+                "Other",
+                "other@example.org",
+            )
+            .unwrap();
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO addon_idempotency
+                 SELECT org_id, ?1, addon_id, function_name, key, key_time_ms, args_hash,
+                        session_id, bundle_hash, status, result FROM addon_idempotency",
+                    [&other],
+                )
+                .unwrap();
+            let blocked = |user: &str| {
+                db.read()
+                    .unwrap()
+                    .query_row(
+                        "SELECT status='unknown' AND result IS NULL
+                         FROM addon_idempotency WHERE user_id=?1",
+                        [user],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .unwrap()
+            };
+            crate::db::repository::delete_user_account(db, &other, None).unwrap();
+            assert!(blocked(&other));
+            assert!(!blocked(&first.0.user_id));
+            crate::db::repository::delete_addon(db, "server").unwrap();
+            assert!(blocked(&first.0.user_id));
+        });
+    }
+
+    #[test]
+    fn server_rpc_keeps_valid_replies_after_dealloc_traps() {
+        with_server_rpc(|rpc, first, _| {
+            let manager = rpc.state.addon_manager.as_ref().unwrap();
+            assert_eq!(rpc.send(first, 1, 0).status, ActionStatus::Ok);
+            let workers = crate::addon::deadline_fixture::pooled(manager, "server");
+            assert!(!workers.is_empty());
+            let reply = rpc.send(first, 2, 4);
+            assert_eq!(reply.status, ActionStatus::Ok);
+            assert_ne!(
+                crate::addon::deadline_fixture::pooled(manager, "server"),
+                workers
+            );
+            let saved: Vec<u8> = rpc
+                .state
+                .db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT result FROM addon_idempotency WHERE status='done' AND key=?1",
+                    [rpc.call(first.1, 4).idempotency_key.unwrap().as_bytes()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(reply.result, Some(saved));
+        });
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn server_rpc_keeps_a_reply_after_a_blocking_host_call_exceeds_the_budget() {
+        with_server_rpc(|rpc, first, _| {
+            let manager = rpc.state.addon_manager.as_ref().unwrap();
+            assert_eq!(rpc.send(first, 1, 0).status, ActionStatus::Ok);
+            let workers = crate::addon::deadline_fixture::pooled(manager, "server");
+            assert!(!workers.is_empty());
+            let start = Instant::now();
+            let reply = rpc.send(first, 2, 5);
+            assert!(start.elapsed() >= ui_lanes::UI_HANDLER_BUDGET);
+            assert_eq!(reply.status, ActionStatus::Ok);
+            assert_eq!(
+                crate::addon::deadline_fixture::pooled(manager, "server"),
+                workers
+            );
+            let count: i64 = rpc
+                .state
+                .db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM addon_idempotency WHERE status='done'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 2);
+        });
     }
 
     /// The slow test addon installed as `contacts` with a live manager, on
@@ -2308,7 +2905,7 @@ mod tests {
                     intent,
                     kind,
                     lane: ActionLane::Serial,
-                    action_id: (kind == UiCallKind::Action).then(|| "quick".into()),
+                    supersede_key: (kind == UiCallKind::Action).then(|| SupersedeKey::Action("quick".into())),
                     ticket,
                 }
             };
@@ -2366,7 +2963,7 @@ mod tests {
                 intent: 2,
                 kind: UiCallKind::PanelOpen,
                 lane: ActionLane::Serial,
-                action_id: None,
+                supersede_key: None,
                 ticket,
             };
             crate::addon::deadline_fixture::catalog_version(&state.db, "contacts", "2.0.0", "", true);

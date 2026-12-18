@@ -1,6 +1,7 @@
 // ===== File: lib/actions/menu.js - the "⋯" menu of every changeable item =====
 
-import { deepActiveElement } from '/js/components/tf-menu.js';
+import '/js/components/tf-menu.js';
+import { deepActiveElement } from '/js/components/overlay-stack.js';
 import { focusTarget } from './fields.js';
 
 let current = null;

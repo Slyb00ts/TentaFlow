@@ -24,13 +24,42 @@ use tracing::warn;
 
 use crate::addon::errors::AbiError;
 use crate::addon::lifecycle::parse_manifest_toml;
-use crate::addon::storage_sql::{get_addon_pool, open_addon_db, AddonDbPool};
+use crate::addon::storage_sql::{
+    get_addon_pool, open_addon_db, store_outage, AddonDbPool, StoreOutage,
+};
 use crate::db::{repository, DbPool};
 use crate::sync::ledger::{OperationId, SyncLedgerError};
 use crate::sync::runtime::{self as sync_runtime, SqlWriteAction, SqlWriteCapture};
 use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
 
 const QUERY_TIMEOUT_MS: u64 = 30_000;
+
+/// The execution budget of one statement.
+fn query_timeout_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(ms) = query_budget::get() {
+        return ms;
+    }
+    QUERY_TIMEOUT_MS
+}
+
+/// A shorter statement budget for a test on this thread.
+#[cfg(test)]
+pub(crate) mod query_budget {
+    use std::cell::Cell;
+
+    thread_local! {
+        static BUDGET_MS: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn set(ms: Option<u64>) {
+        BUDGET_MS.with(|b| b.set(ms));
+    }
+
+    pub(super) fn get() -> Option<u64> {
+        BUDGET_MS.with(Cell::get)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncConflictResolution {
@@ -128,13 +157,33 @@ pub enum StorageSqlError {
     /// no peer will ever receive.
     #[error("write too large to replicate: {0}")]
     TooLargeToSync(String),
+    /// The statement ran past its execution budget and was interrupted.
     #[error("operation timeout")]
     Timeout,
+    /// The database did not grant a lock, or the pool a connection, in time:
+    /// the node is busy, the statement is not at fault. Addons see the same
+    /// code as [`Self::Timeout`].
+    #[error("store unavailable")]
+    Unavailable,
+    /// The disk, the database file or memory failed under the statement.
+    /// Addons see the general operation error: no time limit was passed.
+    #[error("store failure: {0}")]
+    StoreFailure(String),
     #[error("internal sql error: {0}")]
     Internal(String),
 }
 
 impl StorageSqlError {
+    /// Whether the node's state refused the statement and not anything in it: a
+    /// replicated write or a collab batch waits for the store instead of ending
+    /// as a conflict or being dropped.
+    pub fn is_store_outage(&self) -> bool {
+        matches!(
+            self,
+            StorageSqlError::Unavailable | StorageSqlError::StoreFailure(_)
+        )
+    }
+
     /// Maps to the WASM ABI error code. Used by the host wrappers to keep
     /// the existing AbiError surface stable.
     pub fn as_abi(&self) -> AbiError {
@@ -153,7 +202,8 @@ impl StorageSqlError {
             StorageSqlError::ReplicatedLocalTable(_) => AbiError::Operation,
             StorageSqlError::SchemaPending(_) => AbiError::Operation,
             StorageSqlError::TooLargeToSync(_) => AbiError::Operation,
-            StorageSqlError::Timeout => AbiError::Timeout,
+            StorageSqlError::Timeout | StorageSqlError::Unavailable => AbiError::Timeout,
+            StorageSqlError::StoreFailure(_) => AbiError::Operation,
             StorageSqlError::Internal(_) => AbiError::Operation,
         }
     }
@@ -174,7 +224,8 @@ impl StorageSqlError {
             StorageSqlError::ReplicatedLocalTable(_) => "local_table_refused",
             StorageSqlError::SchemaPending(_) => "schema_pending",
             StorageSqlError::TooLargeToSync(_) => "too_large_to_sync",
-            StorageSqlError::Timeout => "timeout",
+            StorageSqlError::Timeout | StorageSqlError::Unavailable => "timeout",
+            StorageSqlError::StoreFailure(_) => "store_failure",
             StorageSqlError::Internal(_) => "internal",
         }
     }
@@ -360,25 +411,52 @@ fn sqlite_value_ref_to_sql(v: ValueRef<'_>) -> SqlValue {
     }
 }
 
-fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
-    if let rusqlite::Error::SqliteFailure(code, _) = e {
-        match code.code {
-            rusqlite::ErrorCode::ConstraintViolation => return StorageSqlError::SqlConstraint,
-            rusqlite::ErrorCode::OperationInterrupted => return StorageSqlError::Timeout,
-            _ => {}
-        }
+/// The SQLite code and message of `e`. A statement that does not compile
+/// arrives as `SqlInputError`, whose `Display` also carries the statement's
+/// text, so only the bare message may be matched on.
+fn sqlite_failure(e: &rusqlite::Error) -> Option<(&rusqlite::ffi::Error, &str)> {
+    match e {
+        rusqlite::Error::SqliteFailure(error, msg) => Some((error, msg.as_deref().unwrap_or(""))),
+        rusqlite::Error::SqlInputError { error, msg, .. } => Some((error, msg)),
+        _ => None,
     }
-    let s = e.to_string().to_lowercase();
-    if s.contains("syntax")
-        || s.contains("near")
-        || s.contains("no such table")
-        || s.contains("no such column")
-    {
-        StorageSqlError::SqlSyntax
-    } else if s.contains("interrupted") {
-        StorageSqlError::Timeout
-    } else {
-        StorageSqlError::Internal(e.to_string())
+}
+
+/// `SQLITE_ERROR`, the code of a statement that does not compile here.
+fn is_plain_sqlite_error(error: &rusqlite::ffi::Error) -> bool {
+    error.extended_code & 0xff == rusqlite::ffi::SQLITE_ERROR
+}
+
+/// Classifies by SQLite's result code, never by message text: callers retry
+/// what may pass later, so an error that repeats on every attempt must not
+/// look like one that passes.
+fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
+    use rusqlite::ErrorCode;
+    match store_outage(e) {
+        Some(StoreOutage::Busy) => return StorageSqlError::Unavailable,
+        Some(StoreOutage::Failing) => return StorageSqlError::StoreFailure(e.to_string()),
+        None => {}
+    }
+    if let Some((error, _)) = sqlite_failure(e) {
+        return match error.code {
+            ErrorCode::ConstraintViolation => StorageSqlError::SqlConstraint,
+            // The watchdog cut the statement short.
+            ErrorCode::OperationInterrupted => StorageSqlError::Timeout,
+            // The statement is wrong or does not fit the schema.
+            _ if is_plain_sqlite_error(error) => StorageSqlError::SqlSyntax,
+            _ => StorageSqlError::Internal(e.to_string()),
+        };
+    }
+    match e {
+        // The statement and its parameters do not fit each other.
+        rusqlite::Error::InvalidParameterCount(..)
+        | rusqlite::Error::InvalidParameterName(_)
+        | rusqlite::Error::ToSqlConversionFailure(_)
+        | rusqlite::Error::NulError(_) => StorageSqlError::InvalidParams(e.to_string()),
+        rusqlite::Error::MultipleStatement | rusqlite::Error::ExecuteReturnedResults => {
+            StorageSqlError::SqlSyntax
+        }
+        _ => StorageSqlError::Internal(e.to_string()),
     }
 }
 
@@ -393,18 +471,21 @@ fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
 /// ran on its source, so this node's addon schema is behind (older migration,
 /// or the addon is not installed here yet).
 fn map_replicated_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
-    if let rusqlite::Error::SqliteFailure(code, _) = e {
-        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY {
+    if let Some((error, msg)) = sqlite_failure(e) {
+        if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY {
             return StorageSqlError::OrderingGap(format!("foreign key not yet present: {e}"));
         }
-    }
-    let text = e.to_string().to_lowercase();
-    // `INSERT INTO t (missing)` reports "table t has no column named missing".
-    if text.contains("no such table")
-        || text.contains("no such column")
-        || text.contains("has no column named")
-    {
-        return StorageSqlError::SchemaPending(e.to_string());
+        // SQLITE_ERROR covers schema skew and a bad statement alike; only the
+        // message tells them apart. `INSERT INTO t (missing)` reports "table
+        // t has no column named missing". Under any other code the words are
+        // not SQLite's: a trigger's RAISE carries text of the addon.
+        if is_plain_sqlite_error(error)
+            && (msg.contains("no such table")
+                || msg.contains("no such column")
+                || msg.contains("has no column named"))
+        {
+            return StorageSqlError::SchemaPending(e.to_string());
+        }
     }
     map_sqlite_error(e)
 }
@@ -672,7 +753,7 @@ pub fn exec_for_addon(
         .map(json_to_sqlite_value)
         .collect::<Result<_, _>>()?;
     let mut conn = pool.get().map_err(abi_to_storage)?;
-    let _timeout = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
+    let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     // IMMEDIATE: `prepare_write` reads the schema before the write, so a
     // deferred transaction would hold a read snapshot, and once another
     // connection commits in between, the upgrade to a writer fails with
@@ -730,7 +811,7 @@ pub fn query_for_addon(
         .map(json_to_sqlite_value)
         .collect::<Result<_, _>>()?;
     let conn = pool.get().map_err(abi_to_storage)?;
-    let _timeout = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
+    let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
 
     let stmt = conn.prepare(query).map_err(|e| map_sqlite_error(&e))?;
     if !stmt.readonly() {
@@ -877,7 +958,7 @@ fn run_transaction(
     }
     let pool = acquire_pool(org_id, addon_id)?;
     let mut conn = pool.get().map_err(abi_to_storage)?;
-    let _timeout = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
+    let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     // BEGIN IMMEDIATE (nie domyslny DEFERRED): bierze write-lock juz na starcie tx, wiec
     // dwie rownolegle transakcje tej instancji serializuja sie OD POCZATKU, a nie dopiero
     // na pierwszym zapisie. To jest fundament exactly-once aktywacji w reconcile_schemas:
@@ -1013,8 +1094,7 @@ fn apply_replicated_statement(
             "replicated capture metadata mismatch".to_string(),
         ));
     }
-    open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
-    let pool = acquire_pool(&capture.org_id, &capture.addon_id)?;
+    let pool = open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
     // A file row changes under the file store's instance lock, as a local
     // commit does: a commit reads back its own outcome and takes back only
     // its own write.
@@ -1030,7 +1110,7 @@ fn apply_replicated_statement(
         .map(json_to_sqlite_value)
         .collect::<Result<_, _>>()?;
     let mut conn = pool.get().map_err(abi_to_storage)?;
-    let _timeout = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
+    let _timeout = QueryTimeoutGuard::new(&conn, query_timeout_ms());
     let tx = conn.transaction().map_err(|e| map_sqlite_error(&e))?;
     let operation_id_hex = operation_id.to_hex();
     let inserted = tx
@@ -1040,6 +1120,11 @@ fn apply_replicated_statement(
             rusqlite::params![operation_id_hex, sync_runtime::now_ms()],
         )
         .map_err(|e| map_sqlite_error(&e))?;
+    require_host_row(
+        &tx,
+        "SELECT EXISTS(SELECT 1 FROM __tentaflow_sync_applied WHERE operation_id = ?1)",
+        &operation_id_hex,
+    )?;
     if inserted == 0 {
         tx.commit().map_err(|e| map_sqlite_error(&e))?;
         return Ok(0);
@@ -1180,7 +1265,9 @@ fn delete_existing_primary_key(
 }
 
 /// Primary-key columns of `table` in key order, lowercased; empty for a rowid
-/// table without a declared key, `None` when the table does not exist.
+/// table without a declared key, `None` when the table does not exist or has
+/// no key and declares a column named like the rowid: that name then means the
+/// column, which identifies no row.
 fn table_primary_key(
     conn: &rusqlite::Connection,
     table: &str,
@@ -1192,7 +1279,12 @@ fn table_primary_key(
         .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))
         .and_then(|rows| rows.collect())
         .map_err(|e| map_sqlite_error(&e))?;
-    if columns.is_empty() {
+    if columns.iter().all(|(_, pk)| *pk == 0)
+        && (columns.is_empty()
+            || columns
+                .iter()
+                .any(|(name, _)| crate::addon::sql_shape::is_rowid(name)))
+    {
         return Ok(None);
     }
     Ok(Some(
@@ -1204,14 +1296,34 @@ fn table_primary_key(
     ))
 }
 
+/// Fails unless a row `exists_sql` looks for by `key` is there after Core
+/// inserted it into one of its own tables. An addon database migrated before
+/// migrations were kept off those tables may hold a trigger on one, and a
+/// trigger can drop the insert (`RAISE(IGNORE)`) without failing it, or delete
+/// the row after it was counted as inserted.
+fn require_host_row(
+    conn: &rusqlite::Connection,
+    exists_sql: &str,
+    key: &str,
+) -> Result<(), StorageSqlError> {
+    let kept: bool = conn
+        .query_row(exists_sql, [key], |row| row.get(0))
+        .map_err(|e| map_sqlite_error(&e))?;
+    if kept {
+        return Ok(());
+    }
+    Err(StorageSqlError::StoreFailure(
+        "the addon database dropped a row of Core's own tables".to_string(),
+    ))
+}
+
 pub fn record_sync_conflict(
     capture: &SqlWriteCapture,
     operation_id: OperationId,
     source_node_id: &str,
     error: &StorageSqlError,
 ) -> Result<(), StorageSqlError> {
-    open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
-    let pool = acquire_pool(&capture.org_id, &capture.addon_id)?;
+    let pool = open_addon_db(&capture.org_id, &capture.addon_id).map_err(abi_to_storage)?;
     let conn = pool.get().map_err(abi_to_storage)?;
     let capture_json = serde_json::to_string(capture)
         .map_err(|e| StorageSqlError::Internal(format!("conflict capture: {e}")))?;
@@ -1236,7 +1348,11 @@ pub fn record_sync_conflict(
         ],
     )
     .map_err(|e| map_sqlite_error(&e))?;
-    Ok(())
+    require_host_row(
+        &conn,
+        "SELECT EXISTS(SELECT 1 FROM __tentaflow_sync_conflicts WHERE operation_id = ?1)",
+        &operation_id.to_hex(),
+    )
 }
 
 pub fn list_sync_conflicts(
@@ -1631,8 +1747,8 @@ pub(crate) fn has_open_conflict(
 }
 
 /// Primary-key columns of `table` in the addon database, lowercased; empty for
-/// a rowid table without a declared key. `None` when the table does not exist
-/// here.
+/// a rowid table without a declared key. `None` when no key is known here, see
+/// `table_primary_key`.
 pub(crate) fn primary_key_columns(
     org_id: &str,
     addon_id: &str,
@@ -1743,7 +1859,11 @@ fn insert_capture(
         ],
     )
     .map_err(|e| map_sqlite_error(&e))?;
-    Ok(())
+    require_host_row(
+        tx,
+        "SELECT EXISTS(SELECT 1 FROM __tentaflow_sync_captures WHERE capture_id = ?1)",
+        &capture.capture_id,
+    )
 }
 
 fn publish_capture(conn: &rusqlite::Connection, capture: &SqlWriteCapture) {
@@ -1807,7 +1927,7 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 fn abi_to_storage(e: AbiError) -> StorageSqlError {
     match e {
-        AbiError::Timeout => StorageSqlError::Timeout,
+        AbiError::Timeout => StorageSqlError::Unavailable,
         _ => StorageSqlError::Internal(format!("pool: {:?}", e)),
     }
 }
@@ -1822,7 +1942,7 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         let started = Instant::now();
         for _ in 0..20 {
-            let guard = QueryTimeoutGuard::new(&conn, QUERY_TIMEOUT_MS);
+            let guard = QueryTimeoutGuard::new(&conn, query_timeout_ms());
             conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))
                 .unwrap();
             drop(guard);
@@ -2252,6 +2372,112 @@ mod tests {
                 })
                 .expect("name");
             assert_eq!(name, "Remote");
+        });
+    }
+
+    /// Regression (round 8, item 4): a trigger an older migration left on one of
+    /// Core's tables could drop a row without an error. A conflict was then
+    /// closed unseen, a replicated write counted as applied before and a local
+    /// write committed without ever replicating. Each is now a store failure.
+    #[test]
+    fn a_row_a_trigger_drops_from_core_tables_is_a_store_failure() {
+        with_tmp_home(|| {
+            let (addon_id, pool) = n3_addon("dropped-core-row");
+            let sql = |text: &str| pool.get().expect("conn").execute_batch(text).expect(text);
+            sql("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+            let capture = conflict_capture(&addon_id, "Remote");
+            let record = |n: u8| {
+                record_sync_conflict(
+                    &capture,
+                    OperationId::from_hash([n; 32]),
+                    "node_b",
+                    &StorageSqlError::SqlConstraint,
+                )
+            };
+            record(1).expect("recorded");
+            for (when, body) in [
+                ("BEFORE", "SELECT RAISE(IGNORE)"),
+                ("AFTER", "DELETE FROM {table} WHERE rowid = NEW.rowid"),
+            ] {
+                for name in ["sync_conflicts", "sync_applied", "sync_captures"] {
+                    let table = format!("__tentaflow_{name}");
+                    let body = body.replace("{table}", &table);
+                    sql(&format!(
+                        "DROP TRIGGER IF EXISTS drop_{name};
+                         CREATE TRIGGER drop_{name} {when} INSERT ON {table}
+                         BEGIN {body}; END"
+                    ));
+                }
+                record(1).expect("the same conflict again is recorded already");
+                let refused = [
+                    record(2).err(),
+                    apply_replicated_write(&capture, OperationId::from_hash([3; 32])).err(),
+                    exec_for_addon(
+                        "org-default",
+                        &addon_id,
+                        "INSERT INTO contacts (id, name) VALUES (7, 'Local')",
+                        &[],
+                        None,
+                    )
+                    .err(),
+                ];
+                for error in refused {
+                    assert!(
+                        matches!(error, Some(StorageSqlError::StoreFailure(_))),
+                        "{when}: {error:?}"
+                    );
+                }
+            }
+            let rows: i64 = pool
+                .get()
+                .expect("conn")
+                .query_row("SELECT COUNT(*) FROM contacts", [], |row| row.get(0))
+                .expect("rows");
+            assert_eq!(rows, 0);
+        });
+    }
+
+    /// Addon SQL at run time changes no schema, so it puts no trigger on Core's
+    /// tables either, wherever the statement hides the `CREATE`.
+    #[test]
+    fn runtime_sql_creates_no_trigger() {
+        with_tmp_home(|| {
+            let (addon_id, pool) = n3_addon("runtime-ddl");
+            pool.get()
+                .expect("conn")
+                .execute_batch("CREATE TABLE items (id INTEGER)")
+                .expect("schema");
+            let trigger = "CREATE TRIGGER x BEFORE INSERT ON __tentaflow_sync_conflicts \
+                           BEGIN SELECT RAISE(IGNORE); END";
+            for prefix in [
+                "",
+                "/* a */ -- b\n",
+                "; ",
+                "EXPLAIN SELECT 1; ",
+                "SELECT 1; ",
+                "WITH a AS (SELECT 1) SELECT * FROM a; ",
+                "INSERT INTO items (id) VALUES (1); ",
+            ] {
+                let query = format!("{prefix}{trigger}");
+                let _ = exec_for_addon("org-default", &addon_id, &query, &[], None);
+                let _ = query_for_addon("org-default", &addon_id, &query, &[], None);
+                let _ = transaction_for_addon(
+                    "org-default",
+                    &addon_id,
+                    &[(query.clone(), Vec::new())],
+                    None,
+                );
+                let created: i64 = pool
+                    .get()
+                    .expect("conn")
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'x'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .expect("schema");
+                assert_eq!(created, 0, "{query}");
+            }
         });
     }
 
@@ -3151,6 +3377,33 @@ mod tests {
         });
     }
 
+    /// A full or failing disk passes: read as a failed write, it would end a
+    /// replicated write as a conflict and drop a collab batch after its retries.
+    /// An addon told so by the time limit's code would wait and repeat the
+    /// call, and the answer must not depend on which node holds the data.
+    #[test]
+    fn a_failing_disk_is_an_outage_and_no_timeout() {
+        use crate::addon::host_functions::sql::proxy_error_to_abi;
+        use crate::services::storage_proxy::StorageProxyError;
+        use rusqlite::ffi;
+        for (code, abi) in [
+            (ffi::SQLITE_FULL, AbiError::Operation),
+            (ffi::SQLITE_IOERR_WRITE, AbiError::Operation),
+            (ffi::SQLITE_CANTOPEN, AbiError::Operation),
+            (ffi::SQLITE_BUSY, AbiError::Timeout),
+        ] {
+            let error =
+                map_sqlite_error(&rusqlite::Error::SqliteFailure(ffi::Error::new(code), None));
+            assert!(error.is_store_outage(), "{error}");
+            assert_eq!(error.as_abi(), abi, "{error}");
+            let remote = StorageProxyError::Remote {
+                code: error.kind().to_string(),
+                message: String::new(),
+            };
+            assert_eq!(proxy_error_to_abi(&remote), abi, "{error}");
+        }
+    }
+
     /// Q5 (H19), changed in P2: a replicated statement naming a column or
     /// table the replica's schema does not have yet waits for the schema
     /// (`schema_pending`) instead of failing as `sql_syntax`; nothing is marked
@@ -3181,6 +3434,24 @@ mod tests {
             let err = apply_replicated_write(&new_table, OperationId::from_hash([52; 32]))
                 .expect_err("missing table");
             assert_eq!(err.kind(), "schema_pending", "{err:?}");
+            // The message alone decides nothing: a trigger of the addon may say
+            // the same words about the data.
+            pool.get()
+                .expect("conn")
+                .execute_batch(
+                    "CREATE TRIGGER refuse BEFORE UPDATE OF title ON notes
+                     BEGIN SELECT RAISE(ABORT, 'no such table in this notebook'); END;",
+                )
+                .expect("trigger");
+            let refused = n3_remote(
+                &addon_id,
+                SqlWriteAction::Update,
+                "UPDATE notes SET title = ?2 WHERE id = ?1",
+                vec![json!("n1"), json!("T")],
+            );
+            let err = apply_replicated_write(&refused, OperationId::from_hash([53; 32]))
+                .expect_err("refused by the trigger");
+            assert_eq!(err.kind(), "sql_constraint", "{err:?}");
             let applied: i64 = pool
                 .get()
                 .expect("conn")

@@ -9,7 +9,7 @@
 // =============================================================================
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TfWindow } from '/js/components/tf-window.js';
+import { showModalWindow } from '/js/lib/confirm-dialog.js';
 import { I18n } from '/js/i18n.js';
 
 // Typy zgodne z FlowDataType (snake_case w wire). `any` jest domyslny - round-
@@ -143,7 +143,6 @@ export function openVariablesEditor(current = []) {
   `;
 
   return new Promise((resolve) => {
-    let settled = false;
     const win = document.createElement('tf-window');
     win.setAttribute('title', I18n.t('flows_vars.title'));
     win.setAttribute('icon', 'code');
@@ -154,18 +153,9 @@ export function openVariablesEditor(current = []) {
     const bWrap = document.createElement('div'); bWrap.slot = 'body'; bWrap.appendChild(body);
     const fWrap = document.createElement('div'); fWrap.slot = 'footer'; fWrap.appendChild(footer);
     win.appendChild(bWrap); win.appendChild(fWrap);
-    const backdrop = document.createElement('div');
-    backdrop.className = 'tf-window-backdrop';
-    document.body.appendChild(backdrop);
-    document.body.appendChild(win);
-
-    const cleanup = (result) => {
-      if (settled) return;
-      settled = true;
-      if (win.isConnected) win.remove();
-      if (backdrop.isConnected) backdrop.remove();
-      resolve(result);
-    };
+    // Every way out without a save (Cancel, Escape, the close button, the
+    // backdrop) answers null.
+    const settle = showModalWindow(win, null, resolve);
 
     const commit = () => {
       // Re-sync wszystkich wierszy (pewnosc, nie tylko ostatnio edytowany).
@@ -175,17 +165,13 @@ export function openVariablesEditor(current = []) {
         errorEl.textContent = validated.error;
         return;
       }
-      cleanup(validated.declarations);
+      settle(validated.declarations);
     };
 
     footer.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-action="save"]')) commit();
-      else if (ev.target.closest('[data-action="cancel"]')) cleanup(null);
+      else if (ev.target.closest('[data-action="cancel"]')) settle(null);
     });
-    win.addEventListener('action', (ev) => {
-      if (ev.detail?.action === 'close') cleanup(null);
-    });
-    backdrop.addEventListener('click', () => cleanup(null));
   });
 }
 

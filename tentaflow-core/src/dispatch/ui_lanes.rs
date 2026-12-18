@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
 
-use crate::addon::ui_session::{LaneTicket, SessionRegistry};
+use crate::addon::ui_session::{LaneTicket, SupersedeKey, SessionRegistry};
 
 /// Jobs one lane may hold waiting behind the running one. A browser that
 /// clicks faster than the addon answers is told to back off instead of
@@ -96,8 +96,8 @@ pub enum Rejection {
 /// One unit of UI work for a lane.
 pub struct LaneJob {
     pub connection_id: u64,
-    /// Action this job runs; `None` for work that never supersedes (panel open).
-    pub action_id: Option<String>,
+    /// Only calls of the same kind and name can replace one another.
+    pub supersede_key: Option<SupersedeKey>,
     pub lane: ActionLane,
     /// Work Core queued itself (a stream completion), which no browser can
     /// send: it is admitted against [`HOST_JOB_CAPACITY`] and the
@@ -127,7 +127,7 @@ impl std::ops::Deref for Queued {
 
 struct Running {
     connection_id: u64,
-    action_id: Option<String>,
+    supersede_key: Option<SupersedeKey>,
     ticket: Arc<LaneTicket>,
 }
 
@@ -198,10 +198,11 @@ impl UiLanes {
         }
     }
 
-    /// Admits a job. Never blocks: a full lane, or a new lane of a connection
-    /// that already has work in [`MAX_LANES_PER_CONNECTION`] lanes, rejects
-    /// the job at once. An admitted `latest` / `stream` job drops the queued
-    /// jobs of the same action from the same connection and marks the running
+    /// A full lane rejects immediately. At [`MAX_LANES_PER_CONNECTION`], a
+    /// browser job may only use a lane already serving its connection, even
+    /// when another tab has work on the requested lane. Host jobs are exempt
+    /// from this connection cap. An admitted `latest` / `stream` job drops queued
+    /// jobs with the same key from the same connection and marks the running
     /// one superseded; a job that is not admitted supersedes nothing, so its
     /// predecessors still run.
     pub fn submit(self: &Arc<Self>, key: LaneKey, job: LaneJob) {
@@ -216,12 +217,12 @@ impl UiLanes {
         // A `latest` / `stream` call that will run takes over from the
         // streams earlier calls of its action left running after they
         // returned; a `serial` call keeps them (live captions keep every call).
-        let mut supersedes_streams: Option<(u64, String)> = None;
+        let mut supersedes_streams: Option<(u64, SupersedeKey)> = None;
         let mut queued_deadline = None;
         let spawn_worker = {
             let mut lanes = self.lanes.lock();
             let fresh = !lanes.contains_key(&key);
-            let lanes_full = fresh
+            let lanes_full = !lanes.get(&key).is_some_and(|lane| lane.serves(job.connection_id))
                 && !job.host_only
                 && lanes
                     .values()
@@ -233,18 +234,18 @@ impl UiLanes {
             // The same action of the same connection, which a `latest` /
             // `stream` job replaces.
             let supersedes = matches!(job.lane, ActionLane::Latest | ActionLane::Stream)
-                .then_some(job.action_id.as_deref())
+                .then_some(job.supersede_key.as_ref())
                 .flatten()
                 .map(|action_id| {
                     let connection_id = job.connection_id;
-                    move |other_connection: u64, other_action: Option<&str>| {
+                    move |other_connection: u64, other_action: Option<&SupersedeKey>| {
                         other_connection == connection_id && other_action == Some(action_id)
                     }
                 });
             let replaced = supersedes.as_ref().map_or(0, |same| {
                 lane.queue
                     .iter()
-                    .filter(|q| !q.host_only && same(q.connection_id, q.action_id.as_deref()))
+                    .filter(|q| !q.host_only && same(q.connection_id, q.supersede_key.as_ref()))
                     .count()
             });
 
@@ -267,7 +268,7 @@ impl UiLanes {
                     let mut kept = VecDeque::with_capacity(lane.queue.len());
                     for queued in lane.queue.drain(..) {
                         if !queued.host_only
-                            && same(queued.connection_id, queued.action_id.as_deref())
+                            && same(queued.connection_id, queued.supersede_key.as_ref())
                         {
                             rejected.push((queued.job, Rejection::Superseded));
                         } else {
@@ -276,14 +277,14 @@ impl UiLanes {
                     }
                     lane.queue = kept;
                     if let Some(running) = &lane.running {
-                        if same(running.connection_id, running.action_id.as_deref()) {
+                        if same(running.connection_id, running.supersede_key.as_ref()) {
                             running.ticket.supersede();
                         }
                     }
                 }
                 if supersedes.is_some() {
                     supersedes_streams = job
-                        .action_id
+                        .supersede_key
                         .clone()
                         .map(|action_id| (job.connection_id, action_id));
                 }
@@ -394,7 +395,7 @@ impl UiLanes {
                         Some(Queued { job, .. }) => {
                             lane.running = Some(Running {
                                 connection_id: job.connection_id,
-                                action_id: job.action_id.clone(),
+                                supersede_key: if job.host_only { None } else { job.supersede_key.clone() },
                                 ticket: Arc::clone(&job.ticket),
                             });
                             break Some(job);
@@ -536,7 +537,7 @@ mod tests {
         (
             LaneJob {
                 connection_id: conn,
-                action_id: Some(action.to_owned()),
+                supersede_key: Some(SupersedeKey::Action(action.to_owned())),
                 lane,
                 host_only: false,
                 ticket: ticket.clone(),
@@ -555,7 +556,7 @@ mod tests {
         (
             LaneJob {
                 connection_id: conn,
-                action_id: Some(action.to_owned()),
+                supersede_key: Some(SupersedeKey::Action(action.to_owned())),
                 lane,
                 host_only: false,
                 ticket: ticket.clone(),
@@ -710,13 +711,15 @@ mod tests {
         let (a, _) = job(1, "search", ActionLane::Latest, "a", &ran, &rejected);
         let (b, _) = job(2, "search", ActionLane::Latest, "b", &ran, &rejected);
         let (c, _) = job(1, "open", ActionLane::Latest, "c", &ran, &rejected);
-        for j in [a, b, c] {
+        let (mut rpc, _) = job(1, "search", ActionLane::Latest, "rpc", &ran, &rejected);
+        rpc.supersede_key = Some(SupersedeKey::ServerFn("search".into()));
+        for j in [a, b, c, rpc] {
             lanes.submit(key(), j);
         }
         assert!(!running_ticket.is_superseded());
         release.send(()).unwrap();
         wait_idle(&lanes).await;
-        assert_eq!(*ran.lock(), vec!["a", "b", "c"]);
+        assert_eq!(*ran.lock(), vec!["a", "b", "c", "rpc"]);
         assert!(rejected.lock().is_empty());
     }
 
@@ -730,7 +733,8 @@ mod tests {
         let (running, release, _, started) = gate(1, "slow", ActionLane::Serial);
         lanes.submit(key(), running);
         started.recv().unwrap();
-        let (waiting, _) = job(1, "save", ActionLane::Serial, "save", &ran, &rejected);
+        let (mut waiting, _) = job(1, "save", ActionLane::Serial, "save", &ran, &rejected);
+        waiting.supersede_key = Some(SupersedeKey::ServerFn("save".into()));
         lanes.submit(key(), waiting);
         for _ in 0..200 {
             if !rejected.lock().is_empty() {

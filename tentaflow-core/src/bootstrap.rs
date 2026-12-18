@@ -512,6 +512,7 @@ impl CoreNode {
             warn!("Blad rejestracji natywnych pakietow aplikacji: {}", e);
         }
 
+        crate::addon::server_call::recover(db)?;
         let addon_manager = Arc::new(
             AddonManager::new(db.clone(), self.settings_cipher.clone())
                 .context("Błąd inicjalizacji AddonManager")?,
