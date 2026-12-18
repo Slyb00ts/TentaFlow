@@ -405,6 +405,20 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::InvalidArgument(msg) => {
             ProtocolError::bad_request(format!("bus.invalid_argument: {msg}"))
         }
+        BusServiceError::SchemaInUse {
+            subject,
+            topics,
+            unnamed,
+        } => ProtocolError::bad_request(format!(
+            "bus.invalid_argument: {}",
+            bus::schema_in_use_text(&subject, &topics, unnamed)
+        )),
+        BusServiceError::SchemaDropsRequiredField { field, topic } => {
+            ProtocolError::bad_request(format!(
+                "bus.invalid_argument: {}",
+                bus::schema_drops_field_text(&field, topic.as_deref())
+            ))
+        }
         BusServiceError::NotSubscribed { topic, partition } => ProtocolError::bad_request(
             format!("bus.not_subscribed: '{topic}'/{partition}"),
         ),
@@ -3044,17 +3058,14 @@ async fn messages_browse_v1(
         }
     }
     let bctx = bus_ctx(&g);
-    let org_id = g.org_id.clone();
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
-    let topic_for_cfg = topic.clone();
+    let svc = g.svc.clone();
+    let (bctx_for_cfg, topic_for_cfg) = (bctx.clone(), topic.clone());
+    // The right to read comes before the partition check, whose refusal says
+    // how many partitions the topic has.
     let partitions = run_blocking(move || {
-        topics::get_topic(&db, &instance, &org_id, &topic_for_cfg)
-            .map_err(map_bus_error)?
+        svc.authorized_topic(&bctx_for_cfg, &topic_for_cfg, "peek")
             .map(|c| c.partitions)
-            .ok_or_else(|| {
-                ProtocolError::not_found(format!("bus.topic_not_found: '{topic_for_cfg}'"))
-            })
+            .map_err(map_bus_error)
     })
     .await?;
     validate_partition_filter(partition, partitions, &topic)?;
@@ -3112,19 +3123,18 @@ async fn dlq_list_v1(
         ));
     }
     let bctx = bus_ctx(&g);
-    let org_id = g.org_id.clone();
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
     let dlq_topic = dlq::dlq_topic_name(&source_topic);
-    let dlq_topic_for_cfg = dlq_topic.clone();
+    let svc = g.svc.clone();
+    let (bctx_for_cfg, dlq_topic_for_cfg) = (bctx.clone(), dlq_topic.clone());
+    // As in `messages_browse_v1`: the right to read first.
     let partitions = run_blocking(move || {
-        topics::get_topic(&db, &instance, &org_id, &dlq_topic_for_cfg)
-            .map_err(map_bus_error)?
+        svc.authorized_topic(&bctx_for_cfg, &dlq_topic_for_cfg, "peek")
             .map(|c| c.partitions)
-            .ok_or_else(|| {
-                ProtocolError::not_found(format!(
-                    "bus.topic_not_found: '{dlq_topic_for_cfg}' (DLQ never used yet)"
-                ))
+            .map_err(|e| match e {
+                BusServiceError::TopicNotFound { name } => ProtocolError::not_found(format!(
+                    "bus.topic_not_found: '{name}' (DLQ never used yet)"
+                )),
+                e => map_bus_error(e),
             })
     })
     .await?;
@@ -4779,7 +4789,8 @@ async fn schema_version_list_v1(
 /// the names, types and documentation of the fields the rule hides. Such a
 /// caller reads the pattern through the record it reads (`SchemaForRecordGet`);
 /// the registry's own readers ask for the administrator of each topic the rule
-/// is on.
+/// is on. The refusal names that topic only to a caller that may know about it;
+/// to any other it names the pattern.
 async fn require_pattern_not_hidden(
     ctx: &HandlerContext,
     g: &Gate,
@@ -4788,15 +4799,31 @@ async fn require_pattern_not_hidden(
     let bctx = bus_ctx(g);
     let svc = g.svc.clone();
     let subject = subject.to_string();
-    let hiding = run_blocking(move || {
-        svc.topics_hiding_pattern_from(&bctx, &subject)
-            .map_err(map_bus_error)
+    let org_admin = is_org_admin(ctx);
+    run_blocking(move || {
+        for topic in svc
+            .topics_hiding_pattern_from(&bctx, &subject)
+            .map_err(map_bus_error)?
+        {
+            let access = svc.topic_access(&bctx, &topic);
+            if org_admin && access.2 {
+                continue;
+            }
+            return Err(map_bus_error(if topic_visible(access, org_admin) {
+                BusServiceError::PermissionDenied {
+                    action: bus::BusAction::Admin.as_str(),
+                    topic,
+                }
+            } else {
+                BusServiceError::PermissionDenied {
+                    action: "read_schema",
+                    topic: subject,
+                }
+            }));
+        }
+        Ok(())
     })
-    .await?;
-    for topic in hiding {
-        require_topic_admin(ctx, g, &topic).await?;
-    }
-    Ok(())
+    .await
 }
 
 async fn schema_get_v1(
@@ -4956,6 +4983,7 @@ async fn schema_register_v1(
     let instance = g.instance.as_str().to_string();
     let subject2 = subject.clone();
     let schema_type_for_audit = schema_type.clone();
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let outcome = run_blocking(move || {
         schema_registry::registry::register(
             &db,
@@ -4967,6 +4995,8 @@ async fn schema_register_v1(
             compat,
             Some(&actor_for_call),
         )
+        // Past `gate_admin` the caller has the org Admin role.
+        .map_err(|e| e.naming_only(|topic| topic_visible(svc.topic_access(&bctx, topic), true)))
         .map_err(map_bus_error)
     })
     .await?;
@@ -5040,6 +5070,7 @@ async fn schema_delete_v1(
     let db = ctx.state.db.clone();
     let instance = g.instance.as_str().to_string();
     let subject2 = subject.clone();
+    let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
     let removed_versions = run_blocking(move || {
         schema_registry::registry::delete(
             &db,
@@ -5049,6 +5080,8 @@ async fn schema_delete_v1(
             version,
             deprecate_only,
         )
+        // Past `gate_admin` the caller has the org Admin role.
+        .map_err(|e| e.naming_only(|topic| topic_visible(svc.topic_access(&bctx, topic), true)))
         .map_err(map_bus_error)
     })
     .await?;
@@ -6834,6 +6867,213 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// TB-08 #23: what a request is refused with does not name a topic the
+    /// caller may not know about, nor tell how many partitions it has. The
+    /// reader is under a read rule of the topic and refused the topic itself;
+    /// the administrator is refused both reading and administering it.
+    #[tokio::test]
+    async fn a_refusal_does_not_describe_a_topic_the_caller_may_not_know_about() {
+        let (_guard, db) = bus_fixture();
+        let (admin, org_id, _) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (subject, hidden, shown) = (
+            format!("visit-{tag}"),
+            format!("hidden.{tag}"),
+            format!("shown.{tag}"),
+        );
+        let register = |ctx: HandlerContext, text: &'static str| {
+            let subject = subject.clone();
+            async move {
+                schema_register_v1(
+                    &ctx,
+                    fixture_instance_id().as_str(),
+                    subject,
+                    "avro".to_string(),
+                    text.to_string(),
+                    Some("none".to_string()),
+                )
+                .await
+            }
+        };
+        let session =
+            |user: &str, perms: &[&str]| handler_ctx(db.clone(), org_context(&org_id, user, perms));
+        register(
+            admin.clone(),
+            r#"{"type":"record","name":"V","fields":[{"name":"a","type":"int"},{"name":"b","type":"string"}]}"#,
+        )
+        .await
+        .expect("schema register");
+        for topic in [&hidden, &shown] {
+            topic_create_v1(
+                &admin,
+                inst.as_str(),
+                topic.clone(),
+                BusTopicOptionsWire {
+                    partitions: Some(3),
+                    content_type: Some("application/octet-stream".to_string()),
+                    schema_id: Some(subject.clone()),
+                    validation: Some("dlq".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("topic create");
+        }
+        let (reader, blind) = (format!("r-{tag}"), format!("b-{tag}"));
+        for (user, perms) in [
+            (&reader, &["bus.read"][..]),
+            (&blind, &["bus.read", "bus.admin"][..]),
+        ] {
+            seed_user(&db, user, user);
+            seed_org_member(&db, &org_id, user);
+            seed_bus_permissions(&db, user, perms);
+        }
+        for (subject_type, subject_id, direction, required) in [
+            ("user", reader.clone(), "read", vec![]),
+            ("any", "*".to_string(), "write", vec!["b".to_string()]),
+        ] {
+            let fields = match direction {
+                "read" => vec!["a".to_string()],
+                _ => vec!["a".to_string(), "b".to_string()],
+            };
+            field_policy_set_v1(
+                &admin,
+                inst.as_str(),
+                hidden.clone(),
+                subject_type.to_string(),
+                subject_id,
+                direction.to_string(),
+                fields,
+                required,
+                Some(vec![]),
+                Some(vec![]),
+                None,
+                false,
+            )
+            .await
+            .expect("field policy set");
+        }
+        for (user, action) in [(&reader, "read"), (&blind, "read"), (&blind, "admin")] {
+            acl_set_v1(
+                &admin,
+                inst.as_str(),
+                hidden.clone(),
+                "user".to_string(),
+                user.clone(),
+                "deny".to_string(),
+                action.to_string(),
+            )
+            .await
+            .expect("acl set");
+        }
+
+        let ctx = session(&reader, &[]);
+        for err in [
+            schema_get_v1(&ctx, inst.as_str(), subject.clone(), None)
+                .await
+                .expect_err("the rule hides a field of the pattern"),
+            schema_fields_get_v1(&ctx, inst.as_str(), subject.clone(), None)
+                .await
+                .expect_err("the rule hides a field of the pattern"),
+        ] {
+            assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+            assert!(!err.message.contains(&hidden), "{}", err.message);
+            assert!(err.message.contains(&subject), "{}", err.message);
+        }
+        for err in [
+            messages_browse_v1(
+                &ctx,
+                inst.as_str(),
+                hidden.clone(),
+                None,
+                vec![],
+                10,
+                Some(256),
+                None,
+            )
+            .await
+            .expect_err("no right to read"),
+            dlq_list_v1(
+                &ctx,
+                inst.as_str(),
+                hidden.clone(),
+                None,
+                vec![],
+                10,
+                Some(256),
+                true,
+            )
+            .await
+            .expect_err("no right to read"),
+        ] {
+            assert_eq!(err.code, ProtocolErrorCode::PolicyDenied, "{}", err.message);
+            assert!(!err.message.contains("partition"), "{}", err.message);
+        }
+        // Whoever may read the topic is still told the range it missed.
+        let err = messages_browse_v1(
+            &ctx,
+            inst.as_str(),
+            shown.clone(),
+            None,
+            vec![],
+            10,
+            Some(256),
+            None,
+        )
+        .await
+        .expect_err("no such partition");
+        assert!(err.message.contains("(3 partition(s))"), "{}", err.message);
+
+        let ctx = session(&blind, &["org.admin"]);
+        let without_b = r#"{"type":"record","name":"V","fields":[{"name":"a","type":"int"}]}"#;
+        let delete = |ctx: HandlerContext| {
+            let subject = subject.clone();
+            async move {
+                schema_delete_v1(&ctx, fixture_instance_id().as_str(), subject, None, false)
+                    .await
+                    .expect_err("topics use the pattern")
+                    .message
+            }
+        };
+        let refused = delete(ctx.clone()).await;
+        assert!(!refused.contains(&hidden), "{refused}");
+        assert!(
+            refused.contains("topics the caller may not see"),
+            "{refused}"
+        );
+        assert!(
+            refused.ends_with(&format!("is bound by topics: {shown}")),
+            "{refused}"
+        );
+        let refused = register(ctx.clone(), without_b)
+            .await
+            .expect_err("a write rule requires the field")
+            .message;
+        assert!(!refused.contains(&hidden), "{refused}");
+        assert!(
+            refused.contains(
+                "field 'b' is required by a write rule of a topic the caller may not see"
+            ),
+            "{refused}"
+        );
+
+        // The administrator of both topics is told which they are.
+        let refused = delete(admin.clone()).await;
+        assert!(
+            refused.ends_with(&format!("is bound by topics: {hidden}, {shown}")),
+            "{refused}"
+        );
+        let refused = register(admin.clone(), without_b)
+            .await
+            .expect_err("a write rule requires the field")
+            .message;
+        assert!(
+            refused.contains(&format!("by a write rule of topic '{hidden}'")),
+            "{refused}"
+        );
     }
 
     /// Locates the next `fn <name>_v1(` (sync or async) definition at or

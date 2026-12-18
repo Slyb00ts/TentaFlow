@@ -632,6 +632,9 @@ async fn run_route(
     } = call;
     let joined = tokio::task::spawn_blocking(move || -> Result<RouteOk, RouteError> {
         let (db, inst, org) = (&db, instance_id.as_str(), org_id.as_str());
+        // A refusal names only the topics the key may read; a key has no
+        // topic-admin exemption.
+        let known = |topic: &str| svc.topic_access(&bus_ctx, topic).0;
         Ok(match op {
             Op::ListSubjects => {
                 let subjects: Vec<_> = registry::list_subjects(db, inst, org)?
@@ -686,7 +689,7 @@ async fn run_route(
                     {
                         return Err(BusServiceError::PermissionDenied {
                             action: "read_schema",
-                            topic,
+                            topic: if known(&topic) { topic } else { subject },
                         }
                         .into());
                     }
@@ -720,7 +723,8 @@ async fn run_route(
                     &text,
                     compatibility,
                     Some(&created_by),
-                )?;
+                )
+                .map_err(|e| e.naming_only(known))?;
                 let summary = serde_json::json!({
                     "schema_type": kind.as_str(),
                     "version": out.version,
@@ -763,7 +767,8 @@ async fn run_route(
                 )
             }
             Op::Delete(subject, version, deprecate_only) => {
-                let removed = registry::delete(db, inst, org, &subject, version, deprecate_only)?;
+                let removed = registry::delete(db, inst, org, &subject, version, deprecate_only)
+                    .map_err(|e| e.naming_only(known))?;
                 (
                     StatusCode::OK,
                     serde_json::json!({
