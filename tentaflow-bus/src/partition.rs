@@ -90,6 +90,7 @@ use std::sync::mpsc as std_mpsc;
 use tokio::sync::oneshot;
 
 use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN};
+use crate::disk;
 use crate::epochs::{read_epochs, write_epochs, EpochTable};
 use crate::error::{BusError, Result};
 use crate::index::{
@@ -1315,7 +1316,9 @@ fn truncate(
             .expect("segments.len() > target_idx + 1 checked by the loop condition");
         let _ = std::fs::remove_file(segment::offset_index_path(dir, desc.base_offset));
         let _ = std::fs::remove_file(segment::time_index_path(dir, desc.base_offset));
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
+        disk::step(&desc.log_path)
+            .and_then(|()| std::fs::remove_file(&desc.log_path))
+            .map_err(|e| BusError::io(&desc.log_path, e))?;
     }
 
     let new_leo = if target_was_active {
@@ -1607,6 +1610,8 @@ fn writer_loop(
     let mut unsynced_since: Option<Instant> = None;
     let mut last_meta_flush = Instant::now();
     let mut last_persisted_hw = state.high_watermark.load(Ordering::Acquire);
+    // A simulation flushes the meta itself, on its own clock.
+    let timed_meta_flush = !disk::is_simulated(&dir);
 
     loop {
         let first =
@@ -1728,7 +1733,10 @@ fn writer_loop(
         }
 
         let hw_now = state.high_watermark.load(Ordering::Acquire);
-        if hw_now != last_persisted_hw && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL {
+        if timed_meta_flush
+            && hw_now != last_persisted_hw
+            && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL
+        {
             let _ =
                 persist_meta_and_track(&dir, &state, &mut last_meta_flush, &mut last_persisted_hw);
         }
@@ -2219,7 +2227,6 @@ impl Partition {
     /// A leader numbers its in-sync shrinks from it, so the numbers of a
     /// restarted leader of the same epoch all exceed the ones before.
     pub fn next_incarnation(&self, floor: u64) -> Result<u64> {
-        use std::io::Write;
         // Two leader handles of one partition can seed at once (a rebuild
         // while the old handle still runs); they share the temporary file
         // below, so the read-increment-store runs one at a time.
@@ -2244,15 +2251,7 @@ impl Partition {
         };
         let next = floor.max(stored.saturating_add(1));
         let tmp = self.inner.dir.join("leader-incarnation.tmp");
-        let mut file = File::create(&tmp).map_err(|e| BusError::io(&tmp, e))?;
-        file.write_all(next.to_string().as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        drop(file);
-        std::fs::rename(&tmp, &path).map_err(|e| BusError::io(&path, e))?;
-        File::open(&self.inner.dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| BusError::io(&self.inner.dir, e))?;
+        crate::meta::replace_file(&self.inner.dir, &tmp, &path, next.to_string().as_bytes())?;
         Ok(next)
     }
 
@@ -2996,7 +2995,9 @@ impl Partition {
             .unwrap_or_default();
         let _ = std::fs::remove_file(segment::offset_index_path(&dir, desc.base_offset));
         let _ = std::fs::remove_file(segment::time_index_path(&dir, desc.base_offset));
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
+        disk::step(&desc.log_path)
+            .and_then(|()| std::fs::remove_file(&desc.log_path))
+            .map_err(|e| BusError::io(&desc.log_path, e))?;
         Ok(())
     }
 

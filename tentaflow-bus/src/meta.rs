@@ -45,6 +45,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::disk;
 use crate::error::{BusError, Result};
 
 const MAGIC: u32 = 0x5442_4d31; // ASCII-ish "TBM1" - TentaBus partition Meta v1
@@ -146,6 +147,7 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
 /// Replaces `final_path` in `dir` with `bytes`, durable once this returns: a
 /// crash leaves either the old content or the new, never a mix.
 pub(crate) fn replace_file(dir: &Path, tmp: &Path, final_path: &Path, bytes: &[u8]) -> Result<()> {
+    disk::step(final_path).map_err(|e| BusError::io(final_path, e))?;
     {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
@@ -154,16 +156,13 @@ pub(crate) fn replace_file(dir: &Path, tmp: &Path, final_path: &Path, bytes: &[u
             .open(tmp)
             .map_err(|e| BusError::io(tmp, e))?;
         f.write_all(bytes).map_err(|e| BusError::io(tmp, e))?;
-        f.sync_all().map_err(|e| BusError::io(tmp, e))?;
+        disk::sync(tmp, || f.sync_all()).map_err(|e| BusError::io(tmp, e))?;
     }
     std::fs::rename(tmp, final_path).map_err(|e| BusError::io(final_path, e))?;
     // fsync the directory so the rename itself (the new/replaced directory
     // entry) is durable - `segment::fsync_dir`'s exact reasoning, applied
     // here to this sidecar file's rename instead of a segment roll.
-    std::fs::File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| BusError::io(dir, e))?;
-    Ok(())
+    disk::sync(dir, || std::fs::File::open(dir)?.sync_all()).map_err(|e| BusError::io(dir, e))
 }
 
 /// The replica-set change this copy agreed to
