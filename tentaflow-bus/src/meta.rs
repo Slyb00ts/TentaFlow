@@ -16,12 +16,13 @@
 // Format (little-endian): the fixed 30-byte v1 record
 // `[u32 magic][u16 ver=1][u64 hw][u32 leader_epoch][u64 leo_hint][u32 crc32c]`,
 // byte-identical to what every earlier build writes and reads, followed by
-// an extension `[u64 committed_offset][u32 crc32c]` (42 bytes in all). The
-// first CRC covers bytes 0..26, the second bytes 0..38. An older build reads
-// the first 30 bytes and ignores the rest, so a downgrade still finds its
-// `hw` and `leader_epoch` (reading "missing" instead would expose every
-// uncommitted record and disable epoch fencing); a newer build reading a
-// bare 30-byte file gets `committed_offset: None`.
+// an extension `[u64 committed_offset][u32 crc32c]` (42 bytes) and a second
+// one, `[u8 set_change_stored][u32 crc32c]` (47 bytes in all). Each CRC covers
+// every byte before it. An older build reads the part it knows and ignores the
+// rest, so a downgrade still finds its `hw` and `leader_epoch` (reading
+// "missing" instead would expose every uncommitted record and disable epoch
+// fencing); a newer build reading a shorter file gets `committed_offset: None`
+// and `set_change_stored: false`.
 //
 // Written atomically: a temp file is written and fsynced, then renamed over
 // the real path (POSIX rename is
@@ -49,7 +50,8 @@ use crate::error::{BusError, Result};
 const MAGIC: u32 = 0x5442_4d31; // ASCII-ish "TBM1" - TentaBus partition Meta v1
 const VERSION: u16 = 1;
 const V1_LEN: usize = 4 + 2 + 8 + 4 + 8 + 4; // 30 bytes
-const ENCODED_LEN: usize = V1_LEN + 8 + 4; // 42 bytes
+const WITH_COMMITTED_LEN: usize = V1_LEN + 8 + 4; // 42 bytes
+const ENCODED_LEN: usize = WITH_COMMITTED_LEN + 1 + 4; // 47 bytes
 
 pub fn meta_path(dir: &Path) -> PathBuf {
     dir.join("partition.meta")
@@ -68,6 +70,10 @@ pub struct PartitionMeta {
     pub leo_hint: u64,
     /// `Partition::committed_offset`; `None` when the file predates it.
     pub committed_offset: Option<u64>,
+    /// A `set-change` file was written here once. It is never removed, so when
+    /// it is missing the agreement it held is lost, not absent
+    /// (`read_set_change`).
+    pub set_change_stored: bool,
 }
 
 impl PartitionMeta {
@@ -83,6 +89,9 @@ impl PartitionMeta {
         buf[30..38].copy_from_slice(&self.committed_offset.unwrap_or(0).to_le_bytes());
         let crc = crc32c::crc32c(&buf[..38]);
         buf[38..42].copy_from_slice(&crc.to_le_bytes());
+        buf[42] = u8::from(self.set_change_stored);
+        let crc = crc32c::crc32c(&buf[..43]);
+        buf[43..47].copy_from_slice(&crc.to_le_bytes());
         buf
     }
 
@@ -95,12 +104,16 @@ impl PartitionMeta {
         if buf.len() < V1_LEN {
             return None;
         }
-        let extension = buf
-            .get(..ENCODED_LEN)
-            .filter(|ext| {
-                crc32c::crc32c(&ext[..38]) == u32::from_le_bytes(ext[38..42].try_into().unwrap())
+        // `buf` up to `len`, when its last four bytes are the CRC of the rest.
+        let whole = |len: usize| {
+            buf.get(..len).filter(|part| {
+                let (bytes, crc) = part.split_at(len - 4);
+                crc32c::crc32c(bytes).to_le_bytes() == crc
             })
-            .map(|ext| u64::from_le_bytes(ext[30..38].try_into().unwrap()));
+        };
+        let committed_offset = whole(WITH_COMMITTED_LEN)
+            .map(|part| u64::from_le_bytes(part[30..38].try_into().unwrap()));
+        let set_change_stored = whole(ENCODED_LEN).is_some_and(|part| part[42] != 0);
         let buf = &buf[..V1_LEN];
         let magic = u32::from_le_bytes(buf[0..4].try_into().unwrap());
         if magic != MAGIC {
@@ -118,7 +131,8 @@ impl PartitionMeta {
             high_watermark: u64::from_le_bytes(buf[6..14].try_into().unwrap()),
             leader_epoch: u32::from_le_bytes(buf[14..18].try_into().unwrap()),
             leo_hint: u64::from_le_bytes(buf[18..26].try_into().unwrap()),
-            committed_offset: extension,
+            committed_offset,
+            set_change_stored,
         })
     }
 }
@@ -175,12 +189,18 @@ pub(crate) fn write_set_change(dir: &Path, payload: &[u8]) -> Result<()> {
 /// Reads what `write_set_change` stored in `dir`; `None` when this copy never
 /// agreed to a change. Unlike `read_meta` a file that is there and cannot be
 /// read is an error, never "missing": what it records is a promise, and a
-/// copy that forgets one may vote or lead where it must not.
+/// copy that forgets one may vote or lead where it must not. So is a file that
+/// is gone although `partition.meta` says there was one.
 pub fn read_set_change(dir: &Path) -> Result<Option<Vec<u8>>> {
     let path = set_change_path(dir);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && !read_meta(dir).is_some_and(|meta| meta.set_change_stored) =>
+        {
+            return Ok(None)
+        }
         Err(e) => return Err(BusError::io(&path, e)),
     };
     let damaged = || {
@@ -279,6 +299,7 @@ mod tests {
             leader_epoch: 7,
             leo_hint: 100,
             committed_offset: Some(40),
+            set_change_stored: true,
         };
         assert_eq!(
             decode_like_an_older_build(&meta.encode()),

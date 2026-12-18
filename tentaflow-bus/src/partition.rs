@@ -375,6 +375,8 @@ struct PartitionState {
     /// memory. Every command retries it before acting (`persist_meta_now`
     /// sets and clears it).
     meta_dirty: AtomicBool,
+    /// `PartitionMeta::set_change_stored`.
+    set_change_stored: AtomicBool,
     /// How many serving leader handles of this partition have leader writes
     /// open: a handle opens them when the replication manager installs it as
     /// the serving one (`Partition::open_leader_writes`; a spare is never
@@ -586,6 +588,7 @@ fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
         leader_epoch: state.leader_epoch.load(Ordering::Acquire),
         leo_hint: state.log_end_offset.load(Ordering::Acquire),
         committed_offset: Some(state.committed_offset.load(Ordering::Acquire)),
+        set_change_stored: state.set_change_stored.load(Ordering::Acquire),
     };
     let written = crate::meta::write_meta(dir, &meta);
     state.meta_dirty.store(written.is_err(), Ordering::Release);
@@ -2159,6 +2162,10 @@ impl Partition {
             epochs: RwLock::new(epochs),
             epochs_dirty: AtomicBool::new(false),
             meta_dirty: AtomicBool::new(false),
+            set_change_stored: AtomicBool::new(
+                persisted_meta.is_some_and(|meta| meta.set_change_stored)
+                    || crate::meta::set_change_path(&dir).exists(),
+            ),
             leader_writes: AtomicU64::new(0),
             committed_offset: AtomicU64::new(initial_committed),
             leo_watch_tx,
@@ -2258,7 +2265,17 @@ impl Partition {
             return Err(BusError::PartitionDetached);
         }
         let _serial = self.inner.incarnation_lock.lock();
-        crate::meta::write_set_change(&self.inner.dir, payload)
+        crate::meta::write_set_change(&self.inner.dir, payload)?;
+        // The file first: a crash in between leaves it readable, where a
+        // marker without a file would read as an agreement that was lost.
+        let state = &self.inner.state;
+        if !state.set_change_stored.swap(true, Ordering::AcqRel) {
+            if let Err(e) = self.flush_meta() {
+                state.set_change_stored.store(false, Ordering::Release);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Submits one already-built batch to the single writer. Blocks the
@@ -3593,6 +3610,37 @@ mod tests {
             assert_eq!(seen.lock().unwrap().last(), Some(&result.base_offset));
         }
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
+    }
+
+    /// The file holds a promise: without it the copy must not pass for one
+    /// that never made any.
+    #[test]
+    fn a_set_change_file_that_is_gone_is_an_error_once_one_was_stored() {
+        use crate::meta::{read_set_change, set_change_path};
+        let dir = temp_dir("partition-set-change-gone");
+        let open = || {
+            Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).expect("open partition")
+        };
+        let part = open();
+        part.set_leader_epoch(1).unwrap();
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+        part.store_set_change(b"agreed").unwrap();
+        drop(part);
+
+        std::fs::remove_file(set_change_path(&dir)).unwrap();
+        assert!(read_set_change(&dir).is_err());
+        let part = open();
+        part.set_leader_epoch(2).unwrap();
+        assert!(
+            read_set_change(&dir).is_err(),
+            "a later write of partition.meta must not forget it"
+        );
+        part.store_set_change(b"").unwrap();
+        assert_eq!(
+            read_set_change(&dir).unwrap().as_deref(),
+            Some(&b""[..]),
+            "an agreement taken back is a file too"
+        );
     }
 
     /// A batch whose group failed its fsync never runs its hook, so what a
