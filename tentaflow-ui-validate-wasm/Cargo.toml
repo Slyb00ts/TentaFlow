@@ -1,0 +1,17 @@
+[package]
+name = "tentaflow-ui-validate-wasm"
+version = "0.1.0"
+edition = "2021"
+authors = ["TentaFlow"]
+description = "Browser checks of what an addon client module hands the page: declared-actions mirror, render fragments, run_local handlers, state writes, client ABI CBOR"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tentaflow-sdk-spec = { workspace = true }
+minicbor = { workspace = true, features = ["alloc"] }
+# Same pinned trio as tentaflow-protocol-wasm: build.rs runs one wasm-bindgen CLI.
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }

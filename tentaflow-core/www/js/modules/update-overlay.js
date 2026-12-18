@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/update-overlay.js
-// Opis: Okno "Nowa wersja aplikacji" - modal w stylu connection-overlay. Pojawia
+// Opis: Okno "Nowa wersja aplikacji" - systemowy tf-modal (nad oknami i dialogami). Pojawia
 //       sie gdy handshake WS wykryje, ze front nie zgadza sie z backendem (zmiana
 //       zasobow lub twardy mismatch protokolu po aktualizacji backendu/addonu).
 //       "Odśwież" robi pelny hard-reload (kasuje service worker + cache), zeby
@@ -11,6 +11,8 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import '/js/components/tf-modal.js';
+import '/js/components/tf-button.js';
 
 let mounted = false;
 let el = null;
@@ -29,50 +31,50 @@ function shortHash(h) {
   return String(h ?? '').slice(0, 8) || '-';
 }
 
+// A system tf-modal: above every window and dialog on the overlay stack, it
+// takes focus and the keyboard while shown, and a menu open under it closes
+// as focus leaves it (a menu in the top layer would otherwise stay above the
+// prompt and still take a pick).
 function build() {
-  el = document.createElement('div');
+  el = document.createElement('tf-modal');
   el.className = 'update-overlay';
-  el.setAttribute('aria-live', 'polite');
+  el.setAttribute('system', '');
+  el.setAttribute('no-close', '');
+  el.setAttribute('size', 'sm');
   el.innerHTML = `
-    <div class="update-overlay-card" role="dialog" aria-labelledby="update-overlay-title">
-      <div class="update-overlay-head">
-        <span class="dot"></span>
-        <h3 id="update-overlay-title"></h3>
-        <span class="ver">TentaFlow</span>
+    <span slot="title-icon" class="update-overlay-dot"></span>
+    <div slot="body" class="update-overlay-body">
+      <div class="update-overlay-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g class="arrow">
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+            <polyline points="7 10 12 15 17 10"></polyline>
+          </g>
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+        </svg>
       </div>
-      <div class="update-overlay-body">
-        <div class="update-overlay-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <g class="arrow">
-              <line x1="12" y1="3" x2="12" y2="15"></line>
-              <polyline points="7 10 12 15 17 10"></polyline>
-            </g>
-            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+      <div class="update-overlay-heading"></div>
+      <div class="update-overlay-desc"></div>
+      <div class="update-overlay-vercmp">
+        <div class="spin">
+          <svg viewBox="0 0 50 50" aria-hidden="true">
+            <circle class="track" cx="25" cy="25" r="20"/>
+            <circle class="fill" cx="25" cy="25" r="20"/>
           </svg>
         </div>
-        <div class="update-overlay-heading"></div>
-        <div class="update-overlay-desc"></div>
-        <div class="update-overlay-vercmp">
-          <div class="spin">
-            <svg viewBox="0 0 50 50" aria-hidden="true">
-              <circle class="track" cx="25" cy="25" r="20"/>
-              <circle class="fill" cx="25" cy="25" r="20"/>
-            </svg>
-          </div>
-          <div class="info">
-            <div class="l1"></div>
-            <div class="l2">
-              <span class="old"></span>
-              <span class="arrow2">→</span>
-              <span class="new"></span>
-            </div>
+        <div class="info">
+          <div class="l1"></div>
+          <div class="l2">
+            <span class="old"></span>
+            <span class="arrow2">→</span>
+            <span class="new"></span>
           </div>
         </div>
       </div>
-      <div class="update-overlay-foot">
-        <tf-button size="sm" variant="ghost" data-action="dismiss">${escapeHtml(I18n.t('update.later'))}</tf-button>
-        <tf-button size="sm" variant="primary" icon="refresh" data-action="reload">${escapeHtml(I18n.t('update.reload'))}</tf-button>
-      </div>
+    </div>
+    <div slot="footer" class="update-overlay-foot">
+      <tf-button size="sm" variant="ghost" data-action="dismiss">${escapeHtml(I18n.t('update.later'))}</tf-button>
+      <tf-button size="sm" variant="primary" icon="refresh" data-action="reload" autofocus>${escapeHtml(I18n.t('update.reload'))}</tf-button>
     </div>
   `;
   document.body.appendChild(el);
@@ -82,18 +84,20 @@ function build() {
     dismissedHash = currentServerHash;
     hide();
   });
+  // Escape or the backdrop on an update that is not required: "Later".
+  el.addEventListener('close', (e) => {
+    if (e.target === el) dismissedHash = currentServerHash;
+  });
 }
 
 function show(info) {
   if (!el) return;
   const required = !!info?.required;
   el.classList.toggle('required', required);
-  el.querySelector('#update-overlay-title').textContent = required
-    ? I18n.t('update.title_required')
-    : I18n.t('update.title');
-  el.querySelector('.update-overlay-heading').textContent = required
-    ? I18n.t('update.title_required')
-    : I18n.t('update.title');
+  el.toggleAttribute('no-dismiss', required);
+  const title = required ? I18n.t('update.title_required') : I18n.t('update.title');
+  el.setAttribute('title', title);
+  el.querySelector('.update-overlay-heading').textContent = title;
   el.querySelector('.update-overlay-desc').textContent = required
     ? I18n.t('update.desc_required')
     : I18n.t('update.desc');
@@ -102,11 +106,11 @@ function show(info) {
     : I18n.t('update.cmp');
   el.querySelector('.update-overlay-vercmp .old').textContent = shortHash(info?.current);
   el.querySelector('.update-overlay-vercmp .new').textContent = shortHash(info?.server);
-  el.classList.add('visible');
+  el.setAttribute('open', '');
 }
 
 function hide() {
-  if (el) el.classList.remove('visible');
+  el?.removeAttribute('open');
 }
 
 /** Pelny hard-reload: usun NASZ service worker + cache, potem przeladuj z sieci.
@@ -162,7 +166,7 @@ export function init() {
 /** Destroy - do testow / HMR. */
 export function destroy() {
   if (!mounted) return;
-  if (el && el.parentNode) el.parentNode.removeChild(el);
+  el?.remove();
   el = null;
   mounted = false;
 }

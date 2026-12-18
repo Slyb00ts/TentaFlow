@@ -125,3 +125,140 @@ test('a confirmation asked from a dialog sits above it, and its backdrop answers
   assert.equal(await asked, false);
   assert.equal(d.hasAttribute('open'), true);
 });
+
+// Regression (round 24 #4): every window listened for Escape itself. After A
+// was raised over B by a click, A's listener closed A and made it inert, and
+// B's listener then saw itself on top and closed too.
+test('one Escape closes only the window raised by a click', () => {
+  const a = document.createElement('tf-window');
+  const b = document.createElement('tf-window');
+  document.body.append(a, b);
+  a.shadowRoot.querySelector('.tf-window').dispatchEvent(new window.Event('pointerdown'));
+  const e = press('Escape');
+  assert.equal(a._closing, true);
+  assert.equal(b._closing, undefined, 'the key was used up by the window on top');
+  assert.equal(e.defaultPrevented, true);
+});
+
+// Regression (round 24 #5): a closed modal window gave focus back when it
+// left the page, 240 ms later, and took it from a dialog opened meanwhile.
+test('a window fading out leaves focus with a dialog opened meanwhile', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const opener = document.createElement('button');
+  document.body.appendChild(opener);
+  opener.focus();
+  const w = modalWindow('w5-field');
+  await Promise.resolve();
+  assert.ok(document.activeElement === document.getElementById('w5-field'));
+  w.close();
+  await Promise.resolve();
+  assert.ok(document.activeElement === opener, 'focus goes back once the close is accepted');
+  const d = dialog('d5-field');
+  d.setAttribute('open', '');
+  await Promise.resolve();
+  t.mock.timers.tick(240);
+  assert.equal(w.isConnected, false, 'the closing animation ended');
+  await Promise.resolve();
+  assert.ok(document.activeElement === document.getElementById('d5-field'));
+});
+
+// The overlay the browser paints on top: the highest layer, an equal one by
+// page order.
+function paintedTop(list) {
+  return list.reduce((top, o) => (layer(o) > layer(top)
+    || (layer(o) === layer(top) && (top.compareDocumentPosition(o) & window.Node.DOCUMENT_POSITION_FOLLOWING)) ? o : top));
+}
+
+// Regression (round 24 #6): the 8th and 9th dialogs both reached the 9997
+// ceiling. Moved to the end of the page, the 8th painted over the 9th, while
+// Escape still went to the 9th.
+test('dialogs at the layer ceiling take keys in the order they paint', async () => {
+  const pile = Array.from({ length: 9 }, (_, i) => dialog(`ceil-${i}`));
+  for (const m of pile) m.setAttribute('open', '');
+  await Promise.resolve();
+  assert.equal(layer(pile[7]), layer(pile[8]), 'both stand at the ceiling');
+  document.body.appendChild(pile[7]);
+  await Promise.resolve();
+  const top = paintedTop(pile);
+  assert.ok(top === pile[7], 'the one moved last in the page paints on top');
+  press('Escape');
+  assert.equal(pile[7].hasAttribute('open'), false, 'and Escape closes it');
+  assert.equal(pile[8].hasAttribute('open'), true);
+});
+
+// Regression (round 24 #7): with A open, B beside it and C opened inside A,
+// B painted over A and everything in it, yet Escape closed C; a parent opened
+// after the dialog nested in it kept focus under that dialog; and the paint
+// order visited every nested dialog again for each one around it.
+test('a dialog opened inside another rises with it, takes focus and the keys', async () => {
+  const a = dialog('na-field');
+  const b = dialog('nb-field');
+  const c = document.createElement('tf-modal');
+  c.innerHTML = '<div slot="body"><input id="nc-field"></div>';
+  a.querySelector('.tf-modal-body > div').appendChild(c);
+  a.setAttribute('open', '');
+  b.setAttribute('open', '');
+  await Promise.resolve();
+  c.setAttribute('open', '');
+  await Promise.resolve();
+  assert.ok(layer(a) > layer(b), 'A rose above B with the dialog inside it');
+  assert.ok(document.activeElement === document.getElementById('nc-field'));
+  for (const expected of [c, a, b]) {
+    press('Escape');
+    assert.equal(expected.hasAttribute('open'), false);
+  }
+  await Promise.resolve();
+
+  // The nested one opened first, while its parent was closed.
+  c.setAttribute('open', '');
+  await Promise.resolve();
+  a.setAttribute('open', '');
+  await Promise.resolve();
+  assert.ok(document.activeElement === document.getElementById('nc-field'), 'focus goes to the nested dialog on top');
+});
+
+test('deeply nested dialogs are ordered in one pass', { timeout: 20_000 }, async () => {
+  let holder = document.body;
+  const chain = [];
+  for (let i = 0; i < 40; i += 1) {
+    const m = document.createElement('tf-modal');
+    m.innerHTML = `<div slot="body"><input id="deep-${i}"></div>`;
+    holder.appendChild(m);
+    m.setAttribute('open', '');
+    chain.push(m);
+    holder = m.querySelector('.tf-modal-body > div');
+  }
+  await Promise.resolve();
+  assert.ok(document.activeElement === document.getElementById('deep-39'));
+  press('Escape');
+  assert.equal(chain[39].hasAttribute('open'), false);
+  assert.equal(chain[38].hasAttribute('open'), true);
+});
+
+// Regression (round 25 #3): an open popup menu takes Tab itself and closes, but
+// the dialog under it saw the key first; from the menu's last item it moved
+// focus to its first control, and the menu, left without focus, stayed open.
+test('Tab from a popup menu in a dialog closes the menu, the dialog leaves the key alone', async () => {
+  await import('./tf-menu.js');
+  const d = dialog('d-menu-field');
+  const body = document.getElementById('d-menu-field').parentElement;
+  const trigger = document.createElement('button');
+  const menu = document.createElement('tf-menu');
+  for (const name of ['a', 'b']) {
+    const item = document.createElement('tf-menu-item');
+    item.setAttribute('action', name);
+    item.setAttribute('label', name);
+    menu.appendChild(item);
+  }
+  body.append(trigger, menu);
+  d.setAttribute('open', '');
+  await Promise.resolve();
+  menu.anchor = trigger;
+  menu.open();
+  const rows = menu.querySelectorAll('.tf-menu-item');
+  rows[rows.length - 1].focus();
+  const e = press('Tab');
+  assert.equal(menu.hasAttribute('open'), false, 'the menu closed');
+  assert.equal(e.defaultPrevented, false, 'the dialog did not move focus');
+  assert.ok(d.hasAttribute('open'));
+});

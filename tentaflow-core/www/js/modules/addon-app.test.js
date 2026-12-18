@@ -195,6 +195,7 @@ const fakeWasm = {
   },
   encodeUiPanelClose: (addonId, panelId, epoch, openIntent) => ({ kind: 'close', addonId, panelId, epoch, openIntent }),
   encodeUiAction: (addonId, panelId, epoch, actionId, paramsJson) => ({ kind: 'action', epoch, actionId, paramsJson }),
+  encodeUiServerCall: (addonId, panelId, epoch, name) => ({ kind: 'server_call', epoch, name }),
   messageKind: () => ({ META_HEARTBEAT: 0 }),
   encodeEnvelopeDirect: (corr, _seq, _kind, body) => ({ corr, body, length: 16 }),
   decodeUiEnvelope: (env) => env,
@@ -212,9 +213,15 @@ function fakeClient() {
     nextCorrelationId() { this._corr += 1n; return this._corr; },
     takeSequence() { return 1; },
     _send(frame) { this.sent.push(frame); },
+    // `sendFails`: the transport refuses the write (a socket closing).
+    sendFails: false,
+    sendOnce(frame) {
+      this.sent.push(frame);
+      return this.sendFails ? Promise.reject(new Error('transport not connected')) : Promise.resolve();
+    },
     addUnsolicitedListener(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    push(env) {
-      for (const fn of [...listeners]) fn({ envelope: {}, body: { _variant: 'UiChannelEnvelope', value: env } });
+    push(env, envelope = {}) {
+      for (const fn of [...listeners]) fn({ envelope, body: { _variant: 'UiChannelEnvelope', value: env } });
     },
     kinds() { return this.sent.map((f) => f.body.kind); },
   };
@@ -558,27 +565,78 @@ test('a debounced edit typed while disconnected is held with one toast and sent 
     dismissToast(message, 'warning');
     dismissToast(I18n.t('addon.action_not_sent'), 'warning');
     w.client.connected = false;
-    // Two keystrokes into one field (one handler): each fires the debounce,
-    // the newest edit wins.
-    const save = debouncedSave(5);
-    for (const value of ['T', 'Typed']) {
+    for (const cb of w.lifecycle) cb({ type: 'disconnected' });
+    // Keystrokes into one field (one handler): each fires the debounce, the
+    // newest edit wins. 'Typed' fires during the next connection's handshake
+    // (the transport is up, the new shell is not); 'Typed!' still waits on
+    // its debounce when the shell arrives.
+    const save = debouncedSave(40);
+    for (const value of ['T', 'Typ', 'Typed', 'Typed!']) {
+      if (value === 'Typed') w.client.connected = true;
       w.s.executor.run(save, null, { boundEdits: [{ path: TITLE, value }] });
-      await new Promise((r) => setTimeout(r, 20));
+      if (value !== 'Typed!') await new Promise((r) => setTimeout(r, 80));
     }
-    assert.deepEqual(w.client.kinds(), ['open'], 'nothing leaves while disconnected');
+    assert.deepEqual(w.client.kinds(), ['open'], 'nothing leaves under the old epoch');
     // A repeated toast would carry a "× 2" counter in its text.
     assert.deepEqual(toastsOf('warning'), [message], 'one toast at once, not per keystroke and not "not sent"');
 
-    w.client.connected = true;
     for (const cb of w.lifecycle) cb({ type: 'open' });
     await tick();
     w.resetMsgIds();
     w.shell({ epoch: 11 });
     assert.deepEqual(w.client.kinds(), ['open', 'close', 'open', 'action'], 'the held edit, once');
     assert.equal(w.client.sent.at(-1).body.epoch, 11n, 'sent under the new epoch');
-    assert.equal(w.s.store.read(TITLE), 'Typed');
+    assert.equal(w.s.store.read(TITLE), 'Typed!', 'the waiting debounce merged into the hold: its newer edit');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(w.client.kinds(), ['open', 'close', 'open', 'action'], 'and its timer sends nothing more');
   } finally {
     w.close();
+  }
+});
+
+test('a nested debounce leaves once with its newest edit, at the reconnect and when the panel is left', async () => {
+  const w = await openLivePanel();
+  try {
+    for (const key of ['addon.edit_held', 'addon.edit_not_saved', 'addon.action_not_sent']) dismissToast(I18n.t(key), 'warning');
+    const save = { kind: 'backend', action_id: 'save', params: {} };
+    const inner = { kind: 'local', action: { kind: 'debounce', ms: 200, then: save } };
+    // Two independent outer Debounces leading to the same inner one.
+    const outerA = { kind: 'local', action: { kind: 'debounce', ms: 10, then: inner } };
+    const outerB = { kind: 'local', action: { kind: 'debounce', ms: 10, then: inner } };
+    const titles = () => w.client.sent.filter((m) => m.body.kind === 'action').map((m) => JSON.parse(m.body.paramsJson).title);
+    const type = async (outer, title, settle) => {
+      w.s.executor.run(outer, { title });
+      if (settle) await new Promise((r) => setTimeout(r, settle));
+    };
+    // B passed the outer wait and waits in the inner one; then 1 (A), 2 (B)
+    // and the newest 3 (A again) wait in the outer ones.
+    const typeEdits = async () => {
+      await type(outerA, 'B', 50);
+      await type(outerA, '1', 0);
+      await type(outerB, '2', 0);
+      await type(outerA, '3', 0);
+    };
+    w.client.connected = false;
+    for (const cb of w.lifecycle) cb({ type: 'disconnected' });
+    await type(outerA, 'A', 300);
+    assert.equal(w.s.heldActions.size, 1, 'edit A is held offline');
+    await typeEdits();
+    w.client.connected = true;
+    for (const cb of w.lifecycle) cb({ type: 'open' });
+    await tick();
+    w.resetMsgIds();
+    w.shell({ epoch: 11 });
+    assert.deepEqual(titles(), ['3'], 'reconnect: one send, the newest edit');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(titles(), ['3'], 'no older or later send from a timer');
+
+    await typeEdits();
+    AddonAppScreen.unmount();
+    assert.deepEqual(titles(), ['3', '3'], 'leaving: one send, the newest edit');
+    assert.deepEqual(toastsOf('warning'), [I18n.t('addon.edit_held')], 'nothing reported unsaved');
+  } finally {
+    w.close();
+    dismissToast(I18n.t('addon.edit_held'), 'warning');
   }
 });
 
@@ -984,6 +1042,34 @@ test('shortcuts run their handler in the panel; reserved chords and typing are l
   const e = new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'Escape', key: 'Escape' });
   document.body.dispatchEvent(e);
   assert.equal(e.defaultPrevented, false);
+});
+
+// Regression (round 25 #1): only a shown tf-modal counted as a layer above the
+// panel, so under a modal window, with focus fallen to the page, a panel
+// shortcut fired.
+test('a modal window keeps the panel shortcuts, also with focus on the page', async (t) => {
+  globalThis.Document ??= window.Document;
+  const hostFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) => (String(url).startsWith('/css/')
+    ? Promise.resolve(new Response('', { headers: { 'Content-Type': 'text/css' } })) : hostFetch(url, init));
+  t.after(() => { globalThis.fetch = hostFetch; });
+  const { TfWindow } = await import('../components/tf-window.js');
+  const w = await openLivePanel({ shellExtra: { shortcuts: [{ chord: 'Mod+S', handler: localSet(UI_TAB, 'saved') }] } });
+  try {
+    const modKey = chordFromEvent({ code: 'KeyS', ctrlKey: true }) === 'Mod+S' ? 'ctrlKey' : 'metaKey';
+    const save = () => document.body.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyS', key: 's', [modKey]: true }));
+    TfWindow.open({ title: 'Question', body: 'Sure?', modal: true });
+    document.activeElement?.blur?.();
+    save();
+    await tick();
+    assert.equal(w.s.store.read(UI_TAB), undefined, 'the window above the panel keeps the key');
+    document.querySelector('tf-window').remove();
+    save();
+    await tick();
+    assert.equal(w.s.store.read(UI_TAB), 'saved');
+  } finally {
+    w.close();
+  }
 });
 
 test('an in_editable Escape fires in a text field; the key is prevented only when the handler acts', async (t) => {
@@ -5036,3 +5122,167 @@ for (const [name, start, members, setup] of [
     assert.deepEqual(all, one, 'and the two paths agree on the rest: DOM, focus, state, cursors');
   });
 }
+
+// ---- the client module's traffic (SPEC §4, §5.1) ----
+
+const TAG_SERVER_REPLY = 0x0133;
+
+test('a ServerReply settles its call by correlation id, and a reply to an abandoned call reaches nothing', async () => {
+  const w = await openLivePanel();
+  try {
+    const replies = [];
+    const call = (name) => w.s.clientCode.host.sendServerCall(
+      { name, args: Uint8Array.of(0xa0), key: null, userGesture: true },
+      { onReply: (reply) => replies.push([name, reply.status]), onFailure: () => replies.push([name, 'failure']) },
+    );
+    const kept = call('load');
+    const abandoned = call('save');
+    assert.deepEqual(w.client.kinds().slice(-2), ['server_call', 'server_call']);
+    w.s.clientCode.host.abandonServerCall(abandoned);
+    assert.equal(w.client.pending.has(abandoned.toString()), false);
+    const reply = (intent) => w.deliver(
+      { tag: TAG_SERVER_REPLY, panelEpoch: 7, name: 'x', status: 'ok', result: Uint8Array.of(0xf6) },
+      { correlationId: intent, basisSeq: intent },
+    );
+    reply(abandoned);
+    reply(kept);
+    reply(kept);
+    assert.deepEqual(replies, [['load', 'ok']]);
+    assert.equal(w.s.serverCalls.size, 0);
+  } finally {
+    w.close();
+  }
+});
+
+test('a server call ends at once as Disconnected when the frame cannot leave, and as Protocol when its reply cannot be read', async () => {
+  // Real envelope bytes are what the codec cannot decode here.
+  const w = await openLivePanel({
+    wasm: { ...fakeWasm, decodeUiEnvelope: (env) => { if (env instanceof Uint8Array) throw new Error('bad cbor'); return env; } },
+  });
+  try {
+    const failures = [];
+    const call = (name) => w.s.clientCode.host.sendServerCall(
+      { name, args: Uint8Array.of(0xa0), key: null, userGesture: true },
+      { onReply: () => failures.push([name, 'reply']), onFailure: (protocol) => failures.push([name, protocol]) },
+    );
+    w.client.sendFails = true;
+    const lost = call('load');
+    await tick();
+    assert.equal(w.client.pending.has(lost.toString()), false, 'nothing waits to be replayed after a reconnect');
+    w.client.sendFails = false;
+    const unreadable = call('save');
+    // Core's outbox stream: outer correlation 0, the call's id in the envelope
+    // header {0: version, 1: channel, 2: msg_id, 3: correlation_id, ..., 10: payload}.
+    // {0: version, 2: msg_id, 3: correlation_id, 10: [tag, {0: addon, 1: panel, 2: epoch, broken}]}.
+    const unreadableFrame = (tag, intent, { epoch = 7, msgId = w.nextMsgId() } = {}) => {
+      const id = Number(intent);
+      assert.ok(msgId < 24 && id > 23 && id < 256);
+      return Uint8Array.of(0xa4, 0x00, 0x01, 0x02, msgId, 0x03, 0x18, id, 0x0a,
+        0x82, 0x19, tag >> 8, tag & 0xff, 0xa4, 0x00, 0x61, 0x61, 0x01, 0x61, 0x70, 0x02, epoch, 0x03, 0xff);
+    };
+    w.client.push(unreadableFrame(TAG_SERVER_REPLY, unreadable), { correlationId: 0 });
+    assert.deepEqual(failures, [['load', false], ['save', true]]);
+    assert.equal(w.s.serverCalls.size, 0);
+    // The reply counted in the stream order: the next message is no gap.
+    const sent = w.client.sent.length;
+    w.deliver(...ackOf(999n, 'ok'));
+    assert.equal(w.client.sent.length, sent, 'no resync');
+    // Another kind of message stamped with a call's correlation does not end it.
+    const kept = call('keep');
+    w.client.push(unreadableFrame(TAG.SLOT_CONTENT, kept), { correlationId: 0 });
+    // Nor does a reply cut short before its addon, panel and epoch are read.
+    const full = unreadableFrame(TAG_SERVER_REPLY, kept);
+    for (const cut of [13, 21]) w.client.push(full.slice(0, cut), { correlationId: 0 });
+    assert.deepEqual(failures, [['load', false], ['save', true]]);
+    assert.equal(w.s.serverCalls.size, 1);
+    // Nor a whole reply naming another epoch, and its msg_id stays untaken:
+    // the message after it is a gap and the panel resyncs. The SLOT_CONTENT
+    // and the cut replies took no msg_id either, so this one is the expected id.
+    const expected = full[4] - 1;
+    w.client.push(unreadableFrame(TAG_SERVER_REPLY, kept, { epoch: 8, msgId: expected }), { correlationId: 0 });
+    assert.equal(w.s.serverCalls.size, 1);
+    assert.equal(w.s.awaitingShell, false);
+    const [ack, at] = ackOf(998n, 'ok');
+    w.deliver(ack, { ...at, msgIdOverride: expected + 1 });
+    assert.equal(w.s.awaitingShell, true, 'the skipped msg_id is a gap');
+  } finally {
+    w.close();
+  }
+});
+
+test('a lost connection ends the client instance before the panel reopens', async () => {
+  const realSubscribe = ApiBinary.subscribe;
+  ApiBinary.subscribe = () => new Promise(() => {});
+  const client = {
+    sha256: new Uint8Array(32), size: 10, wireRev: 3, generation: 1, localCaps: [], maxMemoryMb: 16,
+    serverFns: [], clientFns: ['toggle'],
+  };
+  const w = await openLivePanel({ shellExtra: { client } });
+  try {
+    await tick();
+    const instance = w.s.clientCode.instance;
+    assert.equal(instance.state, 'fetching');
+    // The transport fails every request before it reports the loss: the
+    // module is gone before a call of it could wake it.
+    const seen = [];
+    w.s.clientCode.host.sendServerCall(
+      { name: 'load', args: Uint8Array.of(0xa0), key: null, userGesture: false },
+      { onReply: () => {}, onFailure: () => seen.push(instance.state) },
+    );
+    w.client.connected = false;
+    for (const pending of [...w.client.pending.values()]) pending.reject(new Error('transport closed'));
+    assert.deepEqual(seen, ['destroyed']);
+    w.lifecycle.forEach((cb) => cb({ type: 'disconnected' }));
+    assert.equal(instance.state, 'destroyed');
+    assert.equal(w.s.clientCode.instance, null);
+  } finally {
+    w.close();
+    ApiBinary.subscribe = realSubscribe;
+  }
+});
+
+test('a 10k collection reset lands while the client module is still loading, with no resync', async () => {
+  const realSubscribe = ApiBinary.subscribe;
+  // The module download never answers: the instance stays before `init`.
+  ApiBinary.subscribe = () => new Promise(() => {});
+  const client = {
+    sha256: new Uint8Array(32), size: 10, wireRev: 3, generation: 1, localCaps: [], maxMemoryMb: 16,
+    serverFns: [], clientFns: ['toggle'],
+  };
+  const w = await openLivePanel({ shellExtra: { client, collections: [{ id: 'notes', maxItems: 10000 }] } });
+  try {
+    await tick();
+    assert.equal(w.s.clientCode.state, 'fetching');
+    const sent = w.client.sent.length;
+    const upserts = Array.from({ length: 10000 }, (_, i) => ({ id: `n${i}` }));
+    w.deliver({
+      tag: TAG_COLLECTION_DELTA, panelEpoch: 7, collectionId: 'notes', baseSeq: 0, seq: 1,
+      upserts, removes: [], reset: true, finalChunk: true,
+    });
+    assert.equal(w.s.collections.get('notes').size, 10000);
+    assert.equal(w.client.sent.length, sent, 'nothing was reopened');
+    assert.equal(w.s.awaitingShell, false);
+    assert.equal(w.s.clientCode.state, 'fetching');
+  } finally {
+    w.close();
+    ApiBinary.subscribe = realSubscribe;
+  }
+});
+
+test('a stream lane action waits 150 s for its ack, any other 30 s; the lane is the panel declaration read last', async (t) => {
+  // The shell declares `ask` on the stream lane; the handler at hand says serial.
+  const w = await openLivePanel({ shellExtra: { actionLanes: new Map([['ask', 'stream']]) } });
+  const outcomes = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    sendAction('a', 'p', 7, 'ask', {}, { lane: 'serial', onOutcome: (o) => outcomes.push(['ask', o.status]) });
+    sendAction('a', 'p', 7, 'save', {}, { onOutcome: (o) => outcomes.push(['save', o.status]) });
+    t.mock.timers.tick(30_000);
+    assert.deepEqual(outcomes, [['save', 'no_ack']]);
+    t.mock.timers.tick(120_000);
+    assert.deepEqual(outcomes, [['save', 'no_ack'], ['ask', 'no_ack']]);
+  } finally {
+    t.mock.timers.reset();
+    w.close();
+  }
+});

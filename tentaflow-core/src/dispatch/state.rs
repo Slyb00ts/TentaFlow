@@ -114,6 +114,9 @@ impl AppState {
         let permission_checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
             db.clone(),
         ));
+        let ui_sessions = Arc::new(SessionRegistry::new());
+        crate::addon::ui_session::init_global_registry(ui_sessions.clone());
+        permission_checker.attach_ui_sessions(&ui_sessions);
         Arc::new(Self {
             db,
             router,
@@ -134,11 +137,7 @@ impl AppState {
             port_allocator: None,
             mesh_services_registry: Arc::new(MeshServicesRegistry::new()),
             live_handles,
-            ui_sessions: {
-                let reg = Arc::new(SessionRegistry::new());
-                crate::addon::ui_session::init_global_registry(reg.clone());
-                reg
-            },
+            ui_sessions,
             progress_broker: crate::flow_engine::progress_broker::global_broker(),
             simulation_registry: Arc::new(
                 crate::processes::simulation::SimulationRegistry::new(),

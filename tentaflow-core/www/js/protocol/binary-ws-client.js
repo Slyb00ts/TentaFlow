@@ -468,6 +468,18 @@ export class BinaryWsClient {
     }
   }
 
+  /**
+   * Sends a frame on the open transport or rejects: never queued in the
+   * outbox, so a request that must run at most once is not replayed after a
+   * reconnect.
+   */
+  sendOnce(bytes) {
+    if (!this.connected || !this.transport?.isOpen()) {
+      return Promise.reject(new Error('transport not connected'));
+    }
+    return this.transport.send(bytes);
+  }
+
   _drainOutbox() {
     while (this.outbox.length > 0 && this.connected) {
       const frame = this.outbox.shift();

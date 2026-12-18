@@ -389,7 +389,10 @@ pub fn file_grant_v1(
         .call_provenance
         .ui
         .clone()
-        .filter(|s| matches!(s.kind, UiCallKind::Action | UiCallKind::PanelOpen))
+        .filter(|s| match s.kind {
+            UiCallKind::Action | UiCallKind::ServerCall | UiCallKind::PanelOpen => true,
+            UiCallKind::AuthReplay | UiCallKind::StreamCompletion | UiCallKind::Background => false,
+        })
         .filter(|s| !s.ticket.is_superseded());
     let (Some(user_id), Some(stamp)) = (call_user(state), stamp) else {
         return refuse(state, "file.grant", &input.file_id, &FileError::NotUiCall);

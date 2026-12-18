@@ -232,19 +232,6 @@ mod tests {
             params![id, id, slug],
         )
         .unwrap();
-        // Seed the `u-1` membership the composite FK on legal_documents
-        // requires for every (org_id, generated_by_user_id) pair the tests use.
-        seed_membership(conn, id, "u-1");
-    }
-
-    fn seed_membership(conn: &Connection, org_id: &str, user_id: &str) {
-        conn.execute(
-            "INSERT OR IGNORE INTO org_memberships \
-                (org_id, user_id, role_id, granted_at, granted_by) \
-             VALUES (?1, ?2, 'role-org-admin', '2026-01-01T00:00:00Z', 'system')",
-            params![org_id, user_id],
-        )
-        .unwrap();
     }
 
     #[test]

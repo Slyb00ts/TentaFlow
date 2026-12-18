@@ -20,6 +20,7 @@ use tentaflow_protocol::mesh::{BaselineAck, BaselineChunk, BaselineEpoch, Baseli
 use tracing::{info, warn};
 
 use crate::db::{self, DbPool};
+use crate::services::org::DEFAULT_ORG_ID;
 use crate::sync::ledger::{LedgerResult, SyncLedgerError};
 
 /// Klucz w `settings` trzymajacy persystowany single-flight stan adopcji.
@@ -500,6 +501,18 @@ pub struct BaselineSnapshot {
     pub sync_explicit_shares: Vec<SyncExplicitShareRow>,
 }
 
+impl BaselineSnapshot {
+    /// The shares of one organization. A donor also lists those of an
+    /// organization it has deleted.
+    fn shares_of<'a>(
+        &'a self,
+        org_id: &'a str,
+    ) -> impl Iterator<Item = &'a SyncExplicitShareRow> + 'a {
+        let shares = self.sync_explicit_shares.iter();
+        shares.filter(move |share| share.org_id == org_id)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrganizationRow {
     pub org_id: String,
@@ -931,7 +944,10 @@ fn capture_baseline_snapshot_tx(
     drop(stmt);
 
     let mut stmt = tx
-        .prepare("SELECT node_id, user_id, assignment_mode, created_by FROM node_user_assignments")
+        .prepare(
+            "SELECT node_id, user_id, assignment_mode, created_by FROM node_user_assignments \
+             WHERE valid_until IS NULL",
+        )
         .map_err(map_err)?;
     let node_user_assignments = stmt
         .query_map([], |r| {
@@ -1256,6 +1272,7 @@ pub fn import_baseline(
     // The merge replaced accounts, roles and memberships, which the addon
     // permission checker holds in memory.
     crate::addon::permissions::refresh_global_identity();
+    crate::services::rbac::PermissionMatrix::global().invalidate_all();
 
     finish_post_commit(db, &snapshot.epoch, donor_node_id)?;
 
@@ -1414,6 +1431,7 @@ fn import_baseline_tx(
     // role-org-admin, org-default) zlewaja sie po tym samym id; user-created
     // dawcy sa wstawiane jako nowe.
     upsert_donor_rows(tx, snapshot, donor_org_id, local_node_id, &map_err)?;
+    end_what_the_donor_removed(tx, snapshot, donor_org_id, &map_err)?;
 
     // (c) Remap lokalnych danych joinera do org dawcy. Email-match mapuje na
     // usera dawcy; inaczej user joinera dolacza jako nowy czlonek org dawcy.
@@ -1460,8 +1478,162 @@ fn import_baseline_tx(
     // Po remapie usuwamy lokalne org_memberships/profile wskazujace na orgi inne
     // niz dawcy (joiner nie ma juz wlasnej org - wchlonal org dawcy).
     drop_foreign_org_rows(tx, donor_org_id, &map_err)?;
+    forget_membership_removals(tx, &map_err)?;
+    for org_id in std::collections::BTreeSet::from([donor_org_id, DEFAULT_ORG_ID]) {
+        db::repository::bump_sync_permission_epoch_with_conn(tx, org_id)
+            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    }
 
     Ok(report)
+}
+
+/// Ends the access the joiner still has on record and the donor, who knows both
+/// sides of it, does not: the donor took it away and the joiner has not heard.
+/// Left standing, it would go out in the joiner's reseed as a new grant.
+///
+/// It runs before the joiner's own accounts are merged or attached. A row of a
+/// person, group or node only the joiner has is none of the donor's, and that
+/// step carries it over.
+fn end_what_the_donor_removed(
+    tx: &Transaction<'_>,
+    snapshot: &BaselineSnapshot,
+    donor_org_id: &str,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<()> {
+    use std::collections::BTreeSet;
+    type Listed<'a> = BTreeSet<Vec<&'a str>>;
+    let users: BTreeSet<&str> = snapshot
+        .user_accounts
+        .iter()
+        .map(|u| u.id.as_str())
+        .collect();
+    let groups: BTreeSet<&str> = snapshot.user_groups.iter().map(|g| g.id.as_str()).collect();
+    let nodes: BTreeSet<&str> = snapshot
+        .sync_nodes
+        .iter()
+        .map(|n| n.node_id.as_str())
+        .collect();
+
+    // `held` selects the key of every active row, `end` takes that key.
+    let sweep = |held: &str, listed: Listed<'_>, known: &dyn Fn(&[&str]) -> bool, end: &str| {
+        let rows: Vec<Vec<String>> = {
+            let mut stmt = tx.prepare(held).map_err(map_err)?;
+            let width = stmt.column_count();
+            let rows = stmt
+                .query_map([], |row| (0..width).map(|column| row.get(column)).collect())
+                .map_err(map_err)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(map_err)?
+        };
+        for row in &rows {
+            let key: Vec<&str> = row.iter().map(String::as_str).collect();
+            if known(&key) && !listed.contains(&key) {
+                tx.execute(end, rusqlite::params_from_iter(&key))
+                    .map_err(map_err)?;
+            }
+        }
+        LedgerResult::Ok(())
+    };
+
+    sweep(
+        "SELECT group_id, user_id FROM group_members",
+        snapshot
+            .group_members
+            .iter()
+            .map(|m| vec![m.group_id.as_str(), m.user_id.as_str()])
+            .collect(),
+        &|key| groups.contains(key[0]) && users.contains(key[1]),
+        "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+    )?;
+    sweep(
+        "SELECT org_id, user_id FROM org_memberships",
+        snapshot
+            .org_memberships
+            .iter()
+            .map(|m| vec![m.org_id.as_str(), m.user_id.as_str()])
+            .collect(),
+        &|key| key[0] == donor_org_id && users.contains(key[1]),
+        "DELETE FROM org_memberships WHERE org_id = ?1 AND user_id = ?2",
+    )?;
+    sweep(
+        "SELECT key_id, user_id FROM user_identity_keys",
+        snapshot
+            .user_identity_keys
+            .iter()
+            .map(|k| vec![k.key_id.as_str(), k.user_id.as_str()])
+            .collect(),
+        &|key| users.contains(key[1]),
+        "DELETE FROM user_identity_keys WHERE key_id = ?1 AND user_id = ?2",
+    )?;
+    sweep(
+        "SELECT node_id, user_id, assignment_mode FROM node_user_assignments \
+         WHERE valid_until IS NULL",
+        snapshot
+            .node_user_assignments
+            .iter()
+            .map(|a| {
+                vec![
+                    a.node_id.as_str(),
+                    a.user_id.as_str(),
+                    a.assignment_mode.as_str(),
+                ]
+            })
+            .collect(),
+        &|key| nodes.contains(key[0]) && users.contains(key[1]),
+        "UPDATE node_user_assignments SET valid_until = strftime('%Y-%m-%dT%H:%M:%SZ','now') \
+         WHERE node_id = ?1 AND user_id = ?2 AND assignment_mode = ?3",
+    )?;
+    sweep(
+        "SELECT org_id, addon_id, resource_type, resource_id, subject_type, subject_id, action \
+         FROM sync_explicit_shares WHERE revoked_at IS NULL",
+        snapshot
+            .shares_of(donor_org_id)
+            .map(|s| {
+                vec![
+                    s.org_id.as_str(),
+                    s.addon_id.as_str(),
+                    s.resource_type.as_str(),
+                    s.resource_id.as_str(),
+                    s.subject_type.as_str(),
+                    s.subject_id.as_str(),
+                    s.action.as_str(),
+                ]
+            })
+            .collect(),
+        &|key| {
+            let subjects = if key[4] == "node" { &nodes } else { &users };
+            key[0] == donor_org_id && subjects.contains(key[5])
+        },
+        "UPDATE sync_explicit_shares SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') \
+         WHERE org_id = ?1 AND addon_id = ?2 AND resource_type = ?3 AND resource_id = ?4 \
+           AND subject_type = ?5 AND subject_id = ?6 AND action = ?7",
+    )
+}
+
+/// Rows of these kinds are removed or revoked in the joiner's own world too, and
+/// the recorded version of such a removal would refuse the donor's add of the
+/// same row for as long as the joiner's clock was ahead. That world is gone with
+/// the import; the reseed after it records a version for every row that is left.
+fn forget_membership_removals(
+    tx: &Transaction<'_>,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<()> {
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
+    for kind in [
+        Kind::GroupMember,
+        Kind::OrgMembership,
+        Kind::UserIdentityKey,
+        Kind::NodeUserAssignment,
+        Kind::SyncExplicitShare,
+        Kind::FlowModelBinding,
+        Kind::FlowVersion,
+    ] {
+        tx.execute(
+            "DELETE FROM core_resource_versions WHERE resource_type = ?1",
+            [descriptor_for_kind(kind).resource_type],
+        )
+        .map_err(map_err)?;
+    }
+    Ok(())
 }
 
 /// Zbior donor user_id-ow uznawanych za uprzywilejowane: `is_admin=1` LUB user
@@ -2097,7 +2269,7 @@ fn upsert_donor_rows(
                 (node_id, user_id, assignment_mode, created_by, created_at) \
              VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ','now')) \
              ON CONFLICT(node_id, user_id, assignment_mode) DO UPDATE SET \
-                created_by = excluded.created_by",
+                valid_until = NULL, created_by = excluded.created_by",
             params![a.node_id, a.user_id, a.assignment_mode, a.created_by],
         )
         .map_err(map_err)?;
@@ -2106,9 +2278,9 @@ fn upsert_donor_rows(
     // sync_explicit_shares: to ACL. Importujemy share'y dawcy z remapem subject/
     // granted_by do org dawcy. Subjekt typu 'user' i granted_by sa juz userami
     // dawcy (z user_accounts). PK obejmuje (org,addon,type,id,subject_type,
-    // subject_id,action) - ON CONFLICT realizuje donor-wins. org_id zawsze ==
-    // donor_org_id (jedna org w snapshocie po `primary_donor_org`).
-    for s in &snapshot.sync_explicit_shares {
+    // subject_id,action) - ON CONFLICT realizuje donor-wins. Share'y usunietej
+    // org dawcy zostaja pominiete: w jego org nikt ich nie wystawil.
+    for s in snapshot.shares_of(donor_org_id) {
         tx.execute(
             "INSERT INTO sync_explicit_shares \
                 (org_id, addon_id, resource_type, resource_id, subject_type, subject_id, action, \
@@ -2117,7 +2289,7 @@ fn upsert_donor_rows(
              ON CONFLICT(org_id, addon_id, resource_type, resource_id, subject_type, subject_id, action) \
              DO UPDATE SET granted_by = excluded.granted_by, revoked_at = NULL",
             params![
-                donor_org_id,
+                s.org_id,
                 s.addon_id,
                 s.resource_type,
                 s.resource_id,
@@ -2232,8 +2404,15 @@ fn remap_user_owned_rows(
     )
     .map_err(map_err)?;
 
-    // org_memberships joinera dla tego usera znikna z `drop_foreign_org_rows`;
-    // usuwamy lokalny wiersz usera joinera (dane juz przepiete na dawce).
+    // `drop_foreign_org_rows` leaves the donor's organization alone, and both
+    // nodes may well be in `org-default`; the table has no FK to the account.
+    tx.execute(
+        "DELETE FROM org_memberships WHERE user_id = ?1",
+        params![local_id],
+    )
+    .map_err(map_err)?;
+
+    // Usuwamy lokalny wiersz usera joinera (dane juz przepiete na dawce).
     tx.execute("DELETE FROM user_accounts WHERE id = ?1", params![local_id])
         .map_err(map_err)?;
 

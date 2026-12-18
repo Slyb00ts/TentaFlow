@@ -12,14 +12,9 @@ import { escapeAttr, escapeHtml } from '/js/utils.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-alert.js';
+import { deepActiveElement } from '/js/components/overlay-stack.js';
 import { focusTarget, t, validateFields } from './fields.js';
 import { showResultToast } from './toast.js';
-
-const deepActiveElement = () => {
-  let el = document.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-  return el;
-};
 
 const describeError = (err) => String(err?.message || '').trim() || t('error_generic');
 
@@ -114,7 +109,6 @@ export function openFormWindow({
   }
 
   win.addEventListener('close-request', (e) => { if (busy) e.preventDefault(); });
-  win.addEventListener('closed', () => { if (anchor?.isConnected) focusTarget(anchor).focus?.(); });
   win.addEventListener('input', syncSubmit);
   win.addEventListener('change', syncSubmit);
   win.addEventListener('click', (e) => {
@@ -134,6 +128,9 @@ export function openFormWindow({
     }
   });
 
+  // Focus goes back through the overlay stack, so it never lands under an
+  // overlay opened while this one fades.
+  if (anchor) win.opener = focusTarget(anchor);
   document.body.appendChild(win);
   const backdrop = win.previousElementSibling;
   if (backdrop?.classList.contains('tf-window-backdrop')) {

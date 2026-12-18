@@ -124,6 +124,66 @@ mod core_sync_repository_tests {
             get_sync_permission_epoch(&db, crate::services::org::DEFAULT_ORG_ID).expect("epoch");
         assert!(after_acl > after_role);
     }
+
+    /// Regression (W11): who a node acts for and what an account may do are not
+    /// scoped to an organization, and their change left the cached sync targets of
+    /// every organization but the default one.
+    #[test]
+    fn an_account_or_assignment_change_moves_the_epoch_of_every_organization() {
+        let db = setup_db();
+        let org = crate::services::org::repo::create_organization(
+            &db, "Other", "other", None, None, None, None,
+        )
+        .expect("organization")
+        .org_id;
+        let user = create_user_account(&db, "u", "hash", "U", "u@example.com").expect("account");
+        upsert_sync_node_identity(
+            &db, "n1", "key", "ed25519", "n", "server", "trusted", None, "standard",
+        )
+        .expect("node");
+        crate::services::org::repo::add_membership(&db, &org, &user, "role-org-admin", "system")
+            .expect("membership");
+        let org_admin = || is_user_org_admin_with_conn(&db.read().unwrap(), &user, &org).unwrap();
+        assert!(org_admin());
+        let mut seen = get_sync_permission_epoch(&db, &org).expect("epoch");
+        let mut moved = |what: &str| {
+            let now = get_sync_permission_epoch(&db, &org).expect("epoch");
+            let moved = now > seen;
+            seen = now;
+            (!moved).then(|| what.to_string())
+        };
+        let mut still = Vec::new();
+        assign_node_to_user(&db, "n1", &user, "primary", None).expect("assign");
+        still.extend(moved("assign"));
+        revoke_node_user_assignment(&db, "n1", &user, "primary").expect("revoke");
+        still.extend(moved("revoke"));
+        set_user_role(&db, &user, "admin").expect("role");
+        still.extend(moved("admin flag"));
+        set_user_role(&db, &user, "user").expect("role");
+        still.extend(moved("admin flag off"));
+        upsert_sync_node_identity(
+            &db,
+            "n1",
+            "key",
+            "ed25519",
+            "n",
+            "server",
+            "trusted",
+            Some(&user),
+            "standard",
+        )
+        .expect("owner");
+        still.extend(moved("owner"));
+        update_user_account(&db, &user, "U", "u@example.com", false).expect("deactivate");
+        still.extend(moved("deactivation"));
+        assert!(!org_admin(), "an inactive account administers nothing");
+        // Without a membership there, whose own end would move the epoch.
+        crate::services::org::repo::remove_membership(&db, &org, &user).expect("remove");
+        still.extend(moved("membership"));
+        delete_user_account(&db, &user, None).expect("delete");
+        still.extend(moved("delete"));
+        assert!(still.is_empty(), "epoch left behind by: {still:?}");
+    }
 }
 
 /// Mapowanie wiersza na DbPrompt
@@ -415,7 +475,7 @@ pub fn get_or_create_api_key_pepper(
         logical: 0,
         node_id: crate::sync::runtime::core_hlc_now().node_id,
     };
-    store_shared_secret(pool, API_KEY_PEPPER_KEY, &hex, cipher, &floor)?;
+    store_shared_secret(pool, API_KEY_PEPPER_KEY, &hex, cipher, Some(&floor))?;
     Ok(pepper.to_vec())
 }
 
@@ -907,7 +967,10 @@ fn sync_permission_epoch_key(org_id: &str) -> String {
     format!("sync.permission_epoch:{org_id}")
 }
 
-fn bump_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
+pub(crate) fn bump_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, '1') \
@@ -917,6 +980,24 @@ fn bump_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
         rusqlite::params![key],
     )?;
     read_sync_permission_epoch_with_conn(conn, org_id)
+}
+
+/// The epoch of every organization: what an account may do, whom a node acts for
+/// and which nodes are trusted are not scoped to one. The default organization
+/// has an epoch also where an adopted baseline left it without a row.
+pub(crate) fn bump_every_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+) -> Result<()> {
+    let mut org_ids: std::collections::BTreeSet<String> = {
+        let mut stmt = conn.prepare_cached("SELECT org_id FROM organizations")?;
+        let ids = stmt.query_map([], |row| row.get(0))?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    org_ids.insert(crate::services::org::DEFAULT_ORG_ID.to_string());
+    for org_id in &org_ids {
+        bump_sync_permission_epoch_with_conn(conn, org_id)?;
+    }
+    Ok(())
 }
 
 fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
@@ -932,11 +1013,6 @@ fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
     value
         .parse::<u64>()
         .map_err(|e| anyhow::anyhow!("Nieprawidłowa epoka permissions sync: {}", e))
-}
-
-pub fn bump_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
-    let conn = acquire(pool)?;
-    bump_sync_permission_epoch_with_conn(&conn, org_id)
 }
 
 pub fn get_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
@@ -1058,19 +1134,8 @@ fn stamp_shared_secret_version_tx(
     key: &str,
     hlc: &crate::sync::ledger::HybridLogicalTimestamp,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
-         hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
-        rusqlite::params![
-            crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
-            key,
-            hlc.wall_time_ms,
-            hlc.logical as i64,
-            hlc.node_id,
-        ],
-    )?;
+    let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+    crate::sync::core_materializer::write_resource_version(tx, kind, key, hlc)?;
     Ok(())
 }
 
@@ -1078,24 +1143,10 @@ fn shared_secret_version_tx(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
 ) -> Result<Option<crate::sync::ledger::HybridLogicalTimestamp>> {
-    let version = tx
-        .query_row(
-            "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
-             WHERE resource_type = ?1 AND resource_id = ?2",
-            rusqlite::params![
-                crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
-                key
-            ],
-            |row| {
-                Ok(crate::sync::ledger::HybridLogicalTimestamp {
-                    wall_time_ms: row.get(0)?,
-                    logical: row.get::<_, i64>(1)? as u32,
-                    node_id: row.get(2)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(version)
+    let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+    Ok(crate::sync::core_materializer::stored_resource_version(
+        tx, kind, key,
+    )?)
 }
 
 /// Stores a fleet-wide secret locally and versions the write. The secret is NOT
@@ -1108,21 +1159,16 @@ pub fn set_shared_secret_setting_secure(
     value: &str,
     cipher: &crate::crypto::SettingsCipher,
 ) -> Result<()> {
-    store_shared_secret(
-        pool,
-        key,
-        value,
-        cipher,
-        &crate::sync::runtime::core_hlc_now(),
-    )
+    store_shared_secret(pool, key, value, cipher, None)
 }
 
+/// `version` is the one to store the value under, `None` for a write made now.
 fn store_shared_secret(
     pool: &DbPool,
     key: &str,
     value: &str,
     cipher: &crate::crypto::SettingsCipher,
-    hlc: &crate::sync::ledger::HybridLogicalTimestamp,
+    version: Option<&crate::sync::ledger::HybridLogicalTimestamp>,
 ) -> Result<()> {
     if !is_shared_secret_setting_key(key) {
         anyhow::bail!("setting nie jest syncowalnym sekretem: {}", key);
@@ -1137,7 +1183,13 @@ fn store_shared_secret(
          ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = datetime('now')",
         rusqlite::params![key, encrypted],
     )?;
-    stamp_shared_secret_version_tx(&tx, key, hlc)?;
+    match version {
+        Some(version) => stamp_shared_secret_version_tx(&tx, key, version)?,
+        None => {
+            let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+            crate::sync::core_materializer::stamp_local_write(&tx, kind, key)?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -4766,7 +4818,11 @@ fn sync_explicit_share_core_id(
     )
 }
 
-fn node_user_assignment_core_id(node_id: &str, user_id: &str, assignment_mode: &str) -> String {
+pub(crate) fn node_user_assignment_core_id(
+    node_id: &str,
+    user_id: &str,
+    assignment_mode: &str,
+) -> String {
     crate::sync::resource_id::composite_resource_id(&[node_id, user_id, assignment_mode])
 }
 
@@ -4838,7 +4894,7 @@ fn flow_version_changed_fields(
     fields
 }
 
-fn flow_binding_changed_fields(
+pub(crate) fn flow_binding_changed_fields(
     flow_id: &str,
     model_pattern: &str,
     priority: i64,
@@ -5478,10 +5534,12 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         &tx,
                         descriptor.kind,
                         &org_id,
-                        crate::sync::resource_id::composite_resource_id(&[&org_id, &user_id]),
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
                         Insert,
                         fields,
-                        Some(user_id),
+                        // Nobody made this write now, and the row may name an
+                        // account that is gone, which the journal refuses.
+                        None,
                     )?;
                     emitted += 1;
                 }
@@ -5558,15 +5616,16 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         key_id,
                         Insert,
                         fields,
-                        Some(user_id),
+                        None,
                     )?;
                     emitted += 1;
                 }
             }
             K::NodeUserAssignment => {
+                // An ended assignment is not restated: an Insert says it is active.
                 let mut stmt = tx.prepare(
                     "SELECT node_id, user_id, assignment_mode, created_by \
-                     FROM node_user_assignments",
+                     FROM node_user_assignments WHERE valid_until IS NULL",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -5637,7 +5696,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         sync_user_org_profile_core_id(&org_id, &user_id),
                         Insert,
                         fields,
-                        Some(user_id),
+                        None,
                     )?;
                     emitted += 1;
                 }
@@ -7626,16 +7685,22 @@ pub(crate) fn record_core_capture_for_org_tx(
     actor_user_id: Option<String>,
 ) -> Result<crate::sync::ledger::HybridLogicalTimestamp> {
     let resource_id = resource_id.into();
-    // Mint the HLC inside this write transaction so the capture row, the ledger
-    // operation drained from it, and the local resource-version index all share
-    // one timestamp - the originating instant of this write.
-    let hlc = crate::sync::runtime::core_hlc_now();
-    let epoch = crate::sync::runtime::core_epoch();
+    // The HLC is minted inside this write transaction so the capture row, the
+    // ledger operation drained from it, and the local resource-version index all
+    // share one timestamp - the originating instant of this write. The version
+    // is what the HLC-LWW gate on the receive side rejects an older inbound edit
+    // by; insert-only and always-monotonic tables get one too, which is harmless.
     let descriptor = crate::sync::core_registry::descriptor_for_kind(kind);
+    let hlc = crate::sync::core_materializer::stamp_local_write(
+        tx,
+        descriptor.resource_type,
+        &resource_id,
+    )?;
+    let epoch = crate::sync::runtime::core_epoch();
     let capture = crate::sync::core_capture::CoreWriteCapture::new(
         kind,
         org_id,
-        resource_id.clone(),
+        resource_id,
         action,
         changed_fields,
         actor_user_id,
@@ -7643,23 +7708,6 @@ pub(crate) fn record_core_capture_for_org_tx(
         epoch,
     );
     crate::sync::core_capture::record_core_write_capture(tx, &capture)?;
-    // Stamp the local resource version so the HLC-LWW gate on the receive side
-    // has a baseline, and a future inbound edit older than this local write is
-    // rejected. Insert-only / always-monotonic tables still get a row; the
-    // comparison is harmless for them.
-    tx.execute(
-        "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
-         hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
-        rusqlite::params![
-            descriptor.resource_type,
-            resource_id,
-            hlc.wall_time_ms,
-            hlc.logical as i64,
-            hlc.node_id.clone(),
-        ],
-    )?;
     Ok(hlc)
 }
 
@@ -7711,7 +7759,7 @@ fn group_changed_fields(
     fields
 }
 
-fn group_member_resource_id(group_id: &str, user_id: &str) -> String {
+pub(crate) fn group_member_resource_id(group_id: &str, user_id: &str) -> String {
     format!("{}:{}", group_id, user_id)
 }
 
@@ -12352,14 +12400,28 @@ const USER_ACCOUNT_COLS: &str =
     "id, username, password_hash, display_name, email, is_active, is_admin, must_change_password, \
      sso_provider, sso_subject, last_login_at, created_at, updated_at, role";
 
+/// Whether an account role is the administrator's; an error for what is no role.
+fn is_admin_role(role: &str) -> Result<bool> {
+    match role {
+        "user" | "power_user" => Ok(false),
+        "admin" => Ok(true),
+        _ => anyhow::bail!("Nieprawidłowa rola: {}", role),
+    }
+}
+
+/// The role in the default organization an account starts with.
+fn first_org_role(account_role: &str) -> &'static str {
+    match account_role {
+        "admin" => "role-org-admin",
+        "power_user" => "role-org-operator",
+        _ => "role-org-viewer",
+    }
+}
+
 /// Ustaw role usera. Akceptuje tylko 'user' | 'power_user' | 'admin'.
 /// is_admin jest synchronizowany automatycznie (role='admin' → is_admin=1).
 pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
-    let role = match role {
-        "user" | "power_user" | "admin" => role,
-        _ => anyhow::bail!("Nieprawidłowa rola: {}", role),
-    };
-    let is_admin = role == "admin";
+    let is_admin = is_admin_role(role)?;
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
     let rows_affected = tx.execute(
@@ -12381,7 +12443,7 @@ pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
             fields,
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
     }
     tx.commit()?;
     Ok(())
@@ -12416,22 +12478,117 @@ pub fn create_user_account(
 ) -> Result<String> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let account = NewUserAccount {
+        username,
+        password_hash,
+        display_name,
+        email,
+        role: "user",
+    };
+    let id = insert_user_account_tx(&tx, &account)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub struct NewUserAccount<'a> {
+    pub username: &'a str,
+    pub password_hash: &'a str,
+    pub display_name: &'a str,
+    pub email: &'a str,
+    /// `user`, `power_user` or `admin`.
+    pub role: &'a str,
+}
+
+fn insert_user_account_tx(
+    tx: &rusqlite::Transaction<'_>,
+    account: &NewUserAccount<'_>,
+) -> Result<String> {
+    let is_admin = is_admin_role(account.role)?;
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO user_accounts (id, username, password_hash, display_name, email) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![id, username, password_hash, display_name, email],
+        "INSERT INTO user_accounts \
+         (id, username, password_hash, display_name, email, role, is_admin) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            id,
+            account.username,
+            account.password_hash,
+            account.display_name,
+            account.email,
+            account.role,
+            is_admin
+        ],
     )?;
+    let mut fields = user_account_changed_fields(
+        Some(account.username),
+        Some(account.display_name),
+        Some(account.email),
+        Some(true),
+    );
+    fields.insert("role".to_string(), field_string(account.role));
+    fields.insert("is_admin".to_string(), field_bool(is_admin));
     record_core_capture_tx(
-        &tx,
+        tx,
         crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
         id.clone(),
         crate::sync::runtime::SqlWriteAction::Insert,
-        user_account_changed_fields(Some(username), Some(display_name), Some(email), Some(true)),
+        fields,
         None,
     )?;
+    if is_admin {
+        bump_every_sync_permission_epoch_with_conn(tx)?;
+    }
+    Ok(id)
+}
+
+/// Creates an account with what it may do: its role, its membership of the
+/// default organization and its groups. Without that membership a session has no
+/// organization, and everything scoped to one refuses it. Nothing is written
+/// when any part of the request is wrong.
+pub fn create_user_account_with_rights(
+    pool: &DbPool,
+    account: &NewUserAccount<'_>,
+    group_ids: &[String],
+) -> Result<String> {
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID};
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = insert_user_account_tx(&tx, account)?;
+    let org_role = first_org_role(account.role);
+    org_repo::add_membership_tx(&tx, DEFAULT_ORG_ID, &id, org_role, "system")?;
+    for group_id in group_ids {
+        add_user_to_group_tx(&tx, group_id, &id)
+            .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
+    }
     tx.commit()?;
     Ok(id)
+}
+
+/// The first membership of an account that has just been activated: the backfill
+/// of v236 passed it over. One that has or had a membership anywhere gets none,
+/// since somebody has already decided about it.
+fn add_first_membership_tx(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<bool> {
+    let undecided: Option<String> = tx
+        .query_row(
+            "SELECT role FROM user_accounts WHERE id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM org_memberships WHERE user_id = ?1) \
+             AND NOT EXISTS (SELECT 1 FROM core_resource_versions \
+                             WHERE resource_type = 'core.org_membership' \
+                               AND substr(resource_id, -length(?1) - 1) = ':' || ?1)",
+            [user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(role) = undecided else {
+        return Ok(false);
+    };
+    Ok(crate::services::org::repo::add_membership_tx(
+        tx,
+        crate::services::org::DEFAULT_ORG_ID,
+        user_id,
+        first_org_role(&role),
+        "system",
+    )?)
 }
 
 /// Pobiera uzytkownika po nazwie z tabeli user_accounts.
@@ -12509,6 +12666,14 @@ pub fn update_user_account(
 ) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let was_active: Option<bool> = tx
+        .query_row(
+            "SELECT is_active FROM user_accounts WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut joined = false;
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET display_name = ?1, email = ?2, is_active = ?3, \
          updated_at = datetime('now') WHERE id = ?4",
@@ -12523,9 +12688,16 @@ pub fn update_user_account(
             user_account_changed_fields(None, Some(display_name), Some(email), Some(is_active)),
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        if was_active != Some(is_active) {
+            bump_every_sync_permission_epoch_with_conn(&tx)?;
+            joined = is_active && add_first_membership_tx(&tx, id)?;
+        }
     }
     tx.commit()?;
+    drop(conn);
+    if joined {
+        crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
+    }
     Ok(())
 }
 
@@ -12538,6 +12710,7 @@ pub fn update_user_account(
 pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let mut left_orgs = Vec::new();
     let rows_affected = tx.execute(
         "DELETE FROM user_accounts WHERE id = ?1",
         rusqlite::params![id],
@@ -12551,6 +12724,8 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
         crate::provider_accounts::repository::forget_user_tx(&tx, id, actor)?;
         // Same reasoning for org positions: the person no longer holds any.
         crate::services::org_structure::end_user_assignments_everywhere_tx(&tx, id, actor)?;
+        // `org_memberships` has no FK to this table either.
+        left_orgs = crate::services::org::repo::remove_account_memberships_tx(&tx, id)?;
         let mut fields = BTreeMap::new();
         fields.insert("id".to_string(), field_string(id));
         record_core_capture_tx(
@@ -12561,9 +12736,13 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
             fields,
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
     }
     tx.commit()?;
+    drop(conn);
+    for org_id in &left_orgs {
+        crate::services::org::repo::membership_changed(org_id, id);
+    }
     Ok(())
 }
 
@@ -12653,13 +12832,23 @@ pub fn group_member_counts(pool: &DbPool) -> Result<std::collections::HashMap<St
 pub fn add_user_to_group(pool: &DbPool, group_id: &str, user_id: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    add_user_to_group_tx(&tx, group_id, user_id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn add_user_to_group_tx(
+    tx: &rusqlite::Transaction<'_>,
+    group_id: &str,
+    user_id: &str,
+) -> Result<()> {
     let rows_affected = tx.execute(
         "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
             group_member_resource_id(group_id, user_id),
             crate::sync::runtime::SqlWriteAction::Insert,
@@ -12667,7 +12856,6 @@ pub fn add_user_to_group(pool: &DbPool, group_id: &str, user_id: &str) -> Result
             None,
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -12912,7 +13100,7 @@ pub fn list_org_user_names(pool: &DbPool, org_id: &str) -> Result<Vec<(String, S
 
 /// Whether `user_id` is an active member of `org_id`.
 pub fn is_active_org_member(pool: &DbPool, org_id: &str, user_id: &str) -> Result<bool> {
-    let conn = acquire(pool)?;
+    let conn = acquire_read(pool)?;
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM user_accounts u \
          JOIN org_memberships m ON m.user_id = u.id \
@@ -14164,7 +14352,9 @@ pub fn delete_sso_provider(pool: &DbPool, id: i64) -> Result<()> {
 // SSO Users - tworzenie i wyszukiwanie uzytkownikow SSO
 // =============================================================================
 
-/// Tworzy uzytkownika z logowaniem SSO (bez hasla).
+/// Creates an account that logs in through SSO (no password), as a viewer of
+/// the default organization: without a membership its session has no organization
+/// and every request filtered by one is refused.
 pub fn create_user_account_sso(
     pool: &DbPool,
     username: &str,
@@ -14200,6 +14390,8 @@ pub fn create_user_account_sso(
         user_account_changed_fields(Some(username), Some(display_name), Some(email), Some(true)),
         None,
     )?;
+    let org_id = crate::services::org::DEFAULT_ORG_ID;
+    crate::services::org::repo::add_membership_tx(&tx, org_id, &id, "role-org-viewer", "system")?;
     tx.commit()?;
     Ok(id)
 }
@@ -14561,16 +14753,7 @@ pub fn ensure_trusted_nodes_in_sync_identity(pool: &DbPool) -> Result<usize> {
     // promptly - the same machinery that already backfills permission grants. Only
     // bump when a row actually changed, so a steady-state restart is a no-op.
     if changed > 0 {
-        let org_ids: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT org_id FROM organizations ORDER BY org_id ASC")?;
-            let ids = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids
-        };
-        for org_id in org_ids {
-            bump_sync_permission_epoch_with_conn(&conn, &org_id)?;
-        }
+        bump_every_sync_permission_epoch_with_conn(&conn)?;
     }
     Ok(changed)
 }
@@ -14637,6 +14820,14 @@ pub fn ensure_local_node_in_sync_identity(
          WHERE settings.value <> ?2",
         rusqlite::params![LOCAL_NODE_ID_SETTING, node_id],
     )?;
+    // What was written before this installation had an id was stamped under the
+    // placeholder, and is about to be sent under this id.
+    for table in ["core_resource_versions", "__tentaflow_core_sync_captures"] {
+        conn.execute(
+            &format!("UPDATE {table} SET hlc_node = ?1 WHERE hlc_node = ?2"),
+            [node_id, crate::sync::runtime::UNIDENTIFIED_NODE],
+        )?;
+    }
     // `operator = 1` on the row a node creates for ITSELF is the bootstrap of the
     // organization's operator list: a fresh install has exactly one node, and its
     // admin has to be able to act somewhere. It grants nothing on any other node
@@ -14813,7 +15004,7 @@ pub fn upsert_sync_node_identity(
         fields,
         owner_user_id.map(|id| id.to_string()),
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -15087,7 +15278,7 @@ pub fn assign_node_to_user(
         fields,
         created_by.map(|id| id.to_string()),
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -15123,7 +15314,7 @@ pub fn revoke_node_user_assignment(
         fields,
         None,
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -15790,8 +15981,11 @@ fn is_user_org_admin_with_conn(
             rusqlite::params![user_id],
             |row| row.get::<_, bool>(0),
         )
-        .optional()?
-        .unwrap_or(false);
+        .optional()?;
+    // Neither flag nor membership counts for an account that is not active.
+    let Some(is_admin) = is_admin else {
+        return Ok(false);
+    };
     if is_admin {
         return Ok(true);
     }
@@ -17900,36 +18094,30 @@ pub fn is_addon_visible_to_user(pool: &DbPool, addon_id: &str, user_id: &str) ->
         .optional()?
         .unwrap_or(0);
     if admin_only != 0 {
-        let is_admin: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM group_members ugm \
-                 JOIN user_groups g ON g.id = ugm.group_id \
-                 WHERE ugm.user_id = ?1 AND g.name = 'admins'",
-                rusqlite::params![user_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+        let is_admin: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM group_members ugm \
+             JOIN user_groups g ON g.id = ugm.group_id \
+             WHERE ugm.user_id = ?1 AND g.name = 'admins'",
+            rusqlite::params![user_id],
+            |row| row.get(0),
+        )?;
         return Ok(is_admin > 0);
     }
-    let any_rule: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM addon_visibility WHERE addon_id = ?1",
-            rusqlite::params![addon_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let any_rule: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM addon_visibility WHERE addon_id = ?1",
+        rusqlite::params![addon_id],
+        |row| row.get(0),
+    )?;
     if any_rule == 0 {
         return Ok(true);
     }
-    let matched: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM addon_visibility v \
-             JOIN group_members ugm ON ugm.group_id = v.group_id \
-             WHERE v.addon_id = ?1 AND ugm.user_id = ?2 AND v.visible = 1",
-            rusqlite::params![addon_id, user_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let matched: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM addon_visibility v \
+         JOIN group_members ugm ON ugm.group_id = v.group_id \
+         WHERE v.addon_id = ?1 AND ugm.user_id = ?2 AND v.visible = 1",
+        rusqlite::params![addon_id, user_id],
+        |row| row.get(0),
+    )?;
     Ok(matched > 0)
 }
 
@@ -19314,12 +19502,27 @@ pub fn get_addon_enabled(pool: &DbPool, addon_id: &str) -> Result<Option<bool>> 
 pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
-    let rows = tx.execute(
+    let current: Option<bool> = tx
+        .query_row(
+            "SELECT is_enabled FROM addons WHERE addon_id = ?1",
+            rusqlite::params![addon_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match current {
+        None => return Ok(false),
+        // Nothing to write or replicate: every node that applied the op
+        // would swap the runtime and reset its panels for a flag that did
+        // not change.
+        Some(current) if current == enabled => return Ok(true),
+        Some(_) => {}
+    }
+    tx.execute(
         "UPDATE addons SET is_enabled = ?2, updated_at = datetime('now') WHERE addon_id = ?1",
         rusqlite::params![addon_id, enabled as i64],
     )?;
     // Replicate the enable/disable to the mesh - bundled instances only.
-    if rows > 0 && addon_is_syncable_tx(&tx, addon_id)? {
+    if addon_is_syncable_tx(&tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert(
             "is_enabled".to_string(),
@@ -19335,7 +19538,7 @@ pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result
         )?;
     }
     tx.commit()?;
-    Ok(rows > 0)
+    Ok(true)
 }
 
 /// Column list (aliased `a.`) for an addon-instance sync snapshot - single
@@ -28969,5 +29172,226 @@ mod bus_repository_tests {
         // error.
         assert_eq!(bus_topics_delete_by_org(&db, T1, "org-1").unwrap(), 0);
         assert_eq!(bus_groups_delete_by_org(&db, "org-1").unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod org_membership_lifecycle_tests {
+    use super::*;
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID as ORG};
+    use crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE;
+    use crate::sync::ledger::HybridLogicalTimestamp;
+    use std::path::Path;
+
+    fn memory_db() -> DbPool {
+        crate::db::init(Path::new(":memory:")).expect("test db")
+    }
+
+    fn role_of(db: &DbPool, user_id: &str) -> Option<String> {
+        let role = org_repo::get_user_role_in_org(db, user_id, ORG).expect("role");
+        role.map(|role| role.role_id)
+    }
+
+    type Stamp = (i64, i64, String);
+
+    /// Action and HLC of the captures of one resource, oldest first.
+    fn captures(db: &DbPool, resource_type: &str, id: &str) -> Vec<(String, Stamp)> {
+        let conn = db.read().expect("db");
+        let mut stmt = conn
+            .prepare(
+                "SELECT action, hlc_wall, hlc_logical, hlc_node \
+                 FROM __tentaflow_core_sync_captures \
+                 WHERE resource_type = ?1 AND resource_id = ?2 ORDER BY rowid",
+            )
+            .expect("prepare");
+        let rows = stmt.query_map([resource_type, id], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+        });
+        rows.expect("captures")
+            .map(|row| row.expect("row"))
+            .collect()
+    }
+
+    fn actions(db: &DbPool, resource_type: &str, id: &str) -> Vec<String> {
+        captures(db, resource_type, id)
+            .into_iter()
+            .map(|(action, _)| action)
+            .collect()
+    }
+
+    /// Regression (W11): every start gave each active account a membership, so
+    /// one an administrator had removed came back with the next restart. An
+    /// account gets its membership once, with the account.
+    #[test]
+    fn a_removed_membership_stays_removed_across_a_restart() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("restart.db");
+        let db = crate::db::init(&path).expect("first start");
+        let admin = get_user_account_by_username(&db, "admin")
+            .expect("read")
+            .expect("admin")
+            .id;
+        assert_eq!(role_of(&db, &admin).as_deref(), Some("role-org-admin"));
+        let sso = create_user_account_sso(&db, "w11-sso", "SSO", "w11@x.io", "oidc", "subject")
+            .expect("sso account");
+        assert_eq!(role_of(&db, &sso).as_deref(), Some("role-org-viewer"));
+        let sso_id = format!("{ORG}:{sso}");
+        assert_eq!(actions(&db, "core.org_membership", &sso_id), ["insert"]);
+
+        for user in [&admin, &sso] {
+            assert!(org_repo::remove_membership(&db, ORG, user).expect("remove"));
+        }
+        drop(db);
+        let db = crate::db::init(&path).expect("restart");
+        assert_eq!(role_of(&db, &admin), None);
+        assert_eq!(role_of(&db, &sso), None);
+
+        // An account that waited for its activation gets one then, and an account
+        // an administrator took out does not.
+        let waiting = create_user_account(&db, "w11-waiting", "hash", "w", "").expect("account");
+        for active in [false, true] {
+            for user in [&waiting, &sso] {
+                update_user_account(&db, user, "w", "", active).expect("update");
+            }
+            let expected = active.then_some("role-org-viewer");
+            assert_eq!(role_of(&db, &waiting).as_deref(), expected);
+            assert_eq!(role_of(&db, &sso), None);
+        }
+        let waiting_id = format!("{ORG}:{waiting}");
+        assert_eq!(actions(&db, "core.org_membership", &waiting_id), ["insert"]);
+    }
+
+    /// Regression (W11): a deleted account left its memberships behind, and the
+    /// reseed named that account as the author of their capture, which the
+    /// journal refuses: the reseed was rolled back after the ledger was wiped.
+    #[test]
+    fn a_deleted_account_leaves_no_membership_and_no_reseed_fails_on_one() {
+        use crate::services::rbac::PermissionMatrix;
+        let db = memory_db();
+        let account = |name: &str| {
+            let id = create_user_account(&db, name, "hash", name, "").expect("account");
+            org_repo::add_membership(&db, ORG, &id, "role-org-viewer", "system").expect("member");
+            id
+        };
+        let (leaver, author) = (account("w11-leaver"), account("w11-author"));
+        let matrix = PermissionMatrix::global();
+        assert!(matrix.has_permission(&db, &leaver, ORG, "org.read").is_ok());
+        db.write()
+            .expect("db")
+            .execute(
+                "INSERT INTO legal_documents (id, org_id, variant, generated_at, \
+                 generated_by_user_id, content_hash, pdf_path) VALUES (?1, ?2, 'short', 1, ?3, ?4, '')",
+                rusqlite::params![uuid::Uuid::new_v4().to_string(), ORG, author, "a".repeat(64)],
+            )
+            .expect("legal document");
+
+        delete_user_account(&db, &leaver, None).expect("delete");
+        assert_eq!(role_of(&db, &leaver), None);
+        assert!(matrix
+            .has_permission(&db, &leaver, ORG, "org.read")
+            .is_err());
+        let removed = actions(&db, "core.org_membership", &format!("{ORG}:{leaver}"));
+        assert_eq!(removed, ["insert", "delete"]);
+
+        // A document keeps its author's id and holds neither the account nor the
+        // membership.
+        delete_user_account(&db, &author, None).expect("delete an author of documents");
+        assert_eq!(role_of(&db, &author), None);
+        let named: String = db
+            .read()
+            .expect("db")
+            .query_row("SELECT generated_by_user_id FROM legal_documents", [], |row| {
+                row.get(0)
+            })
+            .expect("document");
+        assert_eq!(named, author);
+        reseed_core_state_from_current_rows(&db).expect("reseed");
+    }
+
+    /// Regression (W11): a write without the sync runtime (the CLI) stamped its
+    /// own lower clock over the version of a row whose last write came from a
+    /// node with a clock ahead, and every other replica refused it as older. The
+    /// stamp names the node that signs the operation, or the replica that wins a
+    /// tie is not the same everywhere.
+    #[test]
+    fn a_local_write_is_stamped_above_the_stored_version() {
+        let db = memory_db();
+        ensure_local_node_in_sync_identity(&db, "this-node", "key", "linux").expect("identity");
+        let user = create_user_account(&db, "w11-clock", "hash", "c", "").expect("account");
+        org_repo::add_membership(&db, ORG, &user, "role-org-viewer", "system").expect("member");
+        let group = create_group(&db, "w11-clock", "").expect("group");
+        upsert_sync_node_identity(
+            &db, "w11-node", "key", "ed25519", "n", "server", "trusted", None, "standard",
+        )
+        .expect("node");
+        let secret = SHARED_SECRET_SETTING_KEYS[0];
+        let rows = [
+            ("core.org_membership", format!("{ORG}:{user}")),
+            ("core.group_member", group_member_resource_id(&group, &user)),
+            (OPERATOR_VERSION_RESOURCE_TYPE, "w11-node".to_string()),
+            (
+                crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
+                secret.to_string(),
+            ),
+        ];
+        let ahead = HybridLogicalTimestamp {
+            wall_time_ms: crate::sync::runtime::now_ms() + 3_600_000,
+            logical: 7,
+            node_id: "zz-fast-clock".to_string(),
+        };
+        {
+            let mut conn = db.write().expect("db");
+            let tx = conn.transaction().expect("tx");
+            for (kind, id) in &rows {
+                crate::sync::core_materializer::upsert_resource_version(&tx, kind, id, &ahead)
+                    .expect("stored version");
+            }
+            tx.commit().expect("commit");
+        }
+
+        assert!(org_repo::remove_membership(&db, ORG, &user).expect("remove"));
+        add_user_to_group(&db, &group, &user).expect("add to group");
+        let operator = SyncNodeProfileUpdate {
+            node_kind: None,
+            operator: Some(true),
+        };
+        update_sync_node_profile(&db, "w11-node", &operator, None).expect("operator");
+        let cipher = crate::crypto::SettingsCipher::new(&[3; 32]);
+        set_shared_secret_setting_secure(&db, secret, "value", &cipher).expect("secret");
+
+        let version = |kind: &str, id: &str| -> Stamp {
+            let conn = db.read().expect("db");
+            conn.query_row(
+                "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
+                 WHERE resource_type = ?1 AND resource_id = ?2",
+                [kind, id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("version")
+        };
+        let wrong: Vec<_> = rows
+            .iter()
+            .map(|(kind, id)| (kind, version(kind, id)))
+            .filter(|(_, (wall, logical, node))| {
+                (*wall, *logical) <= (ahead.wall_time_ms, 7)
+                    || node == crate::sync::runtime::UNIDENTIFIED_NODE
+            })
+            .collect();
+        assert!(wrong.is_empty(), "stamped below or for nobody: {wrong:?}");
+        for (kind, id) in [
+            &rows[0],
+            &rows[1],
+            &("core.sync_node", "w11-node".to_string()),
+        ] {
+            let (_, captured) = captures(&db, kind, id).pop().expect("capture");
+            assert_eq!(captured, version(kind, id), "{kind}");
+        }
+        let (_, operator) = captures(&db, "core.sync_node", "w11-node")
+            .pop()
+            .expect("capture");
+        assert_eq!(
+            operator,
+            version(OPERATOR_VERSION_RESOURCE_TYPE, "w11-node")
+        );
     }
 }

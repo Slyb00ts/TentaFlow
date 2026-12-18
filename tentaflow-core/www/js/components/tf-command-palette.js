@@ -16,15 +16,9 @@
 
 import { I18n } from '/js/i18n.js';
 import { isMacPlatform } from '/js/utils.js';
-import { deepActiveElement, focusReturnOf } from './tf-menu.js';
-import { modalOpen } from './tf-modal.js';
+import { deepActiveElement, focusReturnOf, reachable, topBlocker } from './overlay-stack.js';
 import { PaletteSearch, subscribePaletteProviders } from '/js/lib/palette-registry.js';
 
-// While one of these is open the keyboard belongs to it: navigating away from
-// under a dialog would leave it orphaned, so Mod+K does nothing then.
-// A tf-modal counts only while shown (`modalOpen`): one left open in a
-// hidden tab does not block.
-const BLOCKING_OVERLAYS = 'tf-window[modal], dialog[open]';
 const ANNOUNCE_DELAY_MS = 250;
 const CLOSE_ANIMATION_MS = 200;
 
@@ -68,6 +62,7 @@ class TfCommandPalette extends HTMLElement {
     this._onInputKey = this._onInputKey.bind(this);
     this._onInput = this._onInput.bind(this);
     this._onProvidersChanged = this._onProvidersChanged.bind(this);
+    this._onFocusIn = this._onFocusIn.bind(this);
   }
 
   connectedCallback() {
@@ -179,6 +174,7 @@ class TfCommandPalette extends HTMLElement {
     this._backdrop.classList.remove('closing');
     this._render(this._search.setQuery(''));
     this._input.focus();
+    document.addEventListener('focusin', this._onFocusIn, true);
     requestAnimationFrame(() => {
       if (this._visible) this._backdrop.classList.add('open');
     });
@@ -187,6 +183,7 @@ class TfCommandPalette extends HTMLElement {
   close({ restoreFocus = true } = {}) {
     if (!this._visible) return;
     this._visible = false;
+    document.removeEventListener('focusin', this._onFocusIn, true);
     this._search?.dispose();
     this._search = null;
     clearTimeout(this._announceTimer);
@@ -202,7 +199,17 @@ class TfCommandPalette extends HTMLElement {
     }, CLOSE_ANIMATION_MS);
     const target = this._returnFocus && focusReturnOf(this._returnFocus);
     this._returnFocus = null;
-    if (restoreFocus && target && target.isConnected && typeof target.focus === 'function') target.focus();
+    if (!restoreFocus) return;
+    // Never back under a dialog or prompt that opened meanwhile: that one
+    // owns the keyboard now.
+    if (target && target.isConnected && reachable(target)) target.focus();
+    else topBlocker()?._focusInto();
+  }
+
+  // Focus taken by anything outside the palette (a dialog, the update prompt)
+  // ends it, or it would stay drawn above that overlay and take keys.
+  _onFocusIn(e) {
+    if (!this.contains(e.target)) this.close({ restoreFocus: false });
   }
 
   _onGlobalKey(e) {
@@ -213,7 +220,10 @@ class TfCommandPalette extends HTMLElement {
       this.close();
       return;
     }
-    if (modalOpen() || document.querySelector(BLOCKING_OVERLAYS)) return;
+    // Under a dialog, a modal window or the update prompt the keyboard is
+    // theirs: navigating away from under one would leave it orphaned. One
+    // left open in a hidden tab is not shown and does not block.
+    if (topBlocker()) return;
     e.preventDefault();
     e.stopPropagation();
     this.open();

@@ -5,7 +5,9 @@
 // render-bearing update (SlotContent / StatePatch / StateSnapshot) applied to
 // the DOM after the action left. Local actions get `local` = executor start ->
 // their writes applied to the DOM (waits for a Debounce or a Confirm dialog
-// excluded). `firstInteraction` is the time from the panel's first shell to
+// excluded). A client module gets `client` = export entry -> the segment's
+// effects applied, and `reply` = a ServerReply's wake segment with its
+// effects (SPEC §2.9). `firstInteraction` is the time from the panel's first shell to
 // the user's first action. Fixed-bucket histograms plus small rings of recent
 // samples; only action ids / kinds, timings and byte lengths are kept.
 // Example:
@@ -13,6 +15,7 @@
 //   actionPerf.ackAction(token, 'ok');
 //   actionPerf.renderApplied(bytes.length);
 //   actionPerf.recordLocal('set_state', 0.4);
+//   actionPerf.recordClient('event', 'pick', 1.2);
 //   window.__tfAddonPerf.snapshot().metrics.local.p95;
 // =============================================================================
 
@@ -36,11 +39,12 @@ const PENDING_CAPACITY = 32;
 // Recent samples kept for the developer panel and tests.
 const RECENT_CAPACITY = 64;
 const RECENT_LOCAL_CAPACITY = 32;
+const RECENT_CLIENT_CAPACITY = 32;
 // A render arriving later than this is not attributed to the action; it
 // matches the ack timeout of addon-app.js.
 const RENDER_WINDOW_MS = 30000;
 
-const METRIC_NAMES = Object.freeze(['ack', 'render', 'local']);
+const METRIC_NAMES = Object.freeze(['ack', 'render', 'local', 'client', 'reply']);
 
 // performance.mark name of the first user interaction with a panel.
 const FIRST_INTERACTION_MARK = 'tf-addon-first-interaction';
@@ -120,8 +124,10 @@ function newSample() {
 
 class ActionPerf {
   constructor() {
-    this._metrics = { ack: new Histogram(), render: new Histogram(), local: new Histogram() };
+    this._metrics = {};
+    for (const name of METRIC_NAMES) this._metrics[name] = new Histogram();
     this._recentLocal = [];
+    this._recentClient = [];
     // Time the current panel's first shell was applied; null until one is.
     this._panelShownAt = null;
     this._firstInteraction = null;
@@ -207,6 +213,26 @@ class ActionPerf {
     this._notify();
   }
 
+  /// Records one client module segment: `kind` is `init`, `event`,
+  /// `reply`, `timer` or `watch`, `name` the handler or server function.
+  recordClient(kind, name, ms) {
+    this._recordClientSample('client', kind, name, ms);
+  }
+
+  /// Records the application of one ServerReply: the wake segment of the
+  /// server function `name` with its effects.
+  recordServerReply(name, ms) {
+    this._recordClientSample('reply', 'reply', name, ms);
+  }
+
+  _recordClientSample(metric, kind, name, ms) {
+    const value = Math.max(0, Number(ms) || 0);
+    this._metrics[metric].record(value);
+    this._recentClient.push({ metric, kind: String(kind ?? ''), name: String(name ?? ''), ms: value });
+    if (this._recentClient.length > RECENT_CLIENT_CAPACITY) this._recentClient.shift();
+    this._notify();
+  }
+
   /// A new panel's first shell is on screen: the first-interaction clock
   /// starts over (one mark per opened panel).
   panelShown() {
@@ -244,6 +270,7 @@ class ActionPerf {
       metrics,
       recent,
       recentLocal: this._recentLocal.map((s) => ({ ...s })),
+      recentClient: this._recentClient.map((s) => ({ ...s })),
       firstInteraction: this._firstInteraction ? { ...this._firstInteraction } : null,
       pendingRenders: this._pendingSize,
     };
@@ -254,6 +281,7 @@ class ActionPerf {
     this._recentNext = 0;
     this._recentSize = 0;
     this._recentLocal = [];
+    this._recentClient = [];
     this._pendingHead = 0;
     this._pendingSize = 0;
     this._firstInteraction = null;

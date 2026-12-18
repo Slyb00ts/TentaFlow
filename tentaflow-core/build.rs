@@ -3549,6 +3549,19 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
         out_name: "quantum_glue",
         js_twin: true,
     },
+    // Browser-side checks of what an addon client module asks the host to do
+    // (fragment validation, K11 write boundary, declared actions) and the CBOR
+    // the host hands the module. Loaded only for a panel with a client module,
+    // which needs WebAssembly anyway, so no wasm2js twin.
+    BrowserWasmBinding {
+        crate_dir: "../tentaflow-ui-validate-wasm",
+        extra_sources: &["../tentaflow-sdk-spec"],
+        features: &[],
+        artifact: "tentaflow_ui_validate_wasm",
+        out_js_dir: "www/js/sdk-runtime",
+        out_name: "ui_validate_glue",
+        js_twin: false,
+    },
 ];
 
 /// Builds one browser binding and runs the wasm-bindgen CLI (target=web) over
@@ -3758,10 +3771,26 @@ fn emit_js_twin(
         Ok(s) if s.success() => std::fs::read_to_string(&raw).ok(),
         _ => None,
     };
-    let i64_results = i64_result_exports(&wasm);
+    // A twin whose i64 metadata is wrong decodes integers wrongly or throws,
+    // so an unreadable signature drops the twin like a missing wasm2js.
+    let i64_boundary = match std::fs::read(&wasm)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| i64_boundary(&bytes))
+    {
+        Ok(boundary) => boundary,
+        Err(e) => {
+            let _ = std::fs::remove_file(&twin);
+            println!(
+                "cargo:warning={label}: cannot read the i64 signatures of {} ({e}), \
+                 skipping the JS fallback for browsers without WebAssembly",
+                wasm.display()
+            );
+            return;
+        }
+    };
     let Some(module) = produced
         .as_deref()
-        .and_then(|js| asm_module_to_factory(js, &i64_results))
+        .and_then(|js| asm_module_to_factory(js, &i64_boundary))
     else {
         let _ = std::fs::remove_file(&twin);
         println!(
@@ -3776,7 +3805,7 @@ fn emit_js_twin(
 /// wasm2js emits an ES module that instantiates itself against hard-wired
 /// imports; the fallback loader needs the bare `asmFunc(imports)` factory so it
 /// can hand it the glue's own import object.
-fn asm_module_to_factory(js: &str, i64_results: &[String]) -> Option<String> {
+fn asm_module_to_factory(js: &str, i64_boundary: &I64Boundary) -> Option<String> {
     let cut = js.find("\nvar retasmFunc = asmFunc({")?;
     let mut body = String::new();
     for line in js[..cut].lines().filter(|l| !l.starts_with("import ")) {
@@ -3798,45 +3827,120 @@ fn asm_module_to_factory(js: &str, i64_results: &[String]) -> Option<String> {
     out.push_str("export { asmFunc };\n");
     out.push_str(&format!(
         "export const i64Results = {};\n",
-        serde_json::to_string(i64_results).ok()?
+        serde_json::to_string(&i64_boundary.results).ok()?
+    ));
+    out.push_str(&format!(
+        "export const i64Imports = {};\n",
+        serde_json::to_string(&i64_boundary.imports).ok()?
     ));
     Some(out)
 }
 
-/// wasm2js lowers every i64 to an i32 pair: a parameter becomes (low, high) and
-/// a result comes back as the low word with the high word handed to
-/// `env.setTempRet0`. The glue speaks BigInt, so the loader needs to know which
-/// exports return an i64 - read from the disassembly, where the signature is on
-/// the `(func` line.
-fn i64_result_exports(wasm: &Path) -> Vec<String> {
-    let Ok(output) = Command::new("wasm-dis").arg(wasm).output() else {
-        return Vec::new();
+/// wasm2js lowers every i64 to an i32 pair on both sides of the module
+/// boundary: a parameter becomes (low, high), and a result is the low word with
+/// the high word passed through `env.setTempRet0` (an export's) or read from
+/// `env.getTempRet0` (an import's). The glue speaks BigInt in both directions,
+/// so the loader needs every signature that carries an i64.
+struct I64Boundary {
+    /// Exports that return an i64.
+    results: Vec<String>,
+    /// Imports with an i64 parameter or result: what the module calls with
+    /// lowered pairs, or expects a lowered result from.
+    imports: Vec<I64Import>,
+}
+
+#[derive(serde::Serialize)]
+struct I64Import {
+    module: String,
+    name: String,
+    params: Vec<String>,
+    result: Option<String>,
+}
+
+/// Parameter types and the one result type of function type `index`.
+fn i64_signature(
+    types: &[wasmparser::FuncType],
+    index: u32,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let ty = types
+        .get(index as usize)
+        .ok_or_else(|| format!("type {index} out of range"))?;
+    let names =
+        |list: &[wasmparser::ValType]| list.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    let (params, results) = (names(ty.params()), names(ty.results()));
+    if results.len() > 1 && results.iter().any(|ty| ty == "i64") {
+        return Err(format!(
+            "type {index} returns several values, one of them an i64"
+        ));
+    }
+    Ok((params, results.into_iter().next()))
+}
+
+/// Read from the module's own type, import, function and export sections.
+/// wasm2js lowers one i64 result only, so a multi-value signature carrying an
+/// i64 is refused rather than described wrongly.
+fn i64_boundary(wasm: &[u8]) -> Result<I64Boundary, String> {
+    use wasmparser::{ExternalKind, FuncType, Parser, Payload, TypeRef};
+
+    let mut types: Vec<FuncType> = Vec::new();
+    // Function index space: imported functions first, then defined ones.
+    let mut functions: Vec<u32> = Vec::new();
+    let mut boundary = I64Boundary {
+        results: Vec::new(),
+        imports: Vec::new(),
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut returns_i64 = std::collections::HashSet::new();
-    for line in text.lines() {
-        let line = line.trim_start();
-        if let Some(rest) = line.strip_prefix("(func $") {
-            if line.contains("(result i64)") {
-                if let Some(name) = rest.split_whitespace().next() {
-                    returns_i64.insert(name.to_string());
+    for payload in Parser::new(0).parse_all(wasm) {
+        match payload.map_err(|e| e.to_string())? {
+            Payload::TypeSection(reader) => {
+                for ty in reader.into_iter_err_on_gc_types() {
+                    types.push(ty.map_err(|e| e.to_string())?);
                 }
             }
-        }
-    }
-    let mut names = Vec::new();
-    for line in text.lines() {
-        let line = line.trim_start();
-        if let Some(rest) = line.strip_prefix("(export \"") {
-            if let Some((name, func)) = rest.split_once("\" (func $") {
-                if returns_i64.contains(func.trim_end_matches(')').trim()) {
-                    names.push(name.to_string());
+            Payload::ImportSection(reader) => {
+                for import in reader.into_imports() {
+                    let import = import.map_err(|e| e.to_string())?;
+                    let (TypeRef::Func(index) | TypeRef::FuncExact(index)) = import.ty else {
+                        continue;
+                    };
+                    functions.push(index);
+                    let (params, result) = i64_signature(&types, index)?;
+                    if params.iter().chain(result.iter()).any(|ty| ty == "i64") {
+                        boundary.imports.push(I64Import {
+                            module: import.module.to_string(),
+                            name: import.name.to_string(),
+                            params,
+                            result,
+                        });
+                    }
                 }
             }
+            Payload::FunctionSection(reader) => {
+                for index in reader {
+                    functions.push(index.map_err(|e| e.to_string())?);
+                }
+            }
+            Payload::ExportSection(reader) => {
+                for export in reader {
+                    let export = export.map_err(|e| e.to_string())?;
+                    if export.kind != ExternalKind::Func {
+                        continue;
+                    }
+                    let index = *functions
+                        .get(export.index as usize)
+                        .ok_or_else(|| format!("export {} names no function", export.name))?;
+                    if i64_signature(&types, index)?.1.as_deref() == Some("i64") {
+                        boundary.results.push(export.name.to_string());
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    names.sort();
-    names
+    boundary.results.sort();
+    boundary
+        .imports
+        .sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
+    Ok(boundary)
 }
 
 /// Sprawdza czy wasm32-unknown-unknown jest zainstalowany (browser target).

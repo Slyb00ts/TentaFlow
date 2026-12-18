@@ -776,6 +776,11 @@ pub(crate) fn proxy_error_to_abi(
         {
             AbiError::SqlConstraint
         }
+        crate::services::storage_proxy::StorageProxyError::Remote { code, .. }
+            if code == "timeout" =>
+        {
+            AbiError::Timeout
+        }
         _ => AbiError::Operation,
     }
 }

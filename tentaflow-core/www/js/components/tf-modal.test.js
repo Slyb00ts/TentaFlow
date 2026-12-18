@@ -195,14 +195,15 @@ test('dialogs replaced again and again keep their return lists short (round 22 #
 });
 
 test('a dialog inside a closed dialog is not shown (round 22 #6)', async () => {
-  const { modalOpen } = await import('./tf-modal.js');
+  const { topBlocker } = await import('./overlay-stack.js');
+  const blocked = () => topBlocker() !== null;
   const outer = withBody('<tf-modal id="inner"><div slot="body"><input></div></tf-modal>');
   const inner = document.getElementById('inner');
   inner.setAttribute('open', '');
   outer.setAttribute('open', '');
-  assert.equal(modalOpen(), true);
+  assert.equal(blocked(), true);
   outer.removeAttribute('open');
-  assert.equal(modalOpen(), false, 'the closed outer dialog is inert, and so is the one inside it');
+  assert.equal(blocked(), false, 'the closed outer dialog is inert, and so is the one inside it');
   document.body.innerHTML = '';
   await Promise.resolve();
 });
@@ -272,20 +273,21 @@ test('a dialog replacing two that left returns to the same place whatever order 
 });
 
 test('a dialog connected again after its removal settled opens afresh (round 21 #5)', async () => {
-  const { modalOpen } = await import('./tf-modal.js');
+  const { topBlocker } = await import('./overlay-stack.js');
+  const blocked = () => topBlocker() !== null;
   const a = withBody('<input id="sa-l">');
   a.setAttribute('open', '');
   await Promise.resolve();
   a.remove();
   await Promise.resolve();
-  assert.equal(modalOpen(), false);
+  assert.equal(blocked(), false);
   // An attribute changed while it is out of the page does not count as open.
   a.setAttribute('title', 'Changed');
   await Promise.resolve();
-  assert.equal(modalOpen(), false);
+  assert.equal(blocked(), false);
   document.body.appendChild(a);
   await Promise.resolve();
-  assert.equal(modalOpen(), true);
+  assert.equal(blocked(), true);
   assert.ok(document.activeElement === document.getElementById('sa-l'), 'focus moves in');
   document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.equal(a.hasAttribute('open'), false, 'and it takes Escape');

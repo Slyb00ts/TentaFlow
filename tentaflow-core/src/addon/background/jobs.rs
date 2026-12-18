@@ -42,7 +42,7 @@ use tentaflow_sdk_spec::{CborMap, Value};
 
 use crate::addon::errors::AbiError;
 use crate::addon::ui_session::{
-    global_registry, CompletionClaim, LaneTicket, SessionRegistry, UiCallKind, UiCallStamp,
+    global_registry, CompletionClaim, LaneTicket, SessionRegistry, SupersedeKey, UiCallKind, UiCallStamp,
     HOST_COMPLETION_PARAM,
 };
 use crate::addon::ui_stream::check_completion_action;
@@ -289,6 +289,7 @@ enum Phase {
 }
 
 struct Entry {
+    org_id: String,
     addon_id: String,
     user_id: String,
     /// Superseded on cancel and at the deadline: the job's UI messages are
@@ -450,7 +451,7 @@ impl JobRunner {
     /// running one of the same addon ends.
     ///
     /// Refused with `Operation` when the starting call is not a browser
-    /// action, panel open or completion of this connection (a job cannot start
+    /// action, RPC, panel open or completion of this connection (a job cannot start
     /// a job), was superseded, or its connection, user or panel instance no
     /// longer match; for a malformed name or `on_complete`, an `on_complete`
     /// the panel declares, params that are not a map with distinct text keys
@@ -459,11 +460,12 @@ impl JobRunner {
     /// has the most running AND queued jobs it may have.
     pub fn start(self: &Arc<Self>, request: JobRequest) -> Result<String, AbiError> {
         let origin = &request.origin;
-        if !matches!(
-            origin.kind,
-            UiCallKind::Action | UiCallKind::PanelOpen | UiCallKind::StreamCompletion
-        ) || origin.ticket.is_superseded()
-        {
+        let can_start = match origin.kind {
+            UiCallKind::Action | UiCallKind::ServerCall | UiCallKind::PanelOpen
+            | UiCallKind::StreamCompletion => true,
+            UiCallKind::AuthReplay | UiCallKind::Background => false,
+        };
+        if !can_start || origin.ticket.is_superseded() {
             return Err(AbiError::Operation);
         }
         check_completion_action(&request.name)?;
@@ -482,6 +484,10 @@ impl JobRunner {
             completion,
         });
         let ticket = LaneTicket::new();
+        if let Some(pin) = pending.request.origin.ticket.pinned() {
+            ticket.pin(pin);
+        }
+        let org_id = pending.request.origin.org_id.clone();
         let interrupt = CallInterrupt::default();
         let (addon_id, user_id) = (
             pending.request.addon_id.clone(),
@@ -506,6 +512,7 @@ impl JobRunner {
             table.entries.insert(
                 job_id.clone(),
                 Entry {
+                    org_id,
                     addon_id: addon_id.clone(),
                     user_id,
                     ticket,
@@ -534,7 +541,7 @@ impl JobRunner {
         let connection = sessions
             .get(origin.connection_id)
             .ok_or(AbiError::Operation)?;
-        if connection.user_id != request.user_id {
+        if !connection.belongs_to(&request.user_id, &origin.org_id) {
             return Err(AbiError::Operation);
         }
         let session = connection.lock();
@@ -551,6 +558,7 @@ impl JobRunner {
             return Err(AbiError::Operation);
         }
         Ok(Some(sessions.completions().claim(
+            &origin.org_id,
             &request.addon_id,
             &request.user_id,
             &origin.panel_id,
@@ -568,12 +576,11 @@ impl JobRunner {
     /// the handler has returned, the completion runs once with `cancelled`.
     /// A job of another user or addon, or one already ended or cancelled, is
     /// `NotFound`, so a caller learns nothing about jobs it does not own.
-    pub fn cancel(&self, addon_id: &str, user_id: &str, job_id: &str) -> AbiError {
+    pub fn cancel(&self, org_id: &str, addon_id: &str, user_id: &str, job_id: &str) -> AbiError {
         let mut table = self.table.lock();
-        let owned = table
-            .entries
-            .get(job_id)
-            .is_some_and(|e| e.addon_id == addon_id && e.user_id == user_id && !e.cancelled);
+        let owned = table.entries.get(job_id).is_some_and(|e| {
+            e.org_id == org_id && e.addon_id == addon_id && e.user_id == user_id && !e.cancelled
+        });
         if !owned {
             return AbiError::NotFound;
         }
@@ -601,14 +608,21 @@ impl JobRunner {
         provenance: &AddonCallProvenance,
     ) -> Option<JobState> {
         let stamp = provenance.ui.as_ref()?;
-        if stamp.kind != UiCallKind::Background {
-            return None;
+        match stamp.kind {
+            UiCallKind::Background => {}
+            UiCallKind::Action
+            | UiCallKind::PanelOpen
+            | UiCallKind::ServerCall
+            | UiCallKind::AuthReplay
+            | UiCallKind::StreamCompletion => return None,
         }
         let job_id = provenance.correlation_id.as_deref()?;
         let table = self.table.lock();
         let entry = table.entries.get(job_id)?;
-        if entry.addon_id != addon_id
+        if entry.org_id != stamp.org_id
+            || entry.addon_id != addon_id
             || Some(entry.user_id.as_str()) != user_id
+            || !Arc::ptr_eq(&entry.ticket, &stamp.ticket)
             || !entry.is_running()
         {
             return None;
@@ -767,7 +781,7 @@ impl JobRunner {
             intent: origin.intent.max(completed),
             kind: UiCallKind::Background,
             lane: COMPLETION_LANE,
-            action_id: None,
+            supersede_key: None,
             ticket,
         }
     }
@@ -793,6 +807,9 @@ impl JobRunner {
         }
         let params = completion_params(job_id, status, result, error, request.origin.panel_epoch);
         let ticket = LaneTicket::new();
+        if let Some(pin) = request.origin.ticket.pinned() {
+            ticket.pin(pin);
+        }
         let run_ticket = Arc::clone(&ticket);
         let runner = Arc::clone(self);
         let run_request = request.clone();
@@ -807,7 +824,7 @@ impl JobRunner {
             },
             LaneJob {
                 connection_id: request.origin.connection_id,
-                action_id: Some(action_id),
+                supersede_key: Some(SupersedeKey::Action(action_id)),
                 lane: COMPLETION_LANE,
                 // Core's own job: admitted against the lane's host reserve.
                 host_only: true,
@@ -830,7 +847,7 @@ impl JobRunner {
         self.sessions()
             .and_then(|r| r.get(origin.connection_id))
             .is_some_and(|c| {
-                c.user_id == request.user_id
+                c.belongs_to(&request.user_id, &origin.org_id)
                     && c.lock()
                         .panel_at_epoch(&request.addon_id, &origin.panel_id, origin.panel_epoch)
                         .is_ok()
@@ -863,7 +880,7 @@ impl JobRunner {
             intent: origin.intent.max(completed),
             kind: UiCallKind::StreamCompletion,
             lane: COMPLETION_LANE,
-            action_id: Some(action_id.to_owned()),
+            supersede_key: Some(SupersedeKey::Action(action_id.to_owned())),
             ticket,
         };
         let tool = format!("ui.{}.{}", origin.panel_id, action_id);
@@ -944,6 +961,7 @@ fn completion_params(
 mod tests {
     use super::*;
     use crate::addon::host_functions::ui::{route_ui_payload, RouteError, RoutePolicy};
+    use crate::services::org::DEFAULT_ORG_ID;
     use crate::addon::ui_session::{CompletionMark, UiOutbox};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tentaflow_sdk_spec::protocol::ui::component::{Component, FieldMap};
@@ -1104,13 +1122,13 @@ mod tests {
     fn stamp(conn: u64, epoch: u64, intent: u64, kind: UiCallKind) -> UiCallStamp {
         UiCallStamp {
             connection_id: conn,
-            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+            org_id: DEFAULT_ORG_ID.into(),
             panel_id: PANEL.into(),
             panel_epoch: epoch,
             intent,
             kind,
             lane: ActionLane::Serial,
-            action_id: Some("delete".into()),
+            supersede_key: Some(SupersedeKey::Action("delete".into())),
             ticket: LaneTicket::new(),
         }
     }
@@ -1255,7 +1273,7 @@ mod tests {
         let (_a, epoch_a) = open_panel(&f.sessions, 1, "alice");
         let (_b, epoch_b) = open_panel(&f.sessions, 2, "bob");
 
-        let mut spoofed = request("alice", stamp(1, epoch_a, 10, UiCallKind::Action), None);
+        let mut spoofed = request("alice", stamp(1, epoch_a, 10, UiCallKind::ServerCall), None);
         spoofed.params = params(&[("user_id", Value::Text("bob".into()))]);
         let job_a = f.runner.start(spoofed).unwrap();
         f.runner
@@ -1349,7 +1367,7 @@ mod tests {
         let live = || {
             f.sessions
                 .completions()
-                .is_live(ADDON, "alice", PANEL, "deleted")
+                .is_live(DEFAULT_ORG_ID, ADDON, "alice", PANEL, "deleted")
         };
         assert!(
             live(),
@@ -1367,7 +1385,7 @@ mod tests {
             },
             LaneJob {
                 connection_id: 1,
-                action_id: Some("refresh".into()),
+                supersede_key: Some(SupersedeKey::Action("refresh".into())),
                 lane: ActionLane::Serial,
                 host_only: false,
                 ticket: LaneTicket::new(),
@@ -1426,11 +1444,11 @@ mod tests {
         let live = || {
             f.sessions
                 .completions()
-                .is_live(ADDON, "alice", PANEL, "deleted")
+                .is_live(DEFAULT_ORG_ID, ADDON, "alice", PANEL, "deleted")
         };
         wait_for("job start", || f.executor.calls.lock().len() == 1).await;
         assert!(live());
-        assert_eq!(f.runner.cancel(ADDON, "alice", &job_id), AbiError::Ok);
+        assert_eq!(f.runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", &job_id), AbiError::Ok);
         open_gate();
         wait_for("completion id released", || !live()).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1550,20 +1568,25 @@ mod tests {
             .unwrap();
         wait_for("job start", || f.executor.calls.lock().len() == 1).await;
 
-        assert_eq!(f.runner.cancel(ADDON, "bob", &running), AbiError::NotFound);
+        let foreign = f.runner.cancel("other-org", ADDON, "alice", &running);
+        if foreign != AbiError::NotFound {
+            open_gate();
+        }
+        assert_eq!(foreign, AbiError::NotFound);
+        assert_eq!(f.runner.cancel(DEFAULT_ORG_ID, ADDON, "bob", &running), AbiError::NotFound);
         assert_eq!(
-            f.runner.cancel("other-addon", "alice", &running),
+            f.runner.cancel(DEFAULT_ORG_ID, "other-addon", "alice", &running),
             AbiError::NotFound
         );
         assert_eq!(
-            f.runner.cancel(ADDON, "alice", "job-unknown"),
+            f.runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", "job-unknown"),
             AbiError::NotFound
         );
 
-        assert_eq!(f.runner.cancel(ADDON, "alice", &queued), AbiError::Ok);
-        assert_eq!(f.runner.cancel(ADDON, "alice", &running), AbiError::Ok);
+        assert_eq!(f.runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", &queued), AbiError::Ok);
+        assert_eq!(f.runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", &running), AbiError::Ok);
         assert_eq!(
-            f.runner.cancel(ADDON, "alice", &running),
+            f.runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", &running),
             AbiError::NotFound,
             "already cancelled"
         );
@@ -1851,7 +1874,7 @@ mod tests {
             assert!(jobs.returned.lock().is_empty(), "the handler still spins");
 
             let cancelled_at = Instant::now();
-            assert_eq!(runner.cancel(ADDON, "alice", &job_id), AbiError::Ok);
+            assert_eq!(runner.cancel(DEFAULT_ORG_ID, ADDON, "alice", &job_id), AbiError::Ok);
             wait_for("the handler returns", || !jobs.returned.lock().is_empty()).await;
             let (returned_at, returned) = jobs.returned.lock()[0].clone();
             assert_eq!(returned, Returned::Interrupted);

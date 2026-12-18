@@ -72,6 +72,9 @@ pub fn job_start_v1(
         );
         return AbiError::Operation.as_i32();
     };
+    if crate::addon::worker_org(state.org_id.as_deref()) != origin.org_id {
+        return AbiError::Operation.as_i32();
+    }
     let request = JobRequest {
         addon_id: state.addon_id.clone(),
         user_id,
@@ -136,7 +139,8 @@ pub fn job_cancel_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len
     let Some(user_id) = state.user_id.as_deref().filter(|_| !state.is_system_call) else {
         return AbiError::Operation.as_i32();
     };
-    let outcome = jobs::global().cancel(&state.addon_id, user_id, &input.job_id);
+    let org_id = crate::addon::worker_org(state.org_id.as_deref());
+    let outcome = jobs::global().cancel(org_id, &state.addon_id, user_id, &input.job_id);
     let result = if outcome == AbiError::Ok {
         "ok"
     } else {

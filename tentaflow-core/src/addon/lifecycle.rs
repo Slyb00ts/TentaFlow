@@ -1812,8 +1812,8 @@ fn apply_addon_sql_migrations(
         .map_err(|e| e.context(format!("addon '{}': błąd migracji SQL", manifest.addon_id)))
 }
 
-/// An addon store error as the caller reports it: a connection that a
-/// database (the core one or the addon's own) did not hand out in time is an
+/// An addon store error as the caller reports it: a database (the core one or
+/// the addon's own) that did not answer, busy or on a failing disk, is an
 /// outage of the node, [`crate::addon::AddonStoreUnavailable`], which blames
 /// no package; any other code is the package's.
 fn addon_store_error(addon_id: &str, what: &str, e: crate::addon::errors::AbiError) -> anyhow::Error {
@@ -2072,8 +2072,8 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
         "addon_resource_limits",
         "addon_config",
         "addon_network_rules",
-        // Bez tego ponowny install innej wersji o tej samej nazwie pliku
-        // migracji ale roznym hashu trafia na "hash mismatch" guard.
+        // Dotyczy bazy, ktorej wlasciciel znika. A data.db that stays behind
+        // keeps its own record of what ran in it.
         "addon_migrations_applied",
     ];
 

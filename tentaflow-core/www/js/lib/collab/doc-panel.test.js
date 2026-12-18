@@ -937,13 +937,7 @@ test('a session ended while the logout dialog is open closes it: no note title s
   const decision = confirmLogout(w.store);
   for (let i = 0; i < 50 && !document.querySelector('tf-window'); i += 1) await tick();
   assert.match(document.body.textContent, /Bank meeting/);
-  const realLocal = globalThis.localStorage;
-  globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-  try {
-    ApiBinary.clearSession();
-  } finally {
-    globalThis.localStorage = realLocal;
-  }
+  endSessionNow(ApiBinary);
   assert.equal(await decision, false, 'no logout of its own: the session already ended');
   assert.equal(document.querySelector('tf-window'), null);
   assert.equal(document.querySelector('.tf-window-backdrop'), null);
@@ -955,12 +949,7 @@ test('a session ended while the logout dialog is open closes it: no note title s
   w.openAndGreet('a', 12);
   w.edit('a', 'Second ');
   const early = confirmLogout(w.store);
-  globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-  try {
-    ApiBinary.clearSession();
-  } finally {
-    globalThis.localStorage = realLocal;
-  }
+  endSessionNow(ApiBinary);
   for (let i = 0; i < 5; i += 1) await tick();
   assert.equal(document.querySelector('tf-window'), null, 'no dialog opens for a session already ended');
   assert.equal(await early, false);
@@ -1241,6 +1230,64 @@ test('leaving the logout dialog without a choice keeps the session, also while t
   assert.equal(await decision, false, 'the save finished after the user left the dialog');
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(document.querySelector('tf-window, .tf-window-backdrop'), null);
+});
+
+// The shim clears the stored token too; the tests keep theirs.
+function endSessionNow(ApiBinary) {
+  const realLocal = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  try {
+    ApiBinary.clearSession();
+  } finally {
+    globalThis.localStorage = realLocal;
+  }
+}
+
+// Regression (round 24 #1): the session ending while the save was awaited
+// emptied the store, which resolved the wait before the dialog heard of the
+// change, so the logout went on and ended the next user's session.
+test('a session change while the save is awaited cancels the logout', async () => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  w.show('a');
+  w.openAndGreet('a', 11);
+  w.t.take();
+  const a = w.store.resolve('notes', 'a');
+  a.addDraftSource(() => a.editSourceDraft('# Note\n\nlast words', 'sha', '# Note'));
+  const { confirmLogout } = await import('./logout-guard.js');
+  const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+  // As on the page: the store hears of a session change before the dialog does.
+  const offStore = ApiBinary.onSessionChange(() => w.store.endSession());
+  try {
+    const decision = confirmLogout(w.store);
+    for (let i = 0; i < 50 && !document.querySelector('tf-window'); i += 1) await tick();
+    document.querySelector('tf-window').dispatchEvent(new CustomEvent('action', { detail: { action: 'wait' } }));
+    endSessionNow(ApiBinary);
+    assert.ok(!document.querySelector('tf-window, .tf-window-backdrop'), 'the dialog goes at once');
+    assert.equal(await decision, false, 'the emptied store is no saved logout');
+  } finally {
+    offStore();
+  }
+});
+
+// Regression (round 24 #2): after "Discard changes" the dialog stopped
+// listening for the session change before the logout made it, and its title
+// stayed over the login screen for the closing animation.
+test('the logout\'s own session change takes the dialog away before the login screen shows', async () => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  w.show('a');
+  w.openAndGreet('a', 11);
+  w.t.open = false;
+  w.edit('a', 'Bank meeting ');
+  const { confirmLogout } = await import('./logout-guard.js');
+  const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+  const decision = confirmLogout(w.store);
+  for (let i = 0; i < 50 && !document.querySelector('tf-window'); i += 1) await tick();
+  document.querySelector('tf-window').dispatchEvent(new CustomEvent('action', { detail: { action: 'discard' } }));
+  assert.equal(await decision, true);
+  // What app.js does next: end the session, then draw the login screen.
+  endSessionNow(ApiBinary);
+  assert.ok(!document.querySelector('tf-window, .tf-window-backdrop'), 'no window or backdrop over the login screen');
+  assert.doesNotMatch(document.body.textContent, /Bank meeting/);
 });
 
 test('a version set aside by a Reset takes the source draft with it: never written later, copied and discarded whole', async () => {
