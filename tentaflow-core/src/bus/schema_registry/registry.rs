@@ -1511,10 +1511,10 @@ mod tests {
 
         let err = delete(&db, "tentabus-00000001", "org-1", "orders", None, false).unwrap_err();
         match err {
-            BusServiceError::InvalidArgument(msg) => {
-                assert!(msg.contains("orders.events"), "{msg}");
+            BusServiceError::SchemaInUse { topics, .. } => {
+                assert_eq!(topics, ["orders.events"]);
             }
-            other => panic!("expected InvalidArgument, got {other:?}"),
+            other => panic!("expected SchemaInUse, got {other:?}"),
         }
 
         crate::bus::topics::update_topic(
