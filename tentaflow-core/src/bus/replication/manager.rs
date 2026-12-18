@@ -8629,7 +8629,6 @@ mod tests {
 
     struct FakeTransport {
         scripts: DashMap<String, PeerScript>,
-        dial_count: DashMap<String, u32>,
         forward_peers: DashMap<String, ForwardPeer>,
         forward_dials: DashMap<String, u32>,
         /// How long every dial takes before it succeeds or fails.
@@ -8645,7 +8644,6 @@ mod tests {
         fn new() -> Self {
             Self {
                 scripts: DashMap::new(),
-                dial_count: DashMap::new(),
                 forward_peers: DashMap::new(),
                 forward_dials: DashMap::new(),
                 dial_delay: Mutex::new(Duration::ZERO),
@@ -8656,10 +8654,9 @@ mod tests {
             }
         }
 
-        /// The dial: counted, as slow as `dial_delay` and the peer's script
-        /// make it, ending in a refusal for an unreachable peer.
+        /// The dial: as slow as `dial_delay` and the peer's script make it,
+        /// ending in a refusal for an unreachable peer.
         async fn connect(&self, node_id: &str) -> Result<(), ReplError> {
-            *self.dial_count.entry(node_id.to_string()).or_insert(0) += 1;
             let delay = *self.dial_delay.lock();
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
@@ -8684,10 +8681,6 @@ mod tests {
 
         fn set_script(&self, node_id: &str, script: PeerScript) {
             self.scripts.insert(node_id.to_string(), script);
-        }
-
-        fn dials(&self, node_id: &str) -> u32 {
-            self.dial_count.get(node_id).map(|v| *v).unwrap_or(0)
         }
 
         /// The far end of a capability probe: one `LeoQuery` in, one
