@@ -62,6 +62,8 @@ pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
 fn s3_config() -> s3s::config::S3Config {
     let mut c = s3s::config::S3Config::default();
     c.enable_sig_v2 = false;
+    // Forms do not get this far (`refused_at_the_door`); see `post_object`.
+    c.allow_post_signature = false;
     // Keep the wire Content-Length: a missing one is rejected (s3s #960).
     c.normalize_content_length = false;
     c.put_object_max_size = Some(5 << 30);
@@ -817,6 +819,15 @@ impl S3 for S3Engine {
     }
 
     // ---------------------------------------------------------------- objects
+
+    /// The upload of a browser's form is not offered. s3s would pass it to
+    /// `put_object` with its rights checked for the bucket only.
+    async fn post_object(
+        &self,
+        _req: S3Request<PostObjectInput>,
+    ) -> S3Result<S3Response<PostObjectOutput>> {
+        Err(S3Error::new(S3ErrorCode::NotImplemented))
+    }
 
     async fn put_object(
         &self,

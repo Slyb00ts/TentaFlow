@@ -48,6 +48,9 @@ pub struct HomeNote {
     /// The bucket a CreateBucket made: the entry knows its id before the
     /// registration reaches it.
     pub made: Option<String>,
+    /// The key whose signature it verified, for a session its parent key:
+    /// what the entry counts the client's answers by.
+    pub caller: Option<String>,
 }
 
 /// What became of a forwarded request.
@@ -307,6 +310,7 @@ pub(crate) mod tests {
         unavailable: Option<&'static str>,
         /// The id `b` has for this node.
         knows: &'static str,
+        log: parking_lot::Mutex<Vec<AccessRecord>>,
     }
 
     impl Entry {
@@ -321,6 +325,7 @@ pub(crate) mod tests {
                 answer,
                 unavailable: None,
                 knows: "b1",
+                log: Default::default(),
             }
         }
     }
@@ -360,7 +365,9 @@ pub(crate) mod tests {
         fn access_admit(&self) -> bool {
             true
         }
-        fn record_access(&self, _rec: AccessRecord) {}
+        fn record_access(&self, rec: AccessRecord) {
+            self.log.lock().push(rec);
+        }
         fn max_requests_per_key(&self) -> usize {
             0
         }
@@ -539,42 +546,41 @@ pub(crate) mod tests {
         );
     }
 
-    /// Audit S3-8-1 B5: one client has a bounded number of requests in
-    /// flight to other nodes; one more waits a little and is told to slow
-    /// down, another client is not affected, and an ended answer frees its
-    /// place.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn one_client_has_a_bounded_number_of_forwarded_requests() {
-        use tokio::io::AsyncReadExt;
+    /// Audit S3-8-1-3 W1: the access log names a key only for a request it
+    /// signed, never because a request claims it.
+    #[tokio::test]
+    async fn the_access_log_has_only_keys_that_signed() {
         let dir = tempfile::tempdir().unwrap();
-        let alive = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let platform = std::sync::Arc::new(Entry::new(dir.path(), Some(Endless::answer(&alive))));
-        let (addr, _stop) = listen(
-            dir.path(),
-            platform.clone(),
-            crate::server::ServerOptions {
-                forwarded_per_client: 2,
-                forwarded_wait: std::time::Duration::from_millis(500),
-                ..Default::default()
-            },
-        )
-        .await;
-        let status = |mut c: tokio::net::TcpStream| async move {
-            let mut head = [0u8; 12];
-            c.read_exact(&mut head).await.unwrap();
-            (String::from_utf8_lossy(&head[9..]).into_owned(), c)
-        };
-        let (s1, first) = status(get(addr, "/b/k", "one").await).await;
-        let (s2, _second) = status(get(addr, "/b/k", "one").await).await;
-        assert_eq!((s1.as_str(), s2.as_str()), ("200", "200"));
-        let (s3, _) = status(get(addr, "/b/k", "one").await).await;
-        assert_ne!(s3, "200", "a third request of one client went through");
-        assert_eq!(platform.asked.lock().len(), 2);
-        let (other, _keep) = status(get(addr, "/b/k", "two").await).await;
-        assert_eq!(other, "200");
-        drop(first);
-        let (again, _) = status(get(addr, "/b/k", "one").await).await;
-        assert_eq!(again, "200");
+        let mut entry = Entry::new(dir.path(), None);
+        entry.unavailable = Some("another");
+        let platform = std::sync::Arc::new(entry);
+        let engine =
+            Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+        let service = GuardedService::new(
+            crate::service::s3_service(engine.clone()),
+            engine.clone(),
+            ConnInfo::default(),
+        );
+        let mut forged = signed("GET", "/box/k", "");
+        let wrong = forged.headers()["authorization"].to_str().unwrap();
+        let wrong = wrong[..wrong.len() - 8].to_string() + "00000000";
+        forged
+            .headers_mut()
+            .insert("authorization", wrong.parse().unwrap());
+        let link = http::Request::get("/box/k?X-Amz-Credential=k%2F20261218%2Fus-east-1")
+            .body(s3s::Body::empty())
+            .unwrap();
+        for (request, key) in [
+            (forged, None),
+            (link, None),
+            (signed("GET", "/box/k", ""), Some("k")),
+        ] {
+            let answer = service.clone().serve(request).await.ok().unwrap();
+            assert!(read(answer).await.0 >= 400);
+            let logged = platform.log.lock().pop().unwrap();
+            assert_eq!(logged.access_key.as_deref(), key);
+        }
+        engine.close();
     }
 
     /// Audit S3-8-1 A-2: who signed nothing valid gets for a bucket whose

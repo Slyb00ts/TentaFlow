@@ -22,6 +22,7 @@ use crate::authz::{self, Caller, ConnInfo, Question};
 use crate::error::Error;
 use crate::platform::{Platform, Principal};
 use crate::policy::{Facts, Kind as PolicyKind, Policy};
+use crate::relay::UploadPlaces;
 use crate::store::Engine;
 use crate::sts;
 
@@ -31,10 +32,14 @@ use crate::sts;
 #[derive(Default)]
 pub struct AccessSlot {
     inner: Mutex<SlotData>,
+    /// The access check was reached: the signature is valid, or there is
+    /// none, and nothing more is read of the body before the rights are known.
+    checked: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default, Clone)]
 pub(crate) struct SlotData {
+    /// Only a key whose signature was verified.
     pub access_key: Option<String>,
     pub owner_id: Option<String>,
     pub operation: Option<String>,
@@ -114,6 +119,29 @@ impl AccessSlot {
 
     pub(crate) fn snapshot(&self) -> SlotData {
         self.inner.lock().clone()
+    }
+
+    /// The key whose signature was verified; for a session its parent key.
+    pub(crate) fn caller(&self) -> Option<String> {
+        let g = self.inner.lock();
+        g.session_parent.clone().or_else(|| g.access_key.clone())
+    }
+
+    /// The signature of the request was checked; `key` is the one it has.
+    pub(crate) fn set_checked(&self, key: Option<&str>) {
+        self.checked
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(key) = key {
+            self.set_access_key(key.to_string());
+        }
+    }
+
+    /// Ends when the signature was not checked within `limit`.
+    pub(crate) async fn unchecked_for(&self, limit: std::time::Duration) {
+        tokio::time::sleep(limit).await;
+        if self.checked.load(std::sync::atomic::Ordering::Acquire) {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -329,7 +357,15 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
     if streaming || headers.contains_key("x-amz-security-token") {
         return Err(refuse());
     }
-    let signed_query = query_pairs(query).any(|(k, _)| {
+    if is_signed_link(query) {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
+/// Does the query sign the request, or try to?
+pub(crate) fn is_signed_link(query: Option<&str>) -> bool {
+    query_pairs(query).any(|(k, _)| {
         matches!(
             k.to_ascii_lowercase().as_str(),
             "x-amz-credential"
@@ -339,11 +375,7 @@ fn reject_ambiguous_anonymous(headers: &http::HeaderMap, query: Option<&str>) ->
                 | "awsaccesskeyid"
                 | "signature"
         )
-    });
-    if signed_query {
-        return Err(refuse());
-    }
-    Ok(())
+    })
 }
 
 fn query_pairs(query: Option<&str>) -> impl Iterator<Item = (String, String)> + '_ {
@@ -415,6 +447,7 @@ impl S3Access for PlatformAccess {
         let op = cx.s3_op().name().to_string();
         let slot = cx.extensions_mut().get::<Arc<AccessSlot>>().cloned();
         if let Some(slot) = &slot {
+            slot.set_checked(cx.credentials().map(|c| c.access_key.as_str()));
             let mut d = slot.inner.lock();
             d.operation = Some(op.clone());
             d.bucket = bucket.clone();
@@ -536,6 +569,14 @@ impl S3Access for PlatformAccess {
             if let Some(permit) = self.key_permit(&k) {
                 cx.extensions_mut().insert(permit?);
             }
+        }
+        // An upload passed on by another node.
+        if let Some(places) = cx.extensions_mut().get::<UploadPlaces>().cloned() {
+            let Some(place) = places.enter().await else {
+                tracing::warn!("s3: no place for one more upload from another node");
+                return Err(Unserved::SlowDown.answer());
+            };
+            cx.extensions_mut().insert(place);
         }
         cx.extensions_mut().insert(
             caller

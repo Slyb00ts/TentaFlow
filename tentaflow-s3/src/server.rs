@@ -24,7 +24,7 @@ use crate::forward::{
     is_create_bucket, path_bucket, ForwardRequest, Forwarded, HomeNote, Placement,
 };
 use crate::platform::{AccessRecord, Platform};
-use crate::relay::{ClientSlots, Relay, RelayedBody};
+use crate::relay::Relay;
 use crate::store::cors::CorsRule;
 use crate::store::Engine;
 
@@ -64,9 +64,10 @@ pub fn tls_config(
     Ok(Arc::new(cfg))
 }
 
-/// [`ServerOptions::forwarded_per_client`] of a product listener; the
-/// connection between two nodes is sized by it.
-pub const FORWARDED_PER_CLIENT: usize = 64;
+/// How long a request with a body may take to its access check: s3s reads up
+/// to 8 KiB of one that names the service `sts` before it verifies the
+/// signature. Bytes that come one at a time do not prolong it.
+const UNSIGNED_BODY_WAIT: Duration = Duration::from_secs(10);
 
 pub struct ServerOptions {
     pub tls: Option<Arc<rustls::ServerConfig>>,
@@ -82,11 +83,6 @@ pub struct ServerOptions {
     /// sends. Its unread answer holds room on the connection between the
     /// nodes that everybody else's requests share.
     pub client_stall: Duration,
-    /// Requests one client (its address and the access key it names) may
-    /// have in flight to other nodes.
-    pub forwarded_per_client: usize,
-    /// How long a request above that limit waits for its turn.
-    pub forwarded_wait: Duration,
 }
 
 impl Default for ServerOptions {
@@ -98,8 +94,6 @@ impl Default for ServerOptions {
             max_connections: 4096,
             shutdown_grace: Duration::from_secs(10),
             client_stall: Duration::from_secs(60),
-            forwarded_per_client: FORWARDED_PER_CLIENT,
-            forwarded_wait: Duration::from_secs(10),
         }
     }
 }
@@ -110,8 +104,9 @@ impl Default for ServerOptions {
 /// adds the CORS headers of the bucket's rules to cross-origin responses.
 ///
 /// s3s 0.17.0 serves a request with several `Authorization` headers as
-/// anonymous (fixed on its `main`, #934); such a request is refused here
-/// before it reaches s3s.
+/// anonymous (fixed on its `main`, #934); such a request, one signed in two
+/// ways and a browser's form upload are refused here before they reach s3s
+/// or another node ([`refused_at_the_door`]).
 ///
 /// A request for a bucket another node of the instance keeps goes there
 /// unread ([`crate::forward`]); that node serves it through
@@ -122,9 +117,8 @@ pub struct GuardedService {
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
     conn: ConnInfo,
-    /// Bounds what the client's forwarded requests hold; `None` outside a
-    /// listener.
-    relay: Option<Relay>,
+    /// The forwarded answers of the client's connection.
+    relay: Relay,
 }
 
 /// [`GuardedService::serve_forwarded`] did not serve the request: the bucket
@@ -144,7 +138,7 @@ impl GuardedService {
             platform: engine.platform().clone(),
             engine,
             conn,
-            relay: None,
+            relay: Relay::default(),
         }
     }
 
@@ -154,8 +148,8 @@ impl GuardedService {
         self,
         req: http::Request<s3s::Body>,
     ) -> std::result::Result<HttpResponse, HttpError> {
-        if several_authorizations(req.headers()) {
-            return refuse_several_authorizations();
+        if let Some((code, why)) = refused_at_the_door(&req) {
+            return error_response(code, why);
         }
         let request_id = new_request_id();
         let Some(bucket) = path_bucket(req.uri()) else {
@@ -181,17 +175,6 @@ impl GuardedService {
         };
         // The head alone answers a request the other node does not serve.
         let head = head_of(&req);
-        let mut held = None;
-        if let Some(relay) = &self.relay {
-            let access_key = credential_key(&req);
-            held = relay.admit(self.conn.ip, access_key.as_deref()).await;
-            if held.is_none() {
-                let why = "the client has too many requests in flight to other nodes";
-                return self
-                    .unserved(head, &bucket, request_id, Unserved::SlowDown, why)
-                    .await;
-            }
-        }
         let (parts, body) = req.into_parts();
         let mut request = Box::new(ForwardRequest {
             parts,
@@ -220,10 +203,7 @@ impl GuardedService {
             };
             match self.platform.forward(&node, *request).await {
                 Ok(Forwarded::Response(resp)) => {
-                    return Ok(match held {
-                        Some(held) => resp.map(|body| RelayedBody::wrap(body, held)),
-                        None => resp,
-                    })
+                    return Ok(resp.map(|body| self.relay.pass(body)));
                 }
                 Ok(Forwarded::NotHome {
                     home,
@@ -246,7 +226,6 @@ impl GuardedService {
                 }
             }
         }
-        drop(held);
         let req = http::Request::from_parts(request.parts, request.body);
         self.serve_here(req, request_id, None, request.bucket_id)
             .await
@@ -266,8 +245,8 @@ impl GuardedService {
         from: String,
         bucket_id: Option<String>,
     ) -> std::result::Result<std::result::Result<HttpResponse, HttpError>, NotHome> {
-        if several_authorizations(req.headers()) {
-            return Ok(refuse_several_authorizations());
+        if let Some((code, why)) = refused_at_the_door(&req) {
+            return Ok(error_response(code, why));
         }
         let Some(bucket) = path_bucket(req.uri()) else {
             return Err(NotHome { home: None });
@@ -318,9 +297,9 @@ impl GuardedService {
         if let (true, Ok(resp)) = (makes, &mut answer) {
             if resp.status().is_success() {
                 let made = platform.get_bucket(&bucket).await.ok().flatten();
-                resp.extensions_mut().insert(HomeNote {
-                    made: made.map(|b| b.bucket_id),
-                });
+                if let Some(note) = resp.extensions_mut().get_mut::<HomeNote>() {
+                    note.made = made.map(|b| b.bucket_id);
+                }
             }
         }
         Ok(answer)
@@ -354,9 +333,11 @@ fn head_of(req: &http::Request<s3s::Body>) -> http::Request<s3s::Body> {
     head
 }
 
-/// What the access log keeps of a request's head.
+/// What the access log keeps of a request's head. The access key it names is
+/// not among it: the log has the key only once the signature was verified
+/// (`access.rs`), so nobody can write to the history of a key that is not
+/// theirs (audit S3-8-1-3 W1).
 struct Seen {
-    access_key: Option<String>,
     bytes_in: u64,
     user_agent: Option<String>,
 }
@@ -364,7 +345,6 @@ struct Seen {
 impl Seen {
     fn of<B>(req: &http::Request<B>) -> Self {
         Self {
-            access_key: credential_key(req),
             bytes_in: declared_length(req),
             user_agent: req
                 .headers()
@@ -399,16 +379,43 @@ impl Seen {
     }
 }
 
-fn several_authorizations(h: &http::HeaderMap) -> bool {
-    h.get_all(http::header::AUTHORIZATION).iter().count() > 1
+/// Requests refused from their head alone, on the node that took them and on
+/// the one they were passed on to, before anything of the body is read:
+///
+/// - one signed in more than one way: which of the signatures counts would be
+///   a guess, and two parts of the server could guess differently (audit
+///   S3-8-1-3 W3);
+/// - the upload of a browser's form. Its signature is inside the body, so up
+///   to 20 MiB would be read for anybody, and s3s checks its rights for the
+///   bucket only, not for the key (audit S3-8-1-3 A2, A3).
+fn refused_at_the_door<B>(req: &http::Request<B>) -> Option<(s3s::S3ErrorCode, &'static str)> {
+    let h = req.headers();
+    let signed = h.get_all(http::header::AUTHORIZATION).iter().count();
+    if signed > 1 {
+        return Some((
+            s3s::S3ErrorCode::InvalidArgument,
+            "Only one Authorization header is allowed.",
+        ));
+    }
+    let form = req.method() == http::Method::POST
+        && h.get_all(http::header::CONTENT_TYPE).iter().any(|v| {
+            let v = v.as_bytes().trim_ascii_start();
+            v.get(..FORM.len())
+                .is_some_and(|v| v.eq_ignore_ascii_case(FORM))
+        });
+    if signed == 1 && (form || crate::access::is_signed_link(req.uri().query())) {
+        return Some((
+            s3s::S3ErrorCode::InvalidArgument,
+            "Only one way of signing a request is allowed.",
+        ));
+    }
+    form.then_some((
+        s3s::S3ErrorCode::NotImplemented,
+        "Uploads of browser forms (POST with multipart/form-data) are not supported.",
+    ))
 }
 
-fn refuse_several_authorizations() -> std::result::Result<HttpResponse, HttpError> {
-    error_response(
-        s3s::S3ErrorCode::InvalidArgument,
-        "Only one Authorization header is allowed.",
-    )
-}
+const FORM: &[u8] = b"multipart/form-data";
 
 fn new_request_id() -> String {
     let mut id = [0u8; 8];
@@ -528,26 +535,6 @@ fn error_response(code: s3s::S3ErrorCode, msg: &'static str) -> Result<HttpRespo
         .map_err(|e| HttpError::from_std_error(Box::new(std::io::Error::other(e.to_string()))))
 }
 
-/// Access key named by the request's credential (header or presigned query),
-/// known before s3s verifies the signature.
-fn credential_key<B>(req: &http::Request<B>) -> Option<String> {
-    let from = |s: &str| {
-        let s = &s[s.find("Credential=")? + "Credential=".len()..];
-        let end = s.find(['/', ',', '&', ' ', '%']).unwrap_or(s.len());
-        (end > 0).then(|| s[..end].to_string())
-    };
-    if let Some(h) = req.headers().get(http::header::AUTHORIZATION) {
-        return h.to_str().ok().and_then(from);
-    }
-    let q = req.uri().query()?;
-    q.split('&')
-        .find_map(|kv| kv.strip_prefix("X-Amz-Credential="))
-        .and_then(|v| {
-            let end = v.find("%2F").or_else(|| v.find('/')).unwrap_or(v.len());
-            (end > 0).then(|| v[..end].to_string())
-        })
-}
-
 fn declared_length<B>(req: &http::Request<B>) -> u64 {
     let h = req.headers();
     h.get("x-amz-decoded-content-length")
@@ -657,10 +644,8 @@ impl GuardedService {
         let slot = Arc::new(AccessSlot::default());
         let seen = Seen::of(&req);
         let mut rec = seen.record(&request_id, self.conn.ip);
+        let forwarded = forwarded_by.is_some();
         rec.forwarded_by = forwarded_by;
-        if let Some(ak) = seen.access_key {
-            slot.set_access_key(ak);
-        }
         req.extensions_mut().insert(slot.clone());
         req.extensions_mut().insert(self.conn);
         let bucket = path_bucket(req.uri());
@@ -670,7 +655,7 @@ impl GuardedService {
         let mut finish = Finish {
             platform: self.platform.clone(),
             rec: Some(rec),
-            slot,
+            slot: slot.clone(),
             started,
             bytes_out: 0,
         };
@@ -700,7 +685,21 @@ impl GuardedService {
         let origin = header_str(req.headers(), http::header::ORIGIN);
         let method = req.method().as_str().to_string();
         let decided = Decided::of(bucket.as_deref().zip(bucket_id.as_deref()));
-        let resp = match decided.scope(self.inner.call(req)).await {
+        let reads = !hyper::body::Body::is_end_stream(req.body());
+        let called = decided.scope(self.inner.call(req));
+        let answer = if reads {
+            tokio::select! {
+                biased;
+                answer = called => answer,
+                _ = slot.unchecked_for(UNSIGNED_BODY_WAIT) => error_response(
+                    s3s::S3ErrorCode::RequestTimeout,
+                    "The body of the request did not arrive in time.",
+                ),
+            }
+        } else {
+            called.await
+        };
+        let resp = match answer {
             Ok(r) => r,
             Err(e) => {
                 if let Some(rec) = finish.rec.as_mut() {
@@ -710,6 +709,12 @@ impl GuardedService {
             }
         };
         let (mut parts, mut body) = resp.into_parts();
+        if forwarded {
+            parts.extensions.insert(HomeNote {
+                made: None,
+                caller: slot.caller(),
+            });
+        }
         if let Ok(v) = http::HeaderValue::from_str(&request_id) {
             parts.headers.entry("x-amz-request-id").or_insert(v);
         }
@@ -752,7 +757,6 @@ pub async fn serve(
 ) -> Result<()> {
     let acceptor = opts.tls.clone().map(TlsAcceptor::from);
     let connections = Arc::new(Semaphore::new(opts.max_connections.max(1)));
-    let slots = ClientSlots::new(opts.forwarded_per_client, opts.forwarded_wait);
     let opts = Arc::new(opts);
     let mut open = tokio::task::JoinSet::new();
     loop {
@@ -791,9 +795,9 @@ pub async fn serve(
                 secure: acceptor.is_some(),
             },
         );
-        let relay = Relay::new(slots.clone());
+        let relay = Relay::default();
         let tcp = relay.watch(tcp, opts.client_stall);
-        service.relay = Some(relay);
+        service.relay = relay;
         let acceptor = acceptor.clone();
         let opts = opts.clone();
         let stop = shutdown.clone();
@@ -1013,6 +1017,217 @@ mod tests {
         assert_eq!(Arc::strong_count(&place), 1);
         let kept = (200, "kept".to_string());
         assert_eq!(ask(&engine, "GET", "/box/k", "").await, kept);
+        engine.close();
+    }
+
+    /// A body that gives one of `pieces` after every `pause`, and how often it
+    /// was asked for one.
+    struct Slow {
+        pieces: Vec<&'static [u8]>,
+        pause: Duration,
+        sleep: Pin<Box<tokio::time::Sleep>>,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Slow {
+        fn body(
+            pieces: Vec<&'static [u8]>,
+            pause: Duration,
+        ) -> (s3s::Body, Arc<std::sync::atomic::AtomicUsize>) {
+            let asked = Arc::<std::sync::atomic::AtomicUsize>::default();
+            let slow = Self {
+                pieces,
+                pause,
+                sleep: Box::pin(tokio::time::sleep(pause)),
+                asked: asked.clone(),
+            };
+            (s3s::Body::http_body(slow), asked)
+        }
+    }
+
+    impl hyper::body::Body for Slow {
+        type Data = bytes::Bytes;
+        type Error = std::io::Error;
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<std::result::Result<hyper::body::Frame<bytes::Bytes>, std::io::Error>>>
+        {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::task::ready!(std::future::Future::poll(self.sleep.as_mut(), cx));
+            let next = tokio::time::Instant::now() + self.pause;
+            self.sleep.as_mut().reset(next);
+            let piece = self.pieces.pop().map(bytes::Bytes::from_static);
+            Poll::Ready(piece.map(|p| Ok(hyper::body::Frame::data(p))))
+        }
+    }
+
+    /// Audit S3-8-1-3 A2, A3 and W3: a browser's form is not taken, and a
+    /// request signed in two ways is refused, on the node that takes it and
+    /// on the one it was passed on to, without a byte of the body.
+    #[tokio::test]
+    async fn a_form_and_a_request_signed_in_two_ways_are_refused_unread() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let link = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=00";
+        for (method, uri, kind, header, status, code) in [
+            (
+                "POST",
+                "/box",
+                "multipart/form-data; boundary=x",
+                false,
+                501,
+                "NotImplemented",
+            ),
+            (
+                "POST",
+                "/box/k",
+                "Multipart/Form-Data;boundary=x",
+                false,
+                501,
+                "NotImplemented",
+            ),
+            (
+                "POST",
+                "/box",
+                "multipart/form-data; boundary=x",
+                true,
+                400,
+                "InvalidArgument",
+            ),
+            (
+                "PUT",
+                &format!("/box/k?{link}"),
+                "text/plain",
+                true,
+                400,
+                "InvalidArgument",
+            ),
+            (
+                "GET",
+                "/box/k?awsaccesskeyid=k",
+                "text/plain",
+                true,
+                400,
+                "InvalidArgument",
+            ),
+            (
+                "GET",
+                "/box/k?X%2DAmz-Signature=0",
+                "text/plain",
+                true,
+                400,
+                "InvalidArgument",
+            ),
+        ] {
+            for passed_on in [false, true] {
+                let mut request = signed(method, uri, "");
+                let h = request.headers_mut();
+                h.insert("content-type", kind.parse().unwrap());
+                h.insert("content-length", "1000".parse().unwrap());
+                if !header {
+                    h.remove("authorization");
+                }
+                let (body, asked) = Slow::body(vec![b"x"; 1000], Duration::from_millis(1));
+                *request.body_mut() = body;
+                let answer = if passed_on {
+                    front(&engine)
+                        .serve_forwarded(request, "0123456789ABCDEF", "n1".into(), None)
+                        .await
+                        .unwrap()
+                } else {
+                    front(&engine).serve(request).await
+                };
+                let (got, text) = read(answer.ok().unwrap()).await;
+                assert_eq!((got, text.contains(code)), (status, true), "{uri}: {text}");
+                assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "{uri}");
+            }
+        }
+        // The type of an object that is uploaded with PUT is the client's
+        // matter.
+        let mut request = signed("PUT", "/box/k", "kept");
+        let form = "multipart/form-data; boundary=x".parse().unwrap();
+        request.headers_mut().insert("content-type", form);
+        let answer = front(&engine).serve(request).await.ok().unwrap();
+        assert_eq!(answer.status(), 200);
+        // Also by the name of the operation there is no such upload.
+        let (status, _) = ask(&engine, "POST", "/box?x-id=PostObject", "").await;
+        assert!(status == 501 || status == 400, "{status}");
+        engine.close();
+    }
+
+    /// Audit S3-8-1-3 A3: what is read of a body before the signature is
+    /// verified has a hard time limit, which single bytes do not renew; an
+    /// upload whose signature was verified has none.
+    #[tokio::test]
+    async fn a_body_read_before_the_signature_is_verified_has_a_hard_time_limit() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        tokio::time::pause();
+        let began = tokio::time::Instant::now();
+        let mut request = signed("PUT", "/box/k", "");
+        let h = request.headers_mut();
+        let scope = h["authorization"]
+            .to_str()
+            .unwrap()
+            .replace("/s3/", "/sts/");
+        h.insert("authorization", scope.parse().unwrap());
+        h.remove("x-amz-content-sha256");
+        h.insert("content-length", "8000".parse().unwrap());
+        let (body, asked) = Slow::body(vec![b"x"; 8000], Duration::from_secs(3));
+        *request.body_mut() = body;
+        let (status, text) = read(front(&engine).serve(request).await.ok().unwrap()).await;
+        assert_eq!(
+            (status, text.contains("RequestTimeout")),
+            (400, true),
+            "{text}"
+        );
+        assert!(asked.load(std::sync::atomic::Ordering::SeqCst) > 1);
+        assert_eq!(began.elapsed().as_secs(), UNSIGNED_BODY_WAIT.as_secs());
+
+        let mut request = signed("PUT", "/box/k", "");
+        let length = "40".parse().unwrap();
+        request.headers_mut().insert("content-length", length);
+        let (body, _) = Slow::body(vec![b"0123456789"; 4], Duration::from_secs(8));
+        *request.body_mut() = body;
+        let (status, text) = read(front(&engine).serve(request).await.ok().unwrap()).await;
+        assert_eq!(status, 200, "{text}");
+        assert!(began.elapsed() > UNSIGNED_BODY_WAIT * 4);
+        engine.close();
+    }
+
+    /// Audit S3-8-1-3 A3: only who may write takes a place among the uploads
+    /// of other nodes; the place is free again after the upload.
+    #[tokio::test]
+    async fn a_place_for_an_upload_is_given_after_the_rights() {
+        let vol = Volume::new().await;
+        let engine = vol.open().unwrap();
+        let all = Arc::new(Semaphore::new(1));
+        let places = crate::relay::UploadPlaces::new(all.clone(), Duration::from_millis(50));
+        let put = |signs: bool| {
+            let mut request = signed("PUT", "/box/k", "kept");
+            if !signs {
+                request.headers_mut().remove("authorization");
+            }
+            request.extensions_mut().insert(places.clone());
+            let front = front(&engine);
+            async move {
+                let answer = front.serve_forwarded(request, "0123456789ABCDEF", "n1".into(), None);
+                read(answer.await.unwrap().ok().unwrap()).await
+            }
+        };
+        let taken = all.clone().acquire_owned().await.unwrap();
+        let (status, text) = put(false).await;
+        assert_eq!(
+            (status, text.contains("AccessDenied")),
+            (403, true),
+            "{text}"
+        );
+        let (status, text) = put(true).await;
+        assert_eq!((status, text.contains("SlowDown")), (503, true), "{text}");
+        drop(taken);
+        assert_eq!(put(true).await.0, 200);
+        assert_eq!(all.available_permits(), 1);
         engine.close();
     }
 }

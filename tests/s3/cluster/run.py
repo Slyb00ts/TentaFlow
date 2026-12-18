@@ -20,6 +20,8 @@ stage proves, against real processes and real connections:
               they cannot see each other
   stalled     a client that reads none of its downloads holds up nobody else
               and loses them within two minutes
+  crowd       several clients together, each within its own limit, do not
+              take the line between two nodes away from another client
   unpaired    a node that was never paired, and believes it is a host, gets
               nothing
   mesh-removal  a host removed from the mesh in the middle of work loses the
@@ -490,9 +492,9 @@ def names(cl):
 
 def stalled(cl):
     """One client asks for 64 downloads through `a` and reads none (audit
-    S3-8-1 B5): everybody else's requests go on, its own further ones wait,
-    and within two minutes its places are free again. An upload that brings
-    nothing more is given up as well."""
+    S3-8-1 B5): everybody else's requests go on, its own further downloads
+    wait, and within two minutes its places are free again. An upload that
+    brings nothing more is given up as well."""
     a, b, _ = cl.nodes
     s3 = cl.client(a, source="127.0.0.21")
     other = cl.client(a, source="127.0.0.22")
@@ -510,11 +512,14 @@ def stalled(cl):
         check(status == 206 and len(body) == 65536, f"another client: {status} {body[:200]}")
         slowest = max(slowest, time.time() - t)
     check(slowest < 5, f"another client waited {slowest:.1f} s")
+    status, _, body = s3.call("GET", "/on-b/parts")
+    check(status == 503 and b"SlowDown" in body, f"one download too many: {status} {body[:200]}")
+    # A short answer needs no place.
     status, _, body = s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})
-    check(status == 503 and b"SlowDown" in body, f"one request too many: {status} {body[:200]}")
+    check(status == 206 and len(body) == 10, f"a short answer of the same client: {status} {body[:200]}")
 
     def free():
-        return s3.call("GET", "/on-b/parts", headers={"range": "bytes=0-9"})[0] == 206
+        return s3.call("GET", "/on-b/parts")[0] == 200
     wait_for("the stalled downloads are dropped", free, 90, every=2)
     freed = time.time() - began
     check(freed > 50, f"dropped after {freed:.0f} s, before the minute was over")
@@ -540,8 +545,45 @@ def stalled(cl):
         gave_up = type(e).__name__
     upload.close()
     check(visible(cl, b, "/on-b/half-stalled") == 404, "a stalled upload is visible")
-    return (f"64 unread downloads: another client waited {slowest:.2f} s at most, the 65th request got "
+    return (f"64 unread downloads: another client waited {slowest:.2f} s at most, the 65th download got "
             f"SlowDown, the first place was free after {freed:.0f} s and all within 125 s; a stalled upload ended with {gave_up}")
+
+
+def crowd(cl):
+    """Six clients ask `a` for 64 downloads each and read none (audit
+    S3-8-1-3 A1): more than the line to `b` carries. Another client, with a
+    key of its own (one key may have 256 requests at once on a node), still
+    gets its answers, whole, and nobody's signature is needed to be told no."""
+    a, b, _ = cl.nodes
+    key = cl.service_key("another", create_buckets=False)
+    # The bucket's home answers about its grants.
+    wait_for("b knows the other key", lambda: b.query(
+        "SELECT 1 FROM s3_access_keys WHERE access_key_id = ?", key[0]), 30)
+    a.s3("AclSetRequest", {"instance_id": cl.inst, "bucket": "on-b", "grant": {
+        "subject_type": "key", "subject_id": key[0], "action": "read", "effect": "allow"}})
+    other = S3(a, *key, source="127.0.0.22")
+    wait_for("the other key may read",
+             lambda: other.call("HEAD", "/on-b/parts")[0] == 200, 30)
+    held = []
+    for i in range(6):
+        s3 = cl.client(a, source=f"127.0.0.{31 + i}")
+        held += [s3.open("GET", "/on-b/big") for _ in range(64)]
+    slowest = 0
+    for _ in range(5):
+        t = time.time()
+        status, _, body = other.call("GET", "/on-b/parts", timeout=60)
+        check(status == 200 and len(body) == 18 * MB, f"another client: {status}, {len(body)} bytes")
+        status, _, _ = other.call("HEAD", "/on-b/parts", timeout=60)
+        check(status == 200, f"HEAD of another client: {status}")
+        slowest = max(slowest, time.time() - t)
+    check(slowest < 10, f"another client waited {slowest:.1f} s")
+    claimed = S3(a, "claimed", "nothing", source="127.0.0.23")
+    t = time.time()
+    status, _, body = claimed.call("GET", "/on-b/big", timeout=60)
+    check(status == 403 and time.time() - t < 10, f"a key nobody has: {status} after {time.time() - t:.1f} s")
+    for c in held:
+        c.close()
+    return f"384 unread downloads of 6 clients: another client's 18 MB took {slowest:.2f} s at most"
 
 
 # What makes a node believe it is paired with others.
@@ -674,7 +716,7 @@ def removal(cl):
 
 
 SCENARIOS = [joining, placement, forwarding, rights_on_home, broken_client, entry_killed,
-             home_killed, names, stalled, unpaired, mesh_removal, removal]
+             home_killed, names, stalled, crowd, unpaired, mesh_removal, removal]
 # They make the instance, its buckets and the objects the others use.
 NEEDED = (joining, placement, forwarding)
 

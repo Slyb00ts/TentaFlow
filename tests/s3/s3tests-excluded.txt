@@ -2,6 +2,7 @@
 # Format: marker <name> <wave or reason>. A marker leaves the list when the wave
 # that brings the feature lands; its passing tests then join s3tests-pass.txt.
 # S3-6 removed encryption, sse_s3, bucket_encryption and bucket_policy.
+# test_post_object_* (no marker of their own) run and fail: a browser's form upload is refused, it is outside the plan (section 4, "Presigned POST").
 marker fails_on_aws            Ceph RGW behaviour that AWS S3 does not have
 marker fails_with_subdomain    virtual-host addressing (gates use path style; S3Host in S3-2)
 marker appendobject            RGW extension (append), plan section 16

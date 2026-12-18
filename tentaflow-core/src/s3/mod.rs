@@ -407,6 +407,8 @@ pub struct Running {
     /// Serves the requests other nodes pass on, as the listeners do theirs.
     service: S3Service,
     guests: cluster::Guests,
+    /// Places for the uploads other nodes pass on to this instance.
+    uploads: Arc<tokio::sync::Semaphore>,
     pub platform: Arc<platform::CorePlatform>,
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
@@ -917,6 +919,7 @@ fn start_locked(
         engine,
         service,
         guests: cluster::Guests::default(),
+        uploads: Arc::new(tokio::sync::Semaphore::new(cluster::UPLOADS)),
         platform,
         log,
         endpoint,

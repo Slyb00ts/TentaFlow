@@ -12,7 +12,7 @@ pub mod error;
 pub mod forward;
 pub mod platform;
 pub mod policy;
-mod relay;
+pub mod relay;
 pub mod server;
 pub mod service;
 pub mod store;
