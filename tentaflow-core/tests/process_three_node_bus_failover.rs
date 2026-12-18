@@ -640,6 +640,14 @@ fn role_of(node: &mut ChildNode) -> String {
     node.command(&format!("ROLE {ORG_ID} {TOPIC} {PARTITION}"))
 }
 
+/// Whether `node` has a role in the harness partition and its log a term.
+fn holds_a_term(node: &mut ChildNode) -> bool {
+    role_of(node).contains("epoch: ")
+        && !node
+            .command(&format!("LOG_EPOCH {ORG_ID} {TOPIC} {PARTITION}"))
+            .ends_with("LOG_EPOCH 0")
+}
+
 /// The live in-sync replica set for the harness partition, read from `node`
 /// (only the leader's answer is a convergence signal - a non-leader reports
 /// the last materialized `assignment.isr`, not what the leader currently
@@ -725,6 +733,21 @@ fn assign_and_wait(
     replicas: &[String],
     timeout: Duration,
 ) {
+    // From three copies on, the node a row names leads only once a majority
+    // votes for it, and an empty log that has not taken over the term of the
+    // create-time leader loses to one that has. A copy takes it over with the
+    // leader's first heartbeat, half a second after the topic was created.
+    let deadline = Instant::now() + timeout;
+    for node in std::iter::once(&mut *proposer).chain(others.iter_mut().map(|n| &mut **n)) {
+        while replicas.contains(&node.node_id) && !holds_a_term(node) {
+            assert!(
+                Instant::now() < deadline,
+                "{}: the log never took over the create-time leader's term",
+                node.name
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     proposer.command(&format!(
         "ASSIGN {ORG_ID} {TOPIC} {PARTITION} {leader_node_id} {}",
         replicas.join(",")
@@ -2625,6 +2648,13 @@ async fn handle_child_command(
                 part.high_watermark(),
                 part.log_end_offset()
             ))
+        }
+        // The epoch this copy's log ends in, what an election ranks it by.
+        ["LOG_EPOCH", org, topic, partition] => {
+            let part = svc
+                .local_partition(&harness_ctx(svc, org), topic, partition.parse()?)
+                .map_err(|e| anyhow::anyhow!("partition: {e:?}"))?;
+            Ok(format!("LOG_EPOCH {}", part.log_epoch()))
         }
         // The epoch history of this copy: `<epoch>@<first offset>` for every
         // run of records written in one epoch, in log order.
