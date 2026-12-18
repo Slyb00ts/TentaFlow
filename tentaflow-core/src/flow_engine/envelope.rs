@@ -551,4 +551,9 @@ pub struct AudioStreamChunk {
     pub sample_rate: Option<u32>,
     /// Niesione tylko w terminalnym chunk'u. `None` dla mid-stream.
     pub finish_reason: Option<FinishReason>,
+    /// The text this chunk speaks, as the model wrote it (before TTS
+    /// cleaning). A client follows the answer word by word with it; the TTS
+    /// cuts on its own terminators, so chunk k is not the k-th sentence the
+    /// client would split. `None` when the audio is not a spoken text slice.
+    pub text: Option<String>,
 }

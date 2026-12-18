@@ -172,8 +172,10 @@ impl<'b, C> Decode<'b, C> for WebSearchProvider {
 
 /// Input of `web_research_v1`. Absent limits take Core's defaults (10 search
 /// results, 5 pages read, 30 000 characters per page); absent `mode` is
-/// `Auto`. `ReadSearchResults` reads search candidates in rank order until
-/// `read_limit` pages succeeded, out of a pool of `search_limit` results.
+/// `Auto`. `ReadSearchResults` reads every one of `search_limit` candidates and
+/// returns the `read_limit` pages a reranker scores best against `question`
+/// (absent: `query`), best first; without a reachable reranker they keep
+/// search rank order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WebResearchInput {
     Search {
@@ -195,6 +197,7 @@ pub enum WebResearchInput {
         max_chars_per_page: Option<u32>,
         provider: Option<WebSearchProvider>,
         mode: Option<WebReadMode>,
+        question: Option<String>,
     },
 }
 
@@ -219,6 +222,7 @@ wire_union_meta! {
             max_chars_per_page = 4: "Option<u32>",
             provider = 5: "Option<Inline<WebSearchProvider>>",
             mode = 6: "Option<Enum<WebReadMode>>",
+            question = 7: "Option<tstr>",
         },
     }
 }
@@ -276,6 +280,7 @@ impl<C> Encode<C> for WebResearchInput {
                 max_chars_per_page,
                 provider,
                 mode,
+                question,
             } => {
                 use k::ReadSearchResults as f;
                 let n = count(
@@ -286,6 +291,7 @@ impl<C> Encode<C> for WebResearchInput {
                         max_chars_per_page.is_some(),
                         provider.is_some(),
                         mode.is_some(),
+                        question.is_some(),
                     ],
                 );
                 let mut w = UnionWriter::new(e, k::ReadSearchResults, n)?;
@@ -294,7 +300,8 @@ impl<C> Encode<C> for WebResearchInput {
                     .opt(f::read_limit, read_limit, ctx)?
                     .opt(f::max_chars_per_page, max_chars_per_page, ctx)?
                     .opt(f::provider, provider, ctx)?
-                    .opt(f::mode, mode, ctx)?;
+                    .opt(f::mode, mode, ctx)?
+                    .opt(f::question, question, ctx)?;
                 w.end()
             }
         }
@@ -333,6 +340,7 @@ impl<'b, C> Decode<'b, C> for WebResearchInput {
                     max_chars_per_page: r.opt(f::max_chars_per_page, ctx)?,
                     provider: r.opt(f::provider, ctx)?,
                     mode: r.opt(f::mode, ctx)?,
+                    question: r.opt(f::question, ctx)?,
                 }
             }
             other => return Err(r.unknown_variant(other)),
@@ -462,6 +470,7 @@ mod tests {
                 max_chars_per_page: None,
                 provider: Some(WebSearchProvider::Duckduckgo { endpoint: None }),
                 mode: None,
+                question: Some("q?".into()),
             },
         ];
         for request in requests {

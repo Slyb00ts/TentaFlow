@@ -284,29 +284,35 @@ pub struct DbPiiRule {
     pub created_at: String,
 }
 
-/// Wzorzec szybkiej sciezki (fast path)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DbFastPathPattern {
-    pub id: i64,
-    pub module: String,
-    pub pattern_type: String,
-    pub pattern: String,
-    pub match_type: String,
-    pub result_json: String,
-    pub is_active: bool,
-    pub priority: i64,
-}
-
 /// Regula czyszczenia tekstu dla TTS
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbTtsCleaningRule {
-    pub id: i64,
+    pub id: String,
     pub rule_type: String,
     pub pattern: String,
     pub replacement: Option<String>,
     pub language: String,
     pub is_active: bool,
     pub priority: i64,
+    pub match_mode: String,
+    pub case_insensitive: bool,
+    pub description: Option<String>,
+}
+
+/// Korekta transkrypcji STT (co silnik uslyszal -> co ma trafic dalej).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbSttCorrection {
+    pub id: String,
+    pub heard: String,
+    pub replacement: String,
+    pub match_mode: String,
+    pub case_insensitive: bool,
+    pub language: String,
+    pub description: Option<String>,
+    pub priority: i64,
+    pub is_active: bool,
+    pub use_count: i64,
+    pub last_used_at: Option<String>,
 }
 
 /// Snapshot wersji flow (historia zmian dla rollbacku)
@@ -1022,29 +1028,31 @@ impl ModelPricingPatch {
     }
 }
 
-/// Parametry aktualizacji wzorca fast path
+/// Pola zapisu reguly TTS (create i update).
 #[derive(Debug, Clone)]
-pub struct UpdateFastPathPattern<'a> {
-    pub id: i64,
-    pub module: &'a str,
-    pub pattern_type: &'a str,
-    pub pattern: &'a str,
-    pub match_type: &'a str,
-    pub result_json: &'a str,
-    pub is_active: bool,
-    pub priority: i64,
-}
-
-/// Parametry aktualizacji reguly TTS
-#[derive(Debug, Clone)]
-pub struct UpdateTtsCleaningRule<'a> {
-    pub id: i64,
+pub struct TtsCleaningRuleWrite<'a> {
     pub rule_type: &'a str,
     pub pattern: &'a str,
-    pub replacement: Option<&'a str>,
+    pub replacement: &'a str,
+    pub match_mode: &'a str,
+    pub case_insensitive: bool,
     pub language: &'a str,
-    pub is_active: bool,
+    pub description: Option<&'a str>,
     pub priority: i64,
+    pub is_active: bool,
+}
+
+/// Pola zapisu korekty STT (create i update).
+#[derive(Debug, Clone)]
+pub struct SttCorrectionWrite<'a> {
+    pub heard: &'a str,
+    pub replacement: &'a str,
+    pub match_mode: &'a str,
+    pub case_insensitive: bool,
+    pub language: &'a str,
+    pub description: Option<&'a str>,
+    pub priority: i64,
+    pub is_active: bool,
 }
 
 /// Instancja Portainer

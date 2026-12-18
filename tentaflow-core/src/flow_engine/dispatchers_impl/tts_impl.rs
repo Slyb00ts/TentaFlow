@@ -120,6 +120,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
                 mime,
                 sample_rate,
                 finish_reason: Some(FinishReason::Stop),
+                text: None,
             };
             return Ok(Box::pin(futures::stream::once(async move { Ok(chunk) })));
         }
@@ -137,6 +138,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
                     } else {
                         None
                     },
+                    text: None,
                 })
             },
         ));

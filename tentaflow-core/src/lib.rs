@@ -44,6 +44,7 @@ pub mod skills;
 pub mod skills_hub;
 pub mod stt;
 pub mod sync;
+pub mod text_rules;
 pub mod tts;
 pub mod vision;
 pub mod vision_models;

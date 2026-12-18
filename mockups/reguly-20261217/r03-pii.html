@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Reguły · Dane osobowe (R03)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/reguly.css?v=1">
+</head>
+<body>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">R03</span><h2>Dane osobowe (PII)</h2>
+    <div class="desc">Maskowanie danych osobowych, zanim tekst trafi do modelu. Edycja reguł (dziś lista była tylko do odczytu) i tester pokazujący wynik oraz to, która reguła zadziałała.</div>
+  </div>
+  <div class="screen-frame">
+    <div class="app">
+      <aside class="sidebar"></aside>
+      <main class="main">
+        <div class="rg-head">
+          <div>
+            <h1>Reguły</h1>
+            <div class="sub">Jak system słyszy i wymawia tekst oraz co ukrywa przed modelem</div>
+          </div>
+        </div>
+
+        <div class="rg-pipe" aria-label="Gdzie działają reguły">
+          <span class="step"><svg class="icon"><use href="#i-mic"/></svg>Mikrofon</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step">STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-wand"/></svg>Korekty STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule on"><svg class="icon"><use href="#i-shield"/></svg>Filtr PII (blok flow)</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-bot"/></svg>Model</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-text"/></svg>Czyszczenie TTS</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-speaker"/></svg>Głos</span>
+        </div>
+
+                <div class="tabs-bar">
+          <button class="tab"><svg class="icon"><use href="#i-mic"/></svg>Rozpoznawanie mowy (STT)<span class="count">6</span></button>
+          <button class="tab"><svg class="icon"><use href="#i-speaker"/></svg>Synteza mowy (TTS)<span class="count">30</span></button>
+          <button class="tab active"><svg class="icon"><use href="#i-shield"/></svg>Dane osobowe (PII)<span class="count">6</span></button>
+        </div>
+
+        <div class="note"><svg class="icon"><use href="#i-info"/></svg><div>Reguły działają w blokach <b>Filtr PII</b> we flow. Flow bez tego bloku przekazuje tekst do modelu bez maskowania.</div></div>
+        <div class="rg-grid">
+          <div>
+            <div class="tf-toolbar">
+              <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input placeholder="Szukaj w regułach"></div>
+              <select class="select"><option>Wszystkie kategorie</option><option>Identyfikatory</option><option>Kontakt</option><option>Adres</option><option>Osoba</option></select>
+              <span class="tf-toolbar-spacer"></span>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-plus"/></svg>Dodaj regułę</button>
+            </div>
+            <div class="rg-card">
+              <table class="tf-table">
+                <thead><tr><th>Nazwa</th><th>Wzorzec → zamień na</th><th>Priorytet</th><th>Aktywna</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><div class="cell-title">PESEL</div><div class="cell-sub" style="margin-top:4px"><span class="chip accent">identyfikator</span></div></td><td><div class="from-to"><code>\b\d{11}\b</code><svg class="icon"><use href="#i-arrow"/></svg><code>[PESEL]</code></div></td><td>90</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="cell-title">NIP</div><div class="cell-sub" style="margin-top:4px"><span class="chip accent">identyfikator</span></div></td><td><div class="from-to"><code>\b\d{3}[-\s]?\d{3}…</code><svg class="icon"><use href="#i-arrow"/></svg><code>[NIP]</code></div></td><td>90</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="cell-title">E-mail</div><div class="cell-sub" style="margin-top:4px"><span class="chip info">kontakt</span></div></td><td><div class="from-to"><code>[a-zA-Z0-9._%+-]+@…</code><svg class="icon"><use href="#i-arrow"/></svg><code>[EMAIL]</code></div></td><td>80</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="cell-title">Telefon</div><div class="cell-sub" style="margin-top:4px"><span class="chip info">kontakt</span></div></td><td><div class="from-to"><code>(?:\+?48[\s-]?)?…</code><svg class="icon"><use href="#i-arrow"/></svg><code>[TELEFON]</code></div></td><td>80</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="cell-title">Adres</div><div class="cell-sub" style="margin-top:4px"><span class="chip warning">adres</span></div></td><td><div class="from-to"><code>(?:ul\.|al\.|pl\.|os\.)\s+…</code><svg class="icon"><use href="#i-arrow"/></svg><code>[ADRES]</code></div></td><td>70</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="cell-title">Imię i nazwisko</div><div class="cell-sub" style="margin-top:4px"><span class="chip">osoba</span></div></td><td><div class="from-to"><code>[A-ZĄĆĘŁŃÓŚŹŻ][a-z…]+\s+…</code><svg class="icon"><use href="#i-arrow"/></svg><code>[IMIE_NAZWISKO]</code></div></td><td>100</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                </tbody>
+              </table>
+              <div class="rg-footer"><span><b>6</b> reguł</span><span><b>6</b> aktywnych</span><span>Działają w każdym flow, które ma blok Filtr PII</span></div>
+            </div>
+          </div>
+
+          <aside class="rg-tester">
+            <div class="section-card">
+              <h3><svg class="icon"><use href="#i-shield"/></svg>Sprawdź maskowanie</h3>
+              <div class="field"><label>Tekst</label>
+                <textarea class="textarea">Pan Jan Kowalski, PESEL 85010112345, tel. +48 600 100 200, mail jan.kowalski@firma.pl, mieszka przy ul. Długiej.</textarea>
+              </div>
+              <div class="out-block final">
+                <div class="lbl"><svg class="icon icon-sm"><use href="#i-shield"/></svg>Tekst dla modelu</div>
+                <div class="txt">Pan <mark class="pii">[IMIE_NAZWISKO]</mark>, PESEL <mark class="pii">[PESEL]</mark>, tel. <mark class="pii">[TELEFON]</mark>, mail <mark class="pii">[EMAIL]</mark>, mieszka przy <mark class="pii">[ADRES]</mark>.</div>
+                <div class="hits"><span class="chip accent">Imię i nazwisko ×1</span><span class="chip accent">PESEL ×1</span><span class="chip accent">Telefon ×1</span><span class="chip accent">E-mail ×1</span><span class="chip accent">Adres ×1</span></div>
+                <div class="meta-line"><span>Kliknij oznaczenie, żeby zobaczyć, która reguła je dała</span></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/shell.js?v=1"></script>
+</body>
+</html>

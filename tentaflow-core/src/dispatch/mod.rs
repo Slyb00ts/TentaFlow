@@ -73,6 +73,7 @@ pub mod system_event_broadcast;
 pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
+pub mod text_rules;
 pub mod token_usage;
 pub mod ui_lanes;
 pub mod ui_channel;
@@ -1396,17 +1397,19 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         },
         MessageBody::VoiceProfileListRequest => "VoiceProfileListRequest",
         MessageBody::VoiceProfileListResponse { .. } => "VoiceProfileListResponse",
-        MessageBody::TtsRuleListRequest => "TtsRuleListRequest",
-        MessageBody::TtsRuleListResponse { .. } => "TtsRuleListResponse",
-        MessageBody::TtsRuleCreateRequest(_) => "TtsRuleCreateRequest",
-        MessageBody::TtsRuleCreateResponse { .. } => "TtsRuleCreateResponse",
-        MessageBody::TtsRuleDeleteRequest { .. } => "TtsRuleDeleteRequest",
-        MessageBody::TtsRuleDeleteResponse { .. } => "TtsRuleDeleteResponse",
-        MessageBody::TtsPreviewRequest { .. } => "TtsPreviewRequest",
-        MessageBody::TtsPreviewResponse { .. } => "TtsPreviewResponse",
-        MessageBody::PiiRuleBody(p) => match p {
-            tentaflow_protocol::PiiRulePayload::ListRequest => "PiiRuleListRequest",
-            tentaflow_protocol::PiiRulePayload::ListResponse { .. } => "PiiRuleListResponse",
+        MessageBody::RulesBody(p) => match p {
+            tentaflow_protocol::RulesPayload::ListRequest => "RulesListRequest",
+            tentaflow_protocol::RulesPayload::ListResponse { .. } => "RulesListResponse",
+            tentaflow_protocol::RulesPayload::SaveRequest { .. } => "RulesSaveRequest",
+            tentaflow_protocol::RulesPayload::SaveResponse { .. } => "RulesSaveResponse",
+            tentaflow_protocol::RulesPayload::DeleteRequest { .. } => "RulesDeleteRequest",
+            tentaflow_protocol::RulesPayload::DeleteResponse { .. } => "RulesDeleteResponse",
+            tentaflow_protocol::RulesPayload::PreviewRequest { .. } => "RulesPreviewRequest",
+            tentaflow_protocol::RulesPayload::PreviewResponse { .. } => "RulesPreviewResponse",
+            tentaflow_protocol::RulesPayload::SttTestRequest { .. } => "RulesSttTestRequest",
+            tentaflow_protocol::RulesPayload::SttTestResponse { .. } => "RulesSttTestResponse",
+            tentaflow_protocol::RulesPayload::SpeakRequest { .. } => "RulesSpeakRequest",
+            tentaflow_protocol::RulesPayload::SpeakResponse { .. } => "RulesSpeakResponse",
         },
         MessageBody::VisionBody(p) => match p {
             tentaflow_protocol::VisionInferPayload::InferRequest(_) => "VisionInferRequest",
@@ -1416,8 +1419,6 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::RerankExchange::Request(_) => "RerankRequest",
             tentaflow_protocol::RerankExchange::Response(_) => "RerankResponse",
         },
-        MessageBody::FastPathListRequest => "FastPathListRequest",
-        MessageBody::FastPathListResponse { .. } => "FastPathListResponse",
         MessageBody::SettingsListRequest => "SettingsListRequest",
         MessageBody::SettingsListResponse { .. } => "SettingsListResponse",
         MessageBody::SettingsUpdateRequestBody(_) => "SettingsUpdateRequest",

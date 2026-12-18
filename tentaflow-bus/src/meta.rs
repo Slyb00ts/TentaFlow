@@ -143,10 +143,7 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
     // fsync the directory so the rename itself (the new/replaced directory
     // entry) is durable - `segment::fsync_dir`'s exact reasoning, applied
     // here to this sidecar file's rename instead of a segment roll.
-    std::fs::File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| BusError::io(dir, e))?;
-    Ok(())
+    crate::segment::sync_dir_entries(dir)
 }
 
 /// Reads `dir`'s `partition.meta`. Returns `None` for a missing file (the

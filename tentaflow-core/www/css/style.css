@@ -1810,20 +1810,6 @@ input, textarea, select {
 .mini-card-foot .stat { display: inline-flex; align-items: center; gap: 4px; }
 .mini-card-foot .stat .icon { width: 12px; height: 12px; color: var(--accent-2); }
 
-.rules-tabs {
-  display: flex; gap: 4px; background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 4px; margin-bottom: 16px;
-}
-.rules-tab {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 7px 14px; border-radius: var(--radius-sm);
-  font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer;
-}
-.rules-tab.active { background: var(--accent-glow); color: var(--accent-2); box-shadow: 0 0 0 1px var(--accent-1) inset; }
-.rules-tab .icon { width: 14px; height: 14px; }
-.rules-tab .badge { font-size: 10px; padding: 1px 6px; background: var(--bg-3); color: var(--text-3); border-radius: 8px; }
-.rules-tab.active .badge { background: var(--accent-1); color: white; }
-
 .flow-canvas {
   background:
     radial-gradient(circle at 30% 40%, rgba(99,102,241,0.08) 0%, transparent 45%),
@@ -2380,14 +2366,14 @@ input, textarea, select {
   .target-grid { grid-template-columns: 1fr; }
 
   /* Tabs scrollable horizontal */
-  .mesh-tabs, .rules-tabs {
+  .mesh-tabs {
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     -webkit-overflow-scrolling: touch;
     flex-wrap: nowrap;
   }
-  .mesh-tabs::-webkit-scrollbar, .rules-tabs::-webkit-scrollbar { display: none; }
-  .mesh-tab, .rules-tab { scroll-snap-align: start; flex-shrink: 0; }
+  .mesh-tabs::-webkit-scrollbar { display: none; }
+  .mesh-tab { scroll-snap-align: start; flex-shrink: 0; }
   .mesh-tab-spacer { display: none; }
   .mesh-legend-compact { display: none; } /* legenda zbyt szeroka - schowaj */
 

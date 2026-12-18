@@ -47,6 +47,7 @@ const STATE_TONES = {
   driver_unavailable: 'err',
   waiting_for_replication: 'warn',
   starting: 'warn',
+  waiting_for_secret: 'warn',
   no_report: 'neutral',
 };
 const PROBLEM_STATES = new Set(['reconnecting', 'access_refused', 'key_disabled', 'key_missing', 'config_invalid', 'driver_unavailable', 'environment_mismatch']);
@@ -75,6 +76,17 @@ export function rowWhileStarting(row, startedAtMs, nowMs = Date.now()) {
 export function statusWhileStarting(status, startedAtMs, nowMs = Date.now()) {
   if (!status || !startingOpen(startedAtMs, nowMs)) return status;
   return { ...status, status: (status.status || []).map((n) => (n.stale ? n : { ...n, state: stateWhileStarting(n.state, startedAtMs, nowMs), routes: (n.routes || []).map((r) => ({ ...r, state: stateWhileStarting(r.state, startedAtMs, nowMs) })) })) };
+}
+
+// A node that has the bridge and not yet its password (the secrets reach the other nodes a little after the bridge row) reports
+// `idle` with `secret_awaited`; it reads "czeka na sekret", not a quiet bridge - client side only, never a server state.
+/** `state` as shown, from the state and the detail code the server sent with it. */
+export const shownState = (state, detailCode) => (state === 'idle' && detailCode === 'secret_awaited' ? 'waiting_for_secret' : state);
+
+/** The list row with its state as shown (the same object when nothing changes). */
+export function rowAsShown(row) {
+  const shown = shownState(row?.state, row?.stateDetailCode);
+  return shown === row?.state ? row : { ...row, state: shown };
 }
 
 export const stateTone = (state) => STATE_TONES[state] || 'neutral';
@@ -1522,7 +1534,7 @@ export function nodeRows(status, nodeName = (id, label) => label || id) {
     nodeId: s.nodeId,
     label: nodeName(s.nodeId, s.nodeLabel) || s.nodeLabel || s.nodeId,
     isLocal: Boolean(s.isLocal),
-    state: s.stale ? 'no_report' : s.state,
+    state: s.stale ? 'no_report' : shownState(s.state, s.detailCode),
     sinceMs: num(s.sinceMs),
     stale: Boolean(s.stale),
     protocol: s.protocol || null,
@@ -1827,7 +1839,7 @@ export function journalWhen(entry, fmtWhen) {
 // Coded details ("topic=prod node=dev")
 // ---------------------------------------------------------------------------
 
-export const DETAIL_CODES = new Set(['topic_environment_mismatch', 'bridge_environment_mismatch', 'secret_missing', 'journal_content_needs_rule', 'journal_rule_conceals_nothing']);
+export const DETAIL_CODES = new Set(['topic_environment_mismatch', 'bridge_environment_mismatch', 'secret_missing', 'secret_awaited', 'journal_content_needs_rule', 'journal_rule_conceals_nothing']);
 
 export const envWord = (v) => {
   const key = `settings_environment.badge_${String(v || '').toLowerCase()}`;

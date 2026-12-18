@@ -164,6 +164,7 @@ fn handle_read_search_results(params: &Value) -> Value {
         )),
         provider: provider_from_params(params),
         mode: Some(mode),
+        question: None,
     };
 
     match call_sdk(&request) {
@@ -219,6 +220,7 @@ fn handle_research_query(params: &Value) -> Value {
         max_chars_per_page: Some(SUMMARY_INPUT_CHARS),
         provider: provider_from_params(params),
         mode: Some(mode),
+        question: Some(question.clone()),
     };
 
     let read = match call_sdk(&request) {

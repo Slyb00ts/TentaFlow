@@ -1125,6 +1125,10 @@ const slaOrg = (payload) => {
   return org == null || org === '' ? null : String(org);
 };
 
+function rulesFrame(correlationId, sequence, body) {
+  return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+}
+
 function slaFrame(correlationId, sequence, body) {
   return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
@@ -2878,71 +2882,43 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // TTS rules
+  // Rules screen (STT corrections, TTS reading rules, PII masking)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::TtsRuleListRequest (unit). */
-  ttsRuleListRequest(correlationId, sequence = 1) {
+  /** RulesBody::ListRequest - every rule of the three sets. */
+  rulesListRequest(correlationId, _payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleListRequest();
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return rulesFrame(correlationId, sequence, requests.encodeRulesListRequest());
   },
 
-  /** MessageBody::TtsRuleCreateRequest(TtsRule) */
-  ttsRuleCreateRequest(correlationId, { id, pattern, voiceId, priority }, sequence = 1) {
+  /** RulesBody::SaveRequest - `set` is Stt | Tts | Pii, `rule` in wire (snake_case) form; empty id creates. */
+  rulesSaveRequest(correlationId, { set, rule }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleCreateRequest(id, pattern, voiceId, priority);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return rulesFrame(correlationId, sequence, requests.encodeRulesSaveRequest(set, rule));
   },
 
-  /** MessageBody::TtsRuleDeleteRequest { ruleId } */
-  ttsRuleDeleteRequest(correlationId, { ruleId }, sequence = 1) {
+  /** RulesBody::DeleteRequest */
+  rulesDeleteRequest(correlationId, { set, id }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleDeleteRequest(ruleId);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return rulesFrame(correlationId, sequence, requests.encodeRulesDeleteRequest(set, String(id)));
   },
 
-  /** MessageBody::TtsPreviewRequest { text, model, voice } - podglad audio TTS */
-  ttsPreviewRequest(correlationId, { text, model, voice }, sequence = 1) {
+  /** RulesBody::PreviewRequest - rewrites `text` with the active rules, `draft` (wire form) in place of its stored rule. */
+  rulesPreviewRequest(correlationId, { set, text, language = null, draft = null }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsPreviewRequest(text, model, voice);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return rulesFrame(correlationId, sequence, requests.encodeRulesPreviewRequest(set, text, language, draft));
   },
 
-  // -------------------------------------------------------------------------
-  // PII rules
-  // -------------------------------------------------------------------------
-
-  /** MessageBody::PiiRuleListRequest (unit). */
-  piiRuleListRequest(correlationId, sequence = 1) {
+  /** RulesBody::SttTestRequest - raw transcription of `audio` beside the corrected one. */
+  rulesSttTestRequest(correlationId, { audio, filename = 'audio.wav', model, language = null }, sequence = 1) {
     assertReady();
-    const body = requests.encodePiiRuleListRequest();
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return rulesFrame(correlationId, sequence, requests.encodeRulesSttTestRequest(audio, filename, model, language));
+  },
+
+  /** RulesBody::SpeakRequest - synthesizes `text` with the reading rules applied. */
+  rulesSpeakRequest(correlationId, { text, model, voice = '' }, sequence = 1) {
+    assertReady();
+    return rulesFrame(correlationId, sequence, requests.encodeRulesSpeakRequest(text, model, voice));
   },
 
   /**
@@ -2987,22 +2963,6 @@ export const encode = {
       typeof topN === 'number' ? topN : undefined,
       returnDocuments === true,
     );
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
-  },
-
-  // -------------------------------------------------------------------------
-  // Fast-path patterns
-  // -------------------------------------------------------------------------
-
-  /** MessageBody::FastPathListRequest (unit). */
-  fastPathListRequest(correlationId, sequence = 1) {
-    assertReady();
-    const body = requests.encodeFastPathListRequest();
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),

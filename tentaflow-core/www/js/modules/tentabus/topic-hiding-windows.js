@@ -32,7 +32,7 @@ import { schemaFormatLabel } from '/js/modules/tentabus/schemas.js';
 import { directoryLoader, pickLabel } from '/js/modules/tentabus/topic-access.js';
 import {
   SUBJECT_KINDS, DIRECTIONS, ANY_ID, whoTitle, whoSub, fieldPhrase, ruleFacts, actionOptions, blankForm, formFromRule, serializeForm,
-  parseForm, formProblem, typedProblems, readActionList, buildPolicyRequest, ruleImpact, policyKey, closesTopicToKeys, binaryWarnings, staleFields,
+  parseForm, formProblem, typedProblems, readActionList, buildPolicyRequest, ruleImpact, policyKey, closesTopicToKeys, keysClosedWithout, binaryWarnings, staleFields,
 } from '/js/modules/tentabus/topic-hiding.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-select.js';
@@ -379,6 +379,7 @@ export function openHidingAdd(ctx) {
       if (closesTopicToKeys({ rules: ctx.rules, subjectType: subject.subjectType, direction: d.direction })) {
         lines.push(T('hiding.impact.keys_closed', { action: T(`hiding.direction_do.${d.direction}`) }));
       }
+      if (subject.subjectType === 'api_key') lines.push(T('hiding.impact.key_only'));
       return lines;
     },
     save: (d) => {
@@ -491,8 +492,7 @@ export function removeImpact(row, source, topic, rules) {
   const lines = [];
   if (row.subjectType === 'any') {
     lines.push(T(`hiding.remove.impact_any_${row.direction}`, { topic }));
-    const othersRemain = rules.some((r) => r.direction === row.direction && r.key !== row.key);
-    if (othersRemain) lines.push(T('hiding.remove.impact_keys', { action: T(`hiding.direction_do.${row.direction}`) }));
+    if (keysClosedWithout(row, rules)) lines.push(T('hiding.remove.impact_keys', { action: T(`hiding.direction_do.${row.direction}`) }));
   } else {
     lines.push(T(`hiding.remove.impact_${row.direction}_${row.subjectType}`, { who, topic }));
   }

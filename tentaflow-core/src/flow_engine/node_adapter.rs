@@ -979,7 +979,7 @@ pub mod test_support {
     pub struct StubTtsCleaning;
     #[async_trait]
     impl TtsCleaningStore for StubTtsCleaning {
-        async fn clean(&self, text: &str) -> Result<String> {
+        async fn clean(&self, text: &str, _language: Option<&str>) -> Result<String> {
             // Default identity - testy które potrzebują cleaningu nadpisują pole.
             Ok(text.to_string())
         }

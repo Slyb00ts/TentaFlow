@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Dokumenty · Raport miesięczny, DOCX (D02)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/dokumenty.css?v=1">
+</head>
+<body data-nav="docs">
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">D02</span><h2>Cel „Raport miesięczny” - szablon Word</h2>
+    <div class="desc">Klient wgrywa swój szablon zrobiony w Wordzie (.dotx/.docx). System czyta z niego style, nagłówki, stopki i motyw, sprawdza, czego brakuje, i pokazuje podgląd na przykładowych danych - tym samym silnikiem, który potem tworzy dokumenty.</div>
+  </div>
+  <div class="screen-frame">
+    <div class="app">
+      <aside class="sidebar"></aside>
+      <main class="main">
+        <a class="dk-back" href="d01-szablony.html"><svg class="icon"><use href="#i-back"/></svg>Szablony</a>
+        <div class="dk-head">
+          <div>
+            <h1><svg class="icon"><use href="#i-doc"/></svg>Raport miesięczny</h1>
+            <div class="sub">Wyniki operacyjne oddziałów, KPI, odchylenia od planu i wnioski · dostępny dla: Zarząd, Operacje</div>
+          </div>
+          <div class="actions">
+            <button class="btn btn-secondary"><svg class="icon"><use href="#i-edit"/></svg>Edytuj cel</button>
+          </div>
+        </div>
+
+        <div class="dk-fmt-tabs">
+          <span class="dk-fmt-tab active"><span class="dot"></span>Word · DOCX <span class="state">v3</span></span>
+          <span class="dk-fmt-tab"><span class="dot"></span>PDF <span class="state">z brand kitu</span></span>
+          <span class="dk-fmt-tab"><span class="dot"></span>Excel · XLSX <span class="state">v1</span></span>
+          <span class="dk-fmt-tab"><span class="dot off"></span>PowerPoint · PPTX <span class="state">brak</span></span>
+        </div>
+
+        <div class="dk-detail">
+          <div>
+            <div class="section-card">
+              <div class="section-card-head"><div class="title"><svg class="icon"><use href="#i-upload"/></svg>Plik szablonu</div><span class="hint">zrobiony w Wordzie przez dział marketingu</span></div>
+              <div class="dk-file">
+                <div class="big"><svg class="icon"><use href="#i-doc"/></svg></div>
+                <div>
+                  <div class="name">raport-miesieczny-baltyk.dotx</div>
+                  <div class="sub">wersja 3 · 412 KB · wgrała a.kowalska, 3 grudnia 2026</div>
+                </div>
+                <div class="btns">
+                  <button class="btn btn-ghost btn-sm" title="Pobierz"><svg class="icon"><use href="#i-download"/></svg></button>
+                  <button class="btn btn-ghost btn-sm" title="Historia wersji"><svg class="icon"><use href="#i-history"/></svg></button>
+                  <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-upload"/></svg>Wgraj nową wersję</button>
+                </div>
+              </div>
+
+              <div class="section-card-head" style="margin-top:6px"><div class="title"><svg class="icon"><use href="#i-check"/></svg>Co system znalazł w szablonie</div><span class="hint">8 z 9 elementów</span></div>
+              <div class="dk-check">
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Style tytułu i nagłówków<small>Tytuł, Nagłówek 1-3 - numeracja „1.”, „1.1.” jak w szablonie</small></span><code>Title · Heading1-3</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Tekst i listy<small>Normalny, Lista punktowana, Lista numerowana</small></span><code>Normal · ListBullet</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Styl tabeli<small>Tabele z danymi dostaną firmowy nagłówek i pasy</small></span><code>Tabela Bałtyk</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Nagłówek i stopka strony<small>logo, nazwa dokumentu, numer strony „Strona X z Y”</small></span><code>header1 · footer1</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Strona tytułowa<small>osobna pierwsza strona z polami na tytuł, okres i autora</small></span><code>{tytul} {okres} {autor}</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Kolory i czcionki motywu<small>zgodne z brand kitem</small></span><code>theme1</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Spis treści<small>aktualizowany przy tworzeniu dokumentu</small></span><code>TOC</code></div>
+                <div class="dk-check-row"><svg class="icon ok"><use href="#i-check"/></svg><span class="what">Podpis pod wykresem i tabelą<small>„Rysunek 1.”, „Tabela 1.”</small></span><code>Caption</code></div>
+                <div class="dk-check-row"><svg class="icon warn"><use href="#i-alert"/></svg><span class="what">Styl cytatu<small>brak w szablonie - cytaty dostaną styl „Normalny” z kursywą</small></span><code>Quote</code></div>
+              </div>
+            </div>
+
+            <div class="section-card">
+              <div class="section-card-head"><div class="title"><svg class="icon"><use href="#i-book"/></svg>Co ma być w dokumencie</div><span class="hint">instrukcja dla modelu, wspólna dla wszystkich formatów tego celu</span></div>
+              <div class="dk-skill">
+                <svg class="icon"><use href="#i-book"/></svg>
+                <div style="flex:1">
+                  <div class="t">Skill: raport-miesieczny</div>
+                  <div style="font-size:12px;color:var(--text-2);margin-top:2px">Ton rzeczowy, liczby zawsze z okresem porównawczym, dane z narzędzi „Analityka” i „Projekty: Operacje”.</div>
+                  <ol>
+                    <li>Podsumowanie dla zarządu (maks. pół strony, 3 kluczowe KPI)</li>
+                    <li>Wyniki oddziałów - tabela + wykres planu i wykonania</li>
+                    <li>Odchylenia powyżej 5% z przyczynami</li>
+                    <li>Ryzyka i działania na kolejny miesiąc</li>
+                  </ol>
+                </div>
+                <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-edit"/></svg>Otwórz skill</button>
+              </div>
+              <div class="dk-note">
+                <svg class="icon"><use href="#i-info"/></svg>
+                <span>Szablon decyduje, <strong>jak</strong> dokument wygląda, a skill - <strong>co</strong> w nim jest. Zmiana logo albo czcionki nie wymaga zmiany skilla, a nowa sekcja nie wymaga nowego szablonu.</span>
+              </div>
+            </div>
+          </div>
+
+          <aside class="dk-preview">
+            <div class="section-card" style="margin-bottom:0">
+              <div class="bar">
+                <select class="select"><option>Przykładowe dane: listopad 2026, 4 oddziały</option><option>Przykład: długi raport (12 stron)</option><option>Ostatni wygenerowany dokument</option></select>
+                <button class="btn btn-secondary btn-sm" title="Odśwież podgląd"><svg class="icon"><use href="#i-refresh"/></svg></button>
+                <button class="btn btn-secondary btn-sm" title="Pobierz przykład"><svg class="icon"><use href="#i-download"/></svg></button>
+              </div>
+              <div class="dk-pages">
+                <div class="pager"><span>Strona 2 z 6</span><span>podgląd z silnika dokumentów</span></div>
+                <div class="page">
+                  <div class="hd"><span class="lg">BAŁTYK<b>LOG</b></span><span class="r">Raport miesięczny · listopad 2026</span></div>
+                  <h5><i>1.</i>Podsumowanie dla zarządu</h5>
+                  <div class="ln" style="width:96%"></div><div class="ln" style="width:92%"></div><div class="ln" style="width:70%"></div>
+                  <div class="kpis">
+                    <div><b>94,2%</b>terminowość</div>
+                    <div><b>12,8 mln</b>przychód</div>
+                    <div><b>-3,1%</b>koszt / km</div>
+                  </div>
+                  <h5><i>2.</i>Wyniki oddziałów</h5>
+                  <table>
+                    <tr><th>Oddział</th><th>Plan</th><th>Wykonanie</th><th>Różnica</th></tr>
+                    <tr><td>Gdańsk</td><td>4,10 mln</td><td>4,32 mln</td><td>+5,4%</td></tr>
+                    <tr><td>Gdynia</td><td>3,20 mln</td><td>3,05 mln</td><td>-4,7%</td></tr>
+                    <tr><td>Szczecin</td><td>2,90 mln</td><td>3,01 mln</td><td>+3,8%</td></tr>
+                    <tr><td>Poznań</td><td>2,40 mln</td><td>2,42 mln</td><td>+0,8%</td></tr>
+                  </table>
+                  <div class="chart"><i style="height:70%"></i><i class="a" style="height:76%"></i><i style="height:56%"></i><i class="a" style="height:52%"></i><i style="height:50%"></i><i class="a" style="height:53%"></i><i style="height:42%"></i><i class="a" style="height:42%"></i></div>
+                  <div style="font-size:5.5px;color:#7b8794">Rysunek 1. Plan i wykonanie przychodu według oddziałów</div>
+                  <h5><i>3.</i>Odchylenia powyżej 5%</h5>
+                  <div class="ln" style="width:94%"></div><div class="ln" style="width:80%"></div>
+                  <div class="ft"><span>Bałtyk Logistics S.A. · KRS 0000123456</span><span>Strona 2 z 6</span></div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/shell.js?v=1"></script>
+</body>
+</html>

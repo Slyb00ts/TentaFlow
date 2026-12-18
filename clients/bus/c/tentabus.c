@@ -689,6 +689,54 @@ tb_status tb_parse_error(long http_status, const char *body, long retry_after_s,
     return TB_ERR_HTTP;
 }
 
+void tb_partial_publish_clear(tb_partial_publish *p) {
+    if (!p) return;
+    free(p->cause);
+    free(p->fates);
+    memset(p, 0, sizeof *p);
+}
+
+tb_status tb_parse_partial_publish(const tb_error *err, size_t count, tb_partial_publish *out) {
+    if (!out) return TB_ERR_ARG;
+    memset(out, 0, sizeof *out);
+    if (!err || !err->code || strcmp(err->code, "bus_partially_published") != 0) return TB_ERR_ARG;
+    jnode *root = err->body ? jparse(err->body) : NULL;
+    const jnode *e = jget(root, "error");
+    tb_status st = TB_ERR_PARSE;
+    long long v;
+    if (!e || e->t != J_OBJ) goto done;
+    if (jint(jget(e, "cause_status"), 999, &v)) out->cause_status = (long)v;
+    if (!dup_opt(jstr(jget(e, "cause")), &out->cause)) {
+        st = TB_ERR_MEMORY;
+        goto done;
+    }
+    if (count > 0 && !(out->fates = malloc(count * sizeof *out->fates))) {
+        st = TB_ERR_MEMORY;
+        goto done;
+    }
+    out->count = count;
+    const jnode *states = jget(e, "record_states");
+    int known = states && states->t == J_ARR && states->n == count;
+    for (size_t i = 0; i < count; i++) {
+        const char *state = known ? jstr(states->items[i]) : NULL;
+        if (state && strcmp(state, "stored") == 0)
+            out->fates[i] = TB_RECORD_STORED;
+        else if (state && strcmp(state, "not_stored") == 0)
+            out->fates[i] = TB_RECORD_NOT_STORED;
+        else if (state && strcmp(state, "dlq") == 0)
+            out->fates[i] = TB_RECORD_DIVERTED;
+        else if (state && strcmp(state, "duplicate") == 0)
+            out->fates[i] = TB_RECORD_DUPLICATE;
+        else
+            out->fates[i] = TB_RECORD_UNCERTAIN;
+    }
+    st = TB_OK;
+done:
+    if (st != TB_OK) tb_partial_publish_clear(out);
+    jfree(root);
+    return st;
+}
+
 /* ---- result parsing ------------------------------------------------------- */
 
 void tb_publish_result_clear(tb_publish_result *r) {
@@ -963,6 +1011,14 @@ long tb_retry_delay_ms(long status, long retry_after_s, int attempt, int idempot
     if (status != 429 && status != 503 && !(status == 504 && idempotent)) return -1;
     long ms = retry_after_s >= 0 ? retry_after_s * 1000 : 1000;
     return ms > 30000 ? 30000 : ms;
+}
+
+long tb_error_retry_delay_ms(long status, const char *code, long retry_after_s, int attempt,
+                             int idempotent) {
+    /* Part of the publish is stored or in the DLQ: repeating all of it would
+     * store that twice. */
+    if (code && strcmp(code, "bus_partially_published") == 0) return -1;
+    return tb_retry_delay_ms(status, retry_after_s, attempt, idempotent);
 }
 
 /* Applies the client's TLS settings to one request handle. */

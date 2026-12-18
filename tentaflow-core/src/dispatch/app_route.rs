@@ -176,7 +176,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ContainerListRequest",
     "DeploymentListRequest",
     "DeploymentStatusRequest",
-    "FastPathListRequest",
     "FlowDetailRequest",
     "FlowExecutionsListRequest",
     "FlowListRequest",
@@ -212,7 +211,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "OrgStructureHandoverListRequest",
     "OrgStructureHistoryListRequest",
     "OrgStructureMemberListRequest",
-    "PiiRuleListRequest",
     "ProcessDefinitionGetRequest",
     "ProcessDefinitionListRequest",
     "ProcessInstanceGetRequest",
@@ -284,6 +282,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "RobotsListRequest",
     "RoleCatalogGetRequest",
     "RoleCatalogListRequest",
+    "RulesListRequest",
     "SchedulerJobsListRequest",
     "SchedulerRunsListRequest",
     "ServiceAccountListRequest",
@@ -338,7 +337,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "TentaVmJobGetRequest",
     "TentaVmJobsListRequest",
     "TlsStatusRequest",
-    "TtsRuleListRequest",
     "VoiceProfileListRequest",
 ];
 

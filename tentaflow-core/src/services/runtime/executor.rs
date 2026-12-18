@@ -3305,8 +3305,9 @@ impl ModelRuntimeExecutor {
                             Some(db) => {
                                 let db = db.clone();
                                 let raw_fallback = raw.clone();
+                                let language = request.language.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    crate::tts::clean_cache::clean(&raw, &db)
+                                    crate::tts::clean_cache::clean(&raw, language.as_deref(), &db)
                                 })
                                 .await
                                 .unwrap_or(raw_fallback)
@@ -3509,7 +3510,26 @@ impl ModelRuntimeExecutor {
     /// `SttServiceUnavailable`).
     // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
     // transcript tokens) before they can feed `model_metrics_rollup`.
+    ///
+    /// Every transcription leaves through here, so the STT corrections of the
+    /// Rules screen reach chat, flows, Meeting Bot, addons and
+    /// `/v1/audio/transcriptions` alike.
     pub async fn execute_stt(
+        &self,
+        request: TranscriptionRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<TranscriptionResponse, ExecutorError> {
+        let language = request.language.clone();
+        let mut response = self.transcribe_uncorrected(request, ctx).await?;
+        if let Some(db) = &self.db {
+            crate::text_rules::stt::correct_transcription(db, language.as_deref(), &mut response);
+        }
+        Ok(response)
+    }
+
+    /// The engine's own transcription, before STT corrections. Only the STT
+    /// tester of the Rules screen reads it directly.
+    pub async fn transcribe_uncorrected(
         &self,
         request: TranscriptionRequest,
         ctx: &mut ExecutionContext,
@@ -3851,6 +3871,9 @@ pub(crate) fn tts_request_to_initial_envelope(
     use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
     let mut env = FlowEnvelope::empty();
     env.payload = FlowValue::Text(request.input.clone());
+    // A speech request always wants audio; without the flag the tts node is a
+    // text pass-through and the caller gets back the text it sent.
+    env.set_output_audio(true);
     env.meta.insert(
         "tts_model".into(),
         serde_json::Value::String(request.model.clone()),
@@ -5331,6 +5354,28 @@ mod tests {
             .await
             .expect_err("no dispatcher");
         assert!(matches!(err, ExecutorError::FlowDispatcherUnavailable));
+    }
+
+    /// Regression: a speech request seeded its flow without `output_audio`, so
+    /// the tts node passed the text through and every TTS preview and
+    /// `/v1/audio/speech` call failed with "non-Audio payload kind: Text".
+    #[test]
+    fn a_speech_request_asks_its_flow_for_audio() {
+        let request = crate::api::openai::types::TTSRequest {
+            model: "voice".into(),
+            input: "hello".into(),
+            voice: String::new(),
+            response_format: None,
+            speed: None,
+            language: None,
+        };
+        let (env, _) = tts_request_to_initial_envelope(
+            &request,
+            None,
+            crate::flow_engine::dispatcher::FlowOrigin::Api,
+            crate::flow_engine::dispatcher::FlowActor::api_key("key-1", None),
+        );
+        assert!(env.wants_output_audio());
     }
 
     // RAG C2: per-target `dispatch_rerank_blocking` tests. Embedded has no

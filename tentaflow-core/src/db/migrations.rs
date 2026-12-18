@@ -1422,10 +1422,162 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (
             230,
+            "speech_text_rules",
+            MigrationStep::Sql(SPEECH_TEXT_RULES),
+        ),
+        (
+            231,
+            "speech_text_rules_sync",
+            MigrationStep::Rust(speech_text_rules_sync),
+        ),
+        (
+            232,
             "s3_removed_instances_and_host_announcements",
             MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
         ),
     ]
+}
+
+// STT corrections join the TTS reading rules; TTS rules gain an explicit
+// match mode, because plain substring replacement rewrote word endings
+// ("wieczór." -> "wieczóroku") and domains ("mamom.pl."). The fast-path table
+// never had a reader and goes away.
+const SPEECH_TEXT_RULES: &str = r#"
+CREATE TABLE stt_corrections (
+    id TEXT PRIMARY KEY,
+    heard TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    match_mode TEXT NOT NULL DEFAULT 'words' CHECK(match_mode IN ('words','fragment','regex')),
+    case_insensitive INTEGER NOT NULL DEFAULT 1,
+    language TEXT NOT NULL DEFAULT '*',
+    description TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+ALTER TABLE tts_cleaning_rules ADD COLUMN match_mode TEXT NOT NULL DEFAULT 'words'
+    CHECK(match_mode IN ('words','fragment','after_number','regex'));
+ALTER TABLE tts_cleaning_rules ADD COLUMN case_insensitive INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tts_cleaning_rules ADD COLUMN description TEXT;
+UPDATE tts_cleaning_rules SET match_mode = 'regex' WHERE rule_type IN ('regex_remove', 'emoji_range');
+UPDATE tts_cleaning_rules SET match_mode = 'after_number' WHERE rule_type = 'abbreviation' AND pattern = 'r.';
+
+DROP TABLE IF EXISTS fast_path_patterns;
+"#;
+
+/// The reading rules every node starts with: (abbreviation, read as, priority).
+const FACTORY_TTS_RULES: &[(&str, &str, i64)] = &[
+    ("np.", "na przykład", 10),
+    ("m.in.", "między innymi", 11),
+    ("itd.", "i tak dalej", 12),
+    ("itp.", "i tym podobne", 13),
+    ("tzw.", "tak zwany", 14),
+    ("tzn.", "to znaczy", 15),
+    ("tj.", "to jest", 16),
+    ("dr.", "doktor", 17),
+    ("mgr.", "magister", 18),
+    ("inż.", "inżynier", 19),
+    ("prof.", "profesor", 20),
+    ("ul.", "ulica", 21),
+    ("al.", "aleja", 22),
+    ("pl.", "plac", 23),
+    ("os.", "osiedle", 24),
+    ("nr.", "numer", 25),
+    ("tel.", "telefon", 26),
+    ("godz.", "godzina", 27),
+    ("min.", "minut", 28),
+    ("sek.", "sekund", 29),
+    ("pkt.", "punkt", 30),
+    ("str.", "strona", 31),
+    ("r.", "roku", 32),
+    ("ok.", "około", 33),
+    ("wg.", "według", 34),
+    ("dot.", "dotyczący", 35),
+    ("ds.", "do spraw", 36),
+    ("ws.", "w sprawie", 37),
+    ("zł.", "złotych", 38),
+    ("tys.", "tysięcy", 39),
+];
+
+/// "r." means "roku" only after a year; elsewhere it ends a word.
+fn factory_tts_match_mode(pattern: &str) -> &'static str {
+    if pattern == "r." {
+        "after_number"
+    } else {
+        "words"
+    }
+}
+
+/// A factory reading rule still exactly as migration 231 wrote it.
+pub(crate) fn is_factory_tts_rule(row: &super::models::DbTtsCleaningRule) -> bool {
+    FACTORY_TTS_RULES
+        .iter()
+        .any(|(pattern, replacement, priority)| {
+            row.id == format!("tts-abbreviation-{pattern}")
+                && row.rule_type == "abbreviation"
+                && row.pattern == *pattern
+                && row.replacement.as_deref() == Some(*replacement)
+                && row.language == "pl"
+                && row.is_active
+                && row.priority == *priority
+                && row.match_mode == factory_tts_match_mode(pattern)
+                && !row.case_insensitive
+                && row.description.is_none()
+        })
+}
+
+/// Makes the speech rules replicable. A reading rule's id becomes text: an
+/// autoincrement differs per node, while a rule an existing node already holds
+/// gets `tts-<type>-<pattern>` - the same id on every node, since a type and
+/// pattern were unique - so the factory rules all nodes seeded alike stay ONE
+/// row per rule across the mesh. The UNIQUE index goes: two nodes adding the
+/// same rule at once must both replicate; the write path checks duplicates.
+/// The factory rules are written here, once, so a rule an admin deleted does
+/// not come back at the next start.
+fn speech_text_rules_sync(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        r#"
+CREATE TABLE tts_cleaning_rules_new (
+    id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL CHECK(rule_type IN ('abbreviation','phonetic','emoji_range','regex_remove')),
+    pattern TEXT NOT NULL,
+    replacement TEXT,
+    language TEXT NOT NULL DEFAULT 'pl',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0,
+    match_mode TEXT NOT NULL DEFAULT 'words'
+        CHECK(match_mode IN ('words','fragment','after_number','regex')),
+    case_insensitive INTEGER NOT NULL DEFAULT 0,
+    description TEXT
+);
+INSERT INTO tts_cleaning_rules_new
+    (id, rule_type, pattern, replacement, language, is_active, priority, match_mode, case_insensitive, description)
+SELECT 'tts-' || rule_type || '-' || pattern, rule_type, pattern, replacement, language, is_active,
+       COALESCE(priority, 0), match_mode, case_insensitive, description
+FROM tts_cleaning_rules;
+DROP TABLE tts_cleaning_rules;
+ALTER TABLE tts_cleaning_rules_new RENAME TO tts_cleaning_rules;
+CREATE INDEX idx_tts_rules_active ON tts_cleaning_rules(is_active, priority);
+"#,
+    )?;
+    let mut stmt = conn.prepare(
+        "INSERT OR IGNORE INTO tts_cleaning_rules (id, rule_type, pattern, replacement, language, priority, match_mode) \
+         VALUES (?1, 'abbreviation', ?2, ?3, 'pl', ?4, ?5)",
+    )?;
+    for (pattern, replacement, priority) in FACTORY_TTS_RULES {
+        stmt.execute(rusqlite::params![
+            format!("tts-abbreviation-{pattern}"),
+            pattern,
+            replacement,
+            priority,
+            factory_tts_match_mode(pattern),
+        ])?;
+    }
+    Ok(())
 }
 
 // The package retains its original TOML even when the instance's copy had its
@@ -2585,7 +2737,7 @@ CREATE TABLE IF NOT EXISTS s3_instance_keys (
 );
 "#;
 
-/// v230 - after the second and third audits of S3-6
+/// v232 - after the second and third audits of S3-6
 /// (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md, owner decisions P13, P17 and
 /// findings N4, N27, N29). All local, never replicated.
 /// `s3_removed_instances`: an instance removed on this node; its keys stay in
@@ -15887,10 +16039,11 @@ mod tests {
     }
 
     /// A database at v225 with S3 data upgrades to the head with it (review
-    /// S3-6-3 D7), through the per-organization addon rungs 226-229 first:
-    /// the instance keys stay, a host known before v230 becomes an
-    /// announcement seen at 0, and a removal recorded without vouching for
-    /// its organization reads as untrusted (owner decision P17).
+    /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
+    /// speech rungs 230-231 first: the instance keys stay, a host known
+    /// before v232 becomes an announcement seen at 0, and a removal recorded
+    /// without vouching for its organization reads as untrusted (owner
+    /// decision P17).
     #[test]
     fn s3_rows_upgrade_from_v225_with_their_data() {
         let conn = Connection::open_in_memory().unwrap();
@@ -15919,7 +16072,9 @@ mod tests {
                 (227, "addon_state_per_org".into()),
                 (228, "addon_service_orgs".into()),
                 (229, "bundled_addon_names".into()),
-                (230, "s3_removed_instances_and_host_announcements".into()),
+                (230, "speech_text_rules".into()),
+                (231, "speech_text_rules_sync".into()),
+                (232, "s3_removed_instances_and_host_announcements".into()),
             ]
         );
         conn.execute(
@@ -15973,7 +16128,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 230);
+        assert_eq!(head, 232);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15994,7 +16149,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 51);
+        assert_eq!(applied_after_179.len(), 53);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16033,8 +16188,10 @@ mod tests {
         assert_eq!(applied_after_179[47], "addon_state_per_org");
         assert_eq!(applied_after_179[48], "addon_service_orgs");
         assert_eq!(applied_after_179[49], "bundled_addon_names");
+        assert_eq!(applied_after_179[50], "speech_text_rules");
+        assert_eq!(applied_after_179[51], "speech_text_rules_sync");
         assert_eq!(
-            applied_after_179[50],
+            applied_after_179[52],
             "s3_removed_instances_and_host_announcements"
         );
         let tables = |conn: &Connection| -> Vec<String> {

@@ -8,8 +8,7 @@
 import { escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { extractPlainText } from '/js/lib/md-lite.js';
-import { splitSentences } from '/js/modules/chat-audio.js';
-import { splitWords, wordOffsets, sentenceForChunk } from '/js/lib/chat-transcript.js';
+import { splitWords, wordOffsets, chunkRange } from '/js/lib/chat-transcript.js';
 
 const WAVE_BARS = 34;
 // Older turns are not worth re-rendering on every delta.
@@ -78,8 +77,12 @@ export function createAudioView(host, handlers) {
   const state = {
     conv: null,
     userSpeaking: false,
-    // The sentence and word now being spoken, null outside of speech.
+    // The answer's words being spoken: the current chunk's range [from, to)
+    // and the word inside it, null outside of speech. Indices count the
+    // answer's plain-text words, which stay put while the text grows.
     speech: null,
+    // Raw-text offset the next chunk of an answer is looked for from.
+    cursor: null,
     timers: new Set(),
   };
 
@@ -103,15 +106,11 @@ export function createAudioView(host, handlers) {
 
   function paintSpeech() {
     const sp = state.speech;
-    for (const sent of list.querySelectorAll('.sent')) {
-      const s = Number(sent.dataset.s);
-      sent.classList.toggle('cur', !!sp && s === sp.sent);
-      for (const w of sent.querySelectorAll('.w')) {
-        const i = Number(w.dataset.w);
-        const said = !!sp && (s < sp.sent || (s === sp.sent && i < sp.word));
-        w.classList.toggle('said', said);
-        w.classList.toggle('cur', !!sp && s === sp.sent && i === sp.word);
-      }
+    for (const w of list.querySelectorAll('.w')) {
+      const i = Number(w.dataset.w);
+      w.classList.toggle('said', !!sp && i < sp.word);
+      w.classList.toggle('cur', !!sp && i === sp.word);
+      w.classList.toggle('seg', !!sp && i >= sp.from && i < sp.to);
     }
   }
 
@@ -130,10 +129,7 @@ export function createAudioView(host, handlers) {
     const now = speaking || (isLastAssistant && msg.streaming);
     let body;
     if (speaking) {
-      body = splitSentences(plain).map((sentence, s) => {
-        const words = splitWords(sentence).map((w, i) => `<span class="w" data-w="${i}">${escapeHtml(w)}</span>`).join(' ');
-        return `<span class="sent" data-s="${s}">${words}</span>`;
-      }).join(' ');
+      body = splitWords(plain).map((w, i) => `<span class="w" data-w="${i}">${escapeHtml(w)}</span>`).join(' ');
     } else {
       body = escapeHtml(plain);
     }
@@ -206,25 +202,35 @@ export function createAudioView(host, handlers) {
     },
 
     /**
-     * One scheduled TTS chunk: after `startsInMs` its sentence becomes current
-     * and its words light up across the chunk's real duration.
+     * One scheduled TTS chunk: the words of the answer it speaks are found from
+     * its own text, and after `startsInMs` they light up one by one across the
+     * chunk's real duration.
      */
-    playChunk({ index, startsInMs, durationMs }, msg) {
-      if (!msg) return;
-      const sentences = splitSentences(extractPlainText(msg.text || ''));
-      const k = sentenceForChunk(sentences, index);
-      if (k < 0) return;
-      const offsets = wordOffsets(splitWords(sentences[k]), durationMs);
+    playChunk({ text, startsInMs, durationMs }, msg) {
+      if (!msg || !text) return;
+      const raw = msg.text || '';
+      const words = splitWords(extractPlainText(raw));
+      const at = state.cursor && state.cursor.msgId === msg.id ? state.cursor.at : 0;
+      const countWords = (t) => splitWords(extractPlainText(t)).length;
+      const { from, to, next } = chunkRange(raw, at, text, countWords);
+      state.cursor = { msgId: msg.id, at: next };
+      if (to <= from) return;
+      // Words the text has not reached yet are weighted like an average word.
+      const spoken = Array.from({ length: to - from }, (_, i) => words[from + i] || 'xxxxx');
+      const offsets = wordOffsets(spoken, durationMs);
       later(() => {
-        state.speech = { msgId: msg.id, sent: k, word: 0 };
-        api.render();
-        offsets.forEach((at, i) => {
+        const fresh = !state.speech || state.speech.msgId !== msg.id;
+        state.speech = { msgId: msg.id, from, to, word: from };
+        // The answer is re-rendered word by word only once speech starts.
+        if (fresh) api.render(); else paintSpeech();
+        offsets.forEach((ms, i) => {
           if (i === 0) return;
           later(() => {
-            if (!state.speech || state.speech.msgId !== msg.id || state.speech.sent !== k) return;
-            state.speech.word = i;
+            const sp = state.speech;
+            if (!sp || sp.msgId !== msg.id || sp.from !== from) return;
+            sp.word = from + i;
             paintSpeech();
-          }, at);
+          }, ms);
         });
       }, startsInMs);
     },
@@ -232,6 +238,7 @@ export function createAudioView(host, handlers) {
     /** Speech ended or was cut: drop the highlight and any pending word ticks. */
     stopSpeech() {
       clearTimers();
+      state.cursor = null;
       if (!state.speech) return;
       state.speech = null;
       api.render();

@@ -516,31 +516,16 @@ fn sync_all_to_state(
     }
 
     // TTS Cleaning Rules
-    if let Ok(rules) = db::repository::list_tts_cleaning_rules(db, 0, 1000) {
+    if let Ok(rules) = db::repository::list_tts_cleaning_rules(db) {
         s.tts_cleaning_rules = rules
             .iter()
             .map(|r| ui_state::TtsCleaningRule {
-                id: r.id,
+                id: r.id.clone(),
                 name: r.rule_type.clone(),
                 pattern: r.pattern.clone(),
                 replacement: r.replacement.clone().unwrap_or_default(),
                 priority: r.priority as i32,
                 is_active: r.is_active,
-            })
-            .collect();
-    }
-
-    // Fast Path Patterns
-    if let Ok(patterns) = db::repository::list_fast_path_patterns(db, 0, 1000) {
-        s.fast_path_patterns = patterns
-            .iter()
-            .map(|p| ui_state::FastPathPattern {
-                id: p.id,
-                name: format!("{}/{}", p.module, p.pattern_type),
-                pattern: p.pattern.clone(),
-                response: p.result_json.clone(),
-                priority: p.priority as i32,
-                is_active: p.is_active,
             })
             .collect();
     }
@@ -957,42 +942,24 @@ fn handle_ui_command(db: &DbPool, cmd: &UiCommand) -> Result<()> {
         } => {
             db::repository::create_tts_cleaning_rule(
                 db,
-                rule_type,
-                pattern,
-                if replacement.is_empty() {
-                    None
-                } else {
-                    Some(replacement.as_str())
+                &db::models::TtsCleaningRuleWrite {
+                    rule_type,
+                    pattern,
+                    replacement,
+                    match_mode: "words",
+                    case_insensitive: false,
+                    language,
+                    description: None,
+                    priority: *priority,
+                    is_active: true,
                 },
-                language,
-                *priority,
-            )?;
+            )?
+            .ok_or_else(|| anyhow::anyhow!("a rule of this type already reads this text"))?;
+            tentaflow_core::tts::clean_cache::invalidate();
         }
         UiCommand::DeleteTtsRule(id) => {
-            db::repository::delete_tts_cleaning_rule(db, *id)?;
-        }
-
-        // --- Fast Path Patterns ---
-        UiCommand::CreateFastPath {
-            module,
-            pattern_type,
-            pattern,
-            match_type,
-            result_json,
-            priority,
-        } => {
-            db::repository::create_fast_path_pattern(
-                db,
-                module,
-                pattern_type,
-                pattern,
-                match_type,
-                result_json,
-                *priority,
-            )?;
-        }
-        UiCommand::DeleteFastPath(id) => {
-            db::repository::delete_fast_path_pattern(db, *id)?;
+            db::repository::delete_tts_cleaning_rule(db, id)?;
+            tentaflow_core::tts::clean_cache::invalidate();
         }
 
         // --- Settings ---

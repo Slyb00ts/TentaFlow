@@ -318,7 +318,6 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
     restore_role_catalog_diacritics(&tx)?;
     seed_pii_rules(&tx)?;
     seed_flow_node_templates(&tx)?;
-    seed_tts_cleaning_rules(&tx)?;
     seed_prompts(&tx)?;
     seed_default_flows(&tx)?;
     seed_camera_analysis_flow(&tx)?;
@@ -1249,68 +1248,6 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
     }
 
     info!("Zaladowano szablony wezlow flow (upsert z params_schema)");
-    Ok(())
-}
-
-/// Seeduje domyslne reguly czyszczenia tekstu dla TTS (skroty polskie).
-fn seed_tts_cleaning_rules(conn: &Connection) -> Result<()> {
-    let abbreviations: &[(&str, &str, i64)] = &[
-        ("np.", "na przykład", 10),
-        ("m.in.", "między innymi", 11),
-        ("itd.", "i tak dalej", 12),
-        ("itp.", "i tym podobne", 13),
-        ("tzw.", "tak zwany", 14),
-        ("tzn.", "to znaczy", 15),
-        ("tj.", "to jest", 16),
-        ("dr.", "doktor", 17),
-        ("mgr.", "magister", 18),
-        ("inż.", "inżynier", 19),
-        ("prof.", "profesor", 20),
-        ("ul.", "ulica", 21),
-        ("al.", "aleja", 22),
-        ("pl.", "plac", 23),
-        ("os.", "osiedle", 24),
-        ("nr.", "numer", 25),
-        ("tel.", "telefon", 26),
-        ("godz.", "godzina", 27),
-        ("min.", "minut", 28),
-        ("sek.", "sekund", 29),
-        ("pkt.", "punkt", 30),
-        ("str.", "strona", 31),
-        ("r.", "roku", 32),
-        ("ok.", "około", 33),
-        ("wg.", "według", 34),
-        ("dot.", "dotyczący", 35),
-        ("ds.", "do spraw", 36),
-        ("ws.", "w sprawie", 37),
-        ("zł.", "złotych", 38),
-        ("tys.", "tysięcy", 39),
-    ];
-
-    let mut stmt = conn.prepare(
-        "INSERT OR IGNORE INTO tts_cleaning_rules (rule_type, pattern, replacement, language, priority) VALUES ('abbreviation', ?1, ?2, 'pl', ?3)",
-    )?;
-    for (pattern, replacement, priority) in abbreviations {
-        let affected = stmt.execute(rusqlite::params![pattern, replacement, priority])?;
-        if affected == 0 {
-            debug!("Regula TTS '{}' juz istnieje, pominieto", pattern);
-        }
-    }
-    drop(stmt);
-
-    // Konwersja martwego typu `voice_assignment` -> `phonetic`. Dashboard
-    // zapisywal reguly jako voice_assignment (niedokonczone "przypisanie glosu",
-    // nigdzie nie czytane) - przez co substytucja z dashboardu NIE dzialala.
-    // Konwersja sprawia ze te reguly zaczynaja substytuowac (intencja usera).
-    // Idempotentne - po pierwszym uruchomieniu brak wierszy voice_assignment.
-    let converted = conn.execute(
-        "UPDATE tts_cleaning_rules SET rule_type='phonetic' WHERE rule_type='voice_assignment'",
-        [],
-    )?;
-    if converted > 0 {
-        debug!("TTS: skonwertowano {converted} regul voice_assignment -> phonetic");
-    }
-
     Ok(())
 }
 

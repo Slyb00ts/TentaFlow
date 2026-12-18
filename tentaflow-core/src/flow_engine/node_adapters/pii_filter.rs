@@ -9,8 +9,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use futures::stream::{BoxStream, StreamExt};
-use regex::Regex;
-use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -21,9 +19,9 @@ use crate::flow_engine::envelope::{
 use crate::flow_engine::node_adapter::{
     ExecutionContext, NodeAdapter, PortSpec, StreamingNodeAdapter,
 };
+use crate::flow_engine::dispatchers::PiiRule;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-
-const REGEX_SIZE_LIMIT: usize = 1_000_000;
+use crate::text_rules::{self, CompiledRule, MatchMode};
 
 pub struct PiiFilterNodeAdapter;
 
@@ -83,41 +81,19 @@ impl NodeAdapter for PiiFilterNodeAdapter {
         // jest no-op (PII reguły są tekstowe, nie ma sensu próbować na audio
         // czy embeddings). Defensywnie passujemy envelope dalej.
         let mut out = (*input.envelope).clone();
-        let mut text = match out.payload {
+        let text = match out.payload {
             FlowValue::Text(ref t) => t.clone(),
             _ => return Ok(out),
         };
 
-        let rules = ctx.pii_rules.active_rules().await?;
-        let mut applied = 0u32;
-        for rule in &rules {
-            match RegexBuilder::new(&rule.pattern)
-                .size_limit(REGEX_SIZE_LIMIT)
-                .build()
-            {
-                Ok(re) => {
-                    let replaced = re.replace_all(&text, rule.replacement.as_str());
-                    if let std::borrow::Cow::Owned(new_text) = replaced {
-                        text = new_text;
-                        applied += 1;
-                        debug!(
-                            rule_name = %rule.name,
-                            category = %rule.category,
-                            "pii_filter: zastosowano regule"
-                        );
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        rule_id = rule.id,
-                        rule_name = %rule.name,
-                        pattern = %rule.pattern,
-                        error = %e,
-                        "pii_filter: niepoprawny regex"
-                    );
-                }
-            }
+        let rules = compile_rules(ctx.pii_rules.active_rules().await?);
+        let segments = text_rules::rewrite(&rules, &text);
+        let hits = text_rules::hit_counts(&segments);
+        for (rule_id, count) in &hits {
+            debug!(rule_id = %rule_id, count, "pii_filter: zastosowano regule");
         }
+        let applied = hits.len() as u32;
+        let text = text_rules::join(&segments);
 
         // Aktualizujemy też ostatnią User message w context.messages, żeby
         // kolejne LLM nody widziały już przefiltrowany input.
@@ -191,26 +167,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
         // Pobieramy reguły raz na start streamu - adaptacja do per-chunk
         // gdyby admin zmienił reguły mid-stream nie ma sensu (klient
         // dostaje spójny snapshot reguł dla całego response).
-        let raw_rules = ctx.pii_rules.active_rules().await?;
-        let compiled: Vec<(String, Regex, String)> = raw_rules
-            .into_iter()
-            .filter_map(|r| {
-                match RegexBuilder::new(&r.pattern)
-                    .size_limit(REGEX_SIZE_LIMIT)
-                    .build()
-                {
-                    Ok(re) => Some((r.name, re, r.replacement)),
-                    Err(e) => {
-                        warn!(
-                            rule = %r.name,
-                            error = %e,
-                            "pii_filter streaming: niepoprawny regex - skip"
-                        );
-                        None
-                    }
-                }
-            })
-            .collect();
+        let compiled = compile_rules(ctx.pii_rules.active_rules().await?);
 
         let stream = futures::stream::unfold(
             (
@@ -369,16 +326,29 @@ struct ChoiceBuffers {
     reasoning: String,
 }
 
-fn apply_rules_to_text(text: &str, compiled: &[(String, Regex, String)]) -> String {
-    let mut out = text.to_string();
-    for (name, re, replacement) in compiled {
-        let replaced = re.replace_all(&out, replacement.as_str());
-        if let std::borrow::Cow::Owned(new_text) = replaced {
-            out = new_text;
-            debug!(rule = %name, "pii_filter streaming: applied");
-        }
-    }
-    out
+/// PII rules are regular expressions; one that does not compile is skipped,
+/// the others still mask.
+fn compile_rules(rules: Vec<PiiRule>) -> Vec<CompiledRule> {
+    rules
+        .into_iter()
+        .filter_map(|rule| {
+            CompiledRule::compile(
+                rule.id.clone(),
+                &rule.pattern,
+                &rule.replacement,
+                MatchMode::Regex,
+                false,
+            )
+            .map_err(|error| {
+                warn!(rule = %rule.name, %error, "pii_filter: niepoprawny regex - skip");
+            })
+            .ok()
+        })
+        .collect()
+}
+
+fn apply_rules_to_text(text: &str, compiled: &[CompiledRule]) -> String {
+    text_rules::apply(compiled, text)
 }
 
 #[cfg(test)]

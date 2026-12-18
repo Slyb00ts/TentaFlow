@@ -50,7 +50,7 @@ auto Retrying(bool idempotent, F call) -> decltype(call()) {
         try {
             return call();
         } catch (const tentabus::Error& e) {
-            long ms = tentabus::RetryDelayMs(e.http_status, e.retry_after_s, attempt, idempotent);
+            long ms = tentabus::RetryDelayMs(e.http_status, e.code, e.retry_after_s, attempt, idempotent);
             if (ms < 0) throw;
             std::cerr << "RETRY status=" << e.http_status << " wait_ms=" << ms << "\n";
             std::this_thread::sleep_for(std::chrono::milliseconds(ms));
@@ -73,14 +73,60 @@ int Publish(tentabus::Client& c, const tentabus::Target& t, const std::string& t
                     std::to_string(i) + ",\"text\":\"" + kText + "\"}";
         recs.push_back(std::move(r));
     }
-    try {
-        auto res = Retrying(false, [&] { return c.publish(t, recs, std::getenv("TENTABUS_CREATE") != nullptr); });
-        std::cout << "PUBLISHED " << res.published << "\n";
-        return 0;
-    } catch (const tentabus::Error& e) {
-        PrintError(e);
-        return 1;
+    // 429/503 repeat the call. A 500 bus_partially_published is never repeated
+    // whole: stored records, records sent to the topic's DLQ and records the
+    // topic's idempotency key dropped as duplicates (another partition leader
+    // may not know their key) are not sent again; only the records no node
+    // stored are, when the cause allows a
+    // retry. Uncertain records are not sent again: they may or may not be
+    // stored, sending them again may store them twice (the topic's idempotency
+    // key does not cover them), so they are left to the caller.
+    const bool create = std::getenv("TENTABUS_CREATE") != nullptr;
+    uint32_t stored = 0;
+    size_t uncertain = 0;
+    size_t diverted = 0;
+    size_t duplicates = 0;
+    for (int attempt = 0;; attempt++) {
+        try {
+            stored += c.publish(t, recs, create).published;
+            break;
+        } catch (const tentabus::Error& e) {
+            auto partial = tentabus::ParsePartialPublish(e, recs.size());
+            long ms = partial ? tentabus::RetryDelayMs(partial->cause_status, partial->cause, -1, attempt, false)
+                              : tentabus::RetryDelayMs(e.http_status, e.code, e.retry_after_s, attempt, false);
+            if (partial) {
+                std::vector<tentabus::Record> resend;
+                for (size_t i = 0; i < recs.size(); i++) {
+                    if (partial->fates[i] == tentabus::RecordFate::Stored) stored++;
+                    if (partial->fates[i] == tentabus::RecordFate::Uncertain) uncertain++;
+                    if (partial->fates[i] == tentabus::RecordFate::Diverted) diverted++;
+                    if (partial->fates[i] == tentabus::RecordFate::Duplicate) duplicates++;
+                    if (partial->fates[i] == tentabus::RecordFate::NotStored) resend.push_back(recs[i]);
+                }
+                std::cerr << "PARTIAL stored=" << stored << " resend=" << resend.size()
+                          << " dlq=" << diverted << " duplicate=" << duplicates
+                          << " uncertain=" << uncertain
+                          << " cause=" << partial->cause << "\n";
+                recs = std::move(resend);
+                if (recs.empty()) break;
+            }
+            if (ms < 0) {
+                PrintError(e);
+                return 1;
+            }
+            std::cerr << "RETRY status=" << (partial ? partial->cause_status : e.http_status)
+                      << " wait_ms=" << ms << "\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
     }
+    std::cout << "PUBLISHED " << stored << "\n";
+    if (diverted) std::cout << "DLQ " << diverted << "\n";
+    if (duplicates) std::cout << "DUPLICATE " << duplicates << "\n";
+    if (uncertain) {  // the caller decides: check them, or send them again and accept duplicates
+        std::cout << "UNCERTAIN " << uncertain << "\n";
+        return 5;
+    }
+    return 0;
 }
 
 void PrintCommitted(const std::vector<tentabus::PartitionOffset>& offsets) {

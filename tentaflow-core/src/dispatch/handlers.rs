@@ -12,7 +12,6 @@ use tentaflow_protocol::{
     DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary,
     MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, PromptDetail,
     PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
-    TtsRule,
 };
 
 use super::HandlerContext;
@@ -65,7 +64,7 @@ fn uuid_to_user_id_bytes(id: &str) -> Result<[u8; 16], ProtocolError> {
 /// §2.5 - the actor behind a dashboard binary-protocol call: the authenticated
 /// session user. A non-session caller (node-to-node, unauthenticated) has no
 /// user, and reporting the system is the honest answer rather than inventing one.
-fn handler_actor(ctx: &HandlerContext) -> crate::flow_engine::dispatcher::FlowActor {
+pub(super) fn handler_actor(ctx: &HandlerContext) -> crate::flow_engine::dispatcher::FlowActor {
     match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => {
             crate::flow_engine::dispatcher::FlowActor::user(user_id_to_uuid(user_id))
@@ -4502,151 +4501,6 @@ pub fn voice_profile_list(
     })
 }
 
-// =============================================================================
-// TTS / PII / FastPath rules
-// =============================================================================
-
-#[handler(variant = "TtsRuleListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn tts_rule_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rules = repository::list_tts_cleaning_rules(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<TtsRule> = rules
-        .into_iter()
-        .map(|r| TtsRule {
-            id: r.id.to_string(),
-            pattern: r.pattern,
-            voice_id: r.replacement.unwrap_or_default(),
-            priority: r.priority as i32,
-        })
-        .collect();
-    Ok(MessageBody::TtsRuleListResponse { rules: summaries })
-}
-
-#[handler(variant = "TtsRuleCreateRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub fn tts_rule_create(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let payload = match req {
-        MessageBody::TtsRuleCreateRequest(p) => p,
-        _ => return Err(ProtocolError::bad_request("expected TtsRuleCreateRequest")),
-    };
-
-    // Reguly z dashboardu to SUBSTYTUCJA tekstu pod TTS (pattern -> zamiennik),
-    // typ `phonetic` (String::replace w clean_cache). Pole `voice_id` w
-    // protokole TtsRule niesie tekst zamiennika (historyczna nazwa - UI pokazuje
-    // "zamiennik"). Wczesniej tworzylo martwy `voice_assignment` ktory nigdzie
-    // nie byl czytany ani stosowany.
-    let rule_id = repository::create_tts_cleaning_rule(
-        &ctx.state.db,
-        "phonetic",
-        &payload.pattern,
-        Some(&payload.voice_id),
-        "pl",
-        payload.priority as i64,
-    )
-    .map_err(db_err)?;
-
-    crate::tts::clean_cache::refresh(&ctx.state.db);
-
-    Ok(MessageBody::TtsRuleCreateResponse {
-        rule_id: rule_id.to_string(),
-    })
-}
-
-#[handler(variant = "TtsRuleDeleteRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub fn tts_rule_delete(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rule_id_str = match req {
-        MessageBody::TtsRuleDeleteRequest { rule_id } => rule_id,
-        _ => return Err(ProtocolError::bad_request("expected TtsRuleDeleteRequest")),
-    };
-    let rule_id: i64 = rule_id_str
-        .parse()
-        .map_err(|_| ProtocolError::bad_request("rule_id must be integer"))?;
-    repository::delete_tts_cleaning_rule(&ctx.state.db, rule_id).map_err(db_err)?;
-    crate::tts::clean_cache::refresh(&ctx.state.db);
-    Ok(MessageBody::TtsRuleDeleteResponse { deleted: true })
-}
-
-/// Podglad TTS: syntezuje `text` (po czyszczeniu/substytucji w `synthesize_speech`)
-/// na audio i zwraca bajty, zeby admin uslyszal jak regula wyjdzie. Binary CBOR.
-#[handler(variant = "TtsPreviewRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub async fn tts_preview(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let (text, model, voice) = match req {
-        MessageBody::TtsPreviewRequest { text, model, voice } => {
-            (text.clone(), model.clone(), voice.clone())
-        }
-        _ => return Err(ProtocolError::bad_request("expected TtsPreviewRequest")),
-    };
-    if text.trim().is_empty() {
-        return Err(ProtocolError::bad_request("text wymagany"));
-    }
-    let tts_req = crate::api::openai::types::TTSRequest {
-        model,
-        input: text,
-        voice,
-        response_format: Some("wav".to_string()),
-        speed: None,
-        language: None,
-    };
-    let result = ctx
-        .state
-        .router
-        .synthesize_speech(
-            &tts_req,
-            None,
-            // §2.5 - a voice preview in Settings is an admin action, not chat.
-            crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
-            handler_actor(ctx),
-        )
-        .await
-        .map_err(|e| ProtocolError::internal(format!("tts preview: {e}")))?;
-    Ok(MessageBody::TtsPreviewResponse {
-        bytes: result.response.bytes,
-        format: result.response.format,
-    })
-}
-
-#[handler(variant = "PiiRuleListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn pii_rule_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rules =
-        repository::list_pii_rules(&ctx.state.db, crate::services::org::DEFAULT_ORG_ID, 0, 1000)
-            .map_err(db_err)?;
-    let summaries: Vec<tentaflow_protocol::PiiRule> = rules
-        .into_iter()
-        .map(|r| tentaflow_protocol::PiiRule {
-            id: r.id,
-            kind: r.category,
-            regex: r.pattern,
-            action: r.replacement,
-        })
-        .collect();
-    Ok(MessageBody::PiiRuleBody(
-        tentaflow_protocol::PiiRulePayload::ListResponse { rules: summaries },
-    ))
-}
-
 /// Vision inference: face detection / pose / emotion. Caller dostaje
 /// `service_name` z deploy handler runtime=embedded i przekazuje obrazek
 /// jako encoded JPEG/PNG/WEBP albo raw RGB. Wynik to inner-enum
@@ -4800,28 +4654,6 @@ pub async fn rerank(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     Ok(MessageBody::RerankBody(
         tentaflow_protocol::RerankExchange::Response(result),
     ))
-}
-
-#[handler(variant = "FastPathListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn fast_path_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let patterns = repository::list_fast_path_patterns(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<tentaflow_protocol::FastPathPattern> = patterns
-        .into_iter()
-        .map(|p| tentaflow_protocol::FastPathPattern {
-            id: p.id.to_string(),
-            pattern: p.pattern,
-            response: p.result_json,
-            priority: p.priority as i32,
-        })
-        .collect();
-    Ok(MessageBody::FastPathListResponse {
-        patterns: summaries,
-    })
 }
 
 // SubscribeResumeRequest jest streaming handlerem (patrz stream_handlers.rs).

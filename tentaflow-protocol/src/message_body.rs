@@ -899,6 +899,10 @@ pub enum FlowInvokeChunk {
         sample_rate: Option<u32>,
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
+        /// The answer text this chunk speaks, raw (before TTS cleaning), so
+        /// the client highlights what is actually being said.
+        #[serde(default)]
+        text: Option<String>,
     },
     Image {
         mime: String,
@@ -4131,36 +4135,6 @@ pub struct VoiceProfileSummary {
 }
 
 // =============================================================================
-// TTS rules - text→speech routing rules (migration-map #316-#319)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct TtsRule {
-    pub id: String,
-    /// Wzorzec do dopasowania w tekscie (substring).
-    pub pattern: String,
-    /// Tekst zamiennika - `pattern` zamieniany na to przed TTS. Historyczna
-    /// nazwa pola (`voice_id`); funkcjonalnie to ZAMIENNIK substytucji TTS, nie
-    /// glos. UI pokazuje jako "Zamiennik".
-    pub voice_id: String,
-    pub priority: i32,
-}
-
-// =============================================================================
-// PII rules - personally-identifiable-info redaction (migration-map #239-#242)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct PiiRule {
-    pub id: String,
-    /// "email" | "phone" | "ssn" | "credit-card" | "custom".
-    pub kind: String,
-    pub regex: String,
-    /// "redact" | "hash" | "tokenize".
-    pub action: String,
-}
-
-// =============================================================================
 // Teams-bot wake words - slowa aktywujace odpowiedz bota
 // =============================================================================
 
@@ -4179,18 +4153,6 @@ pub enum WakeWordOp {
     Create { word: String },
     Toggle { id: i64, enabled: bool },
     Delete { id: i64 },
-}
-
-// =============================================================================
-// Fast-path patterns - bypass routing for known prompts (migration-map #61-#64)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct FastPathPattern {
-    pub id: String,
-    pub pattern: String,
-    pub response: String,
-    pub priority: i32,
 }
 
 // =============================================================================
@@ -8432,43 +8394,8 @@ pub enum MessageBody {
         profiles: Vec<VoiceProfileSummary>,
     },
 
-    // ---- TTS rules (R-LIST + W-CREATE/UPDATE/DELETE) ----
-    TtsRuleListRequest,
-    TtsRuleListResponse {
-        rules: Vec<TtsRule>,
-    },
-    TtsRuleCreateRequest(TtsRule),
-    TtsRuleCreateResponse {
-        rule_id: String,
-    },
-    TtsRuleDeleteRequest {
-        rule_id: String,
-    },
-    TtsRuleDeleteResponse {
-        deleted: bool,
-    },
-    // Podglad TTS - synteza tekstu (po czyszczeniu/substytucji) do audio,
-    // zeby admin uslyszal jak regula wyjdzie. Binary CBOR (jak cala reszta).
-    TtsPreviewRequest {
-        text: String,
-        model: String,
-        voice: String,
-    },
-    TtsPreviewResponse {
-        #[serde(with = "serde_bytes")]
-        bytes: Vec<u8>,
-        format: String,
-    },
-
-    // ---- PII rules (spakowane w inner enum) ----
-    // Wzorem ProfilingBody i VisionBody.
-    PiiRuleBody(crate::pii::PiiRulePayload),
-
-    // ---- Fast-path patterns ----
-    FastPathListRequest,
-    FastPathListResponse {
-        patterns: Vec<FastPathPattern>,
-    },
+    // ---- Rules screen: STT corrections, TTS reading rules, PII masking ----
+    RulesBody(crate::text_rules::RulesPayload),
 
     // ---- Models (R-ONE + W-ACTION) ----
     ModelDetailRequest {
@@ -8758,8 +8685,7 @@ pub enum MessageBody {
     ProfilingBody(crate::profiling::ProfilingPayload),
 
     // ---- Vision inference (single-slot, req+res w inner enum) ----
-    // Slot odzyskany przez konsolidacje PiiRuleListRequest/Response do
-    // PiiRuleBody. Patrz ProfilingBody jako wzor inner-enum pack.
+    // Patrz ProfilingBody jako wzor inner-enum pack.
     VisionBody(crate::vision::VisionInferPayload),
 
     // ---- Rerank inference (single-slot, req+res w inner enum) ----

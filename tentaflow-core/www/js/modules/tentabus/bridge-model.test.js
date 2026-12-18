@@ -128,3 +128,26 @@ test('a journal route with confirmed full content is named apart from a masked o
   assert.equal(M.journalContentMode(route({ content_mode: 'content_masked', store_full_content_topic: 'orders' })), 'content_full');
   assert.equal(M.journalContentMode(route({ content_mode: 'metadata' })), 'metadata');
 });
+
+// ---------------------------------------------------------------------------
+// A password on its way to the other nodes
+// ---------------------------------------------------------------------------
+
+test('a node whose password has not arrived yet waits for it instead of reporting a refusal', () => {
+  const [a, b, quiet] = M.nodeRows([
+    { nodeId: 'a', nodeLabel: 'A', state: 'running', sinceMs: 1, tsMs: 2 },
+    { nodeId: 'b', nodeLabel: 'B', state: 'idle', detailCode: 'secret_awaited', detail: 'secret=password', sinceMs: 1, tsMs: 2 },
+    { nodeId: 'c', nodeLabel: 'C', state: 'idle', sinceMs: 1, tsMs: 2 },
+  ]);
+  assert.equal(a.state, 'running');
+  assert.equal(b.state, 'waiting_for_secret');
+  assert.equal(M.stateLabel(b.state), 'Czeka na sekret');
+  assert.equal(M.stateTone(b.state), 'warn');
+  assert.equal(b.detail, 'Sekret „hasło” jeszcze nie dotarł na ten node. Sekrety docierają na pozostałe nody chwilę po mostku.');
+  assert.equal(M.isProblem(b), false);
+  assert.equal(quiet.state, 'idle');
+  // The list row of a bridge that no node can start yet reads the same; a refusal stays a refusal.
+  assert.equal(M.rowAsShown(bridge({ state: 'idle', stateDetailCode: 'secret_awaited' })).state, 'waiting_for_secret');
+  const refused = bridge({ state: 'access_refused', stateDetailCode: 'secret_missing' });
+  assert.equal(M.rowAsShown(refused), refused);
+});

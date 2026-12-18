@@ -145,6 +145,32 @@ impl OffsetIndex {
         Ok(())
     }
 
+    /// Makes every entry appended so far durable: the index of a segment
+    /// being sealed (`roll`), which a later open trusts to say where the
+    /// segment ends.
+    pub(crate) fn sync(&self) -> Result<()> {
+        self.file
+            .sync_data()
+            .map_err(|e| BusError::io(&self.path, e))
+    }
+
+    /// Replaces every entry with `entries`, in one write, and syncs the
+    /// file: the index of a sealed segment rebuilt from its log
+    /// (`Partition::open`).
+    pub(crate) fn rebuild(&mut self, entries: Vec<OffsetEntry>) -> Result<()> {
+        self.reset()?;
+        let mut bytes = Vec::with_capacity(entries.len() * OffsetEntry::ENCODED_LEN);
+        for entry in &entries {
+            bytes.extend_from_slice(&entry.encode());
+        }
+        self.file
+            .write_all(&bytes)
+            .and_then(|()| self.file.sync_data())
+            .map_err(|e| BusError::io(&self.path, e))?;
+        *self.entries.write() = entries;
+        Ok(())
+    }
+
     /// Drops all entries and truncates the backing file to empty. Used when
     /// recovering the active segment: M0 re-scans that segment's log file
     /// from byte 0 (bounded by `max_segment_bytes`/`max_batches`, so this is
@@ -252,6 +278,35 @@ impl TimeIndex {
         Ok(())
     }
 
+    /// See `OffsetIndex::sync`.
+    pub(crate) fn sync(&self) -> Result<()> {
+        self.file
+            .sync_data()
+            .map_err(|e| BusError::io(&self.path, e))
+    }
+
+    /// See `OffsetIndex::rebuild`. Keeps only entries whose timestamps
+    /// strictly increase, as `append` does.
+    pub(crate) fn rebuild(&mut self, entries: impl IntoIterator<Item = TimeEntry>) -> Result<()> {
+        let mut kept: Vec<TimeEntry> = Vec::new();
+        for entry in entries {
+            if kept.last().is_none_or(|last| entry.ts_ms > last.ts_ms) {
+                kept.push(entry);
+            }
+        }
+        self.reset()?;
+        let mut bytes = Vec::with_capacity(kept.len() * TimeEntry::ENCODED_LEN);
+        for entry in &kept {
+            bytes.extend_from_slice(&entry.encode());
+        }
+        self.file
+            .write_all(&bytes)
+            .and_then(|()| self.file.sync_data())
+            .map_err(|e| BusError::io(&self.path, e))?;
+        *self.entries.write() = kept;
+        Ok(())
+    }
+
     /// See `OffsetIndex::reset` - same rebuild-from-scratch recovery strategy.
     pub fn reset(&mut self) -> Result<()> {
         self.entries.write().clear();
@@ -293,6 +348,25 @@ impl TimeIndex {
     pub fn shared(&self) -> SharedEntries<TimeEntry> {
         Arc::clone(&self.entries)
     }
+}
+
+/// Writes `entries` as a complete `.oidx` file at `path` and fsyncs it: the
+/// index of a rewritten segment, which must be durable before the rewrite's
+/// commit point (`segment::install_rewrite`).
+pub(crate) fn write_offset_index(path: &Path, entries: &[OffsetEntry]) -> Result<()> {
+    let mut bytes = Vec::with_capacity(entries.len() * OffsetEntry::ENCODED_LEN);
+    for entry in entries {
+        bytes.extend_from_slice(&entry.encode());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| BusError::io(path, e))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| BusError::io(path, e))
 }
 
 /// Binary search a locked/borrowed slice for the last entry at or before

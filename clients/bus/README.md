@@ -17,6 +17,9 @@ registry schemas; the key needs a `bus_schema_registry` read+write scope),
 
 `test/fake_node.py` is an in-memory stand-in that follows the documented route
 behaviour; it only smoke-tests the script and the clients, it is not the node.
+`test/partial_publish.sh` runs every example's publish loop against it on a
+publish answered 500 `bus_partially_published`: only the records no node stored
+are sent again, and uncertain ones are left to the caller (no node needed).
 
 ## Wire notes
 
@@ -56,6 +59,32 @@ key sends too many requests, and the cluster answers 503 (with `Retry-After`)
 while a partition has no leader. The libraries expose `Retry-After` in the
 error (`retry_after`); the examples wait that long (1 s when absent, at most
 30 s per wait) and retry up to 5 times on 429 and 503, and on 504 for a commit
-(a commit is idempotent). Publishing is not retried after a 504 without an
-idempotency key. See `docs/BUS_REST_INTEGRACJA.md` (Polish) for the full
-contract.
+(a commit is idempotent). Publishing is not retried after a 504: its outcome is
+unknown, and a repeat may store the records twice even on a topic with an
+idempotency key.
+
+A publish can fail after part of it was stored: some partitions stored their
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node then
+answers 500 `bus_partially_published` without `Retry-After`, and the retry
+policies never repeat it. Each library reads the error into one fate per record
+sent (stored, not stored, uncertain, diverted to the DLQ, duplicate) from
+`error.record_states`, and the examples send again only the records no node
+stored, when `error.cause_status` is 429 or 503. A record in the DLQ is never
+sent again (that would write a second copy; the examples print `DLQ n`), and
+neither is a duplicate: its key is already stored or an earlier record of the
+call carries it, and a resend can reach a partition leader whose dedup store
+lacks the key and store it twice (the examples print `DUPLICATE n`). A library
+of an earlier release reads `duplicate` as uncertain and does not send it
+again either. Uncertain records are left to the caller: sending them again may store them
+twice, and the topic's idempotency key does not cover them. See
+`docs/BUS_REST_INTEGRACJA.md` (Polish) for the full contract.
+
+The retry helper of earlier releases, which goes by the status alone, is kept
+for compatibility and marked deprecated (in C it keeps its old name
+`tb_retry_delay_ms`; the form that takes the error code is
+`tb_error_retry_delay_ms`).
+
+`test/partial_publish.sh` runs every example against `test/fake_node.py`,
+which replays the answers in `test/answers` recorded from a node by
+`tentaflow-core`'s REST tests.

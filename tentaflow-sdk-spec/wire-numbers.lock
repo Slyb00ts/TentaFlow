@@ -1543,6 +1543,7 @@ WebResearchInput.ReadSearchResults.read_limit = 3
 WebResearchInput.ReadSearchResults.max_chars_per_page = 4
 WebResearchInput.ReadSearchResults.provider = 5
 WebResearchInput.ReadSearchResults.mode = 6
+WebResearchInput.ReadSearchResults.question = 7
 
 SyncVisibilityScope.Private = 0
 SyncVisibilityScope.Own = 1

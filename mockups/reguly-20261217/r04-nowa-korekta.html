@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Reguły · Nowa korekta (R04)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/reguly.css?v=1">
+</head>
+<body>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">R04</span><h2>Nowa korekta STT</h2>
+    <div class="desc">Okno otwarte z testera po zaznaczeniu „ołmiks”: pole „Usłyszane” jest już wypełnione, a podgląd od razu pokazuje, jak zmieni się ostatnia transkrypcja.</div>
+  </div>
+  <div class="screen-frame">
+    <div class="app">
+      <aside class="sidebar"></aside>
+      <main class="main">
+        <div class="rg-head">
+          <div>
+            <h1>Reguły</h1>
+            <div class="sub">Jak system słyszy i wymawia tekst oraz co ukrywa przed modelem</div>
+          </div>
+        </div>
+
+        <div class="rg-pipe" aria-label="Gdzie działają reguły">
+          <span class="step"><svg class="icon"><use href="#i-mic"/></svg>Mikrofon</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step">STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule on"><svg class="icon"><use href="#i-wand"/></svg>Korekty STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-shield"/></svg>Filtr PII (blok flow)</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-bot"/></svg>Model</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-text"/></svg>Czyszczenie TTS</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-speaker"/></svg>Głos</span>
+        </div>
+
+        <div class="tabs-bar">
+          <button class="tab active"><svg class="icon"><use href="#i-mic"/></svg>Rozpoznawanie mowy (STT)<span class="count">6</span></button>
+          <button class="tab"><svg class="icon"><use href="#i-speaker"/></svg>Synteza mowy (TTS)<span class="count">30</span></button>
+          <button class="tab"><svg class="icon"><use href="#i-shield"/></svg>Dane osobowe (PII)<span class="count">6</span></button>
+        </div>
+
+        <div class="rg-grid">
+          <div>
+            <div class="tf-toolbar">
+              <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input placeholder="Szukaj w korektach"></div>
+              <select class="select"><option>Wszystkie języki</option><option>Polski</option><option>Angielski</option></select>
+              <select class="select"><option>Aktywne i wyłączone</option><option>Tylko aktywne</option><option>Tylko wyłączone</option></select>
+              <span class="tf-toolbar-spacer"></span>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-plus"/></svg>Dodaj korektę</button>
+            </div>
+            <div class="rg-card">
+              <table class="tf-table">
+                <thead><tr><th>Usłyszane → poprawne</th><th>Dopasowanie</th><th>Język</th><th>Ostatnio użyta</th><th>Aktywna</th><th></th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><div class="from-to"><code>tenta flow</code><svg class="icon"><use href="#i-arrow"/></svg><code>TentaFlow</code></div><div class="cell-sub">nazwa produktu</div></td>
+                    <td><span class="chip">całe słowa</span></td><td>pl</td>
+                    <td><div class="cell-title">2 min temu</div><div class="cell-sub">48 razy w 7 dni</div></td>
+                    <td class="state"><span class="toggle on"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                  <tr>
+                    <td><div class="from-to"><code>dżarwis</code><svg class="icon"><use href="#i-arrow"/></svg><code>Jarvis</code></div><div class="cell-sub">imię asystenta</div></td>
+                    <td><span class="chip">całe słowa</span></td><td>pl</td>
+                    <td><div class="cell-title">2 min temu</div><div class="cell-sub">31 razy w 7 dni</div></td>
+                    <td class="state"><span class="toggle on"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                  <tr>
+                    <td><div class="from-to"><code>med gemma</code><svg class="icon"><use href="#i-arrow"/></svg><code>MedGemma</code></div><div class="cell-sub">nazwa modelu</div></td>
+                    <td><span class="chip">całe słowa</span></td><td>pl</td>
+                    <td><div class="cell-title">wczoraj</div><div class="cell-sub">5 razy w 7 dni</div></td>
+                    <td class="state"><span class="toggle on"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                  <tr>
+                    <td><div class="from-to"><code>(\d+) procent</code><svg class="icon"><use href="#i-arrow"/></svg><code>$1%</code></div><div class="cell-sub">liczby z procentem</div></td>
+                    <td><span class="chip accent">wyrażenie regularne</span></td><td>pl</td>
+                    <td><div class="cell-title">3 dni temu</div><div class="cell-sub">12 razy w 7 dni</div></td>
+                    <td class="state"><span class="toggle on"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                  <tr>
+                    <td><div class="from-to"><code>pe es el</code><svg class="icon"><use href="#i-arrow"/></svg><code>PESEL</code></div><div class="cell-sub">literowany skrót</div></td>
+                    <td><span class="chip">całe słowa</span></td><td>pl</td>
+                    <td><div class="cell-title">nigdy</div><div class="cell-sub">-</div></td>
+                    <td class="state"><span class="toggle on"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                  <tr class="off">
+                    <td><div class="from-to"><code>o em el iks</code><svg class="icon"><use href="#i-arrow"/></svg><code>oMLX</code></div><div class="cell-sub">wyłączona na próbę</div></td>
+                    <td><span class="chip">całe słowa</span></td><td>pl</td>
+                    <td><div class="cell-title">nigdy</div><div class="cell-sub">-</div></td>
+                    <td class="state"><span class="toggle"></span></td>
+                    <td class="actions"><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="rg-footer"><span><b>6</b> korekt</span><span><b>5</b> aktywnych</span><span>Działają w każdej transkrypcji: chat głosowy, flow, Meeting Bot i <span class="tok">/v1/audio/transcriptions</span></span></div>
+            </div>
+          </div>
+
+          <aside class="rg-tester">
+            <div class="section-card">
+              <h3><svg class="icon"><use href="#i-mic"/></svg>Sprawdź rozpoznawanie</h3>
+              <div class="rg-row">
+                <select class="select"><option>tentaforge-whisper-large-v3-turbo</option><option>whisper-large-v3 (MLX)</option></select>
+                <select class="select" style="flex:0 0 110px"><option>Polski</option><option>Angielski</option><option>Auto</option></select>
+              </div>
+              <div class="wave">
+                <i style="height:8px"></i><i style="height:16px"></i><i style="height:26px"></i><i style="height:14px"></i><i style="height:30px"></i><i style="height:22px"></i><i style="height:12px"></i><i style="height:28px"></i><i style="height:18px"></i><i style="height:9px"></i><i style="height:24px"></i><i style="height:15px"></i><i style="height:6px"></i>
+              </div>
+              <button class="mic-big rec" title="Zatrzymaj nagrywanie"><svg class="icon"><use href="#i-stop"/></svg></button>
+              <div class="mic-hint">Nagrywanie 0:04 - kliknij, żeby zakończyć. <a href="#">lub wgraj plik audio</a></div>
+
+              <div class="out-block">
+                <div class="lbl">Rozpoznano (surowo)</div>
+                <div class="txt">Otwórz w tenta flow czat z dżarwis i włącz <mark class="sel">ołmiks</mark> na macu</div>
+                <div class="sel-bar">Zaznaczono „ołmiks”<button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Dodaj korektę</button></div>
+              </div>
+              <div class="out-block final">
+                <div class="lbl"><svg class="icon icon-sm"><use href="#i-wand"/></svg>Po korektach (to dostaje model)</div>
+                <div class="txt">Otwórz w <del class="d">tenta flow</del><ins class="i">TentaFlow</ins> czat z <del class="d">dżarwis</del><ins class="i">Jarvis</ins> i włącz ołmiks na macu</div>
+                <div class="hits"><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>tenta flow → TentaFlow</span><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>dżarwis → Jarvis</span></div>
+                <div class="meta-line"><span>Nagranie 4,1 s</span><span>STT 0,42 s</span><span>Korekty 0,1 ms</span></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+        <div class="rg-backdrop">
+          <div class="window">
+            <div class="window-head" style="display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid var(--border)">
+              <div class="window-title"><svg class="icon"><use href="#i-wand"/></svg>Nowa korekta rozpoznawania mowy</div>
+              <button class="window-close" style="margin-left:auto"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="window-body">
+              <div class="grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label>Usłyszane</label><input class="input" value="ołmiks"><span class="hint">Tak, jak zapisał to STT</span></div>
+                <div class="field"><label>Poprawne</label><input class="input" value="oMLX"><span class="hint">Tak ma trafić do modelu</span></div>
+              </div>
+              <div class="field"><label>Dopasowanie</label>
+                <div class="radio-cards">
+                  <div class="radio-card on"><b>Całe słowa</b><span>„ołmiks” tak, „ołmiksy” nie</span></div>
+                  <div class="radio-card"><b>Fragment</b><span>także wewnątrz słowa</span></div>
+                  <div class="radio-card"><b>Wyrażenie regularne</b><span>grupy jako $1, $2</span></div>
+                </div>
+              </div>
+              <div class="check-row"><span class="toggle on"></span>Bez rozróżniania wielkości liter</div>
+              <div class="grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label>Język</label><select class="select"><option>Polski</option><option>Wszystkie</option></select></div>
+                <div class="field"><label>Opis (opcjonalnie)</label><input class="input" value="nazwa silnika"></div>
+              </div>
+              <div class="out-block final">
+                <div class="lbl"><svg class="icon icon-sm"><use href="#i-wand"/></svg>Podgląd na ostatnim nagraniu</div>
+                <div class="txt">Otwórz w TentaFlow czat z Jarvis i włącz <del class="d">ołmiks</del><ins class="i">oMLX</ins> na macu</div>
+              </div>
+            </div>
+            <div class="window-foot">
+              <button class="btn btn-ghost">Anuluj</button>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-check"/></svg>Zapisz korektę</button>
+            </div>
+          </div>
+        </div>
+    </div>
+  </div>
+</section>
+<script src="shared/shell.js?v=1"></script>
+</body>
+</html>

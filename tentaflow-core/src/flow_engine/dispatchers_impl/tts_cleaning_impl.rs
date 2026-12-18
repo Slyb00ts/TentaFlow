@@ -22,12 +22,14 @@ impl TtsCleaningStoreImpl {
 
 #[async_trait]
 impl TtsCleaningStore for TtsCleaningStoreImpl {
-    async fn clean(&self, text: &str) -> Result<String> {
+    async fn clean(&self, text: &str, language: Option<&str>) -> Result<String> {
         let db = self.db.clone();
         let owned = text.to_string();
-        let cleaned =
-            tokio::task::spawn_blocking(move || crate::tts::clean_cache::clean(&owned, &db))
-                .await?;
+        let language = language.map(str::to_string);
+        let cleaned = tokio::task::spawn_blocking(move || {
+            crate::tts::clean_cache::clean(&owned, language.as_deref(), &db)
+        })
+        .await?;
         Ok(cleaned)
     }
 }

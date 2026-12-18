@@ -51,6 +51,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::ApiKey
             | CoreSyncResourceKind::ResourcePermission
             | CoreSyncResourceKind::PiiRule
+            | CoreSyncResourceKind::SttCorrection
+            | CoreSyncResourceKind::TtsReadingRule
             | CoreSyncResourceKind::ComplianceDataCategory
             | CoreSyncResourceKind::ComplianceProcessingActivity
             | CoreSyncResourceKind::ComplianceLegalBasis
@@ -294,6 +296,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::ResourcePermission => apply_resource_permission(&tx, operation)?,
         CoreSyncResourceKind::FlowVersion => apply_flow_version(&tx, operation)?,
         CoreSyncResourceKind::PiiRule => apply_pii_rule(&tx, operation)?,
+        CoreSyncResourceKind::SttCorrection => apply_stt_correction(&tx, operation)?,
+        CoreSyncResourceKind::TtsReadingRule => apply_tts_reading_rule(&tx, operation)?,
         CoreSyncResourceKind::ComplianceDataCategory => {
             apply_compliance_data_category(&tx, operation)?
         }
@@ -442,6 +446,14 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         )
     {
         crate::sla::bump_generation();
+    }
+    // Speech rules are compiled once and kept in memory; a replicated change
+    // drops that copy, as a local save does.
+    if rows > 0 && descriptor.kind == CoreSyncResourceKind::SttCorrection {
+        crate::text_rules::stt::invalidate();
+    }
+    if rows > 0 && descriptor.kind == CoreSyncResourceKind::TtsReadingRule {
+        crate::tts::clean_cache::invalidate();
     }
     // A replicated alias must reach the router the way a local edit does, or
     // requests keep resolving through the cache loaded before the write.
@@ -2905,6 +2917,90 @@ fn apply_pii_rule(
         ActionType::Delete => tx
             .execute(
                 "DELETE FROM pii_rules WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(sql_error),
+    }
+}
+
+/// Apply a replicated STT correction: a full-row upsert keyed on the UUID
+/// `id`. The usage counter and timestamps are node-local and kept on conflict.
+fn apply_stt_correction(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO stt_corrections \
+                 (id, heard, replacement, match_mode, case_insensitive, language, description, priority, is_active) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                 heard = excluded.heard, replacement = excluded.replacement, \
+                 match_mode = excluded.match_mode, case_insensitive = excluded.case_insensitive, \
+                 language = excluded.language, description = excluded.description, \
+                 priority = excluded.priority, is_active = excluded.is_active, \
+                 updated_at = datetime('now')",
+                rusqlite::params![
+                    id,
+                    field_string(operation, "heard")?,
+                    field_string(operation, "replacement")?,
+                    field_string(operation, "match_mode")?,
+                    field_bool_or(operation, "case_insensitive", true)?,
+                    field_string(operation, "language")?,
+                    field_optional_string(operation, "description")?,
+                    field_i64_or(operation, "priority", 0)?,
+                    field_bool_or(operation, "is_active", true)?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM stt_corrections WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(sql_error),
+    }
+}
+
+/// Apply a replicated TTS reading rule: a full-row upsert keyed on `id`. A
+/// factory rule has the same id on every node, so an edit of it lands on the
+/// receiver's own copy.
+fn apply_tts_reading_rule(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    let id = &operation.body.resource_id;
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => tx
+            .execute(
+                "INSERT INTO tts_cleaning_rules \
+                 (id, rule_type, pattern, replacement, match_mode, case_insensitive, language, description, priority, is_active) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                 rule_type = excluded.rule_type, pattern = excluded.pattern, \
+                 replacement = excluded.replacement, match_mode = excluded.match_mode, \
+                 case_insensitive = excluded.case_insensitive, language = excluded.language, \
+                 description = excluded.description, priority = excluded.priority, \
+                 is_active = excluded.is_active",
+                rusqlite::params![
+                    id,
+                    field_string(operation, "rule_type")?,
+                    field_string(operation, "pattern")?,
+                    field_string_or(operation, "replacement", "")?,
+                    field_string(operation, "match_mode")?,
+                    field_bool_or(operation, "case_insensitive", false)?,
+                    field_string(operation, "language")?,
+                    field_optional_string(operation, "description")?,
+                    field_i64_or(operation, "priority", 0)?,
+                    field_bool_or(operation, "is_active", true)?,
+                ],
+            )
+            .map_err(sql_error),
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM tts_cleaning_rules WHERE id = ?1",
                 rusqlite::params![id],
             )
             .map_err(sql_error),
@@ -12363,5 +12459,142 @@ mod model_alias_tests {
         );
 
         assert_eq!(repository::backfill_model_alias_captures(&db).unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod speech_rule_tests {
+    use super::*;
+    use crate::db::models::{SttCorrectionWrite, TtsCleaningRuleWrite};
+    use crate::db::repository;
+    use crate::services::org::DEFAULT_ORG_ID;
+    use crate::sync::core_capture::load_core_write_capture;
+    use crate::sync::ledger::{BaselineEpoch, OperationId, PartitionId, SyncOperationBody};
+    use crate::sync::runtime::SqlWriteAction;
+
+    fn fresh_db() -> DbPool {
+        crate::db::init(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    /// Every speech-rule write `db` captured, as the operations a peer receives.
+    fn captured_operations(db: &DbPool) -> Vec<SyncOperation> {
+        let conn = repository::acquire_for_baseline(db).unwrap();
+        let ids: Vec<String> = conn
+            .prepare(
+                "SELECT capture_id FROM __tentaflow_core_sync_captures \
+                 WHERE table_name IN ('stt_corrections', 'tts_cleaning_rules') ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        ids.iter()
+            .map(|id| {
+                let capture = load_core_write_capture(&conn, id).unwrap().unwrap();
+                SyncOperation {
+                    op_id: OperationId::from_hash([7; 32]),
+                    operation_hash: [7; 32],
+                    body: SyncOperationBody {
+                        org_id: DEFAULT_ORG_ID.to_string(),
+                        partition_id: PartitionId::new("core/org/default/speech").unwrap(),
+                        node_seq: 1,
+                        addon_id: CORE_SYNC_ADDON_ID.to_string(),
+                        resource_type: capture.resource_type.clone(),
+                        resource_id: capture.resource_id.clone(),
+                        table_name: capture.table_name.clone(),
+                        primary_key: capture.primary_key.clone(),
+                        action: match capture.action {
+                            SqlWriteAction::Insert => ActionType::Insert,
+                            SqlWriteAction::Update => ActionType::Update,
+                            SqlWriteAction::Delete => ActionType::Delete,
+                        },
+                        changed_fields: capture.changed_fields,
+                        before_hash: None,
+                        after_hash: None,
+                        actor_user_id: String::new(),
+                        actor_device_id: "peer".to_string(),
+                        actor_node_id: "peer".to_string(),
+                        hlc_timestamp: capture.hlc,
+                        epoch: BaselineEpoch::default(),
+                        environment: crate::sync::ledger::NodeEnvironment::default(),
+                        prev_node_hash: None,
+                        payload_hash: [0; 32],
+                        acl_snapshot_hash: [0; 32],
+                        policy_epoch: 0,
+                        encryption_info: None,
+                    },
+                    signature: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    fn correction<'a>(replacement: &'a str) -> SttCorrectionWrite<'a> {
+        SttCorrectionWrite {
+            heard: "tenta flow",
+            replacement,
+            match_mode: "words",
+            case_insensitive: true,
+            language: "pl",
+            description: None,
+            priority: 0,
+            is_active: true,
+        }
+    }
+
+    #[test]
+    fn speech_rules_replicate_and_keep_the_local_usage_counter() {
+        let author = fresh_db();
+        let peer = fresh_db();
+
+        let id = repository::create_stt_correction(&author, &correction("TentaFlow")).unwrap();
+        // Both nodes hold the factory rule under the same id; an edit of it
+        // must land on the peer's own copy, not add a second row.
+        let edited = TtsCleaningRuleWrite {
+            rule_type: "abbreviation",
+            pattern: "np.",
+            replacement: "na przykład",
+            match_mode: "words",
+            case_insensitive: false,
+            language: "pl",
+            description: None,
+            priority: 10,
+            is_active: false,
+        };
+        assert_eq!(
+            repository::update_tts_cleaning_rule(&author, "tts-abbreviation-np.", &edited).unwrap(),
+            repository::RuleUpdate::Saved
+        );
+        for op in captured_operations(&author) {
+            apply_core_operation(&peer, &op).unwrap();
+        }
+        let corrections = repository::list_stt_corrections(&peer).unwrap();
+        assert_eq!(corrections.len(), 1);
+        assert_eq!(corrections[0].replacement, "TentaFlow");
+        let np: Vec<_> = repository::list_tts_cleaning_rules(&peer)
+            .unwrap()
+            .into_iter()
+            .filter(|rule| rule.pattern == "np.")
+            .collect();
+        assert_eq!(np.len(), 1);
+        assert!(!np[0].is_active);
+
+        // The peer's usage counter is what the peer transcribed; a later edit
+        // from the author leaves it alone.
+        repository::record_stt_correction_hits(&peer, &[(id.clone(), 3)]).unwrap();
+        let seen = captured_operations(&author).len();
+        repository::update_stt_correction(&author, &id, &correction("TentaFlow AI")).unwrap();
+        repository::delete_tts_cleaning_rule(&author, "tts-abbreviation-np.").unwrap();
+        for op in captured_operations(&author).into_iter().skip(seen) {
+            apply_core_operation(&peer, &op).unwrap();
+        }
+        let corrections = repository::list_stt_corrections(&peer).unwrap();
+        assert_eq!(corrections[0].replacement, "TentaFlow AI");
+        assert_eq!(corrections[0].use_count, 3);
+        assert!(repository::list_tts_cleaning_rules(&peer)
+            .unwrap()
+            .iter()
+            .all(|rule| rule.pattern != "np."));
     }
 }

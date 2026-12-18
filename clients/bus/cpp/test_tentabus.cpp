@@ -40,13 +40,73 @@ int main() {
     {
         // Backoff: 429/503 retry honouring Retry-After (1 s default, 30 s cap, 5 tries),
         // 504 only for an idempotent request, never for the rest.
-        CHECK(RetryDelayMs(429, 3, 0, false) == 3000);
-        CHECK(RetryDelayMs(503, -1, 0, false) == 1000);
-        CHECK(RetryDelayMs(503, 120, 1, false) == 30000);
-        CHECK(RetryDelayMs(503, 1, 4, false) == 1000 && RetryDelayMs(503, 1, 5, false) == -1);
-        CHECK(RetryDelayMs(504, -1, 0, false) == -1 && RetryDelayMs(504, -1, 0, true) == 1000);
+        CHECK(RetryDelayMs(429, "rate_limit_error", 3, 0, false) == 3000);
+        CHECK(RetryDelayMs(503, "bus_not_leader", -1, 0, false) == 1000);
+        CHECK(RetryDelayMs(503, "", 120, 1, false) == 30000);
+        CHECK(RetryDelayMs(503, "", 1, 4, false) == 1000 && RetryDelayMs(503, "", 1, 5, false) == -1);
+        CHECK(RetryDelayMs(504, "", -1, 0, false) == -1 && RetryDelayMs(504, "", -1, 0, true) == 1000);
         for (long st : {0L, 200L, 400L, 403L, 404L, 409L, 500L, 502L})
-            CHECK(RetryDelayMs(st, 1, 0, true) == -1);
+            CHECK(RetryDelayMs(st, "", 1, 0, true) == -1);
+        // A partly stored publish is never repeated whole, whatever its status.
+        for (long st : {500L, 503L, 429L, 504L}) {
+            CHECK(RetryDelayMs(st, "bus_partially_published", 1, 0, false) == -1);
+            CHECK(RetryDelayMs(st, "bus_partially_published", 1, 0, true) == -1);
+        }
+    }
+    {
+        // The form of earlier releases still answers by the status alone.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        CHECK(RetryDelayMs(503, 1, 0, false) == 1000 && RetryDelayMs(429, 3, 0, false) == 3000);
+        CHECK(RetryDelayMs(504, -1, 0, false) == -1 && RetryDelayMs(504, -1, 0, true) == 1000);
+        CHECK(RetryDelayMs(500, 1, 0, false) == -1 && RetryDelayMs(503, 1, 5, false) == -1);
+#pragma GCC diagnostic pop
+    }
+    {
+        // Which records of a partly stored publish may go again, read from
+        // answers a node gave (clients/bus/test/answers).
+        struct Case {
+            const char* file;
+            const char* cause;
+            long cause_status;
+            std::vector<RecordFate> fates;
+        };
+        const Case cases[] = {
+            {"split.json", "bus_not_leader", 503,
+             {RecordFate::Stored, RecordFate::NotStored, RecordFate::Stored}},
+            {"uncertain.json", "bus_ack_timeout", 504,
+             {RecordFate::Stored, RecordFate::Uncertain, RecordFate::Stored}},
+            {"dlq.json", "bus_not_leader", 503,
+             {RecordFate::Stored, RecordFate::Diverted, RecordFate::NotStored}},
+            {"dedup.json", "rate_limit_error", 429,
+             {RecordFate::Stored, RecordFate::Duplicate, RecordFate::NotStored}},
+        };
+        for (const Case& c : cases) {
+            std::ifstream in(std::string("../test/answers/") + c.file, std::ios::binary);
+            CHECK(in.good());
+            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            Error e = ParseError(500, body);
+            CHECK(e.code == "bus_partially_published");
+            CHECK(RetryDelayMs(e.http_status, e.code, e.retry_after_s, 0, false) == -1);
+            auto p = ParsePartialPublish(e, c.fates.size());
+            CHECK(p && p->cause == c.cause && p->cause_status == c.cause_status);
+            if (!(p && p->fates == c.fates)) std::cerr << c.file << ": fates differ\n";
+            CHECK(p && p->fates == c.fates);
+            // States that do not match the records sent: all in doubt.
+            auto off = ParsePartialPublish(e, c.fates.size() + 1);
+            CHECK(off && off->fates == std::vector<RecordFate>(c.fates.size() + 1, RecordFate::Uncertain));
+        }
+        // The not stored records of a refusal that passes may go again; the
+        // records of a timeout may not.
+        CHECK(RetryDelayMs(503, "bus_not_leader", -1, 0, false) == 1000);
+        CHECK(RetryDelayMs(504, "bus_ack_timeout", -1, 0, false) == -1);
+        // An unreadable body: all in doubt, and nothing to retry by.
+        Error html(500, "", "bus_partially_published", "", -1, "<html>");
+        auto bad = ParsePartialPublish(html, 2);
+        CHECK(bad && bad->fates == std::vector<RecordFate>(2, RecordFate::Uncertain) && bad->cause_status == 0);
+        // Any other error is no partial publish.
+        Error other(503, "", "bus_not_leader", "", 1, "{\"error\":{\"code\":\"bus_not_leader\"}}");
+        CHECK(!ParsePartialPublish(other, 1));
     }
     Record a;
     a.key = "ord-1";

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Reguły · Synteza mowy (R02)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/reguly.css?v=1">
+</head>
+<body>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">R02</span><h2>Synteza mowy (TTS)</h2>
+    <div class="desc">Jak głos czyta tekst: skróty, wymowa nazw, czego nie czytać. Tester pokazuje dokładnie, co trafi do syntezy, i pozwala odsłuchać to wybranym głosem, także dla porównania bez reguł.</div>
+  </div>
+  <div class="screen-frame">
+    <div class="app">
+      <aside class="sidebar"></aside>
+      <main class="main">
+        <div class="rg-head">
+          <div>
+            <h1>Reguły</h1>
+            <div class="sub">Jak system słyszy i wymawia tekst oraz co ukrywa przed modelem</div>
+          </div>
+        </div>
+
+        <div class="rg-pipe" aria-label="Gdzie działają reguły">
+          <span class="step"><svg class="icon"><use href="#i-mic"/></svg>Mikrofon</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step">STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-wand"/></svg>Korekty STT</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule"><svg class="icon"><use href="#i-shield"/></svg>Filtr PII (blok flow)</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-bot"/></svg>Model</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step rule on"><svg class="icon"><use href="#i-text"/></svg>Czyszczenie TTS</span>
+          <span class="arr"><svg class="icon"><use href="#i-arrow"/></svg></span>
+          <span class="step"><svg class="icon"><use href="#i-speaker"/></svg>Głos</span>
+        </div>
+
+                <div class="tabs-bar">
+          <button class="tab"><svg class="icon"><use href="#i-mic"/></svg>Rozpoznawanie mowy (STT)<span class="count">6</span></button>
+          <button class="tab active"><svg class="icon"><use href="#i-speaker"/></svg>Synteza mowy (TTS)<span class="count">30</span></button>
+          <button class="tab"><svg class="icon"><use href="#i-shield"/></svg>Dane osobowe (PII)<span class="count">6</span></button>
+        </div>
+
+        <div class="rg-grid">
+          <div>
+            <div class="tf-toolbar">
+              <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input placeholder="Szukaj w regułach"></div>
+              <select class="select"><option>Wszystkie typy</option><option>Skróty</option><option>Wymowa</option><option>Wyrażenia regularne</option></select>
+              <select class="select"><option>Polski</option><option>Angielski</option></select>
+              <span class="tf-toolbar-spacer"></span>
+              <button class="btn btn-secondary" title="Importuj listę"><svg class="icon"><use href="#i-upload"/></svg></button>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-plus"/></svg>Dodaj regułę</button>
+            </div>
+            <div class="rg-card">
+              <table class="tf-table">
+                <thead><tr><th>Tekst → czytaj jako</th><th>Typ</th><th>Dopasowanie</th><th>Priorytet</th><th>Aktywna</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><div class="from-to"><code>np.</code><svg class="icon"><use href="#i-arrow"/></svg><code>na przykład</code></div></td><td><span class="chip info">skrót</span></td><td><span class="chip">całe słowa</span></td><td>100</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="from-to"><code>m.in.</code><svg class="icon"><use href="#i-arrow"/></svg><code>między innymi</code></div></td><td><span class="chip info">skrót</span></td><td><span class="chip">całe słowa</span></td><td>99</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="from-to"><code>r.</code><svg class="icon"><use href="#i-arrow"/></svg><code>roku</code></div><div class="cell-sub">tylko po liczbie: „2024 r.”</div></td><td><span class="chip info">skrót</span></td><td><span class="chip accent">po liczbie</span></td><td>68</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="from-to"><code>ok.</code><svg class="icon"><use href="#i-arrow"/></svg><code>około</code></div></td><td><span class="chip info">skrót</span></td><td><span class="chip">całe słowa</span></td><td>67</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="from-to"><code>TentaFlow</code><svg class="icon"><use href="#i-arrow"/></svg><code>tenta flow</code></div><div class="cell-sub">wymowa nazwy</div></td><td><span class="chip success">wymowa</span></td><td><span class="chip">całe słowa</span></td><td>60</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr><td><div class="from-to"><code>https?://\S+</code><svg class="icon"><use href="#i-arrow"/></svg><code>link</code></div><div class="cell-sub">adresów nie czytamy znak po znaku</div></td><td><span class="chip warning">wyrażenie</span></td><td><span class="chip accent">regex</span></td><td>50</td><td class="state"><span class="toggle on"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                  <tr class="off"><td><div class="from-to"><code>WWW</code><svg class="icon"><use href="#i-arrow"/></svg><code>wu wu wu</code></div></td><td><span class="chip success">wymowa</span></td><td><span class="chip">całe słowa</span></td><td>40</td><td class="state"><span class="toggle"></span></td><td class="actions"><button class="btn btn-ghost" title="Odsłuchaj"><svg class="icon"><use href="#i-play"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost"><svg class="icon"><use href="#i-trash"/></svg></button></td></tr>
+                </tbody>
+              </table>
+              <div class="rg-footer"><span><b>30</b> reguł</span><span><b>29</b> aktywnych</span><span>Zmieniają tylko to, co czyta głos - tekst odpowiedzi na ekranie zostaje bez zmian</span></div>
+            </div>
+          </div>
+
+          <aside class="rg-tester">
+            <div class="section-card">
+              <h3><svg class="icon"><use href="#i-speaker"/></svg>Sprawdź wymowę</h3>
+              <div class="field"><label>Tekst</label>
+                <textarea class="textarea">Spotkanie ok. godz. 15 przy ul. Długiej, wieczór. Szczegóły na mamom.pl, np. w zakładce „Kontakt” (2024 r.).</textarea>
+              </div>
+              <div class="out-block final">
+                <div class="lbl"><svg class="icon icon-sm"><use href="#i-wand"/></svg>Tekst dla głosu</div>
+                <div class="txt">Spotkanie <del class="d">ok.</del><ins class="i">około</ins> <del class="d">godz.</del><ins class="i">godzina</ins> 15 przy <del class="d">ul.</del><ins class="i">ulica</ins> Długiej, wieczór. Szczegóły na mamom.pl, <del class="d">np.</del><ins class="i">na przykład</ins> w zakładce Kontakt (2024 <del class="d">r.</del><ins class="i">roku</ins>).</div>
+                <div class="hits"><span class="chip success">ok. → około</span><span class="chip success">godz. → godzina</span><span class="chip success">ul. → ulica</span><span class="chip success">np. → na przykład</span><span class="chip success">r. → roku</span></div>
+              </div>
+              <div class="rg-row" style="margin-top:14px">
+                <select class="select"><option>tentaforge-supertonic-3-jarvis</option><option>kokoro (MLX)</option></select>
+                <select class="select" style="flex:0 0 110px"><option>jarvis</option></select>
+              </div>
+              <div class="rg-row">
+                <button class="btn btn-primary" style="flex:1;justify-content:center"><svg class="icon"><use href="#i-play"/></svg>Odsłuchaj po regułach</button>
+                <button class="btn btn-secondary" title="Bez reguł, dla porównania"><svg class="icon"><use href="#i-play"/></svg>Oryginał</button>
+              </div>
+              <div class="meta-line"><span>„wieczór.” i „mamom.pl” bez zmian - reguły pasują tylko do całych słów</span></div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/shell.js?v=1"></script>
+</body>
+</html>

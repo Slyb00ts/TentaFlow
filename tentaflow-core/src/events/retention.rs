@@ -195,6 +195,15 @@ pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
     if events_deleted > 0 || outbox_deleted > 0 {
         vacuum_in_steps(events_pool)?;
     }
+    // A day of appends and a purge move the row counts the planner chooses
+    // indexes by; stale statistics sent the browser down the wrong index.
+    // `optimize` re-analyses only when the counts drifted, and unsampled: a
+    // sampled estimate misjudged the `org_id` index the same way none did.
+    // A full analysis of a 3.6 million row log holds the writer ~1.5 s.
+    events_pool
+        .write()
+        .map_err(|e| anyhow!("events db write: {e}"))?
+        .execute_batch("PRAGMA optimize;")?;
 
     Ok(SweepReport {
         events_deleted,

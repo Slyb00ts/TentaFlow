@@ -7071,7 +7071,7 @@ fn repl_error_to_wire(e: &ReplError) -> ForwardError {
         message: e.to_string(),
         texts,
         numbers,
-        acked: Vec::new(),
+        ..ForwardError::default()
     }
 }
 
@@ -9401,6 +9401,7 @@ mod tests {
                     schema_rejected: 0,
                     schema_dropped: 0,
                     fenced: 0,
+                    diverted: Some(Vec::new()),
                 }),
                 error: None,
             }

@@ -105,7 +105,7 @@ required = true
 [[tool.parameter]]
 name = "read_limit"
 param_type = "number"
-description = "Liczba stron do przeczytania, 1-25."
+description = "Ile najlepszych stron zwrócić, 1-25. Czytane są wszystkie wyniki, a reranker wybiera strony najlepiej pasujące do zapytania."
 required = false
 
 [[tool.parameter]]
@@ -129,17 +129,17 @@ required = true
 [[tool.parameter]]
 name = "question"
 param_type = "string"
-description = "Pytanie, pod które streszczana jest każda strona. Domyślnie samo zapytanie."
+description = "Pytanie, względem którego reranker wybiera najlepsze strony i pod które są streszczane. Domyślnie samo zapytanie."
 required = false
 
 [[tool.parameter]]
 name = "read_limit"
 param_type = "number"
-description = "Ile stron przeczytać i streścić (domyślnie 3). Każda strona to jedno wywołanie modelu."
+description = "Ile najlepszych stron zwrócić (domyślnie 2). Czytane są wszystkie kandydaty, a reranker wybiera te, które najlepiej odpowiadają na pytanie."
 required = false
 
 [[tool.parameter]]
 name = "search_limit"
 param_type = "number"
-description = "Ile wyników wyszukiwania rozważyć jako kandydatów (domyślnie 10)."
+description = "Ile wyników wyszukiwania przeczytać i ocenić (domyślnie 10, najwyżej 50). Są czytane równolegle."
 required = false

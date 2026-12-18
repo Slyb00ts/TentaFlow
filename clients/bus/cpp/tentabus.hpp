@@ -146,11 +146,79 @@ inline tb_target ToC(const Target& t) {
 }  // namespace detail
 
 // How long a client loop waits before retry number `attempt` (0 = the first) of
-// a request that answered HTTP `status`; -1 when it must not be retried. 429
-// and 503 are retried, 504 only when `idempotent` (a commit); at most 5
-// retries; Retry-After is honoured (1 s when absent, one wait capped at 30 s).
+// a request that answered HTTP `status` with error code `code`; -1 when it must
+// not be retried. 429 and 503 are retried, 504 only when `idempotent` (a
+// commit), `bus_partially_published` never whatever its status (part of the
+// publish is stored: see ParsePartialPublish); at most 5 retries; Retry-After is
+// honoured (1 s when absent, one wait capped at 30 s).
+inline long RetryDelayMs(long status, const std::string& code, long retry_after_s, int attempt,
+                         bool idempotent) {
+    return tb_error_retry_delay_ms(status, code.empty() ? nullptr : code.c_str(), retry_after_s,
+                                   attempt, idempotent ? 1 : 0);
+}
+
+// The form of earlier releases, by the status alone: it cannot tell a partly
+// stored publish (500, or 503 / 429 from an older node) from a plain refusal.
+[[deprecated("pass the error code: RetryDelayMs(status, code, retry_after_s, attempt, idempotent)")]]
 inline long RetryDelayMs(long status, long retry_after_s, int attempt, bool idempotent) {
-    return tb_retry_delay_ms(status, retry_after_s, attempt, idempotent ? 1 : 0);
+    return RetryDelayMs(status, std::string(), retry_after_s, attempt, idempotent);
+}
+
+// What became of one record of a publish that failed with 500
+// `bus_partially_published`.
+enum class RecordFate {
+    Stored,     // stored in the topic: never send it again
+    NotStored,  // no node stored it: it may be sent again
+    Uncertain,  // stored or not, in the topic or its DLQ, unknown: left to the caller
+    Diverted,   // rejected by the topic schema and stored in its DLQ: never send it again
+    Duplicate,  // dropped by the topic's idempotency key, its key is stored or an earlier
+                // record of the call carries it: never send it again
+};
+
+struct PartialPublish {
+    std::string cause;      // error.cause, the code of the step that failed
+    long cause_status = 0;  // error.cause_status (429, 503, 504, 500...); 0 when absent
+    std::vector<RecordFate> fates;  // one per record of the call, in the order sent
+};
+
+// The fate of each of the `count` records a publish sent, read from the
+// node's `error.record_states`, when `e` is a `bus_partially_published` error;
+// std::nullopt for any other error. Send the NotStored records again only when
+// RetryDelayMs(cause_status, cause, ...) allows it. Never send a Diverted one
+// again: its copy is in the DLQ. Never send a Duplicate one again: a partition
+// leader whose dedup store lacks its key may store it a second time (an earlier
+// record of the call with the same key has its own fate). Sending an Uncertain
+// record again may store it
+// twice, and the topic's idempotency key does not cover it. A body that cannot
+// be read, or states that do not match `count`, make every record Uncertain.
+inline std::optional<PartialPublish> ParsePartialPublish(const Error& e, size_t count) {
+    tb_error err{};
+    err.http_status = e.http_status;
+    err.code = const_cast<char*>(e.code.c_str());
+    err.body = const_cast<char*>(e.body.c_str());
+    err.retry_after_s = e.retry_after_s;
+    tb_partial_publish p{};
+    tb_status st = tb_parse_partial_publish(&err, count, &p);
+    if (st == TB_ERR_ARG) return std::nullopt;
+    if (st == TB_ERR_MEMORY) throw std::bad_alloc();
+    PartialPublish out;
+    if (st != TB_OK) {
+        out.fates.assign(count, RecordFate::Uncertain);
+        return out;
+    }
+    out.cause = detail::Str(p.cause);
+    out.cause_status = p.cause_status;
+    for (size_t i = 0; i < p.count; i++) {
+        switch (p.fates[i]) {
+            case TB_RECORD_STORED: out.fates.push_back(RecordFate::Stored); break;
+            case TB_RECORD_NOT_STORED: out.fates.push_back(RecordFate::NotStored); break;
+            case TB_RECORD_DIVERTED: out.fates.push_back(RecordFate::Diverted); break;
+            case TB_RECORD_DUPLICATE: out.fates.push_back(RecordFate::Duplicate); break;
+            default: out.fates.push_back(RecordFate::Uncertain); break;
+        }
+    }
+    tb_partial_publish_clear(&p);
+    return out;
 }
 
 class Client {
