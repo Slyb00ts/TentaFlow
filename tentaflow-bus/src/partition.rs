@@ -935,13 +935,12 @@ fn append_one(
         return Err(e);
     }
 
-    let desc = Arc::clone(
-        state
-            .segments
-            .read()
-            .last()
-            .expect("partition always has at least one segment"),
-    );
+    // Emptied by `detach` while this batch was landing: the topic is deleted
+    // and its files are going with the batch. Not a panic, which ends the
+    // whole process in a release build.
+    let Some(desc) = state.segments.read().last().map(Arc::clone) else {
+        return Err(BusError::PartitionDetached);
+    };
     let len_after = handles.active_segment.len();
 
     Ok(Landed {
@@ -1422,6 +1421,10 @@ fn truncate(
     }
 
     let mut segments = state.segments.write();
+    if segments.is_empty() {
+        // `detach` came between the check of the caller and this thread.
+        return Err(BusError::PartitionDetached);
+    }
     let target_idx = segments
         .partition_point(|s| s.base_offset <= to_offset)
         .saturating_sub(1);
@@ -4147,6 +4150,32 @@ mod tests {
             assert_eq!(seen.lock().unwrap().last(), Some(&result.base_offset));
         }
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
+    }
+
+    /// `detach` can come while the writer holds a batch that passed the check:
+    /// the batch is refused like any later one and the writer lives on, so a
+    /// topic deleted under a busy producer does not take the process with it.
+    #[test]
+    fn a_batch_and_a_truncation_caught_by_a_detach_are_refused() {
+        let dir = temp_dir("partition-detach-race");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        // A copy of a follower: nothing in it is committed by itself.
+        part.set_hw_tracking(HwTracking::Manual);
+        for ts in 1..=3 {
+            part.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        // The first half of `detach`, as the writer sees it half way.
+        part.inner.state.segments.write().clear();
+        for _ in 0..2 {
+            assert!(matches!(
+                part.append_batch(one_record_batch(4, 8)),
+                Err(BusError::PartitionDetached)
+            ));
+        }
+        assert!(matches!(
+            part.truncate_to_offset_for_leader_authority(1),
+            Err(BusError::PartitionDetached)
+        ));
     }
 
     /// The file holds a promise: without it the copy must not pass for one
