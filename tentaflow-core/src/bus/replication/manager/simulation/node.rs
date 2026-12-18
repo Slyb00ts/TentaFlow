@@ -154,7 +154,16 @@ impl ReplAudit for Audit {
     ) {
     }
 
-    fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {}
+    fn copy_removed(
+        &self,
+        _org: &str,
+        _topic: &str,
+        _partition: u32,
+        _node_id: &str,
+        _epoch: u32,
+        _copies: usize,
+    ) {
+    }
 }
 
 /// Everything in `from` but the lock the dead process may still hold.

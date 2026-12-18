@@ -171,6 +171,13 @@ struct World {
     busy: AtomicU64,
     /// An admin request runs on the node.
     admin: Mutex<BTreeSet<usize>>,
+    /// The nodes that left every set and changed their environment. The
+    /// others must do without them.
+    gone: Mutex<BTreeSet<usize>>,
+    /// Copies taken out of the set.
+    removed: AtomicU64,
+    /// Former leaders that stopped while their log was being cut back.
+    cut_short: AtomicU64,
     /// Every disk of the run: a stopped one stays stopped to the end.
     disks: Mutex<Vec<Arc<SimulatedDisk>>>,
 }
@@ -243,6 +250,7 @@ impl World {
     }
 
     async fn start(self: &Arc<Self>, node: usize) {
+        self.gone.lock().remove(&node);
         let life = self.lives.fetch_add(1, Ordering::SeqCst) + 1;
         let process = Process { node, life };
         let last = self.dirs.lock()[node].take();
@@ -499,6 +507,39 @@ fn add_copy(world: &Arc<World>, node: Arc<Node>, joining: usize) -> tokio::task:
     })
 }
 
+/// Has `node` leave the set, as it does before it changes its environment.
+/// `Some(left)` when it may go now, `None` when it has to stay for a change it
+/// agreed to.
+fn leave(
+    world: &Arc<World>,
+    node: Arc<Node>,
+    budget: Duration,
+) -> tokio::task::JoinHandle<Option<bool>> {
+    let busy = Busy::new(world);
+    let world = Arc::clone(world);
+    seam::spawn_blocking(move || {
+        let _busy = busy;
+        let name = world.names[node.process.node].clone();
+        world.note(format!("{name} is to change its environment"));
+        match node.manager.leave_replica_sets(budget) {
+            Ok(departure) => {
+                let left = departure.left > 0;
+                let kept = departure.kept.first().map(|copy| copy.reason.clone());
+                world.removed.fetch_add(u64::from(left), Ordering::SeqCst);
+                world.note(match kept {
+                    Some(reason) => format!("{name} goes, its copy stays in the set: {reason}"),
+                    None => format!("{name} goes, taken out of the set: {left}"),
+                });
+                Some(left)
+            }
+            Err(e) => {
+                world.note(format!("{name} may not go now: {e}"));
+                None
+            }
+        }
+    })
+}
+
 /// Asks the leader `node` to hand the partition to `target`.
 fn transfer(world: &Arc<World>, node: Arc<Node>, target: String) {
     let at = node.process.node;
@@ -559,12 +600,16 @@ enum Event {
     AskTwice,
     /// The leader goes right after the set grew: `grow_and_lose_the_leader`.
     GrowAndLose,
+    /// A node changes its environment: `a_node_leaves`.
+    Leave,
+    /// A copy stops while its log is being cut back: `cut_a_log_short`.
+    CutShort,
     Transfer,
     Reorder,
     Slow,
 }
 
-const EVENTS: [(Event, u64); 16] = [
+const EVENTS: [(Event, u64); 18] = [
     (Event::Publish, 30),
     (Event::CutOneWay, 4),
     (Event::CutBothWays, 6),
@@ -578,6 +623,8 @@ const EVENTS: [(Event, u64); 16] = [
     (Event::AddCopy, 10),
     (Event::AskTwice, 3),
     (Event::GrowAndLose, 3),
+    (Event::Leave, 4),
+    (Event::CutShort, 3),
     (Event::Transfer, 5),
     (Event::Reorder, 3),
     (Event::Slow, 4),
@@ -864,6 +911,146 @@ impl Run {
         }
     }
 
+    /// A copy leaves the set for another environment, often right after a
+    /// write that only it and the leader have. The leader may stop in the
+    /// middle of taking it out, and the copies finish that without it. Once the
+    /// copy has left, the leader may go too: the copies that stay must hold
+    /// everything between them.
+    async fn a_node_leaves(&self) {
+        let world = &self.world;
+        let names = &world.names;
+        let Some(leader) = world.newest_leader() else {
+            return;
+        };
+        let at = leader.process.node;
+        let Some(row) = leader.manager.current_row(&key()) else {
+            return;
+        };
+        let others: Vec<usize> = (0..names.len())
+            .filter(|node| *node != at && row.replicas.contains(&names[*node]))
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let leaving = if chance(80) { one_of(&others) } else { at };
+        let behind = others.into_iter().find(|node| *node != leaving);
+        if let Some(behind) = behind.filter(|_| chance(60)) {
+            self.cut(at, behind);
+            let write = publish(world, leader, Duration::from_secs(3));
+            if !self
+                .pass(Duration::from_secs(3), || write.is_finished())
+                .await
+            {
+                return;
+            }
+        }
+        let Some(node) = world.node(leaving) else {
+            return;
+        };
+        let process = node.process;
+        if let Some(leader) = world.node(at).filter(|_| leaving != at && chance(40)) {
+            self.crash_after(&leader, roll(3));
+        }
+        let request = leave(world, node, pick(&[2_000, 20_000]));
+        if chance(50) {
+            tokio::time::sleep(Duration::from_millis(roll(300))).await;
+            self.spite(at);
+        }
+        let settled = || request.is_finished() || !world.net.runs(process);
+        if !self.pass(Duration::from_secs(40), settled).await || !world.net.runs(process) {
+            return;
+        }
+        let Some(left) = request.await.unwrap_or(None) else {
+            return;
+        };
+        // Its connections to the old environment end a moment later. It may
+        // come back: `World::start`.
+        if !self.pass(pick(&[0, 100, 2_000]), || false).await || !world.net.runs(process) {
+            return;
+        }
+        world.crash(leaving, chance(50));
+        if left {
+            world.gone.lock().insert(leaving);
+        }
+        if leaving != at && chance(50) {
+            if chance(50) {
+                self.isolate(at);
+            } else {
+                world.crash(at, chance(50));
+            }
+        }
+    }
+
+    /// Two leaders in turn are cut off with writes nobody else has, and the
+    /// first leads again: it has nothing of the epoch of the second, whose log
+    /// is cut back across the start of that epoch and stops in the middle.
+    async fn cut_a_log_short(&self) {
+        let world = &self.world;
+        let Some(first) = world.newest_leader() else {
+            return;
+        };
+        let at = first.process.node;
+        let copies = |leader: &Node| leader.manager.current_row(&key()).map(|row| row.replicas);
+        if copies(&first).is_none_or(|set| set.len() < 3) {
+            return;
+        }
+        self.isolate(at);
+        self.write_alone(first).await;
+        let Some(second) = self.a_leader_other_than(at).await else {
+            return;
+        };
+        let behind = second.process.node;
+        self.isolate(behind);
+        self.write_alone(second).await;
+        self.reconnect(at);
+        self.isolate(behind);
+        if self.a_leader_other_than(behind).await.is_none() {
+            return;
+        }
+        let Some(former) = world.node(behind) else {
+            return;
+        };
+        self.crash_after(&former, roll(8));
+        self.reconnect(behind);
+        let down = || world.node(behind).is_none();
+        if !self.pass(Duration::from_secs(20), down).await {
+            return;
+        }
+        if world.node(behind).is_some() {
+            former.disk.keep_running();
+            return;
+        }
+        let file = former.disk.stopped_at();
+        let file = file.and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
+        if file.is_some_and(|name| name.ends_with(".log") || name.contains("epochs")) {
+            world.cut_short.fetch_add(1, Ordering::SeqCst);
+        }
+        world.start(behind).await;
+    }
+
+    /// A few writes on a leader that reaches nobody.
+    async fn write_alone(&self, leader: Arc<Node>) {
+        for _ in 0..1 + roll(4) {
+            let write = publish(&self.world, Arc::clone(&leader), Duration::from_millis(200));
+            let _ = write.await;
+        }
+    }
+
+    /// Waits for a leader of a later epoch than any now on a node other than
+    /// `node`.
+    async fn a_leader_other_than(&self, node: usize) -> Option<Arc<Node>> {
+        let world = &self.world;
+        let others = || {
+            world
+                .newest_leader()
+                .filter(|leader| leader.process.node != node)
+        };
+        self.pass(Duration::from_secs(40), || others().is_some())
+            .await
+            .then(others)
+            .flatten()
+    }
+
     async fn happen(&self, event: Event) {
         let world = &self.world;
         let names = &world.names;
@@ -905,8 +1092,11 @@ impl Run {
             Event::Crash => world.crash(self.any_node(), chance(50)),
             Event::CrashSoon => self.crash_soon(self.any_node()),
             Event::Start => {
+                // Rarely, one that changed its environment changes it back.
+                let back = chance(25);
                 let down: Vec<usize> = (0..names.len())
                     .filter(|node| world.node(*node).is_none())
+                    .filter(|node| back || !world.gone.lock().contains(node))
                     .collect();
                 if !down.is_empty() {
                     world.start(down[roll(down.len() as u64) as usize]).await;
@@ -927,6 +1117,8 @@ impl Run {
             }
             Event::AskTwice => self.ask_twice().await,
             Event::GrowAndLose => self.grow_and_lose_the_leader().await,
+            Event::Leave => self.a_node_leaves().await,
+            Event::CutShort => self.cut_a_log_short().await,
             Event::Transfer => {
                 let Some((leader, row)) = self.any_leader() else {
                     return;
@@ -1002,7 +1194,9 @@ impl Run {
     }
 
     /// Every node comes back and the network heals: a leader must take a write
-    /// in bounded time, and then every copy must agree with it.
+    /// in bounded time, and then every copy must agree with it. A node that
+    /// left stays away until that write, for as long as no set names it: the
+    /// others must do without it.
     async fn recover(&self) -> bool {
         let world = &self.world;
         world.note("every node comes back and the network heals".to_string());
@@ -1013,15 +1207,29 @@ impl Run {
             }
         }
         self.look();
-        for node in 0..world.names.len() {
-            if world.node(node).is_none() {
-                world.start(node).await;
-            }
-        }
         let give_up = Instant::now() + RECOVERY_LIMIT;
         let leader = loop {
+            // Again each time: a change begun before may finish only now, and
+            // name a node that has left since.
+            let newest = (0..world.names.len())
+                .filter_map(|node| world.ledger.row(node))
+                .max_by_key(|row| row.leader_epoch);
+            for node in 0..world.names.len() {
+                let named = newest
+                    .as_ref()
+                    .is_none_or(|row| row.replicas.contains(&world.names[node]));
+                if world.node(node).is_none() && (named || !world.gone.lock().contains(&node)) {
+                    world.start(node).await;
+                }
+            }
             tokio::time::sleep(Duration::from_millis(500)).await;
             if !self.look() {
+                return false;
+            }
+            if Instant::now() >= give_up {
+                world.broke(format!(
+                    "no leader took a write within {RECOVERY_LIMIT:?} of a healthy cluster"
+                ));
                 return false;
             }
             if let Some(leader) = world.newest_leader() {
@@ -1030,8 +1238,13 @@ impl Run {
                 let set = leader.manager.current_row(&key()).map(|row| row.replicas);
                 let set = set.unwrap_or_default();
                 if set.len() < world.rule.configured_rf as usize / 2 + 1 {
-                    let joining = world.names.iter().position(|name| !set.contains(name));
-                    let joining = joining.expect("fewer copies than nodes");
+                    let joining = (0..world.names.len())
+                        .filter(|node| !set.contains(&world.names[*node]))
+                        .min_by_key(|node| world.node(*node).is_none())
+                        .expect("fewer copies than nodes");
+                    if world.node(joining).is_none() {
+                        world.start(joining).await;
+                    }
                     let _ = add_copy(world, leader, joining).await;
                     continue;
                 }
@@ -1040,17 +1253,16 @@ impl Run {
                     break leader;
                 }
             }
-            if Instant::now() >= give_up {
-                world.broke(format!(
-                    "no leader took a write within {RECOVERY_LIMIT:?} of a healthy cluster"
-                ));
-                return false;
-            }
         };
         world.note(format!(
             "{} takes writes again",
             world.names[leader.process.node]
         ));
+        for node in 0..world.names.len() {
+            if world.node(node).is_none() {
+                world.start(node).await;
+            }
+        }
         let give_up = Instant::now() + CATCH_UP_LIMIT;
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1103,6 +1315,10 @@ struct Outcome {
     epochs: usize,
     /// The set had gained a copy by the end.
     grew: bool,
+    /// Copies taken out of the set on the way.
+    removed: u64,
+    /// Logs whose cut was stopped halfway.
+    cut_short: u64,
 }
 
 async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
@@ -1138,6 +1354,9 @@ async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
         trace: Mutex::default(),
         busy: AtomicU64::new(0),
         admin: Mutex::default(),
+        gone: Mutex::default(),
+        removed: AtomicU64::new(0),
+        cut_short: AtomicU64::new(0),
         disks: Mutex::default(),
         names,
     });
@@ -1210,6 +1429,8 @@ async fn run(seed: u64, stores: FollowerStores, root: PathBuf) -> Outcome {
         acknowledged: history.acknowledged.len(),
         epochs: epochs.len(),
         grew,
+        removed: world.removed.load(Ordering::SeqCst),
+        cut_short: world.cut_short.load(Ordering::SeqCst),
     };
     drop(history);
     outcome
@@ -1290,6 +1511,7 @@ fn run_seeds(first: u64, count: u64) {
     let started = std::time::Instant::now();
     let failed: Mutex<Vec<(u64, Outcome)>> = Mutex::default();
     let (acknowledged, epochs, grown) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let (removed, cut_short) = (AtomicU64::new(0), AtomicU64::new(0));
     let threads = std::thread::available_parallelism().map_or(2, |cores| cores.get().min(8));
     let running: Mutex<BTreeMap<u64, std::time::Instant>> = Mutex::default();
     std::thread::scope(|watch| {
@@ -1309,6 +1531,8 @@ fn run_seeds(first: u64, count: u64) {
                     acknowledged.fetch_add(outcome.acknowledged as u64, Ordering::SeqCst);
                     epochs.fetch_add(outcome.epochs as u64, Ordering::SeqCst);
                     grown.fetch_add(u64::from(outcome.grew), Ordering::SeqCst);
+                    removed.fetch_add(outcome.removed, Ordering::SeqCst);
+                    cut_short.fetch_add(outcome.cut_short, Ordering::SeqCst);
                     if let Some(what) = &outcome.broken {
                         eprintln!("seed {seed}: {what}");
                         failed.lock().push((seed, outcome));
@@ -1327,11 +1551,14 @@ fn run_seeds(first: u64, count: u64) {
         drop(at_work);
     });
     eprintln!(
-        "{count} seeds from {first} in {:?}: {} writes acknowledged over {} epochs, {} sets grown",
+        "{count} seeds from {first} in {:?}: {} writes acknowledged over {} epochs, {} sets grown, \
+         {} copies removed, {} cuts stopped halfway",
         started.elapsed(),
         acknowledged.load(Ordering::SeqCst),
         epochs.load(Ordering::SeqCst),
         grown.load(Ordering::SeqCst),
+        removed.load(Ordering::SeqCst),
+        cut_short.load(Ordering::SeqCst),
     );
     let mut failed = failed.into_inner();
     failed.sort_by_key(|(seed, _)| *seed);
@@ -1346,12 +1573,13 @@ fn run_seeds(first: u64, count: u64) {
     );
 }
 
-/// Enough seeds to notice when a replica set grows on its leader's word alone,
-/// when an election ignores a longer log outside the in-sync set, or when a
-/// copy does not rule out a second request for the epoch of the first.
+/// Enough seeds to notice when a replica set grows on its leader's word alone
+/// or loses a copy on that of the copy, when an election ignores a longer log
+/// outside the in-sync set, when a copy does not rule out a second request for
+/// the epoch of the first, or when a log is cut after its epoch table.
 #[test]
 fn no_seed_loses_an_acknowledged_write_or_leaves_a_healthy_cluster_stuck() {
-    run_seeds(1, 1_000);
+    run_seeds(1, 1_500);
 }
 
 /// What makes a failing seed worth printing.

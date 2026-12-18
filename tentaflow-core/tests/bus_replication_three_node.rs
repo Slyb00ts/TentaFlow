@@ -40,7 +40,7 @@
 //! (`FollowerRunnerFactory::spawn` now takes the `ReplHello` `accept_stream`
 //! already read, and the runner continues via
 //! `follower::run_follower_stream_with_hello`); the same wave fixed
-//! `reassign`/`evict_node_from_replica_sets` never bumping `leader_epoch`,
+//! changes of a replica set never bumping `leader_epoch`,
 //! which the ledger's own admission rule (mirrored by `SharedLedger::propose`)
 //! used to silently drop. With both fixes in, `wait_for_hello_handshake` is
 //! the gate that proves the accept path is live rather than assuming it - and
@@ -147,8 +147,9 @@ use tentaflow_core::bus::replication::metrics::LeaderMetrics;
 use tentaflow_core::bus::topics::{AckGuarantee, Acks, TopicOptions, WriteRule};
 use tentaflow_core::bus::{
     AckOutcome, BusAction, BusCallContext, BusInitConfig, BusService, BusServiceError,
-    ConsumerConfig, ExpectedLeader, NodeForwarding, PartitionRole, PublishBatch, PublishRecord,
-    ReplError, ReplicationCoordinator, ReplicationSnapshot, TopicPartition, WriteTerm,
+    ConsumerConfig, Departure, ExpectedLeader, NodeForwarding, PartitionRole, PublishBatch,
+    PublishRecord, ReplError, ReplicationCoordinator, ReplicationSnapshot, TopicPartition,
+    WriteTerm,
 };
 use tentaflow_core::db::DbPool;
 use tentaflow_core::sync::ledger::OperationId;
@@ -2645,7 +2646,16 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
             _epoch: u32,
         ) {
         }
-        fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {}
+        fn copy_removed(
+            &self,
+            _org: &str,
+            _topic: &str,
+            _partition: u32,
+            _node_id: &str,
+            _epoch: u32,
+            _copies: usize,
+        ) {
+        }
     }
 
     fn bare_manager(instance_id: &str, local_node_id: &str) -> Arc<ReplicationManager> {
@@ -4234,12 +4244,8 @@ impl ReplicationCoordinator for HeldWrite {
     fn note_group_rows_changed(&self, org: &str, topic: &str) {
         self.inner.note_group_rows_changed(org, topic)
     }
-    fn evict_node_from_replica_sets(
-        &self,
-        node_id: &str,
-        reason: &'static str,
-    ) -> Result<u32, ReplError> {
-        self.inner.evict_node_from_replica_sets(node_id, reason)
+    fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError> {
+        self.inner.leave_replica_sets(budget)
     }
     fn transfer_leader(
         &self,
@@ -4302,14 +4308,8 @@ impl ReplicationCoordinator for HeldWrite {
         self.inner
             .add_replicas(org, topic, partition, expected_epoch, replicas)
     }
-    fn reassign(
-        &self,
-        org: &str,
-        topic: &str,
-        partition: Option<u32>,
-        replicas: &[String],
-    ) -> Result<u32, ReplError> {
-        self.inner.reassign(org, topic, partition, replicas)
+    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
+        self.inner.stop_topic(org, topic)
     }
     fn reorder_replicas(
         &self,
@@ -4823,6 +4823,140 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
         "{} leads without a write the grown set acknowledged: {payloads:?}",
         successor.id
     );
+}
+
+/// A node about to change its environment hands over the partition it leads and
+/// has the next leader take its copy out, with the agreement of the old set.
+/// The two copies that stay hold what was acknowledged and take writes without
+/// it once it is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leader_that_leaves_is_taken_out_by_its_successor_and_no_write_is_lost() {
+    let (mut nodes, ledger, registry) = build_cluster_to_grow(&["A", "B", "C"], 3).await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+        "replication never came up"
+    );
+    let a = find_node(&nodes, "A");
+    assert!(
+        publish_until_accepted(a, "first", Duration::from_secs(10)).await,
+        "A never acknowledged the first write"
+    );
+
+    let manager = Arc::clone(&a.manager);
+    let departure = tokio::task::spawn_blocking(move || {
+        ReplicationCoordinator::leave_replica_sets(&*manager, Duration::from_secs(20))
+    })
+    .await
+    .expect("leave task")
+    .expect("A may go");
+    assert_eq!(
+        (departure.left, departure.kept.len()),
+        (1, 0),
+        "{departure:?}"
+    );
+    let row = row_of_partition_0(&ledger);
+    assert_eq!(row.replicas, ["B", "C"]);
+    assert_ne!(row.leader_node_id, "A");
+    for id in ["B", "C"] {
+        assert!(row.isr.iter().any(|node| node == id), "{row:?}");
+    }
+
+    let _disk = take_down(&mut nodes, &registry, "A");
+    let leader = leader_accepting(&nodes, "second", Duration::from_secs(30)).await;
+    assert!(leader.is_some(), "B and C take no write without A");
+    let hold_both = wait_until(Duration::from_secs(10), || {
+        nodes.iter().all(|node| {
+            let held = text_payloads(node);
+            held.first().is_some_and(|first| first == "first")
+                && held.iter().any(|payload| payload == "second")
+        })
+    })
+    .await;
+    let held: Vec<_> = nodes.iter().map(text_payloads).collect();
+    shutdown_all(&nodes);
+    assert!(hold_both, "{held:?}");
+}
+
+/// The one file called `name` under `dir`.
+fn file_under(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            file_under(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
+}
+
+/// C comes back with its promises, or the epochs of its records, unreadable.
+/// It must not pass for a copy that has none: it gives B no vote, so with A
+/// gone nobody leads. Once the file can be read again C serves without a
+/// restart, and B leads with everything A and B acknowledged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_with_an_unreadable_file_neither_votes_nor_leads_until_it_can_be_read() {
+    for name in ["partition.meta", "partition.epochs"] {
+        let (mut nodes, ledger, registry) = build_cluster_to_grow(&["A", "B", "C"], 3).await;
+        for node in &nodes {
+            spawn_background_loops(node);
+        }
+        assert!(
+            wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+            "{name}: replication never came up"
+        );
+        assert!(
+            publish_until_accepted(find_node(&nodes, "A"), "first", Duration::from_secs(10)).await,
+            "{name}: A never acknowledged the first write"
+        );
+        let c = find_node(&nodes, "C");
+        assert!(
+            wait_until(Duration::from_secs(10), || text_payloads(c) == ["first"]
+                && file_under(c._bus_dir.path(), name).is_some())
+            .await,
+            "{name}: C never got the first write"
+        );
+        let Disk {
+            db,
+            bus_dir,
+            db_dir,
+        } = take_down(&mut nodes, &registry, "C");
+        let file = file_under(bus_dir.path(), name).expect("the file");
+        let kept = std::fs::read(&file).expect("read");
+        std::fs::write(&file, b"damaged").expect("damage");
+        let back = build_node_on(
+            "C",
+            NodeEnvironment::Prod,
+            Arc::clone(&ledger),
+            Arc::clone(&registry),
+            bus_dir,
+            db_dir,
+            db,
+        );
+        spawn_background_loops(&back);
+        nodes.push(back);
+        assert!(
+            publish_until_accepted(find_node(&nodes, "A"), "second", Duration::from_secs(10)).await,
+            "{name}: A and B never acknowledged the second write"
+        );
+
+        let _disk = take_down(&mut nodes, &registry, "A");
+        let leader = leader_accepting(&nodes, "third", Duration::from_secs(8)).await;
+        assert!(
+            leader.is_none(),
+            "{name}: {} leads on the vote of a copy that cannot read what it promised",
+            leader.map_or("nobody", |node| node.id.as_str())
+        );
+
+        std::fs::write(&file, kept).expect("repair");
+        let leader = leader_accepting(&nodes, "third", Duration::from_secs(60)).await;
+        let held = leader.map(text_payloads);
+        shutdown_all(&nodes);
+        let held = held.unwrap_or_else(|| panic!("{name}: nobody leads once C can be read"));
+        assert_eq!(held[..2], ["first", "second"], "{name}");
+    }
 }
 
 // ===== The statistics question across versions (TB-08 #11) =================

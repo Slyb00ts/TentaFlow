@@ -1229,9 +1229,10 @@ fn reconcile_producer_marks(
 }
 
 fn log_position(partition: &Partition) -> LogPosition {
+    let (epoch, leo) = partition.log_end();
     LogPosition {
-        epoch: partition.log_epoch(),
-        leo: partition.log_end_offset(),
+        epoch,
+        leo,
         committed: partition.committed_offset(),
     }
 }
@@ -1548,8 +1549,8 @@ impl FollowerRunner for GlueFollowerRunner {
         self.lease_expired.load(Ordering::SeqCst)
     }
 
-    fn log_epoch(&self) -> u32 {
-        self.partition.log_epoch()
+    fn log_end(&self) -> (u32, u64) {
+        self.partition.log_end()
     }
 
     fn committed(&self) -> u64 {
@@ -1586,9 +1587,9 @@ impl FollowerRunner for GlueFollowerRunner {
 
 /// Real `ReplAudit`: writes `bus.leader.failover` rows to `repository::
 /// log_audit` per the EXACT contract `dispatch/bus.rs`'s
-/// `BUS_FAILOVER_AUDIT_ACTION` doc specifies (agent P). `transfer`/
-/// `evicted` are deliberately NO-OPS - see each method's own doc for why
-/// making them real would double-write, not add coverage.
+/// `BUS_FAILOVER_AUDIT_ACTION` doc specifies (agent P). `transfer` is
+/// deliberately a NO-OP - see its own doc for why making it real would
+/// double-write, not add coverage.
 pub struct AuditLogReplAudit {
     db: DbPool,
     local_node_id: String,
@@ -1693,18 +1694,35 @@ impl ReplAudit for AuditLogReplAudit {
     ) {
     }
 
-    /// NO-OP, same reasoning as `transfer` above: `dispatch/environment.rs`'s
-    /// `evict_node_from_replica_sets_on_environment_change` hook (agent L)
-    /// already writes exactly one `bus.replica.evicted_env_change` row per
-    /// call (its own doc: "One audit entry per call, not per partition"),
-    /// and that hook's `coordinator.evict_node_from_replica_sets(..)` call
-    /// is `ReplicationManager::evict_node_from_replica_sets`'s ONLY
-    /// production caller in this build. `dispatch/environment.rs` has its
-    /// own passing tests asserting `audit_count(.., "bus.replica.evicted_
-    /// env_change") == 1` per environment switch; making this real would
-    /// silently turn that into `2` the moment a real `ReplicationManager`
-    /// (rather than a fake coordinator) is wired into that test's fixture.
-    fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {}
+    fn copy_removed(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        node_id: &str,
+        epoch: u32,
+        copies: usize,
+    ) {
+        let details = format!(
+            "instance_id={instance} org_id={org} partition={partition} node_id={node_id} \
+             epoch={epoch} copies={copies} reason=env_change",
+            instance = if self.instance_id.is_empty() {
+                "-"
+            } else {
+                self.instance_id.as_str()
+            },
+        );
+        let _ = crate::db::repository::log_audit(
+            &self.db,
+            None,
+            None,
+            "bus.replica.removed",
+            Some(topic),
+            Some(&details),
+            None,
+            Some(&self.local_node_id),
+        );
+    }
 
     fn tail_discarded(&self, org: &str, topic: &str, partition: u32, discarded: u64, new_leo: u64) {
         let details = format!(

@@ -14,7 +14,7 @@ use crate::bus::replication::frames::{ReplSetChange, ReplSetChangeReply};
 pub(super) const BASE_EPOCH: u32 = 4;
 pub(super) const LOG_END: u64 = 10;
 
-fn names(ids: &[&str]) -> Vec<String> {
+pub(super) fn names(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| id.to_string()).collect()
 }
 
@@ -91,7 +91,7 @@ pub(super) fn role(fx: &Fixture) -> LocalRole {
     fx.manager.registry.get(&orders()).expect("entry").role
 }
 
-fn left_below(fx: &Fixture) -> Option<u32> {
+pub(super) fn left_below(fx: &Fixture) -> Option<u32> {
     fx.manager
         .registry
         .get(&orders())
@@ -100,13 +100,13 @@ fn left_below(fx: &Fixture) -> Option<u32> {
 }
 
 /// The change whose agreement is on the node's disk.
-fn recorded(fx: &Fixture) -> Option<SetChange> {
+pub(super) fn recorded(fx: &Fixture) -> Option<SetChange> {
     let record = fx.follower_factory.set_change.lock().clone()?;
     (!record.is_empty()).then(|| SetChange::decode(&record).expect("a readable record"))
 }
 
 /// Asks `voter` to elect `candidate`, which stands on `set`, at `epoch`.
-async fn ask_for_vote(
+pub(super) async fn ask_for_vote(
     voter: &Fixture,
     candidate: &str,
     set: Option<&PartitionAssignment>,
@@ -135,7 +135,7 @@ async fn ask_for_vote(
 }
 
 /// The change from `base` to `base` and `joining`, asked for by its leader.
-fn change_of(base: &PartitionAssignment, joining: &str) -> SetChange {
+pub(super) fn change_of(base: &PartitionAssignment, joining: &str) -> SetChange {
     let mut row = base.clone();
     row.replicas.push(joining.to_string());
     row.epoch_slots.clear();
@@ -151,7 +151,11 @@ fn change_of(base: &PartitionAssignment, joining: &str) -> SetChange {
     }
 }
 
-async fn ask_to_agree(copy: &Fixture, from: &str, change: &SetChange) -> ReplSetChangeReply {
+pub(super) async fn ask_to_agree(
+    copy: &Fixture,
+    from: &str,
+    change: &SetChange,
+) -> ReplSetChangeReply {
     let request = ReplFrame::SetChange(ReplSetChange {
         instance_id: "tentabus-00000001".to_string(),
         environment: NodeEnvironment::Prod,
@@ -164,7 +168,7 @@ async fn ask_to_agree(copy: &Fixture, from: &str, change: &SetChange) -> ReplSet
 }
 
 /// Runs the lease tick until `done`.
-async fn tick_until(fx: &Fixture, what: &str, done: impl Fn() -> bool) {
+pub(super) async fn tick_until(fx: &Fixture, what: &str, done: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < until, "never happened: {what}");

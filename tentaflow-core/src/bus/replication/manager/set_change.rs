@@ -204,6 +204,113 @@ impl Drop for ChangingSet<'_> {
 }
 
 impl ReplicationManager {
+    /// Runs the partition this node leads by `assignment` on the copies `next`
+    /// names, one more or one fewer than now, and returns the epoch of the new
+    /// row. The caller holds `reconfiguring`. Every refusal up to the first
+    /// request leaves everything as it was; after it `carry_out_change` says
+    /// what came of it.
+    pub(super) fn change_copies(
+        &self,
+        key: &PartitionKey,
+        assignment: PartitionAssignment,
+        next: Vec<String>,
+    ) -> Result<u32, ReplError> {
+        let (topic, partition) = (key.1.as_str(), key.2);
+        let not_leading = || ReplError::NotPartitionLeader {
+            topic: topic.to_string(),
+            partition,
+            leader: String::new(),
+            leader_epoch: assignment.leader_epoch,
+        };
+        let handle = self
+            .registry
+            .get(key)
+            .filter(|entry| {
+                entry.role == LocalRole::Leader
+                    && entry.assignment.leader_epoch == assignment.leader_epoch
+                    && same_members(&entry.assignment.replicas, &assignment.replicas)
+            })
+            .and_then(|entry| entry.leader.clone())
+            .ok_or_else(|| ReplError::NoAssignment {
+                topic: topic.to_string(),
+                partition,
+            })?;
+        let needed = SetChange::holders_needed(&assignment.replicas, &next);
+        let not_ready = |ready: usize| ReplError::ReplicaAddCopiesNotReady {
+            topic: topic.to_string(),
+            partition,
+            ready: ready as u32,
+            needed: needed as u32,
+        };
+        // Told by the in-sync set alone, so that a change that cannot go
+        // through does not hold the writes back to find that out.
+        let in_sync = handle.isr();
+        let present = next
+            .iter()
+            .filter(|node| **node == self.local_node_id || in_sync.contains(node))
+            .count();
+        if present < needed {
+            return Err(not_ready(present));
+        }
+        // New writes wait in `preflight` and the handle lets no append land
+        // past this point, so the log end read below is final: every write
+        // acknowledged so far, or later on the old set, lies below it.
+        let _hold = self.transfer_holds.hold(key);
+        if !handle.close_writes_for_transfer() {
+            // The leader is not taking writes yet (a term still being
+            // claimed) or is being replaced: they could open while the
+            // copies are counted. Refused as retryable, like a write that
+            // finds no leader at work.
+            return Err(not_leading());
+        }
+        let mut reopen = ReopenWritesUnlessProposed {
+            handle: &handle,
+            armed: true,
+        };
+        let log = (handle.log_epoch(), handle.log_end_offset());
+        // A joining copy starts empty and votes at once: enough old copies
+        // must hold the leader's whole log that every majority of the next set
+        // meets one of them, and a candidate that lacks a record such a copy
+        // holds is outranked by it. A leaving copy takes what it holds along:
+        // a majority of those that stay must have all of it.
+        let catch_up_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
+        let holding = loop {
+            let mut holding = self.copies_holding(&assignment, &handle, log.1);
+            holding.retain(|node| next.contains(node));
+            if holding.len() >= needed {
+                break holding;
+            }
+            if Instant::now() >= catch_up_until {
+                return Err(not_ready(holding.len()));
+            }
+            seam::sleep(TRANSFER_CATCH_UP_POLL);
+        };
+        let change = SetChange {
+            base_epoch: assignment.leader_epoch,
+            base_replicas: assignment.replicas.clone(),
+            log_epoch: log.0,
+            log_end: log.1,
+            row: self.next_placement(key, assignment.clone(), next, &holding)?,
+        };
+        let epoch = change.epoch();
+        let ready = self.copies_ready_to_agree(&change)?;
+        let Some(_changing) = self.begin_set_change(key) else {
+            return Err(not_leading());
+        };
+        // The waits above held no lock: the handle must still lead, unrivalled,
+        // the row everything was judged by.
+        if !self.still_leads(key, &change, &handle) {
+            return Err(not_leading());
+        }
+        // From the first request on a copy may have left the old set, so this
+        // leader never takes another write under it: either the new row runs
+        // below, or it gives the partition up.
+        reopen.armed = false;
+        let manager = self.me.upgrade().ok_or_else(not_leading)?;
+        self.wait_for(manager.carry_out_change(change, ready, Arc::clone(&handle)))??;
+        Ok(epoch)
+    }
+
     /// The copies of `assignment` that hold the log of its leader `handle` up
     /// to `log_end`, this node first among them by right.
     pub(super) fn copies_holding(
@@ -551,7 +658,12 @@ impl ReplicationManager {
     ) -> Reservation {
         let no = |why: &str| Reservation::Refused(why.to_string());
         let Some(mut entry) = self.registry.get_mut(key) else {
-            return no("this node holds no copy of the partition yet");
+            // The copy this change took out may be the one that published its
+            // row, and the only one whose ledger has it.
+            return match self.published_row(change) {
+                Some(row) => Reservation::Placed(row),
+                None => no("this node holds no copy of the partition"),
+            };
         };
         let row = entry.assignment.clone();
         if row.topic_generation != change.row.topic_generation {
@@ -805,27 +917,31 @@ impl ReplicationManager {
         })
     }
 
+    /// The ledger's row of the partition, if `change` was published or a later
+    /// one was.
+    fn published_row(&self, change: &SetChange) -> Option<PartitionAssignment> {
+        let row = &change.row;
+        self.assignments
+            .get(&self.instance_id, &row.org_id, &row.topic, row.partition)
+            .ok()
+            .flatten()
+            .filter(|stored| {
+                stored.topic_generation == row.topic_generation
+                    && stored.leader_epoch >= change.epoch()
+            })
+    }
+
     /// Publishes the row of a decided change and takes it over here. Every
     /// node that finishes the change publishes the same row, so it does not
     /// matter how many do.
     fn publish_change<'a>(&'a self, change: &'a SetChange) -> BoxFuture<'a, Result<(), ReplError>> {
         Box::pin(async move {
-            let key = key_of(&change.row);
-            let newest = || {
-                self.assignments
-                    .get(&self.instance_id, &key.0, &key.1, key.2)
-                    .ok()
-                    .flatten()
-                    .filter(|row| {
-                        row.topic_generation == change.row.topic_generation
-                            && row.leader_epoch >= change.epoch()
-                    })
-            };
-            let row = match newest() {
+            let row = match self.published_row(change) {
                 Some(row) => row,
                 None => {
                     self.assignments.propose(change.row.clone())?;
-                    newest().unwrap_or_else(|| change.row.clone())
+                    self.published_row(change)
+                        .unwrap_or_else(|| change.row.clone())
                 }
             };
             self.apply_assignment(row).await;
@@ -834,7 +950,7 @@ impl ReplicationManager {
         })
     }
 
-    /// The leader's part from the first request on, after `add_replicas` made
+    /// The leader's part from the first request on, after `change_copies` made
     /// sure the change is safe and closed the writes of `handle`. `Ok` only
     /// once the change is decided and the new set's row runs here on another
     /// handle; after anything else this leader has given up the old row, since
@@ -875,11 +991,7 @@ impl ReplicationManager {
         }
         let runs = self.registry.get(&key).is_some_and(|entry| {
             entry.assignment.leader_epoch >= change.epoch()
-                && change
-                    .row
-                    .replicas
-                    .iter()
-                    .all(|node| entry.assignment.replicas.contains(node))
+                && change.is_in(&entry.assignment.replicas)
                 && (entry.role != LocalRole::Leader
                     || entry
                         .leader

@@ -32,6 +32,8 @@ use crate::services::bus_authorizer::InstanceBusAuthorizer;
 use super::db;
 use super::instance::BusInstanceId;
 
+mod data_dir;
+
 /// `[addon].id` in `bus/app-manifest.toml`, the id `addon::native_apps`
 /// registers this package's hooks under.
 pub const PACKAGE_ID: &str = BusInstanceId::PACKAGE_ID;
@@ -184,8 +186,13 @@ pub fn open_db(main_db: &DbPool, org_id: &str, addon_id: &str) -> Result<DbPool>
 /// start the engine (`bus::init_instance`) or touch `<data dir>/log/`: a
 /// freshly installed instance starts DISABLED (`addon/lifecycle.rs:268-277`),
 /// and a disabled bus must not hold flocks on its segments.
+///
+/// Before anything is opened or created: the data directory has to be the one
+/// the instance was started in before (`data_dir`).
 pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
-    guard_fleet_identity(ctx, crate::sync::runtime::local_node_id())?;
+    let node_id = crate::sync::runtime::local_node_id();
+    guard_fleet_identity(ctx, node_id.clone())?;
+    recognise_data_dir(ctx, node_id, |dir| dir.check())?;
     open_db(ctx.db, ctx.org_id, ctx.addon_id)?;
     tracing::info!(
         "native app '{}': TentaBus instance initialized at {:?}",
@@ -193,6 +200,20 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
         ctx.data_dir
     );
     Ok(())
+}
+
+/// Runs `step` on the instance's data directory, and puts a refusal in the
+/// node's status: the callers of the hooks do not all do that.
+fn recognise_data_dir(
+    ctx: &NativeAppContext,
+    node_id: Option<String>,
+    step: impl Fn(&data_dir::DataDir<'_>) -> Result<()>,
+) -> Result<()> {
+    let dir = data_dir::DataDir::new(ctx, node_id, resolve_content_db_path(ctx));
+    step(&dir).inspect_err(|e| {
+        tracing::error!(instance_id = ctx.addon_id, "{e:#}");
+        record_node_status(ctx.db, ctx.addon_id, "init_error", &format!("{e:#}"));
+    })
 }
 
 /// plan-app-platform §8 R3. Every row this bus writes - topics, partitions,
@@ -296,6 +317,11 @@ fn native_on_enable_with(
         )
     })?;
 
+    // Before the engine: from its first record on, only this directory will do.
+    recognise_data_dir(ctx, crate::sync::runtime::local_node_id(), |dir| {
+        dir.claim()
+    })?;
+
     let local_db = open_db(ctx.db, ctx.org_id, ctx.addon_id)?;
     let bus_dir = ctx.data_dir.join("log");
 
@@ -374,6 +400,13 @@ fn native_on_enable_with(
         publish_ack_timeout: DEFAULT_PUBLISH_ACK_TIMEOUT,
         settings_cipher,
     })?;
+
+    // A refusal of an earlier start says nothing any more. The dashboard's
+    // toggle records no status of its own.
+    if crate::addon::native_apps::node_status(ctx.db, ctx.addon_id).as_deref() == Some("init_error")
+    {
+        record_node_status(ctx.db, ctx.addon_id, "ready", "");
+    }
 
     // The bridges of this instance (PLAN-M5-MOSTKI section 14): the supervisor
     // reads the bridge rows every tick. It holds every bridge on
@@ -674,6 +707,35 @@ pub fn start_replication_for_already_enabled_instances() {
             }
         };
         try_start_replication(&instance_id, &service, Arc::clone(&mesh), &handle);
+    }
+}
+
+/// Starts the replication of every running instance anew once the node has
+/// changed its environment: a manager is built for the environment it found
+/// and names it on every frame. The partitions are not served in between,
+/// which a client retries.
+pub fn restart_replication() {
+    let _guard = ENABLE_DISABLE_LOCK.lock();
+    for service in crate::bus::running_instances() {
+        let Ok(instance_id) = BusInstanceId::parse(service.instance_id()) else {
+            continue;
+        };
+        // None running: whatever starts it later reads the environment then.
+        let Some((_, manager)) = replication_managers().remove(&instance_id) else {
+            continue;
+        };
+        crate::bus::replication::init::stop(&manager);
+        let (Some(mesh), Ok(handle)) = (
+            router::mesh_manager(),
+            tokio::runtime::Handle::try_current(),
+        ) else {
+            tracing::error!(
+                "TentaBus '{instance_id}': replication cannot start again after the change of \
+                 environment, because the mesh is gone; its partitions wait for it"
+            );
+            continue;
+        };
+        try_start_replication(&instance_id, &service, mesh, &handle);
     }
 }
 
@@ -1083,7 +1145,9 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
 ///    prefix, not a literal slash-join);
 /// 5. bump the schema-registry generation - every node's cached validator
 ///    for this instance's subjects is now stale;
-/// 6. audit `bus.instance.teardown` with the counts.
+/// 6. forget which data directory was the instance's (`data_dir`): installed
+///    again, it starts in a new one;
+/// 7. audit `bus.instance.teardown` with the counts.
 ///
 /// Does NOT remove `<data dir>/log/` itself - the platform removes it with
 /// the rest of the data dir right after this call returns.
@@ -1143,6 +1207,7 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
         )?;
 
     crate::bus::schema_registry::bump_generation();
+    data_dir::forget(ctx.db, instance_id)?;
 
     // Best-effort, same convention as every other post-mutation audit call
     // in this codebase (`bus/mod.rs::delete_topic`'s own `log_audit` site):
@@ -1185,7 +1250,7 @@ mod tests {
         }
     }
 
-    fn test_db() -> DbPool {
+    pub(super) fn test_db() -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().expect("open mem");
         crate::db::migrations::run(&conn).expect("migrate");
         std::sync::Arc::new(crate::db::Db::from_connection(conn))
@@ -1420,6 +1485,59 @@ mod tests {
         native_on_disable(&ctx_b);
     }
 
+    /// Owner decision P14, for the bus: a node whose data directory was
+    /// emptied, or whose volume is not mounted, runs no engine on it - it would
+    /// lead its partitions from an empty log. Nothing is created there and the
+    /// node's status says what is wrong and where. Removing the instance ends
+    /// that: installed again, it starts in a new directory.
+    #[test]
+    fn a_node_runs_no_engine_on_an_emptied_data_directory() {
+        let _home = locked_test_home();
+        let db = test_db();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let addon_id = unique_addon_id();
+        let id = BusInstanceId::parse(&addon_id).expect("instance id");
+        let (dir, volume) = (tmp.path().join("data"), tmp.path().join("volume"));
+        std::fs::create_dir(&dir).expect("data dir");
+        install_row(&db, &addon_id);
+        let ctx = ctx(&db, &addon_id, dir.clone());
+        let status = || -> String {
+            let conn = db.read().expect("read");
+            conn.query_row(
+                "SELECT value FROM addon_config WHERE addon_id = ?1 AND key LIKE '__node_status/%'",
+                rusqlite::params![addon_id],
+                |row| row.get(0),
+            )
+            .expect("a status")
+        };
+        native_on_enable(&ctx).expect("the first start");
+        native_on_disable(&ctx);
+
+        std::fs::rename(&dir, &volume).expect("unmount");
+        std::fs::create_dir(&dir).expect("the mount point");
+        for start in [native_init, native_on_enable] {
+            start(&ctx).expect_err("an empty directory");
+            assert!(crate::bus::instance(&id).is_none(), "an engine runs");
+            assert_eq!(std::fs::read_dir(&dir).expect("read").count(), 0);
+            let status = status();
+            assert!(status.contains("init_error"), "{status}");
+            assert!(status.contains("probably not mounted"), "{status}");
+            assert!(status.contains(dir.to_str().expect("utf-8")), "{status}");
+        }
+
+        std::fs::remove_dir(&dir).expect("remove");
+        std::fs::rename(&volume, &dir).expect("mount");
+        native_on_enable(&ctx).expect("the volume is back");
+        assert!(crate::bus::instance(&id).is_some());
+        assert!(status().contains("ready"), "{}", status());
+
+        native_teardown(&ctx).expect("teardown");
+        std::fs::remove_dir_all(&dir).expect("the platform removes the directory");
+        std::fs::create_dir(&dir).expect("and creates it again");
+        native_on_enable(&ctx).expect("installed again");
+        native_on_disable(&ctx);
+    }
+
     /// A teardown takes the instance's bridges with it (PLAN-M5-MOSTKI 14.8):
     /// the rows, their sealed secrets, the dedicated keys and the keys' own
     /// rules, for every org, counted in the plan and in the audit row - and
@@ -1598,6 +1716,10 @@ mod tests {
         }
     }
 
+    /// Held by the tests that set the mesh of this process: one that ends takes
+    /// its mesh with it, and another would find none.
+    static PROCESS_MESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// A running engine for a fresh instance id, as `native_on_enable` starts
     /// one, waiting for its coordinator as on a node whose mesh is configured.
     fn awaiting_engine(tmp: &tempfile::TempDir) -> (BusInstanceId, Arc<crate::bus::BusService>) {
@@ -1629,6 +1751,7 @@ mod tests {
     /// failure visible while it lasted.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_failed_replication_start_is_retried_until_it_runs() {
+        let _mesh = PROCESS_MESH.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let (id, svc) = awaiting_engine(&tmp);
         let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
@@ -1696,10 +1819,63 @@ mod tests {
         }
     }
 
+    /// A node that changed its environment replicates in the new one at once:
+    /// the manager that named the old one on every frame is stopped and
+    /// another takes its place.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replication_started_again_names_the_new_environment() {
+        use tentaflow_protocol::environment::NodeEnvironment;
+        let _mesh = PROCESS_MESH.lock().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (id, svc) = awaiting_engine(&tmp);
+        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
+        crate::bus::replication::router::set_mesh_manager(&mesh);
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            try_start_replication(
+                &id,
+                &svc,
+                Arc::clone(&mesh),
+                &tokio::runtime::Handle::current(),
+            );
+        }
+        let manager = || {
+            replication_managers()
+                .get(&id)
+                .map(|m| Arc::clone(m.value()))
+                .expect("a manager runs")
+        };
+        let before = manager();
+        assert_eq!(before.local_env(), NodeEnvironment::Prod);
+
+        crate::services::environment::set_node_environment(svc.db(), NodeEnvironment::Test)
+            .expect("the node is of another environment");
+        tokio::task::spawn_blocking(restart_replication)
+            .await
+            .expect("restart");
+
+        let after = manager();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(before.shutdown_token().is_cancelled());
+        assert_eq!(after.local_env(), NodeEnvironment::Test);
+        let installed = svc.replication().expect("a coordinator");
+        assert!(std::ptr::addr_eq(
+            Arc::as_ptr(&installed),
+            Arc::as_ptr(&after)
+        ));
+
+        let _guard = ENABLE_DISABLE_LOCK.lock();
+        if let Some((_, manager)) = replication_managers().remove(&id) {
+            crate::bus::replication::init::stop(&manager);
+        }
+        crate::bus::stop_instance(&id);
+    }
+
     /// B2: disabling the instance stops the retry - no manager appears after
     /// the disable, even once the start would succeed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_disable_cancels_the_replication_start_retry() {
+        let _mesh = PROCESS_MESH.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let (id, svc) = awaiting_engine(&tmp);
         let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;

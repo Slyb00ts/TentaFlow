@@ -45,7 +45,7 @@
 // when `LeaderHandleFactory::spawn` is called with the now-current
 // assignment.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -75,12 +75,14 @@ use crate::bus::replication::seam::{self, now_ms, Instant};
 use crate::bus::replication::stats_forward;
 use crate::bus::topics::{Acks, WriteRule};
 use crate::bus::{
-    AckOutcome, NodeForwarding, PartitionReplicaInfo, PartitionRole, ReplError, ReplicaLagInfo,
-    ReplicaNodeInfo, ReplicationCoordinator, ReplicationSnapshot, UnavailableReason, WriteTerm,
+    AckOutcome, Departure, NodeForwarding, PartitionReplicaInfo, PartitionRole, ReplError,
+    ReplicaLagInfo, ReplicaNodeInfo, ReplicationCoordinator, ReplicationSnapshot,
+    UnavailableReason, WriteTerm,
 };
 use crate::mesh::iroh_manager::{IrohMeshEvent, IrohMeshManager};
 use crate::sync::ledger::{OperationId, SyncLedgerStore};
 
+mod leaving;
 mod set_change;
 
 use crate::bus::replication::set_change::SetChange;
@@ -522,10 +524,10 @@ pub trait FollowerRunner: Send + Sync {
     /// the only thing that makes `check_leases` notice (`GlueFollowerFactory::
     /// spawn`'s exit match says why).
     fn lease_expired(&self) -> bool;
-    /// The leader epoch the local log was last written under
-    /// (`Partition::log_epoch`, `election::LogPosition::epoch`) - not the
-    /// epoch the accepted `Hello` stamped.
-    fn log_epoch(&self) -> u32;
+    /// Where the local log ends (`Partition::log_end`): the leader epoch it
+    /// was last written under (`election::LogPosition::epoch`) - not the epoch
+    /// the accepted `Hello` stamped - and `leo`, read as one.
+    fn log_end(&self) -> (u32, u64);
     /// `Partition::committed_offset` of the followed partition.
     fn committed(&self) -> u64;
     /// `IrohMeshEvent::PeerDisconnected` accelerator (PLAN-M2 §1b) - a
@@ -746,7 +748,7 @@ enum Promise {
 }
 
 /// Audit hooks (PLAN §8.2: `bus.leader.failover`, `bus.leader.transfer`,
-/// `bus.replica.evicted_env_change`). Real implementation (agent S/L)
+/// `bus.replica.removed`). Real implementation (agent S/L)
 /// writes `repository::log_audit` rows; kept as a trait so this file never
 /// depends on `db::repository` directly.
 pub trait ReplAudit: Send + Sync {
@@ -780,7 +782,18 @@ pub trait ReplAudit: Send + Sync {
         to_node: &str,
         epoch: u32,
     );
-    fn evicted(&self, node_id: &str, reason: &str, count: u32);
+    /// The partition this node leads runs without the copy of `node_id`, which
+    /// asked for that because it is leaving (`manager/leaving.rs`): since
+    /// `epoch`, on `copies` copies.
+    fn copy_removed(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        node_id: &str,
+        epoch: u32,
+        copies: usize,
+    );
     /// A new leader had this copy cut `discarded` records it held above the
     /// committed offset off its log. Some may have been acknowledged to
     /// producers (`acks=leader`). The default records nothing.
@@ -1122,26 +1135,29 @@ pub struct ReplicationManager {
     assignments_changed: watch::Sender<()>,
     /// M2 (PLAN §8.4): running total of times a partition's ISR membership
     /// shrank, across every partition this manager touches - feeds
-    /// `tentaflow_bus_isr_shrink_total`. Bumped from `evict_node_from_
-    /// replica_sets` (a node dropped entirely) and `reassign` (an admin
-    /// replica-set change that narrows the ISR): those are the only two
+    /// `tentaflow_bus_isr_shrink_total`. Bumped from `remove_copy` (a node
+    /// taken out of the set) and `stop_topic`: those are the only two
     /// places this manager itself removes a member from an assignment's
     /// `isr` (as opposed to a `LeaderHandle`'s own live-ISR bookkeeping,
     /// which this registry does not own and has no single choke point to
     /// observe from here). A follower dropping out of the LIVE ISR without
-    /// ever being evicted or reassigned out (e.g. falling behind on lag) is
+    /// ever being taken out of the set (e.g. falling behind on lag) is
     /// therefore not counted - an honest undercount rather than a
     /// fabricated precise one.
     isr_shrink_total: AtomicU64,
     /// Source of `PartitionEntry::leadership` values; monotonic, so a
     /// removed-and-recreated entry never reuses one.
     leadership_seq: AtomicU64,
-    /// Serializes this node's replica-set changes (`reassign`,
-    /// `evict_node_from_replica_sets`, `transfer_leader`): each one reads
+    /// Serializes this node's replica-set changes (`add_replicas`,
+    /// `remove_copy`, `stop_topic`, `transfer_leader`): each one reads
     /// the row the previous one proposed (`current_row`), so two changes
     /// made here never start from the same row and hand one slot to two
     /// nodes.
     reconfiguring: parking_lot::Mutex<()>,
+    /// The partitions whose sets this node has begun to leave, until it may go
+    /// (`leave_all`). A second try looks at all of them again: the copies of one
+    /// it was taken out of may still not know that.
+    leaving: parking_lot::Mutex<BTreeSet<PartitionKey>>,
     /// Runtime the forwarding round trips are spawned onto: `forward_publish`
     /// is called from blocking threads, never from a worker. `None` when the
     /// manager was built outside a runtime, which turns forwarding off.
@@ -1449,6 +1465,7 @@ impl ReplicationManager {
             isr_shrink_total: AtomicU64::new(0),
             leadership_seq: AtomicU64::new(0),
             reconfiguring: parking_lot::Mutex::new(()),
+            leaving: parking_lot::Mutex::new(BTreeSet::new()),
             runtime: tokio::runtime::Handle::try_current().ok(),
             forward_handler: parking_lot::RwLock::new(None),
             peers: DashMap::new(),
@@ -1478,6 +1495,11 @@ impl ReplicationManager {
 
     fn next_leadership(&self) -> u64 {
         self.leadership_seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The environment this manager was started for.
+    pub fn local_env(&self) -> NodeEnvironment {
+        self.local_env
     }
 
     pub fn local_node_id(&self) -> &str {
@@ -1580,6 +1602,9 @@ impl ReplicationManager {
             }
             Ok(ReplFrame::SetChange(request)) => {
                 self.accept_set_change(&remote_hex, request, send).await;
+            }
+            Ok(ReplFrame::RemoveCopy(request)) => {
+                self.accept_remove_copy(&remote_hex, request, send).await;
             }
             _ => return,
         }
@@ -2041,16 +2066,19 @@ impl ReplicationManager {
                             }
                         },
                         _ => match entry.follower.as_ref() {
-                            Some(f) => ReplLeoReply {
-                                leo: f.leo(),
-                                hw: f.hw(),
-                                log_epoch: Some(f.log_epoch()),
-                                committed: Some(f.committed()),
-                                leader_alive: !f.lease_expired(),
-                                log_known: true,
-                                isr_shrink_acked: false,
-                                ..base
-                            },
+                            Some(f) => {
+                                let (log_epoch, leo) = f.log_end();
+                                ReplLeoReply {
+                                    leo,
+                                    hw: f.hw(),
+                                    log_epoch: Some(log_epoch),
+                                    committed: Some(f.committed()),
+                                    leader_alive: !f.lease_expired(),
+                                    log_known: true,
+                                    isr_shrink_acked: false,
+                                    ..base
+                                }
+                            }
                             None => {
                                 read_local = Some(entry.assignment.clone());
                                 base
@@ -3194,8 +3222,8 @@ impl ReplicationManager {
     /// Drops this node's replication state for `key` - stops the leader
     /// handle and follower runner and removes the entry - once the ledger no
     /// longer lists this node as a replica of it: the topic was deleted
-    /// (`reassign(.., &[])`, then the rows themselves), or this node was
-    /// moved off the replica set. Without it the entry outlived the topic,
+    /// (`stop_topic`, then the rows themselves), or this node was
+    /// taken out of the replica set. Without it the entry outlived the topic,
     /// its handles kept running against a dead incarnation, and a recreated
     /// topic's epoch-1 placement was refused as older than the dead
     /// incarnation's last term.
@@ -4871,10 +4899,13 @@ impl ReplicationManager {
             }
         }
         let runner_log = self.registry.get(key).and_then(|e| {
-            e.follower.as_ref().map(|f| LogPosition {
-                epoch: f.log_epoch(),
-                leo: f.leo(),
-                committed: f.committed(),
+            e.follower.as_ref().map(|f| {
+                let (epoch, leo) = f.log_end();
+                LogPosition {
+                    epoch,
+                    leo,
+                    committed: f.committed(),
+                }
             })
         });
         let own = match runner_log {
@@ -5597,22 +5628,19 @@ impl ReplicationManager {
         replicas: Vec<String>,
         in_sync: &[String],
     ) -> Result<PartitionAssignment, ReplError> {
-        let isr_before = assignment.isr.len();
         let slots = assignment.resolved_epoch_slots();
         assignment.isr.retain(|n| replicas.contains(n));
-        if assignment.isr.len() < isr_before {
-            self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
-        }
         for node_id in in_sync {
             if replicas.contains(node_id) && !assignment.isr.contains(node_id) {
                 assignment.isr.push(node_id.clone());
             }
         }
         assignment.replicas = replicas;
-        // See `evict_node_from_replica_sets`'s identical comment: a
-        // replica-set change is an epoch change, or the materializer's
-        // admission gate silently drops a same-leader reassign. One that
-        // leaves keeps its own slot reserved.
+        // A replica-set change is an epoch change: the materializer admits a
+        // row only at a strictly higher epoch, and silently drops one of the
+        // same leader at the epoch it already has. A node that leaves keeps
+        // its own slot reserved: it may still be standing on the row it was
+        // taken out of.
         assignment
             .claim_epoch_slots(slots)
             .map_err(|_| slots_exhausted(key))?;
@@ -6253,72 +6281,8 @@ impl ReplicationCoordinator for ReplicationManager {
         }
     }
 
-    fn evict_node_from_replica_sets(
-        &self,
-        node_id: &str,
-        reason: &'static str,
-    ) -> Result<u32, ReplError> {
-        let keys: Vec<PartitionKey> = self
-            .registry
-            .iter()
-            .filter(|e| e.assignment.replicas.iter().any(|r| r == node_id))
-            .map(|e| e.key().clone())
-            .collect();
-        let _serial = seam::lock(&self.reconfiguring);
-        let mut touched = 0u32;
-        for key in keys {
-            let Some(mut assignment) = self.current_row(&key) else {
-                continue;
-            };
-            if !assignment.replicas.iter().any(|r| r == node_id) {
-                continue;
-            }
-            // This node has left the set that row names for one whose row it
-            // does not have yet: a row made from the old one would undo it.
-            if self
-                .registry
-                .get(&key)
-                .is_some_and(|entry| entry.left_below().is_some())
-            {
-                tracing::warn!(
-                    org_id = %key.0, topic = %key.1, partition = key.2, evicted = %node_id,
-                    "replication: not evicting a node from a partition whose replica set is \
-                     being changed"
-                );
-                continue;
-            }
-            let isr_before = assignment.isr.len();
-            let slots = assignment.resolved_epoch_slots();
-            assignment.replicas.retain(|r| r != node_id);
-            assignment.isr.retain(|r| r != node_id);
-            // The evicted node keeps its slot reserved: it may still be
-            // standing on the row it was evicted from.
-            assignment
-                .claim_epoch_slots(slots)
-                .map_err(|_| slots_exhausted(&key))?;
-            if assignment.isr.len() < isr_before {
-                self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
-            }
-            // A replica-set change IS an epoch change (fencing semantics,
-            // T1's finding (2)): the materializer's own admission gate
-            // (`core_materializer::apply_bus_partition_assignment`) admits
-            // only a strictly higher epoch (or the same epoch with a
-            // lower `leader_node_id`) - proposing this eviction at the
-            // SAME epoch it was read at is silently dropped (`Ok(0)`, no
-            // error) every time the local leader is unchanged, which is
-            // the common case for an eviction. Bumping here also gives
-            // every follower a fresh epoch to fence stale writers against,
-            // matching `transfer_leader`'s own already-correct behavior.
-            assignment.leader_epoch =
-                self.next_term(&key, &assignment, &assignment.leader_node_id)?;
-            assignment.updated_at_ms = now_ms();
-            self.assignments.propose(assignment)?;
-            touched += 1;
-        }
-        if touched > 0 {
-            self.audit.evicted(node_id, reason, touched);
-        }
-        Ok(touched)
+    fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError> {
+        self.leave_all(budget)
     }
 
     fn transfer_leader(
@@ -6390,48 +6354,33 @@ impl ReplicationCoordinator for ReplicationManager {
             .map(|_| ())
     }
 
-    fn reassign(
-        &self,
-        org: &str,
-        topic: &str,
-        partition: Option<u32>,
-        replicas: &[String],
-    ) -> Result<u32, ReplError> {
+    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
         let keys: Vec<PartitionKey> = self
             .registry
             .iter()
-            .filter(|e| {
-                let k = e.key();
-                k.0 == org && k.1 == topic && partition.is_none_or(|p| p == k.2)
-            })
+            .filter(|e| e.key().0 == org && e.key().1 == topic)
             .map(|e| e.key().clone())
             .collect();
         let _serial = seam::lock(&self.reconfiguring);
-        let mut touched = 0u32;
+        let mut stopped = 0u32;
         for key in keys {
             let Some(assignment) = self.current_row(&key) else {
                 continue;
             };
-            // A node joins only through `add_replicas`: the set has to agree
-            // to it first. Removing members takes no epoch slot, so any node
-            // may do it - a topic delete (`replicas` empty) runs everywhere.
-            if replicas.iter().any(|r| !assignment.replicas.contains(r)) {
-                return Err(ReplError::Internal(format!(
-                    "{}/{}/{}: a copy is only added through the change of copies",
-                    key.0, key.1, key.2
-                )));
-            }
-            let row = self.next_placement(&key, assignment, replicas.to_vec(), &[])?;
+            // A row of no copies: nothing of the topic is led or followed any
+            // more, so there is no set whose agreement it would take.
+            let in_sync = !assignment.isr.is_empty();
+            let row = self.next_placement(&key, assignment, Vec::new(), &[])?;
             self.assignments.propose(row)?;
-            // An empty replica set is `delete_topic`/`purge_org`'s "stop
-            // replicating this" signal: tear the local state down now rather
-            // than when the assignment poll notices the rows are gone.
-            if replicas.is_empty() {
-                self.forget_partition(&key);
+            if in_sync {
+                self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
             }
-            touched += 1;
+            // Torn down now rather than when the assignment poll notices that
+            // the rows are gone.
+            self.forget_partition(&key);
+            stopped += 1;
         }
-        Ok(touched)
+        Ok(stopped)
     }
 
     fn add_replicas(
@@ -6486,7 +6435,7 @@ impl ReplicationCoordinator for ReplicationManager {
             return Ok(0);
         }
         // A joining node takes a fresh epoch slot, which only the leader
-        // hands out (see `reassign`).
+        // hands out.
         if assignment.leader_node_id != self.local_node_id {
             return Err(ReplError::NotPartitionLeader {
                 topic: topic.to_string(),
@@ -6506,84 +6455,7 @@ impl ReplicationCoordinator for ReplicationManager {
                 max_copies: copies as u32 + 1,
             });
         }
-        let not_leading = || ReplError::NotPartitionLeader {
-            topic: topic.to_string(),
-            partition,
-            leader: String::new(),
-            leader_epoch: assignment.leader_epoch,
-        };
-        let handle = self
-            .registry
-            .get(&key)
-            .filter(|entry| {
-                entry.role == LocalRole::Leader
-                    && entry.assignment.leader_epoch == assignment.leader_epoch
-                    && same_members(&entry.assignment.replicas, &assignment.replicas)
-            })
-            .and_then(|entry| entry.leader.clone())
-            .ok_or_else(|| ReplError::NoAssignment {
-                topic: topic.to_string(),
-                partition,
-            })?;
-        // New writes wait in `preflight` and the handle lets no append land
-        // past this point, so the log end read below is final: every write
-        // acknowledged so far, or later on the old set, lies below it.
-        let _hold = self.transfer_holds.hold(&key);
-        if !handle.close_writes_for_transfer() {
-            // The leader is not taking writes yet (a term still being
-            // claimed) or is being replaced: they could open while the
-            // copies are counted. Refused as retryable, like a write that
-            // finds no leader at work.
-            return Err(not_leading());
-        }
-        let mut reopen = ReopenWritesUnlessProposed {
-            handle: &handle,
-            armed: true,
-        };
-        let log = (handle.log_epoch(), handle.log_end_offset());
-        // The joining copy starts empty and votes at once. The set grows only
-        // once enough old copies hold the leader's whole log that every
-        // majority of the grown set meets one of them; a candidate that lacks
-        // a record such a copy holds is outranked by it.
-        let needed = election::copies_every_majority_meets(next.len());
-        let catch_up_until = Instant::now() + TRANSFER_CATCH_UP_MAX;
-        let holding = loop {
-            let holding = self.copies_holding(&assignment, &handle, log.1);
-            if holding.len() >= needed {
-                break holding;
-            }
-            if Instant::now() >= catch_up_until {
-                return Err(ReplError::ReplicaAddCopiesNotReady {
-                    topic: topic.to_string(),
-                    partition,
-                    ready: holding.len() as u32,
-                    needed: needed as u32,
-                });
-            }
-            seam::sleep(TRANSFER_CATCH_UP_POLL);
-        };
-        let change = SetChange {
-            base_epoch: assignment.leader_epoch,
-            base_replicas: assignment.replicas.clone(),
-            log_epoch: log.0,
-            log_end: log.1,
-            row: self.next_placement(&key, assignment.clone(), next, &holding)?,
-        };
-        let ready = self.copies_ready_to_agree(&change)?;
-        let Some(_changing) = self.begin_set_change(&key) else {
-            return Err(not_leading());
-        };
-        // The waits above held no lock: the handle must still lead, unrivalled,
-        // the row everything was judged by.
-        if !self.still_leads(&key, &change, &handle) {
-            return Err(not_leading());
-        }
-        // From the first request on a copy may have left the old set, so this
-        // leader never takes another write under it: either the new row runs
-        // below, or it gives the partition up.
-        reopen.armed = false;
-        let manager = self.me.upgrade().ok_or_else(not_leading)?;
-        self.wait_for(manager.carry_out_change(change, ready, Arc::clone(&handle)))??;
+        self.change_copies(&key, assignment, next)?;
         Ok(1)
     }
 
@@ -7476,17 +7348,8 @@ impl ReplicationManager {
         remote_node_id: &str,
         request: TransferForward,
     ) -> TransferForwardReply {
-        let refuse = |reason: &str| TransferForwardReply {
-            leader_epoch: None,
-            error: Some(ForwardError {
-                code: forward::CODE_FORWARD_REFUSED.to_string(),
-                message: format!("forward refused: {reason}"),
-                texts: vec![reason.to_string()],
-                ..ForwardError::default()
-            }),
-        };
         if request.instance_id != self.instance_id || self.shutdown.is_cancelled() {
-            return refuse("unknown_instance");
+            return transfer_refusal("unknown_instance");
         }
         if request.environment != self.local_env {
             tracing::warn!(
@@ -7494,7 +7357,7 @@ impl ReplicationManager {
                 theirs = ?request.environment, ours = ?self.local_env,
                 "replication: refused a forwarded transfer from another environment"
             );
-            return refuse("environment_mismatch");
+            return transfer_refusal("environment_mismatch");
         }
         // Any member of this instance and environment may ask, as with a
         // forwarded publish: the node that took the request from the admin
@@ -7502,7 +7365,7 @@ impl ReplicationManager {
         // catch-up, paused groups) decide whether the move can be made.
         let key: PartitionKey = (request.org_id, request.topic, request.partition);
         let Some(me) = self.me.upgrade() else {
-            return refuse("unknown_instance");
+            return transfer_refusal("unknown_instance");
         };
         let (target, dry_run, restore) =
             (request.target_node_id, request.dry_run, request.replicas);
@@ -7540,9 +7403,23 @@ impl ReplicationManager {
                     forwarded_from = %remote_node_id, error = %e,
                     "replication: the forwarded transfer failed"
                 );
-                refuse("handler_failed")
+                transfer_refusal("handler_failed")
             }
         }
+    }
+}
+
+/// The refusal of a request of `TransferForwardReply`'s kind before it got to
+/// the partition: `reason` is a stable machine value.
+pub(crate) fn transfer_refusal(reason: &str) -> TransferForwardReply {
+    TransferForwardReply {
+        leader_epoch: None,
+        error: Some(ForwardError {
+            code: forward::CODE_FORWARD_REFUSED.to_string(),
+            message: format!("forward refused: {reason}"),
+            texts: vec![reason.to_string()],
+            ..ForwardError::default()
+        }),
     }
 }
 
@@ -7629,8 +7506,8 @@ fn repl_error_to_wire(e: &ReplError) -> ForwardError {
             vec![node_id.clone()],
             Vec::new(),
         ),
-        // Only an admin's change of the copies, run on the leader itself,
-        // refuses this way; a transfer never does.
+        // Only a change of the copies refuses this way, a transfer never does,
+        // and who asked for the change reads the text, not the kind.
         ReplError::ReplicaPlanStale { .. }
         | ReplError::ReplicaRemovalUnsupported { .. }
         | ReplError::ReplicaAddTooMany { .. }
@@ -8580,6 +8457,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use tokio::io::split;
 
+    mod leaving;
     mod placement;
     mod set_change;
 
@@ -8741,6 +8619,13 @@ mod tests {
             node_id: &str,
         ) -> Result<(BusRecv, BusSend), ReplError> {
             *self.forward_dials.entry(node_id.to_string()).or_insert(0) += 1;
+            let to_a_node = self
+                .scripts
+                .get(node_id)
+                .is_some_and(|script| matches!(*script, PeerScript::Node { .. }));
+            if to_a_node {
+                return Ok(self.stream_to(node_id));
+            }
             if !self.forward_peers.contains_key(node_id) {
                 return Err(ReplError::Internal(format!("unreachable: {node_id}")));
             }
@@ -9435,8 +9320,8 @@ mod tests {
         fn lease_expired(&self) -> bool {
             self.shared.lease_expired.load(Ordering::SeqCst)
         }
-        fn log_epoch(&self) -> u32 {
-            self.shared.log_epoch.load(Ordering::SeqCst)
+        fn log_end(&self) -> (u32, u64) {
+            (self.shared.log_epoch.load(Ordering::SeqCst), self.leo())
         }
         fn committed(&self) -> u64 {
             self.shared.committed.load(Ordering::SeqCst)
@@ -9703,7 +9588,8 @@ mod tests {
         /// `duration_ms` of every failover, in order.
         failover_durations: Mutex<Vec<u64>>,
         transfers: Mutex<u32>,
-        evictions: Mutex<u32>,
+        /// Every copy taken out: its node, the epoch, the copies left.
+        removals: Mutex<Vec<(String, u32, usize)>>,
     }
 
     impl ReplAudit for FakeAudit {
@@ -9733,8 +9619,18 @@ mod tests {
         ) {
             *self.transfers.lock() += 1;
         }
-        fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {
-            *self.evictions.lock() += 1;
+        fn copy_removed(
+            &self,
+            _org: &str,
+            _topic: &str,
+            _partition: u32,
+            node_id: &str,
+            epoch: u32,
+            copies: usize,
+        ) {
+            self.removals
+                .lock()
+                .push((node_id.to_string(), epoch, copies));
         }
     }
 
@@ -11413,97 +11309,5 @@ mod tests {
         promised.leader_epoch = 9;
         let ack = hello_roundtrip(Arc::clone(&fx.manager), hello_from(&promised)).await;
         assert!(ack.accepted, "{:?}", ack.reject);
-    }
-
-    /// Review round 6, finding 2: epoch 6 on {A,B,C}, A crashed. B evicts C
-    /// while C, still on the old row, stands. Dealt by the size of each
-    /// row's set, both minted epoch 8 - the eviction for A, the candidacy
-    /// for C - and A's later leadership of 8 took C's records of 8 for its
-    /// own. With fixed slots that never change hands they never meet, and
-    /// the evicted node keeps its slot reserved.
-    #[tokio::test]
-    async fn a_candidacy_on_the_old_set_and_an_eviction_on_the_new_never_share_an_epoch() {
-        let old_row = assignment(
-            "org",
-            "orders",
-            0,
-            "A",
-            &["A", "B", "C"],
-            &["A", "B", "C"],
-            6,
-        );
-        let key = ("org".to_string(), "orders".to_string(), 0u32);
-
-        let b = build("B");
-        b.assignments.seed(old_row.clone());
-        b.manager.apply_assignment(old_row.clone()).await;
-        for raw in 1u8..=8 {
-            b.ledger
-                .set_acked(OperationId::from_hash([raw; 32]), vec!["C".to_string()]);
-        }
-        b.manager
-            .evict_node_from_replica_sets("C", "env_change")
-            .expect("evict");
-        let evicted = b.assignments.stored(&key).expect("evict row");
-        b.manager.apply_assignment(evicted.clone()).await;
-
-        let c = build("C");
-        c.assignments.seed(old_row.clone());
-        c.manager.apply_assignment(old_row.clone()).await;
-        // C's log is the longest the election sees, so C wins it.
-        c.follower_factory.local_leo.store(10, Ordering::SeqCst);
-        c.transport.set_script(
-            "B",
-            PeerScript::LeoReply {
-                leo: 0,
-                in_isr: true,
-            },
-        );
-        for raw in 1u8..=8 {
-            c.ledger
-                .set_acked(OperationId::from_hash([raw; 32]), vec!["B".to_string()]);
-        }
-        c.manager.run_election(key.clone()).await;
-        let stood = c.assignments.stored(&key).expect("candidacy row");
-        assert_eq!(stood.leader_node_id, "C");
-
-        assert_ne!(
-            evicted.leader_epoch, stood.leader_epoch,
-            "two leaders minted one epoch: eviction {evicted:?}, candidacy {stood:?}"
-        );
-        assert_eq!(
-            evicted.epoch_slots.get("C"),
-            Some(&2),
-            "C's slot stays reserved"
-        );
-        assert_eq!(stood.epoch_slots, evicted.epoch_slots);
-
-        // A node joining later gets a slot nobody held - from the leader,
-        // the only node that hands slots out.
-        let a = build("A");
-        a.assignments.seed(evicted.clone());
-        a.manager.apply_assignment(evicted.clone()).await;
-        // B, on the same row with the same log, has to agree to it.
-        a.transport.set_script(
-            "B",
-            PeerScript::Node {
-                manager: Arc::clone(&b.manager),
-                from: "A".to_string(),
-            },
-        );
-        a.leader_factory.handles.lock()[0]
-            .log_epoch
-            .store(evicted.leader_epoch, Ordering::SeqCst);
-        let (leader, epoch) = (Arc::clone(&a.manager), evicted.leader_epoch);
-        tokio::task::spawn_blocking(move || {
-            let set = ["A".to_string(), "B".to_string(), "D".to_string()];
-            leader.add_replicas("org", "orders", 0, epoch, &set)
-        })
-        .await
-        .unwrap()
-        .expect("add a copy");
-        let joined = a.assignments.stored(&key).expect("add row");
-        assert_eq!(joined.epoch_slots.get("D"), Some(&3));
-        assert_eq!(joined.epoch_slots.get("C"), Some(&2));
     }
 }

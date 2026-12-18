@@ -24,6 +24,7 @@
 // =============================================================================
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use serde_json::json;
@@ -113,54 +114,80 @@ fn insert_pending_pull(pull_id: String, pending: PendingPull) {
 // Own environment identity - GetKind / SetKind / SetStrictIsolation
 // =============================================================================
 
-/// PLAN-M2 §1b fencing point 4 (`SUM/tentabus/PLAN-M2.md`): a `SetKind`
-/// environment switch must evict this node from every bus replica set it
-/// belongs to under its OLD environment identity - the same fencing
-/// principle `invalidate_environment_cache` already applies to publish/
-/// consume (a stale cached identity must not keep serving decisions for an
-/// environment the node no longer declares), here applied to replication.
+/// How long a switch waits for the bus replica sets to go on without this
+/// node. The console gives a request up after 30 s.
+const LEAVE_REPLICA_SETS_BUDGET: Duration = Duration::from_secs(20);
+
+/// How many of the copies that stayed behind an audit row names.
+const AUDITED_KEPT_COPIES: usize = 50;
+
+/// Takes this node's copies out of the replica sets of one bus instance before
+/// the node changes its environment from `from` to `to` (PLAN-M2 §1b fencing
+/// point 4). Before and not after: from the switch on the mesh lets no bus
+/// frame through between the two environments, and a row this node writes
+/// goes into the ledger of the new one, which the copies it left never read.
 ///
-/// `coordinator` is threaded in by the caller rather than resolved here:
-/// there is no `bus::global()` singleton anymore (per-instance registry,
-/// `bus::running_instances()`), so a single coordinator parameter would not
-/// make sense - the call site below iterates every running instance and
-/// passes each one's own `BusService::replication()` (the public getter on
-/// `bus/mod.rs`) in turn. This function's own logic (eviction + one audit
-/// entry) stays independent of how the caller obtained the coordinator.
+/// A copy its set cannot let go stays in the set: the partition runs with one
+/// copy missing, the console shows that copy as behind or its node as down, and
+/// the audit row says why. The switch is not held up for it. It is refused,
+/// with nothing switched, only while this node is needed to finish a change of
+/// a set it has agreed to, or the copies it leaves have not received the new
+/// set yet: gone, it could leave that partition without a leader.
 ///
-/// `None` (no coordinator wired - M1 behavior, or wave-2 wiring not landed
-/// yet) is a no-op, matching every `ReplicationCoordinator` call site's
-/// "`None` means unchanged M1 behavior" convention (`bus/mod.rs`'s doc on
-/// `set_replication`). A coordinator error is logged and swallowed - a
-/// `SetKind` must not fail because bus replication eviction failed, the
-/// same "best effort, never block the primary action" posture
-/// `invalidate_environment_cache`'s own call site takes.
-///
-/// One audit entry per call, not per partition (PLAN-M2 §1b pt.4,
-/// explicit): a single environment switch may evict this node from many
-/// partitions' replica sets at once; the operator needs "this switch
-/// evicted N partitions", not N individual rows.
-pub(crate) fn evict_node_from_replica_sets_on_environment_change(
+/// One audit row per instance, not per partition (PLAN-M2 §1b pt.4): the
+/// leaders audit each copy they take out. `None` (no coordinator: every
+/// partition has one copy, here) is a no-op. Blocking.
+fn leave_bus_replica_sets(
     coordinator: Option<std::sync::Arc<dyn crate::bus::ReplicationCoordinator>>,
     db: &crate::db::DbPool,
+    instance_id: &str,
     local_node_id: &str,
     from: NodeEnvironment,
     to: NodeEnvironment,
-) {
+    budget: Duration,
+) -> Result<(), ProtocolError> {
     let Some(coordinator) = coordinator else {
-        return;
+        return Ok(());
     };
-    let evicted = match coordinator.evict_node_from_replica_sets(local_node_id, "env_change") {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                node_id = local_node_id,
-                "environment switch: bus replica-set eviction failed"
-            );
-            return;
-        }
-    };
+    record_departure(
+        coordinator.leave_replica_sets(budget),
+        db,
+        instance_id,
+        local_node_id,
+        from,
+        to,
+    )
+}
+
+/// What came of `leave_bus_replica_sets` for the switch and for the audit log.
+fn record_departure(
+    outcome: Result<crate::bus::Departure, crate::bus::ReplError>,
+    db: &crate::db::DbPool,
+    instance_id: &str,
+    local_node_id: &str,
+    from: NodeEnvironment,
+    to: NodeEnvironment,
+) -> Result<(), ProtocolError> {
+    let departure = outcome.map_err(|e| {
+        ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "the environment was not changed, because the copies of a bus partition are \
+                 still being changed ({e}); try again in a minute"
+            ),
+        )
+    })?;
+    let kept: Vec<String> = departure
+        .kept
+        .iter()
+        .take(AUDITED_KEPT_COPIES)
+        .map(|copy| {
+            format!(
+                "{}/{}/{}: {}",
+                copy.org_id, copy.topic, copy.partition, copy.reason
+            )
+        })
+        .collect();
     let _ = repository::log_audit(
         db,
         None,
@@ -169,16 +196,20 @@ pub(crate) fn evict_node_from_replica_sets_on_environment_change(
         None,
         Some(
             &json!({
+                "instance_id": instance_id,
                 "node_id": local_node_id,
                 "from": from.as_str(),
                 "to": to.as_str(),
-                "partitions_evicted": evicted,
+                "partitions_evicted": departure.left,
+                "partitions_kept": departure.kept.len(),
+                "kept": kept,
             })
             .to_string(),
         ),
         None,
         Some(local_node_id),
     );
+    Ok(())
 }
 
 #[handler(variant = "EnvironmentGetKindRequest", since = (1, 0))]
@@ -201,7 +232,7 @@ pub fn environment_get_kind(
 #[handler(variant = "EnvironmentSetKindRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
-pub fn environment_set_kind(
+pub async fn environment_set_kind(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -233,6 +264,30 @@ pub fn environment_set_kind(
     // environment while the ledger (and every admission/outbox/resolver
     // decision keyed off it) stayed on the old one, with no rollback.
     let from = env_settings::get_node_environment(&ctx.state.db);
+    if payload.new_kind != from {
+        let (db, node_id, to) = (
+            ctx.state.db.clone(),
+            ctx.state.local_node_id.to_string(),
+            payload.new_kind,
+        );
+        tokio::task::spawn_blocking(move || {
+            let until = Instant::now() + LEAVE_REPLICA_SETS_BUDGET;
+            for bus_service in crate::bus::running_instances() {
+                leave_bus_replica_sets(
+                    bus_service.replication(),
+                    &db,
+                    bus_service.instance_id(),
+                    &node_id,
+                    from,
+                    to,
+                    until.saturating_duration_since(Instant::now()),
+                )?;
+            }
+            Ok::<(), ProtocolError>(())
+        })
+        .await
+        .map_err(|e| ProtocolError::internal(format!("environment switch failed: {e}")))??;
+    }
     let reseeded = crate::sync::runtime::switch_node_environment(payload.new_kind)
         .map_err(|e| ProtocolError::internal(format!("environment switch failed: {e}")))?;
     env_settings::set_node_environment(&ctx.state.db, payload.new_kind).map_err(db_err)?;
@@ -254,21 +309,13 @@ pub fn environment_set_kind(
         bus_service.invalidate_environment_cache();
     }
 
-    // PLAN-M2 §1b fencing point 4 (`SUM/tentabus/PLAN-M2.md`): a `SetKind`
-    // must also evict this node from every bus replica set it belongs to
-    // under its OLD environment identity, for EVERY running instance (same
-    // finding 6 fix as above - was `bus::global()`, single-instance only).
-    // `replication()` returning `None` (no coordinator ever wired, i.e.
-    // RF=1/M1 behavior) is a no-op inside
-    // `evict_node_from_replica_sets_on_environment_change`.
-    for bus_service in crate::bus::running_instances() {
-        evict_node_from_replica_sets_on_environment_change(
-            bus_service.replication(),
-            &ctx.state.db,
-            &ctx.state.local_node_id,
-            from,
-            payload.new_kind,
-        );
+    // The same for replication: it was started for the old environment and
+    // names that one on every frame, so a copy whose set did not let it go
+    // would go on being fed from there.
+    if payload.new_kind != from {
+        tokio::task::spawn_blocking(crate::bus::native::restart_replication)
+            .await
+            .map_err(|e| ProtocolError::internal(format!("replication restart failed: {e}")))?;
     }
 
     // Immediate rebuild (P2-8) - the catalog stamps `trusted_nodes.environment`
@@ -907,12 +954,67 @@ mod tests {
     // -------------------------------------------------------------------
 
     // -------------------------------------------------------------------
-    // TentaBus M2 (SUM/tentabus/PLAN-M2.md §1b pt.4) -
-    // `evict_node_from_replica_sets_on_environment_change`. No dispatch
-    // harness needed for this one: it is a plain function taking an
-    // `Option<Arc<dyn ReplicationCoordinator>>`, so a mock coordinator
-    // exercises it directly without going through `SetKind`'s full
-    // handler (which cannot supply a real coordinator yet - see the
-    // function's own doc for why).
+    // TentaBus: what a switch does with this node's copies (PLAN-M2 §1b pt.4)
     // -------------------------------------------------------------------
+
+    /// One audit row per instance and switch, naming the copies that stayed
+    /// and why. A change this node is needed for refuses the switch and is not
+    /// audited as one.
+    #[test]
+    fn a_switch_audits_what_became_of_the_bus_copies() {
+        let state = crate::dispatch::state::AppState::for_test();
+        let record = |outcome| {
+            record_departure(
+                outcome,
+                &state.db,
+                "tentabus-00000001",
+                "node-c",
+                NodeEnvironment::Prod,
+                NodeEnvironment::Test,
+            )
+        };
+        let rows = || -> Vec<String> {
+            let conn = state.db.read().expect("db");
+            let mut stmt = conn
+                .prepare(
+                    "SELECT details FROM audit_log \
+                     WHERE action = 'bus.replica.evicted_env_change'",
+                )
+                .expect("prepare");
+            let rows = stmt
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<Result<_, _>>()
+                .expect("rows");
+            rows
+        };
+
+        let refused = record(Err(crate::bus::ReplError::ReplicaAddUnconfirmed {
+            topic: "orders".to_string(),
+            partition: 3,
+        }))
+        .expect_err("a change is open");
+        assert_eq!(refused.code, ProtocolErrorCode::Conflict);
+        assert!(refused.message.contains("'orders'/3"), "{refused:?}");
+        assert!(rows().is_empty());
+
+        record(Ok(crate::bus::Departure {
+            left: 2,
+            kept: vec![crate::bus::KeptCopy {
+                org_id: "org-1".to_string(),
+                topic: "orders".to_string(),
+                partition: 1,
+                reason: "node-b is down".to_string(),
+            }],
+        }))
+        .expect("the switch goes on");
+        let rows = rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let details: serde_json::Value = serde_json::from_str(&rows[0]).expect("json");
+        assert_eq!(details["instance_id"], "tentabus-00000001");
+        assert_eq!(details["node_id"], "node-c");
+        assert_eq!(details["partitions_evicted"], 2);
+        assert_eq!(details["partitions_kept"], 1);
+        assert_eq!(details["kept"][0], "org-1/orders/1: node-b is down");
+    }
 }

@@ -65,6 +65,7 @@ const KIND_STATS_QUERY: u8 = 17;
 const KIND_STATS_QUERY_REPLY: u8 = 18;
 const KIND_SET_CHANGE: u8 = 19;
 const KIND_SET_CHANGE_REPLY: u8 = 20;
+const KIND_REMOVE_COPY: u8 = 21;
 
 /// `ReplHello::bus_features` / `ReplHelloAck::bus_features` bit: this node
 /// accepts `ReplFrame::ProduceForward` on a fresh stream and answers with
@@ -136,7 +137,8 @@ pub const BUS_FEATURE_JOURNAL_BROWSE: u32 = 1 << 8;
 /// stream, answers with `SetChangeReply`, and keeps what it agreed to
 /// (`set_change::SetChange`): it no longer votes, leads or acknowledges under
 /// the replica set it agreed to leave. A node without it cannot leave an old
-/// set, so a leader changes no set such a node belongs to.
+/// set, so a leader changes no set such a node belongs to. It covers
+/// `ReplFrame::RemoveCopy` as well, which came with it.
 pub const BUS_FEATURE_SET_CHANGE: u32 = 1 << 9;
 
 /// `bus_features` bit: this build removes the data of a deleted topic and of a
@@ -1159,6 +1161,22 @@ pub struct TransferForwardReply {
     pub error: Option<ForwardError>,
 }
 
+/// A node that is leaving asks the leader of a partition to go on without its
+/// copy (`manager/leaving.rs`), as the first frame of a fresh stream. Which copy
+/// that is says the sender's mesh identity and nothing in the frame. Answered
+/// with a `TransferForwardReply`, whose epoch is the one of the row without the
+/// copy. A peer that predates it is not asked (`BUS_FEATURE_SET_CHANGE`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveCopy {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub org_id: String,
+    pub topic: String,
+    pub partition: u32,
+}
+
 /// One frame on a replication stream (PLAN-M2 §1b). `Batch` is the only
 /// variant whose payload spans both wire sections: `header` is CBOR, the
 /// batch bytes are `raw`. No `Serialize`/`Deserialize` here - `ReplFrame`
@@ -1193,6 +1211,7 @@ pub enum ReplFrame {
     StatsQueryReply(StatsQueryReply),
     SetChange(ReplSetChange),
     SetChangeReply(ReplSetChangeReply),
+    RemoveCopy(RemoveCopy),
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
@@ -1251,6 +1270,7 @@ fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecErro
         ReplFrame::StatsQueryReply(v) => (KIND_STATS_QUERY_REPLY, encode_cbor(v)?, &[][..]),
         ReplFrame::SetChange(v) => (KIND_SET_CHANGE, encode_cbor(v)?, &[][..]),
         ReplFrame::SetChangeReply(v) => (KIND_SET_CHANGE_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::RemoveCopy(v) => (KIND_REMOVE_COPY, encode_cbor(v)?, &[][..]),
     })
 }
 
@@ -1326,6 +1346,7 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
         KIND_STATS_QUERY_REPLY => ReplFrame::StatsQueryReply(decode_cbor(cbor)?),
         KIND_SET_CHANGE => ReplFrame::SetChange(decode_cbor(cbor)?),
         KIND_SET_CHANGE_REPLY => ReplFrame::SetChangeReply(decode_cbor(cbor)?),
+        KIND_REMOVE_COPY => ReplFrame::RemoveCopy(decode_cbor(cbor)?),
         other => return Err(ReplCodecError::UnknownKind(other)),
     })
 }
@@ -1759,9 +1780,10 @@ mod tests {
         assert_eq!(KIND_STATS_QUERY_REPLY, 18);
         assert_eq!(KIND_SET_CHANGE, 19);
         assert_eq!(KIND_SET_CHANGE_REPLY, 20);
+        assert_eq!(KIND_REMOVE_COPY, 21);
         assert!(matches!(
-            decode_frame(21, &[], Bytes::new()),
-            Err(ReplCodecError::UnknownKind(21))
+            decode_frame(22, &[], Bytes::new()),
+            Err(ReplCodecError::UnknownKind(22))
         ));
     }
 

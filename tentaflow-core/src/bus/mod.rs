@@ -674,7 +674,7 @@ struct TopicPlacement {
 /// M2 (PLAN-M2 §1e): `create_topic`'s initial replica set for one
 /// partition - always `[leader, ..up to rf-1 nodes from others]`. The leader
 /// is the node the topic's placement chose (`choose_topic_leader`), and its
-/// position 0 is the PREFERRED leader: elections, evictions and
+/// position 0 is the PREFERRED leader: elections, removals of a copy and
 /// `transfer_leader` keep the order of `replicas`, so the node a topic was
 /// placed on stays recognizable after leadership has moved. A later
 /// election/`transfer_leader` can move leadership; this is only the STARTING
@@ -2987,9 +2987,9 @@ pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
 // this crate test `BusService` with a stub coordinator. `set_replication`
 // is called in production by `bus::replication::init` (once a real
 // `ReplicationManager` has been built for the instance), and by
-// `dispatch::environment`'s `SetKind`/`SetStrictIsolation` handlers, which
-// read it back through the public `replication()` getter below to evict a
-// node from its replica sets on an environment change. `BusService::
+// `dispatch::environment`'s `SetKind` handler, which reads it back through the
+// public `replication()` getter below to take this node's copies out of their
+// replica sets before it changes its environment. `BusService::
 // replication` stays `None` - a no-op for every `ReplicationCoordinator`
 // call site - for any instance that never had replication wired up (RF=1,
 // no mesh), matching the original "no behaviour change" M1 baseline.
@@ -3161,13 +3161,13 @@ pub enum ReplError {
         partition: u32,
         max_copies: u32,
     },
-    /// An addition of a copy was refused: of the copies there are now only
-    /// `ready` (the leader among them) answer and hold every record the change
-    /// needs them for, out of `needed`. Without them the cut-off part of the
-    /// old set could go on beside the new one. Nothing was changed.
+    /// Adding a copy or taking one out was refused: of the copies there are
+    /// now only `ready` (the leader among them) answer and hold every record
+    /// the change needs them for, out of `needed`. Without them the cut-off
+    /// part of the old set could go on beside the new one. Nothing was changed.
     #[error(
-        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to add one \
-         are reachable and caught up"
+        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to change \
+         the set are reachable and caught up"
     )]
     ReplicaAddCopiesNotReady {
         topic: String,
@@ -3175,8 +3175,9 @@ pub enum ReplError {
         ready: u32,
         needed: u32,
     },
-    /// An addition of a copy was refused: `node_id` holds a copy now and runs a
-    /// build that cannot take part in changing the set. Nothing was changed.
+    /// Adding a copy or taking one out was refused: `node_id` holds a copy now
+    /// and runs a build that cannot take part in changing the set. Nothing was
+    /// changed.
     #[error(
         "the copies of '{topic}'/{partition} cannot be changed: node '{node_id}', which holds \
          one, runs a version that does not support it"
@@ -3186,16 +3187,35 @@ pub enum ReplError {
         partition: u32,
         node_id: String,
     },
-    /// An addition of a copy was begun and did not complete here. The copies
-    /// settle between themselves whether it happens; the caller must read the
-    /// row again before it asks for anything else.
+    /// Adding a copy or taking one out was begun and did not complete here. The
+    /// copies settle between themselves whether it happens; the caller must
+    /// read the row again before it asks for anything else.
     #[error(
-        "adding a copy of '{topic}'/{partition} was not confirmed; check its copies before \
+        "a change of the copies of '{topic}'/{partition} was not confirmed; check them before \
          asking again"
     )]
     ReplicaAddUnconfirmed { topic: String, partition: u32 },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
+}
+
+/// What became of a node's copies when it left its replica sets
+/// (`ReplicationCoordinator::leave_replica_sets`).
+#[derive(Debug, Clone, Default)]
+pub struct Departure {
+    /// How many partitions go on without this node's copy.
+    pub left: u32,
+    /// The partitions whose set still counts it.
+    pub kept: Vec<KeptCopy>,
+}
+
+/// A copy that stays in its replica set although its node is leaving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptCopy {
+    pub org_id: String,
+    pub topic: String,
+    pub partition: u32,
+    pub reason: String,
 }
 
 /// One node's replication-relevant state for the M06 UI (mirrors the wire
@@ -3375,14 +3395,16 @@ pub trait ReplicationCoordinator: Send + Sync {
     fn forget_topic(&self, org: &str, topic: &str, through_generation: u64) {
         let _ = (org, topic, through_generation);
     }
-    /// Removes `node_id` from every replica set it belongs to (PLAN §4.4:
-    /// environment-change fencing) - returns the number of assignments
-    /// touched.
-    fn evict_node_from_replica_sets(
-        &self,
-        node_id: &str,
-        reason: &'static str,
-    ) -> Result<u32, ReplError>;
+    /// Takes this node's copies out of every replica set that has another
+    /// one, before the node changes its environment (PLAN §4.4): from the
+    /// change on it cannot be reached by the copies it leaves. Each set goes
+    /// on without it only once the set itself agreed to that
+    /// (`bus::replication::set_change`); where it cannot agree within `budget`
+    /// the copy stays in it and `Departure::kept` says why. Blocking. An error
+    /// means a set is in the middle of a change this node is needed for, or the
+    /// copies it leaves have not received the outcome of one: it must not go
+    /// now.
+    fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError>;
     /// Admin-triggered leader transfer of one partition; returns the new
     /// leader epoch. It runs on the CURRENT leader, to which a request that
     /// lands on another node is forwarded: only the leader knows its live ISR
@@ -3486,22 +3508,15 @@ pub trait ReplicationCoordinator: Send + Sync {
         expected_epoch: u32,
         replicas: &[String],
     ) -> Result<u32, ReplError>;
-    /// Replica-set change, for one partition or (when `partition` is
-    /// `None`) the whole topic; returns the number of partitions touched.
-    /// An empty `replicas` stops replicating them (`delete_topic`,
-    /// `purge_org`).
-    fn reassign(
-        &self,
-        org: &str,
-        topic: &str,
-        partition: Option<u32>,
-        replicas: &[String],
-    ) -> Result<u32, ReplError>;
+    /// Stops replicating every partition of `topic` this node knows, because
+    /// the topic is going away (`delete_topic`, `purge_org`); returns how many
+    /// there were.
+    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
     /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
     /// as `order` and is still at `expected_epoch` (the epoch the caller
-    /// planned from): a node evicted or a move made since is not undone.
+    /// planned from): a copy taken out or a move made since is not undone.
     /// `Ok(Some(epoch))` is the epoch of the row with the new order.
     fn reorder_replicas(
         &self,
@@ -4551,22 +4566,30 @@ struct LocalTopicPurge {
 }
 
 /// Whether `dir` looks like a topic's log directory: it holds a partition
-/// directory (`pNNNN`) or an incarnation marker.
-fn holds_a_topic_log(dir: &std::path::Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+/// directory (`pNNNN`) or an incarnation marker. Only a missing directory
+/// holds nothing: one that cannot be read is an error.
+fn holds_a_topic_log(dir: &std::path::Path) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
     };
-    entries.flatten().any(|entry| {
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
-            return false;
+            continue;
         };
-        name == TOPIC_INCARNATION_FILE
-            || (entry.file_type().is_ok_and(|t| t.is_dir())
-                && name
-                    .strip_prefix('p')
-                    .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit())))
-    })
+        if name == TOPIC_INCARNATION_FILE
+            || (name
+                .strip_prefix('p')
+                .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+                && entry.file_type()?.is_dir())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `<topic_dir>/incarnation`: the `topic_generation` of the incarnation the
@@ -4850,7 +4873,7 @@ impl BusService {
                 {
                     continue;
                 }
-                if !holds_a_topic_log(&topic_dir.path()) {
+                if !holds_a_topic_log(&topic_dir.path()).unwrap_or(false) {
                     continue;
                 }
                 match self.log_of_a_deleted_topic(&org_id, &name) {
@@ -5812,7 +5835,12 @@ impl BusService {
         // now would take what the current incarnation already keeps outside
         // the log (a consumer group opened before the first write, a dedup
         // store) with it.
-        if local == 0 && !holds_a_topic_log(&topics::topic_dir(&self.bus_dir, org_id, topic)) {
+        let topic_dir = topics::topic_dir(&self.bus_dir, org_id, topic);
+        let first_open = local == 0
+            && !holds_a_topic_log(&topic_dir).map_err(|e| BusServiceError::PartitionUnavailable {
+                reason: format!("reading the log directory {}: {e}", topic_dir.display()),
+            })?;
+        if first_open {
             write_topic_incarnation(&self.bus_dir, org_id, topic, topic_generation).map_err(
                 |e| BusServiceError::PartitionUnavailable {
                     reason: format!("recording the incarnation of topic '{topic}': {e}"),
@@ -7738,17 +7766,11 @@ impl BusService {
         // a directory this call is about to `remove_dir_all` is exactly
         // the ordering bug `delete_topic`'s own module history (N3-P1-1/
         // N-P1-1) already fixed once for local handles; the coordinator
-        // side needs the same "stop first" discipline. `reassign(.., None,
-        // &[])` is this file's chosen "stop replicating this topic"
-        // signal (PLAN-M2 §1e's `reassign` doc: `partition: None` already
-        // means "every partition of this topic"; an empty replica set is
-        // not a real placement, so a coordinator implementation must read
-        // it as "tear down every stream for this topic" - documented here
-        // since `ReplicationCoordinator` has no dedicated "stop" method).
-        // Both steps are best-effort: a coordinator/store error must not
-        // block the topic delete itself from completing.
+        // side needs the same "stop first" discipline. Both steps are
+        // best-effort: a coordinator/store error must not block the topic
+        // delete itself from completing.
         if let Some(coordinator) = self.replication() {
-            if let Err(e) = coordinator.reassign(&ctx.org_id, name, None, &[]) {
+            if let Err(e) = coordinator.stop_topic(&ctx.org_id, name) {
                 tracing::warn!(
                     org_id = %ctx.org_id, topic = name, error = %e,
                     "delete_topic: failed to stop replication before delete"
@@ -10079,7 +10101,7 @@ impl BusService {
     /// (`sample_lag_history`), which is what tells "never written" apart
     /// from "just deleted". `None` when a directory exists without a
     /// `partition.meta` (not flushed since M2 - the value is unknown) or
-    /// the open handle is detached.
+    /// with one that cannot be read, or the open handle is detached.
     fn passive_partition_offsets(
         &self,
         org_id: &str,
@@ -10111,7 +10133,7 @@ impl BusService {
         if !dir.exists() {
             return Some((0, 0));
         }
-        let meta = tentaflow_bus::meta::read_meta(&dir)?;
+        let meta = tentaflow_bus::meta::read_meta(&dir).ok().flatten()?;
         let earliest = std::fs::read_dir(&dir)
             .ok()?
             .filter_map(|entry| {
@@ -16935,7 +16957,7 @@ pub(crate) mod tests {
         /// Every `note_group_rows_changed` call: organisation and topic.
         note_group_rows_calls: parking_lot::Mutex<Vec<(String, String)>>,
         snapshot: parking_lot::Mutex<ReplicationSnapshot>,
-        reassign_calls: parking_lot::Mutex<Vec<(String, String, Option<u32>)>>,
+        stop_topic_calls: parking_lot::Mutex<Vec<(String, String)>>,
         local_node_id: parking_lot::Mutex<String>,
         /// Overrides `role` for single partitions.
         partition_roles: parking_lot::Mutex<std::collections::HashMap<u32, PartitionRole>>,
@@ -17011,7 +17033,7 @@ pub(crate) mod tests {
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
                 snapshot: parking_lot::Mutex::new(ReplicationSnapshot::default()),
-                reassign_calls: parking_lot::Mutex::new(Vec::new()),
+                stop_topic_calls: parking_lot::Mutex::new(Vec::new()),
                 local_node_id: parking_lot::Mutex::new(String::new()),
                 down_nodes: parking_lot::Mutex::new(std::collections::HashSet::new()),
                 forwarding: std::sync::atomic::AtomicBool::new(false),
@@ -17260,12 +17282,8 @@ pub(crate) mod tests {
                 offset,
             ));
         }
-        fn evict_node_from_replica_sets(
-            &self,
-            _node_id: &str,
-            _reason: &'static str,
-        ) -> Result<u32, ReplError> {
-            Ok(0)
+        fn leave_replica_sets(&self, _budget: Duration) -> Result<Departure, ReplError> {
+            Ok(Departure::default())
         }
         fn transfer_leader(
             &self,
@@ -17286,16 +17304,10 @@ pub(crate) mod tests {
         ) -> Result<u32, ReplError> {
             Ok(0)
         }
-        fn reassign(
-            &self,
-            org: &str,
-            topic: &str,
-            partition: Option<u32>,
-            _replicas: &[String],
-        ) -> Result<u32, ReplError> {
-            self.reassign_calls
+        fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
+            self.stop_topic_calls
                 .lock()
-                .push((org.to_string(), topic.to_string(), partition));
+                .push((org.to_string(), topic.to_string()));
             Ok(1)
         }
         fn snapshot(&self, _org: &str, _topic: Option<&str>) -> ReplicationSnapshot {

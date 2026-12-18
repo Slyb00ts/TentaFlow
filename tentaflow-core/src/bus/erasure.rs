@@ -248,7 +248,13 @@ impl BusService {
         };
         let dir = topics::topic_dir(&self.bus_dir, org_id, topic);
         let local = read_topic_incarnation(&self.bus_dir, org_id, topic)?;
-        if local < current && holds_a_topic_log(&dir) {
+        // A directory that cannot be read is tried again, not taken for empty:
+        // a mark called done is never looked at again.
+        if local < current
+            && holds_a_topic_log(&dir).map_err(|e| BusServiceError::PartitionUnavailable {
+                reason: format!("the directory of the deleted topic '{topic}' cannot be read: {e}"),
+            })?
+        {
             self.ensure_topic_incarnation(org_id, topic, current)?;
             self.audit_removed(mark, &format!("created_again={current}"));
         }
