@@ -712,9 +712,12 @@ tf-select[disabled] .tf-select-wrap--wrap-selected > .tf-select-selected { opaci
    tf-toggle
    ============================================================================= */
 
+/* The knob travel assumes border-box sizing. Inside a shadow root (a tf-table
+   cell) the page-wide `* { box-sizing }` rule does not apply, so it is set here. */
 .tf-toggle {
   position: relative;
   display: inline-flex;
+  box-sizing: border-box;
   width: 44px;
   height: 24px;
   background: var(--tf-bg-3);
