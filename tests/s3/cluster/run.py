@@ -13,6 +13,9 @@ stage proves, against real processes and real connections:
   forwarding  objects written and read through a node that does not keep the
               bucket, byte for byte, with the rights, the access log (caller
               address, entry node) and the audit on the home node
+  console     the console of one node works on a bucket another one keeps:
+              files, links, settings, who may use it, rights and keys; the
+              home decides and audits
   broken      the client gone, the entry node killed or the home node killed
               in the middle of a body: never a visible half object, never a
               short download that looks complete
@@ -39,10 +42,12 @@ import http.client
 import json
 import os
 import random
+import ssl
 import sys
 import threading
 import time
 import traceback
+import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -324,6 +329,115 @@ def rights_on_home(cl):
     return "Object Lock, legal hold and quota refuse through another node; the hold is in the home's audit with its key"
 
 
+def follow(link, body=None):
+    """Uses a link like a browser does, whatever certificate the node has."""
+    req = urllib.request.Request(link["url"], data=body, method=link["method"],
+                                 headers={h["name"]: h["value"] for h in link["headers"]})
+    trust = ssl.create_default_context()
+    trust.check_hostname = False
+    trust.verify_mode = ssl.CERT_NONE
+    with urllib.request.urlopen(req, timeout=60, context=trust) as r:
+        return r.read()
+
+
+def console(cl):
+    """The console of `a` (and `c`) and the bucket `on-b`, kept by `b`."""
+    a, b, c = cl.nodes
+
+    def ask(via, variant, **fields):
+        return via.s3(variant, {"instance_id": cl.inst, "bucket": "on-b", **fields})
+
+    def listed(via, view="current"):
+        r = ask(via, "ObjectListRequest", prefix="konsola/", view=view, cursor=None, limit=100)
+        return {o["key"]: o for o in r["objects"]}
+
+    # An administrator of the instance is not a reader of its files.
+    text = refused(lambda: listed(a))
+    check("access_denied" in text, text)
+    me = a.query("SELECT id FROM user_accounts WHERE username = 'admin'")[0][0]
+    access = ask(a, "BucketAccessGetRequest")["access"]
+    stale = ask(c, "BucketAccessGetRequest")["access"]
+    check(access == stale, f"two nodes show two states: {access} / {stale}")
+    grants = [{"subject_type": "user", "subject_id": me, "action": x, "effect": "allow"}
+              for x in ("read", "write", "admin")]
+    saved = ask(a, "BucketAccessSetRequest", revision=access["revision"], grants=access["grants"] + grants,
+                policy=access["policy"])["access"]
+    check(len(saved["grants"]) == len(access["grants"]) + 3, f"saved: {saved}")
+    text = refused(lambda: ask(c, "BucketAccessSetRequest", revision=stale["revision"], grants=[], policy=None))
+    check("access_changed" in text, text)
+    check(ask(b, "BucketAccessGetRequest")["access"] == saved, "the second save changed something")
+
+    # Settings, each saved by itself, from both other nodes.
+    r = ask(a, "BucketVersioningSetRequest", enabled=True)["config"]
+    check(r["versioning"] == "enabled", f"versions: {r}")
+    rule = {"id": "wersje", "enabled": True, "prefix": "", "noncurrent_days": 30}
+    ask(c, "BucketCleanupSetRequest", rules=[rule])
+    r = ask(b, "BucketConfigGetRequest")["config"]
+    check(r["versioning"] == "enabled" and r["cleanup"][0]["noncurrent_days"] == 30, f"on the home: {r}")
+
+    # A file sent with a link, read with another, deleted, brought back,
+    # deleted for good.
+    key, data = "konsola/wynik badania.pdf", blob(3 * MB, 21)
+
+    def link(via, operation):
+        return ask(via, "ObjectPresignRequest", key=key, operation=operation, version_id=None, upload_id=None,
+                   part_numbers=[], content_type=None, download_name=None, ttl_secs=600, origin=None)["links"][0]
+    follow(link(a, "upload"), data)
+    check(follow(link(c, "download")) == data, "the file differs")
+    ask(a, "ObjectTagsSetRequest", key=key, version_id=None, tags=[{"name": "stan", "value": "nowy"}])
+    r = ask(c, "ObjectHeadRequest", key=key, version_id=None)["object"]
+    check(r["tags"] == [{"name": "stan", "value": "nowy"}] and r["entry"]["size"] == len(data), f"details: {r}")
+    r = ask(c, "ObjectDeleteRequest", keys=[key], permanent=False)["results"]
+    check(r[0]["marker_version_id"], f"delete: {r}")
+    check(not listed(a) and listed(a, "latest")[key]["deleted"], "a deleted file")
+    ask(a, "ObjectRestoreRequest", key=key, version_id=None)
+    check(follow(link(a, "download")) == data, "the file brought back differs")
+    text = refused(lambda: ask(a, "ObjectPurgeRequest", key=key, version_ids=[], bypass_governance=False,
+                               dry_run=False, confirm="wynik"))
+    check("confirm_required" in text, text)
+    r = ask(a, "ObjectPurgeRequest", key=key, version_ids=[], bypass_governance=False, dry_run=False,
+            confirm="wynik badania.pdf")
+    check(r["removed"] >= 1 and not r["kept"] and not listed(c, "latest"), f"deleted for good: {r}")
+    sql = "SELECT action FROM audit_log WHERE action LIKE 's3.object.purge%' ORDER BY id"
+    check([x for x, in b.query(sql)] == ["s3.object.purge", "s3.object.purge_done"], f"audit of b: {b.query(sql)}")
+    check(not a.query(sql), "the entry audited a deletion of the home")
+
+    # Rights: of the caller, of a key in the buckets of every node, and the
+    # buckets shared with the caller.
+    r = ask(c, "BucketRightsRequest", subject_type="me", subject_id="")["rights"]
+    check(all(x["allowed"] for x in r if x["action"] in ("read", "write", "delete")), f"rights: {r}")
+    r = a.s3("SharedBucketListRequest", {"instance_id": cl.inst})
+    check("on-b" in {x["name"] for x in r["buckets"] if x["home_node"] == b.node_id} and not r["away"],
+          f"shared with me: {r}")
+    r = a.s3("KeyRightsRequest", {"instance_id": cl.inst, "access_key_ids": [cl.key[0]]})
+    check({"on-a", "on-b", "on-c"} <= {x["bucket"] for x in r["keys"][0]["buckets"] if x["write"]["allowed"]},
+          f"rights of the key: {r}")
+
+    # A key with its rights, made on `c`, works through `a` on `b`'s bucket.
+    k = c.s3("KeyCreateRequest", {"instance_id": cl.inst, "spec": {
+        "kind": "service", "name": "czytnik", "project_id": None, "expires_at_ms": None,
+        "scope": {"buckets": ["on-b"], "prefixes": [], "actions": [], "create_buckets": False}},
+        "grants": [{"bucket": "on-b", "actions": ["read"]}]})
+    reader = S3(a, k["key"]["access_key_id"], k["secret"])
+    began = time.time()
+    wait_for("the new key reads", lambda: reader.call("GET", "/on-b/list/0")[0] == 200, 60)
+    took = time.time() - began
+    check(reader.call("PUT", "/on-b/list/0", b"x")[0] == 403, "a reader's key writes")
+
+    # A space on the chosen node, and that node's certificate.
+    r = a.s3("SpaceCreateRequest", {"instance_id": cl.inst, "spec": {
+        "template": "other", "name": "space-on-c", "project_id": None, "quota_bytes": None, "group_id": None,
+        "owner_access_key_id": cl.key[0], "node_id": c.node_id, "object_lock": True,
+        "default_retention": {"mode": "GOVERNANCE", "days": 1, "years": None}}})["bucket"]
+    check(r["home_node"] == c.node_id and r["object_lock"], f"the space: {r}")
+    shown = {n.name: a.s3("CertificateGetRequest", {"instance_id": cl.inst, "node_id": n.node_id})
+             for n in cl.nodes}
+    check(all(shown[n.name]["node_id"] == n.node_id for n in cl.nodes), f"certificates: {shown}")
+    check(len({x["sha256"] for x in shown.values()}) == 3, "one certificate for three nodes")
+    return ("files, links, settings, access, rights and keys of a bucket on b through a and c; the home audits; "
+            f"a second save is told; a key made on c reads through a after {took:.1f} s")
+
+
 def visible(cl, via, key):
     status, _, body = cl.client(via).call("HEAD", key)
     return status
@@ -425,6 +539,14 @@ def home_killed(cl):
     check(s1 == s2 != 503 and b.node_id.encode() not in gone, f"told a stranger: {s1} {gone[:300]} / {s2} {none[:300]}")
     text = refused(lambda: cl.bucket_on(a, "while-down", b))
     check(b.node_id in text, f"bucket on a dead node: {text}")
+    # The console is told which node is away, by a code.
+    for variant, fields in (
+            ("ObjectListRequest", {"prefix": "", "view": "current", "cursor": None, "limit": 10}),
+            ("BucketConfigGetRequest", {}), ("BucketVersioningSetRequest", {"enabled": True})):
+        text = refused(lambda v=variant, f=fields: a.s3(v, {"instance_id": cl.inst, "bucket": "on-b", **f}))
+        check("node_unreachable" in text and b.node_id in text, f"{variant} on a dead node: {text}")
+    r = a.s3("SharedBucketListRequest", {"instance_id": cl.inst})
+    check([n["node_id"] for n in r["away"]] == [b.node_id], f"shared buckets without b: {r}")
     status, _, _ = s3.call("GET", "/on-a")
     check(status == 200, f"a bucket of a while b is down: {status}")
     b.start()
@@ -673,7 +795,7 @@ def removal(cl):
     return f"its settings are gone on both others, {len(r['buckets'])} buckets named; a connected host is not removed"
 
 
-SCENARIOS = [joining, placement, forwarding, rights_on_home, broken_client, entry_killed,
+SCENARIOS = [joining, placement, forwarding, rights_on_home, console, broken_client, entry_killed,
              home_killed, names, stalled, unpaired, mesh_removal, removal]
 # They make the instance, its buckets and the objects the others use.
 NEEDED = (joining, placement, forwarding)

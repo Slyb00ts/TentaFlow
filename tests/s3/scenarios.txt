@@ -117,6 +117,7 @@ cluster.joining              ONLY tentaflow a paired node becomes a host by its 
 cluster.placement            ONLY tentaflow a bucket goes to the chosen node or the one with room; a node that is no host is named in the refusal
 cluster.forwarding           ONLY tentaflow objects through a node that does not keep the bucket, byte for byte
 cluster.rights-on-home       ONLY tentaflow rights, locks, quota, access log and audit apply on the home node, with the caller's address
+cluster.console              ONLY tentaflow the console's messages about a bucket of another node, its audit, and a key made on one node used on another
 cluster.broken-client        ONLY tentaflow a client gone in the middle of a forwarded upload leaves nothing visible
 cluster.entry-killed         ONLY tentaflow the entry node killed in the middle of an upload and a download
 cluster.home-killed          ONLY tentaflow the home node killed in the middle of an upload and a download
