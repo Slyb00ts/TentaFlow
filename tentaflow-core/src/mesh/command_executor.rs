@@ -3529,6 +3529,12 @@ mod tests {
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS revoked_nodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                node_id TEXT NOT NULL UNIQUE,
+                revoked_by TEXT,
+                revoked_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             ",
         )
         .unwrap();
