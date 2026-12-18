@@ -681,7 +681,7 @@ struct TopicPlacement {
 /// M2 (PLAN-M2 §1e): `create_topic`'s initial replica set for one
 /// partition - always `[leader, ..up to rf-1 nodes from others]`. The leader
 /// is the node the topic's placement chose (`choose_topic_leader`), and its
-/// position 0 is the PREFERRED leader: elections, evictions and
+/// position 0 is the PREFERRED leader: elections, removals of a copy and
 /// `transfer_leader` keep the order of `replicas`, so the node a topic was
 /// placed on stays recognizable after leadership has moved. A later
 /// election/`transfer_leader` can move leadership; this is only the STARTING
@@ -2986,9 +2986,9 @@ pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
 // this crate test `BusService` with a stub coordinator. `set_replication`
 // is called in production by `bus::replication::init` (once a real
 // `ReplicationManager` has been built for the instance), and by
-// `dispatch::environment`'s `SetKind`/`SetStrictIsolation` handlers, which
-// read it back through the public `replication()` getter below to evict a
-// node from its replica sets on an environment change. `BusService::
+// `dispatch::environment`'s `SetKind` handler, which reads it back through the
+// public `replication()` getter below to take this node's copies out of their
+// replica sets before it changes its environment. `BusService::
 // replication` stays `None` - a no-op for every `ReplicationCoordinator`
 // call site - for any instance that never had replication wired up (RF=1,
 // no mesh), matching the original "no behaviour change" M1 baseline.
@@ -3160,13 +3160,13 @@ pub enum ReplError {
         partition: u32,
         max_copies: u32,
     },
-    /// An addition of a copy was refused: of the copies there are now only
-    /// `ready` (the leader among them) answer and hold every record the change
-    /// needs them for, out of `needed`. Without them the cut-off part of the
-    /// old set could go on beside the new one. Nothing was changed.
+    /// Adding a copy or taking one out was refused: of the copies there are
+    /// now only `ready` (the leader among them) answer and hold every record
+    /// the change needs them for, out of `needed`. Without them the cut-off
+    /// part of the old set could go on beside the new one. Nothing was changed.
     #[error(
-        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to add one \
-         are reachable and caught up"
+        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to change \
+         the set are reachable and caught up"
     )]
     ReplicaAddCopiesNotReady {
         topic: String,
@@ -3174,8 +3174,9 @@ pub enum ReplError {
         ready: u32,
         needed: u32,
     },
-    /// An addition of a copy was refused: `node_id` holds a copy now and runs a
-    /// build that cannot take part in changing the set. Nothing was changed.
+    /// Adding a copy or taking one out was refused: `node_id` holds a copy now
+    /// and runs a build that cannot take part in changing the set. Nothing was
+    /// changed.
     #[error(
         "the copies of '{topic}'/{partition} cannot be changed: node '{node_id}', which holds \
          one, runs a version that does not support it"
@@ -3185,16 +3186,35 @@ pub enum ReplError {
         partition: u32,
         node_id: String,
     },
-    /// An addition of a copy was begun and did not complete here. The copies
-    /// settle between themselves whether it happens; the caller must read the
-    /// row again before it asks for anything else.
+    /// Adding a copy or taking one out was begun and did not complete here. The
+    /// copies settle between themselves whether it happens; the caller must
+    /// read the row again before it asks for anything else.
     #[error(
-        "adding a copy of '{topic}'/{partition} was not confirmed; check its copies before \
+        "a change of the copies of '{topic}'/{partition} was not confirmed; check them before \
          asking again"
     )]
     ReplicaAddUnconfirmed { topic: String, partition: u32 },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
+}
+
+/// What became of a node's copies when it left its replica sets
+/// (`ReplicationCoordinator::leave_replica_sets`).
+#[derive(Debug, Clone, Default)]
+pub struct Departure {
+    /// How many partitions go on without this node's copy.
+    pub left: u32,
+    /// The partitions whose set still counts it.
+    pub kept: Vec<KeptCopy>,
+}
+
+/// A copy that stays in its replica set although its node is leaving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptCopy {
+    pub org_id: String,
+    pub topic: String,
+    pub partition: u32,
+    pub reason: String,
 }
 
 /// One node's replication-relevant state for the M06 UI (mirrors the wire
@@ -3367,14 +3387,15 @@ pub trait ReplicationCoordinator: Send + Sync {
     fn note_group_rows_changed(&self, org: &str, topic: &str) {
         let _ = (org, topic);
     }
-    /// Removes `node_id` from every replica set it belongs to (PLAN §4.4:
-    /// environment-change fencing) - returns the number of assignments
-    /// touched.
-    fn evict_node_from_replica_sets(
-        &self,
-        node_id: &str,
-        reason: &'static str,
-    ) -> Result<u32, ReplError>;
+    /// Takes this node's copies out of every replica set that has another
+    /// one, before the node changes its environment (PLAN §4.4): from the
+    /// change on it cannot be reached by the copies it leaves. Each set goes
+    /// on without it only once the set itself agreed to that
+    /// (`bus::replication::set_change`); where it cannot agree within `budget`
+    /// the copy stays in it and `Departure::kept` says why. Blocking. An error
+    /// means a set is in the middle of a change this node agreed to and is
+    /// needed for: it must not go now.
+    fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError>;
     /// Admin-triggered leader transfer of one partition; returns the new
     /// leader epoch. It runs on the CURRENT leader, to which a request that
     /// lands on another node is forwarded: only the leader knows its live ISR
@@ -3478,22 +3499,15 @@ pub trait ReplicationCoordinator: Send + Sync {
         expected_epoch: u32,
         replicas: &[String],
     ) -> Result<u32, ReplError>;
-    /// Replica-set change, for one partition or (when `partition` is
-    /// `None`) the whole topic; returns the number of partitions touched.
-    /// An empty `replicas` stops replicating them (`delete_topic`,
-    /// `purge_org`).
-    fn reassign(
-        &self,
-        org: &str,
-        topic: &str,
-        partition: Option<u32>,
-        replicas: &[String],
-    ) -> Result<u32, ReplError>;
+    /// Stops replicating every partition of `topic` this node knows, because
+    /// the topic is going away (`delete_topic`, `purge_org`); returns how many
+    /// there were.
+    fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
     /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
     /// as `order` and is still at `expected_epoch` (the epoch the caller
-    /// planned from): a node evicted or a move made since is not undone.
+    /// planned from): a copy taken out or a move made since is not undone.
     /// `Ok(Some(epoch))` is the epoch of the row with the new order.
     fn reorder_replicas(
         &self,
@@ -7610,17 +7624,11 @@ impl BusService {
         // a directory this call is about to `remove_dir_all` is exactly
         // the ordering bug `delete_topic`'s own module history (N3-P1-1/
         // N-P1-1) already fixed once for local handles; the coordinator
-        // side needs the same "stop first" discipline. `reassign(.., None,
-        // &[])` is this file's chosen "stop replicating this topic"
-        // signal (PLAN-M2 §1e's `reassign` doc: `partition: None` already
-        // means "every partition of this topic"; an empty replica set is
-        // not a real placement, so a coordinator implementation must read
-        // it as "tear down every stream for this topic" - documented here
-        // since `ReplicationCoordinator` has no dedicated "stop" method).
-        // Both steps are best-effort: a coordinator/store error must not
-        // block the topic delete itself from completing.
+        // side needs the same "stop first" discipline. Both steps are
+        // best-effort: a coordinator/store error must not block the topic
+        // delete itself from completing.
         if let Some(coordinator) = self.replication() {
-            if let Err(e) = coordinator.reassign(&ctx.org_id, name, None, &[]) {
+            if let Err(e) = coordinator.stop_topic(&ctx.org_id, name) {
                 tracing::warn!(
                     org_id = %ctx.org_id, topic = name, error = %e,
                     "delete_topic: failed to stop replication before delete"
@@ -12835,14 +12843,14 @@ impl BusService {
         // M2 (PLAN-M2 §1e): stop replication for every one of this org's
         // topics BEFORE detaching local handles/removing the directory
         // below - same ordering rule as `delete_topic`'s own coordinator
-        // call, applied per topic since `reassign` addresses one topic at
-        // a time. Best-effort: listing topics (or a single `reassign`
+        // call, applied per topic since `stop_topic` addresses one at
+        // a time. Best-effort: listing topics (or a single `stop_topic`
         // call) failing must not block the purge itself.
         if let Some(coordinator) = self.replication() {
             match crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id) {
                 Ok(topics) => {
                     for t in topics {
-                        if let Err(e) = coordinator.reassign(org_id, &t.name, None, &[]) {
+                        if let Err(e) = coordinator.stop_topic(org_id, &t.name) {
                             tracing::warn!(
                                 org_id = %org_id, topic = %t.name, error = %e,
                                 "purge_org: failed to stop replication before purge"
@@ -16698,7 +16706,7 @@ pub(crate) mod tests {
         /// Every `note_group_rows_changed` call: organisation and topic.
         note_group_rows_calls: parking_lot::Mutex<Vec<(String, String)>>,
         snapshot: parking_lot::Mutex<ReplicationSnapshot>,
-        reassign_calls: parking_lot::Mutex<Vec<(String, String, Option<u32>)>>,
+        stop_topic_calls: parking_lot::Mutex<Vec<(String, String)>>,
         local_node_id: parking_lot::Mutex<String>,
         /// Overrides `role` for single partitions.
         partition_roles: parking_lot::Mutex<std::collections::HashMap<u32, PartitionRole>>,
@@ -16774,7 +16782,7 @@ pub(crate) mod tests {
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
                 snapshot: parking_lot::Mutex::new(ReplicationSnapshot::default()),
-                reassign_calls: parking_lot::Mutex::new(Vec::new()),
+                stop_topic_calls: parking_lot::Mutex::new(Vec::new()),
                 local_node_id: parking_lot::Mutex::new(String::new()),
                 down_nodes: parking_lot::Mutex::new(std::collections::HashSet::new()),
                 forwarding: std::sync::atomic::AtomicBool::new(false),
@@ -17023,12 +17031,8 @@ pub(crate) mod tests {
                 offset,
             ));
         }
-        fn evict_node_from_replica_sets(
-            &self,
-            _node_id: &str,
-            _reason: &'static str,
-        ) -> Result<u32, ReplError> {
-            Ok(0)
+        fn leave_replica_sets(&self, _budget: Duration) -> Result<Departure, ReplError> {
+            Ok(Departure::default())
         }
         fn transfer_leader(
             &self,
@@ -17049,16 +17053,10 @@ pub(crate) mod tests {
         ) -> Result<u32, ReplError> {
             Ok(0)
         }
-        fn reassign(
-            &self,
-            org: &str,
-            topic: &str,
-            partition: Option<u32>,
-            _replicas: &[String],
-        ) -> Result<u32, ReplError> {
-            self.reassign_calls
+        fn stop_topic(&self, org: &str, topic: &str) -> Result<u32, ReplError> {
+            self.stop_topic_calls
                 .lock()
-                .push((org.to_string(), topic.to_string(), partition));
+                .push((org.to_string(), topic.to_string()));
             Ok(1)
         }
         fn snapshot(&self, _org: &str, _topic: Option<&str>) -> ReplicationSnapshot {

@@ -1,0 +1,303 @@
+// =============================================================================
+// File: bus/replication/manager/leaving.rs - a node takes its copies out of
+// their replica sets before it changes its environment
+// =============================================================================
+//
+// From the switch on, the node and the copies it leaves behind do not exchange
+// a frame. So it leaves before the switch, while it is an ordinary member of
+// every set: it hands the partitions it leads to a copy in sync, and asks the
+// leader of each one it follows to take its copy out. The leader does that the
+// way every change of a set is done, with the agreement of the old set
+// (`../set_change.rs`). Where that cannot be had the copy stays in the set: the
+// partition then runs with one copy missing, and no write depends on a set
+// nobody agreed to.
+
+use super::*;
+use crate::bus::replication::frames::RemoveCopy;
+use crate::bus::KeptCopy;
+
+/// How often the partitions that still count this node are gone over.
+const LEAVE_RETRY: Duration = Duration::from_millis(250);
+
+/// How long nothing may move before the rest of the copies are left where they
+/// are: longer than a leader that was just handed a partition needs to take it
+/// over, or one that was lost needs to be replaced.
+const LEAVE_PATIENCE: Duration = Duration::from_secs(8);
+
+/// How long a leader may take to take one copy out: the wait for the copies
+/// that stay to catch up, their answers, and the agreement.
+const REMOVE_COPY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// What one look at a partition this node is leaving came to.
+enum Step {
+    /// The set goes on without this node, or the partition is gone.
+    Left,
+    /// One step further: handed over, or taken out and the row on its way.
+    Moved(String),
+    /// Nothing changed, and why.
+    Waits(String),
+}
+
+impl ReplicationManager {
+    /// Takes this node's copies out of every set that has another one, for at
+    /// most `budget`. Blocking. An error means that a set is still being
+    /// changed and this node has agreed to that: it is needed to finish it, so
+    /// it must not go away now.
+    pub(super) fn leave_all(&self, budget: Duration) -> Result<Departure, ReplError> {
+        let deadline = Instant::now() + budget;
+        let mut staying: BTreeMap<PartitionKey, String> = self
+            .registry
+            .iter()
+            .filter(|entry| {
+                let replicas = &entry.assignment.replicas;
+                replicas.len() > 1 && replicas.contains(&self.local_node_id)
+            })
+            .map(|entry| (entry.key().clone(), "there was no time left".to_string()))
+            .collect();
+        let all = staying.len();
+        let mut moved_at = Instant::now();
+        loop {
+            staying.retain(|key, why| {
+                if Instant::now() >= deadline {
+                    return true;
+                }
+                let (stays, moved) = match self.leave_step(key, deadline) {
+                    Step::Left => (None, true),
+                    Step::Moved(reason) => (Some(reason), true),
+                    Step::Waits(reason) => (Some(reason), false),
+                };
+                if moved {
+                    moved_at = Instant::now();
+                }
+                match stays {
+                    Some(reason) => *why = reason,
+                    None => return false,
+                }
+                true
+            });
+            if staying.is_empty()
+                || Instant::now() >= deadline
+                || moved_at.elapsed() >= LEAVE_PATIENCE
+            {
+                break;
+            }
+            seam::sleep(LEAVE_RETRY);
+        }
+        if let Some(key) = staying.keys().find(|key| self.agreed_to_leave(key)) {
+            return Err(ReplError::ReplicaAddUnconfirmed {
+                topic: key.1.clone(),
+                partition: key.2,
+            });
+        }
+        let left = (all - staying.len()) as u32;
+        let kept: Vec<KeptCopy> = staying
+            .into_iter()
+            .map(|((org_id, topic, partition), reason)| KeptCopy {
+                org_id,
+                topic,
+                partition,
+                reason,
+            })
+            .collect();
+        for copy in &kept {
+            tracing::warn!(
+                org_id = %copy.org_id, topic = %copy.topic, partition = copy.partition,
+                reason = %copy.reason,
+                "replication: this node's copy stays in the replica set it was to leave"
+            );
+        }
+        Ok(Departure { left, kept })
+    }
+
+    /// Whether this copy agreed to a change of its set whose row has not
+    /// arrived.
+    fn agreed_to_leave(&self, key: &PartitionKey) -> bool {
+        self.registry
+            .get(key)
+            .is_some_and(|entry| entry.left_below().is_some())
+    }
+
+    fn leave_step(&self, key: &PartitionKey, deadline: Instant) -> Step {
+        let Some(row) = self
+            .current_row(key)
+            .filter(|row| row.replicas.contains(&self.local_node_id))
+        else {
+            return Step::Left;
+        };
+        if self.agreed_to_leave(key) {
+            return Step::Waits("its copies are still settling a change of their set".to_string());
+        }
+        if row.replicas.len() == 1 {
+            return Step::Waits("no other node holds a copy".to_string());
+        }
+        if row.leader_node_id == self.local_node_id {
+            let in_sync = self
+                .registry
+                .get(key)
+                .and_then(|entry| entry.leader.as_ref().map(|handle| handle.isr()))
+                .unwrap_or_default();
+            let Some(target) = row
+                .replicas
+                .iter()
+                .find(|node| **node != self.local_node_id && in_sync.contains(node))
+            else {
+                return Step::Waits("this node leads it and no other copy is in sync".to_string());
+            };
+            return match self.transfer_leader_here(
+                key,
+                target,
+                false,
+                &[],
+                PreferredLeader::Keep,
+                None,
+                Some(deadline),
+            ) {
+                Ok(_) => Step::Moved(format!(
+                    "handed over to node '{target}', which had not taken this copy out yet"
+                )),
+                Err(e) => Step::Waits(format!("it could not be handed over: {e}")),
+            };
+        }
+        if row.leader_node_id.is_empty() {
+            return Step::Waits("it has no leader now".to_string());
+        }
+        match self.ask_to_be_taken_out(key, &row.leader_node_id, deadline) {
+            Ok(()) => Step::Moved("the row without this copy had not arrived".to_string()),
+            Err(reason) => Step::Waits(reason),
+        }
+    }
+
+    /// Asks `leader` to take this node's copy of `key` out of the set.
+    fn ask_to_be_taken_out(
+        &self,
+        key: &PartitionKey,
+        leader: &str,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let request = ReplFrame::RemoveCopy(RemoveCopy {
+            instance_id: self.instance_id.clone(),
+            environment: self.local_env,
+            org_id: key.0.clone(),
+            topic: key.1.clone(),
+            partition: key.2,
+        });
+        let within = REMOVE_COPY_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()));
+        let reachable = || self.peer_reachable(leader);
+        let reply = self
+            .forward_request(
+                leader,
+                frames::BUS_FEATURE_SET_CHANGE,
+                request,
+                within,
+                &reachable,
+                |frame| match frame {
+                    ReplFrame::TransferForwardReply(reply) => Ok(reply),
+                    other => Err(crate::bus::replication::leader::frame_kind_name(&other)),
+                },
+            )
+            .map_err(|e| match e {
+                ForwardUnavailable::PeerCannotForward(node) => format!(
+                    "node '{node}' leads it and runs a version that cannot take a copy out; \
+                     upgrade it first"
+                ),
+                other => format!("its leader, node '{leader}', did not answer: {other}"),
+            })?;
+        match reply.error {
+            None => Ok(()),
+            Some(error) => Err(error.message),
+        }
+    }
+
+    /// Answers one inbound `RemoveCopy`: `remote_node_id` is leaving and asks
+    /// the leader of a partition to go on without its copy. It names no other
+    /// node, so a peer can take out only itself.
+    ///
+    /// `pub(crate)`: `replication::router` calls it for a frame it has matched
+    /// to this manager's instance.
+    pub(crate) async fn accept_remove_copy(
+        &self,
+        remote_node_id: &str,
+        request: RemoveCopy,
+        mut send: BusSend,
+    ) {
+        let reply = self.answer_remove_copy(remote_node_id, request).await;
+        let _ = frames::write_frame(&mut send, &ReplFrame::TransferForwardReply(reply)).await;
+        let _ = send.shutdown().await;
+    }
+
+    async fn answer_remove_copy(
+        &self,
+        remote_node_id: &str,
+        request: RemoveCopy,
+    ) -> TransferForwardReply {
+        if request.instance_id != self.instance_id || self.shutdown.is_cancelled() {
+            return transfer_refusal("unknown_instance");
+        }
+        if request.environment != self.local_env {
+            return transfer_refusal("environment_mismatch");
+        }
+        let Some(me) = self.me.upgrade() else {
+            return transfer_refusal("unknown_instance");
+        };
+        let key: PartitionKey = (request.org_id, request.topic, request.partition);
+        let node_id = remote_node_id.to_string();
+        let asked = (key.clone(), node_id.clone());
+        match seam::spawn_blocking(move || me.remove_copy(&asked.0, &asked.1)).await {
+            Ok(Ok(epoch)) => TransferForwardReply {
+                leader_epoch: Some(epoch),
+                error: None,
+            },
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    org_id = %key.0, topic = %key.1, partition = key.2, node_id = %node_id,
+                    error = %e,
+                    "replication: a node that is leaving could not be taken out of the replica \
+                     set; its copy stays"
+                );
+                TransferForwardReply {
+                    leader_epoch: None,
+                    error: Some(repl_error_to_wire(&e)),
+                }
+            }
+            Err(e) => {
+                tracing::error!(
+                    node_id = %node_id, error = %e,
+                    "replication: taking a copy out of a replica set failed"
+                );
+                transfer_refusal("handler_failed")
+            }
+        }
+    }
+
+    /// Runs the partition this node leads without the copy of `node_id`.
+    /// Returns the epoch of the row without it.
+    fn remove_copy(&self, key: &PartitionKey, node_id: &str) -> Result<u32, ReplError> {
+        let _serial = seam::lock(&self.reconfiguring);
+        let assignment = self
+            .current_row(key)
+            .ok_or_else(|| ReplError::NoAssignment {
+                topic: key.1.clone(),
+                partition: key.2,
+            })?;
+        // Asked again: the answer to the first request was lost.
+        if !assignment.replicas.iter().any(|held| held == node_id) {
+            return Ok(assignment.leader_epoch);
+        }
+        if assignment.leader_node_id != self.local_node_id || node_id == self.local_node_id {
+            return Err(ReplError::NotPartitionLeader {
+                topic: key.1.clone(),
+                partition: key.2,
+                leader: assignment.leader_node_id.clone(),
+                leader_epoch: assignment.leader_epoch,
+            });
+        }
+        let mut next = assignment.replicas.clone();
+        next.retain(|held| held != node_id);
+        let copies = next.len();
+        let epoch = self.change_copies(key, assignment, next)?;
+        self.isr_shrink_total.fetch_add(1, Ordering::Relaxed);
+        self.audit
+            .copy_removed(&key.0, &key.1, key.2, node_id, epoch, copies);
+        Ok(epoch)
+    }
+}

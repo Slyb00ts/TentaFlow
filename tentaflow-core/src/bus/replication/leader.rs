@@ -1526,6 +1526,7 @@ pub(crate) fn frame_kind_name(frame: &ReplFrame) -> &'static str {
         ReplFrame::StatsQueryReply(_) => "StatsQueryReply",
         ReplFrame::SetChange(_) => "SetChange",
         ReplFrame::SetChangeReply(_) => "SetChangeReply",
+        ReplFrame::RemoveCopy(_) => "RemoveCopy",
     }
 }
 

@@ -34,11 +34,10 @@ use tokio::sync::Semaphore;
 
 use crate::bus::instance::BusInstanceId;
 use crate::bus::replication::frames::{
-    self, ForwardError, ReplFrame, ReplHelloAck, ReplLeoReply, ReplReject, ReplSetChangeReply,
-    TransferForwardReply,
+    self, ReplFrame, ReplHelloAck, ReplLeoReply, ReplReject, ReplSetChangeReply,
 };
 use crate::bus::replication::leader::frame_kind_name;
-use crate::bus::replication::manager::{BusRecv, BusSend, ReplicationManager};
+use crate::bus::replication::manager::{transfer_refusal, BusRecv, BusSend, ReplicationManager};
 use crate::bus::replication::{commit_forward, consume_forward, forward, stats_forward};
 use crate::mesh::iroh_manager::{BusAcceptHandler, IrohMeshManager};
 
@@ -515,7 +514,8 @@ async fn spawn_routed_stream(
 /// - `CommitForward` likewise, answered with `CommitForwardReply`
 ///   (`commit_forward::refusal`, `accept_commit_forward`);
 /// - `TransferForward` likewise, answered with `TransferForwardReply`
-///   (`accept_transfer_forward`);
+///   (`accept_transfer_forward`), and `RemoveCopy` with the same kind of
+///   reply (`accept_remove_copy`);
 /// - anything else (a frame kind that must never open a stream, or a
 ///   decode error) is dropped silently at the protocol level (matching
 ///   `ReplicationManager::accept_stream`'s own `_ => return` arm), logged
@@ -752,15 +752,27 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         "replication::router: TransferForward named an unregistered/unparseable \
                          instance - refusing it"
                     );
-                    let reply = ReplFrame::TransferForwardReply(TransferForwardReply {
-                        leader_epoch: None,
-                        error: Some(ForwardError {
-                            code: forward::CODE_FORWARD_REFUSED.to_string(),
-                            message: "forward refused: unknown_instance".to_string(),
-                            texts: vec!["unknown_instance".to_string()],
-                            ..ForwardError::default()
-                        }),
-                    });
+                    let reply =
+                        ReplFrame::TransferForwardReply(transfer_refusal("unknown_instance"));
+                    let _ = frames::write_frame(&mut send, &reply).await;
+                }
+            }
+        }
+        Ok(ReplFrame::RemoveCopy(request)) => {
+            let target = BusInstanceId::parse(&request.instance_id)
+                .ok()
+                .and_then(|id| managers().get(&id).map(|e| e.value().clone()));
+            match target {
+                Some(mgr) => mgr.accept_remove_copy(&remote_hex, request, send).await,
+                None => {
+                    tracing::warn!(
+                        peer = %remote_hex,
+                        instance_id = %truncate_for_log(&request.instance_id),
+                        "replication::router: RemoveCopy named an unregistered/unparseable \
+                         instance - refusing it"
+                    );
+                    let reply =
+                        ReplFrame::TransferForwardReply(transfer_refusal("unknown_instance"));
                     let _ = frames::write_frame(&mut send, &reply).await;
                 }
             }
@@ -780,7 +792,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 frame_kind = frame_kind_name(&other),
                 "replication::router: dropped a stream whose first frame is neither \
                  Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward, StatsQuery, \
-                 SetChange nor TransferForward"
+                 SetChange, TransferForward nor RemoveCopy"
             );
         }
         Err(e) => {
@@ -976,7 +988,15 @@ mod tests {
         ) {
             unimplemented!("decoy fixture: never driven")
         }
-        fn evicted(&self, _node_id: &str, _reason: &str, _count: u32) {
+        fn copy_removed(
+            &self,
+            _org: &str,
+            _topic: &str,
+            _partition: u32,
+            _node_id: &str,
+            _epoch: u32,
+            _copies: usize,
+        ) {
             unimplemented!("decoy fixture: never driven")
         }
     }

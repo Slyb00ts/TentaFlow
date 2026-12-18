@@ -2,17 +2,19 @@
 // File: bus/replication/set_change.rs - leaving one replica set for the next
 // =============================================================================
 //
-// A partition grows by one copy at a time (`SetChange`), and a new set may act
-// only after the old one can no longer do so. Without that a split right
-// after the change lets two sets run at once: the new one acknowledges a
+// A partition gains or loses one copy at a time (`SetChange`), and a new set
+// may act only after the old one can no longer do so. Without that a split
+// right after the change lets two sets run at once: the new one acknowledges a
 // write, the cut-off part of the old one elects its own leader at a higher
 // epoch, and the write is gone once the two meet.
 //
 // So a change is decided by the OLD set, before anything is published:
 //
-//   1. The leader closes its writes and makes sure that enough copies hold its
-//      whole log (`election::copies_every_majority_meets` of the new set), so
-//      any later majority of the new set hears one of them.
+//   1. The leader closes its writes and makes sure that enough copies of the
+//      new set hold its whole log (`SetChange::holders_needed`). When a copy
+//      joins, so many that any later majority of the new set hears one of them;
+//      when one leaves, a majority of the new set itself, which then holds all
+//      that the old set ever acknowledged without the copy that goes.
 //   2. It asks the copies of the old set to leave it. A copy that agrees
 //      (`manager::set_change`) stores the change durably and from then on, also
 //      after a restart, neither votes nor stands on the old set at any epoch,
@@ -47,8 +49,8 @@ pub struct SetChange {
     /// log says more may agree, since it knows of writes this change does not.
     pub log_epoch: u32,
     pub log_end: u64,
-    /// The row the change publishes once it is decided: one more copy, led by
-    /// the node that asked, at an epoch of its own slot.
+    /// The row the change publishes once it is decided: one copy more or one
+    /// fewer, led by the node that asked, at an epoch of its own slot.
     pub row: PartitionAssignment,
 }
 
@@ -63,21 +65,49 @@ impl SetChange {
         election::agreements_to_leave(self.base_replicas.len())
     }
 
+    /// How many copies of the new set must hold the leader's whole log before
+    /// the change is asked for.
+    pub fn holders_needed(old: &[String], new: &[String]) -> usize {
+        if new.len() > old.len() {
+            election::copies_every_majority_meets(new.len())
+        } else {
+            election::min_isr_required(new.len())
+        }
+    }
+
+    /// Whether `replicas` is what this change made of the old set, or what a
+    /// later one made of that: every copy it added is in, the one it took out
+    /// is not.
+    pub fn is_in(&self, replicas: &[String]) -> bool {
+        let (old, new) = (&self.base_replicas, &self.row.replicas);
+        new.iter().all(|node| replicas.contains(node))
+            && old
+                .iter()
+                .filter(|node| !new.contains(node))
+                .all(|gone| !replicas.contains(gone))
+    }
+
     /// Whether this is a change the argument above covers: exactly one copy
-    /// more, led by a member of the old set at a later epoch of its own slot.
+    /// more or one fewer, led by a member of both sets at a later epoch of its
+    /// own slot.
     pub fn is_one_step(&self) -> bool {
         let (old, new) = (&self.base_replicas, &self.row.replicas);
+        let (fewer, more) = if old.len() < new.len() {
+            (old, new)
+        } else {
+            (new, old)
+        };
         let leader = &self.row.leader_node_id;
         let distinct = |set: &[String]| {
             set.iter()
                 .enumerate()
                 .all(|(i, node)| !set[..i].contains(node))
         };
-        new.len() == old.len() + 1
+        more.len() == fewer.len() + 1
             && distinct(old)
             && distinct(new)
-            && old.iter().all(|node| new.contains(node))
-            && old.contains(leader)
+            && fewer.iter().all(|node| more.contains(node))
+            && fewer.contains(leader)
             && self.epoch() > self.base_epoch
             && self
                 .row
@@ -129,10 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn only_one_more_copy_led_by_an_old_one_in_its_own_slot_is_a_step() {
+    fn only_one_copy_more_or_fewer_led_by_one_of_both_sets_in_its_own_slot_is_a_step() {
         let own = election::epoch_for(1, 0);
         assert!(change(&["A", "B"], &["A", "B", "C"], "A", own).is_one_step());
         assert!(change(&["A"], &["A", "B"], "A", own).is_one_step());
+        assert!(change(&["A", "B", "C"], &["A", "B"], "A", own).is_one_step());
+        assert!(change(&["A", "B"], &["A"], "A", own).is_one_step());
         for (case, refused) in [
             (
                 "two copies",
@@ -150,8 +182,52 @@ mod tests {
                 change(&["A", "B"], &["A", "B", "C"], "B", own),
             ),
             ("old epoch", change(&["A", "B"], &["A", "B", "C"], "A", 1)),
+            (
+                "two copies gone",
+                change(&["A", "B", "C"], &["A"], "A", own),
+            ),
+            ("no copy left", change(&["A"], &[], "A", own)),
+            (
+                "led by the one that goes",
+                change(&["A", "B", "C"], &["B", "C"], "A", own),
+            ),
         ] {
             assert!(!refused.is_one_step(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_change_is_in_a_set_that_has_what_it_added_and_not_what_it_took_out() {
+        let set = |nodes: &[&str]| nodes.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let own = election::epoch_for(1, 0);
+        let more = change(&["A", "B"], &["A", "B", "C"], "A", own);
+        assert!(more.is_in(&set(&["A", "B", "C"])));
+        assert!(more.is_in(&set(&["C", "A", "B", "D"])));
+        assert!(!more.is_in(&set(&["A", "B"])));
+        let fewer = change(&["A", "B", "C"], &["A", "B"], "A", own);
+        assert!(fewer.is_in(&set(&["A", "B"])));
+        assert!(!fewer.is_in(&set(&["A", "B", "C"])));
+    }
+
+    /// A copy that joins only has to be outvoted; what a copy that goes held
+    /// has to be on a majority of those that stay.
+    #[test]
+    fn the_copies_that_stay_hold_the_whole_log_between_them() {
+        let set = |nodes: usize| (0..nodes).map(|n| n.to_string()).collect::<Vec<_>>();
+        for (old, new, needed) in [
+            (1, 2, 1),
+            (2, 3, 2),
+            (3, 4, 2),
+            (2, 1, 1),
+            (3, 2, 2),
+            (4, 3, 2),
+            (5, 4, 3),
+        ] {
+            assert_eq!(
+                SetChange::holders_needed(&set(old), &set(new)),
+                needed,
+                "{old} to {new}"
+            );
         }
     }
 

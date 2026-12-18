@@ -677,6 +677,35 @@ pub fn start_replication_for_already_enabled_instances() {
     }
 }
 
+/// Starts the replication of every running instance anew once the node has
+/// changed its environment: a manager is built for the environment it found
+/// and names it on every frame. The partitions are not served in between,
+/// which a client retries.
+pub fn restart_replication() {
+    let _guard = ENABLE_DISABLE_LOCK.lock();
+    for service in crate::bus::running_instances() {
+        let Ok(instance_id) = BusInstanceId::parse(service.instance_id()) else {
+            continue;
+        };
+        // None running: whatever starts it later reads the environment then.
+        let Some((_, manager)) = replication_managers().remove(&instance_id) else {
+            continue;
+        };
+        crate::bus::replication::init::stop(&manager);
+        let (Some(mesh), Ok(handle)) = (
+            router::mesh_manager(),
+            tokio::runtime::Handle::try_current(),
+        ) else {
+            tracing::error!(
+                "TentaBus '{instance_id}': replication cannot start again after the change of \
+                 environment, because the mesh is gone; its partitions wait for it"
+            );
+            continue;
+        };
+        try_start_replication(&instance_id, &service, mesh, &handle);
+    }
+}
+
 /// plan-app-platform §8 R7 remediation. `tentaflow/src/main.rs` calls this
 /// ONCE, right after `AddonManager::start_installed_native_instances` - the one
 /// boot pass that runs `native_on_enable` (and through it `bus::init_instance`)
@@ -1451,6 +1480,10 @@ mod tests {
         }
     }
 
+    /// Held by the tests that set the mesh of this process: one that ends takes
+    /// its mesh with it, and another would find none.
+    static PROCESS_MESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// A running engine for a fresh instance id, as `native_on_enable` starts
     /// one, waiting for its coordinator as on a node whose mesh is configured.
     fn awaiting_engine(tmp: &tempfile::TempDir) -> (BusInstanceId, Arc<crate::bus::BusService>) {
@@ -1482,6 +1515,7 @@ mod tests {
     /// failure visible while it lasted.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_failed_replication_start_is_retried_until_it_runs() {
+        let _mesh = PROCESS_MESH.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let (id, svc) = awaiting_engine(&tmp);
         let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
@@ -1549,10 +1583,63 @@ mod tests {
         }
     }
 
+    /// A node that changed its environment replicates in the new one at once:
+    /// the manager that named the old one on every frame is stopped and
+    /// another takes its place.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replication_started_again_names_the_new_environment() {
+        use tentaflow_protocol::environment::NodeEnvironment;
+        let _mesh = PROCESS_MESH.lock().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (id, svc) = awaiting_engine(&tmp);
+        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
+        crate::bus::replication::router::set_mesh_manager(&mesh);
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            try_start_replication(
+                &id,
+                &svc,
+                Arc::clone(&mesh),
+                &tokio::runtime::Handle::current(),
+            );
+        }
+        let manager = || {
+            replication_managers()
+                .get(&id)
+                .map(|m| Arc::clone(m.value()))
+                .expect("a manager runs")
+        };
+        let before = manager();
+        assert_eq!(before.local_env(), NodeEnvironment::Prod);
+
+        crate::services::environment::set_node_environment(svc.db(), NodeEnvironment::Test)
+            .expect("the node is of another environment");
+        tokio::task::spawn_blocking(restart_replication)
+            .await
+            .expect("restart");
+
+        let after = manager();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(before.shutdown_token().is_cancelled());
+        assert_eq!(after.local_env(), NodeEnvironment::Test);
+        let installed = svc.replication().expect("a coordinator");
+        assert!(std::ptr::addr_eq(
+            Arc::as_ptr(&installed),
+            Arc::as_ptr(&after)
+        ));
+
+        let _guard = ENABLE_DISABLE_LOCK.lock();
+        if let Some((_, manager)) = replication_managers().remove(&id) {
+            crate::bus::replication::init::stop(&manager);
+        }
+        crate::bus::stop_instance(&id);
+    }
+
     /// B2: disabling the instance stops the retry - no manager appears after
     /// the disable, even once the start would succeed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_disable_cancels_the_replication_start_retry() {
+        let _mesh = PROCESS_MESH.lock().await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let (id, svc) = awaiting_engine(&tmp);
         let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;

@@ -21,8 +21,8 @@ use crate::bus::instance::BusInstanceId;
 use crate::bus::topics::{self, TopicOptions};
 use crate::bus::{
     AckOutcome, BusAction, BusAuthorizer, BusCallContext, BusInitConfig, BusService,
-    BusServiceError, PartitionRole, PublishBatch, PublishRecord, ReplError, ReplicationCoordinator,
-    ReplicationSnapshot, WriteTerm, DEFAULT_PUBLISH_ACK_TIMEOUT,
+    BusServiceError, Departure, PartitionRole, PublishBatch, PublishRecord, ReplError,
+    ReplicationCoordinator, ReplicationSnapshot, WriteTerm, DEFAULT_PUBLISH_ACK_TIMEOUT,
 };
 use crate::db::repository::bus_bridges::DbBusBridge;
 use crate::db::DbPool;
@@ -196,8 +196,8 @@ impl ReplicationCoordinator for Roles {
     }
     fn note_offset_commit(&self, _: &str, _: &str, _: &str, _: u32, _: u64, _: u32) {}
     fn note_dlq_handled(&self, _: &str, _: &str, _: u32, _: u64) {}
-    fn evict_node_from_replica_sets(&self, _: &str, _: &'static str) -> Result<u32, ReplError> {
-        Ok(0)
+    fn leave_replica_sets(&self, _: Duration) -> Result<Departure, ReplError> {
+        Ok(Departure::default())
     }
     fn transfer_leader(&self, _: &str, _: &str, _: u32, _: &str) -> Result<u32, ReplError> {
         Ok(0)
@@ -212,7 +212,7 @@ impl ReplicationCoordinator for Roles {
     ) -> Result<u32, ReplError> {
         Ok(0)
     }
-    fn reassign(&self, _: &str, _: &str, _: Option<u32>, _: &[String]) -> Result<u32, ReplError> {
+    fn stop_topic(&self, _: &str, _: &str) -> Result<u32, ReplError> {
         Ok(0)
     }
     fn snapshot(&self, _: &str, _: Option<&str>) -> ReplicationSnapshot {
