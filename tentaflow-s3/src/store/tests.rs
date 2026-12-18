@@ -2347,7 +2347,10 @@ async fn sweeper_keeps_unknown_buckets_and_they_can_be_registered_again() {
     // finish it.
     let gone = e.create_bucket("gone", &owner(), false).await.unwrap();
     e.volume().write_delete_intent(&gone.bucket_id).unwrap();
-    e.platform().delete_bucket("gone").await.unwrap();
+    e.platform()
+        .delete_bucket("gone", &gone.bucket_id)
+        .await
+        .unwrap();
     e.volume().commit_delete(&gone.bucket_id).unwrap();
     std::fs::create_dir_all(e.volume().bucket_data_dir(&gone.bucket_id).join("aa")).unwrap();
     e.close();
@@ -2429,6 +2432,78 @@ async fn an_orphan_is_purged_by_hand_only_when_nothing_is_locked() {
     let mut want = vec![stray_id.to_string(), locked.bucket_id.clone()];
     want.sort();
     assert_eq!(left, want);
+    e.close();
+}
+
+/// Review S3-8-1 B2: while an orphan is being removed its bucket gets its
+/// name back. The removal stops, the data stays and the bucket serves it;
+/// nothing on the volume marks it for the sweeper.
+#[tokio::test]
+async fn an_orphan_that_gets_its_name_back_during_the_removal_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(1000, 3);
+    let record = {
+        let e = open(dir.path(), 5 << 20);
+        let r = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_object("b", "k", body(&data), put(&data))
+            .await
+            .unwrap();
+        e.close();
+        r
+    };
+    std::fs::remove_file(dir.path().join("registry.json")).unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let back = record.clone();
+    super::engine::failpoints::on_orphan_removal(move || {
+        futures::executor::block_on(crate::platform::Platform::create_bucket(&*platform, back))
+            .unwrap();
+    });
+    let purged = e.purge_orphan(&record.bucket_id).await;
+    assert!(
+        matches!(purged, Err(Error::OperationAborted(_))),
+        "{purged:?}"
+    );
+    assert_eq!(read_all(&e, "b", "k").await, data);
+    e.put_object("b", "k2", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(e.volume().delete_mark(&record.bucket_id).unwrap(), None);
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(read_all(&e, "b", "k2").await, data);
+    e.close();
+}
+
+/// Review S3-8-1 B1: a delete removes the registration of the bucket it
+/// emptied, never of another one that took the name meanwhile; the files of
+/// the emptied bucket stay until it is asked for again.
+#[tokio::test]
+async fn a_delete_never_unregisters_another_bucket_of_the_same_name() {
+    use crate::platform::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let old = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.head_bucket("b").await.unwrap();
+    let other = crate::platform::BucketRecord {
+        bucket_id: "0123456789abcdef0123456789abcdef".into(),
+        ..old.clone()
+    };
+    platform.delete_bucket("b", &old.bucket_id).await.unwrap();
+    platform.create_bucket(other.clone()).await.unwrap();
+    let refused = e.delete_bucket("b").await;
+    assert!(
+        matches!(refused, Err(Error::OperationAborted(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        platform.get_bucket("b").await.unwrap().unwrap().bucket_id,
+        other.bucket_id
+    );
+    assert!(e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", old.bucket_id))
+        .exists());
+    assert_eq!(e.volume().delete_mark(&old.bucket_id).unwrap(), None);
     e.close();
 }
 
@@ -2539,8 +2614,8 @@ impl crate::platform::Platform for PausedRegistry {
         }
         self.inner.create_bucket(record).await
     }
-    async fn delete_bucket(&self, name: &str) -> crate::error::Result<()> {
-        self.inner.delete_bucket(name).await
+    async fn delete_bucket(&self, name: &str, bucket_id: &str) -> crate::error::Result<()> {
+        self.inner.delete_bucket(name, bucket_id).await
     }
     async fn check_adopt(
         &self,
@@ -3377,7 +3452,7 @@ async fn an_orphan_whose_schema_could_keep_its_policy_is_not_adopted() {
         e.close();
         b
     };
-    platform.delete_bucket("b").await.unwrap();
+    platform.delete_bucket("b", &b.bucket_id).await.unwrap();
     let db = vol
         .join(".tfs3")
         .join("meta")

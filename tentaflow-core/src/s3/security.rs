@@ -6,9 +6,9 @@
 //       the data keys of SSE-S3 objects and the STS key of session
 //       credentials. Each is 32 random bytes sealed with this node's settings
 //       cipher; it travels to the other nodes that host the instance over
-//       SharedSecretsSync (`mesh/shared_secrets.rs`). The host that was
-//       approved first makes the first key of a kind: on first use, or when
-//       another host is approved. A KEK rotation makes a new KEK current and
+//       SharedSecretsSync (`mesh/shared_secrets.rs`). The earliest host of
+//       the instance makes the first key of a kind: on first use, or when
+//       another host joins. A KEK rotation makes a new KEK current and
 //       retires the others; the instance's re-wrap task then re-seals the
 //       data keys of every bucket on this node under the current KEK without
 //       reading any object data. Retired KEKs are kept.
@@ -31,10 +31,10 @@
 //       audit row.
 //
 //       When two current keys of a kind meet (two nodes rotated at the same
-//       time), every node keeps both once SharedSecretsSync delivered them;
-//       `current` picks the same one everywhere (newest `created_at`, then
-//       id), and the other stays readable, so data keys wrapped meanwhile
-//       by either still open.
+//       time, or were set up as first hosts without contact), every node
+//       keeps both once SharedSecretsSync delivered them; `current` picks the
+//       same one everywhere (newest `created_at`, then id), and the other
+//       stays readable, so data keys wrapped meanwhile by either still open.
 // =============================================================================
 
 use std::sync::Arc;
@@ -542,20 +542,16 @@ pub fn create_first(
     Ok(())
 }
 
-/// Makes the first key of every kind that has none yet, when another approved
-/// host waits for them and this node is the one that makes them
-/// (`repo::s3_makes_first_keys`). A host on its own makes each key on first
-/// use.
+/// Makes the first key of every kind that has none yet, when other hosts wait
+/// for them and this node is the one that makes them (`repo::s3_first_host`).
+/// A host on its own makes each key on first use.
 pub fn ensure_first_keys(
     db: &DbPool,
     cipher: &crate::crypto::SettingsCipher,
     instance_id: &str,
 ) -> Result<()> {
-    let local = super::local_node_id();
-    let others = repo::s3_hosts(db, instance_id)?
-        .iter()
-        .any(|h| h.state == repo::HostState::Approved && h.node_id != local);
-    if !others || !repo::s3_makes_first_keys(db, instance_id, &local)? {
+    let hosts = repo::s3_hosts(db, instance_id)?;
+    if hosts.len() < 2 || hosts[0].0 != super::local_node_id() {
         return Ok(());
     }
     let held = repo::s3_instance_key_list(db, Some(instance_id))?;

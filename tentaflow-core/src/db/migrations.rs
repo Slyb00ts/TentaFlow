@@ -1436,7 +1436,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
         ),
         (233, "document_generation", MigrationStep::Sql(DOCUMENT_GENERATION)),
-        (234, "s3_cluster", MigrationStep::Sql(S3_CLUSTER)),
+        (234, "s3_cluster", MigrationStep::Rust(s3_cluster)),
     ]
 }
 
@@ -2904,11 +2904,8 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
 "#;
 
 /// v234 - the cluster mode of an S3 instance (SUM/lakehouse/
-/// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N4, W7, N36, N39).
-/// A host gets the instance's keys only once an administrator approved it:
-/// `s3_host_announcements` carries the decision, and the hosts an instance
-/// had before this migration stay approved (`decided_at` 1, so any later
-/// decision wins). `token`: the listing token key, shared by the hosts.
+/// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N36, N39).
+/// `token`: the listing token key, shared by the hosts of an instance.
 /// `registered_at` orders two registrations of one bucket name made apart;
 /// the losing row waits in `s3_bucket_contenders`. Bucket grants are bound to
 /// the registration (`<instance>|id:<bucket id>`), not to the name, so a
@@ -2917,22 +2914,104 @@ INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
 /// `s3_pending_key_purges`: a purge of a removed instance's keys a peer
 /// asked for, carried out after a grace period unless it is stopped.
 /// `s3_outbox_audits`: the last audit entry each bucket's outbox delivered.
-const S3_CLUSTER: &str = r#"
-ALTER TABLE s3_host_announcements ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'
-    CHECK(state IN ('pending','approved','rejected'));
-ALTER TABLE s3_host_announcements ADD COLUMN decided_at INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE s3_host_announcements ADD COLUMN decided_by_node TEXT;
-ALTER TABLE s3_host_announcements ADD COLUMN decided_by_user TEXT;
-INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
-    SELECT addon_id, substr(key, 11), 0 FROM addon_config
-    WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
-UPDATE s3_host_announcements SET state = 'approved', decided_at = 1
-    WHERE EXISTS (SELECT 1 FROM addon_config c
-                  WHERE c.addon_id = s3_host_announcements.instance_id
-                    AND c.key = '__s3_node/' || s3_host_announcements.node_id)
-       OR EXISTS (SELECT 1 FROM s3_removed_instances r
-                  WHERE r.instance_id = s3_host_announcements.instance_id);
+fn s3_cluster(tx: &Connection) -> Result<()> {
+    tx.execute_batch(S3_CLUSTER)?;
+    s3_grants_by_bucket_id(tx)
+}
 
+/// The grants of a bucket named by its name go over to its id. A database may
+/// hold one grant under both (review S3-8-1 B3): equal ones become one, and
+/// where they differ the denial stays. What is merged that way, or goes
+/// because nothing is registered under the name here, is audited.
+fn s3_grants_by_bucket_id(tx: &Connection) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    type Grant = (i64, String, String, String, String, String);
+    let named: Vec<Grant> = tx
+        .prepare(
+            "SELECT id, resource_id, subject_type, subject_id, action, access_level \
+             FROM resource_permissions \
+             WHERE resource_type = 's3_bucket' AND instr(resource_id, '|id:') = 0 ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, name, subject_type, subject_id, action, level) in named {
+        let target: Option<(String, String)> = tx
+            .query_row(
+                "SELECT instance_id, bucket_id FROM s3_buckets \
+                 WHERE instance_id || '|' || bucket = ?1",
+                [&name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let audit = |what: &str, held: Option<&str>| {
+            crate::db::repository::log_audit_conn(
+                tx,
+                None,
+                name.split_once('|').map(|(instance, _)| instance),
+                what,
+                Some(&format!("s3_bucket:{name}")),
+                Some(
+                    &serde_json::json!({
+                        "subject_type": subject_type,
+                        "subject_id": subject_id,
+                        "action": action,
+                        "by_name": level,
+                        "by_id": held,
+                        "kept": held.map(|_| "deny"),
+                    })
+                    .to_string(),
+                ),
+                None,
+                None,
+            )
+        };
+        let Some((instance_id, bucket_id)) = target else {
+            audit("s3.bucket.acl_dropped", None)?;
+            tx.execute("DELETE FROM resource_permissions WHERE id = ?1", [id])?;
+            continue;
+        };
+        let target = format!("{instance_id}|id:{bucket_id}");
+        let held: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' AND resource_id = ?1 AND subject_type = ?2 \
+                   AND subject_id = ?3 AND action = ?4",
+                [&target, &subject_type, &subject_id, &action],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match held {
+            None => {
+                tx.execute(
+                    "UPDATE resource_permissions SET resource_id = ?2 WHERE id = ?1",
+                    rusqlite::params![id, target],
+                )?;
+            }
+            Some((held_id, held_level)) => {
+                if held_level != level {
+                    audit("s3.bucket.acl_merged", Some(&held_level))?;
+                    tx.execute(
+                        "UPDATE resource_permissions SET access_level = 'deny' WHERE id = ?1",
+                        [held_id],
+                    )?;
+                }
+                tx.execute("DELETE FROM resource_permissions WHERE id = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+const S3_CLUSTER: &str = r#"
 CREATE TABLE s3_instance_keys_new (
     instance_id   TEXT NOT NULL,
     kind          TEXT NOT NULL CHECK(kind IN ('kek','sts','token')),
@@ -2960,14 +3039,6 @@ CREATE TABLE IF NOT EXISTS s3_bucket_contenders (
 CREATE INDEX IF NOT EXISTS idx_s3_bucket_contenders_name
     ON s3_bucket_contenders(instance_id, bucket);
 DELETE FROM core_resource_versions WHERE resource_type = 'core.s3_bucket';
-UPDATE resource_permissions SET resource_id = (
-        SELECT b.instance_id || '|id:' || b.bucket_id FROM s3_buckets b
-        WHERE b.instance_id || '|' || b.bucket = resource_permissions.resource_id)
-    WHERE resource_type = 's3_bucket'
-      AND EXISTS (SELECT 1 FROM s3_buckets b
-                  WHERE b.instance_id || '|' || b.bucket = resource_permissions.resource_id);
-DELETE FROM resource_permissions
-    WHERE resource_type = 's3_bucket' AND instr(resource_id, '|id:') = 0;
 
 CREATE TABLE IF NOT EXISTS s3_pending_key_purges (
     instance_id  TEXT PRIMARY KEY,
@@ -16274,7 +16345,7 @@ mod tests {
     /// A database at v225 with S3 data upgrades to the head with it (review
     /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
     /// speech rungs 230-231 first: the instance keys stay, a host known
-    /// before v232 becomes an approved announcement seen at 0, the bucket
+    /// before v232 becomes an announcement seen at 0, the bucket
     /// grants move from the name to the bucket id, and a removal recorded
     /// without vouching for its organization reads as untrusted (owner
     /// decision P17).
@@ -16301,17 +16372,8 @@ mod tests {
         )
         .unwrap();
         run(&conn).unwrap();
-        // A host known before the approvals stays one (S3-8), and the grants
-        // follow the bucket's id; a grant on a name nobody holds is gone.
-        let host: (String, i64) = conn
-            .query_row(
-                "SELECT state, decided_at FROM s3_host_announcements \
-                 WHERE instance_id = 's3-0000aaaa' AND node_id = 'node-a'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(host, ("approved".into(), 1));
+        // The grants follow the bucket's id; one on a name nobody holds is
+        // gone.
         let grants: Vec<(String, String, String)> = conn
             .prepare(
                 "SELECT resource_id, subject_id, access_level FROM resource_permissions \
@@ -16394,6 +16456,84 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM s3_removed_instance_purges", [], |r| r.get(0))
             .unwrap();
         assert_eq!(purges, 0);
+    }
+
+    /// Review S3-8-1 B3: a database may hold one grant under both names of a
+    /// bucket (its name and its id). Both become one, the denial wins where
+    /// they differ, and no grant goes without an audit entry.
+    #[test]
+    fn s3_grants_held_under_both_bucket_names_become_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 233);
+        conn.execute_batch(
+            "INSERT INTO s3_buckets \
+                (instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, created_at, \
+                 home_node, updated_at) VALUES \
+                ('s3-0000aaaa', 'wyniki', 'b1', 'org-default', 'user', 'u-1', 7, 'node-a', 7); \
+             INSERT INTO resource_permissions \
+                (resource_type, resource_id, subject_type, subject_id, action, access_level) VALUES \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'equal', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'equal', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'name-denies', 'read', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'name-denies', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'id-denies', 'write', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'id-denies', 'write', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'name-only', 'admin', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'id-only', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|nothing', 'user', 'no-bucket', 'read', 'deny');",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let grants = || -> Vec<(String, String, String, String)> {
+            conn.prepare(
+                "SELECT resource_id, subject_id, action, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' ORDER BY subject_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let want = [
+            ("equal", "read", "allow"),
+            ("id-denies", "write", "deny"),
+            ("id-only", "read", "allow"),
+            ("name-denies", "read", "deny"),
+            ("name-only", "admin", "allow"),
+        ]
+        .map(|(s, a, l)| ("s3-0000aaaa|id:b1".into(), s.into(), a.into(), l.into()))
+        .to_vec();
+        assert_eq!(grants(), want);
+        let audited = || -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT action, details FROM audit_log WHERE action LIKE 's3.bucket.acl_%' \
+                 ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let first = audited();
+        for (action, subject) in [
+            ("s3.bucket.acl_merged", "name-denies"),
+            ("s3.bucket.acl_merged", "id-denies"),
+            ("s3.bucket.acl_dropped", "no-bucket"),
+        ] {
+            assert!(
+                first
+                    .iter()
+                    .any(|(a, d)| a == action && d.contains(subject)),
+                "{action} {subject}: {first:?}"
+            );
+        }
+        assert_eq!(first.len(), 3, "{first:?}");
+        // A second start changes nothing.
+        run(&conn).unwrap();
+        assert_eq!(grants(), want);
+        assert_eq!(audited(), first);
     }
 
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,

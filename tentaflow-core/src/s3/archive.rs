@@ -67,7 +67,7 @@ fn own_archive_bucket(db: &DbPool, instance_id: &str, node_id: &str) -> Result<S
     let first = archive_bucket(instance_id);
     let mine = match repo::s3_bucket_get(db, instance_id, &first)? {
         Some(row) => row.home_node == node_id,
-        None => repo::s3_makes_first_keys(db, instance_id, node_id)?,
+        None => repo::s3_first_host(db, instance_id)?.is_none_or(|first| first == node_id),
     };
     Ok(if mine {
         first

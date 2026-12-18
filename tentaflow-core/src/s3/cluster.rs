@@ -10,18 +10,16 @@
 //       whole object: QUIC's flow control stops the sender when the receiver
 //       does not keep up.
 //
-//       Who is trusted with what:
+//       Who does what:
 //         * the home node checks the client's signature and every right
-//           itself, from the unchanged request. The entry asserts nothing
-//           about who the caller is, so a host that lies cannot act for
-//           somebody whose secret it does not use. It states only what the
-//           home cannot see: the client's address, whether the client used
-//           TLS, and the request id; the access log names the entry node
+//           itself, from the unchanged request. The entry states only what
+//           the home cannot see: the client's address, whether the client
+//           used TLS, and the request id; the access log names the entry node
 //           beside them;
-//         * a stream is served only when the peer (its node key, proven by
-//           QUIC) is a trusted node AND an approved host of the instance it
-//           names, checked for every stream, so a withdrawn approval counts
-//           at once. No addon reaches this: addons have no node key;
+//         * only a paired node (its node key, proven by QUIC) is served or
+//           asked, checked for every stream; the connections of a node
+//           removed from the mesh are closed, with what runs on them. No
+//           addon reaches this: addons have no node key;
 //         * a forwarded request is never passed on again: the home answers
 //           it or says the bucket is not its own.
 //
@@ -33,6 +31,17 @@
 //       instead of ending the download early. The home starts reading the
 //       body only when its engine asks for it, so a refused upload costs its
 //       head, and `Expect: 100-continue` keeps its meaning.
+//
+//       What one client or one node may hold up (audit S3-8-1 B5): an answer
+//       its client does not read stays in the stream's window, and all the
+//       streams of a connection share the connection's. The listener bounds
+//       the forwarded requests of one client (`tentaflow_s3::server`) so that
+//       their windows together are less than one connection's, and drops an
+//       answer nobody reads. The home says every few seconds that it is still
+//       working; an entry that hears nothing gives up, so a long operation is
+//       not cut and a dead one does not hold the client. Uploads of all
+//       nodes share one budget here, and one that brings nothing for a minute
+//       is dropped.
 //
 //       Also here: the free space a host offers for a new bucket, and the
 //       claim of a bucket name, which keeps two hosts that see each other
@@ -48,7 +57,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
-use bytes::{Bytes, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use http_body_util::BodyExt;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use hyper::http::{self, HeaderMap, HeaderName, HeaderValue};
@@ -57,7 +66,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
 use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, S3Service};
-use tentaflow_s3::server::{GuardedService, NotHome};
+use tentaflow_s3::server::{GuardedService, NotHome, FORWARDED_PER_CLIENT};
 use tentaflow_s3::store::Engine;
 
 use crate::mesh::iroh_manager::IrohMeshManager;
@@ -70,10 +79,24 @@ const MAX_HEAD: usize = 256 * 1024;
 const HEAD_WAIT: Duration = Duration::from_secs(10);
 /// Streams (requests in flight) one connection may carry.
 const MAX_STREAMS: u32 = 4096;
+/// Bytes a stream may hold that its reader has not taken yet. 2 MiB carry
+/// 100 MB/s over a link of 20 ms, far more inside one building.
+const STREAM_WINDOW: u32 = 2 * 1024 * 1024;
+/// The same for all the streams of a connection together.
+const CONNECTION_WINDOW: u32 = 160 * 1024 * 1024;
+// One client never fills a connection with answers it does not read, also
+// when all of its requests land on the same one.
+const _: () =
+    assert!(FORWARDED_PER_CLIENT as u64 * (STREAM_WINDOW as u64) < CONNECTION_WINDOW as u64);
 /// Connections kept to one peer. Each is driven by one task on either side,
 /// so one connection tops out at what one core encrypts; requests spread
 /// over them.
 const CONNECTIONS: usize = 4;
+/// Uploads of other nodes this node takes at a time, over all connections
+/// and instances: each holds buffers and, while it writes, a blocking thread.
+const UPLOADS: usize = 128;
+/// How often an open connection is asked whether its peer is still paired.
+const TRUST_CHECK: Duration = Duration::from_secs(1);
 const DIAL_WAIT: Duration = Duration::from_secs(5);
 /// After a failed dial the next requests fail at once for this long.
 const DIAL_AGAIN: Duration = Duration::from_secs(5);
@@ -92,6 +115,27 @@ const READ_MIN: usize = 32 * 1024;
 /// Reset and stop code: the transfer was abandoned.
 const ABORTED: VarInt = VarInt::from_u32(1);
 
+/// Time limits of a forwarded request.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// The entry gives up a home it heard nothing from for this long, unless
+    /// it is still passing the body on.
+    silence: Duration,
+    /// How often the home says that it is still working.
+    working: Duration,
+    /// How long an upload waits for its turn at the home.
+    upload_wait: Duration,
+    /// How long an upload may bring nothing while the home waits for data.
+    upload_stall: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    silence: Duration::from_secs(30),
+    working: Duration::from_secs(10),
+    upload_wait: Duration::from_secs(10),
+    upload_stall: Duration::from_secs(60),
+};
+
 /// Transport settings of the connections this node dials.
 pub fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
@@ -100,8 +144,8 @@ pub fn transport_config() -> QuicTransportConfig {
             IDLE.try_into().expect("a short timeout fits in a VarInt"),
         ))
         .max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS))
-        .stream_receive_window(VarInt::from_u32(16 * 1024 * 1024))
-        .receive_window(VarInt::from_u32(128 * 1024 * 1024))
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(128 * 1024 * 1024)
         .build()
 }
@@ -141,6 +185,8 @@ struct Header(String, #[serde(with = "serde_bytes")] Vec<u8>);
 enum Answer {
     /// The home's engine started to read: send the body.
     Continue,
+    /// No answer yet, the home is still at it.
+    Working,
     Response {
         status: u16,
         headers: Vec<Header>,
@@ -155,6 +201,9 @@ enum Answer {
     Refused {
         why: String,
     },
+    /// The host takes no more uploads from other nodes now; nothing of the
+    /// body was read.
+    Busy,
     FreeSpace {
         bytes: u64,
     },
@@ -259,16 +308,73 @@ enum Broken {
     Peer(String),
 }
 
-async fn read_head<T: serde::de::DeserializeOwned>(recv: &mut RecvStream) -> Result<T> {
-    let mut len = [0u8; 4];
-    recv.read_exact(&mut len).await?;
-    let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_HEAD {
-        bail!("head of {len} bytes");
+/// The heads at the start of a stream. Nothing after the head asked for is
+/// read, so the body is still in `recv`.
+struct Heads {
+    recv: RecvStream,
+    /// What of the next head has arrived, its length (4 bytes) first.
+    buf: BytesMut,
+}
+
+impl Heads {
+    fn new(recv: RecvStream) -> Self {
+        Self {
+            recv,
+            buf: BytesMut::new(),
+        }
     }
-    let mut buf = vec![0u8; len];
-    recv.read_exact(&mut buf).await?;
-    Ok(ciborium::de::from_reader(buf.as_slice())?)
+
+    /// The next head. Dropping the future loses nothing: the next call goes
+    /// on where it stopped.
+    async fn next<T: serde::de::DeserializeOwned>(&mut self) -> Result<T> {
+        let mut piece = [0u8; 4096];
+        loop {
+            let missing = if self.buf.len() < 4 {
+                4 - self.buf.len()
+            } else {
+                let len = (&self.buf[..4]).get_u32() as usize;
+                if len > MAX_HEAD {
+                    bail!("head of {len} bytes");
+                }
+                if self.buf.len() == 4 + len {
+                    let head = self.buf.split().freeze().slice(4..);
+                    return Ok(ciborium::de::from_reader(head.as_ref())?);
+                }
+                4 + len - self.buf.len()
+            };
+            let part = missing.min(piece.len());
+            match self.recv.read(&mut piece[..part]).await? {
+                Some(n) => self.buf.extend_from_slice(&piece[..n]),
+                None => bail!("the stream ended inside a head"),
+            }
+        }
+    }
+
+    /// The home's next answer that says more than "still working". With a
+    /// limit, hearing nothing at all for that long is an error.
+    async fn answer(&mut self, silence: Option<Duration>) -> Result<Answer> {
+        loop {
+            let next = self.next::<Answer>();
+            let heard = match silence {
+                Some(limit) => within(limit, next).await?,
+                None => next.await?,
+            };
+            if !matches!(heard, Answer::Working) {
+                return Ok(heard);
+            }
+        }
+    }
+}
+
+/// `what` of the other node, which must not take longer than `limit`.
+async fn within<T>(
+    limit: Duration,
+    what: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    match tokio::time::timeout(limit, what).await {
+        Ok(r) => r,
+        Err(_) => bail!("nothing heard from it for {limit:?}"),
+    }
 }
 
 /// A body arriving over a stream. It ends only where the sender finished it
@@ -282,6 +388,34 @@ struct StreamBody {
     done: bool,
     /// Told once, when the reader first asks for data.
     wanted: Option<Arc<tokio::sync::Notify>>,
+    stall: Option<Stall>,
+}
+
+/// Runs while the reader of a body waits for data.
+struct Stall {
+    limit: Duration,
+    timer: Pin<Box<tokio::time::Sleep>>,
+    waiting: bool,
+}
+
+impl Stall {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            timer: Box::pin(tokio::time::sleep(limit)),
+            waiting: false,
+        }
+    }
+
+    /// Nothing arrived now; ready once that is so for the whole limit.
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if !self.waiting {
+            self.waiting = true;
+            let until = tokio::time::Instant::now() + self.limit;
+            self.timer.as_mut().reset(until);
+        }
+        std::future::Future::poll(self.timer.as_mut(), cx)
+    }
 }
 
 impl StreamBody {
@@ -293,6 +427,7 @@ impl StreamBody {
             buf: BytesMut::new(),
             done: false,
             wanted: None,
+            stall: None,
         }
     }
 }
@@ -322,7 +457,10 @@ impl HttpBody for StreamBody {
             this.buf = BytesMut::zeroed(READ_CHUNK);
         }
         match this.recv.poll_read(cx, &mut this.buf) {
-            Poll::Pending => Poll::Pending,
+            Poll::Pending => match this.stall.as_mut().map(|s| (s.poll(cx), s.limit)) {
+                Some((Poll::Ready(()), limit)) => failed(this, format!("no data for {limit:?}")),
+                _ => Poll::Pending,
+            },
             Poll::Ready(Err(e)) => failed(this, format!("the other node broke off: {e}")),
             Poll::Ready(Ok(0)) => {
                 if let Some(n) = this.length.filter(|n| *n != this.got) {
@@ -334,6 +472,9 @@ impl HttpBody for StreamBody {
             }
             Poll::Ready(Ok(n)) => {
                 this.got += n as u64;
+                if let Some(stall) = &mut this.stall {
+                    stall.waiting = false;
+                }
                 if this.length.is_some_and(|l| this.got > l) {
                     return failed(this, "body longer than announced".into());
                 }
@@ -371,7 +512,7 @@ struct Peer {
 static PEERS: LazyLock<Mutex<HashMap<String, Peer>>> = LazyLock::new(Default::default);
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-fn mesh() -> Result<Arc<IrohMeshManager>> {
+pub(super) fn mesh() -> Result<Arc<IrohMeshManager>> {
     crate::code_studio::remote_proxy::node_state()
         .and_then(|s| s.quic_mesh.clone())
         .ok_or_else(|| anyhow!("the mesh is not running on this node"))
@@ -454,9 +595,12 @@ pub async fn forward(
     let c = connection(node)
         .await
         .map_err(|e| unavailable(node, format!("{e:#}")))?;
-    pass_on(&c, instance_id, request)
+    pass_on(&c, instance_id, request, LIMITS)
         .await
-        .map_err(|e| unavailable(node, format!("{e:#}")))
+        .map_err(|e| {
+            e.downcast::<tentaflow_s3::Error>()
+                .unwrap_or_else(|e| unavailable(node, format!("{e:#}")))
+        })
 }
 
 /// [`forward`] over a given connection.
@@ -464,11 +608,10 @@ async fn pass_on(
     c: &Connection,
     instance_id: &str,
     mut request: ForwardRequest,
+    limits: Limits,
 ) -> Result<Forwarded> {
-    let (send, mut recv) = c.open_bi().await?;
-    let mut send = Sender::new(send);
     let has_body = !HttpBody::is_end_stream(&request.body);
-    send.head(&Ask::Request(RequestHead {
+    let head = Ask::Request(RequestHead {
         instance_id: instance_id.to_string(),
         method: request.parts.method.as_str().to_string(),
         uri: request.parts.uri.to_string(),
@@ -477,28 +620,42 @@ async fn pass_on(
         secure: request.conn.secure,
         request_id: request.request_id.clone(),
         has_body,
-    }))
+    });
+    // Also a connection without room for one more stream or byte is a home
+    // that does not answer.
+    let (mut send, mut heads) = within(limits.silence, async {
+        let (send, recv) = c.open_bi().await?;
+        let mut send = Sender::new(send);
+        send.head(&head).await?;
+        if !has_body {
+            send.finish();
+        }
+        Ok((send, Heads::new(recv)))
+    })
     .await?;
-    if !has_body {
-        send.finish();
-    }
-    let mut answer = read_head::<Answer>(&mut recv).await?;
+    let mut answer = heads.answer(Some(limits.silence)).await?;
     if has_body && matches!(answer, Answer::Continue) {
         let pump = send.body(&mut request.body);
         tokio::pin!(pump);
-        let next = read_head::<Answer>(&mut recv);
-        tokio::pin!(next);
-        answer = tokio::select! {
-            // An answer before the end of the body (a refusal) ends the
-            // upload, as it does for a client of this node.
-            biased;
-            a = &mut next => a?,
-            sent = &mut pump => match sent {
-                Ok(()) | Err(Broken::Peer(_)) => next.await?,
-                Err(Broken::Source(e)) => bail!("the client broke off: {e}"),
-            },
+        let mut pumping = true;
+        answer = loop {
+            // How fast the body goes is the client's and the home's matter
+            // (the home gives up a body that brings nothing); after it the
+            // home is silent only when something is wrong.
+            let silence = (!pumping).then_some(limits.silence);
+            tokio::select! {
+                // An answer before the end of the body (a refusal) ends the
+                // upload, as it does for a client of this node.
+                biased;
+                a = heads.answer(silence) => break a?,
+                sent = &mut pump, if pumping => match sent {
+                    Ok(()) | Err(Broken::Peer(_)) => pumping = false,
+                    Err(Broken::Source(e)) => bail!("the client broke off: {e}"),
+                },
+            }
         };
     }
+    let recv = heads.recv;
     match answer {
         Answer::Response {
             status,
@@ -518,6 +675,10 @@ async fn pass_on(
             request: Box::new(request),
         }),
         Answer::Refused { why } => bail!("{why}"),
+        Answer::Busy => Err(tentaflow_s3::Error::Busy(
+            "the node that keeps the bucket takes no more uploads from other nodes now".into(),
+        )
+        .into()),
         other => bail!("unexpected answer {other:?}"),
     }
 }
@@ -525,11 +686,11 @@ async fn pass_on(
 async fn ask(node: &str, question: &Ask) -> Result<Answer> {
     let asked = async {
         let c = connection(node).await?;
-        let (send, mut recv) = c.open_bi().await?;
+        let (send, recv) = c.open_bi().await?;
         let mut send = Sender::new(send);
         send.head(question).await?;
         send.finish();
-        read_head::<Answer>(&mut recv).await
+        Heads::new(recv).next::<Answer>().await
     };
     match tokio::time::timeout(ASK_WAIT, asked).await {
         Ok(r) => r,
@@ -634,12 +795,14 @@ impl Default for Guests {
     }
 }
 
-struct Guest(Arc<super::Running>);
+/// A request of another node in the instance it works with. Made by
+/// [`super::guest`] only, under the lock a stop takes the instance away with.
+pub struct Guest(Arc<super::Running>);
 
 impl Guest {
-    fn enter(run: Arc<super::Running>) -> Self {
+    pub fn enter(run: &Arc<super::Running>) -> Self {
         run.guests.count.send_modify(|n| *n += 1);
-        Self(run)
+        Self(run.clone())
     }
 }
 
@@ -678,14 +841,47 @@ struct Home {
     cut: tokio::sync::watch::Receiver<bool>,
 }
 
-/// Serves the streams a peer opens on an accepted connection.
+static UPLOADS_NOW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS);
+
+/// Closes a connection once its peer was removed from the mesh; ends with the
+/// connection.
+pub async fn close_when_removed(c: Connection, peer: String, security: Arc<MeshSecurity>) {
+    let removed = async {
+        while security.is_trusted(&peer) {
+            tokio::time::sleep(TRUST_CHECK).await;
+        }
+    };
+    tokio::select! {
+        _ = c.closed() => {}
+        _ = removed => {
+            tracing::warn!(peer = %peer, "s3 cluster: the node was removed from the mesh, connection closed");
+            c.close(ABORTED, b"untrusted");
+        }
+    }
+}
+
+/// Serves the streams `peer` opens on an accepted connection.
 pub async fn serve_connection(c: Connection, peer: String, security: Arc<MeshSecurity>) {
+    serve_connection_within(c, peer, security, LIMITS).await
+}
+
+async fn serve_connection_within(
+    c: Connection,
+    peer: String,
+    security: Arc<MeshSecurity>,
+    limits: Limits,
+) {
     c.set_max_concurrent_bi_streams(VarInt::from_u32(MAX_STREAMS));
-    c.set_receive_window(VarInt::from_u32(128 * 1024 * 1024));
+    c.set_receive_window(VarInt::from_u32(CONNECTION_WINDOW));
+    tokio::spawn(close_when_removed(
+        c.clone(),
+        peer.clone(),
+        security.clone(),
+    ));
     while let Ok((send, recv)) = c.accept_bi().await {
         let (peer, security) = (peer.clone(), security.clone());
         tokio::spawn(async move {
-            if let Err(e) = serve_stream(send, recv, &peer, &security).await {
+            if let Err(e) = serve_stream(send, recv, &peer, &security, limits).await {
                 tracing::debug!(peer = %peer, "s3 cluster: stream: {e:#}");
             }
         });
@@ -694,19 +890,20 @@ pub async fn serve_connection(c: Connection, peer: String, security: Arc<MeshSec
 
 async fn serve_stream(
     send: SendStream,
-    mut recv: RecvStream,
+    recv: RecvStream,
     peer: &str,
     security: &MeshSecurity,
+    limits: Limits,
 ) -> Result<()> {
     let mut send = Sender::new(send);
-    let asked = tokio::time::timeout(HEAD_WAIT, read_head::<Ask>(&mut recv))
-        .await
-        .map_err(|_| anyhow!("no head within {} s", HEAD_WAIT.as_secs()))??;
+    let mut heads = Heads::new(recv);
+    let asked = within(HEAD_WAIT, heads.next::<Ask>()).await?;
+    let recv = heads.recv;
     let (Ask::Request(RequestHead { instance_id, .. })
     | Ask::FreeSpace { instance_id }
     | Ask::ClaimName { instance_id, .. }) = &asked;
-    let run = match admitted(security, instance_id, peer) {
-        Ok(run) => run,
+    let guest = match admitted(security, instance_id, peer) {
+        Ok(guest) => guest,
         Err(why) => {
             tracing::warn!(peer = %peer, instance = %instance_id, "s3 cluster: refused: {why}");
             send.head(&Answer::Refused { why }).await?;
@@ -714,7 +911,6 @@ async fn serve_stream(
             return Ok(());
         }
     };
-    let guest = Guest::enter(run);
     let run = &guest.0;
     match asked {
         Ask::Request(head) => {
@@ -723,7 +919,7 @@ async fn serve_stream(
                 engine: run.engine.clone(),
                 cut: run.guests.cut.subscribe(),
             };
-            serve_request(home, head, send, recv, peer).await
+            serve_request(home, head, send, recv, peer, limits).await
         }
         Ask::FreeSpace { .. } => {
             let bytes = run.engine.volume().free_bytes()?;
@@ -742,25 +938,17 @@ async fn serve_stream(
     }
 }
 
-/// The instance `peer` may ask about, or the refusal told to it.
+/// The instance `peer` may ask about, held from stopping under the request,
+/// or the refusal told to it.
 fn admitted(
     security: &MeshSecurity,
     instance_id: &str,
     peer: &str,
-) -> std::result::Result<Arc<super::Running>, String> {
+) -> std::result::Result<Guest, String> {
     if !security.is_trusted(peer) {
         return Err("the node is not trusted".into());
     }
-    let run = super::running(instance_id)
-        .ok_or_else(|| "the instance does not run there now".to_string())?;
-    match run.platform.is_host(peer) {
-        Ok(true) => Ok(run),
-        Ok(false) => Err("the asking node is not an approved host of the instance".into()),
-        Err(e) => {
-            tracing::warn!(instance = %instance_id, "s3 cluster: hosts not read: {e:#}");
-            Err("the hosts of the instance are not known there now".into())
-        }
-    }
+    super::guest(instance_id).ok_or_else(|| "the instance does not run there now".to_string())
 }
 
 async fn serve_request(
@@ -769,9 +957,23 @@ async fn serve_request(
     mut send: Sender,
     recv: RecvStream,
     peer: &str,
+    limits: Limits,
 ) -> Result<()> {
     let wanted = Arc::new(tokio::sync::Notify::new());
     let headers = headers_in(head.headers)?;
+    let _upload = if head.has_body {
+        match tokio::time::timeout(limits.upload_wait, UPLOADS_NOW.acquire()).await {
+            Ok(turn) => Some(turn?),
+            Err(_) => {
+                tracing::warn!(peer = %peer, "s3 cluster: {UPLOADS} uploads of other nodes at once, one more refused");
+                send.head(&Answer::Busy).await?;
+                send.finish();
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
     let body = if head.has_body {
         let length = headers
             .get(http::header::CONTENT_LENGTH)
@@ -779,6 +981,7 @@ async fn serve_request(
             .and_then(|v| v.parse().ok());
         let mut b = StreamBody::new(recv, length);
         b.wanted = Some(wanted.clone());
+        b.stall = Some(Stall::new(limits.upload_stall));
         Body::http_body(b)
     } else {
         Body::empty()
@@ -796,22 +999,13 @@ async fn serve_request(
         &head.request_id,
         peer.to_string(),
     );
-    tokio::pin!(served);
     let gone = send.stream.stopped();
-    tokio::pin!(gone);
-    let mut told = false;
-    let answer = loop {
-        tokio::select! {
-            a = &mut served => break a,
-            _ = wanted.notified(), if !told => {
-                told = true;
-                send.head(&Answer::Continue).await?;
-            }
-            // The entry gave up (its client left): stop the work, as the
-            // listener does when a client hangs up.
-            _ = &mut gone => bail!("the entry node gave up"),
-            _ = cut(&mut home.cut) => bail!("the instance stopped"),
-        }
+    let answer = tokio::select! {
+        a = announced(&mut send, &wanted, limits.working, served) => a?,
+        // The entry gave up (its client left): stop the work, as the
+        // listener does when a client hangs up.
+        _ = gone => bail!("the entry node gave up"),
+        _ = cut(&mut home.cut) => bail!("the instance stopped"),
     };
     let resp = match answer {
         Ok(Ok(resp)) => resp,
@@ -836,6 +1030,45 @@ async fn serve_request(
         }),
         _ = cut(&mut home.cut) => bail!("the instance stopped"),
     }
+}
+
+/// Does `work` and tells the entry meanwhile to send the body, once `wanted`
+/// says so, and `every` so often that the work goes on. The words go out
+/// beside the work, which never waits for them; one under way is finished
+/// before the result is handed back, so the stream stays readable.
+async fn announced<T>(
+    send: &mut Sender,
+    wanted: &tokio::sync::Notify,
+    every: Duration,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T> {
+    let (say, mut said) = tokio::sync::mpsc::unbounded_channel::<Answer>();
+    let telling = async {
+        while let Some(a) = said.recv().await {
+            send.head(&a).await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    // It owns `say`: the channel closes with the work, and the telling ends.
+    let working = async move {
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        let mut asked = false;
+        let done = loop {
+            // A closed channel means the telling failed, which ends this too.
+            let _ = tokio::select! {
+                done = &mut work => break done,
+                _ = wanted.notified(), if !asked => {
+                    asked = true;
+                    say.send(Answer::Continue)
+                }
+                _ = tick.tick() => say.send(Answer::Working),
+            };
+        };
+        Ok::<_, anyhow::Error>(done)
+    };
+    let (done, ()) = tokio::try_join!(working, telling)?;
+    Ok(done)
 }
 
 async fn cut(rx: &mut tokio::sync::watch::Receiver<bool>) {
@@ -866,12 +1099,13 @@ mod tests {
     }
 
     /// An instance running here and a peer that passes requests on to it,
-    /// over a real connection. The peer is served only while it is a trusted
-    /// node and an approved host, asked anew for every request of the same
-    /// connection; and an approved one still vouches for nobody: a request
-    /// without the client's signature is refused as if it came from outside.
+    /// over a real connection. Only a paired node is served, and it vouches
+    /// for nobody: a request without the client's signature is refused as if
+    /// it came from outside. A node removed from the mesh is not served on a
+    /// connection it already has, and loses the connection with what runs on
+    /// it. An upload beyond the budget is told to come back.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn only_an_approved_host_is_served_and_it_vouches_for_nobody() {
+    async fn only_a_paired_node_is_served_and_it_vouches_for_nobody() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         conn.execute(
@@ -884,33 +1118,28 @@ mod tests {
         let security = Arc::new(MeshSecurity::new(db.clone(), cipher).unwrap());
         let dir = tempfile::tempdir().unwrap();
         crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
-        let here = super::super::local_node_id();
-        let host = |node: &str| {
-            let settings = tentaflow_protocol::s3::S3NodeSettings {
-                volume_path: dir.path().join("volume").display().to_string(),
-                // Other tests give instances the IPv4 loopback, and two
-                // instances may not name one address.
-                bind: "[::1]:0".into(),
-                plain_bind: None,
-                region: "us-east-1".into(),
-                tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
-                tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
-                durability: "relaxed".into(),
-                access_log_retention_days: 30,
-                access_log_archive_days: 365,
-            };
-            repository::upsert_addon_config_value(
-                &db,
-                INSTANCE,
-                &super::super::settings_key(node),
-                &serde_json::to_string(&settings).unwrap(),
-                false,
-                None,
-            )
-            .unwrap();
-            repo::s3_host_join(&db, INSTANCE, node, "u-admin").unwrap()
+        let settings = tentaflow_protocol::s3::S3NodeSettings {
+            volume_path: dir.path().join("volume").display().to_string(),
+            // Other tests give instances the IPv4 loopback, and two
+            // instances may not name one address.
+            bind: "[::1]:0".into(),
+            plain_bind: None,
+            region: "us-east-1".into(),
+            tls_cert_path: Some(dir.path().join("cert.pem").display().to_string()),
+            tls_key_path: Some(dir.path().join("key.pem").display().to_string()),
+            durability: "relaxed".into(),
+            access_log_retention_days: 30,
+            access_log_archive_days: 365,
         };
-        assert_eq!(host(&here), repo::HostState::Approved);
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            &super::super::settings_key(&super::super::local_node_id()),
+            &serde_json::to_string(&settings).unwrap(),
+            false,
+            None,
+        )
+        .unwrap();
         assert!(super::super::start(&db, INSTANCE, &dir.path().join("data")).unwrap());
 
         // The entry node's mesh identity is the key its connections prove.
@@ -931,20 +1160,32 @@ mod tests {
             .into_iter()
             .filter(|a| a.is_ipv4())
             .fold(iroh::EndpointAddr::new(home.id()), |a, s| a.with_ip_addr(s));
+        let short = Limits {
+            upload_wait: Duration::from_millis(100),
+            ..LIMITS
+        };
         {
             let (security, entry_id) = (security.clone(), entry_id.clone());
             tokio::spawn(async move {
-                let c = home.inner().accept().await.unwrap().await.unwrap();
-                assert_eq!(hex::encode(c.remote_id().as_bytes()), entry_id);
-                serve_connection(c, entry_id, security).await;
-                drop(home);
+                while let Some(incoming) = home.inner().accept().await {
+                    let c = incoming.await.unwrap();
+                    assert_eq!(hex::encode(c.remote_id().as_bytes()), entry_id);
+                    let (security, entry_id) = (security.clone(), entry_id.clone());
+                    tokio::spawn(serve_connection_within(c, entry_id, security, short));
+                }
             });
         }
-        let c = entry
-            .connect_with(addr, ALPN_S3, transport_config())
-            .await
-            .unwrap();
-        let send = || async {
+        let dial = || async {
+            entry
+                .connect_with(addr.clone(), ALPN_S3, transport_config())
+                .await
+                .unwrap()
+        };
+        let closed = |c: Connection| async move {
+            let why = tokio::time::timeout(Duration::from_secs(5), c.closed()).await;
+            format!("{}", why.expect("the connection was kept"))
+        };
+        let send = |c: Connection, body: &'static str| async move {
             let (mut parts, _) = http::Request::new(()).into_parts();
             // CreateBucket: for a bucket it does not have, the home serves
             // nothing else.
@@ -952,47 +1193,63 @@ mod tests {
             parts.uri = "/some-bucket".parse().unwrap();
             let request = ForwardRequest {
                 parts,
-                body: Body::empty(),
+                body: if body.is_empty() {
+                    Body::empty()
+                } else {
+                    Body::from(body.to_string())
+                },
                 conn: ConnInfo {
                     ip: Some([10, 0, 0, 7].into()),
                     secure: true,
                 },
                 request_id: "0123456789ABCDEF".into(),
             };
-            match pass_on(&c, INSTANCE, request).await {
+            match pass_on(&c, INSTANCE, request, LIMITS).await {
                 Ok(Forwarded::Response(r)) => Ok(r),
                 Ok(Forwarded::NotHome { .. }) => Err("not home".to_string()),
                 Err(e) => Err(format!("{e:#}")),
             }
         };
-        assert!(send().await.unwrap_err().contains("not trusted"));
+        assert!(closed(dial().await).await.contains("untrusted"));
 
         security
             .add_trusted_key(&entry_id, &peer.public_key_hex(), "entry", None)
             .unwrap();
-        assert!(send().await.unwrap_err().contains("not an approved host"));
-        assert_eq!(host(&entry_id), repo::HostState::Pending);
-        assert!(send().await.unwrap_err().contains("not an approved host"));
-
-        let decide = |approve: bool| {
-            repo::s3_host_decide(&db, INSTANCE, &entry_id, approve, "u-admin", &here).unwrap()
-        };
-        assert!(matches!(decide(true), repo::HostDecision::Done(_)));
-        let answer = send().await.unwrap();
+        let c = dial().await;
+        let answer = send(c.clone(), "").await.unwrap();
         assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
         assert_eq!(answer.headers()["x-amz-request-id"], "0123456789ABCDEF");
 
-        assert!(matches!(decide(false), repo::HostDecision::Done(_)));
-        assert!(send().await.unwrap_err().contains("not an approved host"));
+        let all = UPLOADS_NOW.acquire_many(UPLOADS as u32).await.unwrap();
+        assert!(send(c.clone(), "body")
+            .await
+            .unwrap_err()
+            .contains("no more uploads"));
+        assert!(
+            send(c.clone(), "").await.is_ok(),
+            "a request without a body"
+        );
+        drop(all);
+        let answer = send(c.clone(), "body").await.unwrap();
+        assert_eq!(answer.status(), http::StatusCode::FORBIDDEN);
+
+        // A stream in the middle of its work when the node is removed.
+        let (_running, mut waits) = c.open_bi().await.unwrap();
+        security.revoke_trust(&entry_id, None).unwrap();
+        let refused = send(c.clone(), "").await.unwrap_err();
+        assert!(
+            refused.contains("untrusted") || refused.contains("not trusted"),
+            "{refused}"
+        );
+        assert!(closed(c).await.contains("untrusted"));
+        assert!(waits.read_chunk(1).await.is_err());
         tokio::task::spawn_blocking(|| super::super::stop(INSTANCE))
             .await
             .unwrap();
     }
 
-    /// The reader of a body learns that its sender gave up, also when no
-    /// length was announced, and that a finished one is short of its length.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_body_cut_short_never_looks_complete() {
+    /// Two nodes and a connection from the first to the second.
+    async fn pair() -> ([IrohEndpoint; 2], Connection, Connection) {
         let home = endpoint(iroh::SecretKey::generate()).await;
         let entry = endpoint(iroh::SecretKey::generate()).await;
         let addr = home
@@ -1005,7 +1262,145 @@ mod tests {
             entry.connect_with(addr, ALPN_S3, transport_config()),
             async { home.inner().accept().await.unwrap().await.unwrap() }
         );
-        let from = from.unwrap();
+        ([entry, home], from.unwrap(), to)
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Audit S3-8-1 B5: an entry gives up a home it hears nothing from, and
+    /// waits for one that says it is still working, however long it takes;
+    /// while the client's body is on its way the home need not say anything.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_entry_gives_up_a_silent_home_and_waits_for_a_working_one() {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Does {
+            Nothing,
+            Works,
+            TakesTheBody,
+            ForgetsTheBody,
+        }
+        let (_nodes, from, to) = pair().await;
+        let limits = Limits {
+            silence: 400 * MS,
+            ..LIMITS
+        };
+        let asked = |does: Does| {
+            let (from, to) = (from.clone(), to.clone());
+            async move {
+                let home = async move {
+                    let (send, recv) = to.accept_bi().await.unwrap();
+                    let mut send = Sender::new(send);
+                    let mut heads = Heads::new(recv);
+                    heads.next::<Ask>().await.unwrap();
+                    let answer = Answer::Response {
+                        status: 200,
+                        headers: Vec::new(),
+                        length: Some(0),
+                    };
+                    let wanted = tokio::sync::Notify::new();
+                    let work = async {
+                        match does {
+                            Does::Works => tokio::time::sleep(1500 * MS).await,
+                            Does::TakesTheBody => {
+                                wanted.notify_one();
+                                let body = StreamBody::new(heads.recv, None).collect().await;
+                                assert_eq!(body.unwrap().to_bytes().len(), 10);
+                            }
+                            Does::Nothing | Does::ForgetsTheBody => {}
+                        }
+                    };
+                    match does {
+                        Does::Nothing => tokio::time::sleep(3000 * MS).await,
+                        Does::ForgetsTheBody => {
+                            send.head(&Answer::Continue).await.unwrap();
+                            tokio::time::sleep(3000 * MS).await;
+                        }
+                        // It works long and says so; while it takes a body
+                        // it need not.
+                        _ => {
+                            let every = if does == Does::Works { 100 } else { 10_000 };
+                            announced(&mut send, &wanted, every * MS, work)
+                                .await
+                                .unwrap()
+                        }
+                    }
+                    let _ = send.head(&answer).await;
+                    send.finish();
+                };
+                tokio::spawn(home);
+                // Ten bytes in two seconds.
+                let body = futures::stream::unfold(0, |n| async move {
+                    if n == 10 {
+                        return None;
+                    }
+                    tokio::time::sleep(200 * MS).await;
+                    let frame = Frame::data(Bytes::from_static(b"x"));
+                    Some((Ok::<_, std::io::Error>(frame), n + 1))
+                });
+                let (mut parts, _) = http::Request::new(()).into_parts();
+                parts.method = http::Method::PUT;
+                let request = ForwardRequest {
+                    parts,
+                    body: match does {
+                        Does::TakesTheBody => {
+                            Body::http_body_unsync(http_body_util::StreamBody::new(body))
+                        }
+                        Does::ForgetsTheBody => Body::from("short".to_string()),
+                        _ => Body::empty(),
+                    },
+                    conn: ConnInfo::default(),
+                    request_id: "0123456789ABCDEF".into(),
+                };
+                let asked = Instant::now();
+                let answer = pass_on(&from, INSTANCE, request, limits).await;
+                (answer.is_ok(), asked.elapsed())
+            }
+        };
+        for does in [Does::Nothing, Does::ForgetsTheBody] {
+            let (answered, after) = asked(does).await;
+            assert!(!answered && after < 2000 * MS, "{answered} after {after:?}");
+        }
+        for does in [Does::Works, Does::TakesTheBody] {
+            let (answered, after) = asked(does).await;
+            assert!(answered && after > 1000 * MS, "{answered} after {after:?}");
+        }
+    }
+
+    /// A body that brings nothing for a while is given up, so a stalled
+    /// upload does not keep its place; a slow one is not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_upload_that_brings_nothing_is_dropped_and_a_slow_one_is_not() {
+        let (_nodes, from, to) = pair().await;
+        let passed = |pieces: u32, pause: Duration| {
+            let (from, to) = (from.clone(), to.clone());
+            async move {
+                tokio::spawn(async move {
+                    let mut sender = Sender::new(from.open_bi().await.unwrap().0);
+                    for _ in 0..pieces {
+                        let piece = Bytes::from_static(b"x");
+                        if sender.stream.write_chunk(piece).await.is_err() {
+                            return;
+                        }
+                        tokio::time::sleep(pause).await;
+                    }
+                    sender.finish();
+                });
+                let (_answer, recv) = to.accept_bi().await.unwrap();
+                let mut body = StreamBody::new(recv, None);
+                body.stall = Some(Stall::new(500 * MS));
+                body.collect().await.map(|b| b.to_bytes().len())
+            }
+        };
+        assert_eq!(passed(10, 200 * MS).await.unwrap(), 10);
+        let why = passed(2, 3000 * MS).await.unwrap_err().to_string();
+        assert!(why.contains("no data for"), "{why}");
+    }
+
+    /// The reader of a body learns that its sender gave up, also when no
+    /// length was announced, and that a finished one is short of its length.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_body_cut_short_never_looks_complete() {
+        let (_nodes, from, to) = pair().await;
         let passed = |length: Option<u64>, finished: bool| {
             let (from, to) = (from.clone(), to.clone());
             async move {

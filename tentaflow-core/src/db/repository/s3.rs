@@ -32,6 +32,9 @@ pub const S3_BUCKET_ACL_TYPE: &str = "s3_bucket";
 /// has one hosts the instance.
 pub const S3_NODE_SETTINGS_PREFIX: &str = "__s3_node/";
 
+/// Field of those settings: when the node became a host (ms).
+const S3_HOST_SINCE: &str = "host_since";
+
 /// `addon_config` key holding the organization the instance belongs to:
 /// the one it was installed in (owner decision P16), recorded once.
 pub const S3_ORG_KEY: &str = "__s3_org";
@@ -276,9 +279,8 @@ fn contenders_tx(
 }
 
 /// Gives the name to the registration that wins it and keeps the others as
-/// contenders. The rule gives the same answer on every node: a bucket of an
-/// approved host first (a node nobody approved never takes a name), then the
-/// earliest registration, then the smaller id. `true` = the holder changed.
+/// contenders. The rule gives the same answer on every node: the earliest
+/// registration, then the smaller id. `true` = the holder changed.
 fn settle_name_tx(tx: &rusqlite::Transaction<'_>, instance_id: &str, bucket: &str) -> Result<bool> {
     let contenders = contenders_tx(tx, Some(instance_id), Some(bucket))?;
     if contenders.is_empty() {
@@ -293,18 +295,11 @@ fn settle_name_tx(tx: &rusqlite::Transaction<'_>, instance_id: &str, bucket: &st
             map_bucket_row,
         )
         .optional()?;
-    let approved = approved_hosts(tx, instance_id)?;
     let holder_id = holder.as_ref().map(|h| h.bucket_id.clone());
     let winner = holder
         .iter()
         .chain(&contenders)
-        .min_by_key(|r| {
-            (
-                !approved.contains(&r.home_node),
-                r.registered_at,
-                r.bucket_id.clone(),
-            )
-        })
+        .min_by_key(|r| (r.registered_at, r.bucket_id.clone()))
         .cloned()
         .expect("at least one contender");
     if holder_id.as_deref() == Some(winner.bucket_id.as_str()) {
@@ -417,20 +412,26 @@ pub(crate) fn s3_bucket_apply_tx(
     Ok(1)
 }
 
-/// Whether `node` holds the registration of this bucket and hosts its
-/// instance.
-pub(crate) fn s3_bucket_homed_here_tx(
+/// Drops what this node keeps about the buckets and keys of an instance
+/// another node uninstalled. Nothing is written to the ledger: every node
+/// does this for itself.
+pub(crate) fn s3_instance_forget_tx(
     tx: &rusqlite::Transaction<'_>,
-    bucket_id: &str,
-    node: &str,
-) -> Result<bool> {
-    let Some((_, row)) = registration_tx(tx, bucket_id)? else {
-        return Ok(false);
-    };
-    Ok(row.home_node == node
-        && hosts_of(tx, &row.instance_id)?
-            .iter()
-            .any(|h| h.node_id == node && h.hosting && h.state == HostState::Approved))
+    instance_id: &str,
+) -> Result<()> {
+    for table in [
+        "s3_buckets",
+        "s3_bucket_contenders",
+        "s3_outbox_audits",
+        "s3_access_key_secrets",
+        "s3_access_keys",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE instance_id = ?1"),
+            [instance_id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Removes one registration (a bucket deleted on its node); the name goes to
@@ -651,26 +652,20 @@ fn capture_key_tx(
     Ok(())
 }
 
-/// Every bucket and key row, re-emitted by `reseed_core_state_from_current_rows`.
+/// The rows `reseed_core_state_from_current_rows` writes again: every key, and
+/// the buckets `node` keeps. A bucket of another node is that node's to write:
+/// what this one holds about it may be out of date.
 pub(crate) fn s3_reseed_tx(
     tx: &rusqlite::Transaction<'_>,
     kind: crate::sync::core_registry::CoreSyncResourceKind,
+    node: &str,
 ) -> Result<usize> {
     use crate::sync::core_registry::CoreSyncResourceKind as K;
     use crate::sync::runtime::SqlWriteAction::Insert;
     let mut emitted = 0;
     match kind {
         K::S3Bucket => {
-            let rows = {
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets ORDER BY instance_id, bucket"
-                ))?;
-                let rows = stmt
-                    .query_map([], map_bucket_row)?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
-            for row in rows.into_iter().chain(contenders_tx(tx, None, None)?) {
+            for row in registrations_of_tx(tx, None, node)? {
                 capture_bucket_tx(tx, &row, Insert)?;
                 emitted += 1;
             }
@@ -818,417 +813,172 @@ pub fn s3_installed_instances(pool: &DbPool) -> Result<Vec<String>> {
     Ok(rows)
 }
 
-/// Whether a node may host an instance (S3-8, audit S3-6-2 N4 and W7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostState {
-    /// Announced itself; gets no keys and serves nothing until an
-    /// administrator decides.
-    Pending,
-    Approved,
-    Rejected,
-}
-
-impl HostState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::Rejected => "rejected",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "pending" => Some(Self::Pending),
-            "approved" => Some(Self::Approved),
-            "rejected" => Some(Self::Rejected),
-            _ => None,
-        }
-    }
-}
-
-/// A node that announced itself as a host of an instance, with the decision
-/// about it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DbS3Host {
-    pub instance_id: String,
-    pub node_id: String,
-    /// 0: known before the announcements were recorded.
-    pub seen_at: i64,
-    pub state: HostState,
-    /// 0 while pending; 1 for a host that was one before the approvals.
-    pub decided_at: i64,
-    pub decided_by_node: Option<String>,
-    pub decided_by_user: Option<String>,
-    /// The node has settings for the instance now.
-    pub hosting: bool,
-}
-
-const HOST_SELECT: &str = "SELECT h.instance_id, h.node_id, h.seen_at, h.state, h.decided_at, \
-     h.decided_by_node, h.decided_by_user, \
-     EXISTS(SELECT 1 FROM addon_config c WHERE c.addon_id = h.instance_id \
-            AND c.key = '__s3_node/' || h.node_id) \
-     FROM s3_host_announcements h";
-
-fn map_host_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3Host> {
-    Ok(DbS3Host {
-        instance_id: r.get(0)?,
-        node_id: r.get(1)?,
-        seen_at: r.get(2)?,
-        state: HostState::parse(&r.get::<_, String>(3)?).unwrap_or(HostState::Pending),
-        decided_at: r.get(4)?,
-        decided_by_node: r.get(5)?,
-        decided_by_user: r.get(6)?,
-        hosting: r.get(7)?,
-    })
-}
-
-fn hosts_of(conn: &rusqlite::Connection, instance_id: &str) -> Result<Vec<DbS3Host>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "{HOST_SELECT} WHERE h.instance_id = ?1 ORDER BY h.seen_at, h.node_id"
-    ))?;
+fn hosts_of(conn: &rusqlite::Connection, instance_id: &str) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT substr(key, length(?2) + 1) AS node, \
+                COALESCE(json_extract(value, '$.' || ?3), 0) AS since \
+         FROM addon_config \
+         WHERE addon_id = ?1 AND substr(key, 1, length(?2)) = ?2 \
+           AND NOT EXISTS (SELECT 1 FROM revoked_nodes r \
+                           WHERE r.node_id = substr(key, length(?2) + 1)) \
+         ORDER BY since, node",
+    )?;
     let rows = stmt
-        .query_map(rusqlite::params![instance_id], map_host_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .query_map(
+            rusqlite::params![instance_id, S3_NODE_SETTINGS_PREFIX, S3_HOST_SINCE],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
-fn approved_hosts(conn: &rusqlite::Connection, instance_id: &str) -> Result<BTreeSet<String>> {
-    Ok(hosts_of(conn, instance_id)?
-        .into_iter()
-        .filter(|h| h.state == HostState::Approved)
-        .map(|h| h.node_id)
-        .collect())
-}
-
-/// Every node that announced itself as a host of the instance, first seen
-/// first.
-pub fn s3_hosts(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3Host>> {
+/// The hosts of the instance, each with the time it became one: the nodes
+/// that have settings for it and were not removed from the mesh (owner
+/// decision P21: a paired node is trusted, and nothing is approved here).
+/// The order is the same on every node and starts with the earliest; a host
+/// from before the times were kept counts as 0.
+pub fn s3_hosts(pool: &DbPool, instance_id: &str) -> Result<Vec<(String, i64)>> {
     hosts_of(&*acquire_read(pool)?, instance_id)
 }
 
-/// The nodes that host the instance: approved by an administrator, with
-/// per-node settings. Only these get its keys, serve its buckets and may
-/// forward requests to one another.
+/// The nodes of [`s3_hosts`]. Only these get the instance's keys, keep its
+/// buckets and forward requests to one another.
 pub fn s3_instance_nodes(pool: &DbPool, instance_id: &str) -> Result<BTreeSet<String>> {
     Ok(s3_hosts(pool, instance_id)?
         .into_iter()
-        .filter(|h| h.state == HostState::Approved && h.hosting)
-        .map(|h| h.node_id)
+        .map(|(node, _)| node)
         .collect())
 }
 
-/// The decision about one node.
-pub fn s3_host_state(pool: &DbPool, instance_id: &str, node: &str) -> Result<HostState> {
-    let conn = acquire_read(pool)?;
-    let state: Option<String> = conn
-        .query_row(
-            "SELECT state FROM s3_host_announcements WHERE instance_id = ?1 AND node_id = ?2",
-            rusqlite::params![instance_id, node],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(state
-        .and_then(|s| HostState::parse(&s))
-        .unwrap_or(HostState::Pending))
-}
-
-/// Whether `node` makes the first keys of the instance: the host approved
-/// first. Every other host waits for the keys, or two hosts would each make
-/// their own and write data under both.
-pub fn s3_makes_first_keys(pool: &DbPool, instance_id: &str, node: &str) -> Result<bool> {
+/// The host that makes the first keys of the instance, the earliest one; the
+/// others wait for them. Two hosts would otherwise each write data under a
+/// key of their own.
+pub fn s3_first_host(pool: &DbPool, instance_id: &str) -> Result<Option<String>> {
     Ok(s3_hosts(pool, instance_id)?
         .into_iter()
-        .filter(|h| h.state == HostState::Approved)
-        .min_by_key(|h| (h.decided_at, h.node_id.clone()))
-        .is_none_or(|h| h.node_id == node))
+        .next()
+        .map(|(node, _)| node))
 }
 
-/// Writes a decision about a host, with its audit entry, and settles the
-/// bucket names it may change: a host that is no longer approved gives up a
-/// name another one's bucket asks for.
-fn host_decide_tx(
-    tx: &rusqlite::Transaction<'_>,
-    host: &DbS3Host,
-    actor_user_id: Option<&str>,
-    details: serde_json::Value,
-    node_id: &str,
+/// Stores the settings that make `node` a host of the instance, with their
+/// audit entry. The time it became one stays from the first time.
+pub fn s3_node_settings_set(
+    pool: &DbPool,
+    instance_id: &str,
+    node: &str,
+    mut settings: serde_json::Value,
+    actor_user_id: &str,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO s3_host_announcements (instance_id, node_id, seen_at, state, decided_at, \
-         decided_by_node, decided_by_user) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-         ON CONFLICT(instance_id, node_id) DO UPDATE SET state = excluded.state, \
-            decided_at = excluded.decided_at, decided_by_node = excluded.decided_by_node, \
-            decided_by_user = excluded.decided_by_user",
-        rusqlite::params![
-            host.instance_id,
-            host.node_id,
-            host.seen_at,
-            host.state.as_str(),
-            host.decided_at,
-            host.decided_by_node,
-            host.decided_by_user,
-        ],
-    )?;
-    log_audit_tx(
-        tx,
-        actor_user_id,
-        Some(&host.instance_id),
-        if host.state == HostState::Approved {
-            "s3.instance.host_approve"
-        } else {
-            "s3.instance.host_reject"
-        },
-        Some(&format!("s3_instance:{}", host.instance_id)),
-        Some(&details.to_string()),
-        None,
-        Some(node_id),
-    )?;
-    let names: BTreeSet<String> = contenders_tx(tx, Some(&host.instance_id), None)?
-        .into_iter()
-        .map(|r| r.bucket)
-        .collect();
-    for bucket in names {
-        settle_name_tx(tx, &host.instance_id, &bucket)?;
-    }
+    with_writer_tx(pool, |tx| {
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let since: Option<i64> = tx
+            .query_row(
+                "SELECT COALESCE(json_extract(value, '$.' || ?3), 0) FROM addon_config \
+                 WHERE addon_id = ?1 AND key = ?2",
+                rusqlite::params![instance_id, key, S3_HOST_SINCE],
+                |r| r.get(0),
+            )
+            .optional()?;
+        settings[S3_HOST_SINCE] = since.unwrap_or_else(now_ms).into();
+        let value = settings.to_string();
+        upsert_addon_config_value_tx(tx, instance_id, &key, &value, false, Some(actor_user_id))?;
+        log_audit_tx(
+            tx,
+            Some(actor_user_id),
+            Some(instance_id),
+            "s3.instance.settings",
+            Some(&format!("s3_instance:{instance_id}")),
+            Some(&format!("node={node} settings={value}")),
+            None,
+            Some(node),
+        )
+    })?;
+    bump_s3_generation();
     Ok(())
 }
 
-/// This node starts to host the instance: its announcement is recorded, and
-/// when nobody else announced itself and nobody is approved yet, it is the
-/// instance's first host and needs nobody's approval. Returns its state.
-pub fn s3_host_join(
+/// Removes a host that is gone for good: its settings go on every node, so
+/// nothing waits for it any more. Its buckets stay registered until an
+/// administrator brings their volume to another node. `false` = the node has
+/// no settings for the instance.
+pub fn s3_host_remove(
     pool: &DbPool,
     instance_id: &str,
     node: &str,
     actor_user_id: &str,
-) -> Result<HostState> {
-    let state = with_writer_tx(pool, |tx| {
-        s3_host_announcement_record_tx(tx, instance_id, node, node, now_ms())?;
-        let hosts = hosts_of(tx, instance_id)?;
-        let me = hosts
-            .iter()
-            .find(|h| h.node_id == node)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("announcement missing after it was recorded"))?;
-        let others = hosts.iter().any(|h| {
-            h.node_id != node
-                && (h.state == HostState::Approved || h.state == HostState::Pending && h.hosting)
-        });
-        if me.state != HostState::Pending || others {
-            return Ok(me.state);
-        }
-        host_decide_tx(
-            tx,
-            &DbS3Host {
-                state: HostState::Approved,
-                decided_at: now_ms(),
-                decided_by_node: Some(node.to_string()),
-                decided_by_user: Some(actor_user_id.to_string()),
-                ..me
-            },
-            Some(actor_user_id),
-            serde_json::json!({ "node": node, "first_host": true }),
-            node,
-        )?;
-        Ok(HostState::Approved)
-    })?;
-    bump_s3_generation();
-    Ok(state)
-}
-
-/// Outcome of an administrator's decision about a host.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostDecision {
-    Done(DbS3Host),
-    /// No such node announced itself.
-    Unknown,
-    /// This node is not an approved host while others are: what it decides
-    /// counts nowhere.
-    NotAHost,
-    /// A host does not reject itself: an instance whose last host did would
-    /// have nobody left to approve one.
-    Itself,
-}
-
-/// Approves or rejects a host on `local_node`, which must be an approved
-/// host itself. One exception: on a node that knows no approved host at all
-/// an administrator may name one, which tells a new node whose word counts
-/// when the node that announced itself first is gone for good
-/// ([`s3_host_adopt_decision`]). It binds only this node: the others do not
-/// listen to one that nobody approved.
-pub fn s3_host_decide(
-    pool: &DbPool,
-    instance_id: &str,
-    node: &str,
-    approve: bool,
-    actor_user_id: &str,
-    local_node: &str,
-) -> Result<HostDecision> {
-    let out = with_writer_tx(pool, |tx| {
-        let hosts = hosts_of(tx, instance_id)?;
-        let approved = |h: &DbS3Host| h.state == HostState::Approved;
-        let first_contact = approve && node != local_node && !hosts.iter().any(approved);
-        if !first_contact && !hosts.iter().any(|h| h.node_id == local_node && approved(h)) {
-            return Ok(HostDecision::NotAHost);
-        }
-        let Some(held) = hosts.into_iter().find(|h| h.node_id == node) else {
-            return Ok(HostDecision::Unknown);
-        };
-        let state = if approve {
-            HostState::Approved
-        } else {
-            HostState::Rejected
-        };
-        if held.state == state {
-            return Ok(HostDecision::Done(held));
-        }
-        if node == local_node {
-            return Ok(HostDecision::Itself);
-        }
-        let host = DbS3Host {
-            state,
-            // Named on first contact, it stands until that host's own word
-            // arrives, and it is never later than this node's approval: the
-            // earliest approved host is the one that makes the keys.
-            decided_at: if first_contact {
-                1
-            } else {
-                now_ms().max(held.decided_at + 1)
-            },
-            decided_by_node: Some(local_node.to_string()),
-            decided_by_user: Some(actor_user_id.to_string()),
-            ..held.clone()
-        };
-        host_decide_tx(
-            tx,
-            &host,
-            Some(actor_user_id),
-            serde_json::json!({
-                "node": node,
-                "was": held.state.as_str(),
-                "first_contact": first_contact,
-            }),
-            local_node,
-        )?;
-        Ok(HostDecision::Done(host))
-    })?;
-    bump_s3_generation();
-    Ok(out)
-}
-
-/// The decisions about the hosts of installed instances, for the peers.
-pub fn s3_host_decisions(pool: &DbPool) -> Result<Vec<DbS3Host>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "{HOST_SELECT} WHERE h.state <> 'pending' \
-           AND EXISTS (SELECT 1 FROM addons a WHERE a.package_id = ?1 AND a.addon_id = h.instance_id) \
-         ORDER BY h.instance_id, h.decided_at, h.node_id"
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![S3_PACKAGE_ID], map_host_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
-}
-
-/// Takes over a decision `sender` sent. Counts only from a node this one
-/// knows as an approved host: a node nobody approved cannot approve itself.
-/// A node that knows no approved host yet (it just joined) takes the first
-/// node that announced itself at its word about the others' approval, and
-/// only that one; the audit entry says so. The newest decision wins, a
-/// rejection wins a tie.
-/// `true` = something changed.
-pub fn s3_host_adopt_decision(
-    pool: &DbPool,
-    sender: &str,
-    incoming: &DbS3Host,
     local_node: &str,
 ) -> Result<bool> {
-    if incoming.state == HostState::Pending {
-        return Ok(false);
-    }
-    let changed = with_writer_tx(pool, |tx| {
-        let hosts = hosts_of(tx, &incoming.instance_id)?;
-        let approved = |h: &&DbS3Host| h.state == HostState::Approved;
-        let by_host = hosts.iter().filter(approved).any(|h| h.node_id == sender);
-        // Never about this node itself: approved alone, it would make keys of
-        // its own for an instance that has them.
-        let first_contact = !hosts.iter().any(|h| approved(&h))
-            && incoming.node_id != local_node
-            && incoming.state == HostState::Approved
-            && hosts
-                .iter()
-                .find(|h| h.hosting && h.node_id != local_node)
-                .is_some_and(|h| h.node_id == sender && h.state == HostState::Pending);
-        if !by_host && !first_contact {
-            return Ok(false);
-        }
-        let held = hosts.into_iter().find(|h| h.node_id == incoming.node_id);
-        if let Some(h) = &held {
-            let newer = incoming.decided_at > h.decided_at
-                || incoming.decided_at == h.decided_at
-                    && incoming.state == HostState::Rejected
-                    && h.state != HostState::Rejected;
-            if !newer {
-                return Ok(false);
-            }
-        }
-        let same_state = held.as_ref().is_some_and(|h| h.state == incoming.state);
-        let host = DbS3Host {
-            seen_at: held.as_ref().map_or(incoming.seen_at, |h| h.seen_at),
-            ..incoming.clone()
-        };
-        host_decide_tx(
-            tx,
-            &host,
-            None,
-            serde_json::json!({
-                "node": host.node_id,
-                "was": held.map(|h| h.state.as_str()),
-                "from_node": sender,
-                "decided_by_node": host.decided_by_node,
-                "decided_by_user": host.decided_by_user,
-                "first_contact": first_contact,
-            }),
-            local_node,
+    let removed = with_writer_tx(pool, |tx| {
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let known: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM addon_config WHERE addon_id = ?1 AND key = ?2)",
+            rusqlite::params![instance_id, key],
+            |r| r.get(0),
         )?;
-        Ok(!same_state)
+        if known {
+            delete_addon_config_value_tx(tx, instance_id, &key)?;
+            log_audit_tx(
+                tx,
+                Some(actor_user_id),
+                Some(instance_id),
+                "s3.instance.host_remove",
+                Some(&format!("s3_instance:{instance_id}")),
+                Some(&serde_json::json!({ "node": node }).to_string()),
+                None,
+                Some(local_node),
+            )?;
+        }
+        Ok(known)
     })?;
-    if changed {
-        bump_s3_generation();
-    }
-    Ok(changed)
+    bump_s3_generation();
+    Ok(removed)
 }
 
-/// Writes the bucket rows of this node and their grants to the ledger again
-/// when they have no entry there under their present id: what was written
-/// before S3-8 named buckets otherwise, and other nodes would never learn
-/// of it. Returns the entries written.
+/// Writes what only this node may say about the instance to the ledger again
+/// when the ledger does not have it from this node: its buckets with their
+/// grants, and its host settings. That is so after an upgrade (before S3-8
+/// buckets were named otherwise) and when another node rewrote the ledger
+/// from its own rows. Returns the entries written.
 pub fn s3_publish_home_rows(pool: &DbPool, instance_id: &str, node: &str) -> Result<usize> {
+    use crate::sync::core_registry::CoreSyncResourceKind::AddonConfig;
     use crate::sync::runtime::SqlWriteAction::Insert;
+    let author = crate::sync::runtime::core_hlc_now().node_id;
     with_writer_tx(pool, |tx| {
-        let rows: Vec<DbS3Bucket> = {
-            let mut stmt = tx.prepare(&format!(
-                "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND home_node = ?2"
-            ))?;
-            let rows = stmt
-                .query_map(rusqlite::params![instance_id, node], map_bucket_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
+        let mine = |resource_type: &str, resource_id: &str| -> Result<bool> {
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
+                 WHERE resource_type = ?1 AND resource_id = ?2 AND hlc_node = ?3)",
+                rusqlite::params![resource_type, resource_id, author],
+                |r| r.get(0),
+            )?)
         };
         let mut written = 0;
-        for row in rows {
-            let known: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
-                 WHERE resource_type = 'core.s3_bucket' AND resource_id = ?1)",
-                rusqlite::params![bucket_resource_id(
-                    &row.instance_id,
-                    &row.bucket,
-                    &row.bucket_id
-                )],
+        let key = format!("{S3_NODE_SETTINGS_PREFIX}{node}");
+        let settings: Option<String> = tx
+            .query_row(
+                "SELECT value FROM addon_config \
+                 WHERE addon_id = ?1 AND key = ?2 AND is_secret = 0",
+                rusqlite::params![instance_id, key],
                 |r| r.get(0),
-            )?;
-            if known {
+            )
+            .optional()?;
+        let key_id = addon_config_resource_id(instance_id, &key);
+        if let Some(value) = settings {
+            if addon_is_syncable_tx(tx, instance_id)? && !mine("core.addon_config", &key_id)? {
+                record_core_capture_tx(
+                    tx,
+                    AddonConfig,
+                    key_id,
+                    Insert,
+                    addon_config_changed_fields(instance_id, &key, &value),
+                    None,
+                )?;
+                written += 1;
+            }
+        }
+        for row in registrations_of_tx(tx, Some(instance_id), node)? {
+            let id = bucket_resource_id(&row.instance_id, &row.bucket, &row.bucket_id);
+            if mine("core.s3_bucket", &id)? {
                 continue;
             }
             capture_bucket_tx(tx, &row, Insert)?;
@@ -1240,6 +990,28 @@ pub fn s3_publish_home_rows(pool: &DbPool, instance_id: &str, node: &str) -> Res
         }
         Ok(written)
     })
+}
+
+/// The registrations of the buckets `node` keeps, those waiting for their
+/// name included, of one instance or of all.
+fn registrations_of_tx(
+    tx: &rusqlite::Connection,
+    instance_id: Option<&str>,
+    node: &str,
+) -> Result<Vec<DbS3Bucket>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {BUCKET_COLUMNS} FROM s3_buckets \
+         WHERE home_node = ?1 AND (?2 IS NULL OR instance_id = ?2) ORDER BY instance_id, bucket"
+    ))?;
+    let mut rows = stmt
+        .query_map(rusqlite::params![node, instance_id], map_bucket_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.extend(
+        contenders_tx(tx, instance_id, None)?
+            .into_iter()
+            .filter(|r| r.home_node == node),
+    );
+    Ok(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -1419,10 +1191,8 @@ fn adopt_plan(
                     held.home_node,
                 )));
             }
-            let hosts = hosts_of(conn, &row.instance_id)?.iter().any(|h| {
-                h.node_id == held.home_node && h.hosting && h.state == HostState::Approved
-            });
-            if hosts {
+            let hosts = hosts_of(conn, &row.instance_id)?;
+            if hosts.iter().any(|(node, _)| *node == held.home_node) {
                 AdoptPlan::Refused(BucketAdopt::HomeStillHosts(held.home_node))
             } else {
                 AdoptPlan::Move(held)
@@ -1555,9 +1325,10 @@ pub fn s3_bucket_delete(
     pool: &DbPool,
     instance_id: &str,
     bucket: &str,
+    bucket_id: &str,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
-) -> Result<Option<DbS3Bucket>> {
+    node: &str,
+) -> Result<BucketRemoval> {
     let out = with_writer_tx(pool, |tx| {
         let row = tx
             .query_row(
@@ -1569,8 +1340,11 @@ pub fn s3_bucket_delete(
             )
             .optional()?;
         let Some(row) = row else {
-            return Ok(None);
+            return Ok(BucketRemoval::Unknown);
         };
+        if row.bucket_id != bucket_id || row.home_node != node {
+            return Ok(BucketRemoval::Another);
+        }
         s3_bucket_unregister_tx(tx, &row)?;
         capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Delete)?;
         outbox_memory_forget_tx(tx, instance_id, &row.bucket_id)?;
@@ -1590,33 +1364,56 @@ pub fn s3_bucket_delete(
                 row.bucket_id
             )),
             None,
-            node_id,
+            Some(node),
         )?;
-        Ok(Some(row))
+        Ok(BucketRemoval::Removed)
     })?;
-    if out.is_some() {
+    if out == BucketRemoval::Removed {
         bump_s3_generation();
     }
     Ok(out)
 }
 
-/// Drops a registration that waits for a name another bucket holds, with its
-/// grants, once its data was deleted by hand (an orphan purge). Only one of
-/// `node`'s own; `false` = there is none.
-pub fn s3_bucket_contender_drop(
+/// What [`s3_bucket_delete`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BucketRemoval {
+    Removed,
+    /// Nothing is registered under the name.
+    Unknown,
+    /// The name belongs to another bucket now, or the bucket to another
+    /// node: that registration stays.
+    Another,
+}
+
+/// What became of the registration of a bucket found on this node's volume
+/// whose files an administrator removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanRegistration {
+    /// It waited for a name another bucket holds, and is gone now.
+    Withdrawn,
+    Unknown,
+    /// The bucket has its name, or another node keeps it: it stays.
+    Live,
+}
+
+/// Withdraws the registration of a bucket of `node` that waits for its name,
+/// with its grants, so the bucket's files may go. One that got the name
+/// meanwhile stays, and so must the files (review S3-8-1 B2).
+pub fn s3_bucket_withdraw(
     pool: &DbPool,
     instance_id: &str,
     bucket_id: &str,
     node: &str,
-) -> Result<bool> {
-    let dropped = with_writer_tx(pool, |tx| {
+) -> Result<OrphanRegistration> {
+    let out = with_writer_tx(pool, |tx| {
         let row = match registration_tx(tx, bucket_id)? {
+            None => return Ok(OrphanRegistration::Unknown),
             Some((Held::Contender, row))
                 if row.instance_id == instance_id && row.home_node == node =>
             {
                 row
             }
-            _ => return Ok(false),
+            Some(_) => return Ok(OrphanRegistration::Live),
         };
         registration_remove_tx(tx, bucket_id)?;
         capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Delete)?;
@@ -1626,12 +1423,12 @@ pub fn s3_bucket_contender_drop(
             &acl_resource_id(instance_id, bucket_id),
         )?;
         outbox_memory_forget_tx(tx, instance_id, bucket_id)?;
-        Ok(true)
+        Ok(OrphanRegistration::Withdrawn)
     })?;
-    if dropped {
+    if out == OrphanRegistration::Withdrawn {
         bump_s3_generation();
     }
-    Ok(dropped)
+    Ok(out)
 }
 
 /// An audit entry a bucket queued in its own database and the engine now
@@ -1713,6 +1510,10 @@ pub fn s3_outbox_audit(pool: &DbPool, e: &OutboxAudit<'_>) -> Result<()> {
                 let mut details = e.details.clone();
                 details["repeated"] = true.into();
                 write(e.action, &details)?;
+                // The counter never goes back (review S3-8-1 R-7), or the
+                // next entry would look like a gap and the one after a
+                // returned copy of it like news.
+                return Ok(());
             }
             Some((last, _)) => {
                 if e.seq > last + 1 {
@@ -2271,8 +2072,9 @@ pub fn s3_secret_list_all(pool: &DbPool) -> Result<Vec<DbS3KeySecret>> {
 }
 
 /// Stores a secret received from a peer when this node holds the key row of
-/// the same instance and organization and no secret for it yet (a key's
-/// secret never changes; rotation makes a new key). `false` = not adopted.
+/// the same instance and organization, or has not heard of the key yet, and
+/// has no secret for it (a key's secret never changes; rotation makes a new
+/// key). `false` = not adopted.
 pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
     let adopted = with_writer_tx(pool, |tx| {
         let key_here: bool = tx.query_row(
@@ -2281,7 +2083,16 @@ pub fn s3_secret_adopt(pool: &DbPool, secret: &DbS3KeySecret) -> Result<bool> {
             rusqlite::params![secret.access_key_id, secret.instance_id, secret.org_id],
             |r| r.get(0),
         )?;
-        if !key_here {
+        // A key's secret may overtake its row, which comes through the ledger:
+        // it is kept for it. A key the ledger has spoken of and that is not
+        // here was deleted.
+        let spoken_of: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM core_resource_versions \
+             WHERE resource_type = 'core.s3_access_key' AND resource_id = ?1)",
+            rusqlite::params![key_resource_id(&secret.instance_id, &secret.access_key_id)],
+            |r| r.get(0),
+        )?;
+        if !key_here && spoken_of {
             return Ok(false);
         }
         let n = tx.execute(
@@ -2556,7 +2367,12 @@ pub fn s3_instance_purge(
             .collect();
         for b in &buckets {
             registration_remove_tx(tx, &b.bucket_id)?;
-            capture_bucket_tx(tx, b, crate::sync::runtime::SqlWriteAction::Delete)?;
+            // A bucket of another node is not this one's to delete from the
+            // registry; the others drop it with the instance
+            // ([`s3_instance_forget_tx`]).
+            if node_id == Some(b.home_node.as_str()) {
+                capture_bucket_tx(tx, b, crate::sync::runtime::SqlWriteAction::Delete)?;
+            }
             resource_permissions::delete_resource_tx(
                 tx,
                 S3_BUCKET_ACL_TYPE,
@@ -2738,34 +2554,23 @@ fn installed_tx(tx: &rusqlite::Connection, instance_id: &str) -> Result<bool> {
     )?)
 }
 
-/// What this node does with a purge a peer reported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PeerPurge {
-    /// Nothing to do: the instance is installed, or neither its keys nor
-    /// its removal are known here, or the request is known already.
-    Nothing,
-    /// The keys go after [`KEY_PURGE_GRACE_MS`] unless it is stopped.
-    Scheduled,
-    /// The sender was never an approved host of the instance.
-    Refused,
-}
-
 /// Takes a purge of a removed instance's keys a peer reported (audit S3-6-3
-/// N29). It deletes nothing at once (audit S3-6-4 N36): a wrong or forged
-/// one would otherwise make the data of every copy unreadable. Only an
-/// approved host of the instance may ask, the request is audited with the
-/// node's name, and the keys go after the grace period
-/// ([`s3_key_purges_due`]) unless an administrator stops it.
+/// N29). It deletes nothing at once (audit S3-6-4 N36): an administrator's
+/// mistake would otherwise make the data of every copy unreadable. The
+/// request is audited with the node's name, and the keys go after the grace
+/// period ([`s3_key_purges_due`]) unless an administrator stops it. `false` =
+/// nothing to do: the instance is installed, or neither its keys nor its
+/// removal are known here, or the request is known already.
 pub fn s3_key_purge_from_peer(
     pool: &DbPool,
     instance_id: &str,
     sender_node_id: &str,
     node_id: &str,
     now_ms: i64,
-) -> Result<PeerPurge> {
+) -> Result<bool> {
     with_writer_tx(pool, |tx| {
         if installed_tx(tx, instance_id)? {
-            return Ok(PeerPurge::Nothing);
+            return Ok(false);
         }
         let ids = removed_key_ids_tx(tx, instance_id)?;
         let recorded: bool = tx.query_row(
@@ -2774,10 +2579,7 @@ pub fn s3_key_purge_from_peer(
             |r| r.get(0),
         )?;
         if ids.is_empty() && !recorded || pending_purge(tx, instance_id)?.is_some() {
-            return Ok(PeerPurge::Nothing);
-        }
-        if !approved_hosts(tx, instance_id)?.contains(sender_node_id) {
-            return Ok(PeerPurge::Refused);
+            return Ok(false);
         }
         let delete_after = now_ms + KEY_PURGE_GRACE_MS;
         tx.execute(
@@ -2802,7 +2604,7 @@ pub fn s3_key_purge_from_peer(
             None,
             Some(node_id),
         )?;
-        Ok(PeerPurge::Scheduled)
+        Ok(true)
     })
 }
 

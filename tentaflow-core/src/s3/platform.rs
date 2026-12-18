@@ -145,7 +145,7 @@ struct ClusterView {
     loaded: Instant,
     /// Home node of every bucket not kept here.
     elsewhere: HashMap<String, String>,
-    /// Approved hosts, this node included when it is one.
+    /// The hosts, this node included when it is one.
     hosts: BTreeSet<String>,
 }
 
@@ -331,11 +331,6 @@ impl CorePlatform {
         })?;
         *self.cluster_view.lock() = Some(v.clone());
         Ok(v)
-    }
-
-    /// Whether `node` is an approved host of the instance.
-    pub fn is_host(&self, node: &str) -> anyhow::Result<bool> {
-        Ok(self.cluster_view()?.hosts.contains(node))
     }
 
     /// The node a bucket was just made on through this one, until its
@@ -540,7 +535,8 @@ impl CorePlatform {
                 let Some(cipher) = &self.cipher else {
                     anyhow::bail!("no settings cipher, instance keys cannot be made");
                 };
-                if !repo::s3_makes_first_keys(&self.db, &self.instance_id, &self.node_id)? {
+                let first = repo::s3_first_host(&self.db, &self.instance_id)?;
+                if first.is_some_and(|first| first != self.node_id) {
                     anyhow::bail!("the instance's {kind} key has not reached this node yet");
                 }
                 security::create_first(&self.db, cipher, &self.instance_id, kind)?;
@@ -1355,18 +1351,43 @@ impl Platform for CorePlatform {
         }
     }
 
-    async fn delete_bucket(&self, name: &str) -> tentaflow_s3::Result<()> {
+    async fn delete_bucket(&self, name: &str, bucket_id: &str) -> tentaflow_s3::Result<()> {
         match blocking(|| {
-            repo::s3_bucket_delete(&self.db, &self.instance_id, name, None, Some(&self.node_id))
+            repo::s3_bucket_delete(
+                &self.db,
+                &self.instance_id,
+                name,
+                bucket_id,
+                None,
+                &self.node_id,
+            )
         })
         .map_err(internal)?
         {
-            Some(row) => {
-                cluster::forget_claim(&self.instance_id, name, &row.bucket_id);
+            repo::BucketRemoval::Removed => {
+                cluster::forget_claim(&self.instance_id, name, bucket_id);
                 Ok(())
             }
-            None => Err(tentaflow_s3::Error::NoSuchBucket),
+            repo::BucketRemoval::Unknown => Err(tentaflow_s3::Error::NoSuchBucket),
+            repo::BucketRemoval::Another => Err(tentaflow_s3::Error::OperationAborted(
+                "The bucket name belongs to another bucket now; nothing was deleted.".into(),
+            )),
         }
+    }
+
+    async fn withdraw_orphan(
+        &self,
+        bucket_id: &str,
+    ) -> tentaflow_s3::Result<tentaflow_s3::platform::OrphanWithdrawal> {
+        use tentaflow_s3::platform::OrphanWithdrawal;
+        let out = blocking(|| {
+            repo::s3_bucket_withdraw(&self.db, &self.instance_id, bucket_id, &self.node_id)
+        });
+        Ok(match out.map_err(internal)? {
+            repo::OrphanRegistration::Withdrawn => OrphanWithdrawal::Withdrawn,
+            repo::OrphanRegistration::Unknown => OrphanWithdrawal::Unknown,
+            repo::OrphanRegistration::Live => OrphanWithdrawal::Registered,
+        })
     }
 
     fn node_secret(&self) -> [u8; 32] {
@@ -1400,13 +1421,12 @@ impl Platform for CorePlatform {
             Placement::Node(home)
         } else {
             Placement::Unavailable(format!(
-                "The bucket is kept on node {home}, which is not an approved host of this \
-                 instance now."
+                "The bucket is kept on node {home}, which is no host of this instance now."
             ))
         })
     }
 
-    /// The approved host with the most free space that answers; this node
+    /// The host with the most free space that answers; this node
     /// when it is the only one.
     async fn place_new_bucket(&self, _bucket: &str) -> tentaflow_s3::Result<Placement> {
         let view = self.cluster_view().map_err(internal)?;
@@ -1965,6 +1985,14 @@ mod tests {
         // An old copy of the volume delivers its entries again.
         deliver(3, Some("other"));
         assert_eq!(written(), ["s3.audit.outbox_repeat", ENTRY]);
+        // What follows it in that copy is old as well, and the next new
+        // entry is no gap (review S3-8-1 R-7).
+        deliver(4, Some("d"));
+        assert_eq!(written(), ["s3.audit.outbox_repeat", ENTRY]);
+        deliver(5, Some("e"));
+        assert!(written().is_empty());
+        deliver(6, Some("f"));
+        assert_eq!(written(), [ENTRY]);
     }
 
     /// S3-6, what bucket policies and sessions build on: a caller without an
@@ -2170,6 +2198,52 @@ mod tests {
         .unwrap();
         repo::bump_s3_generation();
         assert_eq!(p.security(), super::super::security::fail_closed());
+    }
+
+    /// Review S3-8-1 B1: between the engine opening a bucket and its delete
+    /// the name went to another registration (the earlier one of another
+    /// host arrived). The delete takes neither that one nor its grants.
+    #[tokio::test]
+    async fn a_delete_takes_only_the_bucket_it_was_asked_for() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker,
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let rows = || repo::s3_bucket_list(&db, INSTANCE).unwrap();
+        bucket(&db, "data", "user:alice");
+        let held = rows()[0].clone();
+        for (what, name, id) in [
+            ("another id", "data", "0123456789abcdef0123456789abcdef"),
+            ("another name", "other", held.bucket_id.as_str()),
+        ] {
+            assert!(p.delete_bucket(name, id).await.is_err(), "{what}");
+            assert_eq!(rows(), std::slice::from_ref(&held), "{what}");
+        }
+        db.write()
+            .unwrap()
+            .execute("UPDATE s3_buckets SET home_node = 'node-b'", [])
+            .unwrap();
+        assert!(matches!(
+            p.delete_bucket("data", &held.bucket_id).await,
+            Err(tentaflow_s3::Error::OperationAborted(_))
+        ));
+        assert_eq!(rows().len(), 1, "a bucket of another node");
+        db.write()
+            .unwrap()
+            .execute("UPDATE s3_buckets SET home_node = 'local'", [])
+            .unwrap();
+        p.delete_bucket("data", &held.bucket_id).await.unwrap();
+        assert!(rows().is_empty());
     }
 
     /// Owner decision P20: a key of another organization than the

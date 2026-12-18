@@ -14,8 +14,8 @@
 //       for array snapshots (`quiesce`, plan §6.8). S3-6 adds the instance
 //       keys (KEK, STS) with the background re-wrap after a KEK rotation and
 //       the instance security settings (`security.rs`). S3-8 runs one
-//       instance on several nodes: a node serves only once it is an approved
-//       host, each bucket has one home node, and the others pass its
+//       instance on several nodes: every node of the mesh with settings for
+//       it is a host, each bucket has one home node, and the others pass its
 //       requests on (`cluster.rs`).
 // =============================================================================
 
@@ -371,8 +371,7 @@ pub fn node_settings(
 }
 
 /// Stores settings (replicated with the instance) and audits the change.
-/// This makes the node a host of the instance: the first one at once, every
-/// further one after an administrator approved it.
+/// This makes the node a host of the instance.
 pub fn set_node_settings(
     db: &DbPool,
     instance_id: &str,
@@ -397,27 +396,8 @@ pub fn set_node_settings(
             bail!("instance {other} already listens on that address");
         }
     }
-    let value = serde_json::to_string(settings)?;
-    repository::upsert_addon_config_value(
-        db,
-        instance_id,
-        &settings_key(node_id),
-        &value,
-        false,
-        Some(actor_user_id),
-    )?;
-    repository::log_audit(
-        db,
-        Some(actor_user_id),
-        Some(instance_id),
-        "s3.instance.settings",
-        Some(&format!("s3_instance:{instance_id}")),
-        Some(&format!("node={node_id} settings={value}")),
-        None,
-        Some(node_id),
-    )?;
-    repo::s3_host_join(db, instance_id, node_id, actor_user_id)?;
-    Ok(())
+    let settings = serde_json::to_value(settings)?;
+    repo::s3_node_settings_set(db, instance_id, node_id, settings, actor_user_id)
 }
 
 /// An instance serving on this node.
@@ -621,6 +601,13 @@ pub fn running(instance_id: &str) -> Option<Arc<Running>> {
     RUNNING.lock().get(instance_id).cloned()
 }
 
+/// The running instance for a request of another node. Counted under the same
+/// lock a stop takes the instance away with, so a stop waits for every one
+/// it did not prevent (review S3-8-1 R-8).
+pub fn guest(instance_id: &str) -> Option<cluster::Guest> {
+    RUNNING.lock().get(instance_id).map(cluster::Guest::enter)
+}
+
 pub fn all_running() -> Vec<(String, Arc<Running>)> {
     RUNNING
         .lock()
@@ -697,15 +684,17 @@ fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionC
     })
 }
 
-/// The decision about a host changed on this node (another node sent it):
-/// an approved one starts to serve, a rejected one stops. Off the caller's
-/// thread: a start opens the volume, a stop drains the requests.
-pub fn host_state_changed(db: &DbPool, instance_id: &str) {
+/// A node became a host of the instance or stopped being one, or keys of the
+/// instance arrived: this node starts, or stops when its own settings are
+/// gone, and the keys go to the other hosts now, not on the next round. Off
+/// the caller's thread: a start opens the volume, a stop drains the requests.
+pub fn hosts_changed(db: &DbPool, instance_id: &str) {
+    repo::bump_s3_generation();
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;
     };
     let (db, id) = (db.clone(), instance_id.to_string());
-    handle.spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let enabled = repository::get_addon(&db, &id)
             .map(|a| a.is_some_and(|a| a.is_enabled))
             .unwrap_or(false);
@@ -714,27 +703,38 @@ pub fn host_state_changed(db: &DbPool, instance_id: &str) {
         }
         let started = instance_data_dir(&id).and_then(|dir| start(&db, &id, &dir));
         if let Err(e) = started {
-            tracing::error!("s3 instance {id}: after a host decision: {e:#}");
+            tracing::error!("s3 instance {id}: after a change of its hosts: {e:#}");
+        }
+        if let Ok(mesh) = cluster::mesh() {
+            handle.block_on(mesh.push_shared_secrets_to_trusted(None));
         }
     });
 }
 
-/// Why a host that is not approved does not serve.
-fn not_approved(state: repo::HostState) -> Option<&'static str> {
-    match state {
-        repo::HostState::Approved => None,
-        repo::HostState::Pending => {
-            Some("this node waits for an administrator of the instance to approve it as a host")
-        }
-        repo::HostState::Rejected => {
-            Some("an administrator of the instance rejected this node as a host")
-        }
-    }
+/// Why a new host does not start yet: the instance's keys come from its first
+/// host and have not arrived. `None` = nothing to wait for. A node that keeps
+/// buckets starts in any case, or a restart while the first host is down
+/// would take them away.
+fn waits_for_keys(db: &DbPool, instance_id: &str, node_id: &str) -> Result<Option<String>> {
+    let first = repo::s3_first_host(db, instance_id)?;
+    let Some(first) = first.filter(|first| first != node_id) else {
+        return Ok(None);
+    };
+    let ready = !repo::s3_instance_key_list(db, Some(instance_id))?.is_empty()
+        || repo::s3_bucket_list(db, instance_id)?
+            .iter()
+            .any(|b| b.home_node == node_id);
+    Ok((!ready).then(|| {
+        format!(
+            "this node waits for the instance's keys from node {first}, its first host, and \
+             starts by itself once they arrive"
+        )
+    }))
 }
 
 /// Starts the instance on this node, or restarts it when its settings
 /// changed. `Ok(false)` = this node does not serve the instance: it has no
-/// settings for it, or is not an approved host ([`last_error`] says so).
+/// settings for it, or waits for its keys ([`last_error`] says so).
 pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
     let _guard = LIFECYCLE.lock();
     let node_id = local_node_id();
@@ -743,12 +743,17 @@ pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
         LAST_ERROR.lock().remove(instance_id);
         return Ok(false);
     };
-    if let Some(why) = not_approved(repo::s3_host_state(db, instance_id, &node_id)?) {
+    let written = repo::s3_publish_home_rows(db, instance_id, &node_id)?;
+    if written > 0 {
+        tracing::info!("s3 instance {instance_id}: {written} own ledger entries written again");
+    }
+    if let Some(cipher) = crate::addon::native_apps::global_settings_cipher() {
+        security::ensure_first_keys(db, &cipher, instance_id)?;
+    }
+    if let Some(why) = waits_for_keys(db, instance_id, &node_id)? {
         stop_locked(instance_id);
-        tracing::warn!("s3 instance {instance_id}: not started: {why}");
-        LAST_ERROR
-            .lock()
-            .insert(instance_id.to_string(), why.to_string());
+        tracing::info!("s3 instance {instance_id}: not started: {why}");
+        LAST_ERROR.lock().insert(instance_id.to_string(), why);
         return Ok(false);
     }
     if running(instance_id).is_some_and(|r| r.settings == settings) {
@@ -800,13 +805,9 @@ fn start_locked(
         settings.access_log_retention_days,
     )?;
     let cipher = crate::addon::native_apps::global_settings_cipher();
-    match &cipher {
-        Some(cipher) => security::ensure_first_keys(db, cipher, instance_id)?,
-        None => {
-            tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused")
-        }
+    if cipher.is_none() {
+        tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused");
     }
-    repo::s3_publish_home_rows(db, instance_id, node_id)?;
     let platform = Arc::new(platform::CorePlatform::new(
         db.clone(),
         instance_id.to_string(),
@@ -1024,7 +1025,6 @@ mod tests {
             None,
         )
         .unwrap();
-        repo::s3_host_join(&db, instance, &node, "root").unwrap();
         let row = repo::DbS3Bucket {
             instance_id: instance.into(),
             bucket: "wyniki".into(),

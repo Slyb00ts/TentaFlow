@@ -1298,9 +1298,9 @@ impl IrohMeshManager {
                     }
                 }
             }
-            // The S3 cluster mode: the same gate as the bus. Whether the peer
-            // may ask about an instance is checked for every stream
-            // (`s3::cluster`).
+            // The S3 cluster mode: the same gate as the bus. `s3::cluster`
+            // asks again for every stream and closes the connection of a node
+            // removed from the mesh.
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             a if a == ALPN_S3 => {
                 if !self.security.is_trusted(&remote_hex) {
@@ -2132,6 +2132,11 @@ impl IrohMeshManager {
             .await
             .map_err(|e| anyhow::anyhow!("connect ALPN_S3: {e:#}"))?;
         self.track_bus_connection(node_id, &connection);
+        tokio::spawn(crate::s3::cluster::close_when_removed(
+            connection.clone(),
+            node_id.to_string(),
+            Arc::clone(&self.security),
+        ));
         Ok(connection)
     }
 

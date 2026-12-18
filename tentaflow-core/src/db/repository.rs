@@ -6072,7 +6072,17 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
+                let own_host_settings = format!(
+                    "{}{}",
+                    s3::S3_NODE_SETTINGS_PREFIX,
+                    crate::s3::local_node_id()
+                );
                 for (addon_id, key, value) in rows {
+                    // The S3 host settings of another node are that node's
+                    // to write: what this one holds may be out of date.
+                    if key.starts_with(s3::S3_NODE_SETTINGS_PREFIX) && key != own_host_settings {
+                        continue;
+                    }
                     record_core_capture_tx(
                         &tx,
                         descriptor.kind,
@@ -7231,7 +7241,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                 bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
             }
             K::S3Bucket | K::S3AccessKey => {
-                emitted += s3::s3_reseed_tx(&tx, descriptor.kind)?;
+                emitted += s3::s3_reseed_tx(&tx, descriptor.kind, &crate::s3::local_node_id())?;
             }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
@@ -13376,7 +13386,7 @@ pub fn log_audit_tx(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_audit_conn(
+pub(crate) fn log_audit_conn(
     conn: &rusqlite::Connection,
     user_id: Option<&str>,
     addon_id: Option<&str>,
@@ -19519,16 +19529,27 @@ pub fn upsert_addon_config_value_tx(
 pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    let removed = delete_addon_config_value_tx(&tx, addon_id, key)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// [`delete_addon_config_value`] on the caller's transaction.
+pub fn delete_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+) -> Result<bool> {
     let removed = tx.execute(
         "DELETE FROM addon_config WHERE addon_id = ?1 AND key = ?2",
         rusqlite::params![addon_id, key],
     )?;
-    if removed > 0 && addon_is_syncable_tx(&tx, addon_id)? {
+    if removed > 0 && addon_is_syncable_tx(tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert("addon_id".to_string(), field_string(addon_id));
         fields.insert("key".to_string(), field_string(key));
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::AddonConfig,
             addon_config_resource_id(addon_id, key),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -19536,7 +19557,6 @@ pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Re
             None,
         )?;
     }
-    tx.commit()?;
     Ok(removed > 0)
 }
 

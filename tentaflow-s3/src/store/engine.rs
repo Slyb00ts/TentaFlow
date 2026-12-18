@@ -28,7 +28,9 @@ use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
 use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
-use crate::platform::{AccessRecord, AuditEvent, BucketRecord, OutboxEntry, Platform, Principal};
+use crate::platform::{
+    AccessRecord, AuditEvent, BucketRecord, OrphanWithdrawal, OutboxEntry, Platform, Principal,
+};
 use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use rusqlite::types::Value;
 
@@ -659,7 +661,7 @@ impl Engine {
                 "failpoint: crash after the delete intent".into(),
             ));
         }
-        if let Err(e) = self.platform.delete_bucket(name).await {
+        if let Err(e) = self.platform.delete_bucket(name, &id).await {
             self.keep_after_failed_delete(name, &h).await;
             return Err(e);
         }
@@ -1078,13 +1080,80 @@ impl Engine {
     /// Removes an orphan that [`Engine::check_orphan_purge`] allows: its
     /// database, data and upload trees. Audit entries waiting in its
     /// outbox are delivered (marked untrusted) first, or the removal is
-    /// refused (review S3-6-3 W13). A committed delete mark goes first, so
-    /// a crash or a failed unlink midway is finished by the sweeper; any
-    /// failure is reported, never a success with files left behind (W14).
+    /// refused (review S3-6-3 W13).
+    ///
+    /// A registration of the bucket may wait for its name and get it at any
+    /// moment (review S3-8-1 B2), so the steps are those of a delete: an
+    /// intent mark, which keeps the bucket from being opened; then the
+    /// waiting registration goes, only if it still waits
+    /// ([`Platform::withdraw_orphan`]); then the mark is committed and the
+    /// files go. A crash before the registration went leaves an intent, which
+    /// the next open of the bucket removes, or an orphan to ask for again; a
+    /// crash after the commit, or a failed unlink, is finished by the sweeper.
+    /// A bucket that has its name back keeps everything. Any failure is
+    /// reported, never a success with files left behind (W14).
     pub async fn purge_orphan(&self, bucket_id: &str) -> Result<OrphanBucket> {
         let _trees = self.trees.lock().await;
-        let o = self.purgeable_locked(bucket_id).await?;
+        self.purgeable_locked(bucket_id).await?;
+        let marked = self.vol.delete_mark(bucket_id)?.is_some();
+        {
+            let _w = self.write_permit().await?;
+            self.vol.write_delete_intent(bucket_id)?;
+        }
+        #[cfg(test)]
+        failpoints::before_orphan_removal();
+        match self.withdraw_orphan_locked(bucket_id).await {
+            Ok((o, _w)) => {
+                self.vol.commit_delete(bucket_id)?;
+                // An open that started while the bucket had its name must
+                // not keep a handle of it.
+                {
+                    let _g = self.buckets.lock();
+                    self.dead.lock().insert(bucket_id.to_string());
+                }
+                self.close_orphan_handle(bucket_id);
+                remove_db_files(&self.vol.meta_dir().join(format!("{bucket_id}.db")))?;
+                self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
+                self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
+                self.vol.clear_delete_marks(bucket_id)?;
+                Ok(o)
+            }
+            Err(e) => {
+                // An intent of an earlier delete stays: it tells the
+                // administrator how far that one got.
+                if !marked {
+                    if let Err(left) = self.vol.clear_delete_marks(bucket_id) {
+                        tracing::error!(
+                            bucket_id,
+                            "s3: the delete mark of an orphan kept after a refused removal \
+                             cannot be removed: {left}"
+                        );
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The part of [`Engine::purge_orphan`] that can still be taken back,
+    /// with the intent mark on the volume: nothing opens the bucket now, so
+    /// what this reads of it is final. Returns the hold on the write gate the
+    /// registration went under, for the rest of the removal.
+    async fn withdraw_orphan_locked(
+        &self,
+        bucket_id: &str,
+    ) -> Result<(OrphanBucket, tokio::sync::RwLockReadGuard<'_, ()>)> {
         self.close_orphan_handle(bucket_id);
+        let back = || {
+            Error::OperationAborted(format!(
+                "bucket {bucket_id} has its name back: nothing was removed"
+            ))
+        };
+        let live = self.platform.list_buckets().await?;
+        if live.iter().any(|b| b.bucket_id == bucket_id) {
+            return Err(back());
+        }
+        let o = self.purgeable_locked(bucket_id).await?;
         let db_path = self.vol.meta_dir().join(format!("{bucket_id}.db"));
         if o.summary.as_ref().is_some_and(|s| s.audit_pending > 0) {
             let (strict, gate, p) = (self.vol.strict(), self.gate.clone(), db_path.clone());
@@ -1117,13 +1186,13 @@ impl Engine {
             h.db.close();
             r?;
         }
-        let _w = self.write_permit().await?;
-        self.vol.commit_delete(bucket_id)?;
-        remove_db_files(&db_path)?;
-        self.vol.trash_tree(&self.vol.bucket_data_dir(bucket_id))?;
-        self.vol.trash_tree(&self.vol.mpu_root().join(bucket_id))?;
-        self.vol.clear_delete_marks(bucket_id)?;
-        Ok(o)
+        // Not held while the entries were delivered: their writer passes the
+        // same gate.
+        let w = self.write_permit().await?;
+        match self.platform.withdraw_orphan(bucket_id).await? {
+            OrphanWithdrawal::Withdrawn | OrphanWithdrawal::Unknown => Ok((o, w)),
+            OrphanWithdrawal::Registered => Err(back()),
+        }
     }
 
     // ----------------------------------------------------------------- quotas
@@ -4355,11 +4424,25 @@ async fn complete_locked(
 
 #[cfg(test)]
 pub(crate) mod failpoints {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         static CRASH_BEFORE_COMMIT: Cell<bool> = const { Cell::new(false) };
         static CRASH_AFTER_DELETE_INTENT: Cell<bool> = const { Cell::new(false) };
+        static BEFORE_ORPHAN_REMOVAL: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Runs `f` once in the next orphan removal on this thread, between its
+    /// checks and the first step that cannot be taken back.
+    pub fn on_orphan_removal(f: impl FnOnce() + 'static) {
+        BEFORE_ORPHAN_REMOVAL.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub fn before_orphan_removal() {
+        if let Some(f) = BEFORE_ORPHAN_REMOVAL.with(|h| h.borrow_mut().take()) {
+            f()
+        }
     }
 
     /// Makes the next bucket delete on this thread stop right after its

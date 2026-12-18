@@ -3357,10 +3357,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 }
                 S::HostListRequest { .. } => "S3HostListRequest",
                 S::HostListResponse { .. } => "S3HostListResponse",
-                S::HostApproveRequest { .. } => "S3HostApproveRequest",
-                S::HostApproveResponse { .. } => "S3HostApproveResponse",
-                S::HostRejectRequest { .. } => "S3HostRejectRequest",
-                S::HostRejectResponse { .. } => "S3HostRejectResponse",
+                S::HostRemoveRequest { .. } => "S3HostRemoveRequest",
+                S::HostRemoveResponse { .. } => "S3HostRemoveResponse",
             }
         }
     }

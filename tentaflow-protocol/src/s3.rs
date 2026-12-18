@@ -356,24 +356,12 @@ pub struct S3UnreadableSettings {
     pub reason: String,
 }
 
-/// A node that announced itself as a host of an instance, with the decision
-/// about it (S3-8). A node that announces itself gets none of the instance's
-/// keys and serves nothing until an administrator approves it.
+/// A host of an instance: a paired node with settings for it (S3-8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3HostInfo {
     pub node_id: String,
-    /// `pending` | `approved` | `rejected`.
-    pub state: String,
-    /// When the answering node first saw the announcement; 0 = before they
-    /// were recorded.
-    pub seen_at_ms: i64,
-    /// 0 while pending. 1 = a host the instance had before approvals.
-    pub decided_at_ms: i64,
-    /// Where and by whom (user id) it was decided.
-    pub decided_by_node: Option<String>,
-    pub decided_by_user: Option<String>,
-    /// The node has settings for the instance now.
-    pub hosting: bool,
+    /// When it became a host; 0 = before that was recorded.
+    pub since_ms: i64,
     /// The answering node itself.
     pub local: bool,
     /// The answering node has a connection to it now (always, for itself).
@@ -505,16 +493,9 @@ pub enum S3Payload {
         /// lists them); `None` when the instance does not run here.
         #[serde(default)]
         volume_orphans: Option<u64>,
-        /// Every node that announced itself as a host of the instance, as
-        /// seen by the answering node, with the decision about it.
+        /// The hosts of the instance as the answering node knows them.
         #[serde(default)]
         hosts: Vec<S3HostInfo>,
-        /// The decision about the answering node: `approved`, `pending` (it
-        /// has settings, and serves nothing until an administrator approves
-        /// it on an approved host) or `rejected`; empty when it never
-        /// announced itself.
-        #[serde(default)]
-        host_state: String,
         /// Entries on the volume that are no bucket tree (a stray file),
         /// relative to the volume: reported, never removed (review D5).
         #[serde(default)]
@@ -564,7 +545,7 @@ pub enum S3Payload {
         owner_access_key_id: Option<String>,
         /// The host that keeps the bucket's data (S3-8); `None` = the host
         /// with the most free space. Refused, naming the node, when that
-        /// node is not an approved host or cannot be reached.
+        /// node is not a host or cannot be reached.
         #[serde(default)]
         node_id: Option<String>,
     },
@@ -1023,39 +1004,13 @@ pub enum S3Payload {
     },
 
     // ---- S3-8 cluster ----
-    /// The hosts of the instance and the decisions about them (`s3.admin`).
+    /// The hosts of the instance (`s3.admin`).
     HostListRequest {
         instance_id: String,
     },
     HostListResponse {
         instance_id: String,
         hosts: Vec<S3HostInfo>,
-    },
-    /// Lets a node host the instance: it gets the instance's keys and serves
-    /// requests. Needs `s3.admin` and organization admin, on a node that is
-    /// an approved host itself.
-    HostApproveRequest {
-        instance_id: String,
-        node_id: String,
-    },
-    HostApproveResponse {
-        instance_id: String,
-        host: S3HostInfo,
-    },
-    /// Refuses a node, or takes an approval back: it gets no more keys and
-    /// nothing of the instance runs there. The keys it already received stay
-    /// known to it, see `rotate_keys`. Same rights as the approval; a node
-    /// cannot reject itself.
-    HostRejectRequest {
-        instance_id: String,
-        node_id: String,
-    },
-    HostRejectResponse {
-        instance_id: String,
-        host: S3HostInfo,
-        /// The node was an approved host and holds the instance's keys:
-        /// rotate the KEK and the STS key.
-        rotate_keys: bool,
     },
     /// Keeps the keys of a removed instance on the answering node although
     /// another host purged its own (`S3RemovedInstanceKeys::pending_purge`).
@@ -1065,6 +1020,22 @@ pub enum S3Payload {
     },
     RemovedInstanceKeysPurgeStopResponse {
         instance_id: String,
+    },
+    /// Removes a host that is gone for good: its settings for the instance are
+    /// deleted everywhere, its buckets stay registered. Needs `s3.admin` and
+    /// organization admin; `confirm` must repeat the node id. Refused while
+    /// the node is connected.
+    HostRemoveRequest {
+        instance_id: String,
+        node_id: String,
+        confirm: String,
+    },
+    HostRemoveResponse {
+        instance_id: String,
+        node_id: String,
+        /// Buckets that stay registered on the removed node, unreachable
+        /// until its volume is brought to another host.
+        buckets: Vec<String>,
     },
 }
 

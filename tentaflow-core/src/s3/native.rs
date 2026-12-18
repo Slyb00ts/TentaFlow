@@ -389,7 +389,6 @@ mod volume_location_tests {
                 None,
             )
             .unwrap();
-            repo::s3_host_join(&db, &instance, &super::super::local_node_id(), "u-admin").unwrap();
             // What the instance wrote while it ran on that path.
             write_result(&vol, &registry, &instance).await;
             for f in ["access_log.db", "token.key"] {
@@ -460,6 +459,111 @@ mod volume_location_tests {
         assert!(format!("{err:#}").contains(a), "{err:#}");
         set(b, &tmp.path().join("vol-b")).unwrap();
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Review S3-8-1 R-5: the settings that make a node a host and their
+    /// audit entry come together.
+    #[test]
+    fn an_interrupted_first_configuration_leaves_nothing_behind() {
+        let db = db();
+        let instance = "s3-0000b5dd";
+        install(&db, instance);
+        let node = super::super::local_node_id();
+        let tmp = tempfile::tempdir().unwrap();
+        let set = || {
+            let s = settings(&tmp.path().join("vol"));
+            super::super::set_node_settings(&db, instance, &node, &s, "u-admin")
+        };
+        let written = || -> (i64, i64) {
+            let conn = db.read().unwrap();
+            let count = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).unwrap();
+            (
+                count("SELECT COUNT(*) FROM addon_config WHERE addon_id = 's3-0000b5dd'"),
+                count("SELECT COUNT(*) FROM audit_log WHERE action LIKE 's3.instance.%'"),
+            )
+        };
+        let before = written();
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER interrupted BEFORE INSERT ON audit_log \
+                 BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
+            )
+            .unwrap();
+        set().unwrap_err();
+        assert_eq!(written(), before);
+        db.write()
+            .unwrap()
+            .execute_batch("DROP TRIGGER interrupted;")
+            .unwrap();
+        set().unwrap();
+        assert_eq!(written(), (before.0 + 1, before.1 + 1));
+    }
+
+    /// A new host waits for the keys of the first one, so there is one set of
+    /// them. It does not wait when it keeps buckets already (a restart while
+    /// the first host is down), nor when it is the first itself: the earliest,
+    /// then the smaller node id, of those still in the mesh.
+    #[test]
+    fn a_new_host_waits_for_the_keys_of_the_first_one() {
+        let db = db();
+        let instance = "s3-0000b5ee";
+        install(&db, instance);
+        let node = super::super::local_node_id();
+        let tmp = tempfile::tempdir().unwrap();
+        let s = settings(&tmp.path().join("vol"));
+        let write = |sql: &str, args: &[&dyn rusqlite::ToSql]| {
+            db.write().unwrap().execute(sql, args).unwrap();
+        };
+        let waits = || {
+            super::super::waits_for_keys(&db, instance, &node)
+                .unwrap()
+                .unwrap_or_default()
+        };
+        super::super::set_node_settings(&db, instance, &node, &s, "u-admin").unwrap();
+        assert_eq!(waits(), "", "the only host");
+        for (other, since) in [("node-late", i64::MAX), ("node-a", 5), ("node-b", 5)] {
+            write(
+                "INSERT INTO addon_config (addon_id, key, value, is_secret) \
+                 VALUES (?1, '__s3_node/' || ?2, json_object('host_since', ?3), 0)",
+                &[&instance, &other, &since],
+            );
+            let first = if since == 5 { "node-a" } else { "" };
+            assert!(waits().contains(first) && waits().is_empty() == first.is_empty());
+        }
+        // Saving the settings again does not make it a newer host.
+        let since = || repo::s3_hosts(&db, instance).unwrap()[2].clone();
+        let before = since();
+        super::super::set_node_settings(&db, instance, &node, &s, "u-admin").unwrap();
+        assert_eq!(
+            (since(), before.0.as_str()),
+            (before.clone(), node.as_str())
+        );
+
+        let data_dir = super::super::instance_data_dir(instance).unwrap();
+        assert!(!super::super::start(&db, instance, &data_dir).unwrap());
+        assert!(super::super::last_error(instance)
+            .unwrap()
+            .contains("node-a"));
+        write(
+            "INSERT INTO s3_instance_keys (instance_id, kind, key_id, encrypted_key, created_at) \
+             VALUES (?1, 'kek', 'k', 'x', 1)",
+            &[&instance],
+        );
+        assert_eq!(waits(), "", "the keys are here");
+        write("DELETE FROM s3_instance_keys", &[]);
+        write(
+            "INSERT INTO s3_buckets (instance_id, bucket, bucket_id, org_id, owner_kind, \
+             owner_id, created_at, home_node, updated_at) \
+             VALUES (?1, 'mine', 'id-1', 'org-1', 'user', 'u-1', 7, ?2, 7)",
+            &[&instance, &node],
+        );
+        assert_eq!(waits(), "", "it keeps a bucket");
+        write("DELETE FROM s3_buckets", &[]);
+        write("INSERT INTO revoked_nodes (node_id) VALUES ('node-a')", &[]);
+        assert!(waits().contains("node-b"), "a removed node is no host");
+        write("INSERT INTO revoked_nodes (node_id) VALUES ('node-b')", &[]);
+        assert_eq!(waits(), "", "now it is the first");
     }
 
     /// Review S3-6-4 B5, the other direction: a storage category moving
@@ -580,7 +684,6 @@ mod volume_location_tests {
             .unwrap()
         };
         store(&vol);
-        repo::s3_host_join(&db, &instance, &node, "u-admin").unwrap();
         let err = super::super::start(&db, &instance, &data_dir).unwrap_err();
         assert!(format!("{err:#}").contains("'..'"), "{err:#}");
         assert!(!a.join("volume").exists(), "the refused start wrote into A");

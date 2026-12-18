@@ -252,6 +252,17 @@ pub struct AccessRecord {
     pub forwarded_by: Option<String>,
 }
 
+/// What [`Platform::withdraw_orphan`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanWithdrawal {
+    /// A registration waited for its name and is gone now.
+    Withdrawn,
+    /// Nobody registered the bucket.
+    Unknown,
+    /// The bucket has its name: it is live, and its files stay.
+    Registered,
+}
+
 #[async_trait]
 pub trait Platform: Send + Sync + 'static {
     /// Key lookup for signature verification; `None` = unknown key.
@@ -270,7 +281,23 @@ pub trait Platform: Send + Sync + 'static {
     /// Registers a new bucket. Fails with `BucketAlreadyOwnedByYou` /
     /// `BucketAlreadyExists` when the name is taken.
     async fn create_bucket(&self, record: BucketRecord) -> Result<()>;
-    async fn delete_bucket(&self, name: &str) -> Result<()>;
+    /// Removes the registration of the bucket `bucket_id` kept here under
+    /// `name`. The name may have gone to another bucket since the engine
+    /// opened this one: any other registration stays and the delete fails
+    /// with `OperationAborted`.
+    async fn delete_bucket(&self, name: &str, bucket_id: &str) -> Result<()>;
+    /// Takes back a registration of `bucket_id` that waits for its name, so
+    /// the bucket's files may go (an orphan removed by hand). A registration
+    /// that has its name is never touched. The default knows no waiting
+    /// registrations.
+    async fn withdraw_orphan(&self, bucket_id: &str) -> Result<OrphanWithdrawal> {
+        let live = self.list_buckets().await?;
+        Ok(if live.iter().any(|b| b.bucket_id == bucket_id) {
+            OrphanWithdrawal::Registered
+        } else {
+            OrphanWithdrawal::Unknown
+        })
+    }
     /// Registers a bucket found on this node's volume again under its own id
     /// (restore, owner decision P12) and returns the registration as stored.
     /// The default registers it like a new bucket. A host that keeps
@@ -801,11 +828,19 @@ impl Platform for StaticPlatform {
         Ok(())
     }
 
-    async fn delete_bucket(&self, name: &str) -> Result<()> {
+    async fn delete_bucket(&self, name: &str, bucket_id: &str) -> Result<()> {
         self.registry_up()?;
         let mut g = self.buckets.write();
-        if g.remove(name).is_none() {
-            return Err(Error::NoSuchBucket);
+        match g.get(name) {
+            None => return Err(Error::NoSuchBucket),
+            Some(b) if b.bucket_id != bucket_id => {
+                return Err(Error::OperationAborted(format!(
+                    "the name {name} belongs to another bucket now"
+                )))
+            }
+            Some(_) => {
+                g.remove(name);
+            }
         }
         self.persist(&g)
     }

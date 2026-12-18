@@ -366,8 +366,8 @@ mod tests {
         async fn create_bucket(&self, record: BucketRecord) -> Result<()> {
             self.inner.create_bucket(record).await
         }
-        async fn delete_bucket(&self, name: &str) -> Result<()> {
-            self.inner.delete_bucket(name).await
+        async fn delete_bucket(&self, name: &str, bucket_id: &str) -> Result<()> {
+            self.inner.delete_bucket(name, bucket_id).await
         }
         fn node_secret(&self) -> [u8; 32] {
             self.inner.node_secret()
