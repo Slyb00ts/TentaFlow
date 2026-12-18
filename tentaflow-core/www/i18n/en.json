@@ -15665,8 +15665,8 @@
         "stats": "Schema {schema} of this database already has a table {table} that is not a traffic statistics table. The statistics need that name and will not be stored in this schema until you move it. Choose a connection with another schema or change the schema of the journal bridge in its settings. Nothing is changed or deleted here."
       },
       "node_version": {
-        "older": "{node} refused to answer: it runs version {version}, and this feature needs at least {required}. Update all nodes of this instance.",
-        "newer": "{node} refused to answer: it runs the newer version {version}, and the node you are viewing from runs {required}. Update all nodes of this instance."
+        "older": "{node} refused to answer: it uses version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance.",
+        "newer": "{node} refused to answer: it uses the newer version {version} of the statistics protocol, and the node you are viewing from uses {required}. The versions must match. Update all nodes of this instance."
       }
     }
   },

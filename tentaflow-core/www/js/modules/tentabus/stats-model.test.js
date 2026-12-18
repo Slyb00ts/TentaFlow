@@ -137,7 +137,7 @@ test('a node that refused for its version is named with both versions, older or 
   const { T } = await import('./format.js');
   assert.equal(
     missingNodeLine({ nodeId: 'b', reason: 'refused', peerVersion: 4, requiredVersion: 5 }, 'Serwer B', T),
-    'Serwer B odmówił odpowiedzi: ma wersję 4, a ta funkcja wymaga co najmniej 5. Zaktualizuj wszystkie nody tej instancji.',
+    'Serwer B odmówił odpowiedzi: ma wersję 4 protokołu statystyk, a node, z którego patrzysz, ma 5. Wersje muszą być takie same. Zaktualizuj wszystkie nody tej instancji.',
   );
   assert.match(missingNodeLine({ reason: 'refused', peerVersion: 6, requiredVersion: 5 }, 'Serwer B', T), /nowszą wersję 6.* ma 5\./);
   // A node of a build before TB-08 sends no number: the reason alone.

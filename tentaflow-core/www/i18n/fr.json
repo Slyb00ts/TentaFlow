@@ -15665,8 +15665,8 @@
         "stats": "Le schéma {schema} de cette base contient déjà une table {table} qui n'est pas une table des statistiques de trafic. Les statistiques ont besoin de ce nom et ne seront pas enregistrées dans ce schéma tant que vous ne la déplacez pas. Choisissez une connexion avec un autre schéma ou changez le schéma du pont du journal dans ses paramètres. Rien n'est modifié ni supprimé ici."
       },
       "node_version": {
-        "older": "{node} a refusé de répondre : il a la version {version}, et cette fonction exige au moins la {required}. Mettez à jour tous les nodes de cette instance.",
-        "newer": "{node} a refusé de répondre : il a la version plus récente {version}, et le node depuis lequel vous consultez a la {required}. Mettez à jour tous les nodes de cette instance."
+        "older": "{node} a refusé de répondre : il utilise la version {version} du protocole des statistiques, et le node depuis lequel vous consultez utilise la {required}. Les versions doivent être identiques. Mettez à jour tous les nodes de cette instance.",
+        "newer": "{node} a refusé de répondre : il utilise la version plus récente {version} du protocole des statistiques, et le node depuis lequel vous consultez utilise la {required}. Les versions doivent être identiques. Mettez à jour tous les nodes de cette instance."
       }
     }
   },

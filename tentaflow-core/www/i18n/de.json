@@ -15665,8 +15665,8 @@
         "stats": "Im Schema {schema} dieser Datenbank steht bereits die Tabelle {table}, die keine Tabelle der Verkehrsstatistik ist. Die Statistik braucht diesen Namen und wird in diesem Schema nicht gespeichert, bis Sie die Tabelle verschieben. Wählen Sie eine Verbindung mit einem anderen Schema oder ändern Sie das Schema der Journal-Brücke in deren Einstellungen. Hier wird nichts geändert oder gelöscht."
       },
       "node_version": {
-        "older": "{node} hat die Antwort verweigert: Dort läuft Version {version}, diese Funktion braucht mindestens {required}. Aktualisieren Sie alle Nodes dieser Instanz.",
-        "newer": "{node} hat die Antwort verweigert: Dort läuft die neuere Version {version}, auf dem Node, von dem aus Sie schauen, {required}. Aktualisieren Sie alle Nodes dieser Instanz."
+        "older": "{node} hat die Antwort verweigert: Er nutzt Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz.",
+        "newer": "{node} hat die Antwort verweigert: Er nutzt die neuere Version {version} des Statistikprotokolls, der Node, von dem aus Sie schauen, {required}. Die Versionen müssen übereinstimmen. Aktualisieren Sie alle Nodes dieser Instanz."
       }
     }
   },
