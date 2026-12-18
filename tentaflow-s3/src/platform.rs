@@ -394,10 +394,11 @@ pub trait Platform: Send + Sync + 'static {
 
     /// The bucket settings changed (versioning, Object Lock, tags); the
     /// bucket database is authoritative, the host keeps a copy for its
-    /// console and replication. Called after the change committed.
+    /// console and replication. Called after the change committed, with the
+    /// bucket that was changed: its name may belong to another one by now.
     async fn bucket_updated(
         &self,
-        _bucket: &str,
+        _bucket: &BucketRecord,
         _config: &BucketConfig,
         _principal: Option<&Principal>,
     ) -> Result<()> {

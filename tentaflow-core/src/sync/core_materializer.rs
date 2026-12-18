@@ -12889,6 +12889,70 @@ mod tests {
         assert_eq!(level(&b), "allow");
     }
 
+    /// Review S3-8-1-2 B2: a settings change of a bucket ends after an
+    /// earlier bucket of another node took the name. It belongs to the bucket
+    /// that was changed, which waits for its name now. Nothing is written
+    /// about the other one, so the delete its own node sends still counts,
+    /// and the waiting bucket has the name again, with the change.
+    #[tokio::test]
+    async fn settings_stay_with_their_bucket_when_another_one_takes_the_name() {
+        use crate::s3::platform::{CorePlatform, MembershipFn};
+        let db = s3_node(&["node-b"]);
+        let membership: std::sync::Arc<MembershipFn> =
+            std::sync::Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None));
+        let platform = CorePlatform::new(
+            db.clone(),
+            S3.into(),
+            "node-b".into(),
+            Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(
+                &[7u8; 32],
+            ))),
+            std::sync::Arc::new(crate::addon::permissions::PermissionChecker::new(
+                db.clone(),
+            )),
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let engine = tentaflow_s3::store::Engine::open(
+            tentaflow_s3::store::EngineConfig::new(dir.path().canonicalize().unwrap()),
+            std::sync::Arc::new(platform),
+        )
+        .unwrap();
+        let owner = tentaflow_s3::Principal {
+            owner_id: "user:u-1".into(),
+            tenant: Some("org-lab".into()),
+            ..Default::default()
+        };
+        let mine = engine.create_bucket("data", &owner, false).await.unwrap();
+        let theirs = s3_row("data", "id-theirs", "node-a", 5);
+        apply_core_operation(&db, &s3_op(&theirs, "node-a", ActionType::Insert, 10)).unwrap();
+        assert_eq!(s3_names(&db), std::slice::from_ref(&theirs));
+
+        // The request took the bucket's handle before the name went.
+        engine
+            .put_bucket_versioning("data", tentaflow_s3::store::lock::Versioning::Enabled, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            s3_names(&db),
+            std::slice::from_ref(&theirs),
+            "the settings of one bucket were written into another"
+        );
+        let waits = repository::s3::s3_bucket_by_id(&db, S3, &mine.bucket_id);
+        assert_eq!(waits.unwrap().unwrap().versioning, "enabled");
+
+        apply_core_operation(&db, &s3_op(&theirs, "node-a", ActionType::Delete, 20)).unwrap();
+        let names = s3_names(&db);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(
+            (names[0].bucket_id.as_str(), names[0].versioning.as_str()),
+            (mine.bucket_id.as_str(), "enabled")
+        );
+        engine.close();
+    }
+
     /// S3-8 K8.1: two buckets made under one name on two nodes that did not
     /// see each other. Whatever order the operations arrive in, the earlier
     /// registration holds the name and the other waits with its data; it gets

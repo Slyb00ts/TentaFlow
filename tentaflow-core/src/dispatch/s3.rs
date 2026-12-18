@@ -136,6 +136,40 @@ fn block_on<F: std::future::Future>(f: F) -> Result<F::Output, ProtocolError> {
     Ok(super::run_sync_handler(|| handle.block_on(f)))
 }
 
+/// Engine work on the bucket `row` names, and on no other one that has its
+/// name by now.
+fn on_bucket<T>(
+    row: &repo::DbS3Bucket,
+    f: impl std::future::Future<Output = tentaflow_s3::Result<T>>,
+) -> Result<T, ProtocolError> {
+    block_on(tentaflow_s3::authz::on_bucket(
+        &row.bucket,
+        &row.bucket_id,
+        f,
+    ))?
+    .map_err(engine_err)
+}
+
+/// The bucket of this name as this node keeps it, for a change of it.
+fn kept_here(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<repo::DbS3Bucket, ProtocolError> {
+    repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .filter(|b| b.home_node == app::local_node_id())
+        .ok_or_else(|| ProtocolError::not_found("no such bucket"))
+}
+
+/// The bucket went (or moved to another node) while its change ran.
+fn bucket_gone() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::Conflict,
+        "the bucket was deleted in the meantime; nothing was changed",
+    )
+}
+
 /// S3 bucket naming rules (general purpose buckets).
 fn validate_bucket_name(name: &str) -> Result<(), ProtocolError> {
     let b = name.as_bytes();
@@ -858,31 +892,28 @@ fn bucket_set_archive(
     archive: bool,
 ) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
+    let row = kept_here(ctx, instance_id, bucket)?;
     // The bucket database is authoritative for the default retention; the
     // core row only mirrors it (a failed mirror update must not let the mark
     // go while a COMPLIANCE default stays).
     if !archive {
         if let Some(run) = app::running(instance_id) {
-            match block_on(run.engine.bucket_config(bucket))? {
-                Ok(cfg)
-                    if cfg.default_retention.is_some_and(|d| {
-                        d.mode == tentaflow_s3::store::lock::LockMode::Compliance
-                    }) =>
-                {
-                    return Err(default_is_compliance());
-                }
-                Ok(_) | Err(tentaflow_s3::Error::NoSuchBucket) => {}
-                Err(e) => return Err(engine_err(e)),
+            let cfg = on_bucket(&row, run.engine.bucket_config(bucket))?;
+            if cfg
+                .default_retention
+                .is_some_and(|d| d.mode == tentaflow_s3::store::lock::LockMode::Compliance)
+            {
+                return Err(default_is_compliance());
             }
         }
     }
     let out = repo::s3_bucket_set_archive(
         &ctx.state.db,
         instance_id,
-        bucket,
+        &row.bucket_id,
         archive,
         Some(user_id(ctx)?),
-        Some(&app::local_node_id()),
+        &app::local_node_id(),
     )
     .map_err(db_err)?;
     match out {
@@ -890,7 +921,7 @@ fn bucket_set_archive(
             instance_id: instance_id.to_string(),
             bucket: bucket_info(&row, None),
         }),
-        repo::ArchiveSet::NoSuchBucket => Err(ProtocolError::not_found("no such bucket")),
+        repo::ArchiveSet::NoSuchBucket => Err(bucket_gone()),
         repo::ArchiveSet::DefaultIsCompliance => Err(default_is_compliance()),
     }
 }
@@ -920,15 +951,15 @@ fn bucket_quota_set(
     let row = repo::s3_bucket_set_quota(
         &ctx.state.db,
         instance_id,
-        bucket,
+        &kept_here(ctx, instance_id, bucket)?.bucket_id,
         limits.bytes,
         limits.objects,
         project,
         Some(user_id(ctx)?),
-        Some(&app::local_node_id()),
+        &app::local_node_id(),
     )
     .map_err(db_err)?
-    .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
+    .ok_or_else(bucket_gone)?;
     Ok(S3Payload::BucketQuotaSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket_info(&row, None),
@@ -1230,14 +1261,18 @@ fn space_create(
     let S3Payload::BucketCreateResponse { bucket, .. } = created else {
         return Err(ProtocolError::internal("unexpected bucket create reply"));
     };
-    match space_setup(ctx, instance_id, spec, &template) {
+    match space_setup(ctx, instance_id, spec, &bucket.bucket_id, &template) {
         Ok(row) => Ok(S3Payload::SpaceCreateResponse {
             instance_id: instance_id.to_string(),
             bucket: bucket_info(&row, bucket.objects.zip(bucket.bytes)),
         }),
         Err(e) => {
             if let Some(run) = app::running(instance_id) {
-                if let Ok(Err(err)) = block_on(run.engine.delete_bucket(&spec.name)) {
+                if let Ok(Err(err)) = block_on(tentaflow_s3::authz::on_bucket(
+                    &spec.name,
+                    &bucket.bucket_id,
+                    run.engine.delete_bucket(&spec.name),
+                )) {
                     tracing::warn!(
                         "s3 space {}: cleanup after a failed setup: {err}",
                         spec.name
@@ -1249,32 +1284,37 @@ fn space_create(
     }
 }
 
+/// Sets up the bucket `bucket_id` just made for the space.
 fn space_setup(
     ctx: &HandlerContext,
     instance_id: &str,
     spec: &S3SpaceSpec,
+    bucket_id: &str,
     template: &tentaflow_protocol::s3::S3SpaceTemplate,
 ) -> Result<repo::DbS3Bucket, ProtocolError> {
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let principal = caller_principal(ctx)?;
     let e = &run.engine;
     let name = spec.name.as_str();
-    if template.versioning {
-        block_on(e.put_bucket_versioning(
+    block_on(tentaflow_s3::authz::on_bucket(name, bucket_id, async {
+        if template.versioning {
+            e.put_bucket_versioning(
+                name,
+                tentaflow_s3::store::lock::Versioning::Enabled,
+                Some(&principal),
+            )
+            .await?;
+        }
+        e.put_bucket_lifecycle(
             name,
-            tentaflow_s3::store::lock::Versioning::Enabled,
+            Some(app::templates::lifecycle(template)),
             Some(&principal),
-        ))?
-        .map_err(engine_err)?;
-    }
-    block_on(e.put_bucket_lifecycle(
-        name,
-        Some(app::templates::lifecycle(template)),
-        Some(&principal),
-    ))?
+        )
+        .await?;
+        e.put_bucket_tags(name, Some(template.tags.clone()), Some(&principal))
+            .await
+    }))?
     .map_err(engine_err)?;
-    block_on(e.put_bucket_tags(name, Some(template.tags.clone()), Some(&principal)))?
-        .map_err(engine_err)?;
     let quota = match spec.quota_bytes {
         Some(0) => None,
         Some(q) => Some(q),
@@ -1283,15 +1323,15 @@ fn space_setup(
     let row = repo::s3_bucket_set_quota(
         &ctx.state.db,
         instance_id,
-        name,
+        bucket_id,
         quota,
         None,
         Some(spec.project_id.as_deref()),
         Some(user_id(ctx)?),
-        Some(&app::local_node_id()),
+        &app::local_node_id(),
     )
     .map_err(db_err)?
-    .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
+    .ok_or_else(bucket_gone)?;
     if let Some(group) = &spec.group_id {
         for action in ["read", "write"] {
             acl_set(
@@ -1330,9 +1370,12 @@ fn pab_from_wire(p: S3PublicAccessBlock) -> tentaflow_s3::store::security::Publi
     }
 }
 
-fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecurity, ProtocolError> {
+fn bucket_security_of(
+    run: &app::Running,
+    row: &repo::DbS3Bucket,
+) -> Result<S3BucketSecurity, ProtocolError> {
     use tentaflow_s3::store::security::{BucketEncryption, PublicAccessBlock};
-    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
+    let cfg = on_bucket(row, run.engine.bucket_config(&row.bucket))?;
     let instance_blocks =
         tentaflow_s3::Platform::security(run.platform.as_ref()).block_public_access;
     // Plan decision P10: object names, metadata and tags are stored in plain
@@ -1368,12 +1411,12 @@ fn bucket_security_get(
     instance_id: &str,
     bucket: &str,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     Ok(S3Payload::BucketSecurityGetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        security: bucket_security_of(&run, bucket)?,
+        security: bucket_security_of(&run, &row)?,
     })
 }
 
@@ -1394,25 +1437,30 @@ fn bucket_encryption_set(
             ))
         }
     };
-    if mode == "none" {
+    let row = if mode == "none" {
         // Switching SSE-S3 off for a bucket lowers protection below the
         // instance default: the same bar as the instance security settings
         // (audit D11).
         super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+        None
     } else {
-        require_bucket_admin(ctx, instance_id, bucket)?;
-    }
+        Some(require_bucket_admin(ctx, instance_id, bucket)?)
+    };
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let row = match row {
+        Some(row) => row,
+        None => kept_here(ctx, instance_id, bucket)?,
+    };
     let principal = caller_principal(ctx)?;
-    block_on(
+    on_bucket(
+        &row,
         run.engine
             .put_bucket_encryption(bucket, setting, Some(&principal)),
-    )?
-    .map_err(engine_err)?;
+    )?;
     Ok(S3Payload::BucketEncryptionSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        security: bucket_security_of(&run, bucket)?,
+        security: bucket_security_of(&run, &row)?,
     })
 }
 
@@ -1426,16 +1474,17 @@ fn bucket_policy_set(
 ) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let row = kept_here(ctx, instance_id, bucket)?;
     let principal = caller_principal(ctx)?;
-    block_on(
+    on_bucket(
+        &row,
         run.engine
             .put_bucket_policy(bucket, policy, Some(&principal)),
-    )?
-    .map_err(engine_err)?;
+    )?;
     Ok(S3Payload::BucketPolicySetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        security: bucket_security_of(&run, bucket)?,
+        security: bucket_security_of(&run, &row)?,
     })
 }
 
@@ -1445,19 +1494,18 @@ fn bucket_public_access_block_set(
     bucket: &str,
     block: Option<S3PublicAccessBlock>,
 ) -> Result<S3Payload, ProtocolError> {
-    require_bucket_admin(ctx, instance_id, bucket)?;
+    let row = require_bucket_admin(ctx, instance_id, bucket)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let principal = caller_principal(ctx)?;
-    block_on(run.engine.put_public_access_block(
-        bucket,
-        block.map(pab_from_wire),
-        Some(&principal),
-    ))?
-    .map_err(engine_err)?;
+    on_bucket(
+        &row,
+        run.engine
+            .put_public_access_block(bucket, block.map(pab_from_wire), Some(&principal)),
+    )?;
     Ok(S3Payload::BucketPublicAccessBlockSetResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),
-        security: bucket_security_of(&run, bucket)?,
+        security: bucket_security_of(&run, &row)?,
     })
 }
 
@@ -2417,7 +2465,7 @@ fn new_bucket_node(
                 name,
             ))?;
             match place.map_err(engine_err)? {
-                Placement::Node(node) => node,
+                Placement::Node { node, .. } => node,
                 _ => return Ok(None),
             }
         }
@@ -3138,6 +3186,30 @@ mod tests {
                 [inst],
             )
             .unwrap();
+    }
+
+    /// Review S3-8-1-2 B2: the quota and the archive mark of a bucket are
+    /// changed by the node that keeps it. A request that arrives here after
+    /// the name went to another node's bucket changes nothing.
+    #[test]
+    fn a_bucket_of_another_node_is_not_changed_here() {
+        let (state, inst, admin) = instance();
+        their_bucket(&state, &inst);
+        let row = || {
+            repo::s3_bucket_get(&state.db, &inst, "theirs")
+                .unwrap()
+                .unwrap()
+        };
+        let before = row();
+        let ctx = ctx(&state, &admin, true);
+        let limits = S3QuotaLimits {
+            bytes: Some(1),
+            objects: None,
+        };
+        assert!(bucket_quota_set(&ctx, &inst, "theirs", limits, None).is_err());
+        assert_eq!(row(), before, "quota");
+        assert!(bucket_set_archive(&ctx, &inst, "theirs", true).is_err());
+        assert_eq!(row(), before, "archive mark");
     }
 
     /// A host that is gone for good goes with its settings, by an

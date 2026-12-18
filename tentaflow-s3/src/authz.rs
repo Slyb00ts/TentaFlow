@@ -62,13 +62,23 @@ tokio::task_local! {
 /// each had then (`None` = there was none). Between the decision and the
 /// operation a bucket can be deleted and another one made under its name;
 /// the operation must not reach that one.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Decided(Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>>);
 
 impl Decided {
-    /// Runs one request with its own record.
-    pub(crate) async fn scope<T>(f: impl std::future::Future<Output = T>) -> T {
-        DECIDED.scope(Decided::default(), f).await
+    /// The record of a new request. `bucket` (name and id) is the one it is
+    /// for already: the node that took the request resolved the name, or the
+    /// host looked the bucket up itself.
+    pub(crate) fn of(bucket: Option<(&str, &str)>) -> Self {
+        let held = bucket.map(|(name, id)| (name.to_string(), Some(id.to_string())));
+        Self(Arc::new(parking_lot::Mutex::new(
+            held.into_iter().collect(),
+        )))
+    }
+
+    /// Runs one request with this record.
+    pub(crate) async fn scope<T>(self, f: impl std::future::Future<Output = T>) -> T {
+        DECIDED.scope(self, f).await
     }
 
     /// `f` with the record of the current request, for a task of its own.
@@ -114,6 +124,13 @@ impl Decided {
             })
             .unwrap_or(true)
     }
+}
+
+/// Runs a host's own work on one bucket, the one it looked up before: what
+/// `f` does in the engine under `name` reaches the bucket `id` or fails with
+/// `NoSuchBucket`, never a bucket made under that name since.
+pub async fn on_bucket<T>(name: &str, id: &str, f: impl std::future::Future<Output = T>) -> T {
+    Decided::of(Some((name, id))).scope(f).await
 }
 
 /// One question: may the caller run `operation` on `bucket`/`key`.

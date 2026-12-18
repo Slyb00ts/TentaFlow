@@ -65,7 +65,7 @@ use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, Va
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tentaflow_s3::authz::ConnInfo;
-use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, S3Service};
+use tentaflow_s3::forward::{Body, ForwardRequest, Forwarded, HomeNote, S3Service};
 use tentaflow_s3::server::{GuardedService, NotHome, FORWARDED_PER_CLIENT};
 use tentaflow_s3::store::Engine;
 
@@ -176,6 +176,9 @@ struct RequestHead {
     secure: bool,
     request_id: String,
     has_body: bool,
+    /// The bucket the entry took the request for.
+    #[serde(default)]
+    bucket_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -192,6 +195,9 @@ enum Answer {
         headers: Vec<Header>,
         /// Length of the body that follows, when it is known.
         length: Option<u64>,
+        /// The bucket a CreateBucket made.
+        #[serde(default)]
+        made: Option<String>,
     },
     /// The bucket is kept elsewhere; nothing of the body was read.
     NotHome {
@@ -620,6 +626,7 @@ async fn pass_on(
         secure: request.conn.secure,
         request_id: request.request_id.clone(),
         has_body,
+        bucket_id: request.bucket_id.clone(),
     });
     // Also a connection without room for one more stream or byte is a home
     // that does not answer.
@@ -661,6 +668,7 @@ async fn pass_on(
             status,
             headers,
             length,
+            made,
         } => {
             let mut resp = http::Response::new(match length {
                 Some(0) => Body::empty(),
@@ -668,6 +676,7 @@ async fn pass_on(
             });
             *resp.status_mut() = http::StatusCode::from_u16(status)?;
             *resp.headers_mut() = headers_in(headers)?;
+            resp.extensions_mut().insert(HomeNote { made });
             Ok(Forwarded::Response(resp))
         }
         Answer::NotHome { home } => Ok(Forwarded::NotHome {
@@ -998,6 +1007,7 @@ async fn serve_request(
         req,
         &head.request_id,
         peer.to_string(),
+        head.bucket_id,
     );
     let gone = send.stream.stopped();
     let answer = tokio::select! {
@@ -1016,11 +1026,13 @@ async fn serve_request(
             return Ok(());
         }
     };
-    let (parts, mut body) = resp.into_parts();
+    let (mut parts, mut body) = resp.into_parts();
+    let note = parts.extensions.remove::<HomeNote>().unwrap_or_default();
     send.head(&Answer::Response {
         status: parts.status.as_u16(),
         headers: headers_out(&parts.headers),
         length: HttpBody::size_hint(&body).exact(),
+        made: note.made,
     })
     .await?;
     tokio::select! {
@@ -1203,6 +1215,7 @@ mod tests {
                     secure: true,
                 },
                 request_id: "0123456789ABCDEF".into(),
+                bucket_id: None,
             };
             match pass_on(&c, INSTANCE, request, LIMITS).await {
                 Ok(Forwarded::Response(r)) => Ok(r),
@@ -1296,6 +1309,7 @@ mod tests {
                         status: 200,
                         headers: Vec::new(),
                         length: Some(0),
+                        made: None,
                     };
                     let wanted = tokio::sync::Notify::new();
                     let work = async {
@@ -1350,6 +1364,7 @@ mod tests {
                     },
                     conn: ConnInfo::default(),
                     request_id: "0123456789ABCDEF".into(),
+                    bucket_id: None,
                 };
                 let asked = Instant::now();
                 let answer = pass_on(&from, INSTANCE, request, limits).await;

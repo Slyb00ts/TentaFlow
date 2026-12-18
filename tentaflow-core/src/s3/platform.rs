@@ -41,7 +41,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3KeyScope;
 use tentaflow_s3::forward::{
-    is_create_bucket, is_delete_bucket, path_bucket, ForwardRequest, Forwarded, Placement,
+    is_create_bucket, is_delete_bucket, path_bucket, ForwardRequest, Forwarded, HomeNote, Placement,
 };
 use tentaflow_s3::platform::OutboxEntry;
 use tentaflow_s3::store::lock::BucketConfig;
@@ -139,12 +139,15 @@ struct SecurityView {
     revoked: Option<Arc<HashMap<String, i64>>>,
 }
 
+/// The node that keeps a bucket and the bucket's id, when it is known here.
+type Kept = (String, Option<String>);
+
 /// Where the buckets of other nodes are and who the instance's hosts are.
 struct ClusterView {
     generation: u64,
     loaded: Instant,
-    /// Home node of every bucket not kept here.
-    elsewhere: HashMap<String, String>,
+    /// Home node and id of every bucket not kept here, by name.
+    elsewhere: HashMap<String, (String, String)>,
     /// The hosts, this node included when it is one.
     hosts: BTreeSet<String>,
 }
@@ -188,7 +191,7 @@ pub struct CorePlatform {
     security_view: Mutex<Option<SecurityView>>,
     cluster_view: Mutex<Option<Arc<ClusterView>>>,
     /// Buckets made on another node through this one: the node and when.
-    made_there: Mutex<HashMap<String, (String, Instant)>>,
+    made_there: Mutex<HashMap<String, (Kept, Instant)>>,
     space: Mutex<HashMap<String, (u64, Instant)>>,
 }
 
@@ -335,15 +338,15 @@ impl CorePlatform {
 
     /// The node a bucket was just made on through this one, until its
     /// registration is here.
-    fn made_there(&self, bucket: &str) -> anyhow::Result<Option<String>> {
-        let node = {
+    fn made_there(&self, bucket: &str) -> anyhow::Result<Option<Kept>> {
+        let kept = {
             let mut made = self.made_there.lock();
             if made.is_empty() {
                 return Ok(None);
             }
             made.retain(|_, (_, at)| at.elapsed() < MADE_THERE);
             match made.get(bucket) {
-                Some((node, _)) => node.clone(),
+                Some((kept, _)) => kept.clone(),
                 None => return Ok(None),
             }
         };
@@ -352,8 +355,8 @@ impl CorePlatform {
         // registration may have arrived since the view was read.
         let known = blocking(|| repo::s3_bucket_get(&self.db, &self.instance_id, bucket))?;
         Ok(match known {
-            None => Some(node),
-            Some(b) => (b.home_node != self.node_id).then_some(b.home_node),
+            None => Some(kept),
+            Some(b) => (b.home_node != self.node_id).then_some((b.home_node, Some(b.bucket_id))),
         })
     }
 
@@ -1410,15 +1413,18 @@ impl Platform for CorePlatform {
 
     async fn placement(&self, bucket: &str) -> tentaflow_s3::Result<Placement> {
         let view = self.cluster_view().map_err(internal)?;
-        let home = match view.elsewhere.get(bucket) {
-            Some(home) => home.clone(),
+        let (home, bucket_id) = match view.elsewhere.get(bucket) {
+            Some((home, id)) => (home.clone(), Some(id.clone())),
             None => match self.made_there(bucket).map_err(internal)? {
-                Some(node) => node,
+                Some(kept) => kept,
                 None => return Ok(Placement::Here),
             },
         };
         Ok(if view.hosts.contains(&home) {
-            Placement::Node(home)
+            Placement::Node {
+                node: home,
+                bucket_id,
+            }
         } else {
             Placement::Unavailable(format!(
                 "The bucket is kept on node {home}, which is no host of this instance now."
@@ -1439,7 +1445,10 @@ impl Platform for CorePlatform {
             .into_iter()
             .max_by(|(a, free_a), (b, free_b)| free_a.cmp(free_b).then_with(|| b.cmp(a)));
         Ok(match most {
-            Some((node, _)) if node != self.node_id => Placement::Node(node),
+            Some((node, _)) if node != self.node_id => Placement::Node {
+                node,
+                bucket_id: None,
+            },
             _ => Placement::Here,
         })
     }
@@ -1458,9 +1467,13 @@ impl Platform for CorePlatform {
         if let (Some(bucket), Forwarded::Response(r)) = (changed, &done) {
             if r.status().is_success() {
                 if made {
+                    let id = r
+                        .extensions()
+                        .get::<HomeNote>()
+                        .and_then(|n| n.made.clone());
                     self.made_there
                         .lock()
-                        .insert(bucket.clone(), (node.to_string(), Instant::now()));
+                        .insert(bucket.clone(), ((node.to_string(), id), Instant::now()));
                 }
                 self.settled(&bucket, made).await;
             }
@@ -1639,7 +1652,7 @@ impl Platform for CorePlatform {
 
     async fn bucket_updated(
         &self,
-        bucket: &str,
+        bucket: &BucketRecord,
         config: &BucketConfig,
         principal: Option<&Principal>,
     ) -> tentaflow_s3::Result<()> {
@@ -1648,14 +1661,16 @@ impl Platform for CorePlatform {
             repo::s3_bucket_update_settings(
                 &self.db,
                 &self.instance_id,
-                bucket,
+                &bucket.bucket_id,
                 &settings,
                 principal_user(principal),
-                Some(&self.node_id),
+                &self.node_id,
             )
         })
-        .map_err(internal)?;
-        Ok(())
+        .map_err(internal)?
+        // Deleted, or moved to another node, while the change ran.
+        .map(|_| ())
+        .ok_or(tentaflow_s3::Error::NoSuchBucket)
     }
 }
 

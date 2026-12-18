@@ -1183,19 +1183,21 @@ pub fn s3_bucket_list(pool: &DbPool, instance_id: &str) -> Result<Vec<DbS3Bucket
     Ok(rows)
 }
 
-/// Home node of every bucket of the instance that `node` does not keep.
+/// Home node and id of every bucket of the instance that `node` does not
+/// keep, by name.
 pub fn s3_buckets_elsewhere(
     pool: &DbPool,
     instance_id: &str,
     node: &str,
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, (String, String)>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(
-        "SELECT bucket, home_node FROM s3_buckets WHERE instance_id = ?1 AND home_node <> ?2",
+        "SELECT bucket, home_node, bucket_id FROM s3_buckets \
+         WHERE instance_id = ?1 AND home_node <> ?2",
     )?;
     let rows = stmt
         .query_map(rusqlite::params![instance_id, node], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+            Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
@@ -1733,27 +1735,43 @@ pub struct BucketSettings {
     pub sse_default: String,
 }
 
-/// Mirrors changed bucket settings with audit `s3.bucket.update`. `None`
-/// when there is no such bucket.
+/// The registration of the bucket `node` keeps under this id, for a change of
+/// it; `None` when there is none, or another node keeps the bucket. Never
+/// looked up by name: while a change runs the name can go to another bucket
+/// (review S3-8-1-2 B2), and an entry written here under that bucket's id
+/// would be newer than the delete its own node sends.
+fn kept_here_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    bucket_id: &str,
+    node: &str,
+) -> Result<Option<(Held, DbS3Bucket)>> {
+    Ok(registration_tx(tx, bucket_id)?
+        .filter(|(_, row)| row.instance_id == instance_id && row.home_node == node))
+}
+
+/// Stores a changed registration where it is kept, with the name or among
+/// those waiting for it, and tells the other nodes.
+fn change_put_tx(tx: &rusqlite::Transaction<'_>, held: Held, row: &DbS3Bucket) -> Result<()> {
+    match held {
+        Held::Name => s3_bucket_upsert_tx(tx, row)?,
+        Held::Contender => contender_put_tx(tx, row)?,
+    }
+    capture_bucket_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)
+}
+
+/// Mirrors changed settings of a bucket `node` keeps, with audit
+/// `s3.bucket.update`. `None` when it keeps no such bucket (any more).
 pub fn s3_bucket_update_settings(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
+    bucket_id: &str,
     settings: &BucketSettings,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<Option<DbS3Bucket>> {
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(None);
         };
         let mirrored = |r: &DbS3Bucket| BucketSettings {
@@ -1779,16 +1797,16 @@ pub fn s3_bucket_update_settings(
         row.sse_default = settings.sse_default.clone();
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.update",
-            Some(&format!("s3_bucket:{bucket}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
             Some(
                 &serde_json::json!({
+                    "bucket_id": row.bucket_id,
                     "versioning": row.versioning,
                     "object_lock": row.object_lock_enabled,
                     "default_retention": row.default_retention_json,
@@ -1801,7 +1819,7 @@ pub fn s3_bucket_update_settings(
                 .to_string(),
             ),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(Some(row))
     })?;
@@ -1811,32 +1829,24 @@ pub fn s3_bucket_update_settings(
     Ok(out)
 }
 
-/// Sets a bucket's own quota and the project it counts toward (S3-5), with
-/// audit `s3.bucket.quota`. `None` when there is no such bucket.
+/// Sets the own quota of a bucket `node` keeps and the project it counts
+/// toward (S3-5), with audit `s3.bucket.quota`. `None` when it keeps no such
+/// bucket (any more).
 #[allow(clippy::too_many_arguments)]
 pub fn s3_bucket_set_quota(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
+    bucket_id: &str,
     quota_bytes: Option<u64>,
     quota_objects: Option<u64>,
     // `None` keeps the bucket's project, `Some(None)` clears it.
     project_id: Option<Option<&str>>,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<Option<DbS3Bucket>> {
     let to_i64 = |v: Option<u64>| v.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(None);
         };
         let new = (
@@ -1853,16 +1863,16 @@ pub fn s3_bucket_set_quota(
         (row.quota_bytes, row.quota_objects, row.project_id) = new;
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.quota",
-            Some(&format!("s3_bucket:{bucket}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
             Some(
                 &serde_json::json!({
+                    "bucket_id": row.bucket_id,
                     "quota_bytes": row.quota_bytes,
                     "quota_objects": row.quota_objects,
                     "project_id": row.project_id,
@@ -1870,7 +1880,7 @@ pub fn s3_bucket_set_quota(
                 .to_string(),
             ),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(Some(row))
     })?;
@@ -1889,27 +1899,19 @@ pub enum ArchiveSet {
     DefaultIsCompliance,
 }
 
-/// Sets or clears `compliance_archive`, with audit `s3.bucket.archive`.
-/// Versions already under COMPLIANCE keep it; only new ones are refused.
+/// Sets or clears `compliance_archive` of a bucket `node` keeps, with audit
+/// `s3.bucket.archive`. Versions already under COMPLIANCE keep it; only new
+/// ones are refused.
 pub fn s3_bucket_set_archive(
     pool: &DbPool,
     instance_id: &str,
-    bucket: &str,
+    bucket_id: &str,
     archive: bool,
     actor_user_id: Option<&str>,
-    node_id: Option<&str>,
+    node: &str,
 ) -> Result<ArchiveSet> {
     let out = with_writer_tx(pool, |tx| {
-        let Some(mut row) = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
-                ),
-                rusqlite::params![instance_id, bucket],
-                map_bucket_row,
-            )
-            .optional()?
-        else {
+        let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(ArchiveSet::NoSuchBucket);
         };
         if row.compliance_archive == archive {
@@ -1926,17 +1928,19 @@ pub fn s3_bucket_set_archive(
         row.compliance_archive = archive;
         row.generation += 1;
         row.updated_at = now_ms();
-        s3_bucket_upsert_tx(tx, &row)?;
-        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        change_put_tx(tx, held, &row)?;
         log_audit_tx(
             tx,
             actor_user_id,
             Some(instance_id),
             "s3.bucket.archive",
-            Some(&format!("s3_bucket:{bucket}")),
-            Some(&format!("compliance_archive={archive}")),
+            Some(&format!("s3_bucket:{}", row.bucket)),
+            Some(&format!(
+                "compliance_archive={archive} bucket_id={}",
+                row.bucket_id
+            )),
             None,
-            node_id,
+            Some(node),
         )?;
         Ok(ArchiveSet::Done(row))
     })?;

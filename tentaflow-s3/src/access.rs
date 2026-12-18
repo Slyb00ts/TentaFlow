@@ -47,9 +47,10 @@ pub(crate) struct SlotData {
     pub session_issued: Option<String>,
 }
 
-/// A request whose bucket another node keeps, with no answer from there. It
-/// runs here through the signature check only, with its body left out, and
-/// never reaches an operation ([`PlatformAccess`]).
+/// A request this node does not serve after all, mostly one whose bucket
+/// another node keeps, with no answer from there. It runs here through the
+/// signature check only, with its body left out, and never reaches an
+/// operation ([`PlatformAccess`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unserved {
     /// The node cannot be reached, or gave no answer.
@@ -57,6 +58,8 @@ pub(crate) enum Unserved {
     /// Too many requests of this client are in flight there, or the node
     /// has no room for one more.
     SlowDown,
+    /// The name belongs to another bucket than the one it was taken for.
+    Replaced,
 }
 
 impl Unserved {
@@ -76,6 +79,10 @@ impl Unserved {
             Self::SlowDown => s3s::S3Error::with_message(
                 s3s::S3ErrorCode::SlowDown,
                 "Too many requests in flight; please retry.",
+            ),
+            Self::Replaced => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::OperationAborted,
+                "The bucket of this name was replaced by another one; please retry.",
             ),
         }
     }

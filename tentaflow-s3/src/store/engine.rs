@@ -583,7 +583,9 @@ impl Engine {
             return Err(e);
         }
         if let Some(c) = &lock_config {
-            self.platform.bucket_updated(name, c, Some(owner)).await?;
+            self.platform
+                .bucket_updated(&record, c, Some(owner))
+                .await?;
         }
         let before = self.buckets.lock().insert(
             name.to_string(),
@@ -998,11 +1000,7 @@ impl Engine {
         // start sends them again.
         match h.settings().await {
             Ok(cfg) => {
-                if let Err(e) = self
-                    .platform
-                    .bucket_updated(&stored.name, &cfg, principal)
-                    .await
-                {
+                if let Err(e) = self.platform.bucket_updated(&stored, &cfg, principal).await {
                     tracing::warn!(bucket = %stored.name, "s3: settings of a registered bucket not sent: {e}");
                 }
             }
@@ -1370,7 +1368,7 @@ impl Engine {
         let cfg = cfg?;
         self.deliver_audit_logged(&h).await;
         self.platform
-            .bucket_updated(bucket, &cfg, principal)
+            .bucket_updated(&h.record, &cfg, principal)
             .await?;
         Ok(cfg)
     }
@@ -1969,7 +1967,7 @@ impl Engine {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
         if p.lock.wants_compliance() {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         let enc = self.new_data_key(&h, &p.sse).await?;
         let seal = enc
@@ -2094,11 +2092,13 @@ impl Engine {
     /// Plan decision P4: COMPLIANCE retention only in a bucket the host marked
     /// as an archive without personal data. Asked fresh from the platform, not
     /// from the cached handle, so a cleared mark takes effect at once.
-    async fn require_compliance_archive(&self, bucket: &str) -> Result<()> {
+    async fn require_compliance_archive(&self, h: &BucketHandle) -> Result<()> {
+        // The mark of this bucket, not of one that has its name by now.
         let rec = self
             .platform
-            .get_bucket(bucket)
+            .get_bucket(&h.record.name)
             .await?
+            .filter(|r| r.bucket_id == h.record.bucket_id)
             .ok_or(Error::NoSuchBucket)?;
         if rec.compliance_archive {
             return Ok(());
@@ -2695,7 +2695,7 @@ impl Engine {
         h.settings_changed();
         let cfg = cfg?;
         self.platform
-            .bucket_updated(bucket, &cfg, principal)
+            .bucket_updated(&h.record, &cfg, principal)
             .await?;
         Ok(cfg)
     }
@@ -2717,7 +2717,8 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
         if default.is_some_and(|d| d.mode == LockMode::Compliance) {
-            self.require_compliance_archive(bucket).await?;
+            let h = self.bucket(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         self.change_config(bucket, ConfigChange::ObjectLock(default), principal)
             .await
@@ -2787,7 +2788,7 @@ impl Engine {
     ) -> Result<String> {
         let h = self.bucket(bucket).await?;
         if retention.is_some_and(|r| r.mode == LockMode::Compliance) {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         // As in `delete_one`: only an audited bypass reaches the writer.
         let audited = if bypass {
@@ -2957,7 +2958,7 @@ impl Engine {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
         if lock.wants_compliance() {
-            self.require_compliance_archive(bucket).await?;
+            self.require_compliance_archive(&h).await?;
         }
         if !lock.is_empty() && !h.db.config().await?.object_lock {
             return Err(Error::InvalidRequest(
@@ -3222,7 +3223,7 @@ impl Engine {
         // P4 again at Complete: the archive mark may be gone since Create.
         if let Some((up, _)) = &upload {
             if up.lock.wants_compliance() {
-                self.require_compliance_archive(bucket).await?;
+                self.require_compliance_archive(&h).await?;
             }
             // SSE-C: only the holder of the upload's key may complete it.
             let customer = up.sse.as_ref().is_some_and(|s| s.mode == SseMode::Customer);
@@ -3444,7 +3445,7 @@ impl Engine {
         }
         let dh = self.bucket(dst_bucket).await?;
         if p.lock.wants_compliance() {
-            self.require_compliance_archive(dst_bucket).await?;
+            self.require_compliance_archive(&dh).await?;
         }
         let (src, body, len) = self
             .open_copy_source(

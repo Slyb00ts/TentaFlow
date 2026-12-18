@@ -20,7 +20,9 @@ use tokio_rustls::TlsAcceptor;
 use crate::access::{AccessSlot, Unserved};
 use crate::authz::{ConnInfo, Decided};
 use crate::error::{Error, Result};
-use crate::forward::{is_create_bucket, path_bucket, ForwardRequest, Forwarded, Placement};
+use crate::forward::{
+    is_create_bucket, path_bucket, ForwardRequest, Forwarded, HomeNote, Placement,
+};
 use crate::platform::{AccessRecord, Platform};
 use crate::relay::{ClientSlots, Relay, RelayedBody};
 use crate::store::cors::CorsRule;
@@ -157,7 +159,7 @@ impl GuardedService {
         }
         let request_id = new_request_id();
         let Some(bucket) = path_bucket(req.uri()) else {
-            return self.serve_here(req, request_id, None).await;
+            return self.serve_here(req, request_id, None, None).await;
         };
         let mut place = self.platform.placement(&bucket).await;
         if matches!(place, Ok(Placement::Here)) && is_create_bucket(req.method(), req.uri()) {
@@ -168,14 +170,17 @@ impl GuardedService {
             };
         }
         if matches!(place, Ok(Placement::Here)) {
-            return self.serve_here(req, request_id, None).await;
+            return self.serve_here(req, request_id, None, None).await;
         }
+        // The bucket this request is for, whatever the name means by the
+        // time it is served (review S3-8-1-2 B3): it may wait for its turn,
+        // and the other node may know better where the bucket is.
+        let wanted = match &place {
+            Ok(Placement::Node { bucket_id, .. }) => bucket_id.clone(),
+            _ => None,
+        };
         // The head alone answers a request the other node does not serve.
-        let mut head = http::Request::new(s3s::Body::empty());
-        *head.method_mut() = req.method().clone();
-        *head.uri_mut() = req.uri().clone();
-        *head.version_mut() = req.version();
-        *head.headers_mut() = req.headers().clone();
+        let head = head_of(&req);
         let mut held = None;
         if let Some(relay) = &self.relay {
             let access_key = credential_key(&req);
@@ -193,13 +198,14 @@ impl GuardedService {
             body,
             conn: self.conn,
             request_id: request_id.clone(),
+            bucket_id: wanted,
         });
         // A node that keeps the bucket no longer names the one that does:
         // asked at most once more.
         for _ in 0..2 {
             let node = match place {
                 Ok(Placement::Here) => break,
-                Ok(Placement::Node(node)) => node,
+                Ok(Placement::Node { node, .. }) => node,
                 Ok(Placement::Unavailable(why)) => {
                     return self
                         .unserved(head, &bucket, request_id, Unserved::Unavailable, &why)
@@ -225,7 +231,10 @@ impl GuardedService {
                 }) => {
                     request = back;
                     place = match home {
-                        Some(h) if h != node => Ok(Placement::Node(h)),
+                        Some(h) if h != node => Ok(Placement::Node {
+                            node: h,
+                            bucket_id: request.bucket_id.clone(),
+                        }),
                         _ => Ok(Placement::Here),
                     };
                 }
@@ -239,18 +248,23 @@ impl GuardedService {
         }
         drop(held);
         let req = http::Request::from_parts(request.parts, request.body);
-        self.serve_here(req, request_id, None).await
+        self.serve_here(req, request_id, None, request.bucket_id)
+            .await
     }
 
     /// Serves a request the node `from` took for a bucket of this one,
     /// exactly as if the client had sent it here: signature, rights, locks,
     /// quotas, access log and audit are this node's, with the caller's
-    /// address.
+    /// address. `bucket_id` is the bucket that node took it for: when the
+    /// name belongs to another one here, the caller is told to try again
+    /// (409 `OperationAborted`). Not `NoSuchBucket`, which clients take for
+    /// final: the name does exist, only the other node has not heard yet.
     pub async fn serve_forwarded(
         self,
         req: http::Request<s3s::Body>,
         request_id: &str,
         from: String,
+        bucket_id: Option<String>,
     ) -> std::result::Result<std::result::Result<HttpResponse, HttpError>, NotHome> {
         if several_authorizations(req.headers()) {
             return Ok(refuse_several_authorizations());
@@ -260,7 +274,7 @@ impl GuardedService {
         };
         let home = match self.platform.placement(&bucket).await {
             Ok(Placement::Here) => None,
-            Ok(Placement::Node(n)) => return Err(NotHome { home: Some(n) }),
+            Ok(Placement::Node { node, .. }) => return Err(NotHome { home: Some(node) }),
             Ok(Placement::Unavailable(_)) => return Err(NotHome { home: None }),
             Err(e) => Some(e),
         };
@@ -275,16 +289,41 @@ impl GuardedService {
                 "We encountered an internal error.",
             ));
         }
-        let known = matches!(self.platform.get_bucket(&bucket).await, Ok(Some(_)));
-        if !known && !is_create_bucket(req.method(), req.uri()) {
+        let known = self.platform.get_bucket(&bucket).await.ok().flatten();
+        let makes = is_create_bucket(req.method(), req.uri());
+        if known.is_none() && !makes {
             return Err(NotHome { home: None });
         }
+        let wanted = bucket_id.filter(|_| !makes);
         let request_id = if is_request_id(request_id) {
             request_id.to_string()
         } else {
             new_request_id()
         };
-        Ok(self.serve_here(req, request_id, Some(from)).await)
+        if let (Some(wanted), Some(known)) = (&wanted, &known) {
+            if *wanted != known.bucket_id {
+                tracing::info!(
+                    bucket,
+                    request_id,
+                    "s3: a request for bucket {wanted} came when {} had its name",
+                    known.bucket_id
+                );
+                let mut head = head_of(&req);
+                head.extensions_mut().insert(Unserved::Replaced);
+                return Ok(self.serve_here(head, request_id, Some(from), None).await);
+            }
+        }
+        let platform = self.platform.clone();
+        let mut answer = self.serve_here(req, request_id, Some(from), wanted).await;
+        if let (true, Ok(resp)) = (makes, &mut answer) {
+            if resp.status().is_success() {
+                let made = platform.get_bucket(&bucket).await.ok().flatten();
+                resp.extensions_mut().insert(HomeNote {
+                    made: made.map(|b| b.bucket_id),
+                });
+            }
+        }
+        Ok(answer)
     }
 
     /// The answer to a request another node should have served and did not.
@@ -301,8 +340,18 @@ impl GuardedService {
     ) -> std::result::Result<HttpResponse, HttpError> {
         tracing::warn!(bucket, request_id, "s3: request not served: {why}");
         head.extensions_mut().insert(answer);
-        self.serve_here(head, request_id, None).await
+        self.serve_here(head, request_id, None, None).await
     }
+}
+
+/// A request without its body, which stays unread.
+fn head_of(req: &http::Request<s3s::Body>) -> http::Request<s3s::Body> {
+    let mut head = http::Request::new(s3s::Body::empty());
+    *head.method_mut() = req.method().clone();
+    *head.uri_mut() = req.uri().clone();
+    *head.version_mut() = req.version();
+    *head.headers_mut() = req.headers().clone();
+    head
 }
 
 /// What the access log keeps of a request's head.
@@ -589,12 +638,14 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
 }
 
 impl GuardedService {
-    /// Serves the request on this node, recorded in its access log.
+    /// Serves the request on this node, recorded in its access log. With
+    /// `bucket_id` only that bucket, from the check of the rights on.
     pub(crate) async fn serve_here(
         self,
         mut req: http::Request<s3s::Body>,
         request_id: String,
         forwarded_by: Option<String>,
+        bucket_id: Option<String>,
     ) -> std::result::Result<HttpResponse, HttpError> {
         if !self.platform.access_admit() {
             return error_response(
@@ -648,7 +699,8 @@ impl GuardedService {
         }
         let origin = header_str(req.headers(), http::header::ORIGIN);
         let method = req.method().as_str().to_string();
-        let resp = match Decided::scope(self.inner.call(req)).await {
+        let decided = Decided::of(bucket.as_deref().zip(bucket_id.as_deref()));
+        let resp = match decided.scope(self.inner.call(req)).await {
             Ok(r) => r,
             Err(e) => {
                 if let Some(rec) = finish.rec.as_mut() {

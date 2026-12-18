@@ -4173,31 +4173,32 @@ async fn a_request_never_reaches_a_bucket_made_after_its_decision() {
         bucket: Some(bucket),
         ..Default::default()
     };
-    Decided::scope(async {
-        authorize(&e, &caller, ask("b")).await.unwrap();
-        authorize(&e, &caller, ask("c")).await.unwrap();
-        // In between, outside this request.
-        let other = {
-            let e = e.clone();
-            tokio::spawn(async move {
-                e.delete_bucket("b").await.unwrap();
-                e.create_bucket("b", &owner(), false).await.unwrap();
-                e.create_bucket("c", &owner(), false).await.unwrap();
-            })
-        };
-        other.await.unwrap();
-        for bucket in ["b", "c"] {
+    Decided::of(None)
+        .scope(async {
+            authorize(&e, &caller, ask("b")).await.unwrap();
+            authorize(&e, &caller, ask("c")).await.unwrap();
+            // In between, outside this request.
+            let other = {
+                let e = e.clone();
+                tokio::spawn(async move {
+                    e.delete_bucket("b").await.unwrap();
+                    e.create_bucket("b", &owner(), false).await.unwrap();
+                    e.create_bucket("c", &owner(), false).await.unwrap();
+                })
+            };
+            other.await.unwrap();
+            for bucket in ["b", "c"] {
+                assert!(matches!(
+                    e.head_bucket(bucket).await,
+                    Err(Error::NoSuchBucket)
+                ));
+            }
             assert!(matches!(
-                e.head_bucket(bucket).await,
+                authorize(&e, &caller, ask("b")).await,
                 Err(Error::NoSuchBucket)
             ));
-        }
-        assert!(matches!(
-            authorize(&e, &caller, ask("b")).await,
-            Err(Error::NoSuchBucket)
-        ));
-    })
-    .await;
+        })
+        .await;
     e.head_bucket("b").await.unwrap();
     e.close();
 }
