@@ -1432,6 +1432,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (
             232,
+            "s3_removed_instances_and_host_announcements",
+            MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
+        ),
+        (
+            233,
             "bus_topic_ack_guarantee",
             MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
         ),
@@ -2718,7 +2723,7 @@ ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
     CHECK(compliance_archive IN (0,1));
 "#;
 
-/// v232 - what a publish to a TentaBus topic needs beyond its `acks` level
+/// v233 - what a publish to a TentaBus topic needs beyond its `acks` level
 /// (owner decision R3, 17.12.2026). `majority`: success only once a majority
 /// of every replica the topic is configured with holds the record, never
 /// fewer because the in-sync set shrank - the default for every topic,
@@ -2747,6 +2752,44 @@ CREATE TABLE IF NOT EXISTS s3_instance_keys (
     retired_at    INTEGER,
     PRIMARY KEY (instance_id, kind, key_id)
 );
+"#;
+
+/// v232 - after the second and third audits of S3-6
+/// (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md, owner decisions P13, P17 and
+/// findings N4, N27, N29). All local, never replicated.
+/// `s3_removed_instances`: an instance removed on this node; its keys stay in
+/// `s3_instance_keys` ("keys of a removed instance") until an administrator of
+/// that organization exports and purges them. `org_trusted` 1: the
+/// organization is the one the instance was installed in, recorded when it
+/// was removed; a row that does not vouch for it stays 0, and only platform
+/// administrators see its keys. `s3_removed_instance_purges`: the removed
+/// instances whose keys an administrator purged; each node sends the list to
+/// its peers, which purge their copies too. `s3_host_announcements`: the
+/// first time this node saw a node announce itself as a host of an instance
+/// (a `__s3_node/<node>` settings row), so the console can warn. The hosts
+/// known before this migration are recorded with `seen_at` 0: they are not
+/// news, and a warning about each of them would bury a real one.
+const S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_removed_instances (
+    instance_id TEXT PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    removed_at  INTEGER NOT NULL,
+    org_trusted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS s3_removed_instance_purges (
+    instance_id TEXT PRIMARY KEY,
+    purged_at   INTEGER NOT NULL,
+    purged_by   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS s3_host_announcements (
+    instance_id TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    seen_at     INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, node_id)
+);
+INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
+    SELECT addon_id, substr(key, 11), 0 FROM addon_config
+    WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
 "#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -16012,6 +16055,88 @@ mod tests {
         );
     }
 
+    /// A database at v225 with S3 data upgrades to the head with it (review
+    /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
+    /// speech rungs 230-231 first: the instance keys stay, a host known
+    /// before v232 becomes an announcement seen at 0, and a removal recorded
+    /// without vouching for its organization reads as untrusted (owner
+    /// decision P17).
+    #[test]
+    fn s3_rows_upgrade_from_v225_with_their_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 225);
+        conn.execute_batch(
+            "INSERT INTO addon_config (addon_id, key, value) VALUES \
+                ('s3-0000aaaa', '__s3_node/node-a', '{}'), ('s3-0000aaaa', 'other', 'x'); \
+             INSERT INTO s3_instance_keys \
+                (instance_id, kind, key_id, encrypted_key, created_at, retired_at) VALUES \
+                ('s3-0000aaaa', 'kek', 'k1', 'sealed-1', 1, NULL), \
+                ('s3-0000aaaa', 'sts', 's1', 'sealed-2', 2, 3);",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let upgraded: Vec<(i64, String)> = conn
+            .prepare("SELECT version, name FROM _migrations WHERE version > 225 ORDER BY version")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            upgraded,
+            vec![
+                (226, "addon_migrations_applied_per_org".into()),
+                (227, "addon_state_per_org".into()),
+                (228, "addon_service_orgs".into()),
+                (229, "bundled_addon_names".into()),
+                (230, "speech_text_rules".into()),
+                (231, "speech_text_rules_sync".into()),
+                (232, "s3_removed_instances_and_host_announcements".into()),
+                (233, "bus_topic_ack_guarantee".into()),
+            ]
+        );
+        conn.execute(
+            "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
+             VALUES ('s3-0000bbbb', 'org-default', 5)",
+            [],
+        )
+        .unwrap();
+        let seen: Vec<(String, String, i64)> = conn
+            .prepare("SELECT instance_id, node_id, seen_at FROM s3_host_announcements")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(seen, vec![("s3-0000aaaa".into(), "node-a".into(), 0)]);
+        let keys: Vec<(String, String, Option<i64>)> = conn
+            .prepare("SELECT key_id, encrypted_key, retired_at FROM s3_instance_keys ORDER BY key_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                ("k1".into(), "sealed-1".into(), None),
+                ("s1".into(), "sealed-2".into(), Some(3)),
+            ]
+        );
+        let removed: (String, i64, i64) = conn
+            .query_row(
+                "SELECT org_id, removed_at, org_trusted FROM s3_removed_instances",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(removed, ("org-default".into(), 5, 0));
+        let purges: i64 = conn
+            .query_row("SELECT COUNT(*) FROM s3_removed_instance_purges", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(purges, 0);
+    }
+
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
@@ -16021,7 +16146,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 232);
+        assert_eq!(head, 233);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16042,7 +16167,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 53);
+        assert_eq!(applied_after_179.len(), 54);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16083,7 +16208,11 @@ mod tests {
         assert_eq!(applied_after_179[49], "bundled_addon_names");
         assert_eq!(applied_after_179[50], "speech_text_rules");
         assert_eq!(applied_after_179[51], "speech_text_rules_sync");
-        assert_eq!(applied_after_179[52], "bus_topic_ack_guarantee");
+        assert_eq!(
+            applied_after_179[52],
+            "s3_removed_instances_and_host_announcements"
+        );
+        assert_eq!(applied_after_179[53], "bus_topic_ack_guarantee");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

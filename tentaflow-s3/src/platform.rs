@@ -32,6 +32,13 @@ pub struct Principal {
     /// temporary access key; `access_key` is then the parent key's.
     #[serde(default)]
     pub session_key: Option<String>,
+    /// `RoleSessionName` of that session (audit entries name it, P11).
+    #[serde(default)]
+    pub session_name: Option<String>,
+    /// The host's organization the caller acts in, when the host has
+    /// several; a new bucket records it.
+    #[serde(default)]
+    pub tenant: Option<String>,
 }
 
 impl Principal {
@@ -43,6 +50,8 @@ impl Principal {
             display_name: "anonymous".to_string(),
             policy_ids: Vec::new(),
             session_key: None,
+            session_name: None,
+            tenant: None,
         }
     }
 
@@ -90,8 +99,17 @@ pub struct SecuritySettings {
     /// STS AssumeRole answers (decision: on by default; sessions never
     /// exceed the parent key's rights).
     pub sts_enabled: bool,
-    /// Longest STS session, seconds (900 ..= 43200).
+    /// Longest STS session, seconds (900 ..= 43200). Applies to sessions
+    /// already issued as well: lowering it ends the older ones.
     pub sts_max_session_secs: u32,
+    /// Sessions issued at or before this instant (ms) are refused: set when
+    /// STS is switched on or off and by "revoke all sessions", so a
+    /// re-enabled STS never revives an old token. Not part of the stored
+    /// settings: the host keeps it apart and only moves it forward (audit
+    /// S3-6-2 N10), so a settings change made from an older copy never
+    /// lowers it.
+    #[serde(skip)]
+    pub sts_not_before_ms: i64,
 }
 
 pub const STS_MIN_SESSION_SECS: u32 = 900;
@@ -103,6 +121,7 @@ impl Default for SecuritySettings {
             block_public_access: true,
             sts_enabled: true,
             sts_max_session_secs: STS_MAX_SESSION_SECS,
+            sts_not_before_ms: 0,
         }
     }
 }
@@ -159,14 +178,20 @@ pub struct BucketRecord {
     /// so it would block erasure under GDPR art. 17).
     #[serde(default)]
     pub compliance_archive: bool,
+    /// The host's organization the bucket belongs to (its creator's), kept
+    /// in the bucket's database so a bucket registered again from the
+    /// volume stays in it.
+    #[serde(default)]
+    pub tenant: Option<String>,
 }
 
 /// A security-relevant change for the host's main audit log (not the access
-/// log): GOVERNANCE bypass, retention and legal hold changes.
-#[derive(Debug, Clone)]
+/// log): GOVERNANCE bypass, retention and legal hold changes. Entries of
+/// bucket changes pass through the bucket's audit outbox (stored as JSON).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
     /// E.g. `s3.lock.bypass`, `s3.retention.change`, `s3.legal_hold.set`.
-    pub action: &'static str,
+    pub action: String,
     pub principal: Option<Principal>,
     pub bucket: String,
     pub key: Option<String>,
@@ -199,6 +224,13 @@ pub struct AccessRecord {
     pub duration_us: u64,
     pub remote_ip: Option<std::net::IpAddr>,
     pub user_agent: Option<String>,
+    /// STS session requests: the parent key the session acts for (the
+    /// record's `access_key` is the session key).
+    pub session_parent: Option<String>,
+    /// `RoleSessionName` of the session.
+    pub session_name: Option<String>,
+    /// AssumeRole: the session key it issued.
+    pub session_issued: Option<String>,
 }
 
 #[async_trait]
@@ -215,6 +247,34 @@ pub trait Platform: Send + Sync + 'static {
     /// `BucketAlreadyExists` when the name is taken.
     async fn create_bucket(&self, record: BucketRecord) -> Result<()>;
     async fn delete_bucket(&self, name: &str) -> Result<()>;
+    /// Registers a bucket found on this node's volume again under its own id
+    /// (restore, owner decision P12) and returns the registration as stored.
+    /// The default registers it like a new bucket. A host that keeps
+    /// registrations of other nodes refuses an id or a name registered
+    /// anywhere (audit S3-6-3 N24, review W15): the bucket may be live on
+    /// another node. `moved_from` names the node the caller confirmed the
+    /// bucket moves from; a host without nodes ignores it.
+    async fn adopt_bucket(
+        &self,
+        record: BucketRecord,
+        _principal: Option<&Principal>,
+        _moved_from: Option<&str>,
+    ) -> Result<BucketRecord> {
+        self.create_bucket(record.clone()).await?;
+        Ok(record)
+    }
+
+    /// Read-only: the refusal [`Platform::adopt_bucket`] would give for
+    /// `record` now, asked before the engine opens the orphan's database
+    /// as a writer, so a refused adoption changes nothing on the volume
+    /// (audit S3-6-4 N35). The adoption decides again. The default refuses
+    /// a name registered here.
+    async fn check_adopt(&self, record: &BucketRecord, _moved_from: Option<&str>) -> Result<()> {
+        if self.get_bucket(&record.name).await?.is_some() {
+            return Err(Error::BucketAlreadyExists);
+        }
+        Ok(())
+    }
 
     /// 32-byte key sealing listing continuation tokens of this instance.
     fn token_key(&self) -> [u8; 32];
@@ -234,7 +294,7 @@ pub trait Platform: Send + Sync + 'static {
     /// unrecorded).
     async fn audit(&self, ev: AuditEvent) -> Result<()> {
         tracing::info!(
-            action = ev.action,
+            action = %ev.action,
             bucket = %ev.bucket,
             key = ev.key.as_deref().unwrap_or("-"),
             version_id = ev.version_id.as_deref().unwrap_or("-"),
@@ -272,6 +332,33 @@ pub trait Platform: Send + Sync + 'static {
     /// administrators only.
     async fn is_policy_admin(&self, _principal: &Principal) -> bool {
         false
+    }
+
+    /// Binds the principals a new bucket policy names (`arn:aws:iam::...`
+    /// forms, the parser checked their syntax; `true` = a Deny names it) to
+    /// the ids `Principal::policy_ids` carry: a `user/` or `group/` name to
+    /// the immutable id of that account or group, so a rename keeps the
+    /// policy's meaning and a name created later inherits nothing (audit
+    /// S3-6-2 N9). A principal this instance does not know is refused with
+    /// `MalformedPolicy`: a Deny naming it would deny nobody, an Allow of a
+    /// login or group would wait for someone to take the name. An Allow of
+    /// an unknown key (random ids, never reused) grants nothing and stays.
+    /// The default binds every name to itself.
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        Ok(principals
+            .iter()
+            .map(|(p, _)| (p.to_string(), p.to_string()))
+            .collect())
+    }
+
+    /// STS sessions of this parent key issued at or before this instant
+    /// (ms) are refused ("revoke the sessions of this key"); 0 = none.
+    /// Instance-wide revocation is [`SecuritySettings::sts_not_before_ms`].
+    async fn sessions_revoked_until(&self, _parent: &str) -> Result<i64> {
+        Ok(0)
     }
 
     /// The KEK with this id, or the current one (`None`; created when the
@@ -318,7 +405,16 @@ pub struct StaticPlatform {
     bucket_quotas: HashMap<String, QuotaLimits>,
     instance_keys: parking_lot::Mutex<StaticKeys>,
     security: RwLock<SecuritySettings>,
+    revoked_sessions: RwLock<HashMap<String, i64>>,
+    audit_fails: std::sync::atomic::AtomicBool,
+    keks_unreadable: std::sync::atomic::AtomicBool,
+    registry_fails: std::sync::atomic::AtomicBool,
+    /// The latest audit entries, newest last (at most [`AUDIT_KEPT`]).
+    audited: parking_lot::Mutex<std::collections::VecDeque<AuditEvent>>,
 }
+
+/// Audit entries a [`StaticPlatform`] keeps for inspection.
+const AUDIT_KEPT: usize = 1000;
 
 /// Instance keys of a [`StaticPlatform`]; the last of each list is current.
 #[derive(Default, Serialize, Deserialize)]
@@ -353,6 +449,8 @@ impl StaticPlatform {
                     display_name: ak.clone(),
                     policy_ids: vec![format!("arn:aws:iam::{ak}:root")],
                     session_key: None,
+                    session_name: None,
+                    tenant: None,
                 };
                 (
                     ak,
@@ -373,8 +471,32 @@ impl StaticPlatform {
             }
             _ => HashMap::new(),
         };
-        let mut token_key = [0u8; 32];
-        getrandom::fill(&mut token_key).map_err(|e| Error::Internal(e.to_string()))?;
+        // Kept next to the registry, so a restart keeps continuation tokens
+        // and the seals of queued audit entries valid.
+        let token_path = registry_path
+            .as_ref()
+            .map(|p| p.with_file_name("token.key"));
+        let stored = token_path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|h| hex::decode(h.trim()).ok())
+            .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
+        let token_key = match stored {
+            Some(k) => k,
+            None => {
+                let mut k = [0u8; 32];
+                getrandom::fill(&mut k).map_err(|e| Error::Internal(e.to_string()))?;
+                if let Some(p) = &token_path {
+                    // The devserver keeps its registry inside a volume the
+                    // engine has not made yet.
+                    if let Some(dir) = p.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    write_atomic(p, hex::encode(k).as_bytes())?;
+                }
+                k
+            }
+        };
         let instance_keys = match registry_path
             .as_ref()
             .map(|p| p.with_file_name("keys.json"))
@@ -392,7 +514,47 @@ impl StaticPlatform {
             bucket_quotas: HashMap::new(),
             instance_keys: parking_lot::Mutex::new(instance_keys),
             security: RwLock::new(SecuritySettings::default()),
+            revoked_sessions: RwLock::new(HashMap::new()),
+            audit_fails: std::sync::atomic::AtomicBool::new(false),
+            keks_unreadable: std::sync::atomic::AtomicBool::new(false),
+            registry_fails: std::sync::atomic::AtomicBool::new(false),
+            audited: Default::default(),
         })
+    }
+
+    /// The audit entries written so far (the latest [`AUDIT_KEPT`]).
+    pub fn audited(&self) -> Vec<AuditEvent> {
+        self.audited.lock().iter().cloned().collect()
+    }
+
+    /// Makes every audit entry fail (tests of "never unrecorded").
+    pub fn fail_audit(&self, on: bool) {
+        self.audit_fails
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Makes every registration change fail (tests of a registry that is
+    /// down or refuses).
+    pub fn fail_registry(&self, on: bool) {
+        self.registry_fails
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn registry_up(&self) -> Result<()> {
+        if self
+            .registry_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Internal("the bucket registry is unavailable".into()));
+        }
+        Ok(())
+    }
+
+    /// Makes every KEK unreadable, as on a node whose key rows do not open
+    /// (tests of "never in plain text").
+    pub fn fail_keks(&self, on: bool) {
+        self.keks_unreadable
+            .store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Instance security settings (development server flags, tests).
@@ -410,6 +572,24 @@ impl StaticPlatform {
         let mut g = self.instance_keys.lock();
         let id = self.new_key(&mut g, true)?;
         Ok(id)
+    }
+
+    /// Makes a new STS key current; sessions of the older ones are refused.
+    pub fn rotate_sts(&self) -> Result<String> {
+        let mut g = self.instance_keys.lock();
+        let id = self.new_key(&mut g, false)?;
+        Ok(id)
+    }
+
+    /// Revokes the STS sessions issued until now: of one parent key, or all
+    /// of them (`None`).
+    pub fn revoke_sessions(&self, parent: Option<&str>, now_ms: i64) {
+        match parent {
+            Some(p) => {
+                self.revoked_sessions.write().insert(p.to_string(), now_ms);
+            }
+            None => self.security.write().sts_not_before_ms = now_ms,
+        }
     }
 
     fn new_key(&self, g: &mut StaticKeys, kek: bool) -> Result<String> {
@@ -522,6 +702,7 @@ impl Platform for StaticPlatform {
     }
 
     async fn create_bucket(&self, mut record: BucketRecord) -> Result<()> {
+        self.registry_up()?;
         record.compliance_archive = self.compliance_archives;
         let mut g = self.buckets.write();
         if let Some(existing) = g.get(&record.name) {
@@ -535,7 +716,33 @@ impl Platform for StaticPlatform {
         self.persist(&g)
     }
 
+    async fn adopt_bucket(
+        &self,
+        mut record: BucketRecord,
+        _principal: Option<&Principal>,
+        _moved_from: Option<&str>,
+    ) -> Result<BucketRecord> {
+        self.registry_up()?;
+        record.compliance_archive = self.compliance_archives;
+        let mut g = self.buckets.write();
+        if g.contains_key(&record.name) || g.values().any(|b| b.bucket_id == record.bucket_id) {
+            return Err(Error::BucketAlreadyExists);
+        }
+        g.insert(record.name.clone(), record.clone());
+        self.persist(&g)?;
+        Ok(record)
+    }
+
+    async fn check_adopt(&self, record: &BucketRecord, _moved_from: Option<&str>) -> Result<()> {
+        let g = self.buckets.read();
+        if g.contains_key(&record.name) || g.values().any(|b| b.bucket_id == record.bucket_id) {
+            return Err(Error::BucketAlreadyExists);
+        }
+        Ok(())
+    }
+
     async fn delete_bucket(&self, name: &str) -> Result<()> {
+        self.registry_up()?;
         let mut g = self.buckets.write();
         if g.remove(name).is_none() {
             return Err(Error::NoSuchBucket);
@@ -574,7 +781,64 @@ impl Platform for StaticPlatform {
         !principal.is_anonymous() && principal.session_key.is_none()
     }
 
+    async fn audit(&self, ev: AuditEvent) -> Result<()> {
+        if self.audit_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Internal("the audit log is unavailable".into()));
+        }
+        tracing::info!(
+            action = %ev.action,
+            bucket = %ev.bucket,
+            key = ev.key.as_deref().unwrap_or("-"),
+            principal = ev.principal.as_ref().map(|p| p.owner_id.as_str()).unwrap_or("-"),
+            details = %ev.details,
+            "s3 audit"
+        );
+        let mut kept = self.audited.lock();
+        if kept.len() == AUDIT_KEPT {
+            kept.pop_front();
+        }
+        kept.push_back(ev);
+        Ok(())
+    }
+
+    /// The callers of this platform are its keys, `arn:aws:iam::<key>:root`;
+    /// their names never change, so each binds to itself.
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut out = std::collections::BTreeMap::new();
+        for (p, deny) in principals {
+            let known = self
+                .keys
+                .values()
+                .any(|k| k.principal.policy_ids.iter().any(|id| id == p));
+            if !known && (*deny || crate::policy::needs_binding(p)) {
+                return Err(Error::MalformedPolicy(format!(
+                    "the policy names {p}, which is not a principal of this instance"
+                )));
+            }
+            out.insert(p.to_string(), p.to_string());
+        }
+        Ok(out)
+    }
+
+    async fn sessions_revoked_until(&self, parent: &str) -> Result<i64> {
+        Ok(self
+            .revoked_sessions
+            .read()
+            .get(parent)
+            .copied()
+            .unwrap_or(0))
+    }
+
     async fn kek(&self, id: Option<&str>) -> Result<InstanceKey> {
+        if self
+            .keks_unreadable
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Internal("the instance KEK does not open".into()));
+        }
         self.instance_key(true, id)
     }
 

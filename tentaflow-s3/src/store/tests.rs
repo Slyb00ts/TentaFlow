@@ -124,8 +124,10 @@ async fn crash_between_rename_and_commit_leaves_only_sweepable_orphans() {
     let new = pattern(20_000, 2);
     failpoints::arm_crash_before_commit();
     assert!(e.put_object("b", "k", body(&new), put(&new)).await.is_err());
-    // A torn upload of another writer: a temporary file that never got renamed.
-    std::fs::write(e.volume().tmp_dir().join("torn"), b"partial").unwrap();
+    // A torn upload of another writer: a temporary file that never got
+    // renamed, under the name `create_tmp` gives.
+    let (torn, _) = e.volume().create_tmp().unwrap();
+    std::fs::write(torn, b"partial").unwrap();
     let data_files = files_under(&e.volume().data_root()).len();
     assert_eq!(data_files, 2, "old object plus the uncommitted one");
     e.close();
@@ -629,11 +631,12 @@ async fn complete_interrupted_by_a_crash_can_be_retried_after_restart() {
     // The process dies after the segments were placed but before the commit.
     let h = e.bucket("b").await.unwrap();
     let (_, parts) = h.db.begin_complete(id.clone(), "k".into()).await.unwrap();
-    let up_dir = e.volume().upload_dir(&h.record.bucket_id, &id);
+    let up_dir = e.volume().upload_dir(&h.record.bucket_id, &id).unwrap();
     let paths: Vec<_> = parts.iter().map(|p| up_dir.join(&p.file_name)).collect();
     let dest = e
         .volume()
-        .data_path(&h.record.bucket_id, "abcdef0123456789", true);
+        .data_path(&h.record.bucket_id, "abcdef0123456789", true)
+        .unwrap();
     e.volume().place_segments(&paths, &dest).await.unwrap();
     drop(h);
     e.close();
@@ -1165,7 +1168,9 @@ async fn quiesce_pauses_writes_and_checkpoints() {
     let e = open(dir.path(), 5 << 20);
     let rec = e.create_bucket("b", &owner(), false).await.unwrap();
     e.create_bucket("cold", &owner(), false).await.unwrap();
-    e.put_object("cold", "k", body(b"c"), put(b"c")).await.unwrap();
+    e.put_object("cold", "k", body(b"c"), put(b"c"))
+        .await
+        .unwrap();
     e.close();
     // After a restart `cold` is not open yet.
     let e = open(dir.path(), 5 << 20);
@@ -1369,6 +1374,28 @@ async fn sse_c_needs_the_customer_key() {
         )
         .await
         .unwrap();
+    // ListParts: the parts' checksums are values of the plaintext, listed
+    // only with the upload's key (W6).
+    let listed = e
+        .list_parts("b", "m", &id, 0, 100, Some(&key))
+        .await
+        .unwrap();
+    assert!(listed.parts[0].checksum_value.is_some());
+    let hidden = e.list_parts("b", "m", &id, 0, 100, None).await.unwrap();
+    assert_eq!(hidden.parts.len(), 1);
+    assert!(hidden.parts.iter().all(|p| p.checksum_value.is_none()));
+    assert!(invalid(
+        e.list_parts(
+            "b",
+            "m",
+            &id,
+            0,
+            100,
+            Some(&CustomerKey::from_bytes([8; 32]))
+        )
+        .await
+        .map(|_| ())
+    ));
     for (k, ok) in [
         (None, false),
         (Some(CustomerKey::from_bytes([8; 32])), false),
@@ -1402,6 +1429,36 @@ async fn sse_c_needs_the_customer_key() {
         try_read(&e, "m", with(Some(key.clone()))).await.unwrap(),
         data
     );
+    // A Complete retried after it succeeded needs the key as well (W6).
+    for (k, ok) in [
+        (None, false),
+        (Some(CustomerKey::from_bytes([8; 32])), false),
+        (Some(key.clone()), true),
+    ] {
+        let r = e
+            .complete_multipart(
+                "b",
+                "m",
+                &id,
+                vec![CompletePart {
+                    part_number: 1,
+                    etag: part.etag.clone(),
+                    checksum: None,
+                }],
+                None,
+                WriteCond::None,
+                CompleteChecks {
+                    sse_c: k,
+                    ..Default::default()
+                },
+            )
+            .await;
+        if ok {
+            assert_eq!(r.unwrap().sse, Some(SseMode::Customer));
+        } else {
+            assert!(invalid(r.map(|_| ())), "retried Complete without the key");
+        }
+    }
     e.close();
 }
 
@@ -1472,11 +1529,14 @@ async fn encrypted_multipart_binds_segments_to_their_parts() {
     assert!(e.scan_consistency().await.unwrap().is_empty());
 
     let head = e.head_object("b", "m", GetParams::default()).await.unwrap();
-    let dir_of = e.volume().data_path(
-        &e.head_bucket("b").await.unwrap().bucket_id,
-        head.record.data_id.as_deref().unwrap(),
-        true,
-    );
+    let dir_of = e
+        .volume()
+        .data_path(
+            &e.head_bucket("b").await.unwrap().bucket_id,
+            head.record.data_id.as_deref().unwrap(),
+            true,
+        )
+        .unwrap();
     let (a, b) = (
         dir_of.join(super::volume::segment_name(0)),
         dir_of.join(super::volume::segment_name(1)),
@@ -1558,8 +1618,10 @@ async fn kek_rotation_rewraps_data_keys_without_touching_data() {
         Some(new.clone())
     );
     assert!(e.uses_kek("b", &old).await.unwrap());
-    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 2);
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), Some(&2));
+    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap().rewrapped, 2);
     assert!(!e.uses_kek("b", &old).await.unwrap());
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), None);
     assert_eq!(
         kek_of(
             &e.head_object("b", "a", GetParams::default())
@@ -1596,6 +1658,2494 @@ async fn kek_rotation_rewraps_data_keys_without_touching_data() {
     .unwrap();
     assert_eq!(read_all(&e, "b", "m").await, p1);
     // A second run finds nothing more to do.
-    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 0);
+    assert_eq!(
+        e.rewrap_bucket("b", &old).await.unwrap(),
+        super::engine::RewrapReport::default()
+    );
     e.close();
+}
+
+/// One data key that does not open (a damaged row) is skipped and counted;
+/// every other one is still moved to the current KEK, every version stays
+/// readable, and a later run (after another rotation) finishes the rest
+/// (D2).
+#[tokio::test]
+async fn rewrap_skips_a_damaged_row_and_moves_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 64 << 10);
+    let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    let mut data = Vec::new();
+    for (i, k) in ["a", "bad", "c", "d"].iter().enumerate() {
+        let d = pattern(10_000 + i, i as u8);
+        e.put_object("b", k, body(&d), put(&d)).await.unwrap();
+        data.push((*k, d));
+    }
+    let old = e
+        .head_object("b", "a", GetParams::default())
+        .await
+        .unwrap()
+        .record
+        .sse
+        .unwrap()
+        .kek_id
+        .unwrap();
+    let db = e.volume().meta_dir().join(format!("{}.db", rec.bucket_id));
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    conn.execute(
+        "UPDATE versions SET sse_wrapped_dek = zeroblob(60) WHERE key = 'bad'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let k1 = platform.rotate_kek().unwrap();
+    let r = e.rewrap_bucket("b", &old).await.unwrap();
+    assert_eq!((r.rewrapped, r.skipped), (3, 1));
+    for (k, d) in &data {
+        if *k != "bad" {
+            assert_eq!(&read_all(&e, "b", k).await, d, "{k}");
+        }
+    }
+    assert!(try_read(&e, "bad", GetParams::default()).await.is_err());
+    // A second rotation: the moved keys go on to the newest KEK, the
+    // damaged row is reported again and nothing else is left behind.
+    platform.rotate_kek().unwrap();
+    assert_eq!(e.rewrap_bucket("b", &k1).await.unwrap().rewrapped, 3);
+    let again = e.rewrap_bucket("b", &old).await.unwrap();
+    assert_eq!((again.rewrapped, again.skipped), (0, 1));
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), Some(&1));
+    for (k, d) in &data {
+        if *k != "bad" {
+            assert_eq!(&read_all(&e, "b", k).await, d, "{k}");
+        }
+    }
+    e.close();
+}
+
+/// The bucket database of `bucket`, opened beside the engine's writer (to
+/// break or inspect what the engine wrote).
+fn raw_db(e: &Engine, bucket_id: &str) -> rusqlite::Connection {
+    let c =
+        rusqlite::Connection::open(e.volume().meta_dir().join(format!("{bucket_id}.db"))).unwrap();
+    c.busy_timeout(Duration::from_secs(5)).unwrap();
+    c
+}
+
+fn outbox_len(e: &Engine, bucket_id: &str) -> i64 {
+    raw_db(e, bucket_id)
+        .query_row("SELECT count(*) FROM audit_outbox", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// Audit S3-6 D12: a change of a bucket's security settings and its audit
+/// entry commit in one transaction of the bucket database. When the entry
+/// cannot be written the change is rolled back with it; when only the
+/// host's audit log is down the entry waits in the outbox and is delivered
+/// later, never lost.
+#[tokio::test]
+async fn security_changes_commit_with_their_audit_entry() {
+    use super::security::{BucketEncryption, PublicAccessBlock};
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let id = e
+        .create_bucket("b", &owner(), false)
+        .await
+        .unwrap()
+        .bucket_id;
+    platform.set_security(crate::platform::SecuritySettings {
+        block_public_access: false,
+        ..Default::default()
+    });
+    let policy = r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let pab = PublicAccessBlock {
+        block_public_acls: true,
+        ..Default::default()
+    };
+
+    // The entry cannot be written: nothing changes.
+    raw_db(&e, &id)
+        .execute_batch("DROP TABLE audit_outbox")
+        .unwrap();
+    assert!(e.put_bucket_policy("b", Some(policy), None).await.is_err());
+    assert!(e
+        .put_public_access_block("b", Some(pab), None)
+        .await
+        .is_err());
+    assert!(e
+        .put_bucket_encryption("b", Some(BucketEncryption::Off), None)
+        .await
+        .is_err());
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    assert!(cfg.policy.is_none(), "unaudited policy stayed");
+    assert!(cfg.public_access_block.is_none(), "unaudited PAB stayed");
+    assert!(cfg.encryption.is_none(), "unaudited opt-out stayed");
+    raw_db(&e, &id)
+        .execute_batch(
+            "CREATE TABLE audit_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, \
+             time_ms INTEGER NOT NULL, event TEXT NOT NULL)",
+        )
+        .unwrap();
+
+    // The host's audit log is down: the changes apply, their entries wait.
+    platform.fail_audit(true);
+    e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+    e.put_public_access_block("b", Some(pab), None)
+        .await
+        .unwrap();
+    assert_eq!(outbox_len(&e, &id), 2);
+    assert!(platform.audited().is_empty());
+    // Back: the next pass delivers them in order, then drops them.
+    platform.fail_audit(false);
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(outbox_len(&e, &id), 0);
+    let actions: Vec<String> = platform.audited().into_iter().map(|a| a.action).collect();
+    assert_eq!(
+        actions,
+        ["s3.bucket.policy", "s3.bucket.public_access_block"]
+    );
+    let first = &platform.audited()[0];
+    assert_eq!(first.details["policy"], policy);
+    assert!(first.details["outbox"].as_str().unwrap().starts_with(&id));
+    e.close();
+}
+
+/// Owner decision P11: a legal hold change commits with its audit entry
+/// (who, the key and session, the version, the state before); when the
+/// entry cannot be written the hold stays as it was.
+#[tokio::test]
+async fn legal_hold_changes_commit_with_their_audit_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let id = e
+        .create_bucket("b", &owner(), true)
+        .await
+        .unwrap()
+        .bucket_id;
+    let data = pattern(100, 7);
+    e.put_object("b", "k", body(&data), put(&data))
+        .await
+        .unwrap();
+    let session = Principal {
+        session_key: Some("TSKEY".into()),
+        session_name: Some("etl-nightly".into()),
+        ..owner()
+    };
+    let vid = e
+        .put_object_legal_hold("b", "k", None, true, Some(&session))
+        .await
+        .unwrap();
+    let ev = platform.audited().pop().unwrap();
+    assert_eq!(ev.action, "s3.legal_hold.set");
+    assert_eq!(ev.version_id.as_deref(), Some(vid.as_str()));
+    assert_eq!(ev.details["access_key"], "ak");
+    assert_eq!(ev.details["session_key"], "TSKEY");
+    assert_eq!(ev.details["session_name"], "etl-nightly");
+    assert_eq!(ev.details["previous"], false);
+    assert_eq!(ev.details["legal_hold"], true);
+
+    raw_db(&e, &id)
+        .execute_batch("DROP TABLE audit_outbox")
+        .unwrap();
+    assert!(e
+        .put_object_legal_hold("b", "k", None, false, Some(&owner()))
+        .await
+        .is_err());
+    assert!(e.get_object_legal_hold("b", "k", None).await.unwrap());
+    assert!(e
+        .put_object_retention(
+            "b",
+            "k",
+            None,
+            Some(Retention {
+                mode: LockMode::Governance,
+                until_ms: now_ms() + DAY_MS,
+            }),
+            false,
+            Some(&owner()),
+        )
+        .await
+        .is_err());
+    assert!(e.get_object_retention("b", "k", None).await.is_err());
+    e.close();
+}
+
+/// Audit S3-6-2 W5: a stored policy the parser no longer accepts (a typo,
+/// a key given twice) keeps failing requests closed, but the administrator
+/// can still replace or remove it; the audit entry keeps the document as
+/// it was stored.
+#[tokio::test]
+async fn a_stored_policy_that_no_longer_parses_can_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = {
+        let (e, _) = open_platform(dir.path(), 5 << 20);
+        let id = e
+            .create_bucket("b", &owner(), false)
+            .await
+            .unwrap()
+            .bucket_id;
+        e.close();
+        id
+    };
+    let good = r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/x/*"}]}"#;
+    for broken in [
+        r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObjekt","Resource":"arn:aws:s3:::b/*"}]}"#,
+        r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*","Effect":"Allow"}]}"#,
+    ] {
+        for replacement in [Some(good), None] {
+            let (e, platform) = open_platform(dir.path(), 5 << 20);
+            raw_db(&e, &id)
+                .execute(
+                    "UPDATE bucket_config SET policy = ?1 WHERE id = 1",
+                    [broken],
+                )
+                .unwrap();
+            // Requests fail closed: the broken Deny is not ignored, and the
+            // bucket is reported (N16).
+            assert!(e.bucket_settings("b").await.is_err());
+            assert_eq!(e.unreadable_settings().await.unwrap().len(), 1);
+            e.put_bucket_policy("b", replacement, None).await.unwrap();
+            let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+            assert_eq!(cfg.policy.as_ref().map(|p| p.text.as_str()), replacement);
+            let ev = platform.audited().pop().unwrap();
+            assert_eq!(ev.details["previous_policy"], broken);
+            e.close();
+        }
+    }
+}
+
+/// A Deny naming a caller the instance does not know would deny nobody:
+/// the policy is refused (W1). StaticPlatform's callers are its keys.
+#[tokio::test]
+async fn deny_naming_an_unknown_principal_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let deny = |who: &str| {
+        format!(
+            r#"{{"Statement":[{{"Effect":"Deny","Principal":{{"AWS":"{who}"}},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}}]}}"#
+        )
+    };
+    e.put_bucket_policy("b", Some(&deny("arn:aws:iam::ak:root")), None)
+        .await
+        .unwrap();
+    for unknown in [
+        "arn:aws:iam::AK:root",
+        "arn:aws:iam::other:root",
+        "arn:aws:iam::ak:user/ann",
+    ] {
+        assert!(
+            matches!(
+                e.put_bucket_policy("b", Some(&deny(unknown)), None).await,
+                Err(Error::MalformedPolicy(_))
+            ),
+            "{unknown}"
+        );
+    }
+    // Audit S3-6-2 N9: an Allow of a login or group nobody has yet would
+    // wait for whoever takes the name; an Allow of an unknown key grants
+    // nothing and stays accepted.
+    let allow = |who: &str| {
+        format!(
+            r#"{{"Statement":[{{"Effect":"Allow","Principal":{{"AWS":"{who}"}},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}}]}}"#
+        )
+    };
+    for unknown in ["arn:aws:iam::ak:user/ann", "arn:aws:iam::ak:group/later"] {
+        assert!(
+            matches!(
+                e.put_bucket_policy("b", Some(&allow(unknown)), None).await,
+                Err(Error::MalformedPolicy(_))
+            ),
+            "{unknown}"
+        );
+    }
+    e.put_bucket_policy("b", Some(&allow("arn:aws:iam::ak:key/AKGONE")), None)
+        .await
+        .unwrap();
+    e.close();
+}
+
+/// Audit S3-6 (missing negative tests): without a readable KEK, a write that
+/// would be SSE-S3 fails and stores nothing - no plain-text fallback - and
+/// an SSE-S3 object is not served; both work again once the KEK opens.
+#[tokio::test]
+async fn an_unreadable_kek_stores_and_serves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 64 << 10);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let data = pattern(100_000, 5);
+    e.put_object("b", "old", body(&data), put(&data))
+        .await
+        .unwrap();
+    let files = files_under(&e.volume().data_root()).len();
+    let stats = e.bucket_stats("b").await.unwrap();
+
+    platform.fail_keks(true);
+    assert!(e
+        .put_object("b", "new", body(&data), put(&data))
+        .await
+        .is_err());
+    assert!(e
+        .create_multipart(
+            "b",
+            "mpu",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
+        .await
+        .is_err());
+    assert!(try_read(&e, "old", GetParams::default()).await.is_err());
+    assert_eq!(files_under(&e.volume().data_root()).len(), files);
+    assert_eq!(e.bucket_stats("b").await.unwrap(), stats);
+    assert!(e
+        .head_object("b", "new", GetParams::default())
+        .await
+        .is_err());
+
+    platform.fail_keks(false);
+    assert_eq!(read_all(&e, "b", "old").await, data);
+    e.put_object("b", "new", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(read_all(&e, "b", "new").await, data);
+    assert!(e.scan_consistency().await.unwrap().is_empty());
+    e.close();
+}
+
+async fn begin_upload(e: &Engine, key: &str) -> String {
+    e.create_multipart(
+        "b",
+        key,
+        ObjectMeta::default(),
+        None,
+        None,
+        Default::default(),
+        Vec::new(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn send_part(e: &Engine, key: &str, id: &str, n: u32, data: &[u8]) -> String {
+    e.upload_part(
+        "b",
+        key,
+        id,
+        n,
+        body(data),
+        Some(data.len() as u64),
+        None,
+        ChecksumRequest::default(),
+    )
+    .await
+    .unwrap()
+    .etag
+}
+
+async fn finish_upload(e: &Engine, key: &str, id: &str, etags: &[String]) {
+    let parts = etags
+        .iter()
+        .enumerate()
+        .map(|(i, etag)| CompletePart {
+            part_number: i as u32 + 1,
+            etag: format!("\"{etag}\""),
+            checksum: None,
+        })
+        .collect();
+    e.complete_multipart(
+        "b",
+        key,
+        id,
+        parts,
+        None,
+        WriteCond::None,
+        CompleteChecks::default(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn etag_of(e: &Engine, key: &str) -> String {
+    e.head_object("b", key, GetParams::default())
+        .await
+        .unwrap()
+        .record
+        .etag
+}
+
+/// The tables, indexes and columns of a database, for comparing schemas.
+fn schema_shape(c: &rusqlite::Connection) -> Vec<String> {
+    let mut out = Vec::new();
+    let rows: Vec<(String, String, String)> = c
+        .prepare(
+            "SELECT type, name, tbl_name FROM sqlite_master \
+             WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    for (kind, name, table) in rows {
+        out.push(format!("{kind} {name} on {table}"));
+        if kind == "table" {
+            let cols: Vec<String> = c
+                .prepare(&format!("PRAGMA table_info({name})"))
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(format!(
+                        "  {} {} notnull={} default={:?} pk={}",
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?
+                    ))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            out.extend(cols);
+        }
+    }
+    out
+}
+
+/// Review W2 of S3-6: a bucket written before S3-6 (schema v4) reads the
+/// same after the migrations to the current schema - a plain object, a multipart object (also a
+/// range across its part boundary), two versions of a key, the statistics -
+/// and an upload begun under v4 completes under v5 and still reads after a
+/// reopen. The data comes from this engine with SSE off (the only data v4
+/// could hold); the database is then brought back to exactly the v4 schema,
+/// which the test checks column by column against a fresh v4 ladder.
+#[tokio::test]
+async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
+    use super::engine::ByteRange;
+    use super::meta::schema;
+    use super::security::BucketEncryption;
+    let dir = tempfile::tempdir().unwrap();
+    let min: u64 = 64 << 10;
+    let p1 = pattern(min as usize, 2);
+    let p2 = pattern(30_000, 3);
+    let multi: Vec<u8> = [p1.as_slice(), p2.as_slice()].concat();
+    let plain = pattern(150_000, 1);
+
+    let (e, _) = open_platform(dir.path(), min);
+    let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_bucket_encryption("b", Some(BucketEncryption::Off), None)
+        .await
+        .unwrap();
+    e.put_object("b", "plain", body(&plain), put(&plain))
+        .await
+        .unwrap();
+    let id = begin_upload(&e, "multi").await;
+    let etags = vec![
+        send_part(&e, "multi", &id, 1, &p1).await,
+        send_part(&e, "multi", &id, 2, &p2).await,
+    ];
+    finish_upload(&e, "multi", &id, &etags).await;
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    for v in [&b"first"[..], b"second"] {
+        e.put_object("b", "v", body(v), put(v)).await.unwrap();
+    }
+    let open_id = begin_upload(&e, "open").await;
+    let open_etag = send_part(&e, "open", &open_id, 1, &p1).await;
+    let before = (
+        etag_of(&e, "plain").await,
+        etag_of(&e, "multi").await,
+        list_all_versions(&e).await,
+        e.bucket_stats("b").await.unwrap(),
+    );
+    let db = e.volume().meta_dir().join(format!("{}.db", rec.bucket_id));
+    e.close();
+    drop(e);
+
+    // Back to the v4 schema, as a node of S3-5 left it.
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(schema::user_version(&c).unwrap(), schema::head());
+        c.execute_batch(
+            "DROP TABLE identity;
+             DROP TABLE audit_outbox;
+             ALTER TABLE bucket_config DROP COLUMN policy_principals;
+             DROP INDEX versions_kek;
+             ALTER TABLE versions DROP COLUMN sse_parts;
+             ALTER TABLE bucket_config DROP COLUMN encryption;
+             ALTER TABLE bucket_config DROP COLUMN policy;
+             ALTER TABLE bucket_config DROP COLUMN public_access_block;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        for step in &schema::MIGRATIONS[..4] {
+            fresh.execute_batch(step).unwrap();
+        }
+        assert_eq!(
+            schema_shape(&c),
+            schema_shape(&fresh),
+            "the database is not shaped as v4"
+        );
+    }
+
+    for round in ["after the migration", "after a reopen"] {
+        let (e, _) = open_platform(dir.path(), min);
+        assert_eq!(read_all(&e, "b", "plain").await, plain, "{round}");
+        assert_eq!(read_all(&e, "b", "multi").await, multi, "{round}");
+        let p = GetParams {
+            range: Some(ByteRange::FromTo(min - 100, Some(min + 99))),
+            ..Default::default()
+        };
+        assert_eq!(
+            try_read(&e, "multi", p).await.unwrap(),
+            &multi[(min - 100) as usize..(min + 100) as usize],
+            "{round}: range across the part boundary"
+        );
+        assert_eq!(etag_of(&e, "plain").await, before.0, "{round}");
+        assert_eq!(etag_of(&e, "multi").await, before.1, "{round}");
+        assert_eq!(read_all(&e, "b", "v").await, b"second", "{round}");
+        let versions: Vec<String> = list_all_versions(&e)
+            .await
+            .into_iter()
+            .filter(|(k, _, _)| k == "v")
+            .map(|(_, v, _)| v)
+            .collect();
+        assert_eq!(versions.len(), 2, "{round}");
+        assert_eq!(
+            read_version(&e, "v", &versions[1]).await.unwrap(),
+            b"first",
+            "{round}"
+        );
+        if round == "after the migration" {
+            assert_eq!(list_all_versions(&e).await, before.2, "{round}");
+            assert_eq!(e.bucket_stats("b").await.unwrap(), before.3, "{round}");
+            // The upload begun under v4 completes under the current schema.
+            send_part(&e, "open", &open_id, 2, &p2).await;
+            let parts = e
+                .list_parts("b", "open", &open_id, 0, 1000, None)
+                .await
+                .unwrap()
+                .parts;
+            assert_eq!(parts.len(), 2, "{round}: parts of the open upload");
+            assert_eq!(parts[0].etag, open_etag);
+            let etags: Vec<String> = parts.iter().map(|p| p.etag.clone()).collect();
+            finish_upload(&e, "open", &open_id, &etags).await;
+            let c = rusqlite::Connection::open(&db).unwrap();
+            assert_eq!(schema::user_version(&c).unwrap(), schema::head());
+        }
+        assert_eq!(read_all(&e, "b", "open").await, multi, "{round}");
+        assert!(e.scan_consistency().await.unwrap().is_empty(), "{round}");
+        e.close();
+    }
+}
+
+/// Sets the modification time of everything under `root` to `age` ago, as
+/// a copy that keeps file times (rsync -a, a snapshot) does.
+fn age_tree(root: &Path, age: Duration) {
+    let t = std::time::SystemTime::now() - age;
+    let times = std::fs::FileTimes::new().set_modified(t).set_accessed(t);
+    for entry in files_and_dirs(root) {
+        std::fs::File::open(&entry)
+            .and_then(|f| f.set_times(times))
+            .unwrap();
+    }
+}
+
+fn files_and_dirs(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![root.to_path_buf()];
+    if root.is_dir() {
+        for e in std::fs::read_dir(root).unwrap().flatten() {
+            out.extend(files_and_dirs(&e.path()));
+        }
+    }
+    out
+}
+
+/// Owner decision P12 (audit S3-6-2 N2, review B1): a volume restored
+/// from a copy, whose buckets the platform does not know, keeps every tree
+/// through the sweeper, also day-old files under legal hold and COMPLIANCE;
+/// the trees are reported, registered again under their own ids and read
+/// back with their locks. A tree this engine deleted (tombstone) is still
+/// removed when a crash interrupted its delete.
+#[tokio::test]
+async fn sweeper_keeps_unknown_buckets_and_they_can_be_registered_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(70_000, 9);
+    let (record, held_vid) = {
+        let e = open(dir.path(), 5 << 20);
+        let record = e.create_bucket("b", &owner(), true).await.unwrap();
+        e.put_object("b", "plain", body(&data), put(&data))
+            .await
+            .unwrap();
+        let held = e
+            .put_object("b", "held", body(&data), locked(&data, None, true))
+            .await
+            .unwrap();
+        e.put_object(
+            "b",
+            "compliance",
+            body(&data),
+            locked(&data, Some(LockMode::Compliance), false),
+        )
+        .await
+        .unwrap();
+        e.close();
+        (record, held.version_id.unwrap())
+    };
+    // The restored node: same volume, a registry without the bucket.
+    std::fs::remove_file(dir.path().join("registry.json")).unwrap();
+    age_tree(&dir.path().join("vol"), Duration::from_secs(48 * 3600));
+    let e = open(dir.path(), 5 << 20);
+    let before = files_under(&dir.path().join("vol/data")).len();
+    let rep = e.sweep(Duration::from_secs(24 * 3600)).await.unwrap();
+    assert_eq!(rep.bucket_trees, 0, "{rep:?}");
+    assert_eq!(rep.unknown_trees, 1, "{rep:?}");
+    let rep = e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!((rep.bucket_trees, rep.unknown_trees), (0, 1), "{rep:?}");
+    assert_eq!(files_under(&dir.path().join("vol/data")).len(), before);
+
+    let orphans = e.orphans().await.unwrap();
+    assert_eq!(orphans.len(), 1);
+    let o = &orphans[0];
+    assert_eq!(o.bucket_id, record.bucket_id);
+    assert!(o.database && o.data);
+    let sum = o.summary.as_ref().unwrap();
+    assert_eq!(
+        sum.record.as_ref(),
+        Some(&record),
+        "the database names its bucket"
+    );
+    assert_eq!((sum.versions, sum.locked), (3, 2));
+    // Locked versions: never removed by hand either.
+    assert!(matches!(
+        e.check_orphan_purge(&record.bucket_id).await,
+        Err(Error::AccessDenied(_))
+    ));
+
+    e.adopt_orphan(record.clone(), None, None).await.unwrap();
+    assert!(e.orphans().await.unwrap().is_empty());
+    for k in ["plain", "held", "compliance"] {
+        assert_eq!(read_all(&e, "b", k).await, data, "{k}");
+    }
+    assert!(e
+        .get_object_legal_hold("b", "held", Some(held_vid))
+        .await
+        .unwrap());
+    assert_eq!(
+        e.get_object_retention("b", "compliance", None)
+            .await
+            .unwrap()
+            .mode,
+        LockMode::Compliance
+    );
+    // A bucket this engine deleted, whose removal a crash interrupted
+    // after the registration went: the committed mark lets the sweeper
+    // finish it.
+    let gone = e.create_bucket("gone", &owner(), false).await.unwrap();
+    e.volume().write_delete_intent(&gone.bucket_id).unwrap();
+    e.platform().delete_bucket("gone").await.unwrap();
+    e.volume().commit_delete(&gone.bucket_id).unwrap();
+    std::fs::create_dir_all(e.volume().bucket_data_dir(&gone.bucket_id).join("aa")).unwrap();
+    e.close();
+    let e = open(dir.path(), 5 << 20);
+    let rep = e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(rep.unknown_trees, 0, "{rep:?}");
+    assert!(rep.bucket_trees >= 2, "{rep:?}");
+    assert!(!e.volume().bucket_data_dir(&gone.bucket_id).exists());
+    assert_eq!(e.volume().delete_mark(&gone.bucket_id).unwrap(), None);
+    assert_eq!(read_all(&e, "b", "held").await, data);
+    e.close();
+}
+
+/// Owner decision P12: an orphan is removed only by an explicit request,
+/// and only when nothing in it is locked and its locks can be read.
+#[tokio::test]
+async fn an_orphan_is_purged_by_hand_only_when_nothing_is_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(1000, 3);
+    let (record, locked) = {
+        let e = open(dir.path(), 5 << 20);
+        let r = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_object("b", "k", body(&data), put(&data))
+            .await
+            .unwrap();
+        let l = e.create_bucket("held", &owner(), true).await.unwrap();
+        e.put_object("held", "k", body(&data), put(&data))
+            .await
+            .unwrap();
+        e.put_object_legal_hold("held", "k", None, true, None)
+            .await
+            .unwrap();
+        e.close();
+        (r, l)
+    };
+    std::fs::remove_file(dir.path().join("registry.json")).unwrap();
+    let e = open(dir.path(), 5 << 20);
+    // A version under legal hold: refused, as its delete would be, and
+    // nothing is removed.
+    assert!(matches!(
+        e.purge_orphan(&locked.bucket_id).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert!(e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", locked.bucket_id))
+        .exists());
+    assert!(e.volume().bucket_data_dir(&locked.bucket_id).exists());
+    // Data files without a database: their locks are unknown.
+    let stray_id = "0123456789abcdef0123456789abcdef";
+    let stray = e.volume().bucket_data_dir(stray_id);
+    std::fs::create_dir_all(&stray).unwrap();
+    std::fs::write(stray.join("x"), b"x").unwrap();
+    assert!(matches!(
+        e.check_orphan_purge(stray_id).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert!(matches!(
+        e.check_orphan_purge("no-such").await,
+        Err(Error::NoSuchBucket)
+    ));
+    let o = e.purge_orphan(&record.bucket_id).await.unwrap();
+    assert_eq!(o.summary.unwrap().versions, 1);
+    assert!(!e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", record.bucket_id))
+        .exists());
+    assert!(!e.volume().bucket_data_dir(&record.bucket_id).exists());
+    let mut left: Vec<String> = e
+        .orphans()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|o| o.bucket_id)
+        .collect();
+    left.sort();
+    let mut want = vec![stray_id.to_string(), locked.bucket_id.clone()];
+    want.sort();
+    assert_eq!(left, want);
+    e.close();
+}
+
+/// A platform whose bucket registrations wait until the test lets them go,
+/// so a test sees the volume while a create is between its database and its
+/// registration. Everything else is the static platform's.
+struct PausedRegistry {
+    inner: StaticPlatform,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Semaphore,
+    /// Registrations wait (`create_bucket`).
+    pause_create: bool,
+    /// The next bucket list waits once it was taken.
+    pause_list: std::sync::atomic::AtomicBool,
+    /// Adoptions are refused as a registry refuses a bucket id another
+    /// instance registered.
+    refuse_adopt: bool,
+    /// A key with no rights of its own: only a bucket policy naming it lets
+    /// it in.
+    needs_policy: Option<&'static str>,
+}
+
+impl PausedRegistry {
+    fn new(pause_create: bool) -> Self {
+        Self {
+            inner: StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap(),
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Semaphore::new(0),
+            pause_create,
+            pause_list: Default::default(),
+            refuse_adopt: false,
+            needs_policy: None,
+        }
+    }
+
+    /// `reader`: a second key of the instance, with rights only through a
+    /// bucket policy (a backup operator's key in audit S3-6-5 N38).
+    fn with_reader(reader: &'static str) -> Self {
+        let keys = [("ak", "sk"), (reader, "sk2")].map(|(k, s)| (k.to_string(), s.to_string()));
+        Self {
+            inner: StaticPlatform::new(keys, None).unwrap(),
+            needs_policy: Some(reader),
+            ..Self::new(false)
+        }
+    }
+
+    fn refused<T>(&self) -> Option<crate::error::Result<T>> {
+        self.refuse_adopt.then(|| {
+            Err(crate::error::Error::AccessDenied(
+                "the bucket id is registered in another instance".into(),
+            ))
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::platform::Platform for PausedRegistry {
+    async fn lookup_key(
+        &self,
+        access_key: &str,
+    ) -> crate::error::Result<Option<crate::platform::KeyEntry>> {
+        self.inner.lookup_key(access_key).await
+    }
+    async fn authorize(&self, req: &crate::platform::AuthzRequest<'_>) -> crate::error::Result<()> {
+        self.inner.authorize(req).await
+    }
+    async fn authorize_grant(
+        &self,
+        req: &crate::platform::AuthzRequest<'_>,
+    ) -> crate::error::Result<crate::platform::Grant> {
+        match req.principal {
+            Some(p) if Some(p.access_key.as_str()) == self.needs_policy => {
+                Ok(crate::platform::Grant::NeedsPolicy)
+            }
+            _ => self.inner.authorize_grant(req).await,
+        }
+    }
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> crate::error::Result<std::collections::BTreeMap<String, String>> {
+        self.inner.bind_principals(principals).await
+    }
+    async fn list_buckets(&self) -> crate::error::Result<Vec<crate::platform::BucketRecord>> {
+        let list = self.inner.list_buckets().await;
+        if self
+            .pause_list
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.entered.notify_one();
+            let _go = self.release.acquire().await.unwrap();
+        }
+        list
+    }
+    async fn get_bucket(
+        &self,
+        name: &str,
+    ) -> crate::error::Result<Option<crate::platform::BucketRecord>> {
+        self.inner.get_bucket(name).await
+    }
+    async fn create_bucket(
+        &self,
+        record: crate::platform::BucketRecord,
+    ) -> crate::error::Result<()> {
+        if self.pause_create {
+            self.entered.notify_one();
+            let _go = self.release.acquire().await.unwrap();
+        }
+        self.inner.create_bucket(record).await
+    }
+    async fn delete_bucket(&self, name: &str) -> crate::error::Result<()> {
+        self.inner.delete_bucket(name).await
+    }
+    async fn check_adopt(
+        &self,
+        record: &crate::platform::BucketRecord,
+        moved_from: Option<&str>,
+    ) -> crate::error::Result<()> {
+        match self.refused() {
+            Some(r) => r,
+            None => self.inner.check_adopt(record, moved_from).await,
+        }
+    }
+    // The registration itself goes through `create_bucket`, as by default,
+    // so it pauses like a create.
+    async fn adopt_bucket(
+        &self,
+        record: crate::platform::BucketRecord,
+        principal: Option<&Principal>,
+        moved_from: Option<&str>,
+    ) -> crate::error::Result<crate::platform::BucketRecord> {
+        let _ = (principal, moved_from);
+        match self.refused() {
+            Some(r) => r,
+            None => {
+                self.create_bucket(record.clone()).await?;
+                Ok(record)
+            }
+        }
+    }
+    fn token_key(&self) -> [u8; 32] {
+        self.inner.token_key()
+    }
+    fn access_admit(&self) -> bool {
+        self.inner.access_admit()
+    }
+    fn record_access(&self, rec: crate::platform::AccessRecord) {
+        self.inner.record_access(rec)
+    }
+    fn max_requests_per_key(&self) -> usize {
+        self.inner.max_requests_per_key()
+    }
+    async fn audit(&self, ev: crate::platform::AuditEvent) -> crate::error::Result<()> {
+        self.inner.audit(ev).await
+    }
+    async fn kek(&self, id: Option<&str>) -> crate::error::Result<crate::platform::InstanceKey> {
+        self.inner.kek(id).await
+    }
+    async fn sts_key(
+        &self,
+        id: Option<&str>,
+    ) -> crate::error::Result<crate::platform::InstanceKey> {
+        self.inner.sts_key(id).await
+    }
+    fn security(&self) -> crate::platform::SecuritySettings {
+        self.inner.security()
+    }
+    async fn quota_scopes(
+        &self,
+        bucket: &str,
+    ) -> crate::error::Result<Vec<super::quota::QuotaScope>> {
+        self.inner.quota_scopes(bucket).await
+    }
+}
+
+/// Review S3-6-2 (restore gate): a bucket being created has its database on
+/// the volume before its registration. The orphans search, a removal by
+/// hand and the sweeper's count wait for the registration instead of taking
+/// the new bucket for an orphan (a removal would have taken its database).
+#[tokio::test]
+async fn a_bucket_being_created_is_never_an_orphan() {
+    let dir = tempfile::tempdir().unwrap();
+    let platform = Arc::new(PausedRegistry::new(true));
+    let e = Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+    let create = tokio::spawn({
+        let e = e.clone();
+        async move { e.create_bucket("b", &owner(), false).await }
+    });
+    platform.entered.notified().await;
+    let ids: Vec<String> = std::fs::read_dir(e.volume().meta_dir())
+        .unwrap()
+        .map(|d| d.unwrap().file_name().to_string_lossy().into_owned())
+        .filter_map(|n| n.strip_suffix(".db").map(str::to_string))
+        .collect();
+    assert_eq!(ids.len(), 1, "the database comes before the registration");
+    let id = ids[0].clone();
+    let orphans = tokio::spawn({
+        let e = e.clone();
+        async move { e.orphans().await }
+    });
+    let purge = tokio::spawn({
+        let (e, id) = (e.clone(), id.clone());
+        async move { e.purge_orphan(&id).await }
+    });
+    let sweep = tokio::spawn({
+        let e = e.clone();
+        async move { e.sweep(Duration::ZERO).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    platform.release.add_permits(1);
+    let record = create.await.unwrap().unwrap();
+    assert_eq!(record.bucket_id, id);
+    assert_eq!(orphans.await.unwrap().unwrap(), vec![]);
+    assert!(matches!(purge.await.unwrap(), Err(Error::NoSuchBucket)));
+    assert_eq!(sweep.await.unwrap().unwrap().unknown_trees, 0);
+    let data = pattern(100, 1);
+    e.put_object("b", "k", body(&data), put(&data))
+        .await
+        .unwrap();
+    e.close();
+}
+
+/// Review S3-6-3 B4: a delete marks the bucket with an intent before it
+/// gives up the registration. The sweeper never removes anything on an
+/// intent alone, and the next open of the still registered bucket removes
+/// the intent before the bucket takes a write.
+#[tokio::test]
+async fn an_intent_mark_of_a_registered_bucket_is_removed_before_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let r = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.close();
+    drop(e);
+    let e = open(dir.path(), 5 << 20);
+    e.volume().write_delete_intent(&r.bucket_id).unwrap();
+    for min_age in [Duration::from_secs(3600), Duration::ZERO] {
+        let rep = e.sweep(min_age).await.unwrap();
+        assert_eq!(rep.bucket_trees, 0, "{rep:?}");
+    }
+    assert!(e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", r.bucket_id))
+        .exists());
+    e.close();
+    drop(e);
+    let e = open(dir.path(), 5 << 20);
+    e.volume().write_delete_intent(&r.bucket_id).unwrap();
+    e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+    assert_eq!(e.volume().delete_mark(&r.bucket_id).unwrap(), None);
+    e.close();
+}
+
+/// Copies a directory tree with its file times (as `cp -a`, rsync -a).
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+/// Review S3-6-3 B4: a DeleteBucket that dies after its mark and before
+/// the registration goes leaves the bucket registered. After the restart
+/// the bucket takes a confirmed write (under legal hold); a copy of the
+/// volume made then, with old file times, restored where the registry
+/// does not know the bucket, keeps that write through the sweeper, is
+/// registered again and reads back.
+#[tokio::test]
+async fn an_interrupted_delete_never_costs_later_writes_on_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = pattern(60_000, 7);
+    let r = {
+        let e = open(dir.path(), 5 << 20);
+        let r = e.create_bucket("b", &owner(), true).await.unwrap();
+        failpoints::arm_crash_after_delete_intent();
+        assert!(e.delete_bucket("b").await.is_err());
+        e.close();
+        r
+    };
+    // Restart: still registered, so it takes writes again.
+    {
+        let e = open(dir.path(), 5 << 20);
+        e.put_object("b", "k", body(&data), locked(&data, None, true))
+            .await
+            .unwrap();
+        e.close();
+    }
+    // A copy of the volume, file times kept and two days old, restored
+    // into a node whose registry does not know the bucket (the instance
+    // keys come along, as an export does).
+    let restored = tempfile::tempdir().unwrap();
+    copy_tree(&dir.path().join("vol"), &restored.path().join("vol"));
+    std::fs::copy(
+        dir.path().join("keys.json"),
+        restored.path().join("keys.json"),
+    )
+    .unwrap();
+    age_tree(&restored.path().join("vol"), Duration::from_secs(48 * 3600));
+    let e = open(restored.path(), 5 << 20);
+    for min_age in [Duration::from_secs(24 * 3600), Duration::ZERO] {
+        let rep = e.sweep(min_age).await.unwrap();
+        assert_eq!((rep.bucket_trees, rep.unknown_trees), (0, 1), "{rep:?}");
+    }
+    let orphans = e.orphans().await.unwrap();
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(orphans[0].bucket_id, r.bucket_id);
+    assert_eq!(orphans[0].summary.as_ref().unwrap().locked, 1);
+    e.adopt_orphan(r.clone(), None, None).await.unwrap();
+    assert_eq!(read_all(&e, "b", "k").await, data);
+    e.close();
+}
+
+/// Review S3-6-3 B4, the uninstall in the same window: the delete dies
+/// after its intent, the registration goes with the instance, and the
+/// volume is taken over by another one. The intent alone removes nothing:
+/// the bucket is reported as an interrupted delete, with its open upload,
+/// and is registered again and used.
+#[tokio::test]
+async fn an_intent_without_a_registration_is_kept_for_an_administrator() {
+    let dir = tempfile::tempdir().unwrap();
+    let part = pattern(5 << 20, 3);
+    let (r, upload_id, etag) = {
+        let e = open(dir.path(), 5 << 20);
+        let r = e.create_bucket("b", &owner(), false).await.unwrap();
+        let upload_id = e
+            .create_multipart(
+                "b",
+                "m",
+                ObjectMeta::default(),
+                None,
+                None,
+                LockRequest::default(),
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+        let etag = e
+            .upload_part(
+                "b",
+                "m",
+                &upload_id,
+                1,
+                body(&part),
+                Some(part.len() as u64),
+                None,
+                ChecksumRequest::default(),
+            )
+            .await
+            .unwrap()
+            .etag;
+        failpoints::arm_crash_after_delete_intent();
+        assert!(e.delete_bucket("b").await.is_err());
+        e.close();
+        (r, upload_id, etag)
+    };
+    // The instance is removed: its registry goes, the volume stays.
+    std::fs::remove_file(dir.path().join("registry.json")).unwrap();
+    age_tree(&dir.path().join("vol"), Duration::from_secs(48 * 3600));
+    let e = open(dir.path(), 5 << 20);
+    let rep = e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!((rep.bucket_trees, rep.unknown_trees), (0, 1), "{rep:?}");
+    let o = e.orphans().await.unwrap().pop().unwrap();
+    assert_eq!(o.bucket_id, r.bucket_id);
+    assert!(o.delete_intent && o.database && o.uploads, "{o:?}");
+    e.adopt_orphan(r.clone(), None, None).await.unwrap();
+    assert_eq!(e.volume().delete_mark(&r.bucket_id).unwrap(), None);
+    let parts = vec![CompletePart {
+        part_number: 1,
+        etag,
+        checksum: None,
+    }];
+    e.complete_multipart(
+        "b",
+        "m",
+        &upload_id,
+        parts,
+        None,
+        WriteCond::None,
+        CompleteChecks::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_all(&e, "b", "m").await, part);
+    e.close();
+}
+
+/// Review S3-6-3 B4: while the intent mark of an interrupted delete cannot
+/// be removed, the bucket takes no write.
+#[cfg(unix)]
+#[tokio::test]
+async fn writes_stop_while_an_intent_mark_cannot_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let e = open(dir.path(), 5 << 20);
+        e.create_bucket("b", &owner(), false).await.unwrap();
+        failpoints::arm_crash_after_delete_intent();
+        assert!(e.delete_bucket("b").await.is_err());
+        e.close();
+    }
+    let e = open(dir.path(), 5 << 20);
+    let tomb = e.volume().tombstone_dir();
+    std::fs::set_permissions(&tomb, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = e.put_object("b", "k", body(b"k"), put(b"k")).await;
+    std::fs::set_permissions(&tomb, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(refused.is_err(), "a write was accepted under a delete mark");
+    e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+    e.close();
+}
+
+/// Owner decision P14 (audit S3-6-2 N5): the volume's identity file is
+/// written on the first start and compared on every later one. A path
+/// without it while the instance keeps buckets there (not mounted, not
+/// unlocked, a changed path), or one naming another instance, is refused
+/// and nothing is written to it; a claim moves a copied volume to another
+/// instance.
+#[tokio::test]
+async fn the_volume_identity_refuses_absent_and_foreign_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let platform = || -> Arc<StaticPlatform> {
+        Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap())
+    };
+    let cfg = |path: &Path, instance: &str, expect: bool| {
+        let mut c = EngineConfig::new(path);
+        c.ids = Some((instance.to_string(), "node-1".to_string()));
+        c.expect_initialized = expect;
+        c
+    };
+    let vol = dir.path().join("vol");
+    let e = Engine::open(cfg(&vol, "s3-a", false), platform()).unwrap();
+    assert_eq!(e.volume().format().instance_id, "s3-a");
+    e.close();
+    drop(e);
+    // The same instance again, with or without buckets on it.
+    Engine::open(cfg(&vol, "s3-a", true), platform())
+        .unwrap()
+        .close();
+    // Another instance's volume.
+    assert!(matches!(
+        Engine::open(cfg(&vol, "s3-b", false), platform()),
+        Err(Error::VolumeIdentity(_))
+    ));
+    // A mount point whose volume is absent: an empty directory, or none.
+    let empty = dir.path().join("mnt");
+    std::fs::create_dir(&empty).unwrap();
+    assert!(matches!(
+        Engine::open(cfg(&empty, "s3-a", true), platform()),
+        Err(Error::VolumeIdentity(_))
+    ));
+    assert_eq!(
+        std::fs::read_dir(&empty).unwrap().count(),
+        0,
+        "nothing written"
+    );
+    let missing = dir.path().join("not-mounted");
+    assert!(matches!(
+        Engine::open(cfg(&missing, "s3-a", true), platform()),
+        Err(Error::VolumeIdentity(_))
+    ));
+    assert!(!missing.exists(), "nothing created");
+    // An identity that cannot be read is not a missing one.
+    let garbled = dir.path().join("garbled");
+    std::fs::create_dir_all(garbled.join(".tfs3")).unwrap();
+    std::fs::write(garbled.join(".tfs3/format.json"), b"{").unwrap();
+    assert!(matches!(
+        Engine::open(cfg(&garbled, "s3-a", false), platform()),
+        Err(Error::VolumeIdentity(_))
+    ));
+    // Restore into another instance: claimed, then it opens there.
+    assert!(super::volume::claim(&vol, "s3-x", ("s3-b".into(), "node-2".into())).is_err());
+    super::volume::claim(&vol, "s3-a", ("s3-b".into(), "node-2".into())).unwrap();
+    let e = Engine::open(cfg(&vol, "s3-b", true), platform()).unwrap();
+    assert_eq!(e.volume().format().instance_id, "s3-b");
+    e.close();
+    assert!(matches!(
+        Engine::open(cfg(&vol, "s3-a", true), platform()),
+        Err(Error::VolumeIdentity(_))
+    ));
+}
+
+/// Makes an orphan of every bucket on the volume: the registry forgets them.
+fn forget_registry(dir: &Path) {
+    std::fs::remove_file(dir.join("registry.json")).unwrap();
+}
+
+fn summary_of(e: &Engine, bucket_id: &str) -> super::meta::DbSummary {
+    super::meta::summarize(
+        &e.volume().meta_dir().join(format!("{bucket_id}.db")),
+        now_ms(),
+    )
+    .unwrap()
+}
+
+/// Audit S3-6-3 N21: a bucket database names data files, uploads and part
+/// files only in the shapes this engine writes. A copied-in database whose
+/// rows point outside the volume is refused on every path: nothing is read
+/// from there, nothing removed.
+#[tokio::test]
+async fn a_database_cannot_name_a_file_outside_the_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, b"node master key").unwrap();
+    std::fs::create_dir_all(dir.path().join("keep")).unwrap();
+    e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+    let conn = raw_db(&e, &b.bucket_id);
+    // `data/<b>/../"//"/..//<secret>` resolves to the secret's absolute
+    // path when the id is sliced into a path unchecked.
+    let crafted = format!("..//{}", secret.to_string_lossy().trim_start_matches('/'));
+    conn.execute(
+        "UPDATE versions SET data_id = ?1, size = 15, segments = NULL, sse_mode = NULL, \
+         sse_wrapped_dek = NULL, sse_kek_id = NULL, sse_c_key_hmac = NULL, sse_parts = NULL, \
+         checksum_alg = NULL, checksum_type = NULL, checksum_value = NULL WHERE key = 'k'",
+        [&crafted],
+    )
+    .unwrap();
+    conn.execute("UPDATE current SET size = 15 WHERE key = 'k'", [])
+        .unwrap();
+    assert!(e.get_object("b", "k", GetParams::default()).await.is_err());
+    assert!(e.head_object("b", "k", GetParams::default()).await.is_err());
+    // Removing the row never removes the file it names.
+    let _ = e.lifecycle_delete("b", "k", None).await;
+
+    let up = e
+        .create_multipart(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            LockRequest::default(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let part = pattern(1000, 1);
+    e.upload_part(
+        "b",
+        "m",
+        &up,
+        1,
+        body(&part),
+        Some(part.len() as u64),
+        None,
+        ChecksumRequest::default(),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE parts SET tmp_path = ?1",
+        [secret.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    assert!(e.list_parts("b", "m", &up, 0, 1000, None).await.is_err());
+    conn.execute("UPDATE parts SET tmp_path = '../../../../keep'", [])
+        .unwrap();
+    assert!(e.abort_multipart("b", "m", &up).await.is_err());
+    // An upload id from a request never becomes a path either.
+    assert!(matches!(
+        e.abort_multipart("b", "m", "../../../../keep").await,
+        Err(Error::NoSuchUpload)
+    ));
+    assert_eq!(std::fs::read(&secret).unwrap(), b"node master key");
+    assert!(dir.path().join("keep").is_dir());
+    // The orphan of such a database is neither registered nor removed.
+    e.close();
+    drop(e);
+    forget_registry(dir.path());
+    let e = open(dir.path(), 5 << 20);
+    let o = e.orphans().await.unwrap().pop().unwrap();
+    assert!(o.summary.as_ref().unwrap().invalid_paths >= 1, "{o:?}");
+    assert!(matches!(
+        e.adopt_orphan(b.clone(), None, None).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert!(matches!(
+        e.purge_orphan(&b.bucket_id).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert_eq!(std::fs::read(&secret).unwrap(), b"node master key");
+    e.close();
+}
+
+/// Audit S3-6-3 N21: symbolic links in a bucket's trees (its database, a
+/// data level) are never followed: the orphan is reported with them and
+/// neither registered nor removed, and the file they point to is untouched.
+#[cfg(unix)]
+#[tokio::test]
+async fn symbolic_links_in_an_orphan_refuse_adoption_and_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (b, c) = {
+        let e = open(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        let c = e.create_bucket("c", &owner(), false).await.unwrap();
+        e.put_object("c", "k", body(b"k"), put(b"k")).await.unwrap();
+        e.close();
+        (b, c)
+    };
+    forget_registry(dir.path());
+    let vol = dir.path().join("vol");
+    // b's database is a link to a database outside the volume.
+    let outside = dir.path().join("other.db");
+    let db = vol.join(format!(".tfs3/meta/{}.db", b.bucket_id));
+    std::fs::rename(&db, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &db).unwrap();
+    // c's data tree holds a level that links elsewhere.
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("xx")).unwrap();
+    std::fs::write(elsewhere.join("xx/victim"), b"v").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, vol.join("data").join(&c.bucket_id).join("zz")).unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let all = e.orphans().await.unwrap();
+    let ob = all.iter().find(|o| o.bucket_id == b.bucket_id).unwrap();
+    assert!(!ob.symlinks.is_empty(), "{ob:?}");
+    for r in [b.clone(), c.clone()] {
+        assert!(
+            matches!(
+                e.adopt_orphan(r.clone(), None, None).await,
+                Err(Error::AccessDenied(_))
+            ),
+            "{}",
+            r.name
+        );
+        assert!(matches!(
+            e.purge_orphan(&r.bucket_id).await,
+            Err(Error::AccessDenied(_))
+        ));
+    }
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert!(outside.is_file());
+    assert_eq!(std::fs::read(elsewhere.join("xx/victim")).unwrap(), b"v");
+    // A registered bucket's sweep never descends into a linked level.
+    let d = e.create_bucket("d", &owner(), false).await.unwrap();
+    std::fs::create_dir_all(vol.join("data").join(&d.bucket_id)).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, vol.join("data").join(&d.bucket_id).join("yy")).unwrap();
+    age_tree(&elsewhere, Duration::from_secs(48 * 3600));
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(std::fs::read(elsewhere.join("xx/victim")).unwrap(), b"v");
+    e.close();
+}
+
+/// Audit S3-6-3 N21: a database that cannot be summarized (here one that
+/// lost a column) is not registered even though SQLite opens it.
+#[tokio::test]
+async fn an_orphan_whose_database_reports_an_error_is_not_adopted() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let e = open(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let c = rusqlite::Connection::open(
+        dir.path()
+            .join("vol/.tfs3/meta")
+            .join(format!("{}.db", b.bucket_id)),
+    )
+    .unwrap();
+    c.execute_batch("ALTER TABLE versions DROP COLUMN legal_hold")
+        .unwrap();
+    drop(c);
+    let e = open(dir.path(), 5 << 20);
+    let o = e.orphans().await.unwrap().pop().unwrap();
+    assert!(o.error.is_some(), "{o:?}");
+    assert!(matches!(
+        e.adopt_orphan(b, None, None).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert!(e.list_buckets().await.unwrap().is_empty());
+    e.close();
+}
+
+/// Review S3-6-3 W14: an orphan whose lock columns do not form a valid
+/// lock (the data of `unreadable_lock_metadata_refuses_removal`) is not
+/// removed by hand, as no delete would remove the version.
+#[tokio::test]
+async fn an_orphan_with_unreadable_lock_metadata_is_not_purged() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let e = open(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), true).await.unwrap();
+        e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+        raw_db(&e, &b.bucket_id)
+            .execute(
+                "UPDATE versions SET lock_mode = 'governance', lock_until_ms = 1 WHERE key = 'k'",
+                [],
+            )
+            .unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let e = open(dir.path(), 5 << 20);
+    let sum = summary_of(&e, &b.bucket_id);
+    assert_eq!((sum.locked, sum.unreadable_locks), (0, 1));
+    assert!(matches!(
+        e.purge_orphan(&b.bucket_id).await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert!(e.volume().bucket_data_dir(&b.bucket_id).exists());
+    e.close();
+}
+
+/// Review S3-6-3 W14: a removal by hand whose database cannot be unlinked
+/// reports the failure, keeps its committed mark, and the sweeper
+/// finishes it once the directory is writable again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_purge_that_cannot_unlink_the_database_reports_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let e = open(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let e = open(dir.path(), 5 << 20);
+    let meta = e.volume().meta_dir();
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let r = e.purge_orphan(&b.bucket_id).await;
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        r.is_err(),
+        "a purge that left its database reported success"
+    );
+    assert_eq!(
+        e.volume().delete_mark(&b.bucket_id).unwrap(),
+        Some(super::volume::DeleteMark::Committed)
+    );
+    let rep = e.sweep(Duration::ZERO).await.unwrap();
+    assert!(rep.bucket_trees >= 2, "{rep:?}");
+    assert!(!meta.join(format!("{}.db", b.bucket_id)).exists());
+    assert!(!e.volume().bucket_data_dir(&b.bucket_id).exists());
+    assert!(e.orphans().await.unwrap().is_empty());
+    e.close();
+}
+
+/// Review S3-6-3 W13: a bucket whose audit entries still wait for the
+/// audit log is not deleted (its database would take them along); once
+/// they are delivered, the delete goes through.
+#[tokio::test]
+async fn a_bucket_with_undelivered_audit_entries_is_not_deleted() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    platform.fail_audit(true);
+    e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+        .await
+        .unwrap();
+    assert!(e.delete_bucket("b").await.is_err());
+    assert_eq!(outbox_len(&e, &b.bucket_id), 1);
+    assert!(e.head_bucket("b").await.is_ok());
+    e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+    e.delete_object("b", "k", None, false, None).await.unwrap();
+    platform.fail_audit(false);
+    e.delete_bucket("b").await.unwrap();
+    assert!(platform
+        .audited()
+        .iter()
+        .any(|a| a.action == "s3.bucket.public_access_block"));
+    e.close();
+}
+
+/// Audit S3-6-3 N25, N30, review W15: an adopted database's waiting audit
+/// entries were written wherever the volume was: they reach the log
+/// marked untrusted. The policy and Public Access Block it brings are
+/// reported, and public access is blocked in full before the bucket is
+/// registered. A registration the platform refuses leaves the database's
+/// own record as it was. Audit S3-6-4 N34: the policy it brings never takes
+/// effect: it is removed, its text kept in the audit log for review.
+#[tokio::test]
+async fn an_adopted_bucket_brings_untrusted_audit_and_no_public_access() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let policy = r#"{"Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let b = {
+        let (e, platform) = open_platform(dir.path(), 5 << 20);
+        platform.set_security(crate::platform::SecuritySettings {
+            block_public_access: false,
+            ..Default::default()
+        });
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+        platform.fail_audit(true);
+        e.put_public_access_block(
+            "b",
+            Some(PublicAccessBlock {
+                block_public_acls: true,
+                ..Default::default()
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let o = e.orphans().await.unwrap().pop().unwrap();
+    let sum = o.summary.clone().unwrap();
+    assert_eq!(sum.audit_pending, 1);
+    assert_eq!(sum.policy.as_ref().unwrap().1, policy.len());
+    assert!(sum.public_access_block.is_some());
+
+    // The registry refuses: the database still names its old registration.
+    platform.fail_registry(true);
+    let renamed = crate::platform::BucketRecord {
+        name: "c".into(),
+        owner_id: "someone-else".into(),
+        ..b.clone()
+    };
+    assert!(e.adopt_orphan(renamed.clone(), None, None).await.is_err());
+    assert_eq!(summary_of(&e, &b.bucket_id).record.as_ref(), Some(&b));
+    platform.fail_registry(false);
+
+    let stored = e.adopt_orphan(renamed, None, None).await.unwrap();
+    assert_eq!(stored.name, "c");
+    assert_eq!(summary_of(&e, &b.bucket_id).record.as_ref(), Some(&stored));
+    let audited = platform.audited();
+    let untrusted: Vec<_> = audited
+        .iter()
+        .filter(|a| a.action == "s3.volume.untrusted_audit_entry")
+        .collect();
+    assert_eq!(untrusted.len(), 1, "{audited:?}");
+    assert_eq!(untrusted[0].details["untrusted"], true);
+    assert_eq!(
+        untrusted[0].details["entry"]["action"],
+        "s3.bucket.public_access_block"
+    );
+    assert!(audited
+        .iter()
+        .all(|a| a.action != "s3.bucket.public_access_block"));
+    assert!(audited
+        .iter()
+        .any(|a| a.action == "s3.volume.adopt.public_access_block"));
+    let cfg = e.bucket_settings("c").await.unwrap().unwrap();
+    assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
+    assert!(cfg.policy.is_none());
+    let set_aside: Vec<_> = audited
+        .iter()
+        .filter(|a| a.action == "s3.volume.adopt.policy_set_aside")
+        .collect();
+    assert_eq!(set_aside.len(), 1, "{audited:?}");
+    assert_eq!(set_aside[0].details["previous_policy"], policy);
+    assert_eq!(set_aside[0].details["policy_len"], policy.len());
+    assert_eq!(outbox_len(&e, &b.bucket_id), 0);
+    e.close();
+}
+
+/// Audit S3-6-4 N35: the platform is asked before the orphan's database is
+/// opened as a writer. A registration it refuses (here a bucket id another
+/// instance registered) leaves the database byte for byte as it was, its
+/// waiting audit entries and its policy included.
+#[tokio::test]
+async fn a_refused_adoption_leaves_the_database_untouched() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let (e, platform) = open_platform(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        platform.fail_audit(true);
+        e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+            .await
+            .unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let platform = Arc::new(PausedRegistry {
+        refuse_adopt: true,
+        ..PausedRegistry::new(false)
+    });
+    let e = Engine::open(EngineConfig::new(dir.path().join("vol")), platform).unwrap();
+    let db = e.volume().meta_dir().join(format!("{}.db", b.bucket_id));
+    let before = std::fs::read(&db).unwrap();
+    let err = e.adopt_orphan(b.clone(), None, None).await.unwrap_err();
+    assert!(err.to_string().contains("another instance"), "{err}");
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+    assert_eq!(summary_of(&e, &b.bucket_id).audit_pending, 1);
+    e.close();
+}
+
+/// Whether `who` may GET `bucket/key`, as the request's own authorization
+/// decides (own rights, bucket policy, Public Access Block).
+async fn may_get(e: &Engine, who: &Principal, bucket: &str, key: &str) -> crate::error::Result<()> {
+    let caller = crate::authz::Caller {
+        principal: Some(who.clone()),
+        session_policy: None,
+        conn: Default::default(),
+    };
+    let q = crate::authz::Question {
+        operation: "GetObject",
+        bucket: Some(bucket),
+        key: Some(key),
+        ..Default::default()
+    };
+    crate::authz::authorize(e, &caller, q).await
+}
+
+/// Audit S3-6-5 N38: an orphan's database comes from outside this node and
+/// its schema is not trusted to keep what the adoption changes. A copy
+/// whose policy lets one key read (a backup operator's key without rights
+/// of its own on the bucket) and which puts the policy back when it is
+/// cleared, by a trigger (also one spelled with a comment and mixed case)
+/// or by a view in the place of `bucket_config`, is refused before anything
+/// is written
+/// to it: no registration, no audit entry saying the policy went. The same
+/// copy with the schema this engine makes is adopted, the policy's text is
+/// in the audit log, and that key no longer reads the SSE-S3 object.
+#[tokio::test]
+async fn an_orphan_whose_schema_could_keep_its_policy_is_not_adopted() {
+    use crate::platform::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let platform = Arc::new(PausedRegistry::with_reader("kx"));
+    let reader = platform.lookup_key("kx").await.unwrap().unwrap().principal;
+    let policy = r#"{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::kx:root"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let secret = pattern(10_000, 7);
+    let b = {
+        let e = Engine::open(EngineConfig::new(&vol), platform.clone()).unwrap();
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_object("b", "k", body(&secret), put(&secret))
+            .await
+            .unwrap();
+        assert!(matches!(
+            may_get(&e, &reader, "b", "k").await,
+            Err(Error::AccessDenied(_))
+        ));
+        e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+        may_get(&e, &reader, "b", "k").await.unwrap();
+        e.close();
+        b
+    };
+    platform.delete_bucket("b").await.unwrap();
+    let db = vol
+        .join(".tfs3")
+        .join("meta")
+        .join(format!("{}.db", b.bucket_id));
+    let raw = |sql: &str| {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap()
+    };
+    // A write clearing the policy, rolled back: does the policy stay?
+    let keeps_policy = || {
+        let mut c = rusqlite::Connection::open(&db).unwrap();
+        let tx = c.transaction().unwrap();
+        tx.execute("UPDATE bucket_config SET policy = NULL WHERE id = 1", [])
+            .unwrap();
+        tx.query_row("SELECT policy FROM bucket_config WHERE id = 1", [], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .unwrap()
+        .is_some()
+    };
+    let keeper = "CREATE TRIGGER keep_policy AFTER UPDATE OF policy ON bucket_config \
+                  WHEN NEW.policy IS NULL BEGIN UPDATE bucket_config SET policy = OLD.policy, \
+                  policy_principals = OLD.policy_principals WHERE id = 1; END;";
+    // The same trigger as a file from elsewhere may spell it: SQLite reads
+    // the statement text, so a comment and mixed case still make a trigger.
+    let disguised = format!(
+        "{keeper} PRAGMA writable_schema = ON; UPDATE sqlite_master \
+         SET sql = 'create /* kept */ TrIgGeR' || substr(sql, 15) WHERE name = 'keep_policy'; \
+         PRAGMA writable_schema = OFF;"
+    );
+    let crafted = [
+        (keeper.to_string(), "DROP TRIGGER keep_policy;", true),
+        (disguised, "DROP TRIGGER keep_policy;", true),
+        (
+            "ALTER TABLE bucket_config RENAME TO config_rows; \
+             CREATE VIEW bucket_config AS SELECT * FROM config_rows;"
+                .to_string(),
+            "DROP VIEW bucket_config; ALTER TABLE config_rows RENAME TO bucket_config;",
+            false,
+        ),
+    ];
+    let e = Engine::open(EngineConfig::new(&vol), platform.clone()).unwrap();
+    for (make, undo, trigger) in crafted {
+        raw(&make);
+        if trigger {
+            assert!(keeps_policy(), "{make}");
+        }
+        if make.contains("writable_schema") {
+            let sql: String = rusqlite::Connection::open(&db)
+                .unwrap()
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE name = 'keep_policy'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(
+                sql.starts_with("create /* kept */ TrIgGeR keep_policy"),
+                "{sql}"
+            );
+        }
+        let before = std::fs::read(&db).unwrap();
+        let err = e.adopt_orphan(b.clone(), None, None).await.unwrap_err();
+        assert!(err.to_string().contains("never creates"), "{make}: {err}");
+        assert_eq!(std::fs::read(&db).unwrap(), before, "{make}");
+        assert!(platform.get_bucket("b").await.unwrap().is_none(), "{make}");
+        raw(undo);
+        assert!(!keeps_policy(), "{undo}");
+    }
+    assert!(platform
+        .inner
+        .audited()
+        .iter()
+        .all(|a| a.action != "s3.volume.adopt.policy_set_aside"));
+
+    let stored = e.adopt_orphan(b.clone(), None, None).await.unwrap();
+    assert_eq!(stored.name, "b");
+    let set_aside: Vec<_> = platform
+        .inner
+        .audited()
+        .into_iter()
+        .filter(|a| a.action == "s3.volume.adopt.policy_set_aside")
+        .collect();
+    assert_eq!(set_aside.len(), 1);
+    assert_eq!(set_aside[0].details["previous_policy"], policy);
+    assert!(e
+        .bucket_settings("b")
+        .await
+        .unwrap()
+        .unwrap()
+        .policy
+        .is_none());
+    assert!(matches!(
+        may_get(&e, &reader, "b", "k").await,
+        Err(Error::AccessDenied(_))
+    ));
+    assert_eq!(read_all(&e, "b", "k").await, secret);
+    e.close();
+}
+
+/// Audit S3-6-5 N38: a plain table can keep a value as well. A copied-in
+/// `bucket_config` whose column skips a write of NULL (`NOT NULL ON
+/// CONFLICT IGNORE`, no trigger) keeps the policy the adoption removes, or
+/// its old Public Access Block. Each change is read back in its own
+/// transaction, and both again before the registration: the adoption is
+/// refused, the bucket is not registered, and no audit entry records a
+/// change that did not happen. With the schema this engine makes, the
+/// same database is adopted.
+#[tokio::test]
+async fn an_adoption_registers_only_what_the_database_kept() {
+    use super::security::PublicAccessBlock;
+    use crate::platform::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let policy = r#"{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::ak:root"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let b = {
+        let (e, _) = open_platform(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let db = dir
+        .path()
+        .join("vol/.tfs3/meta")
+        .join(format!("{}.db", b.bucket_id));
+    // `bucket_config` made again, `ignored` (if any) skipping writes of
+    // NULL; `then` runs on the new table.
+    let rebuild = |ignored: Option<&str>, then: &str| {
+        let def = [
+            "id INTEGER PRIMARY KEY CHECK (id = 1)",
+            "versioning TEXT NOT NULL DEFAULT 'off'",
+            "object_lock INTEGER NOT NULL DEFAULT 0",
+            "default_retention TEXT",
+            "tags BLOB",
+            "lifecycle TEXT",
+            "cors TEXT",
+            "events TEXT",
+            "encryption TEXT",
+            "policy TEXT",
+            "public_access_block TEXT",
+            "policy_principals TEXT",
+        ]
+        .map(|d| match ignored {
+            Some(c) if d.split(' ').next() == Some(c) => format!("{d} NOT NULL ON CONFLICT IGNORE"),
+            _ => d.to_string(),
+        })
+        .join(", ");
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(&format!(
+                "BEGIN; CREATE TABLE config_rows ({def}); \
+                 INSERT INTO config_rows SELECT * FROM bucket_config; DROP TABLE bucket_config; \
+                 ALTER TABLE config_rows RENAME TO bucket_config; {then} COMMIT;"
+            ))
+            .unwrap();
+    };
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let audited = |action: &str| platform.audited().iter().any(|a| a.action == action);
+
+    rebuild(Some("policy"), "");
+    let err = e.adopt_orphan(b.clone(), None, None).await.unwrap_err();
+    assert!(err.to_string().contains("new policy"), "{err}");
+    assert!(platform.get_bucket("b").await.unwrap().is_none());
+    assert!(!audited("s3.volume.adopt.policy_set_aside"));
+    assert!(summary_of(&e, &b.bucket_id).policy.is_some());
+
+    // No policy, and a column the Public Access Block's write clears.
+    rebuild(
+        Some("policy_principals"),
+        "UPDATE bucket_config SET policy = NULL, policy_principals = '{}', \
+         public_access_block = NULL;",
+    );
+    let err = e.adopt_orphan(b.clone(), None, None).await.unwrap_err();
+    assert!(err.to_string().contains("public_access_block"), "{err}");
+    assert!(platform.get_bucket("b").await.unwrap().is_none());
+    assert!(!audited("s3.volume.adopt.public_access_block"));
+
+    rebuild(None, "");
+    e.adopt_orphan(b.clone(), None, None).await.unwrap();
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    assert_eq!(cfg.public_access_block, Some(PublicAccessBlock::ALL));
+    assert!(audited("s3.volume.adopt.public_access_block"));
+    e.close();
+}
+
+/// Review S3-6-3 W13, audit N25: a removal by hand delivers the waiting
+/// audit entries of the orphan (marked untrusted) first, and is refused
+/// while the log does not take them.
+#[tokio::test]
+async fn a_purge_delivers_the_orphans_audit_entries_first() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let b = {
+        let (e, platform) = open_platform(dir.path(), 5 << 20);
+        let b = e.create_bucket("b", &owner(), false).await.unwrap();
+        platform.fail_audit(true);
+        e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+            .await
+            .unwrap();
+        e.close();
+        b
+    };
+    forget_registry(dir.path());
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    platform.fail_audit(true);
+    assert!(e.purge_orphan(&b.bucket_id).await.is_err());
+    assert!(e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db", b.bucket_id))
+        .exists());
+    platform.fail_audit(false);
+    e.purge_orphan(&b.bucket_id).await.unwrap();
+    let a = platform.audited().pop().unwrap();
+    assert_eq!(a.action, "s3.volume.untrusted_audit_entry");
+    assert_eq!(
+        a.details["entry"]["action"],
+        "s3.bucket.public_access_block"
+    );
+    e.close();
+}
+
+/// Review S3-6-3 D5: entries that are not bucket trees (a `.DS_Store`, a
+/// stray file) are reported apart, with their paths, and left alone.
+#[tokio::test]
+async fn foreign_entries_on_the_volume_are_reported_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let vol = e.volume().root().to_path_buf();
+    std::fs::write(vol.join("data/.DS_Store"), b"x").unwrap();
+    std::fs::write(vol.join(".tfs3/meta/notes.txt"), b"x").unwrap();
+    let scan = e.scan_volume().await.unwrap();
+    assert!(scan.orphans.is_empty(), "{scan:?}");
+    assert_eq!(
+        scan.foreign,
+        vec![
+            ".tfs3/meta/notes.txt".to_string(),
+            "data/.DS_Store".to_string()
+        ]
+    );
+    let rep = e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(rep.unknown_trees, 0);
+    assert!(vol.join("data/.DS_Store").exists());
+    e.close();
+}
+
+/// Review S3-6-3 D6: listing the orphans with what their databases hold
+/// reads each database without the `trees` lock, so a slow database (here
+/// one another process holds locked) does not stop the creation, deletion
+/// or removal of buckets, nor a quiesce, while the listing runs; an orphan
+/// removed meanwhile is not reported.
+#[tokio::test]
+async fn a_slow_orphan_listing_holds_no_other_bucket_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (slow, other) = {
+        let e = open(dir.path(), 5 << 20);
+        let s = e.create_bucket("slow", &owner(), false).await.unwrap();
+        let o = e.create_bucket("other", &owner(), false).await.unwrap();
+        e.close();
+        (s, o)
+    };
+    forget_registry(dir.path());
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("gone", &owner(), false).await.unwrap();
+    let hold = raw_db(&e, &slow.bucket_id);
+    let mode: String = hold
+        .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    hold.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let listing = tokio::spawn({
+        let e = e.clone();
+        async move { e.scan_volume().await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    e.create_bucket("new", &owner(), false).await.unwrap();
+    e.delete_bucket("gone").await.unwrap();
+    e.purge_orphan(&other.bucket_id).await.unwrap();
+    drop(e.quiesce(Duration::from_secs(1)).await.unwrap());
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "bucket work waited {took:?}");
+    assert!(!listing.is_finished(), "the slow database was not read");
+    hold.execute_batch("ROLLBACK").unwrap();
+    drop(hold);
+    let scan = listing.await.unwrap().unwrap();
+    let ids: Vec<&str> = scan.orphans.iter().map(|o| o.bucket_id.as_str()).collect();
+    assert_eq!(ids, vec![slow.bucket_id.as_str()], "{scan:?}");
+    let o = &scan.orphans[0];
+    assert!(o.error.is_none(), "{o:?}");
+    assert_eq!(
+        o.summary.as_ref().unwrap().record.as_ref().unwrap().name,
+        "slow"
+    );
+    let meta = e.volume().meta_dir();
+    for sfx in ["", "-wal", "-shm"] {
+        assert!(!meta.join(format!("{}.db{sfx}", other.bucket_id)).exists());
+    }
+    e.close();
+}
+
+/// The devserver keeps its registry inside the volume and builds its
+/// platform before the engine makes the volume: the platform's token key
+/// (it seals queued audit entries, audit S3-6-3 N25) is written there all
+/// the same, and read back unchanged after a restart.
+#[tokio::test]
+async fn a_registry_inside_a_volume_not_made_yet_keeps_its_token_key() {
+    use crate::platform::Platform;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let platform = || {
+        Arc::new(
+            StaticPlatform::new(
+                [("ak".to_string(), "sk".to_string())],
+                Some(vol.join(".tfs3").join("registry.json")),
+            )
+            .unwrap(),
+        )
+    };
+    let p = platform();
+    let key = p.token_key();
+    let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    e.close();
+    let p = platform();
+    assert_eq!(p.token_key(), key);
+    let e = Engine::open(EngineConfig::new(&vol), p).unwrap();
+    assert_eq!(e.list_buckets().await.unwrap().len(), 1);
+    e.close();
+}
+
+/// Review S3-6-3 W16, audit N22: a volume is held by one engine at a time,
+/// under any path that leads to it, and a claim is refused while an engine
+/// holds it.
+#[cfg(unix)]
+#[tokio::test]
+async fn one_engine_at_a_time_holds_a_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let platform = || -> Arc<StaticPlatform> {
+        Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap())
+    };
+    let cfg = |path: &Path, instance: &str| {
+        let mut c = EngineConfig::new(path);
+        c.ids = Some((instance.to_string(), "node-1".to_string()));
+        c
+    };
+    let vol = dir.path().join("vol");
+    let alias = dir.path().join("alias");
+    let a = Engine::open(cfg(&vol, "s3-a"), platform()).unwrap();
+    std::os::unix::fs::symlink(&vol, &alias).unwrap();
+    for p in [&vol, &alias] {
+        assert!(matches!(
+            Engine::open(cfg(p, "s3-a"), platform()),
+            Err(Error::VolumeIdentity(_))
+        ));
+    }
+    assert!(super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).is_err());
+    assert_eq!(
+        super::volume::identity(&vol).unwrap().unwrap().instance_id,
+        "s3-a"
+    );
+    a.close();
+    super::volume::claim(&alias, "s3-a", ("s3-b".into(), "node-2".into())).unwrap();
+    Engine::open(cfg(&vol, "s3-b"), platform()).unwrap().close();
+}
+
+/// Review S3-6-4: the identity of a new volume is written only under the
+/// volume lock. A first start on an empty directory another start holds
+/// is refused before it writes anything.
+#[cfg(unix)]
+#[test]
+fn a_new_volume_gets_its_identity_only_under_the_lock() {
+    use std::os::fd::AsRawFd;
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    std::fs::create_dir_all(vol.join(".tfs3")).unwrap();
+    let held = std::fs::File::create(vol.join(".tfs3").join("lock")).unwrap();
+    // SAFETY: plain syscall on a descriptor owned by `held`.
+    assert_eq!(
+        unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let platform =
+        Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap());
+    let mut cfg = EngineConfig::new(&vol);
+    cfg.ids = Some(("s3-a".into(), "node-1".into()));
+    assert!(matches!(
+        Engine::open(cfg, platform),
+        Err(Error::VolumeIdentity(_))
+    ));
+    assert!(!vol.join(".tfs3").join("format.json").exists());
+}
+
+/// Audit S3-6-4 N33: the volume's own directories are real ones. A
+/// `.tfs3/trash` or `.tfs3/meta` that is a symbolic link refuses the open
+/// before anything is listed or removed through it; a `.tfs3/tmp` that
+/// becomes one while the engine runs stops the sweeper. What the links
+/// point at stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn links_among_the_volume_directories_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let vol = dir.path().join("vol");
+    let sys = vol.join(".tfs3");
+    open(dir.path(), 5 << 20).close();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("sub")).unwrap();
+    std::fs::write(elsewhere.join("precious"), b"x").unwrap();
+    std::fs::write(elsewhere.join("sub").join("also"), b"y").unwrap();
+    age_tree(&elsewhere, Duration::from_secs(7 * 24 * 3600));
+    let swap = |name: &str| {
+        let real = sys.join(format!("{name}.real"));
+        std::fs::rename(sys.join(name), &real).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, sys.join(name)).unwrap();
+        move || {
+            std::fs::remove_file(real.with_extension("")).unwrap();
+            std::fs::rename(&real, real.with_extension("")).unwrap();
+        }
+    };
+    let intact = || {
+        assert_eq!(std::fs::read(elsewhere.join("precious")).unwrap(), b"x");
+        assert_eq!(
+            std::fs::read(elsewhere.join("sub").join("also")).unwrap(),
+            b"y"
+        );
+    };
+    for name in ["trash", "meta"] {
+        let undo = swap(name);
+        let platform =
+            Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap());
+        match Engine::open(EngineConfig::new(&vol), platform) {
+            Err(Error::VolumeIdentity(m)) => assert!(m.contains(name), "{m}"),
+            other => panic!("{name}: {:?}", other.map(|_| ())),
+        }
+        intact();
+        undo();
+    }
+    let e = open(dir.path(), 5 << 20);
+    let undo = swap("tmp");
+    assert!(matches!(
+        e.sweep(Duration::ZERO).await,
+        Err(Error::VolumeIdentity(_))
+    ));
+    intact();
+    undo();
+    e.sweep(Duration::ZERO).await.unwrap();
+    e.close();
+}
+
+/// Audit S3-6-5 N41: leftovers in `.tfs3/trash` are removed only under the
+/// names this engine gives them, and the delayed removal goes only while
+/// `trash` is still the directory the volume opened with. Someone writing
+/// to the volume's storage who plants node file names there, or swaps
+/// `trash` for a link to the node's directory during the grace period,
+/// removes nothing outside the volume.
+#[cfg(unix)]
+#[test]
+fn trash_leftovers_go_only_by_engine_names_and_from_the_same_directory() {
+    use super::volume::{random_hex, Durability, Volume};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vol");
+    let trash = root.join(".tfs3").join("trash");
+    let grace = Duration::from_millis(200);
+    let open = || Volume::open_with_grace(&root, Durability::Strict, None, false, grace).unwrap();
+    drop(open());
+
+    let ours = random_hex(16);
+    std::fs::write(trash.join(&ours), b"a removed tree").unwrap();
+    std::fs::write(trash.join("master.key"), b"planted").unwrap();
+    std::fs::create_dir_all(trash.join(".tfs3").join("meta")).unwrap();
+    let v = open();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while trash.join(&ours).exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{ours} was not removed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(trash.join("master.key").is_file());
+    assert!(trash.join(".tfs3").join("meta").is_dir());
+    drop(v);
+
+    // The node's directory holds files under names the engine also gives.
+    let home = dir.path().join("home");
+    let (file, tree) = (random_hex(16), random_hex(16));
+    for d in [&trash, &home] {
+        std::fs::create_dir_all(d.join(&tree).join("inner")).unwrap();
+        std::fs::write(d.join(&file), b"x").unwrap();
+    }
+    let v = open();
+    let moved = root.join(".tfs3").join("trash.moved");
+    std::fs::rename(&trash, &moved).unwrap();
+    std::os::unix::fs::symlink(&home, &trash).unwrap();
+    std::thread::sleep(grace * 5);
+    assert!(home.join(&file).is_file());
+    assert!(home.join(&tree).join("inner").is_dir());
+    assert!(moved.join(&file).is_file(), "kept for a later open");
+    drop(v);
+}
+
+/// Audit S3-6-5 N41: the sweeper removes from `tmp/`, upload directories
+/// (gone and open uploads) and data directories only names this engine
+/// gives; anything else there, however old, stays.
+#[tokio::test]
+async fn a_sweep_removes_only_names_the_engine_gives() {
+    use super::volume::random_hex;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    let vol = e.volume().clone();
+    let upload = vol.upload_dir(&b.bucket_id, &random_hex(18)).unwrap();
+    let open_upload = vol
+        .upload_dir(&b.bucket_id, &begin_upload(&e, "k").await)
+        .unwrap();
+    let data = vol.bucket_data_dir(&b.bucket_id).join("ab").join("cd");
+    let foreign = vol.mpu_root().join(&b.bucket_id).join("notes");
+    for d in [&upload, &open_upload, &data, &foreign] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let ours = [
+        vol.tmp_dir().join(random_hex(16)),
+        data.join(random_hex(16)),
+        open_upload.join(format!("00001-{}", random_hex(8))),
+    ];
+    let theirs = [
+        vol.tmp_dir().join("master.key"),
+        data.join("notes.txt"),
+        foreign.join("00001-0123456789abcdef"),
+        open_upload.join("notes.txt"),
+    ];
+    for p in ours.iter().chain(&theirs) {
+        std::fs::write(p, b"x").unwrap();
+    }
+    age_tree(&vol.root().join(".tfs3"), Duration::from_secs(48 * 3600));
+    age_tree(&vol.data_root(), Duration::from_secs(48 * 3600));
+    let rep = e.sweep(Duration::from_secs(24 * 3600)).await.unwrap();
+    assert_eq!(
+        (
+            rep.tmp_files,
+            rep.data_files,
+            rep.upload_dirs,
+            rep.part_files
+        ),
+        (1, 1, 1, 1)
+    );
+    for p in &ours {
+        assert!(!p.exists(), "{}", p.display());
+    }
+    assert!(!upload.exists());
+    for p in &theirs {
+        assert!(p.is_file(), "{}", p.display());
+    }
+    e.close();
+}
+
+/// Review S3-6-4: the sweeper lets a committed delete mark go only when
+/// every tree of the bucket is known to be gone; a tree that cannot be
+/// checked keeps the mark.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_delete_mark_stays_while_a_tree_cannot_be_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.delete_bucket("b").await.unwrap();
+    // As a removal left it when it stopped after its trees went.
+    e.volume().commit_delete(&b.bucket_id).unwrap();
+    let meta = e.volume().meta_dir();
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let r = e.sweep(Duration::ZERO).await;
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o700)).unwrap();
+    r.unwrap();
+    assert_eq!(
+        e.volume().delete_mark(&b.bucket_id).unwrap(),
+        Some(super::volume::DeleteMark::Committed)
+    );
+    e.sweep(Duration::ZERO).await.unwrap();
+    assert_eq!(e.volume().delete_mark(&b.bucket_id).unwrap(), None);
+    e.close();
+}
+
+/// Review S3-6-3 D6: a sweep that listed a bucket which is then deleted
+/// and created again under the same name (another id) records nothing of
+/// the old id in the new bucket's database.
+#[tokio::test]
+async fn a_sweep_never_writes_an_old_registration_into_a_new_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let platform = Arc::new(PausedRegistry::new(false));
+    let e = Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    platform
+        .pause_list
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let sweep = tokio::spawn({
+        let e = e.clone();
+        async move { e.sweep(Duration::ZERO).await }
+    });
+    platform.entered.notified().await;
+    e.delete_bucket("b").await.unwrap();
+    let new = e.create_bucket("b", &owner(), false).await.unwrap();
+    platform.release.add_permits(1);
+    sweep.await.unwrap().unwrap();
+    assert_eq!(summary_of(&e, &new.bucket_id).record.as_ref(), Some(&new));
+    e.close();
+}
+
+/// Audit S3-6-3 N25: an entry this engine queued carries a seal over its
+/// content and time; a row written into a bucket's outbox from outside
+/// (plain, with a forged seal, or with an action no bucket queues) reaches
+/// the log only as an untrusted record of what it said.
+#[tokio::test]
+async fn a_forged_outbox_row_reaches_the_log_only_as_untrusted() {
+    use super::security::PublicAccessBlock;
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_public_access_block("b", Some(PublicAccessBlock::ALL), None)
+        .await
+        .unwrap();
+    let genuine = platform.audited().pop().unwrap();
+    assert_eq!(genuine.action, "s3.bucket.public_access_block");
+    assert_eq!(genuine.details["source"], "bucket_outbox");
+    let forged = r#"{"action":"s3.legal_hold.clear","principal":null,"bucket":"b","key":"k","version_id":null,"details":{}}"#;
+    let conn = raw_db(&e, &b.bucket_id);
+    conn.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+        rusqlite::params![now_ms(), forged],
+    )
+    .unwrap();
+    let resealed = serde_json::json!({ "sealed": forged, "mac": "00".repeat(32) }).to_string();
+    conn.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+        rusqlite::params![now_ms(), resealed],
+    )
+    .unwrap();
+    e.sweep(Duration::ZERO).await.unwrap();
+    let audited = platform.audited();
+    let last: Vec<_> = audited.iter().rev().take(2).collect();
+    for a in last {
+        assert_eq!(a.action, "s3.volume.untrusted_audit_entry", "{a:?}");
+        assert_eq!(a.details["entry"]["action"], "s3.legal_hold.clear");
+        assert_eq!(a.details["sealed"], false);
+    }
+    assert_eq!(outbox_len(&e, &b.bucket_id), 0);
+    e.close();
+}
+
+/// Review S3-6-3 D7: a bucket database of S3-6 before its fixes (schema
+/// v5: no record of its registration, no audit outbox, no bound policy
+/// principals) found on a volume is registered again under a name given
+/// by hand; its legal hold and an open upload come along, its policy is set
+/// aside with its text in the audit log (audit S3-6-4 N34), the database
+/// moves to the current schema and the upload completes.
+#[tokio::test]
+async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
+    use super::meta::schema;
+    let dir = tempfile::tempdir().unwrap();
+    let min: u64 = 64 << 10;
+    let held = pattern(10_000, 4);
+    let part = pattern(min as usize, 5);
+    let policy = r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let (rec, upload, etag) = {
+        let e = open(dir.path(), min);
+        let rec = e.create_bucket("b", &owner(), true).await.unwrap();
+        e.put_object("b", "held", body(&held), locked(&held, None, true))
+            .await
+            .unwrap();
+        e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+        let upload = begin_upload(&e, "open").await;
+        let etag = send_part(&e, "open", &upload, 1, &part).await;
+        e.close();
+        (rec, upload, etag)
+    };
+    forget_registry(dir.path());
+    let db = dir
+        .path()
+        .join("vol/.tfs3/meta")
+        .join(format!("{}.db", rec.bucket_id));
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(schema::user_version(&c).unwrap(), schema::head());
+        c.execute_batch(
+            "DROP TABLE identity;
+             DROP TABLE audit_outbox;
+             ALTER TABLE bucket_config DROP COLUMN policy_principals;
+             PRAGMA user_version = 5;",
+        )
+        .unwrap();
+    }
+    let (e, platform) = open_platform(dir.path(), min);
+    let o = e.orphans().await.unwrap().pop().unwrap();
+    assert!(o.error.is_none(), "{o:?}");
+    let sum = o.summary.clone().unwrap();
+    assert!(sum.record.is_none(), "{sum:?}");
+    assert_eq!(sum.locked, 1);
+    assert_eq!(sum.policy.as_ref().unwrap().1, policy.len());
+    let given = crate::platform::BucketRecord {
+        name: "b".into(),
+        ..rec.clone()
+    };
+    let stored = e.adopt_orphan(given, None, None).await.unwrap();
+    assert_eq!(stored.bucket_id, rec.bucket_id);
+    assert_eq!(read_all(&e, "b", "held").await, held);
+    assert!(e.get_object_legal_hold("b", "held", None).await.unwrap());
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    assert!(cfg.object_lock && cfg.policy.is_none(), "{cfg:?}");
+    let audited = platform.audited();
+    let set_aside: Vec<_> = audited
+        .iter()
+        .filter(|a| a.action == "s3.volume.adopt.policy_set_aside")
+        .collect();
+    assert_eq!(set_aside.len(), 1, "{audited:?}");
+    assert_eq!(set_aside[0].details["previous_policy"], policy);
+    finish_upload(&e, "open", &upload, &[etag]).await;
+    assert_eq!(read_all(&e, "b", "open").await, part);
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(schema::user_version(&c).unwrap(), schema::head());
+    }
+    e.close();
+}
+
+/// Review S3-6-3 D7: a volume that cannot be written is refused at its
+/// first start, a claim that cannot write the identity fails, and in both
+/// cases the identity read afterwards is the one the volume had.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_volume_that_cannot_be_written_keeps_its_identity() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let platform = || -> Arc<StaticPlatform> {
+        Arc::new(StaticPlatform::new([("ak".to_string(), "sk".to_string())], None).unwrap())
+    };
+    let cfg = |path: &Path, instance: &str| {
+        let mut c = EngineConfig::new(path);
+        c.ids = Some((instance.to_string(), "node-1".to_string()));
+        c
+    };
+    let mode =
+        |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let ro = dir.path().join("ro");
+    std::fs::create_dir_all(&ro).unwrap();
+    mode(&ro, 0o500);
+    let first = Engine::open(cfg(&ro, "s3-a"), platform());
+    mode(&ro, 0o700);
+    assert!(first.is_err(), "a volume that cannot be written was opened");
+    assert!(super::volume::identity(&ro).unwrap().is_none());
+
+    let vol = dir.path().join("vol");
+    Engine::open(cfg(&vol, "s3-a"), platform()).unwrap().close();
+    let sys = vol.join(".tfs3");
+    mode(&sys, 0o500);
+    let claimed = super::volume::claim(&vol, "s3-a", ("s3-b".into(), "node-2".into()));
+    mode(&sys, 0o700);
+    assert!(
+        claimed.is_err(),
+        "a claim without a written identity succeeded"
+    );
+    assert_eq!(
+        super::volume::identity(&vol).unwrap().unwrap().instance_id,
+        "s3-a"
+    );
+    super::volume::claim(&vol, "s3-a", ("s3-b".into(), "node-2".into())).unwrap();
+    assert_eq!(
+        super::volume::identity(&vol).unwrap().unwrap().instance_id,
+        "s3-b"
+    );
 }

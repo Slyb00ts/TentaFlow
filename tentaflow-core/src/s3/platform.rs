@@ -124,6 +124,9 @@ struct SecurityView {
     generation: u64,
     loaded: Instant,
     settings: SecuritySettings,
+    /// Per-parent STS revocations; `None` when unreadable (sessions are
+    /// then refused).
+    revoked: Option<Arc<HashMap<String, i64>>>,
 }
 
 struct CachedKey {
@@ -334,12 +337,27 @@ impl CorePlatform {
     /// The instance's security settings (replicated `addon_config`, re-read
     /// within [`QUOTA_VIEW_TTL`]); unreadable ones fail closed.
     fn security_settings(&self) -> SecuritySettings {
+        self.security_view().0
+    }
+
+    /// The settings and the per-parent STS revocations, cached together.
+    fn security_view(&self) -> (SecuritySettings, Option<Arc<HashMap<String, i64>>>) {
         let generation = repo::s3_generation();
         if let Some(v) = self.security_view.lock().as_ref() {
             if v.generation == generation && v.loaded.elapsed() < QUOTA_VIEW_TTL {
-                return v.settings;
+                return (v.settings, v.revoked.clone());
             }
         }
+        let revoked = match security::session_revocations(&self.db, &self.instance_id) {
+            Ok(m) => Some(Arc::new(m)),
+            Err(e) => {
+                tracing::warn!(
+                    "s3 {}: STS revocations unreadable ({e:#}), sessions refused",
+                    self.instance_id
+                );
+                None
+            }
+        };
         let settings = match security::settings(&self.db, &self.instance_id) {
             Ok(s) => s,
             Err(e) => {
@@ -354,33 +372,71 @@ impl CorePlatform {
             generation,
             loaded: Instant::now(),
             settings,
+            revoked: revoked.clone(),
         });
-        settings
+        (settings, revoked)
     }
 
-    /// The names a bucket policy may give the key's caller.
+    /// What a principal a bucket policy names binds to (audit S3-6-2 N9):
+    /// `arn:aws:iam::<org>:user/<login>` to `...:user-id/<account id>`
+    /// (logins compare exactly as at sign-in), `group/<name>` to
+    /// `...:group-id/<group id>`, `key/<access key>` (a key of this instance
+    /// in that organization) to itself. The ids never change, so a rename
+    /// keeps the policy's meaning and a name taken later inherits nothing.
+    /// The organization must be one this instance's keys belong to; `None`
+    /// when this instance does not know the principal (`:root` names nobody
+    /// in TentaFlow).
+    fn bind_principal(&self, arn: &str) -> anyhow::Result<Option<String>> {
+        let Some(rest) = arn.strip_prefix("arn:aws:iam::") else {
+            return Ok(None);
+        };
+        let Some((org, who)) = rest.split_once(':') else {
+            return Ok(None);
+        };
+        let conn = self
+            .db
+            .read()
+            .map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
+        let one = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> anyhow::Result<Option<String>> {
+            use rusqlite::OptionalExtension;
+            Ok(conn.query_row(sql, params, |r| r.get(0)).optional()?)
+        };
+        if one(
+            "SELECT org_id FROM s3_access_keys WHERE instance_id = ?1 AND org_id = ?2 LIMIT 1",
+            &[&self.instance_id, &org],
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(match who.split_once('/') {
+            Some(("user", login)) => one(
+                "SELECT id FROM user_accounts WHERE username = ?1",
+                &[&login],
+            )?
+            .map(|id| format!("arn:aws:iam::{org}:user-id/{id}")),
+            Some(("group", name)) => one("SELECT id FROM user_groups WHERE name = ?1", &[&name])?
+                .map(|id| format!("arn:aws:iam::{org}:group-id/{id}")),
+            Some(("key", akid)) => one(
+                "SELECT access_key_id FROM s3_access_keys \
+                 WHERE access_key_id = ?1 AND instance_id = ?2 AND org_id = ?3",
+                &[&akid, &self.instance_id, &org],
+            )?
+            .map(|_| arn.to_string()),
+            _ => None,
+        })
+    }
+
+    /// The ids a bucket policy may match the key's caller by (see
+    /// [`Self::bind_principal`]).
     fn policy_ids(&self, row: &repo::DbS3AccessKey) -> anyhow::Result<Vec<String>> {
         let org = &row.org_id;
         let mut ids = vec![format!("arn:aws:iam::{org}:key/{}", row.access_key_id)];
         if row.kind != "service" {
             if let Some(uid) = row.user_id.as_deref() {
-                let conn = self
-                    .db
-                    .read()
-                    .map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
-                let login: Option<String> = conn
-                    .query_row(
-                        "SELECT username FROM user_accounts WHERE id = ?1",
-                        rusqlite::params![uid],
-                        |r| r.get(0),
-                    )
-                    .ok();
-                drop(conn);
-                if let Some(login) = login {
-                    ids.push(format!("arn:aws:iam::{org}:user/{login}"));
-                }
+                ids.push(format!("arn:aws:iam::{org}:user-id/{uid}"));
                 for g in repository::get_user_groups(&self.db, uid)? {
-                    ids.push(format!("arn:aws:iam::{org}:group/{}", g.name));
+                    ids.push(format!("arn:aws:iam::{org}:group-id/{}", g.id));
                 }
             }
         }
@@ -428,13 +484,23 @@ impl CorePlatform {
     }
 
     /// Reads, checks and caches a key. `None` = unknown here, inactive,
-    /// expired or without a valid owner.
+    /// expired, without a valid owner or of another organization than the
+    /// instance's (owner decision P20: such a key is listed in the node
+    /// status for a platform administrator to clean up, never used).
     fn load_key(&self, access_key: &str) -> anyhow::Result<Option<CachedKey>> {
         let generation = repo::s3_generation();
         let Some(row) = repo::s3_key_get(&self.db, access_key)? else {
             return Ok(None);
         };
         if row.instance_id != self.instance_id || row.status != "active" {
+            return Ok(None);
+        }
+        if repo::s3_instance_org(&self.db, &self.instance_id)?.as_deref() != Some(&row.org_id) {
+            tracing::debug!(
+                "s3 {}: key {access_key} of organization {} refused (P20)",
+                self.instance_id,
+                row.org_id
+            );
             return Ok(None);
         }
         let now = now_ms();
@@ -508,6 +574,8 @@ impl CorePlatform {
             display_name: row.name.clone(),
             policy_ids: self.policy_ids(&row)?,
             session_key: None,
+            session_name: None,
+            tenant: Some(row.org_id.clone()),
         };
         Ok(Some(CachedKey {
             entry: KeyEntry {
@@ -621,6 +689,16 @@ impl CorePlatform {
         let user = (row.kind != "service")
             .then_some(row.user_id.as_deref())
             .flatten();
+        if op == "RemoveObjectLegalHold" {
+            // Owner decision P19: never through an STS session, not even
+            // one a person's own key issued.
+            if req.principal.is_some_and(|p| p.session_key.is_some()) {
+                return Err(denied(
+                    "A legal hold is not removed through a session: use your own key.",
+                ));
+            }
+            return self.may_remove_legal_hold(row, user, req.bucket);
+        }
         if let Some(user) = user {
             if !self.matrix(user, action) {
                 return Err(denied("Access Denied."));
@@ -670,11 +748,111 @@ impl CorePlatform {
         }
         // Still allowed with a default allow = no row speaks of the caller,
         // so the bucket policy may grant it; otherwise an explicit deny.
-        if acl(true)? {
+        let no_row = acl(true)?;
+        if no_row {
             Ok(Grant::NeedsPolicy)
         } else {
             Err(denied("Access Denied."))
         }
+    }
+
+    /// Owner decision P18 (refines P11; review S3-6-3 W12, audit N32): a
+    /// legal hold is removed by a person only, through a user key whose
+    /// scope allows it and never through a session (P19, both checked
+    /// before), who is the bucket's owner, holds an
+    /// effective ACL `admin` on the bucket, or holds `s3.admin` in the
+    /// bucket's organization. A service key may set a hold but never remove
+    /// one, not even on its own bucket. An ACL deny row stops every one of
+    /// them; a bucket policy never grants it, and its explicit Deny still
+    /// applies (`tentaflow_s3::authz`).
+    fn may_remove_legal_hold(
+        &self,
+        row: &repo::DbS3AccessKey,
+        user: Option<&str>,
+        bucket: Option<&str>,
+    ) -> tentaflow_s3::Result<Grant> {
+        let refuse = || {
+            Err(denied(
+                "Removing a legal hold needs admin rights on the bucket.",
+            ))
+        };
+        let (Some(user), Some(bucket)) = (user, bucket) else {
+            return refuse();
+        };
+        let Some(record) = repo::s3_bucket_get(&self.db, &self.instance_id, bucket)
+            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))?
+        else {
+            // The engine answers NoSuchBucket.
+            return Ok(Grant::Allowed);
+        };
+        let acl = |default_allow: bool| {
+            repository::resource_permissions::check_action(
+                &self.db,
+                repo::S3_BUCKET_ACL_TYPE,
+                &repo::acl_resource_id(&self.instance_id, bucket),
+                "admin",
+                ActorKind::User,
+                user,
+                default_allow,
+            )
+            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
+        };
+        if acl(false)? {
+            return Ok(Grant::Allowed);
+        }
+        if !acl(true)? {
+            return refuse();
+        }
+        let owner = record.owner_subject() == format!("user:{user}");
+        let org_admin = self.matrix(user, "admin") && record.org_id == row.org_id;
+        if owner || org_admin {
+            Ok(Grant::Allowed)
+        } else {
+            refuse()
+        }
+    }
+
+    /// The registry row of a bucket of this node (new, or registered again).
+    fn new_row(&self, record: &BucketRecord) -> tentaflow_s3::Result<repo::DbS3Bucket> {
+        let (owner_kind, owner_id) = record
+            .owner_id
+            .split_once(':')
+            .ok_or_else(|| tentaflow_s3::Error::Internal("bucket owner has no kind".into()))?;
+        let now = now_ms();
+        Ok(repo::DbS3Bucket {
+            instance_id: self.instance_id.clone(),
+            bucket: record.name.clone(),
+            bucket_id: record.bucket_id.clone(),
+            // The creator's organization; the access log archive, made by
+            // the system, belongs to the default one.
+            org_id: record
+                .tenant
+                .clone()
+                .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string()),
+            owner_kind: owner_kind.to_string(),
+            owner_id: owner_id.to_string(),
+            project_id: None,
+            created_at: record.created_ms,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            // New buckets encrypt at rest (plan decision P5).
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: self.node_id.clone(),
+            replica_node: None,
+            generation: 1,
+            updated_at: now,
+            // False for a new bucket and for one adopted without a
+            // registration: the copy's database is not trusted for it
+            // (audit S3-6-4 N34). A registration keeps its own.
+            compliance_archive: record.compliance_archive,
+        })
     }
 
     fn to_record(&self, b: repo::DbS3Bucket) -> BucketRecord {
@@ -684,7 +862,25 @@ impl CorePlatform {
             bucket_id: b.bucket_id,
             created_ms: b.created_at,
             compliance_archive: b.compliance_archive,
+            tenant: Some(b.org_id),
         }
+    }
+}
+
+/// The engine error for a refused adoption.
+fn adopt_refused(name: &str, refused: repo::BucketAdopt) -> tentaflow_s3::Error {
+    use tentaflow_s3::Error as E;
+    match refused {
+        repo::BucketAdopt::NameTaken => E::BucketAlreadyExists,
+        repo::BucketAdopt::RegisteredElsewhere(why) => E::AccessDenied(why.to_string()),
+        repo::BucketAdopt::MoveNotConfirmed(node) => E::InvalidRequest(format!(
+            "the bucket is registered on node {node}: type {name}@{node} to move it here"
+        )),
+        repo::BucketAdopt::HomeStillHosts(node) => E::AccessDenied(format!(
+            "the bucket is registered on node {node}, which still hosts the instance: \
+             remove the instance from that node first"
+        )),
+        repo::BucketAdopt::Adopted { .. } => E::Internal("an adoption is no refusal".into()),
     }
 }
 
@@ -803,6 +999,40 @@ impl Platform for CorePlatform {
         blocking(|| self.security_settings())
     }
 
+    async fn sessions_revoked_until(&self, parent: &str) -> tentaflow_s3::Result<i64> {
+        match blocking(|| self.security_view()).1 {
+            Some(m) => Ok(m.get(parent).copied().unwrap_or(0)),
+            None => Err(tentaflow_s3::Error::Internal(
+                "STS revocations are unreadable".into(),
+            )),
+        }
+    }
+
+    async fn bind_principals(
+        &self,
+        principals: &[(&str, bool)],
+    ) -> tentaflow_s3::Result<std::collections::BTreeMap<String, String>> {
+        let mut out = std::collections::BTreeMap::new();
+        for (p, deny) in principals {
+            match blocking(|| self.bind_principal(p)).map_err(internal)? {
+                Some(id) => {
+                    out.insert(p.to_string(), id);
+                }
+                None if *deny || tentaflow_s3::policy::needs_binding(p) => {
+                    return Err(tentaflow_s3::Error::MalformedPolicy(format!(
+                        "the policy names {p}, which is not a user, group or key of this instance"
+                    )))
+                }
+                // An Allow of an unknown key grants nothing: key ids are
+                // random and never reused.
+                None => {
+                    out.insert(p.to_string(), p.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     async fn list_buckets(&self) -> tentaflow_s3::Result<Vec<BucketRecord>> {
         let rows =
             blocking(|| repo::s3_bucket_list(&self.db, &self.instance_id)).map_err(internal)?;
@@ -831,44 +1061,54 @@ impl Platform for CorePlatform {
         {
             return Err(tentaflow_s3::Error::BucketAlreadyExists);
         }
-        let (owner_kind, owner_id) = record
-            .owner_id
-            .split_once(':')
-            .ok_or_else(|| tentaflow_s3::Error::Internal("bucket owner has no kind".into()))?;
-        let now = now_ms();
-        let row = repo::DbS3Bucket {
-            instance_id: self.instance_id.clone(),
-            bucket: record.name.clone(),
-            bucket_id: record.bucket_id.clone(),
-            org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
-            owner_kind: owner_kind.to_string(),
-            owner_id: owner_id.to_string(),
-            project_id: None,
-            created_at: record.created_ms,
-            versioning: "off".into(),
-            object_lock_enabled: false,
-            default_retention_json: None,
-            lifecycle_json: None,
-            policy_json: None,
-            cors_json: None,
-            // New buckets encrypt at rest (plan decision P5).
-            sse_default: "sse-s3".into(),
-            quota_bytes: None,
-            quota_objects: None,
-            tags_json: None,
-            home_node: self.node_id.clone(),
-            replica_node: None,
-            generation: 1,
-            updated_at: now,
-            compliance_archive: false,
-        };
-        let actor = (owner_kind == "user").then_some(owner_id);
+        let row = self.new_row(&record)?;
+        let actor = (row.owner_kind == "user").then_some(row.owner_id.as_str());
         match blocking(|| repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id)))
             .map_err(internal)?
         {
             repo::BucketInsert::Created => Ok(()),
             repo::BucketInsert::OwnedByYou => Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou),
             repo::BucketInsert::Taken => Err(tentaflow_s3::Error::BucketAlreadyExists),
+        }
+    }
+
+    /// Registers a bucket of this node's volume again (owner decision
+    /// P12) and returns the row as stored: a registration with the same id
+    /// keeps its owner and settings, and moves here only from a node that
+    /// no longer hosts the instance, confirmed by the caller (audit S3-6-3
+    /// N24, review W15). `s3.bucket.adopt` is written with the row.
+    async fn adopt_bucket(
+        &self,
+        record: BucketRecord,
+        principal: Option<&Principal>,
+        moved_from: Option<&str>,
+    ) -> tentaflow_s3::Result<BucketRecord> {
+        let row = self.new_row(&record)?;
+        let actor = principal_user(principal);
+        match blocking(|| {
+            repo::s3_bucket_adopt(&self.db, &row, moved_from, actor, Some(&self.node_id))
+        })
+        .map_err(internal)?
+        {
+            repo::BucketAdopt::Adopted { row, .. } => Ok(self.to_record(row)),
+            refused => Err(adopt_refused(&record.name, refused)),
+        }
+    }
+
+    /// The registry's refusal before the engine opens the bucket's database
+    /// as a writer (audit S3-6-4 N35); [`Self::adopt_bucket`] checks again
+    /// in the transaction that writes.
+    async fn check_adopt(
+        &self,
+        record: &BucketRecord,
+        moved_from: Option<&str>,
+    ) -> tentaflow_s3::Result<()> {
+        let row = self.new_row(record)?;
+        match blocking(|| repo::s3_bucket_adopt_refusal(&self.db, &row, moved_from))
+            .map_err(internal)?
+        {
+            None => Ok(()),
+            Some(refused) => Err(adopt_refused(&record.name, refused)),
         }
     }
 
@@ -931,6 +1171,8 @@ impl Platform for CorePlatform {
         let details = serde_json::json!({
             "principal": ev.principal.as_ref().map(|p| p.owner_id.as_str()),
             "access_key": ev.principal.as_ref().map(|p| p.access_key.as_str()),
+            "session_key": ev.principal.as_ref().and_then(|p| p.session_key.as_deref()),
+            "session_name": ev.principal.as_ref().and_then(|p| p.session_name.as_deref()),
             "version_id": ev.version_id,
             "details": ev.details,
         })
@@ -940,7 +1182,7 @@ impl Platform for CorePlatform {
                 &self.db,
                 principal_user(ev.principal.as_ref()),
                 Some(&self.instance_id),
-                ev.action,
+                &ev.action,
                 Some(&resource),
                 Some(&details),
                 None,
@@ -1078,7 +1320,10 @@ mod tests {
              INSERT INTO addon_permissions (addon_id, subject_type, subject_id, permission_id, grant_mode) VALUES \
                ('s3-aaaaaaaa', 'user', 'alice', 's3.read', 'allow'), \
                ('s3-aaaaaaaa', 'user', 'alice', 's3.write', 'allow'), \
-               ('s3-aaaaaaaa', 'user', 'bob', 's3.read', 'allow');",
+               ('s3-aaaaaaaa', 'user', 'bob', 's3.read', 'allow');
+             INSERT INTO addons (addon_id, name, version, package_id, package_version, \
+               runtime, is_enabled, manifest_json) \
+               VALUES ('s3-aaaaaaaa', 's3', '1.0.0', 's3', '1.0.0', 'native', 1, '');",
         )
         .unwrap();
         Arc::new(crate::db::Db::from_connection(conn))
@@ -1399,13 +1644,15 @@ mod tests {
             .await
             .is_err());
 
-        for name in [
-            format!("arn:aws:iam::org-default:key/{}", bob.access_key_id),
-            "arn:aws:iam::org-default:user/bob".to_string(),
-            "arn:aws:iam::org-default:group/analysts".to_string(),
-        ] {
-            assert!(b.policy_ids.contains(&name), "{name} in {:?}", b.policy_ids);
-        }
+        // Matched by ids that never change (audit S3-6-2 N9).
+        assert_eq!(
+            b.policy_ids,
+            vec![
+                format!("arn:aws:iam::org-default:key/{}", bob.access_key_id),
+                "arn:aws:iam::org-default:user-id/bob".to_string(),
+                "arn:aws:iam::org-default:group-id/g1".to_string(),
+            ]
+        );
         assert_eq!(
             s.policy_ids,
             vec![format!(
@@ -1428,6 +1675,13 @@ mod tests {
         let s1 = p.sts_key(None).await.unwrap();
         assert_ne!(s1.id, k1.id);
         assert_eq!(p.sts_key(None).await.unwrap().id, s1.id);
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_instance_keys SET created_at = created_at - ?1",
+                [super::super::security::KEK_ROTATE_MIN_INTERVAL_MS],
+            )
+            .unwrap();
         let (k2, retired) =
             super::super::security::rotate_kek(&db, &cipher(), INSTANCE, "root", "local").unwrap();
         assert_eq!(retired, vec![k1.id.clone()]);
@@ -1448,9 +1702,27 @@ mod tests {
             block_public_access: false,
             sts_enabled: true,
             sts_max_session_secs: 3600,
+            ..SecuritySettings::default()
         };
-        super::super::security::set_settings(&db, INSTANCE, &mine, "root", "local").unwrap();
+        // STS was on already: the session cutoff stays.
+        let stored =
+            super::super::security::set_settings(&db, INSTANCE, &mine, "root", "local").unwrap();
+        assert_eq!(stored, mine);
         assert_eq!(p.security(), mine);
+        // Switching it off ends every session issued before (audit W5).
+        let off = super::super::security::set_settings(
+            &db,
+            INSTANCE,
+            &SecuritySettings {
+                sts_enabled: false,
+                ..mine
+            },
+            "root",
+            "local",
+        )
+        .unwrap();
+        assert!(off.sts_not_before_ms > 0);
+        assert_eq!(p.security(), off);
         assert!(super::super::security::set_settings(
             &db,
             INSTANCE,
@@ -1473,6 +1745,445 @@ mod tests {
         .unwrap();
         repo::bump_s3_generation();
         assert_eq!(p.security(), super::super::security::fail_closed());
+    }
+
+    /// Owner decision P20: a key of another organization than the
+    /// instance's, left from before P16 or brought by a sync, is unknown to
+    /// the S3 API (`InvalidAccessKeyId`, `tentaflow_s3::auth`), whatever its
+    /// user's rights; a key of the instance's organization is not.
+    #[tokio::test]
+    async fn a_key_of_another_organization_is_unknown() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker,
+            membership,
+            [0u8; 32],
+            None,
+        );
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+                 VALUES ('org-other', 'org-other', 'org-other', datetime('now'))",
+                [],
+            )
+            .unwrap();
+        let (foreign, _) = super::super::keys::create(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "org-other",
+            &spec("user", S3KeyScope::default()),
+            Some("root"),
+            "root",
+            None,
+        )
+        .unwrap();
+        let own = key(&db, "user", Some("root"), S3KeyScope::default());
+        assert!(p
+            .lookup_key(&foreign.access_key_id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(p.lookup_key(&own.access_key_id).await.unwrap().is_some());
+    }
+
+    /// Owner decision P18 (refines P11; review S3-6-3 W12, audit N32): a
+    /// legal hold is removed by a person only: the bucket's owner, a user
+    /// with an effective ACL `admin` on the bucket (no `s3.admin` needed),
+    /// or an `s3.admin` of the bucket's organization. A service key never,
+    /// not as the owner and not with an ACL `admin` row; an administrator
+    /// of another organization never; a bucket policy never (`NeedsPolicy`
+    /// is never answered, so a policy Allow cannot grant it); an explicit
+    /// ACL deny stops even the owner. Owner decision P19: no STS session,
+    /// not even one an owner's or administrator's own key issued.
+    #[tokio::test]
+    async fn removing_a_legal_hold_needs_admin_rights_on_the_bucket() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker.clone(),
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let alice = key(&db, "user", Some("alice"), S3KeyScope::default());
+        let bob = key(&db, "user", Some("bob"), S3KeyScope::default());
+        let root = key(&db, "user", Some("root"), S3KeyScope::default());
+        let svc = key(&db, "service", None, S3KeyScope::default());
+        bucket(&db, "data", "user:alice");
+        bucket(&db, "svcb", &svc.subject());
+        // A bucket of another organization (the registry names it by a
+        // foreign key of the ledger).
+        bucket(&db, "theirs", "user:bob");
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+                 VALUES ('org-other', 'org-other', 'org-other', datetime('now'));
+                 UPDATE s3_buckets SET org_id = 'org-other' WHERE bucket = 'theirs';",
+            )
+            .unwrap();
+        repo::bump_s3_generation();
+        let request = |k: &repo::DbS3AccessKey, bucket: &'static str, session: bool| {
+            let ak = k.access_key_id.clone();
+            let p = &p;
+            async move {
+                let mut pr = p.lookup_key(&ak).await.unwrap().unwrap().principal;
+                if session {
+                    pr.session_key = Some(format!("TFS{ak}"));
+                    pr.session_name = Some("hold-review".into());
+                }
+                p.authorize_grant(&AuthzRequest {
+                    principal: Some(&pr),
+                    operation: "RemoveObjectLegalHold",
+                    bucket: Some(bucket),
+                    key: Some("x"),
+                    prefix: None,
+                })
+                .await
+            }
+        };
+        let remove = |k: &repo::DbS3AccessKey, bucket: &'static str| request(k, bucket, false);
+        let in_session = |k: &repo::DbS3AccessKey, bucket: &'static str| request(k, bucket, true);
+        let acl = |subject_type: &str, subject: &str, bucket: &str, effect: &str| {
+            repository::resource_permissions::set_with_action(
+                &db,
+                repo::S3_BUCKET_ACL_TYPE,
+                &repo::acl_resource_id(INSTANCE, bucket),
+                subject_type,
+                subject,
+                "admin",
+                effect,
+            )
+            .unwrap();
+            repo::bump_s3_generation();
+        };
+        assert_eq!(op_action("RemoveObjectLegalHold"), "admin");
+        assert_eq!(op_action("PutObjectLegalHold"), "write");
+        // The owner, a person with read and write rights only.
+        assert_eq!(remove(&alice, "data").await.unwrap(), Grant::Allowed);
+        // An `s3.admin` of the bucket's organization, without an ACL row.
+        assert_eq!(remove(&root, "data").await.unwrap(), Grant::Allowed);
+        // Neither through a session their own key issued (P19).
+        assert!(matches!(
+            in_session(&alice, "data").await,
+            Err(tentaflow_s3::Error::AccessDenied(_))
+        ));
+        assert!(in_session(&root, "data").await.is_err());
+        // An `s3.admin` of another organization than the bucket's.
+        assert!(remove(&root, "theirs").await.is_err());
+        // A reader: refused, and never left to a bucket policy (an Allow in
+        // one would otherwise grant it).
+        assert!(matches!(
+            remove(&bob, "data").await,
+            Err(tentaflow_s3::Error::AccessDenied(_))
+        ));
+        // A user with an ACL `admin` row and no `s3.admin`.
+        acl("user", "bob", "data", "allow");
+        assert_eq!(remove(&bob, "data").await.unwrap(), Grant::Allowed);
+        // A service key: not as the owner of its bucket, not with an ACL
+        // `admin` row.
+        assert!(remove(&svc, "svcb").await.is_err());
+        acl(
+            "api_key",
+            svc.api_key_uid.as_deref().unwrap(),
+            "svcb",
+            "allow",
+        );
+        acl(
+            "api_key",
+            svc.api_key_uid.as_deref().unwrap(),
+            "data",
+            "allow",
+        );
+        assert!(remove(&svc, "svcb").await.is_err());
+        assert!(remove(&svc, "data").await.is_err());
+        // An explicit deny row is final, for an administrator and the owner.
+        acl("user", "root", "data", "deny");
+        acl("user", "alice", "data", "deny");
+        assert!(remove(&root, "data").await.is_err());
+        assert!(remove(&alice, "data").await.is_err());
+    }
+
+    /// A key whose scope leaves out the bucket removes no legal hold there,
+    /// whatever its user's rights (owner decision P18).
+    #[tokio::test]
+    async fn removing_a_legal_hold_stays_within_the_key_scope() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker.clone(),
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let scoped = key(
+            &db,
+            "user",
+            Some("alice"),
+            S3KeyScope {
+                buckets: vec!["other".into()],
+                ..S3KeyScope::default()
+            },
+        );
+        bucket(&db, "data", "user:alice");
+        let pr = p
+            .lookup_key(&scoped.access_key_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .principal;
+        assert!(p
+            .authorize_grant(&AuthzRequest {
+                principal: Some(&pr),
+                operation: "RemoveObjectLegalHold",
+                bucket: Some("data"),
+                key: Some("x"),
+                prefix: None,
+            })
+            .await
+            .is_err());
+    }
+
+    /// Audit W1, W5, D13 and S3-6-2 N9, W8: a policy may name only users,
+    /// groups and keys of this instance's organization (logins compared
+    /// exactly), bound to ids that a rename or a new name does not move;
+    /// per-parent session revocations reach the platform; the first instance
+    /// keys leave an audit row; rotations too close together are refused.
+    #[tokio::test]
+    async fn policy_principals_revocations_key_audit_and_rotation_limits() {
+        use super::super::security;
+        let db = db();
+        db.write()
+            .unwrap()
+            .execute_batch("INSERT INTO user_groups (id, name) VALUES ('g1', 'analysts');")
+            .unwrap();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership: Arc<MembershipFn> =
+            Arc::new(|_: &str, _: &str| Ok::<_, anyhow::Error>(None::<Option<i64>>));
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker,
+            membership,
+            [0u8; 32],
+            None,
+        );
+        let alice = key(&db, "user", Some("alice"), S3KeyScope::default());
+        let gone = key(&db, "service", None, S3KeyScope::default());
+        repo::s3_key_delete(&db, &gone.access_key_id, Some("root"), None)
+            .unwrap()
+            .unwrap();
+        let org = &alice.org_id;
+        let bind = |arn: String, deny: bool| {
+            let p = &p;
+            async move { p.bind_principals(&[(arn.as_str(), deny)]).await }
+        };
+        for (known, id) in [
+            (
+                format!("arn:aws:iam::{org}:user/alice"),
+                format!("arn:aws:iam::{org}:user-id/alice"),
+            ),
+            (
+                format!("arn:aws:iam::{org}:group/analysts"),
+                format!("arn:aws:iam::{org}:group-id/g1"),
+            ),
+            (
+                format!("arn:aws:iam::{org}:key/{}", alice.access_key_id),
+                format!("arn:aws:iam::{org}:key/{}", alice.access_key_id),
+            ),
+        ] {
+            for deny in [true, false] {
+                let got = bind(known.clone(), deny)
+                    .await
+                    .unwrap_or_else(|e| panic!("{known}: {e}"));
+                assert_eq!(got.get(&known), Some(&id), "{known}");
+            }
+        }
+        for unknown in [
+            format!("arn:aws:iam::{org}:user/Alice"),
+            format!("arn:aws:iam::{org}:user/nobody"),
+            format!("arn:aws:iam::{org}:group/Analysts"),
+            format!("arn:aws:iam::{org}:key/{}", gone.access_key_id),
+            format!("arn:aws:iam::{org}:role/alice"),
+            "arn:aws:iam::org-other:user/alice".to_string(),
+            "arn:aws:iam::org-default".to_string(),
+        ] {
+            match bind(unknown.clone(), true).await {
+                Err(tentaflow_s3::Error::MalformedPolicy(m)) => assert!(m.contains(&unknown)),
+                other => panic!("{unknown}: {other:?}"),
+            }
+        }
+        // Audit S3-6-2 N9: an Allow naming a login or a group nobody has
+        // yet is refused (whoever takes the name later would inherit it);
+        // an Allow of an unknown key grants nothing and stays.
+        for waiting in [
+            format!("arn:aws:iam::{org}:user/nobody"),
+            format!("arn:aws:iam::{org}:group/later"),
+        ] {
+            assert!(bind(waiting, false).await.is_err());
+        }
+        let stale = format!("arn:aws:iam::{org}:key/{}", gone.access_key_id);
+        assert_eq!(
+            bind(stale.clone(), false).await.unwrap().get(&stale),
+            Some(&stale)
+        );
+        // A renamed group keeps its members matched by the binding made
+        // before; a new group under the old name does not inherit it.
+        let bound = bind(format!("arn:aws:iam::{org}:group/analysts"), true)
+            .await
+            .unwrap();
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "UPDATE user_groups SET name = 'analysts-2027' WHERE id = 'g1';
+                 INSERT INTO group_members (group_id, user_id) VALUES ('g1', 'alice');
+                 INSERT INTO user_groups (id, name) VALUES ('g2', 'analysts');
+                 INSERT INTO group_members (group_id, user_id) VALUES ('g2', 'bob');",
+            )
+            .unwrap();
+        repo::bump_s3_generation();
+        let bob = key(&db, "user", Some("bob"), S3KeyScope::default());
+        let ids_of = |ak: String| {
+            let p = &p;
+            async move {
+                p.lookup_key(&ak)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .principal
+                    .policy_ids
+            }
+        };
+        let id = bound.values().next().unwrap();
+        assert!(ids_of(alice.access_key_id.clone()).await.contains(id));
+        assert!(!ids_of(bob.access_key_id.clone()).await.contains(id));
+
+        assert_eq!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap(),
+            0
+        );
+        let at =
+            security::revoke_sessions(&db, INSTANCE, Some(&alice.access_key_id), "root", "local")
+                .unwrap();
+        assert_eq!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap(),
+            at
+        );
+        assert_eq!(p.sessions_revoked_until("TFOTHER").await.unwrap(), 0);
+        // An unreadable revocation fails closed for its own key: every
+        // session of it stamped until the moment of reading is refused. The
+        // other keys' revocations still read (audit S3-6-3 N26).
+        repository::upsert_addon_config_value(
+            &db,
+            INSTANCE,
+            &format!("{}{}", security::STS_REVOKED_PREFIX, alice.access_key_id),
+            "soon",
+            false,
+            None,
+        )
+        .unwrap();
+        repo::bump_s3_generation();
+        let read_from = chrono::Utc::now().timestamp_millis();
+        assert!(
+            p.sessions_revoked_until(&alice.access_key_id)
+                .await
+                .unwrap()
+                >= read_from
+        );
+        assert_eq!(p.sessions_revoked_until("TFOTHER").await.unwrap(), 0);
+
+        let kek = p.kek(None).await.unwrap();
+        let sts = p.sts_key(None).await.unwrap();
+        let created: Vec<String> = db
+            .read()
+            .unwrap()
+            .prepare(
+                "SELECT details FROM audit_log WHERE action = 's3.instance_key.create' ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(created.len(), 2, "{created:?}");
+        assert!(created[0].contains(&kek.id) && created[1].contains(&sts.id));
+        assert!(created.iter().all(|d| !d.contains("encrypted")));
+
+        // Rotations too close together are refused, checked inside the
+        // rotation's transaction (audit S3-6-2 W8).
+        let too_soon = |r: anyhow::Result<(String, Vec<String>)>| {
+            r.expect_err("rotation accepted")
+                .downcast_ref::<security::RotationTooSoon>()
+                .is_some()
+        };
+        assert!(too_soon(security::rotate_kek(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "root",
+            "local"
+        )));
+        assert!(too_soon(security::rotate_sts(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "root",
+            "local"
+        )));
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_instance_keys SET created_at = created_at - ?1 WHERE kind = 'sts'",
+                [security::STS_ROTATE_MIN_INTERVAL_MS],
+            )
+            .unwrap();
+        security::rotate_sts(&db, &cipher(), INSTANCE, "root", "local").unwrap();
+        assert!(too_soon(security::rotate_kek(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "root",
+            "local"
+        )));
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_instance_keys SET created_at = created_at - ?1 WHERE kind = 'kek'",
+                [security::KEK_ROTATE_MIN_INTERVAL_MS],
+            )
+            .unwrap();
+        security::rotate_kek(&db, &cipher(), INSTANCE, "root", "local").unwrap();
     }
 
     /// The secret is returned once and kept only sealed: no table but the

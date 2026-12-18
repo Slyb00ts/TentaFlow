@@ -1956,6 +1956,11 @@ pub struct SharedSecretsSyncPayload {
     /// that hosts the instance. Absent from a peer built before them.
     #[serde(default)]
     pub s3_instance_keys: Vec<S3InstanceKeyEntry>,
+    /// Removed S3 instances whose keys an administrator purged on the
+    /// sender or one of its peers: the receiver deletes its copies too
+    /// (audit S3-6-3 N29). Ids only. Absent from a peer built before it.
+    #[serde(default)]
+    pub s3_purged_instances: Vec<String>,
 }
 
 /// One key of an S3 instance inside `SharedSecretsSyncPayload`: a KEK

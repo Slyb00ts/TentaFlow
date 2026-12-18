@@ -19,12 +19,14 @@
 pub mod access_log;
 pub mod archive;
 pub mod events;
+pub mod key_bundle;
 pub mod keys;
 pub mod native;
 pub mod platform;
 pub mod quota;
 pub mod security;
 pub mod templates;
+pub mod volume_crypt;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -76,6 +78,15 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     if s.volume_path.is_empty() || !Path::new(&s.volume_path).is_absolute() {
         bail!("volume_path must be an absolute path");
     }
+    // The system resolves a symbolic link before the `..` after it, so
+    // `/srv/link/../volume` is not `/srv/volume`: no check by name would see
+    // where the volume really goes (review S3-6-4 B5).
+    if Path::new(&s.volume_path)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        bail!("volume_path must not contain '..'");
+    }
     s.bind
         .parse::<SocketAddr>()
         .map_err(|_| anyhow!("bind must be ip:port"))?;
@@ -112,6 +123,229 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     Ok(())
 }
 
+/// `p` as the system resolves it: the real path of its longest existing
+/// ancestor (every symbolic link in it followed, `..` after a link taken
+/// from the link's target), with the missing rest appended. Refused when a
+/// component is there but does not resolve (a dangling link, no
+/// permission, not a directory): where the path leads is then not known.
+fn resolve(p: &Path) -> Result<PathBuf> {
+    use std::io::ErrorKind;
+    let mut existing = p.to_path_buf();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::canonicalize(&existing) {
+            Ok(mut out) => {
+                for part in rest.iter().rev() {
+                    if part == ".." {
+                        out.pop();
+                    } else {
+                        out.push(part);
+                    }
+                }
+                return Ok(out);
+            }
+            // Also the answer for a dangling link: only a name that is not
+            // there at all is a missing tail.
+            Err(e) if e.kind() == ErrorKind::NotFound => match std::fs::symlink_metadata(&existing)
+            {
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => bail!("{} cannot be checked: {e}", existing.display()),
+                Ok(_) => bail!(
+                    "{} is there but does not resolve (a dangling symbolic link)",
+                    existing.display()
+                ),
+            },
+            Err(e) => bail!("{} cannot be resolved: {e}", existing.display()),
+        }
+        match (existing.file_name(), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name.to_os_string());
+                existing = parent.to_path_buf();
+            }
+            _ => bail!("{} cannot be resolved", p.display()),
+        }
+    }
+}
+
+/// [`resolve`] for a directory the platform or another instance uses: as
+/// it is written when it does not resolve.
+fn real_path(p: &Path) -> PathBuf {
+    resolve(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// The directories the platform removes or moves on its own: TENTAFLOW_HOME,
+/// every storage category (models, caches, the data directories every
+/// organization has for each addon instance, which an uninstall removes,
+/// ...), the instance's data directory and the addon package store, whose
+/// version directories an update or a package removal replaces (on the
+/// desktop it lies outside TENTAFLOW_HOME).
+fn removed_by_the_platform(instance_data_dir: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut out = vec![
+        (
+            crate::paths::tentaflow_home().to_path_buf(),
+            "TENTAFLOW_HOME",
+        ),
+        (crate::paths::cache_dir(), "the cache directory"),
+        (
+            instance_data_dir.to_path_buf(),
+            "the instance data directory",
+        ),
+        (
+            crate::addon::bundled::packages_root(),
+            "the addon package store",
+        ),
+    ];
+    for c in crate::paths::ALL_STORAGE_CATEGORIES {
+        out.push((crate::paths::category_dir(c), c.setting_key()));
+    }
+    out
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// Refuses a volume path equal to, inside or containing a directory the
+/// platform removes or moves on its own (an uninstall removes the instance
+/// data directory recursively; storage moves migrate category directories),
+/// or another S3 instance's volume on this node (review S3-6-3 B5, audit
+/// N22). Paths are compared as written and as the system resolves them
+/// (review S3-6-4 B5), so neither a symbolic link nor a `..` after one
+/// hides an overlap; a path that does not resolve is refused. Returns the
+/// resolved path: the engine works there, not through the links.
+pub fn check_volume_location(
+    db: &DbPool,
+    instance_id: &str,
+    node_id: &str,
+    instance_data_dir: &Path,
+    volume_path: &str,
+) -> Result<PathBuf> {
+    let vol = Path::new(volume_path);
+    if vol
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        bail!("volume_path must not contain '..'");
+    }
+    let vol_real = resolve(vol).with_context(|| format!("volume_path {volume_path}"))?;
+    let clash = |other: &Path| overlap(vol, other) || overlap(&vol_real, &real_path(other));
+    for (dir, what) in removed_by_the_platform(instance_data_dir) {
+        if clash(&dir) {
+            bail!(
+                "volume_path {volume_path} overlaps {what} ({}), which the platform removes \
+                 or moves on its own; put the volume on its own path",
+                dir.display()
+            );
+        }
+    }
+    for (other, other_path) in configured_volumes(db, node_id)? {
+        if other == instance_id {
+            continue;
+        }
+        if clash(Path::new(&other_path)) {
+            bail!(
+                "volume_path {volume_path} overlaps the volume of instance {other} \
+                 ({other_path}) on this node"
+            );
+        }
+    }
+    Ok(vol_real)
+}
+
+/// The volume path of every installed instance with settings for `node_id`.
+fn configured_volumes(db: &DbPool, node_id: &str) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for instance in repo::s3_installed_instances(db)? {
+        if let Some(s) = node_settings(db, &instance, node_id)? {
+            out.push((instance, s.volume_path));
+        }
+    }
+    Ok(out)
+}
+
+/// The other direction of [`check_volume_location`] (review S3-6-4 B5): a
+/// storage category moving from `old` to `new` must neither carry nor cover
+/// nor land inside an S3 volume of this node, the one its settings name or
+/// any volume tree (`.tfs3`) at, above or below `new`, whatever the
+/// settings say: a later move would take the volume along and remove its
+/// source, and the category's own clean-ups would reach it.
+pub fn check_category_move(db: &DbPool, old: &Path, new: &Path) -> Result<()> {
+    let node = local_node_id();
+    let (old_real, new_real) = (real_path(old), real_path(new));
+    for (instance, volume) in configured_volumes(db, &node)? {
+        let v = Path::new(&volume);
+        let v_real = real_path(v);
+        for (dir, dir_real) in [(old, &old_real), (new, &new_real)] {
+            if overlap(v, dir) || overlap(&v_real, dir_real) {
+                bail!(
+                    "{} overlaps the volume of S3 instance {instance} ({volume}); \
+                     move the volume first",
+                    dir.display()
+                );
+            }
+        }
+    }
+    if let Some(found) = volume_tree_around(&new_real)? {
+        bail!(
+            "{} holds or lies in an S3 volume ({}); choose another path",
+            new.display(),
+            found.display()
+        );
+    }
+    Ok(())
+}
+
+/// Most directories [`volume_tree_around`] walks below a path before it
+/// gives up and refuses: a category does not move into a large tree.
+const VOLUME_SEARCH_MAX_DIRS: usize = 100_000;
+
+/// An S3 volume (a directory holding `.tfs3`) at `p`, in one of its
+/// ancestors or anywhere below it; links are not followed.
+fn volume_tree_around(p: &Path) -> Result<Option<PathBuf>> {
+    let is_volume = |d: &Path| std::fs::symlink_metadata(d.join(".tfs3")).is_ok();
+    if let Some(found) = p.ancestors().find(|a| is_volume(a)) {
+        return Ok(Some(found.to_path_buf()));
+    }
+    let mut stack = vec![p.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => bail!("{} cannot be searched for an S3 volume: {e}", dir.display()),
+        };
+        for e in entries {
+            let e = e?;
+            if !e.file_type()?.is_dir() {
+                continue;
+            }
+            let path = e.path();
+            if is_volume(&path) {
+                return Ok(Some(path));
+            }
+            seen += 1;
+            if seen > VOLUME_SEARCH_MAX_DIRS {
+                bail!(
+                    "{} holds too many directories to be searched for an S3 volume",
+                    p.display()
+                );
+            }
+            stack.push(path);
+        }
+    }
+    Ok(None)
+}
+
+/// The data directory of an instance on this node (where its access log
+/// and token key live), without creating it.
+pub fn instance_data_dir(instance_id: &str) -> Result<PathBuf> {
+    crate::addon::fs_sandbox::addon_data_dir_no_create(
+        crate::services::org::DEFAULT_ORG_ID,
+        instance_id,
+    )
+    .map_err(|e| anyhow!("instance data dir: {e:?}"))
+}
+
 /// This instance's settings for `node_id`; `None` = the node does not host it.
 pub fn node_settings(
     db: &DbPool,
@@ -140,6 +374,13 @@ pub fn set_node_settings(
     actor_user_id: &str,
 ) -> Result<()> {
     validate_settings(settings)?;
+    check_volume_location(
+        db,
+        instance_id,
+        node_id,
+        &instance_data_dir(instance_id)?,
+        &settings.volume_path,
+    )?;
     for (other, run) in all_running() {
         if other != instance_id
             && (run.settings.bind == settings.bind
@@ -487,6 +728,11 @@ fn start_locked(
     settings: S3NodeSettings,
 ) -> Result<Running> {
     validate_settings(&settings)?;
+    // Settings stored before this check, or a path that changed meaning
+    // since (a symbolic link, a moved category): refused at every start.
+    // The engine works on the resolved directory, so a link changed later
+    // moves neither its lock nor its files (review S3-6-4 B5).
+    let root = check_volume_location(db, instance_id, node_id, data_dir, &settings.volume_path)?;
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
     let token_key = token_key(data_dir)?;
@@ -510,13 +756,19 @@ fn start_locked(
         token_key,
         Some(log.clone()),
     ));
-    let mut cfg = EngineConfig::new(&settings.volume_path);
+    let mut cfg = EngineConfig::new(&root);
     cfg.durability = match settings.durability.as_str() {
         "relaxed" => Durability::Relaxed,
         _ => Durability::Strict,
     };
     cfg.region = settings.region.clone();
     cfg.ids = Some((instance_id.to_string(), node_id.to_string()));
+    // Owner decision P14: an instance that keeps buckets on this node needs
+    // its volume's identity file; without it the path is not the volume (not
+    // mounted, not unlocked, changed) and nothing is written there.
+    cfg.expect_initialized = repo::s3_bucket_list(db, instance_id)?
+        .iter()
+        .any(|b| b.home_node == node_id);
     let engine = Engine::open(cfg, platform.clone())
         .with_context(|| format!("volume {}", settings.volume_path))?;
     let (cert, key) = tls_paths(&settings)?;
@@ -589,6 +841,10 @@ fn start_locked(
             instance_id.to_string(),
             rewrap.clone(),
         ));
+        tasks.push(spawn_settings_report(
+            engine.clone(),
+            instance_id.to_string(),
+        ));
     }
     Ok(Running {
         settings,
@@ -604,6 +860,27 @@ fn start_locked(
         tasks: Mutex::new(tasks),
         listeners_done: Mutex::new(listeners_done),
         listeners,
+    })
+}
+
+/// Names, once after the start, the buckets whose stored settings this
+/// build does not read (a policy stored before a stricter parser, audit
+/// S3-6-2 N16): their requests fail closed until an administrator replaces
+/// the setting (`S3BucketPolicySet`). The node status lists them as well.
+fn spawn_settings_report(engine: Arc<Engine>, instance_id: String) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        match engine.unreadable_settings().await {
+            Ok(list) => {
+                for (bucket, why) in list {
+                    tracing::error!(
+                        "s3 instance {instance_id}: bucket {bucket} has settings this build \
+                         does not read ({why}); its requests are refused until the setting \
+                         is replaced"
+                    );
+                }
+            }
+            Err(e) => tracing::warn!("s3 instance {instance_id}: settings check failed: {e}"),
+        }
     })
 }
 
@@ -641,4 +918,82 @@ fn stop_locked(instance_id: &str) {
     run.engine.close();
     run.log.close();
     tracing::info!("s3 instance {instance_id}: stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Owner decision P14 (audit S3-6-2 N5): an instance that keeps buckets
+    /// on this node does not start on a path without its volume's identity
+    /// file (the volume not mounted or not unlocked, a changed path):
+    /// nothing is written to the path and the node status names the reason.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_instance_with_buckets_does_not_start_without_its_volume() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("mnt");
+        std::fs::create_dir(&mount).unwrap();
+        let instance = "s3-0000cccc";
+        let node = local_node_id();
+        let settings = S3NodeSettings {
+            volume_path: mount.display().to_string(),
+            bind: "127.0.0.1:0".into(),
+            plain_bind: None,
+            region: "us-east-1".into(),
+            tls_cert_path: None,
+            tls_key_path: None,
+            durability: "strict".into(),
+            access_log_retention_days: 30,
+            access_log_archive_days: 365,
+        };
+        repository::upsert_addon_config_value(
+            &db,
+            instance,
+            &settings_key(&node),
+            &serde_json::to_string(&settings).unwrap(),
+            false,
+            None,
+        )
+        .unwrap();
+        let row = repo::DbS3Bucket {
+            instance_id: instance.into(),
+            bucket: "wyniki".into(),
+            bucket_id: "0123456789abcdef0123456789abcdef".into(),
+            org_id: crate::services::org::DEFAULT_ORG_ID.into(),
+            owner_kind: "user".into(),
+            owner_id: "u-1".into(),
+            project_id: None,
+            created_at: 1,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: node.clone(),
+            replica_node: None,
+            generation: 1,
+            updated_at: 1,
+            compliance_archive: false,
+        };
+        repo::s3_bucket_insert(&db, &row, None, None).unwrap();
+
+        let err = start(&db, instance, &dir.path().join("data")).unwrap_err();
+        assert!(format!("{err:#}").contains("no identity file"), "{err:#}");
+        let shown = last_error(instance).unwrap();
+        assert!(shown.contains("not mounted or not unlocked"), "{shown}");
+        assert_eq!(
+            std::fs::read_dir(&mount).unwrap().count(),
+            0,
+            "nothing written to the path"
+        );
+        assert!(running(instance).is_none());
+    }
 }

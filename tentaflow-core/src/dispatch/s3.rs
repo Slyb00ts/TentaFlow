@@ -29,18 +29,33 @@
 //
 // S3-6 security: a bucket's encryption, policy and Public Access Block are
 // read and set by `s3.admin` or the bucket owner with `s3.keys`, except the
-// encryption opt-out (`none`) and the policy, which need `s3.admin` (the
-// policy administrators of lockout protection). The instance settings
-// ("Blokuj dostęp publiczny", STS) and the KEK rotation need `s3.admin` and
-// the organization administrator. Audit: `s3.bucket.encryption`,
-// `s3.bucket.policy`, `s3.bucket.public_access_block` (by the engine, for the
-// S3 API too), `s3.security.set`, `s3.kek.rotate`, `s3.kek.rewrap`.
+// policy, which needs `s3.admin` (the policy administrators of lockout
+// protection), and the encryption opt-out (`none`), which also needs the
+// organization administrator. The instance settings ("Blokuj dostęp
+// publiczny", STS), the KEK and STS key rotations, the session revocation
+// and the key bundles need `s3.admin` and the organization administrator.
+// Audit: `s3.bucket.encryption`, `s3.bucket.policy`,
+// `s3.bucket.public_access_block` (by the engine, for the S3 API too),
+// `s3.security.set`, `s3.kek.rotate`, `s3.kek.rewrap`, `s3.sts.rotate`,
+// `s3.sts.revoke`, `s3.keys.export`, `s3.keys.import`, and from the key
+// store `s3.instance_key.create` and `s3.instance_key.adopt`.
+//
+// After the second audit of S3-6: the sessions of one key may be revoked by
+// its owner as well (N14); `s3.admin` administers the buckets of its own
+// organization only (N19). Volume orphans (P12), the volume claim (P14) and
+// the keys of removed instances (P13) are the S3-7 console's: listing needs
+// `s3.admin`, anything that registers, takes over or deletes also the
+// organization administrator and a typed confirmation. Audit
+// `s3.volume.orphan_adopt` (as `s3.bucket.adopt` by the registry),
+// `s3.volume.orphan_purge`, `s3.volume.claim`,
+// `s3.removed_instance.keys_export`, `s3.removed_instance.keys_purge`.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
-    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3InstanceKeyInfo,
-    S3LifecycleReport, S3Payload, S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits,
-    S3SecuritySettings, S3SpaceSpec,
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3ForeignOrgEntry,
+    S3HostAnnouncement, S3InstanceKeyInfo, S3LifecycleReport, S3Payload, S3PublicAccessBlock,
+    S3QuotaInfo, S3QuotaLimits, S3RemovedInstanceKeys, S3SecuritySettings, S3SpaceSpec,
+    S3UnreadableSettings, S3VolumeOrphan,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -151,8 +166,17 @@ fn caller_principal(ctx: &HandlerContext) -> Result<tentaflow_s3::Principal, Pro
         access_key: String::new(),
         owner_id: format!("user:{}", user_id(ctx)?),
         display_name: String::new(),
+        tenant: Some(org_of(ctx)?.to_string()),
         ..Default::default()
     })
+}
+
+/// The organization the request acts in.
+fn org_of(ctx: &HandlerContext) -> Result<&str, ProtocolError> {
+    ctx.org_context
+        .as_ref()
+        .map(|o| o.org_id.as_str())
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::PolicyDenied, "no organization"))
 }
 
 fn key_of_instance(
@@ -174,6 +198,14 @@ fn require_key_owner(
     key: &repo::DbS3AccessKey,
 ) -> Result<(), ProtocolError> {
     require(ctx, instance_id, "s3.keys")?;
+    // A key of another organization is never managed from this one, not by
+    // its `s3.admin` either (audit S3-6-3 N23; owner decision P16).
+    if key.org_id != org_of(ctx)? {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "the key belongs to another organization",
+        ));
+    }
     let me = user_id(ctx)?;
     if key.kind != "service" && key.user_id.as_deref() == Some(me) {
         return Ok(());
@@ -181,21 +213,64 @@ fn require_key_owner(
     require(ctx, instance_id, "s3.admin")
 }
 
+/// The node's settings cipher (the one the instance's lifecycle hooks get).
 fn cipher(
     ctx: &HandlerContext,
 ) -> Result<std::sync::Arc<crate::crypto::SettingsCipher>, ProtocolError> {
-    let _ = ctx;
-    crate::addon::native_apps::global_settings_cipher()
-        .ok_or_else(|| ProtocolError::internal("settings cipher unavailable"))
+    Ok(ctx.state.settings_cipher.clone())
 }
 
 // ---- instance on this node ----------------------------------------------------
+
+/// How far back the node status lists new host announcements.
+const NEW_HOSTS_WINDOW_MS: i64 = 30 * 24 * 3600 * 1000;
 
 fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
     let node_id = app::local_node_id();
     let settings = app::node_settings(&ctx.state.db, instance_id, &node_id).map_err(db_err)?;
     let run = app::running(instance_id);
+    let (unreadable_settings, volume_orphans, volume_foreign) = match &run {
+        Some(r) => {
+            // Ids only: no orphan's database is opened for a status (review
+            // S3-6-3 D6).
+            let scan = block_on(r.engine.scan_ids())?.map_err(engine_err)?;
+            (
+                block_on(r.engine.unreadable_settings())?
+                    .map_err(engine_err)?
+                    .into_iter()
+                    .map(|(bucket, reason)| S3UnreadableSettings { bucket, reason })
+                    .collect(),
+                Some(scan.orphans.len() as u64),
+                scan.foreign,
+            )
+        }
+        None => (Vec::new(), None, Vec::new()),
+    };
+    let since = chrono::Utc::now().timestamp_millis() - NEW_HOSTS_WINDOW_MS;
+    // `seen_at` 0: a host known before the announcements were recorded.
+    let new_hosts = repo::s3_host_announcements(&ctx.state.db, instance_id, since.max(1))
+        .map_err(db_err)?
+        .into_iter()
+        .map(|(node_id, seen_at_ms)| S3HostAnnouncement {
+            node_id,
+            seen_at_ms,
+        })
+        .collect();
+    // Owner decision P20: what the S3 API refuses, for a platform
+    // administrator to clean up.
+    let (foreign_org_keys, foreign_org_buckets) =
+        if super::SessionAuthKind::Admin.session_satisfies(&ctx.session) {
+            let entry = |(name, org_id): (String, String)| S3ForeignOrgEntry { name, org_id };
+            let (keys, buckets) =
+                repo::s3_foreign_org_entries(&ctx.state.db, instance_id).map_err(db_err)?;
+            (
+                keys.into_iter().map(entry).collect(),
+                buckets.into_iter().map(entry).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
     Ok(S3Payload::NodeStatusResponse {
         instance_id: instance_id.to_string(),
         node_id,
@@ -210,6 +285,12 @@ fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
                 .pending
                 .load(std::sync::atomic::Ordering::Relaxed) as u64
         }),
+        unreadable_settings,
+        volume_orphans,
+        new_hosts,
+        volume_foreign,
+        foreign_org_keys,
+        foreign_org_buckets,
     })
 }
 
@@ -265,10 +346,17 @@ fn bucket_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pro
     require(ctx, instance_id, "s3.read")?;
     let all = has(ctx, instance_id, "s3.admin");
     let mine = format!("user:{}", user_id(ctx)?);
+    let org = org_of(ctx)?;
     let rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
     let run = app::running(instance_id);
     let mut buckets = Vec::new();
-    for b in rows.iter().filter(|b| all || b.owner_subject() == mine) {
+    // Buckets another organization's member made before an instance had
+    // one organization (owner decision P16) stay out of this one's view.
+    for b in rows
+        .iter()
+        .filter(|b| b.org_id == org)
+        .filter(|b| all || b.owner_subject() == mine)
+    {
         let stats = match &run {
             Some(r) if b.home_node == app::local_node_id() => {
                 block_on(r.engine.bucket_stats(&b.bucket))?
@@ -293,7 +381,7 @@ fn bucket_create(
 ) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
     validate_bucket_name(name)?;
-    let owner_id = match owner_access_key_id {
+    let (owner_id, tenant) = match owner_access_key_id {
         Some(akid) => {
             let key = key_of_instance(ctx, instance_id, akid)?;
             if key.kind != "service" {
@@ -301,15 +389,16 @@ fn bucket_create(
                     "a bucket can be given only to a service key",
                 ));
             }
-            key.subject()
+            (key.subject(), key.org_id)
         }
-        None => format!("user:{}", user_id(ctx)?),
+        None => (format!("user:{}", user_id(ctx)?), org_of(ctx)?.to_string()),
     };
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
     let principal = tentaflow_s3::Principal {
         access_key: String::new(),
         owner_id,
         display_name: String::new(),
+        tenant: Some(tenant),
         ..Default::default()
     };
     let record =
@@ -342,9 +431,11 @@ fn key_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Protoc
     require(ctx, instance_id, "s3.keys")?;
     let all = has(ctx, instance_id, "s3.admin");
     let me = user_id(ctx)?;
+    let org = org_of(ctx)?;
     let keys = repo::s3_key_list(&ctx.state.db, instance_id)
         .map_err(db_err)?
         .iter()
+        .filter(|k| k.org_id == org)
         .filter(|k| all || (k.kind != "service" && k.user_id.as_deref() == Some(me)))
         .map(keys::to_info)
         .collect();
@@ -377,11 +468,13 @@ fn key_create(
     }
     let cipher = cipher(ctx)?;
     let node = app::local_node_id();
+    // The key acts in the caller's organization: the buckets it creates and
+    // the same-organization checks (audit S3-6-2 N19, P11) follow it.
     let (row, secret) = keys::create(
         &ctx.state.db,
         &cipher,
         instance_id,
-        crate::services::org::DEFAULT_ORG_ID,
+        org_of(ctx)?,
         spec,
         (spec.kind != "service").then_some(me),
         me,
@@ -400,12 +493,20 @@ fn key_rotate(
     instance_id: &str,
     access_key_id: &str,
     overlap_secs: u32,
+    revoke_sessions: bool,
 ) -> Result<S3Payload, ProtocolError> {
     let old = key_of_instance(ctx, instance_id, access_key_id)?;
     require_key_owner(ctx, instance_id, &old)?;
     let me = user_id(ctx)?;
     let cipher = cipher(ctx)?;
     let node = app::local_node_id();
+    // A new secret does not end the sessions made with the old one; after a
+    // leak they must end too (audit S3-6-2 N14). Revoked first: if the
+    // rotation then fails, the sessions are still gone.
+    if revoke_sessions {
+        app::security::revoke_sessions(&ctx.state.db, instance_id, Some(access_key_id), me, &node)
+            .map_err(db_err)?;
+    }
     let (row, secret, old_end) =
         keys::rotate(&ctx.state.db, &cipher, &old, overlap_secs, me, Some(&node))
             .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
@@ -427,12 +528,31 @@ fn key_set_status(
     require_key_owner(ctx, instance_id, &key)?;
     // The owner may switch a key off; switching one on needs `s3.admin`, so
     // an administrator's disable cannot be undone by the key's owner.
-    if active && key.status != "active" {
+    let was_active = key.status == "active";
+    if active && !was_active {
         require(ctx, instance_id, "s3.admin")?;
     }
     key.status = if active { "active" } else { "inactive" }.to_string();
     key.updated_at = chrono::Utc::now().timestamp_millis();
     let node = app::local_node_id();
+    // Sessions of a disabled key are refused while it is off (the parent is
+    // looked up on every request); revoking them as well keeps a later
+    // enable from bringing them back (audit W5). The revocation goes first:
+    // a failure between the two writes then leaves the sessions revoked
+    // and the key on, never the key off with its sessions waiting for an
+    // enable (audit S3-6-2 W8). An enable revokes again: a session issued
+    // between that revocation and the disable would otherwise come back
+    // with the key (review S3-6-3 W11).
+    if !active || !was_active {
+        app::security::revoke_sessions(
+            &ctx.state.db,
+            instance_id,
+            Some(access_key_id),
+            user_id(ctx)?,
+            &node,
+        )
+        .map_err(db_err)?;
+    }
     repo::s3_key_update(
         &ctx.state.db,
         &key,
@@ -482,16 +602,34 @@ fn require_bucket_admin(
     let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
-    if has(ctx, instance_id, "s3.admin") {
+    // `s3.admin` administers the buckets of its own organization; an
+    // instance may serve several (audit S3-6-2 N19).
+    if has(ctx, instance_id, "s3.admin") && row.org_id == org_of(ctx)? {
         return Ok(row);
     }
     require(ctx, instance_id, "s3.keys")?;
-    if row.owner_subject() == format!("user:{}", user_id(ctx)?) {
+    // The bucket's administrators are the same people as in the S3 API
+    // (owner decision P18, review S3-6-3 W12): its owner, and a user with an
+    // effective ACL `admin` on it. An ACL deny row stops both.
+    let me = user_id(ctx)?;
+    let acl = |default_allow: bool| {
+        repository::resource_permissions::check_action(
+            &ctx.state.db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(instance_id, bucket),
+            "admin",
+            crate::auth::actor::ActorKind::User,
+            me,
+            default_allow,
+        )
+        .map_err(db_err)
+    };
+    if acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?) {
         Ok(row)
     } else {
         Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "only the bucket owner or an s3.admin may change its ACL",
+            "only the bucket owner, its ACL admin or an s3.admin may change its ACL",
         ))
     }
 }
@@ -1131,6 +1269,13 @@ fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecuri
     let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
     let instance_blocks =
         tentaflow_s3::Platform::security(run.platform.as_ref()).block_public_access;
+    // Plan decision P10: object names, metadata and tags are stored in plain
+    // text, so the console warns when the volume is not known to be encrypted.
+    let volume = app::volume_crypt::detect(run.engine.volume().root());
+    // The access log (object names, addresses, keys, session names) lives
+    // in the instance's data directory under TENTAFLOW_HOME, which the
+    // volume's encryption does not cover (audit S3-6-2 N6).
+    let data_dir = app::volume_crypt::detect(run.log.path());
     Ok(S3BucketSecurity {
         encryption: match cfg.encryption {
             None => "default",
@@ -1145,6 +1290,10 @@ fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecuri
             cfg.public_access_block,
             instance_blocks,
         )),
+        volume_encryption: volume.state.as_str().to_string(),
+        volume_encryption_detail: Some(volume.detail),
+        data_dir_encryption: data_dir.state.as_str().to_string(),
+        data_dir_encryption_detail: Some(data_dir.detail),
     })
 }
 
@@ -1180,7 +1329,10 @@ fn bucket_encryption_set(
         }
     };
     if mode == "none" {
-        require(ctx, instance_id, "s3.admin")?;
+        // Switching SSE-S3 off for a bucket lowers protection below the
+        // instance default: the same bar as the instance security settings
+        // (audit D11).
+        super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
     } else {
         require_bucket_admin(ctx, instance_id, bucket)?;
     }
@@ -1248,6 +1400,7 @@ fn security_to_wire(s: tentaflow_s3::SecuritySettings) -> S3SecuritySettings {
         block_public_access: s.block_public_access,
         sts_enabled: s.sts_enabled,
         sts_max_session_secs: s.sts_max_session_secs,
+        sts_not_before_ms: s.sts_not_before_ms,
     }
 }
 
@@ -1265,6 +1418,18 @@ fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pr
         current(app::security::KIND_KEK),
         current(app::security::KIND_STS),
     );
+    // Data keys wrapped by each KEK on this node's volume (plan decision P9:
+    // a retired KEK with none left may go; one still in use must not).
+    let usage = match app::running(instance_id) {
+        Some(run) => match block_on(app::security::kek_usage(&run.engine))? {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::warn!("s3 dispatch: data key count of {instance_id}: {e:#}");
+                None
+            }
+        },
+        None => None,
+    };
     let keys = rows
         .iter()
         .map(|k| S3InstanceKeyInfo {
@@ -1278,6 +1443,10 @@ fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pr
                 } else {
                     sts.as_ref()
                 },
+            data_keys_here: match (&usage, k.kind == app::security::KIND_KEK) {
+                (Some(m), true) => Some(m.get(&k.key_id).copied().unwrap_or(0)),
+                _ => None,
+            },
         })
         .collect();
     Ok(S3Payload::SecurityGetResponse {
@@ -1293,12 +1462,15 @@ fn security_set(
     settings: S3SecuritySettings,
 ) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    // `sts_not_before_ms` is not taken from the caller: it moves only when STS
+    // is switched or sessions are revoked (audit W5).
     let s = tentaflow_s3::SecuritySettings {
         block_public_access: settings.block_public_access,
         sts_enabled: settings.sts_enabled,
         sts_max_session_secs: settings.sts_max_session_secs,
+        ..Default::default()
     };
-    app::security::set_settings(
+    let stored = app::security::set_settings(
         &ctx.state.db,
         instance_id,
         &s,
@@ -1308,8 +1480,18 @@ fn security_set(
     .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
     Ok(S3Payload::SecuritySetResponse {
         instance_id: instance_id.to_string(),
-        settings: security_to_wire(s),
+        settings: security_to_wire(stored),
     })
+}
+
+/// A rotation too soon after the previous one is the caller's to retry
+/// later; anything else is a storage error.
+fn rotation_err(e: anyhow::Error) -> ProtocolError {
+    if e.downcast_ref::<app::security::RotationTooSoon>().is_some() {
+        ProtocolError::new(ProtocolErrorCode::RateLimited, format!("{e:#}"))
+    } else {
+        db_err(e)
+    }
 }
 
 fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
@@ -1322,12 +1504,766 @@ fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
         user_id(ctx)?,
         &app::local_node_id(),
     )
-    .map_err(db_err)?;
+    .map_err(rotation_err)?;
     Ok(S3Payload::KekRotateResponse {
         instance_id: instance_id.to_string(),
         kek_id,
         retired,
     })
+}
+
+/// A new STS key: every session made with an older one is refused at once
+/// (audit W5).
+fn sts_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let (sts_key_id, retired) = app::security::rotate_sts(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(rotation_err)?;
+    Ok(S3Payload::StsRotateResponse {
+        instance_id: instance_id.to_string(),
+        sts_key_id,
+        retired,
+    })
+}
+
+/// Ends the STS sessions issued until now: those of one parent key, or all
+/// of the instance (audit W5). Ending the sessions of one key is a
+/// protective act its owner may take (or `s3.admin`), for example after the
+/// secret leaked (audit S3-6-2 N14); ending all of them stays with the
+/// administrator of the organization.
+fn sts_revoke(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    parent: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    match parent {
+        Some(akid) => {
+            let key = key_of_instance(ctx, instance_id, akid)?;
+            require_key_owner(ctx, instance_id, &key)?;
+        }
+        None => {
+            super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+        }
+    }
+    let revoked_before_ms = app::security::revoke_sessions(
+        &ctx.state.db,
+        instance_id,
+        parent,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::StsRevokeResponse {
+        instance_id: instance_id.to_string(),
+        parent_access_key_id: parent.map(str::to_string),
+        revoked_before_ms,
+    })
+}
+
+/// Every KEK of the instance sealed with the passphrase (plan decisions P9,
+/// P15: no STS key). The answer is marked sensitive: it is never logged.
+fn key_bundle_export(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    passphrase: &tentaflow_protocol::s3::S3Secret,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let me = user_id(ctx)?;
+    // The KDF takes a second or more: off the worker's queue.
+    let (bundle, key_ids) = super::run_sync_handler(|| {
+        app::key_bundle::export(
+            &ctx.state.db,
+            &cipher,
+            instance_id,
+            passphrase.expose(),
+            "s3.keys.export",
+            me,
+            &app::local_node_id(),
+        )
+    })
+    .map_err(bundle_err)?;
+    Ok(S3Payload::KeyBundleExportResponse {
+        instance_id: instance_id.to_string(),
+        bundle,
+        key_ids,
+    })
+}
+
+/// Restores the keys of a bundle into this instance (plan decision P9).
+fn key_bundle_import(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bundle: &str,
+    passphrase: &tentaflow_protocol::s3::S3Secret,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let me = user_id(ctx)?;
+    let report = super::run_sync_handler(|| {
+        app::key_bundle::import(
+            &ctx.state.db,
+            &cipher,
+            instance_id,
+            bundle,
+            passphrase.expose(),
+            me,
+            &app::local_node_id(),
+        )
+    })
+    .map_err(bundle_err)?;
+    if let Some(run) = app::running(instance_id) {
+        run.rewrap.notify_one();
+    }
+    Ok(S3Payload::KeyBundleImportResponse {
+        instance_id: instance_id.to_string(),
+        source_instance_id: report.source_instance_id,
+        imported: report.imported,
+        replaced: report.replaced,
+        already_present: report.already_present,
+        ignored_sts: report.ignored_sts,
+        sts_key_id: report.sts_key_id,
+    })
+}
+
+// ---- volume and removed instances (owner decisions P12-P14) --------------------
+
+/// A typed confirmation must repeat `expected` exactly.
+fn confirmed(confirm: &str, expected: &str, what: &str) -> Result<(), ProtocolError> {
+    if confirm == expected {
+        Ok(())
+    } else {
+        Err(ProtocolError::bad_request(format!(
+            "type {what} to confirm"
+        )))
+    }
+}
+
+fn orphan_to_wire(
+    o: tentaflow_s3::store::OrphanBucket,
+    registered_on: Option<String>,
+) -> S3VolumeOrphan {
+    let summary = o.summary.as_ref();
+    let record = summary.and_then(|s| s.record.as_ref());
+    S3VolumeOrphan {
+        name: record.map(|r| r.name.clone()),
+        owner: record.map(|r| r.owner_id.clone()),
+        versions: summary.map(|s| s.versions),
+        locked: summary.map(|s| s.locked),
+        uploads_open: summary.map(|s| s.uploads),
+        bucket_id: o.bucket_id,
+        database: o.database,
+        data: o.data,
+        uploads: o.uploads,
+        error: o.error,
+        delete_intent: o.delete_intent,
+        symlinks: o.symlinks,
+        unreadable_locks: summary.map(|s| s.unreadable_locks),
+        invalid_paths: summary.map(|s| s.invalid_paths),
+        audit_pending: summary.map(|s| s.audit_pending),
+        policy_sha256: summary.and_then(|s| s.policy.as_ref()).map(|p| p.0.clone()),
+        policy_len: summary.and_then(|s| s.policy.as_ref()).map(|p| p.1 as u64),
+        public_access_block: summary.and_then(|s| s.public_access_block.clone()),
+        registered_on,
+    }
+}
+
+/// The node another registration of `bucket_id` names in this instance,
+/// when one does (audit S3-6-3 N24).
+fn registered_on(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket_id: &str,
+) -> Result<Option<repo::DbS3Bucket>, ProtocolError> {
+    repo::s3_bucket_by_id(&ctx.state.db, instance_id, bucket_id).map_err(db_err)
+}
+
+fn volume_orphans(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let scan = block_on(run.engine.scan_volume())?.map_err(engine_err)?;
+    let mut orphans = Vec::with_capacity(scan.orphans.len());
+    for o in scan.orphans {
+        let home = registered_on(ctx, instance_id, &o.bucket_id)?.map(|b| b.home_node);
+        orphans.push(orphan_to_wire(o, home));
+    }
+    Ok(S3Payload::VolumeOrphansResponse {
+        instance_id: instance_id.to_string(),
+        orphans,
+        foreign: scan.foreign,
+    })
+}
+
+/// The owner subject and organization an adopted bucket is registered
+/// with: the service key the caller names, else the registration's own
+/// owner, else the caller. The owner and organization the bucket's
+/// database recorded are never used: the copy on the volume is untrusted
+/// input (audit S3-6-4 N34). A registration keeps its owner (review W15):
+/// naming another key for it is refused, not ignored.
+fn adoption_owner(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    held: Option<&repo::DbS3Bucket>,
+    owner_access_key_id: Option<&str>,
+) -> Result<(String, String), ProtocolError> {
+    match owner_access_key_id {
+        Some(akid) => {
+            let key = key_of_instance(ctx, instance_id, akid)?;
+            if key.kind != "service" {
+                return Err(ProtocolError::bad_request(
+                    "a bucket can be given only to a service key",
+                ));
+            }
+            if held.is_some_and(|h| h.owner_subject() != key.subject()) {
+                return Err(ProtocolError::bad_request(
+                    "the registration keeps its owner when it moves",
+                ));
+            }
+            Ok((key.subject(), key.org_id))
+        }
+        None => Ok(match held {
+            Some(h) => (h.owner_subject(), h.org_id.clone()),
+            None => (format!("user:{}", user_id(ctx)?), org_of(ctx)?.to_string()),
+        }),
+    }
+}
+
+/// The record an orphan is registered with. Only the creation time comes
+/// from the copy's database; the owner, the organization and the archive
+/// mark never do (audit S3-6-4 N34): a registration keeps its own archive
+/// mark, a new one starts without.
+fn adoption_record(
+    name: String,
+    bucket_id: &str,
+    (owner_id, tenant): (String, String),
+    recorded: Option<&tentaflow_s3::BucketRecord>,
+) -> tentaflow_s3::BucketRecord {
+    tentaflow_s3::BucketRecord {
+        name,
+        bucket_id: bucket_id.to_string(),
+        owner_id,
+        created_ms: recorded
+            .map_or_else(|| chrono::Utc::now().timestamp_millis(), |r| r.created_ms),
+        compliance_archive: false,
+        tenant: Some(tenant),
+    }
+}
+
+/// Registers an orphan again under its own id: its SSE-S3 objects decrypt
+/// (the id is part of their data keys' associated data) and its versions,
+/// legal holds and retention stay (owner decision P12). The bucket name is
+/// typed again; a registration on another node moves here only as
+/// `<name>@<node>` and only once that node no longer hosts the instance
+/// (audit S3-6-3 N24). The registration keeps its owner then (review W15).
+fn volume_orphan_adopt(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket_id: &str,
+    name: Option<&str>,
+    owner_access_key_id: Option<&str>,
+    confirm: &str,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let orphan = block_on(run.engine.orphan(bucket_id))?.map_err(|e| match e {
+        tentaflow_s3::Error::NoSuchBucket => {
+            ProtocolError::not_found("no such bucket on the volume")
+        }
+        other => engine_err(other),
+    })?;
+    let recorded = orphan.summary.as_ref().and_then(|s| s.record.clone());
+    let held = registered_on(ctx, instance_id, bucket_id)?;
+    let name = match (name, &held, &recorded) {
+        (Some(n), _, _) => n.to_string(),
+        (None, Some(h), _) => h.bucket.clone(),
+        (None, None, Some(r)) => r.name.clone(),
+        (None, None, None) => {
+            return Err(ProtocolError::bad_request(
+                "the bucket's database records no name: give one",
+            ))
+        }
+    };
+    validate_bucket_name(&name)?;
+    let moved_from = match &held {
+        Some(h) if h.home_node != app::local_node_id() => {
+            confirmed(
+                confirm,
+                &format!("{name}@{}", h.home_node),
+                "<bucket>@<node>",
+            )?;
+            Some(h.home_node.clone())
+        }
+        _ => {
+            confirmed(confirm, &name, "the bucket name")?;
+            None
+        }
+    };
+    let (owner_id, tenant) = adoption_owner(ctx, instance_id, held.as_ref(), owner_access_key_id)?;
+    if tenant != org_of(ctx)? {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "the bucket belongs to another organization",
+        ));
+    }
+    let record = adoption_record(name, bucket_id, (owner_id, tenant), recorded.as_ref());
+    let principal = caller_principal(ctx)?;
+    let record = block_on(run.engine.adopt_orphan(
+        record,
+        Some(&principal),
+        moved_from.as_deref(),
+    ))?
+    .map_err(engine_err)?;
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, &record.name)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::internal("bucket row missing after registration"))?;
+    Ok(S3Payload::VolumeOrphanAdoptResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket_info(&row, None),
+        previous_home_node: moved_from,
+    })
+}
+
+/// Deletes an orphan by hand: typed confirmation, refused while anything in
+/// it is locked (as a delete would be), audited before the files go.
+fn volume_orphan_purge(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket_id: &str,
+    confirm: &str,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    confirmed(confirm, bucket_id, "the bucket id")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    // A registration on another node means the tree may be that bucket's
+    // live data (a volume both nodes see): never removed from here.
+    if let Some(held) = registered_on(ctx, instance_id, bucket_id)? {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "the bucket is registered on node {}: it is not removed from here",
+                held.home_node
+            ),
+        ));
+    }
+    let o = block_on(run.engine.check_orphan_purge(bucket_id))?.map_err(engine_err)?;
+    let record = o.summary.as_ref().and_then(|s| s.record.as_ref());
+    if record
+        .and_then(|r| r.tenant.as_deref())
+        .is_some_and(|t| t != org_of(ctx).unwrap_or(""))
+    {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "the bucket belongs to another organization",
+        ));
+    }
+    // Recorded before the files go: a crash in between leaves the record
+    // of who asked, and the sweeper finishes the removal (tombstone).
+    repository::log_audit(
+        &ctx.state.db,
+        Some(user_id(ctx)?),
+        Some(instance_id),
+        "s3.volume.orphan_purge",
+        Some(&format!("s3_volume_bucket:{bucket_id}")),
+        Some(
+            &serde_json::json!({
+                "bucket_id": bucket_id,
+                "name": record.map(|r| r.name.as_str()),
+                "owner": record.map(|r| r.owner_id.as_str()),
+                "versions": o.summary.as_ref().map(|s| s.versions),
+                "database": o.database,
+                "data": o.data,
+                "uploads": o.uploads,
+            })
+            .to_string(),
+        ),
+        None,
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
+    block_on(run.engine.purge_orphan(bucket_id))?.map_err(engine_err)?;
+    Ok(S3Payload::VolumeOrphanPurgeResponse {
+        instance_id: instance_id.to_string(),
+        bucket_id: bucket_id.to_string(),
+    })
+}
+
+/// Takes over a volume whose identity file names another instance (a
+/// restore onto a new instance, owner decision P14), then starts the
+/// instance on it.
+fn volume_claim(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    confirm: &str,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    if app::running(instance_id).is_some() {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "the instance runs on this node: its volume is its own",
+        ));
+    }
+    let node_id = app::local_node_id();
+    let settings = app::node_settings(&ctx.state.db, instance_id, &node_id)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::bad_request("set the node settings (volume) first"))?;
+    // The location is checked before anything on the volume changes: the
+    // start after the claim would refuse it anyway, with the identity
+    // already rewritten (review S3-6-4 B5). The claim works on the resolved
+    // directory, as the engine does.
+    let data_dir =
+        crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
+            .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
+    app::validate_settings(&settings).map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let root = app::check_volume_location(
+        &ctx.state.db,
+        instance_id,
+        &node_id,
+        &data_dir,
+        &settings.volume_path,
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let root = root.as_path();
+    let held = tentaflow_s3::store::volume::identity(root)
+        .map_err(|e| ProtocolError::bad_request(e.to_string()))?
+        .ok_or_else(|| {
+            ProtocolError::bad_request(format!(
+                "{} has no identity file: nothing to claim",
+                root.display()
+            ))
+        })?;
+    if held.instance_id == instance_id {
+        return Err(ProtocolError::bad_request(
+            "the volume already belongs to this instance",
+        ));
+    }
+    // The instance the volume names may still run on it, here or on
+    // another node that sees the same path: it has to be removed first
+    // (audit S3-6-3 N22). The engine's lock on the volume refuses the claim
+    // as well while any engine on this host holds it.
+    if repo::s3_instance_installed(&ctx.state.db, &held.instance_id).map_err(db_err)? {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!(
+                "the volume belongs to instance {}, which is installed: remove it first",
+                held.instance_id
+            ),
+        ));
+    }
+    confirmed(
+        confirm,
+        &held.instance_id,
+        "the instance id the volume names",
+    )?;
+    let me = user_id(ctx)?;
+    repository::log_audit(
+        &ctx.state.db,
+        Some(me),
+        Some(instance_id),
+        "s3.volume.claim",
+        Some(&format!("s3_instance:{instance_id}")),
+        Some(
+            &serde_json::json!({
+                "volume_path": settings.volume_path,
+                "previous_instance": held.instance_id,
+                "previous_node": held.node_id,
+                "node": node_id,
+            })
+            .to_string(),
+        ),
+        None,
+        Some(&node_id),
+    )
+    .map_err(db_err)?;
+    tentaflow_s3::store::volume::claim(root, &held.instance_id, (instance_id.to_string(), node_id))
+        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    let (running, error) =
+        match super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, &data_dir)) {
+            Ok(running) => (running, None),
+            Err(e) => (false, Some(format!("{e:#}"))),
+        };
+    Ok(S3Payload::VolumeClaimResponse {
+        instance_id: instance_id.to_string(),
+        previous_instance_id: held.instance_id,
+        running,
+        error,
+    })
+}
+
+/// Who the caller is for the keys of removed instances (owner decision
+/// P17): an organization administrator acts on the removals recorded with
+/// that organization; a platform administrator on those whose organization
+/// is not known reliably. Anyone else is refused.
+fn removed_scope(ctx: &HandlerContext) -> Result<repo::RemovedScope<'_>, ProtocolError> {
+    let scope = repo::RemovedScope {
+        org_admin_of: ctx
+            .org_context
+            .as_ref()
+            .filter(|o| o.has("org.admin"))
+            .map(|o| o.org_id.as_str()),
+        platform_admin: super::SessionAuthKind::Admin.session_satisfies(&ctx.session),
+    };
+    if scope.org_admin_of.is_none() && !scope.platform_admin {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "org Admin role required",
+        ));
+    }
+    Ok(scope)
+}
+
+/// A removed instance whose keys this node holds and the caller may act
+/// on; any other is "not found".
+fn removed_instance(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<repo::DbS3RemovedInstance, ProtocolError> {
+    let scope = removed_scope(ctx)?;
+    repo::s3_removed_instance_list(&ctx.state.db)
+        .map_err(db_err)?
+        .into_iter()
+        .find(|r| r.instance_id == instance_id && scope.admits(r.org_id.as_deref(), r.org_trusted))
+        .ok_or_else(|| ProtocolError::not_found("no keys of such a removed instance"))
+}
+
+fn removed_instance_keys_list(ctx: &HandlerContext) -> Result<S3Payload, ProtocolError> {
+    let scope = removed_scope(ctx)?;
+    let instances = repo::s3_removed_instance_list(&ctx.state.db)
+        .map_err(db_err)?
+        .into_iter()
+        .filter(|r| scope.admits(r.org_id.as_deref(), r.org_trusted))
+        .map(|r| S3RemovedInstanceKeys {
+            instance_id: r.instance_id,
+            removed_at_ms: r.removed_at,
+            keys: r
+                .keys
+                .into_iter()
+                .map(|k| S3InstanceKeyInfo {
+                    current: k.retired_at.is_none(),
+                    kind: k.kind,
+                    key_id: k.key_id,
+                    created_at_ms: k.created_at,
+                    retired_at_ms: k.retired_at,
+                    data_keys_here: None,
+                })
+                .collect(),
+            org_id: r.org_id,
+            org_trusted: r.org_trusted,
+        })
+        .collect();
+    Ok(S3Payload::RemovedInstanceKeysListResponse { instances })
+}
+
+fn removed_instance_keys_export(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    passphrase: &tentaflow_protocol::s3::S3Secret,
+) -> Result<S3Payload, ProtocolError> {
+    removed_instance(ctx, instance_id)?;
+    let cipher = cipher(ctx)?;
+    let me = user_id(ctx)?;
+    let (bundle, key_ids) = super::run_sync_handler(|| {
+        app::key_bundle::export(
+            &ctx.state.db,
+            &cipher,
+            instance_id,
+            passphrase.expose(),
+            "s3.removed_instance.keys_export",
+            me,
+            &app::local_node_id(),
+        )
+    })
+    .map_err(bundle_err)?;
+    Ok(S3Payload::RemovedInstanceKeysExportResponse {
+        instance_id: instance_id.to_string(),
+        bundle,
+        key_ids,
+    })
+}
+
+/// Deletes the keys of a removed instance here; the purge is recorded and
+/// every peer deletes its copies when it next exchanges keys with this
+/// node (audit S3-6-3 N29). Who may purge is checked again in the
+/// transaction that deletes (review W17).
+fn removed_instance_keys_purge(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    confirm: &str,
+) -> Result<S3Payload, ProtocolError> {
+    removed_instance(ctx, instance_id)?;
+    confirmed(confirm, instance_id, "the instance id")?;
+    let node_id = app::local_node_id();
+    let purged = repo::s3_removed_instance_purge(
+        &ctx.state.db,
+        instance_id,
+        removed_scope(ctx)?,
+        Some(user_id(ctx)?),
+        Some(&node_id),
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?
+    .ok_or_else(|| ProtocolError::not_found("no keys of such a removed instance"))?;
+    Ok(S3Payload::RemovedInstanceKeysPurgeResponse {
+        instance_id: instance_id.to_string(),
+        purged: purged as u64,
+        node_id,
+    })
+}
+
+/// Bundle errors are the caller's (a wrong passphrase, a damaged bundle, a
+/// key that differs from the one held); their text never carries key bytes.
+fn bundle_err(e: anyhow::Error) -> ProtocolError {
+    ProtocolError::bad_request(format!("{e:#}"))
+}
+
+/// What a request acts on, for the organization gate (owner decision P16).
+enum RequestScope<'a> {
+    /// An instance: refused unless the caller acts in its organization.
+    Instance(&'a str),
+    /// Keys of removed instances: scoped by their recorded organization
+    /// (owner decision P17) in the handlers.
+    RemovedInstances,
+    Reply,
+}
+
+/// Every request names its scope here; the match has no catch-all, so a new
+/// request cannot pass the organization gate unseen.
+fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
+    use S3Payload as P;
+    match payload {
+        P::NodeStatusRequest { instance_id, .. }
+        | P::NodeSettingsSetRequest { instance_id, .. }
+        | P::AccessLogVerifyRequest { instance_id, .. }
+        | P::BucketListRequest { instance_id, .. }
+        | P::BucketCreateRequest { instance_id, .. }
+        | P::BucketDeleteRequest { instance_id, .. }
+        | P::KeyListRequest { instance_id, .. }
+        | P::KeyCreateRequest { instance_id, .. }
+        | P::KeyRotateRequest { instance_id, .. }
+        | P::KeySetStatusRequest { instance_id, .. }
+        | P::KeyDeleteRequest { instance_id, .. }
+        | P::AclListRequest { instance_id, .. }
+        | P::AclSetRequest { instance_id, .. }
+        | P::AclClearRequest { instance_id, .. }
+        | P::BucketSetArchiveRequest { instance_id, .. }
+        | P::BucketQuotaSetRequest { instance_id, .. }
+        | P::QuotaSetRequest { instance_id, .. }
+        | P::QuotaListRequest { instance_id, .. }
+        | P::BucketEventsGetRequest { instance_id, .. }
+        | P::BucketEventsSetRequest { instance_id, .. }
+        | P::QuiesceRequest { instance_id, .. }
+        | P::ResumeRequest { instance_id, .. }
+        | P::LifecycleRunRequest { instance_id, .. }
+        | P::SpaceTemplateListRequest { instance_id, .. }
+        | P::SpaceCreateRequest { instance_id, .. }
+        | P::BucketSecurityGetRequest { instance_id, .. }
+        | P::BucketEncryptionSetRequest { instance_id, .. }
+        | P::BucketPolicySetRequest { instance_id, .. }
+        | P::BucketPublicAccessBlockSetRequest { instance_id, .. }
+        | P::SecurityGetRequest { instance_id, .. }
+        | P::SecuritySetRequest { instance_id, .. }
+        | P::KekRotateRequest { instance_id, .. }
+        | P::StsRotateRequest { instance_id, .. }
+        | P::StsRevokeRequest { instance_id, .. }
+        | P::KeyBundleExportRequest { instance_id, .. }
+        | P::KeyBundleImportRequest { instance_id, .. }
+        | P::VolumeOrphansRequest { instance_id, .. }
+        | P::VolumeOrphanAdoptRequest { instance_id, .. }
+        | P::VolumeOrphanPurgeRequest { instance_id, .. }
+        | P::VolumeClaimRequest { instance_id, .. } => RequestScope::Instance(instance_id),
+        P::RemovedInstanceKeysListRequest {}
+        | P::RemovedInstanceKeysExportRequest { .. }
+        | P::RemovedInstanceKeysPurgeRequest { .. } => RequestScope::RemovedInstances,
+        P::NodeStatusResponse { .. }
+        | P::NodeSettingsSetResponse { .. }
+        | P::AccessLogVerifyResponse { .. }
+        | P::BucketListResponse { .. }
+        | P::BucketCreateResponse { .. }
+        | P::BucketDeleteResponse { .. }
+        | P::KeyListResponse { .. }
+        | P::KeyCreateResponse { .. }
+        | P::KeyRotateResponse { .. }
+        | P::KeySetStatusResponse { .. }
+        | P::KeyDeleteResponse { .. }
+        | P::AclListResponse { .. }
+        | P::AclSetResponse { .. }
+        | P::AclClearResponse { .. }
+        | P::BucketSetArchiveResponse { .. }
+        | P::BucketQuotaSetResponse { .. }
+        | P::QuotaSetResponse { .. }
+        | P::QuotaListResponse { .. }
+        | P::BucketEventsGetResponse { .. }
+        | P::BucketEventsSetResponse { .. }
+        | P::QuiesceResponse { .. }
+        | P::ResumeResponse { .. }
+        | P::LifecycleRunResponse { .. }
+        | P::SpaceTemplateListResponse { .. }
+        | P::SpaceCreateResponse { .. }
+        | P::BucketSecurityGetResponse { .. }
+        | P::BucketEncryptionSetResponse { .. }
+        | P::BucketPolicySetResponse { .. }
+        | P::BucketPublicAccessBlockSetResponse { .. }
+        | P::SecurityGetResponse { .. }
+        | P::SecuritySetResponse { .. }
+        | P::KekRotateResponse { .. }
+        | P::StsRotateResponse { .. }
+        | P::StsRevokeResponse { .. }
+        | P::KeyBundleExportResponse { .. }
+        | P::KeyBundleImportResponse { .. }
+        | P::VolumeOrphansResponse { .. }
+        | P::VolumeOrphanAdoptResponse { .. }
+        | P::VolumeOrphanPurgeResponse { .. }
+        | P::VolumeClaimResponse { .. }
+        | P::RemovedInstanceKeysListResponse { .. }
+        | P::RemovedInstanceKeysExportResponse { .. }
+        | P::RemovedInstanceKeysPurgeResponse { .. } => RequestScope::Reply,
+    }
+}
+
+/// One S3 instance belongs to exactly one organization, the one it was
+/// installed in (owner decision P16): only that organization's members
+/// reach it, whatever the permission matrix says, and a request from
+/// another organization is refused with an audit entry `s3.org.refused`
+/// (audit S3-6-3 N23). An instance that is not installed is left to the
+/// handler (which answers "unavailable").
+fn require_instance_org(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    request: &str,
+) -> Result<(), ProtocolError> {
+    let Some(owner) = repo::s3_instance_org(&ctx.state.db, instance_id).map_err(db_err)? else {
+        return Ok(());
+    };
+    let caller = ctx.org_context.as_ref().map(|o| o.org_id.as_str());
+    if caller == Some(owner.as_str()) {
+        return Ok(());
+    }
+    repository::log_audit(
+        &ctx.state.db,
+        ctx.org_context.as_ref().map(|o| o.user_id.as_str()),
+        Some(instance_id),
+        "s3.org.refused",
+        Some(&format!("s3_instance:{instance_id}")),
+        Some(
+            &serde_json::json!({
+                "request": request,
+                "caller_org": caller,
+                "instance_org": owner,
+            })
+            .to_string(),
+        ),
+        None,
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
+    Err(ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        "the instance belongs to another organization",
+    ))
 }
 
 #[handler(variant = "S3Body", since = (1, 0))]
@@ -1339,6 +2275,9 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         _ => return Err(ProtocolError::bad_request("expected S3Body")),
     };
     use S3Payload as P;
+    if let RequestScope::Instance(instance_id) = request_scope(payload) {
+        require_instance_org(ctx, instance_id, super::variant_name_of(req))?;
+    }
     let reply = match payload {
         P::NodeStatusRequest { instance_id } => node_status(ctx, instance_id)?,
         P::NodeSettingsSetRequest {
@@ -1359,7 +2298,14 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             instance_id,
             access_key_id,
             overlap_secs,
-        } => key_rotate(ctx, instance_id, access_key_id, *overlap_secs)?,
+            revoke_sessions,
+        } => key_rotate(
+            ctx,
+            instance_id,
+            access_key_id,
+            *overlap_secs,
+            *revoke_sessions,
+        )?,
         P::KeySetStatusRequest {
             instance_id,
             access_key_id,
@@ -1447,6 +2393,53 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             settings,
         } => security_set(ctx, instance_id, *settings)?,
         P::KekRotateRequest { instance_id } => kek_rotate(ctx, instance_id)?,
+        P::StsRotateRequest { instance_id } => sts_rotate(ctx, instance_id)?,
+        P::StsRevokeRequest {
+            instance_id,
+            parent_access_key_id,
+        } => sts_revoke(ctx, instance_id, parent_access_key_id.as_deref())?,
+        P::KeyBundleExportRequest {
+            instance_id,
+            passphrase,
+        } => key_bundle_export(ctx, instance_id, passphrase)?,
+        P::KeyBundleImportRequest {
+            instance_id,
+            bundle,
+            passphrase,
+        } => key_bundle_import(ctx, instance_id, bundle, passphrase)?,
+        P::VolumeOrphansRequest { instance_id } => volume_orphans(ctx, instance_id)?,
+        P::VolumeOrphanAdoptRequest {
+            instance_id,
+            bucket_id,
+            name,
+            owner_access_key_id,
+            confirm,
+        } => volume_orphan_adopt(
+            ctx,
+            instance_id,
+            bucket_id,
+            name.as_deref(),
+            owner_access_key_id.as_deref(),
+            confirm,
+        )?,
+        P::VolumeOrphanPurgeRequest {
+            instance_id,
+            bucket_id,
+            confirm,
+        } => volume_orphan_purge(ctx, instance_id, bucket_id, confirm)?,
+        P::VolumeClaimRequest {
+            instance_id,
+            confirm,
+        } => volume_claim(ctx, instance_id, confirm)?,
+        P::RemovedInstanceKeysListRequest {} => removed_instance_keys_list(ctx)?,
+        P::RemovedInstanceKeysExportRequest {
+            instance_id,
+            passphrase,
+        } => removed_instance_keys_export(ctx, instance_id, passphrase)?,
+        P::RemovedInstanceKeysPurgeRequest {
+            instance_id,
+            confirm,
+        } => removed_instance_keys_purge(ctx, instance_id, confirm)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -1478,7 +2471,18 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::BucketPublicAccessBlockSetResponse { .. }
         | P::SecurityGetResponse { .. }
         | P::SecuritySetResponse { .. }
-        | P::KekRotateResponse { .. } => {
+        | P::KekRotateResponse { .. }
+        | P::StsRotateResponse { .. }
+        | P::StsRevokeResponse { .. }
+        | P::KeyBundleExportResponse { .. }
+        | P::KeyBundleImportResponse { .. }
+        | P::VolumeOrphansResponse { .. }
+        | P::VolumeOrphanAdoptResponse { .. }
+        | P::VolumeOrphanPurgeResponse { .. }
+        | P::VolumeClaimResponse { .. }
+        | P::RemovedInstanceKeysListResponse { .. }
+        | P::RemovedInstanceKeysExportResponse { .. }
+        | P::RemovedInstanceKeysPurgeResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -1591,3 +2595,1197 @@ s3_handler_entry!(
     "tentaflow_ws_handler_s3_security_set"
 );
 s3_handler_entry!("S3KekRotateRequest", "tentaflow_ws_handler_s3_kek_rotate");
+s3_handler_entry!("S3StsRotateRequest", "tentaflow_ws_handler_s3_sts_rotate");
+s3_handler_entry!("S3StsRevokeRequest", "tentaflow_ws_handler_s3_sts_revoke");
+s3_handler_entry!(
+    "S3KeyBundleExportRequest",
+    "tentaflow_ws_handler_s3_key_bundle_export"
+);
+s3_handler_entry!(
+    "S3KeyBundleImportRequest",
+    "tentaflow_ws_handler_s3_key_bundle_import"
+);
+s3_handler_entry!(
+    "S3VolumeOrphansRequest",
+    "tentaflow_ws_handler_s3_volume_orphans"
+);
+s3_handler_entry!(
+    "S3VolumeOrphanAdoptRequest",
+    "tentaflow_ws_handler_s3_volume_orphan_adopt"
+);
+s3_handler_entry!(
+    "S3VolumeOrphanPurgeRequest",
+    "tentaflow_ws_handler_s3_volume_orphan_purge"
+);
+s3_handler_entry!(
+    "S3VolumeClaimRequest",
+    "tentaflow_ws_handler_s3_volume_claim"
+);
+s3_handler_entry!(
+    "S3RemovedInstanceKeysListRequest",
+    "tentaflow_ws_handler_s3_removed_instance_keys_list"
+);
+s3_handler_entry!(
+    "S3RemovedInstanceKeysExportRequest",
+    "tentaflow_ws_handler_s3_removed_instance_keys_export"
+);
+s3_handler_entry!(
+    "S3RemovedInstanceKeysPurgeRequest",
+    "tentaflow_ws_handler_s3_removed_instance_keys_purge"
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch::app_gate::test_support;
+    use crate::dispatch::state::AppState;
+    use crate::services::rbac::OrgContext;
+    use std::sync::Arc;
+    use tentaflow_protocol::s3::S3Secret;
+    use tentaflow_protocol::SessionAuth;
+
+    fn ctx(state: &Arc<AppState>, user_id: &str, org_admin: bool) -> HandlerContext {
+        ctx_in(state, user_id, org_admin, "org-1", None)
+    }
+
+    /// A caller acting in `org`, with the platform account role `role`.
+    fn ctx_in(
+        state: &Arc<AppState>,
+        user_id: &str,
+        org_admin: bool,
+        org: &str,
+        role: Option<&str>,
+    ) -> HandlerContext {
+        let mut permissions = std::collections::HashSet::new();
+        if org_admin {
+            permissions.insert("org.admin".to_string());
+        }
+        HandlerContext {
+            origin: crate::dispatch::RequestOrigin::Local,
+            session: SessionAuth::UserSession {
+                user_id: [7u8; 16],
+                role: role.map(str::to_string),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            org_context: Some(OrgContext {
+                user_id: user_id.to_string(),
+                org_id: org.to_string(),
+                role_id: "role-1".to_string(),
+                permissions,
+            }),
+        }
+    }
+
+    /// A request through the family's dispatch, organization gate included.
+    fn send(c: &HandlerContext, p: S3Payload) -> Result<S3Payload, ProtocolError> {
+        match s3_dispatch(&MessageBody::S3Body(p), c)? {
+            MessageBody::S3Body(reply) => Ok(reply),
+            other => panic!("not an S3 reply: {other:?}"),
+        }
+    }
+
+    /// An instance with one user holding `s3.admin`.
+    fn instance() -> (Arc<AppState>, String, String) {
+        let state = AppState::for_test();
+        let inst = test_support::install_app_instance(&state, PACKAGE_ID, "a", &[]);
+        // Installed in the callers' organization (owner decision P16).
+        repo::s3_instance_org_record(&state.db, &inst, "org-1").unwrap();
+        let admin =
+            repository::create_user_account(&state.db, "s3-admin", "$test$hash", "s3-admin", "")
+                .expect("test user");
+        test_support::grant(&state, &inst, &admin, "s3.admin");
+        // Keys and buckets name their organization by a foreign key of the
+        // sync ledger: the caller's (`ctx`) and a second one.
+        for org in ["org-1", "org-2"] {
+            state
+                .db
+                .write()
+                .unwrap()
+                .execute(
+                    "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+                     VALUES (?1, ?1, ?1, datetime('now'))",
+                    [org],
+                )
+                .unwrap();
+        }
+        (state, inst, admin)
+    }
+
+    fn audit(state: &Arc<AppState>, prefix: &str) -> Vec<(String, String, String)> {
+        let conn = state.db.read().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT COALESCE(user_id, ''), action, COALESCE(resource, '') FROM audit_log \
+                 WHERE action LIKE ?1 ORDER BY id",
+            )
+            .unwrap();
+        st.query_map([format!("{prefix}%")], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    }
+
+    /// Instance settings, instance keys, sessions, key bundles and switching
+    /// SSE-S3 off for a bucket need `s3.admin` AND organization admin
+    /// (audit W5, D11, plan decision P9); `s3.admin` alone is refused before
+    /// anything is read or changed.
+    #[test]
+    fn instance_security_requests_need_an_organization_admin() {
+        let (state, inst, admin) = instance();
+        let secret = || S3Secret::new("correct horse battery staple");
+        let settings = S3SecuritySettings {
+            block_public_access: true,
+            sts_enabled: true,
+            sts_max_session_secs: 3600,
+            sts_not_before_ms: 0,
+        };
+        let plain = ctx(&state, &admin, false);
+        let refused = [
+            security_set(&plain, &inst, settings).unwrap_err(),
+            kek_rotate(&plain, &inst).unwrap_err(),
+            sts_rotate(&plain, &inst).unwrap_err(),
+            sts_revoke(&plain, &inst, None).unwrap_err(),
+            key_bundle_export(&plain, &inst, &secret()).unwrap_err(),
+            key_bundle_import(&plain, &inst, "bundle", &secret()).unwrap_err(),
+            bucket_encryption_set(&plain, &inst, "b1", "none").unwrap_err(),
+        ];
+        for e in refused {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+            assert_eq!(e.message, "org Admin role required");
+        }
+        // An organization admin without `s3.admin` on the instance is refused
+        // as well, and so is a key holder for the policy and the SSE opt-out.
+        let outsider = ctx(&state, "someone-else", true);
+        assert_eq!(
+            sts_revoke(&outsider, &inst, None).unwrap_err().code,
+            ProtocolErrorCode::PolicyDenied
+        );
+        let holder =
+            repository::create_user_account(&state.db, "s3-user", "$test$hash", "s3-user", "")
+                .expect("test user");
+        test_support::grant(&state, &inst, &holder, "s3.keys");
+        let holder = ctx(&state, &holder, false);
+        for e in [
+            bucket_policy_set(&holder, &inst, "b1", Some("{}")).unwrap_err(),
+            bucket_encryption_set(&holder, &inst, "b1", "none").unwrap_err(),
+        ] {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+        }
+        assert!(audit(&state, "s3.").is_empty());
+        assert_eq!(
+            app::security::settings(&state.db, &inst).unwrap(),
+            tentaflow_s3::SecuritySettings::default()
+        );
+        // Both: the gate lets the request through (the instance does not run
+        // here, which is the next check).
+        let both = ctx(&state, &admin, true);
+        assert_eq!(
+            bucket_encryption_set(&both, &inst, "b1", "none")
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::AppUnavailable
+        );
+    }
+
+    /// Switching STS off and on moves the session cutoff each time; a caller
+    /// cannot set it; revoking every session moves it again; each step leaves
+    /// an audit row naming the administrator (audit W5).
+    #[test]
+    fn sts_switches_and_revocations_end_older_sessions_and_are_audited() {
+        let (state, inst, admin) = instance();
+        let c = ctx(&state, &admin, true);
+        let wanted = |on: bool| S3SecuritySettings {
+            block_public_access: true,
+            sts_enabled: on,
+            sts_max_session_secs: 3600,
+            // Ignored: only the server moves the cutoff.
+            sts_not_before_ms: 1,
+        };
+        // STS is on by default: the same state keeps the cutoff at zero.
+        let S3Payload::SecuritySetResponse { settings: same, .. } =
+            security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(same.sts_not_before_ms, 0, "{same:?}");
+        let S3Payload::SecuritySetResponse { settings: off, .. } =
+            security_set(&c, &inst, wanted(false)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(off.sts_not_before_ms > 1, "{off:?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let S3Payload::SecuritySetResponse { settings: on, .. } =
+            security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(on.sts_not_before_ms > off.sts_not_before_ms, "{on:?}");
+        // The same STS state again keeps the cutoff.
+        let S3Payload::SecuritySetResponse {
+            settings: again, ..
+        } = security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(again.sts_not_before_ms, on.sts_not_before_ms);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let S3Payload::StsRevokeResponse {
+            revoked_before_ms,
+            parent_access_key_id,
+            ..
+        } = sts_revoke(&c, &inst, None).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(parent_access_key_id.is_none());
+        assert!(revoked_before_ms > on.sts_not_before_ms);
+        let stored = app::security::settings(&state.db, &inst).unwrap();
+        assert_eq!(stored.sts_not_before_ms, revoked_before_ms);
+        assert!(stored.sts_enabled);
+        // A parent key that is not a key of this instance is refused.
+        assert_eq!(
+            sts_revoke(&c, &inst, Some("AKNOSUCHKEY")).unwrap_err().code,
+            ProtocolErrorCode::NotFound
+        );
+        let resource = format!("s3_instance:{inst}");
+        assert_eq!(
+            audit(&state, "s3."),
+            vec![
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.sts.revoke".into(), resource),
+            ]
+        );
+    }
+
+    fn new_user(state: &Arc<AppState>, inst: &str, name: &str, perms: &[&str]) -> String {
+        let id = repository::create_user_account(&state.db, name, "$test$hash", name, "")
+            .expect("test user");
+        for p in perms {
+            test_support::grant(state, inst, &id, p);
+        }
+        id
+    }
+
+    fn own_key(c: &HandlerContext, inst: &str, name: &str) -> String {
+        let spec = tentaflow_protocol::s3::S3KeySpec {
+            kind: "user".into(),
+            name: name.into(),
+            project_id: None,
+            scope: tentaflow_protocol::s3::S3KeyScope {
+                buckets: vec![],
+                prefixes: vec![],
+                actions: vec![],
+                create_buckets: false,
+            },
+            expires_at_ms: None,
+        };
+        let S3Payload::KeyCreateResponse { key, .. } = key_create(c, inst, &spec).unwrap() else {
+            panic!("wrong answer")
+        };
+        key.access_key_id
+    }
+
+    /// The owner of a key ends the sessions of that key, also when rotating
+    /// its secret after a leak, without being an administrator; another
+    /// user's key and all sessions of the instance stay out of reach;
+    /// `s3.admin` may end any one key's sessions (audit S3-6-2 N14).
+    #[test]
+    fn a_key_owner_ends_the_sessions_of_their_own_key_only() {
+        let (state, inst, admin) = instance();
+        let owner = new_user(&state, &inst, "s3-owner", &["s3.keys"]);
+        let other = new_user(&state, &inst, "s3-other", &["s3.keys"]);
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let owner_c = ctx(&state, &owner, false);
+        let mine = own_key(&owner_c, &inst, "mine");
+        let theirs = own_key(&ctx(&state, &other, false), &inst, "theirs");
+
+        let S3Payload::StsRevokeResponse {
+            revoked_before_ms,
+            parent_access_key_id,
+            ..
+        } = sts_revoke(&owner_c, &inst, Some(&mine)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(parent_access_key_id.as_deref(), Some(mine.as_str()));
+        let revoked = app::security::session_revocations(&state.db, &inst).unwrap();
+        assert_eq!(revoked[&mine], revoked_before_ms);
+        assert!(!revoked.contains_key(&theirs));
+        for refused in [
+            sts_revoke(&owner_c, &inst, Some(&theirs)).unwrap_err(),
+            sts_revoke(&owner_c, &inst, None).unwrap_err(),
+        ] {
+            assert_eq!(refused.code, ProtocolErrorCode::PolicyDenied, "{refused:?}");
+        }
+        sts_revoke(&ctx(&state, &admin, false), &inst, Some(&theirs)).unwrap();
+
+        // Rotating with `revoke_sessions` ends the sessions first.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        key_rotate(&owner_c, &inst, &mine, 0, true).unwrap();
+        let later = app::security::session_revocations(&state.db, &inst).unwrap()[&mine];
+        assert!(later > revoked_before_ms);
+        let resources: Vec<(String, String)> = audit(&state, "s3.sts.revoke")
+            .into_iter()
+            .map(|(user, _, resource)| (user, resource))
+            .collect();
+        assert_eq!(
+            resources,
+            vec![
+                (owner.clone(), format!("s3_key:{mine}")),
+                (admin.clone(), format!("s3_key:{theirs}")),
+                (owner.clone(), format!("s3_key:{mine}")),
+            ]
+        );
+        assert!(
+            app::security::settings(&state.db, &inst)
+                .unwrap()
+                .sts_not_before_ms
+                == 0
+        );
+    }
+
+    /// Disabling a key revokes its sessions before the key row changes: when
+    /// the key update fails, the sessions are still revoked (audit S3-6-2
+    /// W8).
+    #[test]
+    fn disabling_a_key_revokes_its_sessions_even_when_the_key_update_fails() {
+        let (state, inst, admin) = instance();
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let c = ctx(&state, &admin, false);
+        let key = own_key(&c, &inst, "k");
+        repository::with_writer_tx(&state.db, |tx| {
+            Ok(tx.execute_batch(
+                "CREATE TRIGGER fail BEFORE UPDATE ON s3_access_keys \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )?)
+        })
+        .unwrap();
+        assert!(key_set_status(&c, &inst, &key, false).is_err());
+        let revoked = app::security::session_revocations(&state.db, &inst).unwrap();
+        assert!(revoked.contains_key(&key), "{revoked:?}");
+    }
+
+    fn bucket_row(inst: &str, name: &str, org: &str) -> repo::DbS3Bucket {
+        repo::DbS3Bucket {
+            instance_id: inst.into(),
+            bucket: name.into(),
+            bucket_id: format!("{:0>32}", name.len()),
+            org_id: org.into(),
+            owner_kind: "user".into(),
+            owner_id: "u-somebody".into(),
+            project_id: None,
+            created_at: 1,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "sse-s3".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: "n1".into(),
+            replica_node: None,
+            generation: 1,
+            updated_at: 1,
+            compliance_archive: false,
+        }
+    }
+
+    /// `s3.admin` administers the buckets of its own organization only: the
+    /// Public Access Block and the ACL of another organization's bucket on
+    /// the same instance are refused (audit S3-6-2 N19).
+    #[test]
+    fn an_s3_admin_administers_only_the_buckets_of_their_organization() {
+        let (state, inst, admin) = instance();
+        repo::s3_bucket_insert(&state.db, &bucket_row(&inst, "ours", "org-1"), None, None).unwrap();
+        repo::s3_bucket_insert(
+            &state.db,
+            &bucket_row(&inst, "theirs-b", "org-2"),
+            None,
+            None,
+        )
+        .unwrap();
+        let c = ctx(&state, &admin, false);
+        let block = Some(S3PublicAccessBlock::default());
+        // Past the gate: the instance does not run here, the next check.
+        assert_eq!(
+            bucket_public_access_block_set(&c, &inst, "ours", block)
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::AppUnavailable
+        );
+        let grant = S3AclGrant {
+            subject_type: "user".into(),
+            subject_id: "u-x".into(),
+            action: "read".into(),
+            effect: "allow".into(),
+        };
+        for e in [
+            bucket_public_access_block_set(&c, &inst, "theirs-b", block).unwrap_err(),
+            acl_set(&c, &inst, "theirs-b", &grant).unwrap_err(),
+        ] {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+        }
+        acl_set(&c, &inst, "ours", &grant).unwrap();
+    }
+
+    /// Owner decision P13: the keys of a removed instance are listed for the
+    /// administrator of its organization only, exported as a bundle of its
+    /// KEKs, and purged with a typed confirmation; each step is audited.
+    #[test]
+    fn keys_of_a_removed_instance_stay_until_their_organization_purges_them() {
+        let (state, _inst, admin) = instance();
+        let cipher = state.settings_cipher.clone();
+        for (gone, org) in [("s3-gone0001", "org-1"), ("s3-gone0002", "org-2")] {
+            app::security::create_first(&state.db, &cipher, gone, "kek").unwrap();
+            app::security::create_first(&state.db, &cipher, gone, "sts").unwrap();
+            repo::s3_instance_purge(&state.db, gone, org, None, None).unwrap();
+        }
+        let plain = ctx(&state, &admin, false);
+        assert_eq!(
+            removed_instance_keys_list(&plain).unwrap_err().code,
+            ProtocolErrorCode::PolicyDenied
+        );
+        let c = ctx(&state, &admin, true);
+        let S3Payload::RemovedInstanceKeysListResponse { instances } =
+            removed_instance_keys_list(&c).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].instance_id, "s3-gone0001");
+        assert_eq!(instances[0].keys.len(), 2);
+
+        let secret = S3Secret::new("correct horse battery staple");
+        assert_eq!(
+            removed_instance_keys_export(&c, "s3-gone0002", &secret)
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::NotFound
+        );
+        let S3Payload::RemovedInstanceKeysExportResponse {
+            bundle, key_ids, ..
+        } = removed_instance_keys_export(&c, "s3-gone0001", &secret).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(key_ids.len(), 1);
+        assert!(key_ids[0].starts_with("kek:"));
+        assert_eq!(
+            app::key_bundle::open(&bundle, secret.expose())
+                .unwrap()
+                .instance_id,
+            "s3-gone0001"
+        );
+
+        assert_eq!(
+            removed_instance_keys_purge(&c, "s3-gone0001", "s3-gone")
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::BadRequest
+        );
+        assert_eq!(
+            removed_instance_keys_purge(&c, "s3-gone0002", "s3-gone0002")
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::NotFound
+        );
+        let S3Payload::RemovedInstanceKeysPurgeResponse { purged, .. } =
+            removed_instance_keys_purge(&c, "s3-gone0001", "s3-gone0001").unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(purged, 2);
+        let S3Payload::RemovedInstanceKeysListResponse { instances } =
+            removed_instance_keys_list(&c).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(instances.is_empty());
+        assert_eq!(
+            repo::s3_instance_key_list(&state.db, Some("s3-gone0002"))
+                .unwrap()
+                .len(),
+            2
+        );
+        let actions: Vec<String> = audit(&state, "s3.removed_instance.")
+            .into_iter()
+            .map(|(user, action, _)| format!("{action} {user}"))
+            .collect();
+        assert_eq!(
+            actions,
+            vec![
+                format!("s3.removed_instance.keys_export {admin}"),
+                format!("s3.removed_instance.keys_purge {admin}"),
+            ]
+        );
+    }
+
+    const ORPHAN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn volume_requests(inst: &str, confirm: &str) -> Vec<S3Payload> {
+        vec![
+            S3Payload::VolumeOrphansRequest {
+                instance_id: inst.into(),
+            },
+            S3Payload::VolumeOrphanAdoptRequest {
+                instance_id: inst.into(),
+                bucket_id: ORPHAN.into(),
+                name: Some("restored".into()),
+                owner_access_key_id: None,
+                confirm: confirm.into(),
+            },
+            S3Payload::VolumeOrphanPurgeRequest {
+                instance_id: inst.into(),
+                bucket_id: ORPHAN.into(),
+                confirm: confirm.into(),
+            },
+            S3Payload::VolumeClaimRequest {
+                instance_id: inst.into(),
+                confirm: confirm.into(),
+            },
+        ]
+    }
+
+    /// Owner decision P20: keys and buckets of the instance recorded for
+    /// another organization than the instance's are listed in the node
+    /// status for a platform administrator, and for nobody else.
+    #[test]
+    fn the_node_status_lists_another_organization_for_platform_admins() {
+        let (state, inst, admin) = instance();
+        let (foreign, _) = keys::create(
+            &state.db,
+            &state.settings_cipher,
+            &inst,
+            "org-2",
+            &tentaflow_protocol::s3::S3KeySpec {
+                kind: "user".into(),
+                name: "left over".into(),
+                project_id: None,
+                scope: Default::default(),
+                expires_at_ms: None,
+            },
+            Some(admin.as_str()),
+            &admin,
+            None,
+        )
+        .unwrap();
+        repo::s3_bucket_insert(&state.db, &bucket_row(&inst, "ours", "org-1"), None, None).unwrap();
+        let mut theirs = bucket_row(&inst, "theirs", "org-2");
+        theirs.bucket_id = "00000000000000000000000000000b20".into();
+        repo::s3_bucket_insert(&state.db, &theirs, None, None).unwrap();
+        let status = |c: &HandlerContext| match send(
+            c,
+            S3Payload::NodeStatusRequest {
+                instance_id: inst.clone(),
+            },
+        )
+        .unwrap()
+        {
+            S3Payload::NodeStatusResponse {
+                foreign_org_keys,
+                foreign_org_buckets,
+                ..
+            } => (foreign_org_keys, foreign_org_buckets),
+            other => panic!("{other:?}"),
+        };
+        let platform = ctx_in(&state, &admin, false, "org-1", Some("admin"));
+        let entry = |name: &str| S3ForeignOrgEntry {
+            name: name.into(),
+            org_id: "org-2".into(),
+        };
+        assert_eq!(
+            status(&platform),
+            (vec![entry(&foreign.access_key_id)], vec![entry("theirs")])
+        );
+        assert_eq!(status(&ctx(&state, &admin, true)), (vec![], vec![]));
+    }
+
+    /// Owner decision P16 (audit S3-6-3 N23, N31): an instance belongs to
+    /// the organization it was installed in. Every request of a member of
+    /// another organization is refused before its handler runs, also with
+    /// `s3.admin` and organization admin rights, with an audit entry naming
+    /// both organizations; the instance's own organization passes. An
+    /// instance installed before its organization was recorded belongs to
+    /// the default one, the only one native applications are installed in.
+    #[test]
+    fn requests_from_another_organization_are_refused_and_audited() {
+        let (state, inst, admin) = instance();
+        let foreign = ctx_in(&state, &admin, true, "org-2", None);
+        let mut requests = volume_requests(&inst, ORPHAN);
+        requests.extend([
+            S3Payload::KeyListRequest {
+                instance_id: inst.clone(),
+            },
+            S3Payload::NodeStatusRequest {
+                instance_id: inst.clone(),
+            },
+            S3Payload::BucketListRequest {
+                instance_id: inst.clone(),
+            },
+            S3Payload::StsRevokeRequest {
+                instance_id: inst.clone(),
+                parent_access_key_id: None,
+            },
+        ]);
+        let n = requests.len();
+        for r in requests {
+            let e = send(&foreign, r.clone()).unwrap_err();
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{r:?}: {e:?}");
+            assert_eq!(e.message, "the instance belongs to another organization");
+        }
+        let refused = audit(&state, "s3.org.refused");
+        assert_eq!(refused.len(), n);
+        assert!(refused
+            .iter()
+            .all(|(user, _, res)| user == &admin && res == &format!("s3_instance:{inst}")));
+        // Nothing past the gate ran: no revocation was written.
+        assert!(
+            app::security::settings(&state.db, &inst)
+                .unwrap()
+                .sts_not_before_ms
+                == 0
+        );
+        // The instance's own organization passes the gate (the instance
+        // does not run here, the next check).
+        let own = ctx(&state, &admin, true);
+        assert_eq!(
+            send(&own, volume_requests(&inst, ORPHAN).remove(0))
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::AppUnavailable
+        );
+        // Recorded once: a later record does not move the instance.
+        repo::s3_instance_org_record(&state.db, &inst, "org-2").unwrap();
+        assert_eq!(
+            repo::s3_instance_org(&state.db, &inst).unwrap().as_deref(),
+            Some("org-1")
+        );
+        // Without a record: the default organization.
+        let older = test_support::install_app_instance(&state, PACKAGE_ID, "b", &[]);
+        assert_eq!(
+            repo::s3_instance_org(&state.db, &older).unwrap().as_deref(),
+            Some(crate::services::org::DEFAULT_ORG_ID)
+        );
+        assert_eq!(
+            send(&own, S3Payload::KeyListRequest { instance_id: older })
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::PolicyDenied
+        );
+    }
+
+    /// Audit S3-6-3 N31: the volume requests of the instance's own
+    /// organization. Listing orphans needs `s3.admin`; adopting, purging
+    /// and claiming need organization admin as well; a wrong purge
+    /// confirmation is refused before anything is read; nothing is
+    /// audited for a refusal.
+    #[test]
+    fn volume_requests_need_s3_admin_and_organization_admin() {
+        let (state, inst, admin) = instance();
+        let reader = new_user(&state, &inst, "s3-reader", &["s3.read", "s3.keys"]);
+        for r in volume_requests(&inst, ORPHAN) {
+            let e = send(&ctx(&state, &reader, true), r.clone()).unwrap_err();
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{r:?}: {e:?}");
+        }
+        let plain = ctx(&state, &admin, false);
+        let mut requests = volume_requests(&inst, ORPHAN).into_iter();
+        assert_eq!(
+            send(&plain, requests.next().unwrap()).unwrap_err().code,
+            ProtocolErrorCode::AppUnavailable
+        );
+        for r in requests {
+            let e = send(&plain, r.clone()).unwrap_err();
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{r:?}");
+            assert_eq!(e.message, "org Admin role required");
+        }
+        let both = ctx(&state, &admin, true);
+        assert_eq!(
+            send(&both, volume_requests(&inst, "not-the-id").remove(2))
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::BadRequest
+        );
+        assert!(audit(&state, "s3.volume").is_empty());
+        assert!(audit(&state, "s3.bucket.adopt").is_empty());
+    }
+
+    /// A volume whose identity file names `holder`.
+    fn volume_held_by(volume: &std::path::Path, holder: &str) {
+        std::fs::create_dir_all(volume.join(".tfs3")).unwrap();
+        std::fs::write(
+            volume.join(".tfs3").join("format.json"),
+            serde_json::to_string(&tentaflow_s3::store::volume::FormatFile {
+                format: tentaflow_s3::store::volume::FORMAT_VERSION,
+                instance_id: holder.to_string(),
+                node_id: "node-x".into(),
+                created_ms: 1,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// Stores this node's settings for `inst` as they are, unchecked.
+    fn volume_settings(state: &AppState, inst: &str, volume_path: &str) {
+        let settings = tentaflow_protocol::s3::S3NodeSettings {
+            volume_path: volume_path.to_string(),
+            bind: "127.0.0.1:0".into(),
+            plain_bind: None,
+            region: "us-east-1".into(),
+            tls_cert_path: None,
+            tls_key_path: None,
+            durability: "strict".into(),
+            access_log_retention_days: 30,
+            access_log_archive_days: 365,
+        };
+        repository::upsert_addon_config_value(
+            &state.db,
+            inst,
+            &format!("{}{}", repo::S3_NODE_SETTINGS_PREFIX, app::local_node_id()),
+            &serde_json::to_string(&settings).unwrap(),
+            false,
+            None,
+        )
+        .unwrap();
+    }
+
+    /// Review S3-6-4 B5: the claim checks the volume location before it
+    /// rewrites the identity file; a refused location leaves the volume as
+    /// it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_checks_the_volume_location_first() {
+        let (state, inst, admin) = instance();
+        let data_dir = app::instance_data_dir(&inst).unwrap();
+        let volume = data_dir.join("volume");
+        volume_held_by(&volume, "s3-gone00b5");
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&data_dir, &link).unwrap();
+        let both = ctx(&state, &admin, true);
+        for path in [link.join("volume"), link.join("volume/../volume")] {
+            volume_settings(&state, &inst, &path.display().to_string());
+            let e = send(
+                &both,
+                S3Payload::VolumeClaimRequest {
+                    instance_id: inst.clone(),
+                    confirm: "s3-gone00b5".into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.code, ProtocolErrorCode::BadRequest, "{e:?}");
+            assert!(
+                e.message.contains("overlaps") || e.message.contains("'..'"),
+                "{}",
+                e.message
+            );
+        }
+        assert!(audit(&state, "s3.volume.claim").is_empty());
+        let held = tentaflow_s3::store::volume::identity(&volume)
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.instance_id, "s3-gone00b5");
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Audit S3-6-3 N22: a volume whose identity names an instance that is
+    /// still installed (it may run on it, here or on a node that sees the
+    /// same path) is not claimed: that instance has to be removed first.
+    #[test]
+    fn a_volume_of_an_installed_instance_is_not_claimed() {
+        let (state, inst, admin) = instance();
+        let other = test_support::install_app_instance(&state, PACKAGE_ID, "b", &[]);
+        let dir = tempfile::tempdir().unwrap();
+        let volume = dir.path().join("volume");
+        volume_held_by(&volume, &other);
+        volume_settings(&state, &inst, &volume.display().to_string());
+        let both = ctx(&state, &admin, true);
+        let e = send(
+            &both,
+            S3Payload::VolumeClaimRequest {
+                instance_id: inst.clone(),
+                confirm: other.clone(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ProtocolErrorCode::Conflict, "{e:?}");
+        assert!(e.message.contains("remove it first"), "{}", e.message);
+        assert!(audit(&state, "s3.volume.claim").is_empty());
+        let held = tentaflow_s3::store::volume::identity(&volume)
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.instance_id, other);
+    }
+
+    /// Owner decision P17 (audit S3-6-3 N27): keys of an instance removed
+    /// before its organization was recorded reliably are shown, exported
+    /// and purged by a platform administrator only; an organization
+    /// administrator, even of the organization the row names, does not see
+    /// them.
+    #[test]
+    fn keys_of_a_removal_without_a_trusted_organization_are_for_platform_admins() {
+        let (state, _inst, admin) = instance();
+        let cipher = state.settings_cipher.clone();
+        let gone = "s3-gone0003";
+        app::security::create_first(&state.db, &cipher, gone, "kek").unwrap();
+        state
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at, org_trusted) \
+                 VALUES (?1, 'org-1', 1, 0)",
+                [gone],
+            )
+            .unwrap();
+        let listed = |c: &HandlerContext| -> Vec<(String, bool)> {
+            let S3Payload::RemovedInstanceKeysListResponse { instances } =
+                removed_instance_keys_list(c).unwrap()
+            else {
+                panic!("wrong answer")
+            };
+            instances
+                .into_iter()
+                .map(|i| (i.instance_id, i.org_trusted))
+                .collect()
+        };
+        let org_admin = ctx(&state, &admin, true);
+        assert!(listed(&org_admin).is_empty());
+        let secret = S3Secret::new("correct horse battery staple");
+        assert_eq!(
+            removed_instance_keys_export(&org_admin, gone, &secret)
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::NotFound
+        );
+        assert_eq!(
+            removed_instance_keys_purge(&org_admin, gone, gone)
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::NotFound
+        );
+        let platform = ctx_in(&state, &admin, false, "org-2", Some("admin"));
+        assert_eq!(listed(&platform), vec![(gone.to_string(), false)]);
+        removed_instance_keys_export(&platform, gone, &secret).unwrap();
+        let S3Payload::RemovedInstanceKeysPurgeResponse {
+            purged, node_id, ..
+        } = removed_instance_keys_purge(&platform, gone, gone).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(purged, 1);
+        assert_eq!(node_id, app::local_node_id());
+        assert_eq!(
+            repo::s3_removed_instance_purges_page(&state.db, "", 10).unwrap(),
+            vec![gone.to_string()]
+        );
+        // A user with neither role is refused outright.
+        assert_eq!(
+            removed_instance_keys_list(&ctx(&state, &admin, false))
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::PolicyDenied
+        );
+    }
+
+    /// Review S3-6-3 W11: enabling a key again revokes its sessions once
+    /// more, so a session issued between the revocation and the disable
+    /// does not come back with the key.
+    #[test]
+    fn enabling_a_key_again_revokes_sessions_issued_before_the_disable() {
+        let (state, inst, admin) = instance();
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let c = ctx(&state, &admin, false);
+        let key = own_key(&c, &inst, "k");
+        key_set_status(&c, &inst, &key, false).unwrap();
+        let at_disable = app::security::session_revocations(&state.db, &inst).unwrap()[&key];
+        // A session issued in the gap is stamped one past that threshold.
+        let gap_session = at_disable + 1;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        key_set_status(&c, &inst, &key, true).unwrap();
+        let at_enable = app::security::session_revocations(&state.db, &inst).unwrap()[&key];
+        assert!(gap_session <= at_enable, "{gap_session} > {at_enable}");
+        assert_eq!(audit(&state, "s3.sts.revoke").len(), 2);
+    }
+
+    /// Owner decision P18 (review S3-6-3 W12): in the console as in the S3
+    /// API, a user with an ACL `admin` on a bucket administers its ACL
+    /// without `s3.admin`; the owner is stopped by an ACL deny row.
+    #[test]
+    fn an_acl_admin_administers_the_bucket_acl_in_the_console() {
+        let (state, inst, _admin) = instance();
+        let bob = new_user(&state, &inst, "s3-bob", &["s3.keys"]);
+        let mut row = bucket_row(&inst, "data", "org-1");
+        row.owner_id = "u-owner".into();
+        repo::s3_bucket_insert(&state.db, &row, None, None).unwrap();
+        let grant = |id: &str, effect: &str| S3AclGrant {
+            subject_type: "user".into(),
+            subject_id: id.into(),
+            action: "read".into(),
+            effect: effect.into(),
+        };
+        let c = ctx(&state, &bob, false);
+        assert_eq!(
+            acl_set(&c, &inst, "data", &grant("u-x", "allow"))
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::PolicyDenied
+        );
+        repository::resource_permissions::set_with_action(
+            &state.db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(&inst, "data"),
+            "user",
+            &bob,
+            "admin",
+            "allow",
+        )
+        .unwrap();
+        acl_set(&c, &inst, "data", &grant("u-x", "allow")).unwrap();
+    }
+
+    /// Audit S3-6-3 N23: a key that names another organization (a row
+    /// replicated from it) is neither listed nor managed here, not even by
+    /// its own user or this organization's `s3.admin`.
+    #[test]
+    fn a_key_of_another_organization_is_not_managed_here() {
+        let (state, inst, admin) = instance();
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let c = ctx(&state, &admin, false);
+        let key = own_key(&c, &inst, "k");
+        state
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                "UPDATE s3_access_keys SET org_id = 'org-2' WHERE access_key_id = ?1",
+                [&key],
+            )
+            .unwrap();
+        repo::bump_s3_generation();
+        for e in [
+            key_set_status(&c, &inst, &key, false).unwrap_err(),
+            key_rotate(&c, &inst, &key, 0, false).unwrap_err(),
+            key_delete(&c, &inst, &key).unwrap_err(),
+        ] {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+            assert_eq!(e.message, "the key belongs to another organization");
+        }
+        let S3Payload::KeyListResponse { keys, .. } = key_list(&c, &inst).unwrap() else {
+            panic!("wrong answer")
+        };
+        assert!(keys.iter().all(|k| k.access_key_id != key), "{keys:?}");
+        assert_eq!(
+            repo::s3_key_get(&state.db, &key).unwrap().unwrap().status,
+            "active"
+        );
+    }
+
+    /// Audit S3-6-3 N24, review W15: a bucket registered on another node of
+    /// the instance moves to the adopting node only when the caller named
+    /// that node and it no longer hosts the instance; the registration
+    /// keeps its owner, the audit names the node it came from. A bucket id
+    /// registered in another instance, for another organization or under
+    /// another name is never taken over; a name another bucket holds on
+    /// any node is refused.
+    #[test]
+    fn an_adoption_moves_a_registration_only_from_a_node_that_left() {
+        let (state, inst, _admin) = instance();
+        let other = test_support::install_app_instance(&state, PACKAGE_ID, "b", &[]);
+        let mut held = bucket_row(&inst, "data", "org-1");
+        held.bucket_id = ORPHAN.into();
+        held.home_node = "node-1".into();
+        held.owner_id = "u-owner".into();
+        repo::s3_bucket_insert(&state.db, &held, None, None).unwrap();
+        let host = |node: &str, on: bool| {
+            let key = format!("{}{node}", repo::S3_NODE_SETTINGS_PREFIX);
+            if on {
+                repository::upsert_addon_config_value(&state.db, &inst, &key, "{}", false, None)
+                    .unwrap();
+            } else {
+                repository::delete_addon_config_value(&state.db, &inst, &key).unwrap();
+            }
+        };
+        host("node-1", true);
+        let mut wanted = held.clone();
+        wanted.home_node = "node-2".into();
+        wanted.owner_id = "u-somebody-else".into();
+        let adopt = |row: &repo::DbS3Bucket, from: Option<&str>| {
+            repo::s3_bucket_adopt(&state.db, row, from, Some("u-admin"), Some("node-2")).unwrap()
+        };
+        assert_eq!(
+            adopt(&wanted, None),
+            repo::BucketAdopt::MoveNotConfirmed("node-1".into())
+        );
+        assert_eq!(
+            adopt(&wanted, Some("node-9")),
+            repo::BucketAdopt::MoveNotConfirmed("node-1".into())
+        );
+        assert_eq!(
+            adopt(&wanted, Some("node-1")),
+            repo::BucketAdopt::HomeStillHosts("node-1".into())
+        );
+        assert!(audit(&state, "s3.bucket.adopt").is_empty());
+        // Another organization, another name, another instance.
+        let mut foreign = wanted.clone();
+        foreign.org_id = "org-2".into();
+        assert!(matches!(
+            adopt(&foreign, Some("node-1")),
+            repo::BucketAdopt::RegisteredElsewhere(_)
+        ));
+        let mut renamed = wanted.clone();
+        renamed.bucket = "renamed".into();
+        assert!(matches!(
+            adopt(&renamed, Some("node-1")),
+            repo::BucketAdopt::RegisteredElsewhere(_)
+        ));
+        let mut there = bucket_row(&other, "there", "org-1");
+        there.bucket_id = "fedcba9876543210fedcba9876543210".into();
+        repo::s3_bucket_insert(&state.db, &there, None, None).unwrap();
+        let mut copy = wanted.clone();
+        copy.bucket = "there".into();
+        copy.bucket_id = there.bucket_id.clone();
+        assert!(matches!(
+            adopt(&copy, None),
+            repo::BucketAdopt::RegisteredElsewhere(_)
+        ));
+        // A name another bucket of the instance holds on another node.
+        let mut taken = bucket_row(&inst, "taken", "org-1");
+        taken.home_node = "node-3".into();
+        repo::s3_bucket_insert(&state.db, &taken, None, None).unwrap();
+        let mut clash = wanted.clone();
+        clash.bucket = "taken".into();
+        clash.bucket_id = "00000000000000000000000000000abc".into();
+        assert_eq!(adopt(&clash, None), repo::BucketAdopt::NameTaken);
+
+        // The node left the instance: the move, confirmed, goes through.
+        host("node-1", false);
+        let repo::BucketAdopt::Adopted { row, previous_home } = adopt(&wanted, Some("node-1"))
+        else {
+            panic!("not adopted")
+        };
+        assert_eq!(previous_home.as_deref(), Some("node-1"));
+        assert_eq!(row.home_node, "node-2");
+        assert_eq!(row.owner_id, "u-owner");
+        let details: String = state
+            .db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = 's3.bucket.adopt'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            details.contains("\"previous_home_node\":\"node-1\""),
+            "{details}"
+        );
+        assert!(
+            details.contains("\"owner_source\":\"registration\""),
+            "{details}"
+        );
+    }
+
+    /// Review W15: an adopted registration keeps its owner. Naming another
+    /// service key for it is refused rather than silently ignored; naming
+    /// its own owner, or none, keeps it. A bucket without a registration
+    /// takes the service key named, never a person's key, else the caller;
+    /// the owner, organization and archive mark the copied database names
+    /// are never registered (audit S3-6-4 N34).
+    #[test]
+    fn an_adoption_refuses_another_owner_for_a_registration() {
+        let (state, inst, admin) = instance();
+        test_support::grant(&state, &inst, &admin, "s3.keys");
+        let c = ctx(&state, &admin, false);
+        let service = |name: &str| {
+            let spec = tentaflow_protocol::s3::S3KeySpec {
+                kind: "service".into(),
+                name: name.into(),
+                project_id: None,
+                scope: tentaflow_protocol::s3::S3KeyScope {
+                    buckets: vec![],
+                    prefixes: vec![],
+                    actions: vec![],
+                    create_buckets: false,
+                },
+                expires_at_ms: None,
+            };
+            let S3Payload::KeyCreateResponse { key, .. } = key_create(&c, &inst, &spec).unwrap()
+            else {
+                panic!("wrong answer")
+            };
+            repo::s3_key_get(&state.db, &key.access_key_id)
+                .unwrap()
+                .unwrap()
+        };
+        let owner = service("owner");
+        let other = service("other");
+        let mut held = bucket_row(&inst, "data", "org-1");
+        held.home_node = "node-1".into();
+        let subject = owner.subject();
+        let (kind, id) = subject.split_once(':').unwrap();
+        held.owner_kind = kind.into();
+        held.owner_id = id.into();
+
+        let err = adoption_owner(&c, &inst, Some(&held), Some(&other.access_key_id)).unwrap_err();
+        assert_eq!(err.code, ProtocolErrorCode::BadRequest, "{err:?}");
+        assert!(err.message.contains("keeps its owner"), "{err:?}");
+        assert_eq!(
+            adoption_owner(&c, &inst, Some(&held), Some(&owner.access_key_id)).unwrap(),
+            (owner.subject(), owner.org_id.clone())
+        );
+        assert_eq!(
+            adoption_owner(&c, &inst, Some(&held), None).unwrap(),
+            (owner.subject(), "org-1".to_string())
+        );
+        assert_eq!(
+            adoption_owner(&c, &inst, None, Some(&other.access_key_id)).unwrap(),
+            (other.subject(), other.org_id.clone())
+        );
+        // Without a registration and a key named, the caller: never the
+        // owner the copied database recorded (audit S3-6-4 N34).
+        assert_eq!(
+            adoption_owner(&c, &inst, None, None).unwrap(),
+            (format!("user:{admin}"), "org-1".to_string())
+        );
+        let copied = tentaflow_s3::BucketRecord {
+            name: "data".into(),
+            bucket_id: ORPHAN.into(),
+            owner_id: "user:u-mallory".into(),
+            created_ms: 7,
+            compliance_archive: true,
+            tenant: Some("org-2".into()),
+        };
+        let record = adoption_record(
+            "data".into(),
+            ORPHAN,
+            adoption_owner(&c, &inst, None, None).unwrap(),
+            Some(&copied),
+        );
+        assert_eq!(record.owner_id, format!("user:{admin}"));
+        assert_eq!(record.tenant.as_deref(), Some("org-1"));
+        assert!(!record.compliance_archive);
+        assert_eq!(record.created_ms, 7);
+        let mine = own_key(&c, &inst, "mine");
+        assert_eq!(
+            adoption_owner(&c, &inst, None, Some(&mine))
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::BadRequest
+        );
+    }
+}

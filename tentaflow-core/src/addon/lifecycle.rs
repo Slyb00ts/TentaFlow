@@ -489,6 +489,7 @@ pub fn uninstall_instance(addon_id: &str, db: &DbPool) -> Result<()> {
 
 fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     let org_id = crate::services::org::DEFAULT_ORG_ID;
+    let mut keeps_unknown_data = false;
     // Native apps run their teardown hook FIRST: the plan goes to the log
     // (audit of what is removed vs kept), then the hook cleans app state
     // living OUTSIDE the data dir. A hook failure aborts the uninstall - no
@@ -497,6 +498,7 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
         let manifest = parse_manifest_toml(&row.manifest_json)?;
         if manifest.is_native() {
             if let Some(hooks) = crate::addon::native_apps::hooks_for(&row.package_id) {
+                keeps_unknown_data = hooks.keeps_unknown_data;
                 for p in teardown_plan(addon_id, db)? {
                     info!(
                         "native app '{}' teardown: {} {:?} ({}, {} bytes)",
@@ -535,9 +537,8 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     let dirs = crate::addon::fs_sandbox::addon_data_dirs_in_all_orgs(addon_id)
         .map_err(|e| anyhow::anyhow!("katalogi danych instancji: {e:?}"))?;
     for dir in dirs {
-        std::fs::remove_dir_all(&dir).map_err(|e| {
-            anyhow::anyhow!("nie udało się usunąć danych instancji {:?}: {e}", dir)
-        })?;
+        crate::addon::native_apps::remove_instance_data_dir(addon_id, &dir, keeps_unknown_data)
+            .map_err(|e| anyhow::anyhow!("nie udało się usunąć danych instancji {:?}: {e}", dir))?;
     }
     // RAG E1.3 (Bug 3): skasuj wpis muteksu instancji z document store, żeby mapa
     // `instance_locks()` nie rosła w nieskończoność dla usuwanych instancji.
@@ -547,10 +548,26 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
 
 /// Generuje unikalny addon_id instancji w formie `{package_id}-{8hex}`.
 fn unique_instance_id(db: &DbPool, package_id: &str) -> Result<String> {
-    for _ in 0..8 {
+    unique_instance_id_from(db, package_id, || {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let candidate = format!("{}-{}", package_id, &suffix[..8]);
-        if crate::db::repository::get_addon(db, &candidate)?.is_none() {
+        format!("{}-{}", package_id, &suffix[..8])
+    })
+}
+
+/// [`unique_instance_id`] with the candidates given. An id is taken while
+/// an instance has it, and also while keys of a removed S3 instance of
+/// that id are kept, or their purge is still passed between nodes: a new
+/// instance under it would inherit them (review S3-6-3 W17).
+fn unique_instance_id_from(
+    db: &DbPool,
+    package_id: &str,
+    mut next: impl FnMut() -> String,
+) -> Result<String> {
+    for _ in 0..8 {
+        let candidate = next();
+        if crate::db::repository::get_addon(db, &candidate)?.is_none()
+            && !crate::db::repository::s3::s3_instance_id_retained(db, &candidate)?
+        {
             return Ok(candidate);
         }
     }
@@ -5233,6 +5250,33 @@ mod tests {
         }
         // A top-level key must come before the first table.
         assert!(parse_manifest_toml(&format!("local_capabilities = 3\n{BASE_MANIFEST}")).is_err());
+    }
+
+    /// Review S3-6-3 W17: an id whose removed S3 instance left keys, a
+    /// removal record or a purge record is not given to a new instance: it
+    /// would inherit those keys. The next candidate is.
+    #[test]
+    fn an_id_with_kept_s3_keys_is_not_given_again() {
+        let db = fresh_db();
+        let cipher = crate::crypto::SettingsCipher::new(&[3u8; 32]);
+        crate::s3::security::create_first(&db, &cipher, "s3-0000dead", "kek").unwrap();
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at, org_trusted) \
+                     VALUES ('s3-0000aaaa', 'org-default', 1, 1); \
+                 INSERT INTO s3_removed_instance_purges (instance_id, purged_at, purged_by) \
+                     VALUES ('s3-0000f00d', 1, 'n1');",
+            )
+            .unwrap();
+        for taken in ["s3-0000dead", "s3-0000aaaa", "s3-0000f00d"] {
+            let mut candidates = [taken, "s3-0000beef"].into_iter().map(String::from);
+            assert_eq!(
+                unique_instance_id_from(&db, "s3", || candidates.next().unwrap()).unwrap(),
+                "s3-0000beef",
+                "{taken}"
+            );
+        }
     }
 
     #[test]

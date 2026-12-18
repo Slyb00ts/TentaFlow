@@ -88,7 +88,9 @@ pub struct SseRecord {
     pub wrapped_dek: Vec<u8>,
     /// SSE-S3: id of the KEK that wrapped the DEK.
     pub kek_id: Option<String>,
-    /// SSE-C: base64 HMAC-SHA256 check value of the customer's key.
+    /// SSE-C: base64 HMAC-SHA256 check value of the customer's key, salted
+    /// with the nonce of `wrapped_dek` (so two versions under one key do
+    /// not show it, [`CustomerKey::key_check`]).
     pub key_check: Option<String>,
     /// Multipart objects: the upload's part number of each segment.
     #[serde(default)]
@@ -280,10 +282,20 @@ impl CustomerKey {
         out
     }
 
-    /// Check value stored with the version (never the key itself).
-    pub fn key_check(&self, bucket_id: &str) -> String {
-        base64::engine::general_purpose::STANDARD
-            .encode(self.derive(b"tentaflow-s3/sse-c/check/v1|", bucket_id))
+    /// Check value stored with the version (never the key itself):
+    /// `HMAC(key, "tentaflow-s3/sse-c/check/v2|" || bucket id || "|" ||
+    /// salt)`, the salt being the 12-byte nonce that starts `wrapped_dek`,
+    /// random per version and per upload. Equal check values therefore do
+    /// not reveal which versions share a customer key.
+    pub fn key_check(&self, bucket_id: &str, wrapped_dek: &[u8]) -> String {
+        let salt = &wrapped_dek[..wrapped_dek.len().min(12)];
+        let mut m = <HmacSha256 as hmac::KeyInit>::new_from_slice(&self.0 .0[..])
+            .expect("HMAC accepts any key length");
+        m.update(b"tentaflow-s3/sse-c/check/v2|");
+        m.update(bucket_id.as_bytes());
+        m.update(b"|");
+        m.update(salt);
+        base64::engine::general_purpose::STANDARD.encode(m.finalize().into_bytes())
     }
 
     /// Base64 MD5 of the key, echoed in responses.
@@ -312,7 +324,7 @@ impl CustomerKey {
             )
         };
         let check = rec.key_check.as_deref().ok_or_else(mismatch)?;
-        let mine = self.key_check(bucket_id);
+        let mine = self.key_check(bucket_id, &rec.wrapped_dek);
         let same: bool = check.len() == mine.len()
             && check
                 .bytes()
@@ -729,14 +741,34 @@ mod tests {
         assert!(CustomerKey::from_headers(Some("AES256"), Some(key), None).is_err());
         assert!(CustomerKey::from_headers(Some("AES256"), None, None).is_err());
         assert!(CustomerKey::from_headers(None, Some(key), Some(md5)).is_err());
+        let wrapped = ck.wrap("b1", &dek).unwrap();
         let rec = SseRecord {
             mode: SseMode::Customer,
-            wrapped_dek: ck.wrap("b1", &dek).unwrap(),
+            key_check: Some(ck.key_check("b1", &wrapped)),
+            wrapped_dek: wrapped,
             kek_id: None,
-            key_check: Some(ck.key_check("b1")),
             parts: None,
         };
         assert_eq!(*ck.unwrap("b1", &rec).unwrap().0, *dek.0);
+        // The check value is salted per wrapped key: two versions under the
+        // same customer key do not share it (D4), and each still opens.
+        let wrapped2 = ck.wrap("b1", &dek).unwrap();
+        let rec2 = SseRecord {
+            key_check: Some(ck.key_check("b1", &wrapped2)),
+            wrapped_dek: wrapped2,
+            ..rec.clone()
+        };
+        assert_ne!(rec.key_check, rec2.key_check);
+        assert_eq!(*ck.unwrap("b1", &rec2).unwrap().0, *dek.0);
+        // A check value moved to another version does not match there.
+        let swapped = SseRecord {
+            key_check: rec.key_check.clone(),
+            ..rec2.clone()
+        };
+        assert!(matches!(
+            ck.unwrap("b1", &swapped),
+            Err(Error::InvalidRequest(_))
+        ));
         let other = CustomerKey::from_bytes([3; 32]);
         assert!(matches!(
             other.unwrap("b1", &rec),

@@ -88,11 +88,13 @@ done
 
 SELECT=()
 [[ -n "${S3_G1_SELECT:-}" ]] && SELECT=(-k "$S3_G1_SELECT")
-# Plan decision P4: COMPLIANCE needs an archive bucket in the TentaFlow core;
-# those tests are judged on devserver only (s3tests-p4-deselect.txt).
+# Plan decision P4: COMPLIANCE needs an archive bucket in the TentaFlow core.
+# Owner decision P18: only a person removes a legal hold in the TentaFlow core,
+# and s3-tests runs with service keys. Those tests are judged on devserver
+# only (s3tests-p4-deselect.txt, s3tests-p18-deselect.txt).
 # Exact ids (exact_deselect.py): `--deselect` would match id prefixes.
 if [[ "${S3_SERVER_KIND:-devserver}" == "tentaflow" ]]; then
-    export S3_G1_EXACT_DESELECT=/gates/s3tests-p4-deselect.txt
+    export S3_G1_EXACT_DESELECT=/gates/s3tests-p4-deselect.txt:/gates/s3tests-p18-deselect.txt
     export PYTHONPATH="/gates/g1${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
     SELECT+=(-p exact_deselect)
 fi

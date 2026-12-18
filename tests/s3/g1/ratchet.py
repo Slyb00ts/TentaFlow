@@ -3,7 +3,10 @@
 Every test in tests/s3/s3tests-pass.txt must pass (a ratchet test that fails
 is a regression). Tests that pass but are not on the list are reported as new
 passes; `S3_GATES_UPDATE_RATCHET=1` writes the new list (only without
-regressions). Per-category numbers cover the milestone categories of plan 11.3.
+regressions). Only a full run against the devserver writes it, the server the
+list is kept for: a binary run judges a smaller list (P4/P18 deselections) and
+a partial run did not run everything. Per-category numbers cover the milestone
+categories of plan 11.3.
 """
 import os
 import sys
@@ -32,9 +35,11 @@ def read_list(path):
         return set()
 
 ratchet = read_list("/gates/s3tests-pass.txt")
-# Deselected on the TentaFlow binary by plan decision P4 (run on devserver).
+# Deselected on the TentaFlow binary by plan decision P4 and owner decision
+# P18 (run on devserver).
 if os.environ.get("S3_SERVER_KIND") == "tentaflow":
     ratchet -= read_list("/gates/s3tests-p4-deselect.txt")
+    ratchet -= read_list("/gates/s3tests-p18-deselect.txt")
 passed = {t for t, s in status.items() if s == "pass"}
 failed = sorted(t for t, s in status.items() if s == "fail")
 skipped = sum(1 for s in status.values() if s == "skip")
@@ -68,7 +73,7 @@ elif regressions:
 else:
     print(f"RESULT g1.ratchet PASS {len(ratchet)} ratchet tests pass, {len(new)} new passes, "
           f"{len(failed)} failing outside the ratchet")
-if partial:
+if partial or os.environ.get("S3_SERVER_KIND", "devserver") != "devserver":
     sys.exit(0)
 with open(os.path.join(out, "ratchet-new.txt"), "w") as f:
     f.write("# ceph/s3-tests ids that must pass (G1 ratchet, scripts/s3-gates.sh).\n")

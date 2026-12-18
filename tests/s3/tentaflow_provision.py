@@ -8,15 +8,22 @@ uses:
   3. node settings (volume, TLS and plain listeners, certificate, durability):
      the instance starts its listeners;
   4. one service key per gate role (MAIN, ALT, ... may create buckets), one
-     disabled key (G5 disabled-key);
+     disabled key (G5 disabled-key), and a person's key of the admin
+     (S3_PERSON_*: owner decision P18 lets only people remove a legal hold);
   5. buckets `warehouse` and `landing` owned by MAIN with read+write ACL
      grants for the lakehouse keys (G3), as an operator would set them up;
   6. bucket `g5-quota` owned by MAIN with a 1 MiB quota (G5 quota);
   7. instance security (S3-6): "Blokuj dostęp publiczny" off (ceph/s3-tests
-     and G5 set policies for everyone), STS on; the settings, the instance
-     keys and a bucket's security read back through the same API;
+     and G5 set policies for everyone; `--pab on` keeps the installation
+     default), STS on; the settings, the instance keys and a bucket's
+     security read back through the same API;
   8. writes the S3_* variables as an env file (with the policy principal
-     name of each key, `arn:aws:iam::<org>:key/<access key>`).
+     name of each key, `arn:aws:iam::<org>:key/<access key>`, and the
+     scratch node's admin password for the G5 cases that use the node API).
+
+The module also serves those G5 cases (tests/s3/g5/negative.py imports `Ws`
+and `login`); in a container the schema version comes from
+S3_TF_SCHEMA_VERSION, since the protocol sources are not there.
 
 Standard library only (a minimal CBOR codec and WebSocket client), so it runs
 with the host's python3 next to the node. Secrets go only to the env file
@@ -45,6 +52,8 @@ LAKEHOUSE_ROLES = ["LK", "TRINO", "SPARK", "PY"]
 
 
 def schema_version():
+    if os.environ.get("S3_TF_SCHEMA_VERSION"):
+        return int(os.environ["S3_TF_SCHEMA_VERSION"])
     src = open(os.path.join(ROOT, "tentaflow-protocol/src/envelope.rs"), encoding="utf-8").read()
     return int(re.search(r"pub const SCHEMA_VERSION: u16 = (\d+);", src).group(1))
 
@@ -291,6 +300,7 @@ def main():
     ap.add_argument("--key", required=True)
     ap.add_argument("--durability", default="strict")
     ap.add_argument("--region", default="us-east-1")
+    ap.add_argument("--pab", choices=("on", "off"), default="off")
     a = ap.parse_args()
     host, port = a.api.rsplit(":", 1)
     port = int(port)
@@ -326,7 +336,8 @@ def main():
         raise RuntimeError(f"instance not running after the settings: {r.get('error')}")
     print(f"listeners up on {a.bind} and {a.plain_bind or '-'}")
 
-    env = {"S3_TF_INSTANCE": inst}
+    env = {"S3_TF_INSTANCE": inst, "S3_TF_ADMIN_PASSWORD": password,
+           "S3_TF_SCHEMA_VERSION": str(schema_version())}
     keys = {}
     for role in ROLES:
         r = ws.s3("KeyCreateRequest", {"instance_id": inst, "spec": {
@@ -349,7 +360,20 @@ def main():
                                       "active": False})
     if r["key"]["status"] != "inactive":
         raise RuntimeError(f"disable key: {r}")
-    print(f"{len(ROLES)} service keys and one disabled key created")
+    # A person's key: the admin's own (`s3.admin` of the organization). Owner
+    # decision P18: only people remove a legal hold, never a service key
+    # such as MAIN (G2 awscli and mc, G5 object-lock and legal-hold-off).
+    # It creates buckets too: the G2 mc lock bucket is a person's.
+    r = ws.s3("KeyCreateRequest", {"instance_id": inst, "spec": {
+        "kind": "user", "name": "gates-person", "project_id": None,
+        "scope": {"buckets": [], "prefixes": [], "actions": [], "create_buckets": True},
+        "expires_at_ms": None}})
+    if r["key"]["kind"] != "user" or not r["key"]["subject"].startswith("user:"):
+        raise RuntimeError(f"person key: {r['key']}")
+    env["S3_PERSON_AK"] = r["key"]["access_key_id"]
+    env["S3_PERSON_SK"] = r["secret"]
+    env["S3_PERSON_ARN"] = f"arn:aws:iam::{ORG}:key/{env['S3_PERSON_AK']}"
+    print(f"{len(ROLES)} service keys, one disabled key and the admin's own key created")
 
     for bucket in ("warehouse", "landing"):
         ws.s3("BucketCreateRequest", {"instance_id": inst, "name": bucket,
@@ -367,18 +391,22 @@ def main():
                                     "project_id": None})
     print("bucket g5-quota (owner MAIN) with a 1 MiB quota")
 
-    settings = {"block_public_access": False, "sts_enabled": True, "sts_max_session_secs": 43200}
+    settings = {"block_public_access": a.pab == "on", "sts_enabled": True,
+                "sts_max_session_secs": 43200}
+    same = lambda got: {k: got.get(k) for k in settings} == settings  # noqa: E731
     r = ws.s3("SecuritySetRequest", {"instance_id": inst, "settings": settings})
-    if r["settings"] != settings:
+    # The answer also carries the session cutoff (`sts_not_before_ms`, audit
+    # W5), which only the server moves.
+    if not same(r["settings"]):
         raise RuntimeError(f"security settings: {r}")
     r = ws.s3("SecurityGetRequest", {"instance_id": inst})
-    if r["settings"] != settings:
+    if not same(r["settings"]):
         raise RuntimeError(f"security settings read back: {r['settings']}")
     r = ws.s3("BucketSecurityGetRequest", {"instance_id": inst, "bucket": "warehouse"})
     sec = r["security"]
     if sec["encryption"] != "default" or sec["policy"] is not None:
         raise RuntimeError(f"bucket security of warehouse: {sec}")
-    print("instance security: public access block off, STS on (gates); "
+    print(f"instance security: public access block {a.pab}, STS on (gates); "
           f"warehouse encryption {sec['encryption']} (SSE-S3)")
     ws.close()
 

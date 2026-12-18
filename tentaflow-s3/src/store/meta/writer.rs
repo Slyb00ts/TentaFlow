@@ -10,6 +10,7 @@ use super::{
     ObjectRecord, PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
+use crate::platform::AuditEvent;
 use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
@@ -116,20 +117,37 @@ pub(super) enum Op {
     Lifecycle(LifecycleTarget),
     /// Drops the outbox rows up to and including the sequence number.
     AckEvents(i64),
+    /// Drops the audit outbox rows up to and including the sequence number
+    /// (delivered to the host's audit log).
+    AckAudit(i64),
     /// `wal_checkpoint(TRUNCATE)`, outside any transaction (quiesce).
     Checkpoint,
-    SetConfig(ConfigChange),
+    /// A settings change; `audit` is written into the audit outbox in the
+    /// same transaction (a change is never committed without its entry).
+    SetConfig {
+        change: ConfigChange,
+        audit: Option<AuditEvent>,
+    },
+    /// The writer completes `audit` with the version id and the old and
+    /// new retention.
     SetRetention {
         key: String,
         version_id: Option<String>,
         retention: Option<Retention>,
         bypass_governance: bool,
+        audit: Option<AuditEvent>,
     },
+    /// The writer completes `audit` with the version id and the previous
+    /// state of the hold.
     SetLegalHold {
         key: String,
         version_id: Option<String>,
         on: bool,
+        audit: Option<AuditEvent>,
     },
+    /// Records the bucket's registration (JSON of `BucketRecord`) in the
+    /// database itself, for a later re-registration (P12).
+    SetIdentity(String),
     SetTags {
         key: String,
         version_id: Option<String>,
@@ -213,7 +231,58 @@ fn checkpoint(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(mut conn: Connection, rx: mpsc::Receiver<Job>, usage: Arc<Usage>) {
+thread_local! {
+    /// The audit key of the database this writer thread serves.
+    static AUDIT_KEY: std::cell::Cell<[u8; 32]> = const { std::cell::Cell::new([0; 32]) };
+}
+
+pub(super) fn mac(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, Mac};
+    let mut m = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
+        .expect("HMAC takes any key size");
+    m.update(data);
+    m.finalize().into_bytes().into()
+}
+
+fn seal_input(time_ms: i64, json: &str) -> Vec<u8> {
+    let mut v = time_ms.to_be_bytes().to_vec();
+    v.extend_from_slice(json.as_bytes());
+    v
+}
+
+/// The stored form of a queued audit entry: the entry's JSON with a seal
+/// over it and its time (audit S3-6-3 N25).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Sealed {
+    sealed: String,
+    mac: String,
+}
+
+/// (entry JSON, seal checks). A row of an older build (plain JSON) or with
+/// a seal that does not check is returned unsealed.
+pub(super) fn unseal(key: &[u8; 32], time_ms: i64, stored: &str) -> (String, bool) {
+    match serde_json::from_str::<Sealed>(stored) {
+        Ok(s) => {
+            let ok = hex::decode(&s.mac).is_ok_and(|m| {
+                use hmac::{Hmac, Mac};
+                let mut v = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(key)
+                    .expect("HMAC takes any key size");
+                v.update(&seal_input(time_ms, &s.sealed));
+                v.verify_slice(&m).is_ok()
+            });
+            (s.sealed, ok)
+        }
+        Err(_) => (stored.to_string(), false),
+    }
+}
+
+pub(super) fn run(
+    mut conn: Connection,
+    rx: mpsc::Receiver<Job>,
+    usage: Arc<Usage>,
+    audit_key: [u8; 32],
+) {
+    AUDIT_KEY.with(|k| k.set(audit_key));
     let mut last_seq: i64 = conn
         .query_row("SELECT last_seq FROM stats WHERE id = 1", [], |r| r.get(0))
         .unwrap_or(0);
@@ -304,8 +373,20 @@ fn apply_batch(
                     tx.query_row("SELECT count(*) FROM uploads WHERE state <> 0", [], |r| {
                         r.get(0)
                     })?;
+                // The database goes with the bucket: an audit entry not yet
+                // delivered would go with it (review S3-6-3 W13).
+                let undelivered: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM audit_outbox)", [], |r| {
+                        r.get(0)
+                    })?;
                 if versions || completing > 0 {
                     Err(Error::BucketNotEmpty)
+                } else if undelivered {
+                    Err(Error::ConditionalRequestConflict(
+                        "audit entries of this bucket wait for delivery to the audit log; \
+                         the bucket is deleted once they are delivered"
+                            .into(),
+                    ))
                 } else {
                     *closed = true;
                     Ok(OpResult::Done)
@@ -348,35 +429,116 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             tx.execute("DELETE FROM events WHERE seq <= ?1", [up_to])?;
             Ok(OpResult::Done)
         }
+        Op::AckAudit(up_to) => {
+            tx.execute("DELETE FROM audit_outbox WHERE seq <= ?1", [up_to])?;
+            Ok(OpResult::Done)
+        }
         Op::Checkpoint => unreachable!("handled by run"),
-        Op::SetConfig(change) => set_config(tx, change).map(OpResult::Config),
+        Op::SetConfig { change, audit } => {
+            let previous_policy = match (&change, &audit) {
+                (ConfigChange::Policy(_), Some(_)) => {
+                    tx.query_row("SELECT policy FROM bucket_config WHERE id = 1", [], |r| {
+                        r.get::<_, Option<String>>(0)
+                    })?
+                }
+                _ => None,
+            };
+            // The column an audited security change writes, and the text it
+            // must hold afterwards.
+            let wanted = match (&change, &audit) {
+                (ConfigChange::Policy(p), Some(_)) => {
+                    Some(("policy", p.as_ref().map(|p| p.text.clone())))
+                }
+                (ConfigChange::PublicAccessBlock(p), Some(_)) => Some((
+                    "public_access_block",
+                    p.as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|e| Error::Internal(e.to_string()))?,
+                )),
+                _ => None,
+            };
+            let cfg = set_config(tx, change)?;
+            if let Some((column, wanted)) = wanted {
+                // Read back in the same transaction: a schema that keeps
+                // another value (a database copied in from elsewhere, audit
+                // S3-6-5 N38) fails the change, and its entry never records
+                // what did not happen.
+                let stored: Option<String> = tx.query_row(
+                    &format!("SELECT {column} FROM bucket_config WHERE id = 1"),
+                    [],
+                    |r| r.get(0),
+                )?;
+                if stored != wanted {
+                    return Err(Error::Internal(format!(
+                        "the bucket database did not keep the new {column}; nothing was changed"
+                    )));
+                }
+            }
+            if let Some(mut ev) = audit {
+                if let Some(old) = previous_policy {
+                    // The document as it was stored, also one the parser
+                    // no longer accepts (the repair of audit W5).
+                    ev.details["previous_policy"] = serde_json::Value::String(old);
+                }
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Config(cfg))
+        }
         Op::SetRetention {
             key,
             version_id,
             retention,
             bypass_governance,
-        } => set_retention(
-            tx,
-            &key,
-            version_id.as_deref(),
-            retention,
-            bypass_governance,
-            now,
-        )
-        .map(OpResult::Retention),
+            audit,
+        } => {
+            let ch = set_retention(
+                tx,
+                &key,
+                version_id.as_deref(),
+                retention,
+                bypass_governance,
+                now,
+            )?;
+            if let Some(mut ev) = audit {
+                ev.version_id = Some(ch.version_id.clone());
+                ev.details = serde_json::json!({
+                    "old": ch.old.map(retention_json),
+                    "new": ch.new.map(retention_json),
+                    "bypass_governance": ch.bypassed,
+                });
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Retention(ch))
+        }
         Op::SetLegalHold {
             key,
             version_id,
             on,
+            audit,
         } => {
             require_lock_bucket(tx)?;
             let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
-            read_lock(tx, &key, s)?;
+            let (_, before) = read_lock(tx, &key, s)?;
             tx.execute(
                 "UPDATE versions SET legal_hold = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, on as i64],
             )?;
+            if let Some(mut ev) = audit {
+                ev.version_id = Some(vid.clone());
+                ev.details["legal_hold"] = serde_json::Value::Bool(on);
+                ev.details["previous"] = serde_json::Value::Bool(before);
+                write_audit(tx, &ev, now)?;
+            }
             Ok(OpResult::Version(vid))
+        }
+        Op::SetIdentity(record) => {
+            tx.execute(
+                "INSERT INTO identity (id, record) VALUES (1, ?1) \
+                 ON CONFLICT(id) DO UPDATE SET record = excluded.record",
+                [record],
+            )?;
+            Ok(OpResult::Done)
         }
         Op::SetTags {
             key,
@@ -655,6 +817,27 @@ fn ensure_removable(
         )),
         Some(_) => Ok(true),
     }
+}
+
+/// Puts a main audit entry into the outbox, inside the transaction of the
+/// change it records. The engine delivers it to the host afterwards.
+fn write_audit(tx: &Transaction<'_>, ev: &AuditEvent, now: i64) -> Result<()> {
+    let json = serde_json::to_string(ev).map_err(|e| Error::Internal(e.to_string()))?;
+    let key = AUDIT_KEY.with(|k| k.get());
+    let stored = serde_json::to_string(&Sealed {
+        mac: hex::encode(mac(&key, &seal_input(now, &json))),
+        sealed: json,
+    })
+    .map_err(|e| Error::Internal(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO audit_outbox (time_ms, event) VALUES (?1, ?2)",
+        params![now, stored],
+    )?;
+    Ok(())
+}
+
+fn retention_json(r: Retention) -> serde_json::Value {
+    serde_json::json!({ "mode": r.mode.as_str(), "until_ms": r.until_ms })
 }
 
 fn require_lock_bucket(tx: &Transaction<'_>) -> Result<BucketConfig> {
@@ -1323,10 +1506,16 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let principals = cfg
+        .policy
+        .as_ref()
+        .map(|p| serde_json::to_string(p.parsed.bindings()))
+        .transpose()
+        .map_err(ser)?;
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
-         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10 \
-         WHERE id = 1",
+         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
+         policy_principals = ?11 WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1337,13 +1526,28 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             events,
             cfg.encryption.map(|e| e.as_str()),
             cfg.policy.as_ref().map(|p| p.text.as_str()),
-            pab
+            pab,
+            principals
         ],
     )?;
     Ok(())
 }
 
 fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig> {
+    if let ConfigChange::Policy(p) = change {
+        // Only the policy columns: a stored policy that no longer parses
+        // (audit W5) must not block its own replacement or removal.
+        let principals = p
+            .as_ref()
+            .map(|p| serde_json::to_string(p.parsed.bindings()))
+            .transpose()
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        tx.execute(
+            "UPDATE bucket_config SET policy = ?1, policy_principals = ?2 WHERE id = 1",
+            params![p.as_ref().map(|p| p.text.as_str()), principals],
+        )?;
+        return load_config(tx);
+    }
     let mut cfg = load_config(tx)?;
     match change {
         ConfigChange::Versioning(v) => {
@@ -1384,7 +1588,7 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
             cfg.events = e;
         }
         ConfigChange::Encryption(e) => cfg.encryption = e,
-        ConfigChange::Policy(p) => cfg.policy = p,
+        ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
     }
     store_config(tx, &cfg)?;

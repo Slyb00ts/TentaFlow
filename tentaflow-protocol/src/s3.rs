@@ -9,7 +9,10 @@
 //          variant (`S3Body`) carries the whole family; every request names
 //          its instance, and the node comes from the envelope's routing.
 //          Secrets travel only in the two responses that create one
-//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once.
+//          (`KeyCreateResponse`, `KeyRotateResponse`), exactly once, and in
+//          the key bundle requests (a passphrase in, a passphrase-sealed
+//          bundle out; plan decision P9). A passphrase or secret is wiped
+//          from memory when its value is dropped.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
@@ -205,11 +208,32 @@ pub struct S3SpaceSpec {
     pub owner_access_key_id: Option<String>,
 }
 
-/// An access key's secret in transit, shown once. Redacted `Debug`, so a
-/// logged frame or error never prints it.
+/// A secret in transit: an access key's secret, shown once, or a key bundle
+/// passphrase (plan decision P9). Redacted `Debug`, so a logged frame or
+/// error never prints it; wiped from memory when dropped (audit S3-6-2
+/// N18).
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct S3Secret(pub String);
+
+impl Drop for S3Secret {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for S3Secret {}
+
+impl S3Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The text, for the code that is about to use it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Debug for S3Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -255,6 +279,30 @@ pub struct S3BucketSecurity {
     /// The flags in force: the bucket's own, all four while the instance
     /// switch "Blokuj dostęp publiczny" is on.
     pub effective_public_access_block: S3PublicAccessBlock,
+    /// Is the volume holding the bucket encrypted on this node (plan
+    /// decision P10: metadata such as object names are not encrypted by
+    /// SSE)? `encrypted` (LUKS/dm-crypt, ZFS native encryption),
+    /// `not_encrypted`, or `unknown` when it cannot be determined (never a
+    /// guess; also what an answer without the field means). The console
+    /// warns about personal data on anything but `encrypted`.
+    #[serde(default = "unknown_encryption")]
+    pub volume_encryption: String,
+    /// How it was determined (device, method), for the administrator.
+    #[serde(default)]
+    pub volume_encryption_detail: Option<String>,
+    /// The same for the instance's data directory under `TENTAFLOW_HOME` on
+    /// this node. It holds the access log (object names, client addresses,
+    /// keys, session names) beside the core database, which the volume's
+    /// encryption does not cover (audit S3-6-2 N6); the console warns when
+    /// either of the two is not `encrypted`.
+    #[serde(default = "unknown_encryption")]
+    pub data_dir_encryption: String,
+    #[serde(default)]
+    pub data_dir_encryption_detail: Option<String>,
+}
+
+fn unknown_encryption() -> String {
+    "unknown".to_string()
 }
 
 /// Security settings of an instance (S3-6).
@@ -265,8 +313,15 @@ pub struct S3SecuritySettings {
     pub block_public_access: bool,
     /// STS AssumeRole answers and session credentials are accepted.
     pub sts_enabled: bool,
-    /// Longest STS session, seconds (900-43200).
+    /// Longest STS session, seconds (900-43200). Lowering it also ends
+    /// older sessions.
     pub sts_max_session_secs: u32,
+    /// Sessions issued at or before this instant (ms) are refused: moved
+    /// forward (never back) by switching STS on or off and by
+    /// `StsRevokeRequest` for all sessions, a few seconds ahead of the
+    /// clock. Read only: ignored in `SecuritySetRequest`.
+    #[serde(default)]
+    pub sts_not_before_ms: i64,
 }
 
 /// One key of an instance (no key material).
@@ -280,6 +335,111 @@ pub struct S3InstanceKeyInfo {
     pub retired_at_ms: Option<i64>,
     /// The key new objects (or sessions) use.
     pub current: bool,
+    /// KEKs: data keys on the answering node still wrapped by this key (a
+    /// retired KEK should reach 0 after the re-wrap; what stays are data
+    /// keys that do not open, see the audit log `s3.kek.rewrap`). `None`
+    /// for STS keys or when the node does not run the instance.
+    #[serde(default)]
+    pub data_keys_here: Option<u64>,
+}
+
+/// A bucket whose settings cannot be read on the answering node: it fails
+/// closed (no policy applies, public access blocked) until an administrator
+/// replaces them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3UnreadableSettings {
+    pub bucket: String,
+    pub reason: String,
+}
+
+/// A node seen announcing itself as a host of the instance (it then gets
+/// the instance keys over the mesh; audit S3-6-2 N4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3HostAnnouncement {
+    pub node_id: String,
+    pub seen_at_ms: i64,
+}
+
+/// A key or bucket of the instance recorded for another organization than
+/// the instance's (owner decision P20): the S3 API refuses such a key, and
+/// a platform administrator cleans them up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3ForeignOrgEntry {
+    /// The access key id, or the bucket name.
+    pub name: String,
+    pub org_id: String,
+}
+
+/// A bucket tree or database on the volume that no bucket of the instance
+/// owns (owner decision P12): left in place and reported, never deleted
+/// automatically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3VolumeOrphan {
+    pub bucket_id: String,
+    /// What is there: the bucket database, object data, upload parts.
+    pub database: bool,
+    pub data: bool,
+    pub uploads: bool,
+    /// The bucket's name and owner as its database recorded them, when it
+    /// reads.
+    pub name: Option<String>,
+    pub owner: Option<String>,
+    pub versions: Option<u64>,
+    /// Versions under a legal hold or a retention not yet past: the bucket
+    /// cannot be deleted by hand while any is.
+    pub locked: Option<u64>,
+    pub uploads_open: Option<u64>,
+    /// Why the database does not read, when it does not.
+    pub error: Option<String>,
+    /// A delete of this bucket was started and not finished: kept for an
+    /// administrator, never removed automatically (review S3-6-3 B4).
+    #[serde(default)]
+    pub delete_intent: bool,
+    /// Symbolic links in the tree (relative to the volume): such a tree is
+    /// neither registered nor removed (audit S3-6-3 N21).
+    #[serde(default)]
+    pub symlinks: Vec<String>,
+    /// Versions whose lock metadata does not read, and rows that name a
+    /// path outside the volume: either refuses adoption and removal.
+    #[serde(default)]
+    pub unreadable_locks: Option<u64>,
+    #[serde(default)]
+    pub invalid_paths: Option<u64>,
+    /// Audit entries the database brought along; delivered marked as
+    /// untrusted on adoption or removal (N25).
+    #[serde(default)]
+    pub audit_pending: Option<u64>,
+    /// The bucket policy the database holds (SHA-256 of its text, length)
+    /// and its Public Access Block: adoption blocks public access in full
+    /// whatever the database says (N30).
+    #[serde(default)]
+    pub policy_sha256: Option<String>,
+    #[serde(default)]
+    pub policy_len: Option<u64>,
+    #[serde(default)]
+    pub public_access_block: Option<String>,
+    /// The node another registration of this bucket id names, when there
+    /// is one: adoption then has to be confirmed as `<name>@<node>` and is
+    /// refused while that node hosts the instance (N24).
+    #[serde(default)]
+    pub registered_on: Option<String>,
+}
+
+/// Keys of a removed instance kept on the answering node (owner decision
+/// P13; no key material).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3RemovedInstanceKeys {
+    pub instance_id: String,
+    pub removed_at_ms: Option<i64>,
+    pub keys: Vec<S3InstanceKeyInfo>,
+    /// The organization the instance was installed in, as recorded when it
+    /// was removed (owner decision P17).
+    #[serde(default)]
+    pub org_id: Option<String>,
+    /// `false` = removed before the organization was recorded reliably:
+    /// shown to platform administrators only.
+    #[serde(default)]
+    pub org_trusted: bool,
 }
 
 /// S3 message family (request + response). ciborium encodes variants
@@ -301,6 +461,30 @@ pub enum S3Payload {
         plain_endpoint: Option<String>,
         /// Access log records waiting for the writer.
         access_log_pending: u64,
+        /// Buckets whose settings do not read (they fail closed).
+        #[serde(default)]
+        unreadable_settings: Vec<S3UnreadableSettings>,
+        /// Bucket trees on the volume no bucket owns (`VolumeOrphansRequest`
+        /// lists them); `None` when the instance does not run here.
+        #[serde(default)]
+        volume_orphans: Option<u64>,
+        /// Nodes that announced themselves as hosts of the instance in the
+        /// last 30 days, as seen by the answering node.
+        #[serde(default)]
+        new_hosts: Vec<S3HostAnnouncement>,
+        /// Entries on the volume that are no bucket tree (a stray file),
+        /// relative to the volume: reported, never removed (review D5).
+        #[serde(default)]
+        volume_foreign: Vec<String>,
+        /// Keys of another organization than the instance's, which the S3
+        /// API refuses (owner decision P20); for a platform administrator
+        /// only, empty for anyone else.
+        #[serde(default)]
+        foreign_org_keys: Vec<S3ForeignOrgEntry>,
+        /// Buckets of another organization than the instance's (P20); for a
+        /// platform administrator only, empty for anyone else.
+        #[serde(default)]
+        foreign_org_buckets: Vec<S3ForeignOrgEntry>,
     },
     NodeSettingsSetRequest {
         instance_id: String,
@@ -367,11 +551,15 @@ pub enum S3Payload {
         secret: S3Secret,
     },
     /// New key for the same identity; the old one stays valid for
-    /// `overlap_secs` and then stops working.
+    /// `overlap_secs` and then stops working. `revoke_sessions` also ends
+    /// the STS sessions made with the key (after a leak; the console of
+    /// S3-7 sets it by default).
     KeyRotateRequest {
         instance_id: String,
         access_key_id: String,
         overlap_secs: u32,
+        #[serde(default)]
+        revoke_sessions: bool,
     },
     KeyRotateResponse {
         instance_id: String,
@@ -619,4 +807,262 @@ pub enum S3Payload {
         kek_id: String,
         retired: Vec<String>,
     },
+
+    // ---- S3-6 audit fixes (STS sessions W5, key backup P9) ----
+    /// A new STS key; sessions made with the older ones are refused at once.
+    /// Needs `s3.admin` and organization admin.
+    StsRotateRequest {
+        instance_id: String,
+    },
+    StsRotateResponse {
+        instance_id: String,
+        sts_key_id: String,
+        retired: Vec<String>,
+    },
+    /// Ends the STS sessions issued until now: of one parent key (its owner
+    /// or `s3.admin`), or every session of the instance (`None`, `s3.admin`
+    /// and organization admin).
+    StsRevokeRequest {
+        instance_id: String,
+        parent_access_key_id: Option<String>,
+    },
+    StsRevokeResponse {
+        instance_id: String,
+        parent_access_key_id: Option<String>,
+        /// Sessions issued at or before this instant (ms) are refused.
+        revoked_before_ms: i64,
+    },
+    /// Every KEK of the instance, sealed with the passphrase (Argon2id,
+    /// AES-256-GCM; plan decision P9), for a restore on another node. No
+    /// STS key: whoever holds one can forge sessions, and a restore makes a
+    /// new one (owner decision P15). Key ids only in logs and the audit.
+    KeyBundleExportRequest {
+        instance_id: String,
+        passphrase: S3Secret,
+    },
+    KeyBundleExportResponse {
+        instance_id: String,
+        /// Armored text (`-----BEGIN TENTAFLOW S3 KEY BUNDLE-----`).
+        bundle: String,
+        key_ids: Vec<String>,
+    },
+    /// Restores the KEKs of a bundle into this instance and makes a new STS
+    /// key, so every session issued before ends (owner decision P15). Keys
+    /// already held are kept; a held key that does not open on this node is
+    /// replaced; a bundle key never displaces the current KEK (it is stored
+    /// retired then). STS keys in an older bundle are ignored and named in
+    /// the answer.
+    KeyBundleImportRequest {
+        instance_id: String,
+        bundle: String,
+        passphrase: S3Secret,
+    },
+    KeyBundleImportResponse {
+        instance_id: String,
+        /// The instance the bundle was exported from.
+        source_instance_id: String,
+        imported: Vec<String>,
+        replaced: Vec<String>,
+        already_present: Vec<String>,
+        /// STS keys found in the bundle (an older export) and not imported.
+        #[serde(default)]
+        ignored_sts: Vec<String>,
+        /// The STS key the import made current.
+        #[serde(default)]
+        sts_key_id: String,
+    },
+
+    // ---- S3-6 second audit (owner decisions P12-P14) ----
+    /// Bucket trees and databases on the answering node's volume that no
+    /// bucket of the instance owns (`s3.admin`).
+    VolumeOrphansRequest {
+        instance_id: String,
+    },
+    VolumeOrphansResponse {
+        instance_id: String,
+        orphans: Vec<S3VolumeOrphan>,
+        /// Entries that are no bucket tree, relative to the volume.
+        #[serde(default)]
+        foreign: Vec<String>,
+    },
+    /// Registers an orphan again under its own bucket id, so its objects
+    /// still decrypt and its legal holds, retention and versions stay.
+    /// `name`: `None` = the name its database recorded. `s3.admin` and
+    /// organization admin. Public access to the bucket is blocked in full
+    /// and a policy its database holds is removed, its text kept in the
+    /// audit log; an administrator sets them again after review.
+    VolumeOrphanAdoptRequest {
+        instance_id: String,
+        bucket_id: String,
+        name: Option<String>,
+        /// Owner: a service key's identity; `None` = the owner of the
+        /// bucket's registration, else the caller. Never the owner the
+        /// bucket's database recorded.
+        owner_access_key_id: Option<String>,
+        /// The bucket name typed again; `<name>@<node>` when another node
+        /// registered the bucket (`S3VolumeOrphan::registered_on`), which
+        /// moves the registration here. Refused while that node hosts the
+        /// instance.
+        #[serde(default)]
+        confirm: String,
+    },
+    VolumeOrphanAdoptResponse {
+        instance_id: String,
+        bucket: S3BucketInfo,
+        /// The node the registration moved from, when it moved.
+        #[serde(default)]
+        previous_home_node: Option<String>,
+    },
+    /// Deletes an orphan by hand. `confirm` must repeat the bucket id;
+    /// refused while any version in it is under a legal hold or a retention
+    /// not yet past, or when its database does not read. `s3.admin` and
+    /// organization admin.
+    VolumeOrphanPurgeRequest {
+        instance_id: String,
+        bucket_id: String,
+        confirm: String,
+    },
+    VolumeOrphanPurgeResponse {
+        instance_id: String,
+        bucket_id: String,
+    },
+    /// Takes over a volume whose identity file names another instance (a
+    /// restore onto a new instance, owner decision P14). `confirm` must
+    /// repeat the instance id the file names. The instance then starts on
+    /// it. `s3.admin` and organization admin.
+    VolumeClaimRequest {
+        instance_id: String,
+        confirm: String,
+    },
+    VolumeClaimResponse {
+        instance_id: String,
+        previous_instance_id: String,
+        running: bool,
+        error: Option<String>,
+    },
+    /// Keys of removed instances of the caller's organization kept on the
+    /// answering node (owner decision P13). Organization admin.
+    RemovedInstanceKeysListRequest {},
+    RemovedInstanceKeysListResponse {
+        instances: Vec<S3RemovedInstanceKeys>,
+    },
+    /// The KEKs of a removed instance sealed with the passphrase, as
+    /// `KeyBundleExportRequest` does for an installed one.
+    RemovedInstanceKeysExportRequest {
+        instance_id: String,
+        passphrase: S3Secret,
+    },
+    RemovedInstanceKeysExportResponse {
+        instance_id: String,
+        bundle: String,
+        key_ids: Vec<String>,
+    },
+    /// Deletes the keys of a removed instance from the answering node.
+    /// `confirm` must repeat the instance id. Data on a volume that only
+    /// these keys decrypt becomes unreadable for good.
+    RemovedInstanceKeysPurgeRequest {
+        instance_id: String,
+        confirm: String,
+    },
+    RemovedInstanceKeysPurgeResponse {
+        instance_id: String,
+        purged: u64,
+        /// The purge is recorded and sent to every node, which then deletes
+        /// its copies of these keys too (audit S3-6-3 N29).
+        #[serde(default)]
+        node_id: String,
+    },
+}
+
+#[cfg(test)]
+mod s3_secret_tests {
+    use super::*;
+
+    #[test]
+    fn a_passphrase_is_redacted_in_debug_output() {
+        let req = S3Payload::KeyBundleImportRequest {
+            instance_id: "s3-1".into(),
+            bundle: "b".into(),
+            passphrase: S3Secret::new("correct horse battery staple"),
+        };
+        let shown = format!("{req:?} {req:#?}");
+        assert!(!shown.contains("correct horse"), "{shown}");
+        assert!(shown.contains("S3Secret(***)"));
+        // Transparent on the wire: the same encoding as a plain string.
+        let mut a = Vec::new();
+        ciborium::ser::into_writer(&S3Secret::new("x"), &mut a).unwrap();
+        let mut b = Vec::new();
+        ciborium::ser::into_writer(&"x", &mut b).unwrap();
+        assert_eq!(a, b);
+    }
+
+    /// Audit S3-6-2 N18: a passphrase or secret does not stay in memory
+    /// after its value is dropped.
+    #[test]
+    fn a_secret_is_wiped_on_drop() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wiped_on_drop::<S3Secret>();
+    }
+
+    /// Audit S3-6-2 D3: an answer of an older node, without the encryption
+    /// states, reads as `unknown` (never as an empty state the console
+    /// might take for an answer).
+    #[test]
+    fn an_older_bucket_security_answer_reads_as_unknown_encryption() {
+        #[derive(Serialize)]
+        struct Older {
+            encryption: String,
+            policy: Option<String>,
+            policy_is_public: bool,
+            public_access_block: Option<S3PublicAccessBlock>,
+            effective_public_access_block: S3PublicAccessBlock,
+        }
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(
+            &Older {
+                encryption: "default".into(),
+                policy: None,
+                policy_is_public: false,
+                public_access_block: None,
+                effective_public_access_block: S3PublicAccessBlock::default(),
+            },
+            &mut cbor,
+        )
+        .unwrap();
+        let read: S3BucketSecurity = ciborium::de::from_reader(cbor.as_slice()).unwrap();
+        assert_eq!(read.volume_encryption, "unknown");
+        assert_eq!(read.data_dir_encryption, "unknown");
+        assert_eq!(read.volume_encryption_detail, None);
+    }
+
+    /// The requests added for the console of S3-7 keep older senders
+    /// readable: a key rotation without `revoke_sessions` does not end
+    /// sessions, an import answer without the new fields has none.
+    #[test]
+    fn requests_of_older_senders_still_read() {
+        #[derive(Serialize)]
+        enum Older {
+            KeyRotateRequest {
+                instance_id: String,
+                access_key_id: String,
+                overlap_secs: u32,
+            },
+        }
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(
+            &Older::KeyRotateRequest {
+                instance_id: "s3-1".into(),
+                access_key_id: "TFKEY".into(),
+                overlap_secs: 60,
+            },
+            &mut cbor,
+        )
+        .unwrap();
+        match ciborium::de::from_reader::<S3Payload, _>(cbor.as_slice()).unwrap() {
+            S3Payload::KeyRotateRequest {
+                revoke_sessions, ..
+            } => assert!(!revoke_sessions),
+            other => panic!("{other:?}"),
+        }
+    }
 }

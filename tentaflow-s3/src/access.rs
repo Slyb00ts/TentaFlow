@@ -40,9 +40,26 @@ pub(crate) struct SlotData {
     pub operation: Option<String>,
     pub bucket: Option<String>,
     pub key: Option<String>,
+    /// STS session requests: the parent key.
+    pub session_parent: Option<String>,
+    pub session_name: Option<String>,
+    /// AssumeRole: the session key it issued.
+    pub session_issued: Option<String>,
 }
 
 impl AccessSlot {
+    pub(crate) fn set_session(
+        &self,
+        parent: Option<String>,
+        name: Option<String>,
+        issued: Option<String>,
+    ) {
+        let mut g = self.inner.lock();
+        g.session_parent = parent;
+        g.session_name = name;
+        g.session_issued = issued;
+    }
+
     pub(crate) fn set_access_key(&self, ak: String) {
         self.inner.lock().access_key = Some(ak);
     }
@@ -68,9 +85,18 @@ struct KeyPermit {
 pub struct PlatformAccess {
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
-    /// Per-key in-flight limit (plan §7.2); entries exist only for known keys.
+    /// Per-key in-flight limit (plan §7.2): entries for known keys and, for
+    /// unsigned requests, per client address (`anon:<ip>`).
     per_key: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// Parsed session policies by the SHA-256 of their text: a session
+    /// sends the same policy with every request.
+    session_policies: Mutex<HashMap<[u8; 32], Arc<Policy>>>,
 }
+
+/// Idle entries of `per_key` are dropped once it holds this many.
+const PER_KEY_ENTRIES: usize = 4096;
+/// Parsed session policies kept (cleared when full).
+const SESSION_POLICY_CACHE: usize = 1024;
 
 impl PlatformAccess {
     pub fn new(engine: Arc<Engine>) -> Self {
@@ -78,6 +104,7 @@ impl PlatformAccess {
             platform: engine.platform().clone(),
             engine,
             per_key: Mutex::new(HashMap::new()),
+            session_policies: Mutex::new(HashMap::new()),
         }
     }
 
@@ -86,12 +113,16 @@ impl PlatformAccess {
         if limit == 0 {
             return None;
         }
-        let sem = self
-            .per_key
-            .lock()
-            .entry(access_key.to_string())
-            .or_insert_with(|| Arc::new(Semaphore::new(limit)))
-            .clone();
+        let sem = {
+            let mut map = self.per_key.lock();
+            if !map.contains_key(access_key) && map.len() >= PER_KEY_ENTRIES {
+                // Nothing in flight and nobody holding it: forget it.
+                map.retain(|_, s| Arc::strong_count(s) > 1 || s.available_permits() < limit);
+            }
+            map.entry(access_key.to_string())
+                .or_insert_with(|| Arc::new(Semaphore::new(limit)))
+                .clone()
+        };
         Some(match sem.try_acquire_owned() {
             Ok(p) => Ok(KeyPermit { _held: Arc::new(p) }),
             Err(_) => Err(s3s::S3Error::with_message(
@@ -101,72 +132,140 @@ impl PlatformAccess {
         })
     }
 
-    /// The parent key's identity and the session policy of STS session
-    /// credentials (plan §7.5), after checking the session token.
-    async fn session(
-        &self,
-        access_key: &str,
-        token: Option<&str>,
-    ) -> S3Result<(Principal, Option<Arc<Policy>>)> {
-        let invalid = || {
-            s3s::S3Error::with_message(
-                s3s::S3ErrorCode::InvalidToken,
-                "The provided token is malformed or otherwise invalid.",
-            )
-        };
-        if !self.platform.security().sts_enabled {
-            return Err(s3s::S3Error::with_message(
-                s3s::S3ErrorCode::InvalidAccessKeyId,
-                "STS sessions are disabled on this instance.",
-            ));
+    /// The parsed session policy, from the cache when this text was seen.
+    fn session_policy(&self, text: &str) -> Option<Arc<Policy>> {
+        use sha2::Digest as _;
+        let digest: [u8; 32] = sha2::Sha256::digest(text.as_bytes()).into();
+        if let Some(p) = self.session_policies.lock().get(&digest) {
+            return Some(p.clone());
         }
-        let token = token.ok_or_else(|| {
-            s3s::S3Error::with_message(
-                s3s::S3ErrorCode::InvalidToken,
-                "Session credentials need x-amz-security-token.",
-            )
-        })?;
-        let kid = sts::key_id_of(access_key).ok_or_else(invalid)?;
-        if sts::token_key_id(token).as_deref() != Some(kid) {
-            return Err(invalid());
+        let parsed = Arc::new(Policy::parse(text, PolicyKind::Session).ok()?);
+        let mut cache = self.session_policies.lock();
+        if cache.len() >= SESSION_POLICY_CACHE {
+            cache.clear();
         }
-        let key = self.platform.sts_key(Some(kid)).await.map_err(|e| {
-            tracing::debug!("s3: STS key {kid} unavailable: {e}");
-            invalid()
-        })?;
-        let claims = sts::open_token(&key, token).ok_or_else(invalid)?;
-        if claims.access_key != access_key || sts::is_session_key(&claims.parent) {
-            return Err(invalid());
+        cache.insert(digest, parsed.clone());
+        Some(parsed)
+    }
+}
+
+fn invalid_token(msg: &'static str) -> s3s::S3Error {
+    s3s::S3Error::with_message(s3s::S3ErrorCode::InvalidToken, msg)
+}
+
+/// Checks STS session credentials at `now_ms` (plan §7.5) and returns the
+/// parent key's identity and the session's claims. A session is refused
+/// when STS is off, its token does not open with the CURRENT STS key (a
+/// rotation ends the sessions of the older keys), it has expired, it is
+/// older than the instance's longest session now allows (lowering it
+/// applies to issued sessions), it was issued at or before a revocation
+/// (instance-wide: [`crate::platform::SecuritySettings::sts_not_before_ms`],
+/// set again whenever STS is switched on; per parent key:
+/// [`Platform::sessions_revoked_until`]), or its parent key is gone.
+pub(crate) async fn verify_session(
+    platform: &dyn Platform,
+    access_key: &str,
+    token: Option<&str>,
+    now_ms: i64,
+) -> S3Result<(Principal, sts::Claims)> {
+    const MALFORMED: &str = "The provided token is malformed or otherwise invalid.";
+    let security = platform.security();
+    if !security.sts_enabled {
+        return Err(s3s::S3Error::with_message(
+            s3s::S3ErrorCode::InvalidAccessKeyId,
+            "STS sessions are disabled on this instance.",
+        ));
+    }
+    let token =
+        token.ok_or_else(|| invalid_token("Session credentials need x-amz-security-token."))?;
+    let kid = sts::key_id_of(access_key).ok_or_else(|| invalid_token(MALFORMED))?;
+    if sts::token_key_id(token).as_deref() != Some(kid) {
+        return Err(invalid_token(MALFORMED));
+    }
+    let key = platform.sts_key(Some(kid)).await.map_err(|e| {
+        tracing::debug!("s3: STS key {kid} unavailable: {e}");
+        invalid_token(MALFORMED)
+    })?;
+    let claims = sts::open_token(&key, token).ok_or_else(|| invalid_token(MALFORMED))?;
+    if claims.access_key != access_key || sts::is_session_key(&claims.parent) {
+        return Err(invalid_token(MALFORMED));
+    }
+    match platform.sts_key(None).await {
+        Ok(current) if current.id == kid => {}
+        Ok(_) => {
+            return Err(invalid_token(
+                "The STS key of this session was rotated; assume the role again.",
+            ))
         }
-        if crate::store::volume::now_ms() >= claims.expires_ms {
-            return Err(s3s::S3Error::with_message(
-                s3s::S3ErrorCode::ExpiredToken,
-                "The provided token has expired.",
-            ));
+        Err(e) => {
+            tracing::warn!("s3: no current STS key: {e}");
+            return Err(s3_error!(InternalError));
         }
-        // The parent key is looked up again on every request: revoking or
-        // disabling it ends its sessions at once.
-        let mut principal = match self.platform.lookup_key(&claims.parent).await {
-            Ok(Some(e)) => e.principal,
-            Ok(None) => {
-                return Err(s3s::S3Error::with_message(
-                    s3s::S3ErrorCode::InvalidToken,
-                    "The key this session was made from is no longer valid.",
-                ))
+    }
+    // A token issued by a node whose clock runs ahead would outlive the
+    // revocations of the others by the difference (audit S3-6-2 N11).
+    if claims.issued_ms > now_ms + MAX_ISSUED_AHEAD_MS {
+        return Err(invalid_token(
+            "The session was issued in the future; check the clocks of the nodes.",
+        ));
+    }
+    let longest_ms = i64::from(security.sts_max_session_secs) * 1000;
+    if now_ms >= claims.expires_ms || now_ms - claims.issued_ms >= longest_ms {
+        return Err(s3s::S3Error::with_message(
+            s3s::S3ErrorCode::ExpiredToken,
+            "The provided token has expired.",
+        ));
+    }
+    if claims.issued_ms <= security.sts_not_before_ms {
+        return Err(invalid_token("The sessions of this instance were revoked."));
+    }
+    match platform.sessions_revoked_until(&claims.parent).await {
+        Ok(until) if claims.issued_ms <= until => {
+            return Err(invalid_token("The sessions of this key were revoked."))
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!("s3: session revocations unreadable: {e}");
+            return Err(s3_error!(InternalError));
+        }
+    }
+    // The parent key is looked up again on every request: revoking or
+    // disabling it ends its sessions at once.
+    let mut principal = match platform.lookup_key(&claims.parent).await {
+        Ok(Some(e)) => e.principal,
+        Ok(None) => {
+            return Err(invalid_token(
+                "The key this session was made from is no longer valid.",
+            ))
+        }
+        Err(e) => {
+            tracing::warn!("s3 key lookup failed: {e}");
+            return Err(s3_error!(InternalError));
+        }
+    };
+    principal.session_key = Some(access_key.to_string());
+    principal.session_name = claims.session_name.clone();
+    Ok((principal, claims))
+}
+
+/// How far ahead of this node's clock a session's issue time may be: the
+/// tolerance of the instance keys' dates (`MAX_VERSION_LEAD_MS` of the
+/// host's key sync).
+pub const MAX_ISSUED_AHEAD_MS: i64 = 120_000;
+
+/// The in-flight limit's key of an unsigned request: the client address,
+/// for IPv6 its /64 (one host gets a whole /64 and could take a new
+/// address per request, audit S3-6-2 N17).
+fn anonymous_permit_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => format!("anon:{v4}"),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => format!("anon:{v4}"),
+            None => {
+                let s = v6.segments();
+                format!("anon:{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
             }
-            Err(e) => {
-                tracing::warn!("s3 key lookup failed: {e}");
-                return Err(s3_error!(InternalError));
-            }
-        };
-        let policy = match &claims.policy {
-            None => None,
-            Some(text) => Some(Arc::new(
-                Policy::parse(text, PolicyKind::Session).map_err(|_| invalid())?,
-            )),
-        };
-        principal.session_key = Some(access_key.to_string());
-        Ok((principal, policy))
+        },
     }
 }
 
@@ -299,7 +398,27 @@ impl S3Access for PlatformAccess {
             }
             Some(cred) if sts::is_session_key(&cred.access_key) => {
                 let ak = cred.access_key.clone();
-                let (principal, session_policy) = self.session(&ak, token.as_deref()).await?;
+                let (principal, claims) = verify_session(
+                    &*self.platform,
+                    &ak,
+                    token.as_deref(),
+                    crate::store::volume::now_ms(),
+                )
+                .await?;
+                let session_policy = match &claims.policy {
+                    None => None,
+                    Some(text) => Some(
+                        self.session_policy(text)
+                            .ok_or_else(|| invalid_token("The session policy is not valid."))?,
+                    ),
+                };
+                if let Some(slot) = &slot {
+                    slot.set_session(
+                        Some(claims.parent.clone()),
+                        claims.session_name.clone(),
+                        None,
+                    );
+                }
                 Caller {
                     principal: Some(principal),
                     session_policy,
@@ -339,7 +458,7 @@ impl S3Access for PlatformAccess {
             list_prefix: prefix.as_deref(),
             facts,
         };
-        match authz::authorize(&self.engine, &caller, q).await {
+        match authz::authorize_access(&self.engine, &caller, q).await {
             Ok(()) => {}
             Err(Error::AccessDenied(msg)) => {
                 return Err(s3s::S3Error::with_message(
@@ -352,8 +471,14 @@ impl S3Access for PlatformAccess {
                 return Err(s3_error!(InternalError));
             }
         }
-        if let Some(p) = &caller.principal {
-            if let Some(permit) = self.key_permit(&p.access_key) {
+        // Unsigned requests (a public bucket) are limited per client address.
+        let permit_key = match (&caller.principal, caller.conn.ip) {
+            (Some(p), _) => Some(p.access_key.clone()),
+            (None, Some(ip)) => Some(anonymous_permit_key(ip)),
+            (None, None) => None,
+        };
+        if let Some(k) = permit_key {
+            if let Some(permit) = self.key_permit(&k) {
                 cx.extensions_mut().insert(permit?);
             }
         }
@@ -410,4 +535,151 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::{SecuritySettings, StaticPlatform};
+
+    const T0: i64 = 1_700_000_000_000;
+    const HOUR_MS: i64 = 3_600_000;
+
+    fn platform() -> StaticPlatform {
+        StaticPlatform::new(
+            [
+                ("AKPARENT".to_string(), "s1".to_string()),
+                ("AKOTHER".to_string(), "s2".to_string()),
+            ],
+            None,
+        )
+        .unwrap()
+    }
+
+    async fn session(p: &StaticPlatform, parent: &str, secs: u32, at: i64) -> sts::Issued {
+        let key = p.sts_key(None).await.unwrap();
+        sts::issue(&key, parent, secs, None, None, Some("s".into()), at).unwrap()
+    }
+
+    async fn check(p: &StaticPlatform, s: &sts::Issued, at: i64) -> S3Result<Principal> {
+        verify_session(p, &s.access_key, Some(&s.token), at)
+            .await
+            .map(|(pr, _)| pr)
+    }
+
+    fn code(r: S3Result<Principal>) -> s3s::S3ErrorCode {
+        r.expect_err("session accepted").code().clone()
+    }
+
+    /// W5: every way a session ends, with the time injected.
+    #[tokio::test]
+    async fn sessions_end_on_expiry_rotation_revocation_and_lowered_maximum() {
+        use s3s::S3ErrorCode as C;
+        let p = platform();
+        let s = session(&p, "AKPARENT", 3600, T0).await;
+        let who = check(&p, &s, T0 + 1).await.unwrap();
+        assert_eq!(who.access_key, "AKPARENT");
+        assert_eq!(who.session_key.as_deref(), Some(s.access_key.as_str()));
+        assert_eq!(who.session_name.as_deref(), Some("s"));
+
+        // Audit S3-6-2 N11: a session issued by a node whose clock runs
+        // ahead is refused beyond the tolerance, not kept alive past the
+        // revocations of the others.
+        let ahead = session(&p, "AKPARENT", 3600, T0 + 10 * 60_000).await;
+        assert_eq!(code(check(&p, &ahead, T0).await), C::InvalidToken);
+        let near = session(&p, "AKPARENT", 3600, T0 + 60_000).await;
+        assert!(check(&p, &near, T0).await.is_ok());
+
+        // Expired.
+        assert_eq!(code(check(&p, &s, T0 + HOUR_MS).await), C::ExpiredToken);
+        // Older than the lowered longest session (15 min) although its own
+        // expiry is an hour.
+        p.set_security(SecuritySettings {
+            sts_max_session_secs: 900,
+            ..Default::default()
+        });
+        assert_eq!(code(check(&p, &s, T0 + 901_000).await), C::ExpiredToken);
+        assert!(check(&p, &s, T0 + 899_000).await.is_ok());
+        p.set_security(SecuritySettings::default());
+
+        // Revoked for the whole instance (also what switching STS on again
+        // sets): older sessions refused, newer ones accepted.
+        p.revoke_sessions(None, T0 + 10);
+        assert_eq!(code(check(&p, &s, T0 + 20).await), C::InvalidToken);
+        let s2 = session(&p, "AKPARENT", 3600, T0 + 11).await;
+        assert!(check(&p, &s2, T0 + 20).await.is_ok());
+
+        // Revoked for one parent key only.
+        let other = session(&p, "AKOTHER", 3600, T0 + 11).await;
+        p.revoke_sessions(Some("AKPARENT"), T0 + 30);
+        assert_eq!(code(check(&p, &s2, T0 + 40).await), C::InvalidToken);
+        assert!(check(&p, &other, T0 + 40).await.is_ok());
+        let s3 = session(&p, "AKPARENT", 3600, T0 + 31).await;
+        assert!(check(&p, &s3, T0 + 40).await.is_ok());
+
+        // STS off: every session refused.
+        p.set_security(SecuritySettings {
+            sts_enabled: false,
+            sts_not_before_ms: T0 + 10,
+            ..Default::default()
+        });
+        assert_eq!(code(check(&p, &s3, T0 + 40).await), C::InvalidAccessKeyId);
+        p.set_security(SecuritySettings {
+            sts_not_before_ms: T0 + 10,
+            ..Default::default()
+        });
+
+        // A rotated STS key ends the sessions made with the old one.
+        p.rotate_sts().unwrap();
+        assert_eq!(code(check(&p, &s3, T0 + 40).await), C::InvalidToken);
+        assert_eq!(code(check(&p, &other, T0 + 40).await), C::InvalidToken);
+        let s4 = session(&p, "AKOTHER", 3600, T0 + 41).await;
+        assert!(check(&p, &s4, T0 + 50).await.is_ok());
+    }
+
+    /// Tokens and keys that do not belong together are refused.
+    #[tokio::test]
+    async fn mismatched_forged_and_orphaned_sessions_are_refused() {
+        use s3s::S3ErrorCode as C;
+        let p = platform();
+        let a = session(&p, "AKPARENT", 3600, T0).await;
+        let b = session(&p, "AKPARENT", 3600, T0).await;
+        // The token of one session with the access key of another.
+        let swapped = verify_session(&p, &a.access_key, Some(&b.token), T0 + 1)
+            .await
+            .map(|(pr, _)| pr);
+        assert_eq!(code(swapped), C::InvalidToken);
+        // No token.
+        let none = verify_session(&p, &a.access_key, None, T0 + 1)
+            .await
+            .map(|(pr, _)| pr);
+        assert_eq!(code(none), C::InvalidToken);
+        // A forged key id in the access key (another one, or none known).
+        let real = sts::key_id_of(&a.access_key).unwrap().to_string();
+        for kid in ["ZZZZ", "AAAA"].into_iter().filter(|k| *k != real) {
+            let forged = format!("TS{kid}{}", &a.access_key[6..]);
+            let r = verify_session(&p, &forged, Some(&a.token), T0 + 1)
+                .await
+                .map(|(pr, _)| pr);
+            assert_eq!(code(r), C::InvalidToken, "{forged}");
+        }
+        // A session of a parent key that is gone.
+        let orphan = session(&p, "AKGONE", 3600, T0).await;
+        assert_eq!(code(check(&p, &orphan, T0 + 1).await), C::InvalidToken);
+        // A session cannot be the parent of a session (no chaining).
+        let chained = session(&p, &a.access_key, 3600, T0).await;
+        assert_eq!(code(check(&p, &chained, T0 + 1).await), C::InvalidToken);
+    }
+
+    /// Audit S3-6-2 N17: unsigned requests share one in-flight limit per
+    /// IPv4 address and per IPv6 /64.
+    #[test]
+    fn anonymous_requests_are_limited_per_address_and_ipv6_prefix() {
+        let k = |s: &str| anonymous_permit_key(s.parse().unwrap());
+        assert_eq!(k("192.0.2.7"), "anon:192.0.2.7");
+        assert_ne!(k("192.0.2.7"), k("192.0.2.8"));
+        assert_eq!(k("2001:db8:1:2::1"), k("2001:db8:1:2:ffff:1:2:3"));
+        assert_ne!(k("2001:db8:1:2::1"), k("2001:db8:1:3::1"));
+        assert_eq!(k("::ffff:192.0.2.7"), "anon:192.0.2.7");
+    }
 }

@@ -1454,12 +1454,18 @@ impl S3 for S3Engine {
         req: S3Request<ListPartsInput>,
     ) -> S3Result<S3Response<ListPartsOutput>> {
         let p = principal(&req)?;
+        let ck = customer_key(
+            req.input.sse_customer_algorithm.as_ref(),
+            req.input.sse_customer_key.as_ref(),
+            req.input.sse_customer_key_md5.as_ref(),
+            secure(&req.extensions),
+        )?;
         let i = req.input;
         let max = max_keys(i.max_parts, "max-parts")?;
         let marker = i.part_number_marker.unwrap_or(0).max(0) as u32;
         let page = self
             .engine
-            .list_parts(&i.bucket, &i.key, &i.upload_id, marker, max)
+            .list_parts(&i.bucket, &i.key, &i.upload_id, marker, max, ck.as_ref())
             .await
             .map_err(s3err)?;
         let (eff_alg, eff_ty, _) = crate::store::engine::upload_checksum(&page.upload);
@@ -2032,6 +2038,7 @@ impl S3 for S3Engine {
         req: S3Request<PutObjectLegalHoldInput>,
     ) -> S3Result<S3Response<PutObjectLegalHoldOutput>> {
         let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
         let on = i
             .legal_hold
@@ -2039,6 +2046,26 @@ impl S3 for S3Engine {
             .and_then(|h| h.status.as_ref())
             .and_then(|s| legal_hold_on(s.as_str()))
             .ok_or_else(malformed_xml)?;
+        // Owner decisions P11 and P18: placing a hold is a write; removing
+        // it is its own operation for a person with admin rights on the
+        // bucket, never granted by a bucket policy (an explicit Deny of
+        // s3:PutObjectLegalHold still applies). The access check let the
+        // request through if either is allowed (`authz::authorize_access`),
+        // so the one the body names is asked here.
+        let operation = if on {
+            "PutObjectLegalHold"
+        } else {
+            "RemoveObjectLegalHold"
+        };
+        self.check(
+            &c,
+            operation,
+            &i.bucket,
+            Some(&i.key),
+            i.version_id.as_deref(),
+        )
+        .await
+        .map_err(s3err)?;
         self.engine
             .put_object_legal_hold(
                 &i.bucket,

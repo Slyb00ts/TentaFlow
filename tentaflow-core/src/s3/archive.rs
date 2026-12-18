@@ -335,6 +335,9 @@ mod tests {
             duration_us: 10,
             remote_ip: None,
             user_agent: None,
+            session_parent: None,
+            session_name: None,
+            session_issued: None,
         };
         access_log::append_batch(
             &mut log,

@@ -19456,6 +19456,21 @@ pub fn upsert_addon_config_value(
 ) -> Result<()> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    upsert_addon_config_value_tx(&tx, addon_id, key, value, is_secret, updated_by)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`upsert_addon_config_value`] joined to a caller's transaction, so a
+/// setting commits together with the audit row that records it.
+pub fn upsert_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+    value: &str,
+    is_secret: bool,
+    updated_by: Option<&str>,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO addon_config (addon_id, key, value, is_secret, updated_by, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, datetime('now')) \
@@ -19469,7 +19484,7 @@ pub fn upsert_addon_config_value(
     // Replicate NON-secret config of bundled instances (secrets stay node-local
     // by design). If a previously-synced key flips to secret, emit a Delete so
     // peers drop the now-secret value instead of keeping a stale plaintext copy.
-    if addon_is_syncable_tx(&tx, addon_id)? {
+    if addon_is_syncable_tx(tx, addon_id)? {
         use crate::sync::core_registry::CoreSyncResourceKind::AddonConfig;
         use crate::sync::runtime::SqlWriteAction::{Delete, Insert};
         // Both actions carry addon_id+key (apply_addon_config reads them from the
@@ -19483,7 +19498,7 @@ pub fn upsert_addon_config_value(
             (Insert, addon_config_changed_fields(addon_id, key, value))
         };
         record_core_capture_tx(
-            &tx,
+            tx,
             AddonConfig,
             addon_config_resource_id(addon_id, key),
             action,
@@ -19491,7 +19506,6 @@ pub fn upsert_addon_config_value(
             updated_by.map(String::from),
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -19532,6 +19546,15 @@ pub fn list_addon_config_prefixed(
     prefix: &str,
 ) -> Result<Vec<(String, String, String)>> {
     let conn = acquire_read(pool)?;
+    list_addon_config_prefixed_conn(&conn, addon_id, prefix)
+}
+
+/// [`list_addon_config_prefixed`] on a caller's connection or transaction.
+pub fn list_addon_config_prefixed_conn(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+    prefix: &str,
+) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT key, value, updated_at FROM addon_config \
          WHERE addon_id = ?1 AND is_secret = 0 AND key LIKE ?2 || '%' ORDER BY key",
@@ -25485,8 +25508,8 @@ pub struct DbBusTopic {
     /// update; `None` for a topic created before v176.
     #[serde(default)]
     pub created_by: Option<String>,
-    /// `majority` | `available` (migration v232, `topics::AckGuarantee`).
-    /// `None` only in a row from a peer on a build before v232, which must
+    /// `majority` | `available` (migration v233, `topics::AckGuarantee`).
+    /// `None` only in a row from a peer on a build before v233, which must
     /// leave the stored value alone (`core_materializer::apply_bus_topic`):
     /// that build cannot change it, and a new topic from it gets the column
     /// default, `majority`.

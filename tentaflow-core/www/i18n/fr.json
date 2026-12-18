@@ -4556,7 +4556,8 @@
       "tentanas_keystore": "Clés de chiffrement des datasets ZFS sur ce nœud (conservées : les datasets survivent à la désinstallation)",
       "tentaquant_data_dir": "Répertoire de données du laboratoire (tentaquant.db : projets, carnets, exécutions - et le magasin de fichiers files/)",
       "tentabus_data_dir": "Répertoire de données de l'instance : log/ (sujets, partitions et segments) ainsi que tentabus.db (groupes de consommateurs : {groups} {groups|groupe de consommateurs|groupes de consommateurs}, état de pause). Les lignes essentielles sont suivies séparément dans la base de données de la plateforme : {topics} {topics|sujet|sujets}, {assignments} {assignments|affectation de partition|affectations de partition}, {field_policies} {field_policies|politique de champ|politiques de champ}, {schema_subjects} {schema_subjects|sujet de schéma|sujets de schéma}, {schema_versions} {schema_versions|version de schéma|versions de schéma}, {acl_rows} {acl_rows|ligne ACL de sujet|lignes ACL de sujet}, {org_quotas} {org_quotas|quota d'organisation|quotas d'organisation}.",
-      "s3_volume": "Volume S3 contenant les objets de cette instance. Il est conservé ; supprimez-le à la main lorsque les données ne sont plus nécessaires.",
+      "s3_volume": "Volume S3 contenant les objets de cette instance. Il est conservé avec toutes ses données ; les objets chiffrés ne se lisent qu’avec les clés de l’instance. Supprimez-le à la main lorsque les données ne sont plus nécessaires.",
+      "s3_instance_keys": "Clés de chiffrement de l’instance. Elles restent sur chaque nœud comme clés d’une instance supprimée jusqu’à ce qu’un administrateur les exporte et les purge ; sans elles, les objets chiffrés du volume sont illisibles.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} sous la supervision de TentaNas - dissolvez-les ou déplacez-les d’abord",
       "tentanas_smb_config_plain": "Sections de partages SMB propres à l’app dans la configuration Samba (ligne include dans smb.conf)",
       "tentanas_nfs_exports_plain": "Exports NFS propres à l’app (les données partagées restent intactes)",
@@ -4615,7 +4616,8 @@
     "warnings": {
       "tentanas_pools_not_exported": "les pools n’ont pas été exportés - ils restent importés",
       "tentanas_backup_failed": "la sauvegarde de configuration n’a pas été écrite",
-      "tentanas_services_left": "les partages et les cibles n’ont pas été supprimés"
+      "tentanas_services_left": "les partages et les cibles n’ont pas été supprimés",
+      "data_dir_kept": "le répertoire de données a été conservé : il contient des fichiers qui n’appartiennent pas à l’application (par exemple un volume de stockage)"
     },
     "blocked_reason_local": "Désinstallation bloquée : {what}",
     "col_backup": "Sauvegarde de configuration",

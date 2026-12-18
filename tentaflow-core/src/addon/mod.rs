@@ -1517,6 +1517,7 @@ fn remove_data_after_remote_teardown(
     addon_id: &str,
     hook_failed: bool,
     keep_on_refusal: bool,
+    keeps_unknown_data: bool,
     dirs: &[std::path::PathBuf],
 ) -> bool {
     let mut dir_failed = false;
@@ -1524,8 +1525,11 @@ fn remove_data_after_remote_teardown(
         warn!("sync reconcile: '{addon_id}' teardown refused - data directory kept");
     } else {
         native_apps::teardown_status::phase(addon_id, "data_dir");
-        for dir in dirs.iter().filter(|dir| dir.exists()) {
-            if let Err(e) = std::fs::remove_dir_all(dir) {
+        // An app that keeps unknown data has each directory removed only
+        // when empty, also after a failed hook (review S3-6-3 B5).
+        for dir in dirs {
+            if let Err(e) = native_apps::remove_instance_data_dir(addon_id, dir, keeps_unknown_data)
+            {
                 warn!("sync reconcile: usuwanie danych '{addon_id}' {dir:?} nieudane: {e}");
                 dir_failed = true;
             }
@@ -1557,6 +1561,7 @@ mod remote_teardown_tests {
             id,
             true,
             true,
+            false,
             std::slice::from_ref(&dir)
         ));
         assert!(
@@ -1577,6 +1582,7 @@ mod remote_teardown_tests {
             id,
             true,
             false,
+            false,
             std::slice::from_ref(&other)
         ));
         assert!(
@@ -1589,6 +1595,7 @@ mod remote_teardown_tests {
             id,
             false,
             true,
+            false,
             std::slice::from_ref(&dir)
         ));
         assert!(!dir.exists(), "a teardown that ran removes the directory");
@@ -1596,6 +1603,39 @@ mod remote_teardown_tests {
             native_apps::teardown_status::get(id).expect("record").state,
             "done"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review S3-6-3 B5 with a data directory per organization: a replicated
+    /// removal of an app that keeps unknown data, whose hook failed, removes
+    /// the empty directories and keeps every one that still holds a volume,
+    /// never recursing into it.
+    #[test]
+    fn a_remote_teardown_keeps_every_directory_that_holds_unknown_data() {
+        let root = std::env::temp_dir().join(format!("tf-remote-b5-{}", uuid::Uuid::new_v4()));
+        let empty = root.join("org-default/addons/s3-1a2b3c4d");
+        let with_volume = root.join("org-lab/addons/s3-1a2b3c4d");
+        std::fs::create_dir_all(&empty).expect("dir");
+        std::fs::create_dir_all(with_volume.join("volume/data")).expect("dir");
+        std::fs::write(with_volume.join("volume/data/object"), b"held").expect("file");
+
+        let id = "s3-1a2b3c4d";
+        native_apps::teardown_status::begin(id);
+        assert!(!remove_data_after_remote_teardown(
+            id,
+            true,
+            false,
+            true,
+            &[empty.clone(), with_volume.clone()]
+        ));
+        assert!(!empty.exists(), "an empty directory goes");
+        assert_eq!(
+            std::fs::read(with_volume.join("volume/data/object")).expect("volume kept"),
+            b"held"
+        );
+        let status = native_apps::teardown_status::get(id).expect("record");
+        assert_eq!(status.state, "failed");
+        assert_eq!(status.warnings, vec!["data_dir_kept"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
@@ -2354,11 +2394,13 @@ impl AddonManager {
                 native_apps::teardown_status::begin(addon_id);
                 let mut hook_failed = false;
                 let mut keep_on_refusal = false;
+                let mut keeps_unknown_data = false;
                 // Native apps: run the teardown hook first - the row is gone,
                 // so the package is recovered from the instance-id shape. The
                 // plan is logged for the audit trail (removed vs kept paths).
                 if let Some(pkg) = native_apps::package_of_instance(addon_id) {
                     if let Some(hooks) = native_apps::hooks_for(pkg) {
+                        keeps_unknown_data = hooks.keeps_unknown_data;
                         if let Ok(dir) = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id)
                         {
                             let ctx = native_apps::NativeAppContext {
@@ -2399,7 +2441,13 @@ impl AddonManager {
                         warn!("sync reconcile: katalogi danych '{addon_id}' nieczytelne: {e:?}");
                         Vec::new()
                     });
-                remove_data_after_remote_teardown(addon_id, hook_failed, keep_on_refusal, &dirs);
+                remove_data_after_remote_teardown(
+                    addon_id,
+                    hook_failed,
+                    keep_on_refusal,
+                    keeps_unknown_data,
+                    &dirs,
+                );
                 // Like a local uninstall: the persisted and in-RAM state of
                 // every organization goes with the instance.
                 self.purge_addon_state(addon_id);

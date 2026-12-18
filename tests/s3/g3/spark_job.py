@@ -1,4 +1,7 @@
-"""Spark steps of G3. Prints `FP <label> <fingerprint>` and `STEP <name> OK ...`."""
+"""Spark steps of G3. Prints `FP <label> <fingerprint>` and `STEP <name> OK ...`.
+
+The MERGE sources and rules here are restated in expect.py, which computes
+the fingerprint run.sh expects after each step: keep the two in step."""
 import os
 import sys
 
@@ -29,6 +32,8 @@ if mode == "s3fileio" and step == "step1":
         WHEN NOT MATCHED THEN INSERT (id, grp, amount, name)
             VALUES (s.id, CAST(s.id % 16 AS INT), (s.id * 37) % 100003, concat('s', CAST(s.id % 1000 AS STRING)))
     """)
+    # run.sh checks MERGE and rewrite_data_files separately against expect.py.
+    fp("t_trino", "t_trino.merged")
     spark.sql("CALL lk.system.rewrite_data_files(table => 'g3.t_trino', options => map('rewrite-all', 'true'))").show()
     print("STEP merge-rewrite OK", flush=True)
     fp("t_trino", "t_trino.after")

@@ -92,6 +92,9 @@ rust-version = "1.88"
 [workspace.dependencies]
 aes = "0.9.1"
 aes-gcm = "0.10.3"
+# aes 0.8 under its own name: aes-gcm 0.10 runs on it, and tentaflow-s3
+# switches on its `zeroize` feature so AES key schedules are wiped on drop.
+aes08 = { package = "aes", version = "0.8.4", default-features = false }
 android_logger = "0.15.1"
 anyhow = "1.0.102"
 # Avro schema registry (F4 B1): schema parsing + compatibility only. No codec
