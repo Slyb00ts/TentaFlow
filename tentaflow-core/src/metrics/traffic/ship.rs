@@ -205,60 +205,114 @@ impl TargetSource for BridgeSource {
         })
         .await
         .map_err(|_| ShipError::local("pg_bridge_unusable", "reading the bridge failed"))??;
-        let Bridge {
-            config,
-            journal,
-            password,
-            client_key,
-            allow_unencrypted,
-        } = read;
-        let pg_settings = journal.postgres.ok_or_else(|| {
-            ShipError::local(
-                "pg_bridge_unusable",
-                "the bridge writes to a file, not to PostgreSQL",
-            )
-        })?;
-        let hosts = supervisor::parse_hosts(&config.endpoint).map_err(|_| {
-            ShipError::local("pg_bridge_unusable", "the bridge names no usable host")
-        })?;
-        let mut resolved = Vec::with_capacity(hosts.len());
-        for (host, port) in hosts {
-            let addrs = addr_guard::resolve_checked(&host, port, env)
-                .await
-                .map_err(|e| match e {
-                    addr_guard::AddrError::Unresolved => {
-                        ShipError::local("address_unresolved", format!("host={host}"))
-                    }
-                    _ => ShipError::local("address_not_allowed", format!("host={host}")),
-                })?;
-            resolved.push(ResolvedHost { host, addrs });
-        }
-        let tls_json = config.tls.clone();
-        let built = tokio::task::spawn_blocking(move || {
-            TlsSettings::from_json(&tls_json)
-                .and_then(|s| tls::build_client_config(&s, client_key.as_ref()))
-        })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .ok_or_else(|| {
-            ShipError::local(
-                "tls_invalid",
-                "the TLS settings of the bridge are not usable",
-            )
-        })?;
-        Ok(Arc::new(PgTarget {
-            hosts: resolved,
-            database: pg_settings.database,
-            user: pg_settings.user,
-            password,
-            tls: built,
-            env,
-            allow_unencrypted,
-            schema: pg_settings.schema,
-            managed: pg_settings.managed,
-        }))
+        Ok(Arc::new(target_of(read, env).await?))
     }
+}
+
+/// The database a journal bridge points at, with its addresses resolved and
+/// checked now.
+async fn target_of(bridge: Bridge, env: NodeEnvironment) -> Result<PgTarget, ShipError> {
+    let Bridge {
+        config,
+        journal,
+        password,
+        client_key,
+        allow_unencrypted,
+    } = bridge;
+    let pg_settings = journal.postgres.ok_or_else(|| {
+        ShipError::local(
+            "pg_bridge_unusable",
+            "the bridge writes to a file, not to PostgreSQL",
+        )
+    })?;
+    let hosts = supervisor::parse_hosts(&config.endpoint)
+        .map_err(|_| ShipError::local("pg_bridge_unusable", "the bridge names no usable host"))?;
+    let mut resolved = Vec::with_capacity(hosts.len());
+    for (host, port) in hosts {
+        let addrs = addr_guard::resolve_checked(&host, port, env)
+            .await
+            .map_err(|e| match e {
+                addr_guard::AddrError::Unresolved => {
+                    ShipError::local("address_unresolved", format!("host={host}"))
+                }
+                _ => ShipError::local("address_not_allowed", format!("host={host}")),
+            })?;
+        resolved.push(ResolvedHost { host, addrs });
+    }
+    let tls_json = config.tls.clone();
+    let built = tokio::task::spawn_blocking(move || {
+        TlsSettings::from_json(&tls_json)
+            .and_then(|s| tls::build_client_config(&s, client_key.as_ref()))
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| {
+        ShipError::local(
+            "tls_invalid",
+            "the TLS settings of the bridge are not usable",
+        )
+    })?;
+    Ok(PgTarget {
+        hosts: resolved,
+        database: pg_settings.database,
+        user: pg_settings.user,
+        password,
+        tls: built,
+        env,
+        allow_unencrypted,
+        schema: pg_settings.schema,
+        managed: pg_settings.managed,
+    })
+}
+
+/// The database `row` points at, for an erasure: the bridge may be switched off
+/// or gone by now, its rows are in that database all the same. `secrets` are the
+/// sealed values of the bridge as they were copied with the row.
+pub async fn erasure_target(
+    row: &DbBusBridge,
+    secrets: &[(String, String)],
+    cipher: Option<&SettingsCipher>,
+    env: NodeEnvironment,
+) -> Result<PgTarget, ShipError> {
+    let bridge = connection_of(row, env, |name| {
+        let Some((_, sealed)) = secrets.iter().find(|(held, _)| held == name) else {
+            return Ok(None);
+        };
+        let unreadable = || ShipError::local("pg_secret_unreadable", format!("secret={name}"));
+        let context =
+            bridge_store::secret_context(&row.instance_id, &row.org_id, &row.bridge_id, name);
+        let opened = cipher
+            .ok_or_else(unreadable)?
+            .decrypt_bound(sealed, &context)
+            .map_err(|_| unreadable())?;
+        if !opened.bound {
+            return Err(unreadable());
+        }
+        Ok(Some(BridgeSecret::new(opened.value)))
+    })?;
+    target_of(bridge, env).await
+}
+
+/// Removes the rows of a deleted topic from the shared history, when there is
+/// one the node may delete from (`schema_mode = managed`); in a database of the
+/// administrator they go with the retention. Call it after the file of the node
+/// is cleared: a batch read from the file before that is waited out here.
+pub async fn erase_topic(
+    source: &dyn TargetSource,
+    store: &StatsStore,
+    rows: &super::store::TopicRows<'_>,
+) -> Result<u64, ShipError> {
+    let settings = store.settings();
+    if settings.storage != StatsStorage::Postgres {
+        return Ok(0);
+    }
+    let target = source.resolve(&settings).await?;
+    if !target.managed {
+        return Ok(0);
+    }
+    let _shipping = store.hold_shipping().await;
+    Ok(pg::erase_topic(&target, rows).await?)
 }
 
 /// The node's environment, read from the database: blocking. A setting that
@@ -333,19 +387,28 @@ fn read_bridge(
             "the bridge is switched off",
         ));
     }
-    let (config, journal) = pg_journal(&row, env)?;
-    let secret = |name: &str| -> Result<Option<BridgeSecret>, ShipError> {
-        let Some(cipher) = cipher else {
-            return Ok(None);
-        };
-        bridge_store::secret_get(pool, cipher, &r.instance_id, &r.org_id, &r.bridge_id, name)
-            .map_err(|_| ShipError::local("pg_secret_unreadable", format!("secret={name}")))
-    };
+    connection_of(&row, env, |name| match cipher {
+        Some(cipher) => {
+            bridge_store::secret_get(pool, cipher, &r.instance_id, &r.org_id, &r.bridge_id, name)
+                .map_err(|_| ShipError::local("pg_secret_unreadable", format!("secret={name}")))
+        }
+        None if name == "password" => {
+            Err(ShipError::local("pg_secret_unreadable", "secret=password"))
+        }
+        None => Ok(None),
+    })
+}
+
+/// What a connection of the bridge `row` needs; `secret` opens one of its
+/// secrets by name.
+fn connection_of(
+    row: &DbBusBridge,
+    env: NodeEnvironment,
+    secret: impl Fn(&str) -> Result<Option<BridgeSecret>, ShipError>,
+) -> Result<Bridge, ShipError> {
+    let (config, journal) = pg_journal(row, env)?;
     let login = journal.postgres.as_ref().map(|p| p.login);
     let password = if login == Some(PgLogin::Scram) {
-        if cipher.is_none() {
-            return Err(ShipError::local("pg_secret_unreadable", "secret=password"));
-        }
         Some(
             secret("password")?
                 .ok_or_else(|| ShipError::local("pg_secret_missing", "secret=password"))?,
@@ -578,6 +641,9 @@ impl Shipper {
         for table in [ShipTable::Minute, ShipTable::Hour] {
             let before = self.ship_before(table, now).await?;
             loop {
+                // From the read of the batch to its mark (`StatsStore::shipping`).
+                let holder = self.store.clone();
+                let _shipping = holder.hold_shipping().await;
                 let store = self.store.clone();
                 let batch =
                     file(move || store.next_ship_batch(table, before, MAX_BATCH_ROWS)).await?;

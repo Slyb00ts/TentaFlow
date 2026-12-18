@@ -639,6 +639,20 @@ impl TrafficRecorder {
         out
     }
 
+    /// Takes what was counted under the keys `wanted` picks, leaving their
+    /// counters at zero: the hot paths may hold their cells, so the keys stay.
+    pub(crate) fn take_where(
+        &self,
+        wanted: impl Fn(&StatsKey) -> bool,
+    ) -> Vec<(StatsKey, CellSample)> {
+        self.cells
+            .iter()
+            .filter(|entry| wanted(entry.key()))
+            .map(|entry| (entry.key().clone(), entry.value().take()))
+            .filter(|(_, sample)| !sample.is_empty())
+            .collect()
+    }
+
     /// Forgets every key of one org: those of one instance, and the flows and
     /// their steps, which belong to no instance (they are counted under an
     /// empty one). Called when the org is purged.

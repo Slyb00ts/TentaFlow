@@ -158,6 +158,63 @@ impl Drop for PgConnection {
     }
 }
 
+/// The most rows one statement of [`delete_matching`] removes.
+const DELETE_BATCH_ROWS: usize = 5_000;
+
+/// Deletes the rows of `table` that match `condition` (SQL over the columns of
+/// the table, `$n` from `params`) in batches, so a large table never makes one
+/// statement that outlives the time limit or holds its locks for long. A table
+/// (or a partition) that does not exist holds nothing. Returns how many rows
+/// went; safe to repeat, and to run on several nodes at once.
+///
+/// Partition by partition: `ctid` names a row within one of them only.
+pub async fn delete_matching(
+    conn: &PgConnection,
+    schema: &str,
+    table: &str,
+    condition: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> Result<u64, DriverError> {
+    let quoted = |schema: &str, table: &str| {
+        format!(
+            "\"{}\".\"{}\"",
+            schema.replace('"', "\"\""),
+            table.replace('"', "\"\"")
+        )
+    };
+    let root = quoted(schema, table);
+    let leaves: Vec<String> = conn
+        .timed(conn.client().query(
+            "SELECT n.nspname::text, c.relname::text \
+             FROM pg_partition_tree(to_regclass($1::text)) t \
+             JOIN pg_class c ON c.oid = t.relid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE t.isleaf ORDER BY c.relname",
+            &[&root],
+        ))
+        .await?
+        .iter()
+        .map(|row| quoted(row.get(0), row.get(1)))
+        .collect();
+    let mut deleted = 0;
+    for leaf in leaves {
+        let sql = format!(
+            "DELETE FROM {leaf} WHERE ctid = ANY(ARRAY(\
+             SELECT ctid FROM {leaf} WHERE {condition} LIMIT {DELETE_BATCH_ROWS}))"
+        );
+        loop {
+            match conn.timed(conn.client().execute(&sql, params)).await {
+                Ok(0) => break,
+                Ok(rows) => deleted += rows,
+                // The retention dropped the partition meanwhile.
+                Err(e) if e.code == "table_missing" => break,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(deleted)
+}
+
 /// Opens a connection to the first approved address that takes it. Of several
 /// failures the one that tells most is returned: a refused login, then a
 /// configuration error, then a transient one.
