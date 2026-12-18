@@ -477,6 +477,10 @@ fn run_verify(
 
     let ctx = ClaimContext {
         addon_id: addon.to_string(),
+        // These two only tell apart entries of the gate-check cache, and this
+        // process verifies one claim.
+        org_id: None,
+        gate_id: gate_id.unwrap_or_default().to_string(),
         claim_type_required: resolved_claim_type,
         resource_scope: namespace.map(String::from),
         required_signer_roles: resolved_roles,
