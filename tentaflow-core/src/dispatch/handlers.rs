@@ -10925,8 +10925,24 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResListOrganizations { orgs }
         }
 
+        // Asynchronous, registered by `dispatch::organizations`.
+        P::ReqOrganizationsOverview
+        | P::ReqCreateOrganization { .. }
+        | P::ReqOrganizationDeletionPreview { .. }
+        | P::ReqDeleteOrganization { .. }
+        | P::ReqOrganizationDeletionProgress { .. }
+        | P::ReqConfirmDatabaseCleared { .. }
+        | P::ReqOrganizationsOnNode { .. } => {
+            return Err(ProtocolError::bad_request("organization request misrouted"));
+        }
+
         // Response-only variants nie powinny byc requestowane przez klienta.
-        P::ResListUsers { .. }
+        P::ResOrganizationsOverview { .. }
+        | P::ResCreateOrganization { .. }
+        | P::ResOrganizationDeletionPreview { .. }
+        | P::ResOrganizationDeletionProgress { .. }
+        | P::ResOrganizationsOnNode { .. }
+        | P::ResListUsers { .. }
         | P::ResGetUser { .. }
         | P::ResCreateUser { .. }
         | P::ResListGroups { .. }

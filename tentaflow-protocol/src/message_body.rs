@@ -7929,6 +7929,146 @@ pub struct OrganizationInfo {
     pub name: String,
 }
 
+/// One line of the administrator's list of organizations.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationOverview {
+    pub org_id: String,
+    pub name: String,
+    pub created_at: String,
+    /// The default organization: it cannot be deleted.
+    pub is_default: bool,
+    pub members: u32,
+    pub topics: u32,
+    /// Messages kept on every node that answered, copies included.
+    pub bytes: u64,
+    /// Labels of the nodes that hold something of it.
+    pub nodes: Vec<String>,
+    /// `None` while it is in use.
+    pub deletion: Option<OrganizationDeletionState>,
+}
+
+/// How far the deletion of an organization is, over every node.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionState {
+    /// `running` | `failed` | `waiting_node` | `waiting_database` | `done`.
+    pub state: String,
+    /// The node or the database it waits for, or the node that failed.
+    pub subject: String,
+}
+
+/// What one node has, or had, of an organization.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[serde(default)]
+pub struct OrganizationData {
+    pub topics: u64,
+    pub partitions: u64,
+    pub bytes: u64,
+    pub groups: u64,
+    pub bridges: u64,
+    pub statistics_rows: u64,
+    pub journal_rows: u64,
+}
+
+/// One node in the preview or in the progress of a deletion.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationNode {
+    pub node_id: String,
+    pub label: String,
+    /// The node that answers the console.
+    pub this_node: bool,
+    /// `ok` | `off` (not reachable now) | `unsupported` (a build that cannot
+    /// clear the data). The rest is empty unless `ok`.
+    pub answer: String,
+    /// When a node that is `off` was last connected.
+    pub last_seen_ms: Option<i64>,
+    /// Preview: what is there now. Progress: what was removed.
+    pub data: OrganizationData,
+    /// Progress only: `waiting` (has not heard of it yet) | `running` | `failed`
+    /// | `done`.
+    pub state: String,
+    pub error: Option<String>,
+    pub finished_at_ms: Option<i64>,
+}
+
+/// A PostgreSQL database that holds rows of an organization.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDatabase {
+    pub target_id: String,
+    /// The bridge it was set up with.
+    pub label: String,
+    /// `journal` | `statistics`.
+    pub kind: String,
+    /// The nodes delete the rows themselves; otherwise the administrator of the
+    /// database runs `script`.
+    pub managed: bool,
+    /// Preview: rows there now, `None` when the database did not answer.
+    pub rows: Option<u64>,
+    /// Progress only: `pending` | `failed` | `done` | `confirmed`.
+    pub state: String,
+    pub rows_deleted: u64,
+    pub error: Option<String>,
+    pub confirmed_by: Option<String>,
+    pub confirmed_at_ms: Option<i64>,
+    pub script: String,
+}
+
+/// Why an organization cannot be deleted yet.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationBlocker {
+    /// `default` | `s3_instance` | `s3_data` | `s3_kept_keys` |
+    /// `statistics_bridge` | `node_unsupported`.
+    pub kind: String,
+    /// The instance, the bridge or the node to deal with.
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionPreview {
+    pub org_id: String,
+    pub name: String,
+    pub topics: Vec<String>,
+    pub bridges: Vec<String>,
+    pub members: u32,
+    pub nodes: Vec<OrganizationNode>,
+    pub databases: Vec<OrganizationDatabase>,
+    pub blockers: Vec<OrganizationBlocker>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionProgress {
+    pub org_id: String,
+    pub name: String,
+    pub requested_by: Option<String>,
+    pub requested_at_ms: i64,
+    pub overall: OrganizationDeletionState,
+    pub nodes: Vec<OrganizationNode>,
+    pub databases: Vec<OrganizationDatabase>,
+}
+
+/// What one node says of one organization when another node asks
+/// (`IamPayload::ReqOrganizationsOnNode`).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationOnNode {
+    pub org_id: String,
+    /// What is there now; only the counts of the bus unless one organization was
+    /// asked for.
+    pub data: OrganizationData,
+    /// Removed S3 instances of it whose encryption keys are kept on this node.
+    pub kept_s3_keys: Vec<String>,
+    /// `None` when the node knows of no deletion.
+    pub erasure: Option<OrganizationErasureOnNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationErasureOnNode {
+    /// `running` | `failed` | `done`.
+    pub state: String,
+    pub removed: OrganizationData,
+    pub error: Option<String>,
+    pub finished_at_ms: Option<i64>,
+    pub databases: Vec<OrganizationDatabase>,
+}
+
 /// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8037,6 +8177,48 @@ pub enum IamPayload {
     ReqListOrganizations,
     ResListOrganizations {
         orgs: Vec<OrganizationInfo>,
+    },
+    /// The management page: every organization, deleted ones included.
+    ReqOrganizationsOverview,
+    ResOrganizationsOverview {
+        orgs: Vec<OrganizationOverview>,
+    },
+    ReqCreateOrganization {
+        name: String,
+    },
+    ResCreateOrganization {
+        org_id: String,
+    },
+    ReqOrganizationDeletionPreview {
+        org_id: String,
+    },
+    ResOrganizationDeletionPreview {
+        preview: OrganizationDeletionPreview,
+    },
+    /// `confirm_name` is the name as the administrator typed it.
+    ReqDeleteOrganization {
+        org_id: String,
+        confirm_name: String,
+    },
+    ReqOrganizationDeletionProgress {
+        org_id: String,
+    },
+    ResOrganizationDeletionProgress {
+        progress: OrganizationDeletionProgress,
+    },
+    /// The administrator ran the script on a database the nodes may not delete
+    /// from.
+    ReqConfirmDatabaseCleared {
+        org_id: String,
+        target_id: String,
+    },
+    /// Node to node: what the asked node itself has of one organization, or of
+    /// every one (`None`). Guarded by `BUS_FEATURE_ERASURE_STATUS`.
+    ReqOrganizationsOnNode {
+        org_id: Option<String>,
+    },
+    ResOrganizationsOnNode {
+        orgs: Vec<OrganizationOnNode>,
     },
 }
 

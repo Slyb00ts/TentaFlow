@@ -190,6 +190,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "FlowVersionListRequest",
     "HubEngineListRequest",
     "HubModelSearchRequest",
+    "IamOrganizationsOnNodeRequest",
     "LegalDocumentsListRequest",
     "MapDeviceListRequest",
     "MapSceneListRequest",

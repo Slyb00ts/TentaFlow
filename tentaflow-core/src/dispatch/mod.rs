@@ -52,6 +52,7 @@ pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
 pub mod org_structure;
+pub mod organizations;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
@@ -1669,6 +1670,42 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ReqListOrganizations => "IamListOrganizationsRequest",
             tentaflow_protocol::IamPayload::ResListOrganizations { .. } => {
                 "IamListOrganizationsResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationsOverview => {
+                "IamOrganizationsOverviewRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationsOverview { .. } => {
+                "IamOrganizationsOverviewResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqCreateOrganization { .. } => {
+                "IamCreateOrganizationRequest"
+            }
+            tentaflow_protocol::IamPayload::ResCreateOrganization { .. } => {
+                "IamCreateOrganizationResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationDeletionPreview { .. } => {
+                "IamOrganizationDeletionPreviewRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationDeletionPreview { .. } => {
+                "IamOrganizationDeletionPreviewResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqDeleteOrganization { .. } => {
+                "IamDeleteOrganizationRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationDeletionProgress { .. } => {
+                "IamOrganizationDeletionProgressRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationDeletionProgress { .. } => {
+                "IamOrganizationDeletionProgressResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqConfirmDatabaseCleared { .. } => {
+                "IamConfirmDatabaseClearedRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationsOnNode { .. } => {
+                "IamOrganizationsOnNodeRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationsOnNode { .. } => {
+                "IamOrganizationsOnNodeResponse"
             }
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
