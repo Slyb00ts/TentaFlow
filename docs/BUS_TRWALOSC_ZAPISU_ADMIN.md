@@ -1,14 +1,17 @@
 # TentaBus: trwałość zapisu, alarmy replikacji i „Uzupełnij kopie” - poradnik administratora
 
-Stan: 18.12.2026, szósta runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
+Stan: 18.12.2026, siódma runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
 
-Dokument opisuje pięć rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
+Dokument opisuje osiem rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
 
 1. ustawienie topiku „Gwarancja zapisu”, czyli kiedy zapis dostaje potwierdzenie;
 2. stan replikacji noda, który ma włączony mesh, a jego replikacja nie działa;
 3. node bez mesh i topiki z co najmniej dwiema kopiami;
 4. alarm „mniej kopii, niż ustawiono” i przycisk „Uzupełnij kopie”;
-5. czego nie wolno robić z nodem przywróconym ze starego obrazu dysku.
+5. czego nie wolno robić z nodem przywróconym ze starego obrazu dysku;
+6. dlaczego TentaBus nie startuje, gdy jego katalog danych jest pusty albo należy do czegoś innego;
+7. co dzieje się z kopiami noda, który zmienia środowisko;
+8. co zrobić, gdy plik jednej partycji jest uszkodzony.
 
 Słownictwo jak w aplikacji: „node”, „topik”, „kopia” (replika partycji), „node prowadzący” (lider partycji). O tym, który node prowadzi topik, mówi `docs/BUS_ROZKLAD_LIDEROW_ADMIN.md`.
 
@@ -23,7 +26,7 @@ Topik ma liczbę kopii (RF) ustawioną przy tworzeniu. Gwarancja zapisu mówi, n
 | „Większość kopii (zalecane)” | `majority` | Rekord jest na większości **wszystkich skonfigurowanych** kopii topiku: przy RF 1 na 1, przy RF 2 na 2, przy RF 3 na 2, przy RF 5 na 3. Liczy się RF topiku, nie bieżący zestaw kopii zgodnych (ISR), który zmniejsza się, gdy kopia odpadnie. |
 | „Dostępność - potwierdzaj też na części kopii” | `available` | Dawne zachowanie: lider liczy tylko kopie z bieżącego ISR. Przy RF 2 lider, który stracił drugą kopię, potwierdza sam. |
 
-`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 232 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego. Zmiana topiku DLQ, która przełącza go na `available` albo obniża `acks`, jest odrzucana (`bus.dlq_guarantee_fixed`, REST 409); podniesienie `acks` jest dozwolone. Wiersz DLQ osłabiony wcześniej (np. przez starszą wersję) jest czytany jako `majority`.
+`majority` jest domyślne dla każdego topiku, także dla topików istniejących przed aktualizacją (migracja bazy 234 dodaje kolumnę z wartością `majority`). Zapisy do DLQ (`__dlq.<topik>`) zawsze wymagają większości wszystkich kopii, niezależnie od ustawienia topiku źródłowego. Zmiana topiku DLQ, która przełącza go na `available` albo obniża `acks`, jest odrzucana (`bus.dlq_guarantee_fixed`, REST 409); podniesienie `acks` jest dozwolone. Wiersz DLQ osłabiony wcześniej (np. przez starszą wersję) jest czytany jako `majority`.
 
 Ustawienie `acks` (karta „Zapis i kopie”) dalej mówi, na które kopie z ISR lider czeka. Gwarancja dokłada do tego dolną granicę: przy `majority` także `acks=leader` czeka na większość skonfigurowanych kopii.
 
@@ -122,7 +125,7 @@ Powód: gdy w trakcie zmiany sieć się rozdzieli, część nodów może nie dos
    - Zapis w audycie `bus.replica.reassign` (użytkownik, topik, partycja, epoka planu, nowa lista kopii). Bez niego nie ma zmiany (`bus.replica_audit_failed`).
    - Sprawdzenie, czy przydział nie zmienił się od powstania planu (`bus.replica_plan_stale`: trzeba odświeżyć widok).
    - Wstrzymanie zapisów do partycji: nowe zapisy czekają. Krok trwa zwykle ułamek sekundy, najwyżej kilka sekund.
-   - Policzenie kopii z całym logiem lidera. Musi ich być tyle, żeby każda większość nowego zestawu zawierała choć jedną z nich: 1 przy 2 kopiach po zmianie, 2 przy 3 lub 4, 3 przy 5 lub 6. Na pozostałe serwer czeka najwyżej 2 s.
+   - Policzenie kopii z całym logiem lidera. Musi ich być tyle, żeby każda większość nowego zestawu zawierała choć jedną z nich: 1 przy 2 kopiach po zmianie, 2 przy 3 lub 4, 3 przy 5 lub 6. Na kopie z ISR, którym jeszcze czegoś brakuje, serwer czeka najwyżej 2 s; gdy samych kopii w ISR jest za mało, odmawia od razu i zapisów nie wstrzymuje.
    - Pytanie do dotychczasowych kopii, czy mogą opuścić stary zestaw. Potrzebna jest ich większość razem z liderem: 1 z 1, 2 z 2, 2 z 3, 3 z 4, 3 z 5. Gdy kopii z całym logiem albo odpowiadających jest za mało: odmowa `bus.replica_add_copies_not_ready`. Partycja z dwiema kopiami potrzebuje więc obu: gdy jeden z tych nodów jest stracony na zawsze, trzeciej kopii nie da się dodać. Gdy któryś node z kopią ma wersję bez tej funkcji (v0.6.0-beta): odmowa `bus.replica_add_node_outdated` z nazwą noda. W obu przypadkach nic się nie zmienia, a zapisy wracają od razu.
    - Zgoda kopii. Każda zapisuje ją na dysku obok logu (plik `set-change` w katalogu partycji) i od tej chwili nie głosuje, nie prowadzi ani nie potwierdza zapisów w starym zestawie, także po restarcie. Lider zgadza się ostatni.
    - Publikacja nowego przydziału: dotychczasowe kopie zostają w tej samej kolejności, nowa dochodzi na końcu. Zapisy wracają, gdy lider działa już na nowym zestawie. Nowa kopia pobiera log i wchodzi do ISR dopiero po dogonieniu lidera.
@@ -152,7 +155,7 @@ Zwykły restart, zanik zasilania i wymiana sprzętu z zachowaniem aktualnego dys
 
 **W tej wersji nie ma bezpiecznego sposobu, żeby taki node wrócił na swoje miejsce z dawną tożsamością.** Musiałby najpierw dostać od działającej większości aktualny przydział i log, a do tego czasu nie głosować. Takiego trybu nie ma. Nie pomagają:
 
-- skasowanie katalogu danych TentaBus na przywróconym nodzie: node dalej jest w zestawie kopii i głosuje, tym razem z pustą pamięcią głosów;
+- skasowanie katalogu danych TentaBus na przywróconym nodzie: TentaBus na nim nie wystartuje (patrz „Katalog danych TentaBus i jego tożsamość”), a node dalej jest w zestawie kopii;
 - skopiowanie katalogów partycji z innego noda: głosy tamtego noda nie są głosami tego;
 - usunięcie kopii z zestawu: serwer tego nie obsługuje (`bus.replica_removal_unsupported`).
 
@@ -173,10 +176,91 @@ Jeśli zatrzymany node nie był cofnięty, tylko leżał wyłączony z aktualnym
 
 Dlatego kopie zapasowe nodów TentaBus nie zastępują kopii partycji. Przed utratą noda chroni RF 3, nie migawka dysku.
 
+## Katalog danych TentaBus i jego tożsamość
+
+### Co się zmieniło
+
+Pierwsze włączenie instancji TentaBus na nodzie zapisuje w jej katalogu danych plik tożsamości `log/_identity.json`, a node zapamiętuje jego numer w swojej bazie `tentaflow.db`. Ta pamięć dotyczy tylko tego noda i nie jest replikowana. Przy każdym następnym starcie node porównuje jedno z drugim, zanim cokolwiek w katalogu otworzy albo utworzy. Tak samo działa wolumen TentaS3.
+
+Powód: wolumen, który nie został zamontowany, wygląda jak pusty katalog. Node bez tego sprawdzenia uznałby swoje partycje za puste, a partycję, którą prowadzi, mógłby w tym stanie rozesłać na pozostałe kopie. Potwierdzone wiadomości by zginęły.
+
+### Kiedy TentaBus nie startuje
+
+Pliku nie ma, nie da się go odczytać albo jest to plik innego katalogu, innej instancji lub innego noda. Dotyczy to całego katalogu danych instancji i samego podkatalogu `log`, więc wolumen może być zamontowany na jednym albo na drugim.
+
+Instancja na tym nodzie wtedy nie działa i niczego w katalogu nie tworzy. Reszta noda działa. Pozostałe kopie traktują ten node jak wyłączony: partycje z większością działających kopii pracują dalej.
+
+### Gdzie to widać
+
+- Konsola, „Dodatki”, instancja TentaBus: plakietka „Nody z błędem”. Po najechaniu widać node i powód: „TentaBus was not started on this node: its data directory <ścieżka> is empty or belongs to something else. The volume with its data is probably not mounted. Checked: ...”.
+- Dziennik noda: ERROR z tą samą treścią.
+
+### Co zrobić
+
+1. Sprawdź, czy wolumen jest zamontowany pod podaną ścieżką. Najczęściej wystarczy go zamontować.
+2. Uruchom node ponownie albo wyłącz i włącz instancję TentaBus. Instancja startuje ze swoimi danymi i dogania lidera.
+3. Przenosząc dane na inny dysk, zatrzymaj node i skopiuj **cały** katalog razem z plikiem `log/_identity.json`.
+4. Dysk stracony na zawsze oznacza **nowy node**: postępuj jak w „Co zrobić” w rozdziale „Node przywrócony ze starego obrazu dysku”. Nie ma sposobu, żeby uruchomić TentaBus na pustym katalogu z dawną tożsamością noda, i nie wolno tworzyć pliku tożsamości ręcznie.
+
+Usunięcie instancji usuwa też pamięć o jej katalogu, więc instancja zainstalowana od nowa zaczyna od pustego.
+
+### Przy aktualizacji
+
+Node sprzed tej zmiany nie ma ani pliku, ani pamięci. Jeśli przy pierwszym starcie nowej wersji dane są na miejscu, dostaje jedno i drugie sam. Jeśli katalog jest pusty, a według rejestru node trzyma partycje tej instancji, TentaBus nie startuje i czeka na wolumen. **Przed aktualizacją sprawdź, że wolumen z danymi jest zamontowany.**
+
+## Zmiana środowiska noda
+
+Nody różnych środowisk nie wymieniają ze sobą danych TentaBus. Node, który zmienia środowisko, musi więc najpierw opuścić zestawy kopii, w których jest.
+
+### Co robi node przed zmianą
+
+Zanim zmieni środowisko, node przez najwyżej 20 s:
+
+1. przekazuje partycje, które prowadzi, kopii zgodnej z nim (ISR);
+2. prosi node prowadzący każdej partycji, żeby usunął jego kopię z zestawu.
+
+Usunięcie kopii idzie tą samą drogą co dodanie: zgadza się na nie większość dotychczasowych kopii razem z liderem, a nowy zestaw zaczyna działać dopiero potem. Dodatkowo większość kopii, które **zostają**, musi mieć cały log: 1 z 1, 2 z 2, 2 z 3. Dzięki temu żaden potwierdzony zapis nie zależy od kopii, która odeszła.
+
+Nowe środowisko działa od razu po zmianie, bez restartu noda: replikacja TentaBus startuje w nim od nowa.
+
+### Kiedy kopia zostaje w zestawie
+
+Gdy zgody nie da się uzyskać (kopie nie odpowiadają, żadna inna nie jest zgodna, lider ma starszą wersję), kopia **zostaje w zestawie**, a środowisko mimo to się zmienia. Zapis nigdy nie jest narażany po to, żeby usunąć kopię. Partycja pracuje wtedy z jedną kopią mniej, niż pokazuje lista.
+
+- Konsola, „Przegląd”: alert „Kopia na nodzie <node> jest w tyle” albo „Node <node> nie odpowiada”; w „Partycje i kopie” kopia jest poza ISR.
+- Zabbix: `tentaflow_bus_isr_size_min[<instancja>]` spada poniżej liczby kopii. Gotowego wyzwalacza na tę pozycję szablon nie ma.
+- Dziennik zdarzeń noda, który zmienił środowisko: `bus.replica.evicted_env_change` (jeden wpis na instancję: ile kopii usunięto, ile zostało i dlaczego). Na nodach prowadzących: `bus.replica.removed` przy każdej usuniętej kopii.
+
+Żeby dokończyć usuwanie: przywróć nodowi poprzednie środowisko, poczekaj, aż jego kopie dogonią, usuń przyczynę z wpisu i zmień środowisko jeszcze raz.
+
+### Kiedy zmiana środowiska jest odrzucana
+
+Tylko gdy node zgodził się już na zmianę zestawu kopii, a nowy przydział jeszcze nie przyszedł. Bez niego pozostałe kopie mogłyby nie dokończyć tej zmiany. Komunikat: „the environment was not changed, because the copies of a bus partition are still being changed ...; try again in a minute”. Nic się wtedy nie zmienia; ponów po minucie.
+
+### Przed zmianą
+
+- **Zaktualizuj wszystkie nody.** Lider w starszej wersji nie umie usunąć kopii, więc kopia zostanie w zestawie.
+- **Partycja z dwiema kopiami** zostaje po zmianie z jedną. Przy gwarancji `majority` nie przyjmie wtedy zapisów, dopóki nie dostanie drugiej. Najpierw dodaj kopię na innym nodzie („Uzupełnij kopie” po podniesieniu RF), potem zmieniaj środowisko.
+- **Partycja z jedną kopią**, która jest na tym nodzie, nie ma komu oddać danych. Jej log zostaje na dysku tego noda i po zmianie nikt w starym środowisku jej nie obsługuje.
+- Po zmianie sprawdź alert „Topik ... ma mniej kopii, niż ustawiono” i uzupełnij kopie na pozostałych nodach.
+
+## Uszkodzony plik partycji
+
+Obok logu każdej partycji leżą dwa małe pliki: `partition.meta` (którego lidera kopia uznała i co potwierdziła) i `partition.epochs` (pod którym liderem powstały jej wiadomości). Gdy któregoś nie da się odczytać albo jest uszkodzony, partycja na tym nodzie **nie otwiera się**: kopia nie głosuje, nie prowadzi i nie potwierdza zapisów. Wcześniej taki plik był traktowany jak brak pliku, a kopia bez pamięci głosów mogła pomóc wybrać niewłaściwego lidera. Brak pliku jest dalej poprawny (nowa partycja, log sprzed aktualizacji).
+
+Dziennik noda podaje ścieżkę i powód, np. „.../partition.meta is damaged or of an unknown version; without it this copy of the partition does not know which leaders it promised to follow and what it confirmed, so it stays closed”. Node próbuje otworzyć partycję ponownie sam; po przejściowym błędzie odczytu wraca bez restartu.
+
+Gdy plik jest uszkodzony na stałe:
+
+- **Topik z kilkoma kopiami:** nie usuwaj pliku. Kopia bez niego zachowałaby się jak node przywrócony ze starego obrazu. Potraktuj ją jak kopię na straconym dysku i postępuj jak w „Co zrobić” w rozdziale „Node przywrócony ze starego obrazu dysku”.
+- **Topik z jedną kopią:** nikt inny o tej partycji nie głosuje. Zatrzymaj node, zachowaj kopię katalogu partycji, usuń uszkodzony plik i uruchom node.
+
 ## Zmiany na drucie i w bazie (dla wdrożenia)
 
 - Migracja bazy 234 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`).
 - Protokół konsoli (CBOR, pola dopisane na końcu z wartością domyślną, starszy serwer ich nie wysyła): `ack_guarantee` w opcjach i konfiguracji topiku, `configured_replicas` w opisie partycji i `replication` (stan replikacji noda) w odpowiedzi listy kopii, `expected_leader_epoch` w żądaniu zmiany kopii (`ReassignRequest`). Serwer odrzuca `ReassignRequest` bez `expected_leader_epoch` albo bez numeru partycji, więc konsola sprzed tej zmiany nie uzupełni kopii na nowym nodzie.
 - Nowe kody błędów: `bus.replica_plan_stale`, `bus.replica_removal_unsupported`, `bus.replica_add_too_many`, `bus.replica_add_copies_not_ready`, `bus.replica_add_node_outdated`, `bus.replica_add_unconfirmed`, `bus.replica_audit_failed`, `bus.replication_needs_mesh`, `bus.dlq_guarantee_fixed`.
 - Replikacja między nodami: dwie nowe ramki (`SetChange`, `SetChangeReply`), bit funkcji `BUS_FEATURE_SET_CHANGE` i pola dopisane na końcu (`candidate_set` w pytaniu kandydata, `withheld` i `placed` w odpowiedzi, `epoch_slots` w `Hello`). Starszy node ich nie zna i nie dostaje nowych ramek; liczby kopii partycji, którą trzyma, nie da się zmienić, dopóki nie zostanie zaktualizowany.
+- Usuwanie kopii przy zmianie środowiska: nowa ramka `RemoveCopy`, wysyłana tylko do nodów z bitem `BUS_FEATURE_SET_CHANGE`. Serwer przyjmuje ją tylko od noda, który prosi o usunięcie własnej kopii.
+- Nowy plik `log/_identity.json` w katalogu danych instancji i wpis `bus.data_dir:<instancja>` w tabeli `settings` bazy noda. Bez migracji bazy.
 - Nowy plik `set-change` w katalogu partycji i ślad po nim na końcu `partition.meta` (starszy node go pomija). Migracji bazy nie wymaga. Kopii partycji z kopii zapasowej nie wolno podkładać działającemu klastrowi: patrz „Node przywrócony ze starego obrazu dysku”.
