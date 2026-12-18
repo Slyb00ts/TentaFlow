@@ -102,21 +102,235 @@ pub fn set_mesh_manager(mesh: &Arc<IrohMeshManager>) {
     *mesh_manager_cell().write() = Arc::downgrade(mesh);
 }
 
-static MESH_EXPECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Where the mesh this node's replication rides on stands. A deliberate
+/// single node (`Standalone`) and a configured mesh that failed to start
+/// (`Failed`) look alike from an engine (no coordinator either way), but only
+/// the first may serve its partitions alone: the copies of a node whose mesh
+/// is configured may be replicas of partitions a peer leads, and a write taken
+/// there in the meantime lands at an offset the leader fills with another
+/// record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeshState {
+    /// No mesh is configured, or this platform runs none: the engines serve
+    /// their partitions alone.
+    Standalone,
+    /// A mesh is configured and its start has not finished yet.
+    Starting,
+    /// The mesh manager is installed; each instance starts its replication.
+    Up,
+    /// The configured mesh did not start. The engines keep refusing to serve
+    /// their partitions and the start is retried with a capped backoff.
+    Failed {
+        /// Failed attempts so far, the first one included.
+        attempts: u32,
+        last_error: String,
+        /// When the first failed attempt of this run was recorded.
+        since_ms: i64,
+    },
+}
+
+impl MeshState {
+    /// Whether the configuration enables a mesh: every state but `Standalone`.
+    pub fn expected(&self) -> bool {
+        !matches!(self, Self::Standalone)
+    }
+
+    /// The stable tag the dashboard and the metrics use.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Starting => "starting",
+            Self::Up => "up",
+            Self::Failed { .. } => "failed",
+        }
+    }
+}
+
+/// The transitions of `MeshState`, kept apart from the process-wide cell so a
+/// test can drive its own copy without touching the engines of other tests.
+#[derive(Debug)]
+pub struct MeshStateCell(parking_lot::RwLock<MeshState>);
+
+impl MeshStateCell {
+    pub const fn new() -> Self {
+        Self(parking_lot::RwLock::new(MeshState::Standalone))
+    }
+
+    pub fn get(&self) -> MeshState {
+        self.0.read().clone()
+    }
+
+    /// `true`: a mesh is configured (`Starting`). `false`: this node is a
+    /// deliberate single node (`Standalone`). Returns whether the engines that
+    /// wait for a coordinator must be released, which only the move to
+    /// `Standalone` from another state does.
+    pub fn set_expected(&self, expected: bool) -> bool {
+        let mut state = self.0.write();
+        if expected {
+            *state = MeshState::Starting;
+            false
+        } else {
+            let release = state.expected();
+            *state = MeshState::Standalone;
+            release
+        }
+    }
+
+    /// Records one failed start of the configured mesh and returns the number
+    /// of failed attempts so far. Ignored (returns 0) on a node with no mesh
+    /// configured and on one whose mesh is already up. Never releases a
+    /// waiting engine.
+    pub fn note_start_failed(&self, error: &str, now_ms: i64) -> u32 {
+        let mut state = self.0.write();
+        match &*state {
+            MeshState::Standalone | MeshState::Up => 0,
+            MeshState::Starting => {
+                *state = MeshState::Failed {
+                    attempts: 1,
+                    last_error: error.to_string(),
+                    since_ms: now_ms,
+                };
+                1
+            }
+            MeshState::Failed {
+                attempts, since_ms, ..
+            } => {
+                let attempts = attempts.saturating_add(1);
+                *state = MeshState::Failed {
+                    attempts,
+                    last_error: error.to_string(),
+                    since_ms: *since_ms,
+                };
+                attempts
+            }
+        }
+    }
+
+    /// The mesh manager is installed. A node said to be standalone stays so.
+    pub fn note_up(&self) {
+        let mut state = self.0.write();
+        if state.expected() {
+            *state = MeshState::Up;
+        }
+    }
+}
+
+impl Default for MeshStateCell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static MESH_STATE: MeshStateCell = MeshStateCell::new();
 
 /// Said once at boot, before any TentaBus instance starts: this node's
 /// configuration enables a mesh. Replication is installed later (the mesh
 /// comes up after the instances), so until it is, "no coordinator" does NOT
-/// mean "single node" - the bridges wait on it (`bridge::supervisor`).
+/// mean "single node" - the bridges wait on it (`bridge::supervisor`), and so
+/// does every engine (`bus::ReplicationState::Awaiting`). Said `false` only
+/// for a deliberate single node (no mesh configured, or a platform that runs
+/// none), which lets waiting engines serve alone. A configured mesh that fails
+/// to start is `note_mesh_start_failed`, never this.
 pub fn set_mesh_expected(expected: bool) {
-    MESH_EXPECTED.store(expected, std::sync::atomic::Ordering::SeqCst);
+    if MESH_STATE.set_expected(expected) {
+        crate::bus::release_replication_waits();
+    }
+}
+
+/// Records a failed start of the configured mesh: the engines keep waiting
+/// for their coordinator (so do engines started later, `bus::init_instance`),
+/// the dashboard and the metrics report it, and the caller retries
+/// (`spawn_mesh_start_retry`). Returns the number of failed attempts so far.
+pub fn note_mesh_start_failed(error: &str) -> u32 {
+    MESH_STATE.note_start_failed(error, now_ms())
+}
+
+/// The configured mesh is up (its manager is installed).
+pub fn note_mesh_up() {
+    MESH_STATE.note_up();
+}
+
+/// Where the mesh stands (see `MeshState`).
+pub fn mesh_state() -> MeshState {
+    MESH_STATE.get()
 }
 
 /// Whether the configuration enables a mesh (see `set_mesh_expected`). A node
-/// whose mesh is enabled but never came up keeps its bridges on hold: it
-/// cannot tell whether a peer leads the partitions it would pump.
+/// whose mesh is enabled but never came up keeps its bridges on hold and its
+/// engines refusing: it cannot tell whether a peer leads the partitions it
+/// would serve.
 pub fn mesh_expected() -> bool {
-    MESH_EXPECTED.load(std::sync::atomic::Ordering::SeqCst)
+    MESH_STATE.get().expected()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// First wait before another attempt to start a configured mesh that failed.
+pub const MESH_RETRY_FIRST: Duration = Duration::from_secs(2);
+/// The longest wait between two attempts.
+pub const MESH_RETRY_CAP: Duration = Duration::from_secs(60);
+
+/// The wait after `failed_attempts` failed starts: doubles from
+/// `MESH_RETRY_FIRST` up to `MESH_RETRY_CAP`.
+pub fn mesh_retry_delay(failed_attempts: u32) -> Duration {
+    let exponent = failed_attempts.saturating_sub(1).min(16);
+    MESH_RETRY_FIRST
+        .saturating_mul(1u32 << exponent)
+        .min(MESH_RETRY_CAP)
+}
+
+/// Keeps starting the configured mesh after a failed start, with a capped
+/// backoff (`mesh_retry_delay`), until `attempt` succeeds - it installs the
+/// mesh manager (which starts the replication of every running instance) and
+/// returns `Ok` - or this node is said to be standalone. Every failure is
+/// recorded with `note_mesh_start_failed` and logged: the first and every
+/// tenth at `error`, the rest at `warn`. `failed_so_far` is the number of
+/// failed attempts already recorded.
+pub fn spawn_mesh_start_retry<F, Fut>(
+    failed_so_far: u32,
+    mut attempt: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), String>> + Send,
+{
+    tokio::spawn(async move {
+        let mut failed = failed_so_far.max(1);
+        loop {
+            tokio::time::sleep(mesh_retry_delay(failed)).await;
+            if !matches!(mesh_state(), MeshState::Failed { .. }) {
+                return;
+            }
+            match attempt().await {
+                Ok(()) => {
+                    note_mesh_up();
+                    tracing::info!(
+                        attempts = failed + 1,
+                        "the configured mesh started after a failed start; bus replication \
+                         starts now"
+                    );
+                    return;
+                }
+                Err(error) => {
+                    failed = note_mesh_start_failed(&error).max(failed + 1);
+                    if failed % 10 == 1 {
+                        tracing::error!(
+                            attempts = failed,
+                            "the configured mesh still does not start; the bus partitions of \
+                             this node stay unavailable until it does: {error}"
+                        );
+                    } else {
+                        tracing::warn!(attempts = failed, "mesh start retry failed: {error}");
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// `native_on_enable`'s (§7 W6) own doc: `None` means either the mesh was
@@ -860,4 +1074,55 @@ mod tests {
     // `make_test_mesh_manager` now lives in `super::test_support` (shared
     // with `init.rs`'s and `bus::native`'s test modules - it used to be
     // copy-pasted three times, see that module's doc).
+    /// B1: only the move to a deliberate single node releases the waiting
+    /// engines. A configured mesh that fails to start stays expected, counts
+    /// its failures and keeps the time of the first; a later success makes it
+    /// `Up`; a failure on a node with no mesh configured changes nothing.
+    #[test]
+    fn a_failed_mesh_start_is_not_a_single_node() {
+        let cell = MeshStateCell::new();
+        assert_eq!(cell.get(), MeshState::Standalone);
+        assert_eq!(cell.note_start_failed("bind", 5), 0, "no mesh configured");
+        assert_eq!(cell.get(), MeshState::Standalone);
+
+        assert!(!cell.set_expected(true));
+        assert_eq!(cell.get(), MeshState::Starting);
+        assert_eq!(cell.note_start_failed("bind failed", 10), 1);
+        assert_eq!(cell.note_start_failed("timeout", 20), 2);
+        assert_eq!(
+            cell.get(),
+            MeshState::Failed {
+                attempts: 2,
+                last_error: "timeout".to_string(),
+                since_ms: 10,
+            }
+        );
+        assert!(cell.get().expected());
+        assert_eq!(cell.get().tag(), "failed");
+
+        cell.note_up();
+        assert_eq!(cell.get(), MeshState::Up);
+        assert_eq!(cell.note_start_failed("late", 30), 0, "an up mesh stays up");
+
+        assert!(
+            cell.set_expected(false),
+            "a deliberate single node releases"
+        );
+        cell.note_up();
+        assert_eq!(
+            cell.get(),
+            MeshState::Standalone,
+            "standalone stays standalone"
+        );
+    }
+
+    #[test]
+    fn the_mesh_retry_backoff_doubles_up_to_its_cap() {
+        assert_eq!(mesh_retry_delay(0), MESH_RETRY_FIRST);
+        assert_eq!(mesh_retry_delay(1), MESH_RETRY_FIRST);
+        assert_eq!(mesh_retry_delay(2), MESH_RETRY_FIRST * 2);
+        assert_eq!(mesh_retry_delay(3), MESH_RETRY_FIRST * 4);
+        assert_eq!(mesh_retry_delay(6), MESH_RETRY_CAP);
+        assert_eq!(mesh_retry_delay(u32::MAX), MESH_RETRY_CAP);
+    }
 }

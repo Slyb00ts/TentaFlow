@@ -153,7 +153,7 @@ export function drawOverview(body, ctx) {
 
 /** Everything a statistics event can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -179,7 +179,7 @@ export function paintOverview(body, ctx) {
     ? `<tf-alert tone="warning" message="${escapeAttr(T('overview.nodes_missing', { nodes: nodesMissing.join(', ') }))}"></tf-alert>`
     : '');
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
-  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, nowMs }), nowMs, problemBridges(bridges).length);
+  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, replicaTopics: replicaTopics || [], replication: replication || null, nowMs }), nowMs, problemBridges(bridges).length);
   paintBridgeAlerts(body, bridges);
   paintNodes(body, nodes, replicaTopics);
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));
@@ -364,6 +364,9 @@ function alertSkeleton(a) {
   } else if (a.kind === 'dlq') {
     go = `data-go="dlq" data-topic="${escapeAttr(a.topic)}"`;
     action = T('alerts.act_dlq');
+  } else if (a.kind === 'short-of-copies') {
+    go = `data-go="topic" data-topic="${escapeAttr(a.topic)}"`;
+    action = T('alerts.act_topic');
   } else {
     go = 'data-go="tab" data-tab="replication"';
     action = T('alerts.act_replication');
@@ -374,6 +377,8 @@ function alertSkeleton(a) {
     paused: `<span>${sprite('inbox')}<span data-role="m1"></span></span><span>${sprite('share')}<span class="mono">${escapeHtml(a.topic || '')}</span></span>`,
     'node-down': `<span>${sprite('layers')}<span data-role="m1"></span></span>`,
     replica: `<span>${sprite('layers')}<span data-role="m1"></span></span><span>${sprite('clock')}<span data-role="m2"></span></span>`,
+    'short-of-copies': `<span>${sprite('share')}<span class="mono">${escapeHtml(a.topic || '')}</span></span><span>${sprite('layers')}<span data-role="m1"></span></span>`,
+    'replication-down': `<span>${sprite('alert')}<span data-role="m1"></span></span><span>${sprite('clock')}<span data-role="m2"></span></span>`,
   }[a.kind];
   return `
     <div class="tb-alert ${a.tone}" data-alert="${escapeAttr(a.key)}">
@@ -400,6 +405,17 @@ function alertTexts(a, nowMs) {
       return { title: T('alerts.dlq_title'), m1: T('alerts.dlq_meta', { count: fmtCount(a.lastHour), total: fmtCount(a.total) }) };
     case 'paused':
       return { title: T('alerts.paused_title', { group: a.label }), m1: waiting(a.waiting) };
+    case 'short-of-copies':
+      return {
+        title: T('alerts.short_title', { topic: a.topic }),
+        m1: T('alerts.short_meta', { count: fmtCount(a.partitions), n: a.partitions, copies: fmtCount(a.copies), configured: fmtCount(a.configured) }),
+      };
+    case 'replication-down':
+      return {
+        title: T(a.state === 'mesh_failed' ? 'alerts.replication_mesh_title' : 'alerts.replication_init_title'),
+        m1: T('alerts.replication_meta', { count: fmtCount(a.attempts), n: a.attempts }),
+        m2: a.sinceMs ? T('alerts.replication_since', { duration: fmtSince(a.sinceMs, nowMs) }) : '',
+      };
     default: {
       const where = a.topics.length === 1
         ? T('alerts.replica_partitions_topic', { count: fmtCount(a.partitions), n: a.partitions, topic: a.topics[0] })

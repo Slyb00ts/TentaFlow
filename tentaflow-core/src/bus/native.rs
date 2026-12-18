@@ -104,6 +104,69 @@ fn replication_managers() -> &'static DashMap<BusInstanceId, Arc<ReplicationMana
     REPLICATION_MANAGERS.get_or_init(DashMap::new)
 }
 
+/// A replication start that failed for an instance whose engine runs on a
+/// node with its mesh up. Its partitions stay unavailable
+/// (`bus::ReplicationState::Awaiting`) while the start is retried in the
+/// background (`spawn_init_retry`); the dashboard and the metrics report it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicationInitFailure {
+    /// Failed attempts so far, the first one included.
+    pub attempts: u32,
+    pub last_error: String,
+    /// When the first failed attempt was recorded.
+    pub since_ms: i64,
+}
+
+static INIT_FAILURES: OnceLock<DashMap<BusInstanceId, ReplicationInitFailure>> = OnceLock::new();
+
+fn init_failures() -> &'static DashMap<BusInstanceId, ReplicationInitFailure> {
+    INIT_FAILURES.get_or_init(DashMap::new)
+}
+
+/// The failed replication start of `instance_id` still being retried, if any.
+pub fn replication_init_failure(instance_id: &BusInstanceId) -> Option<ReplicationInitFailure> {
+    init_failures().get(instance_id).map(|e| e.value().clone())
+}
+
+/// The background retry of one instance's replication start. `generation`
+/// tells a retry that was replaced (a disable and an enable in between) from
+/// the one now registered, so it never removes its successor's entry.
+struct InitRetry {
+    generation: u64,
+    cancel: tokio_util::sync::CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+static INIT_RETRIES: OnceLock<DashMap<BusInstanceId, InitRetry>> = OnceLock::new();
+static INIT_RETRY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn init_retries() -> &'static DashMap<BusInstanceId, InitRetry> {
+    INIT_RETRIES.get_or_init(DashMap::new)
+}
+
+/// First wait before another attempt to start an instance's replication.
+const INIT_RETRY_FIRST: Duration = Duration::from_secs(1);
+/// The longest wait between two attempts.
+const INIT_RETRY_CAP: Duration = Duration::from_secs(30);
+
+/// The wait after `failed_attempts` failed starts: doubles from
+/// `INIT_RETRY_FIRST` up to `INIT_RETRY_CAP`.
+fn init_retry_delay(failed_attempts: u32) -> Duration {
+    let exponent = failed_attempts.saturating_sub(1).min(16);
+    INIT_RETRY_FIRST
+        .saturating_mul(1u32 << exponent)
+        .min(INIT_RETRY_CAP)
+}
+
+/// Stops the retry of `instance_id`'s replication start and forgets its
+/// failure. Called with `ENABLE_DISABLE_LOCK` held (`native_on_disable`).
+fn cancel_init_retry(instance_id: &BusInstanceId) {
+    if let Some((_, retry)) = init_retries().remove(instance_id) {
+        retry.cancel.cancel();
+    }
+    init_failures().remove(instance_id);
+}
+
 /// The instance's own `tentabus.db` (consumer groups, pause state), opened
 /// on first use. Everything else - topics, partitions, schemas, field
 /// policies, ACLs - stays in the main database (§1.4); nothing else lives
@@ -325,11 +388,19 @@ fn native_on_enable_with(
     }
 
     let Some(mesh) = router::mesh_manager() else {
-        tracing::info!(
-            "native_on_enable '{}': no mesh manager on this node - RF=1, replication \
-             skipped (today's single-node behavior)",
-            ctx.addon_id
-        );
+        if router::mesh_expected() {
+            tracing::info!(
+                "native_on_enable '{}': the mesh is not up yet - the bus partitions wait \
+                 for replication, which starts with the mesh",
+                ctx.addon_id
+            );
+        } else {
+            tracing::info!(
+                "native_on_enable '{}': no mesh manager on this node - RF=1, replication \
+                 skipped (today's single-node behavior)",
+                ctx.addon_id
+            );
+        }
         return Ok(());
     };
 
@@ -368,6 +439,29 @@ fn try_start_replication(
     if replication_managers().contains_key(instance_id) {
         return;
     }
+    if let Err(e) = attempt_replication(instance_id, service, mesh) {
+        // The enable itself stands: topics stay manageable. Its partitions
+        // are not served, though - the mesh is up, so the copies here may
+        // be replicas of partitions a peer leads, and only a coordinator
+        // can tell (`bus::ReplicationState::Awaiting`, set when the engine
+        // started). The start is retried in the background.
+        tracing::error!(
+            "TentaBus '{instance_id}': replication init failed; this node serves none \
+             of its bus partitions until replication starts, retrying in the background: {e}"
+        );
+        spawn_init_retry(instance_id.clone(), Arc::clone(service), handle);
+    }
+}
+
+/// One attempt to start `instance_id`'s replication. On success the manager
+/// is registered and any recorded failure forgotten; a failure is recorded
+/// (`replication_init_failure`) and returned. The caller holds
+/// `ENABLE_DISABLE_LOCK`.
+fn attempt_replication(
+    instance_id: &BusInstanceId,
+    service: &Arc<crate::bus::BusService>,
+    mesh: Arc<crate::mesh::iroh_manager::IrohMeshManager>,
+) -> Result<(), String> {
     let local_node_id = mesh.node_id();
     let local_env = crate::services::environment::get_node_environment(service.db());
     let provider: Arc<dyn PartitionProvider> = service.clone();
@@ -380,24 +474,146 @@ fn try_start_replication(
         provider,
         lease_check_interval: ReplicationInitConfig::DEFAULT_LEASE_CHECK_INTERVAL,
     };
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| "no tokio runtime on this thread".to_string())?;
     let result = tokio::task::block_in_place(|| {
         handle.block_on(crate::bus::replication::init::init(repl_cfg))
     });
     match result {
         Ok(manager) => {
             replication_managers().insert(instance_id.clone(), manager);
+            init_failures().remove(instance_id);
+            Ok(())
         }
         Err(e) => {
-            // Best-effort: the engine itself is up and serving at RF=1
-            // (today's behavior for any topic whose replication factor
-            // cannot be honored) - a replication wiring failure must not
-            // fail the whole enable and leave the instance unreachable.
-            tracing::warn!(
-                "TentaBus '{instance_id}': replication init failed, continuing without a \
-                 coordinator: {e}"
-            );
+            let error = e.to_string();
+            let now = now_ms();
+            init_failures()
+                .entry(instance_id.clone())
+                .and_modify(|f| {
+                    f.attempts = f.attempts.saturating_add(1);
+                    f.last_error = error.clone();
+                })
+                .or_insert_with(|| ReplicationInitFailure {
+                    attempts: 1,
+                    last_error: error.clone(),
+                    since_ms: now,
+                });
+            Err(error)
         }
     }
+}
+
+/// What one background attempt came to.
+enum RetryStep {
+    /// Replication runs for the engine the retry was started for.
+    Done,
+    /// Nothing left to retry for: cancelled, the engine stopped or was
+    /// replaced, or the mesh is gone (its return re-arms every instance,
+    /// `start_replication_for_already_enabled_instances`).
+    Stop,
+    Failed(String),
+}
+
+/// Keeps starting `instance_id`'s replication after a failed start, with a
+/// capped backoff (`init_retry_delay`), until it runs, the instance is
+/// disabled (`cancel_init_retry`), or the engine it was started for is no
+/// longer the one running. Each attempt runs under `ENABLE_DISABLE_LOCK`
+/// and checks `REPLICATION_MANAGERS` first, so an instance never gets a
+/// second manager. A retry already running for the same engine is kept.
+fn spawn_init_retry(
+    instance_id: BusInstanceId,
+    service: Arc<crate::bus::BusService>,
+    handle: &tokio::runtime::Handle,
+) {
+    if init_retries()
+        .get(&instance_id)
+        .is_some_and(|r| !r.cancel.is_cancelled() && !r.task.is_finished())
+    {
+        return;
+    }
+    let generation = INIT_RETRY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let task_cancel = cancel.clone();
+    let task_id = instance_id.clone();
+    let task = handle.spawn(async move {
+        let mut failed = replication_init_failure(&task_id)
+            .map(|f| f.attempts)
+            .unwrap_or(1);
+        loop {
+            tokio::select! {
+                _ = task_cancel.cancelled() => break,
+                _ = tokio::time::sleep(init_retry_delay(failed)) => {}
+            }
+            let id = task_id.clone();
+            let svc = Arc::clone(&service);
+            let cancel = task_cancel.clone();
+            let step = tokio::task::spawn_blocking(move || {
+                let _guard = ENABLE_DISABLE_LOCK.lock();
+                if cancel.is_cancelled() {
+                    return RetryStep::Stop;
+                }
+                let same_engine =
+                    crate::bus::instance(&id).is_some_and(|current| Arc::ptr_eq(&current, &svc));
+                if !same_engine {
+                    return RetryStep::Stop;
+                }
+                if replication_managers().contains_key(&id) {
+                    return RetryStep::Done;
+                }
+                let Some(mesh) = router::mesh_manager() else {
+                    return RetryStep::Stop;
+                };
+                match attempt_replication(&id, &svc, mesh) {
+                    Ok(()) => RetryStep::Done,
+                    Err(e) => RetryStep::Failed(e),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| RetryStep::Failed(format!("retry attempt panicked: {e}")));
+            match step {
+                RetryStep::Done => {
+                    tracing::info!(
+                        "TentaBus '{task_id}': replication started after {failed} failed \
+                         attempt(s); the bus partitions of this node are served again"
+                    );
+                    break;
+                }
+                RetryStep::Stop => break,
+                RetryStep::Failed(e) => {
+                    failed = replication_init_failure(&task_id)
+                        .map(|f| f.attempts)
+                        .unwrap_or(failed + 1);
+                    if failed % 10 == 1 {
+                        tracing::error!(
+                            "TentaBus '{task_id}': replication still does not start after \
+                             {failed} attempts; its bus partitions stay unavailable: {e}"
+                        );
+                    } else {
+                        tracing::warn!(
+                            "TentaBus '{task_id}': replication start retry {failed} failed: {e}"
+                        );
+                    }
+                }
+            }
+        }
+        init_retries().remove_if(&task_id, |_, r| r.generation == generation);
+    });
+    init_retries().insert(
+        instance_id,
+        InitRetry {
+            generation,
+            cancel,
+            task,
+        },
+    );
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// plan-app-platform §8 R10 remediation (review finding F2, BLOCKER):
@@ -418,10 +634,10 @@ fn try_start_replication(
 ///  - a build with no mesh configured at all (`router::mesh_manager()` is
 ///    `None` here too) - the legitimate RF=1 case (R10's own remediation
 ///    text: "skips replication when absent, which is exactly today's RF=1
-///    behaviour"). Every already-running instance stays exactly as `native_
-///    on_enable` left it: enabled, serving, usable, just without a
-///    coordinator. No log at all for this case - `native_on_enable`'s own
-///    `info!` already covered it once, at enable time, per instance;
+///    behaviour"), and a configured mesh that has not started (B1): its
+///    engines keep waiting, and the start of the mesh calls this again. No
+///    log at all for this case - `native_on_enable`'s own `info!` already
+///    covered it once, at enable time, per instance;
 ///  - an instance whose `native_on_enable` already started replication (a
 ///    first install/enable happening AFTER mesh startup, or a second call
 ///    racing this one under `ENABLE_DISABLE_LOCK`) - `REPLICATION_MANAGERS`
@@ -429,11 +645,10 @@ fn try_start_replication(
 ///    enable` itself relies on, reused here via `try_start_replication`'s
 ///    own check.
 ///
-/// Logs at `warn!` (not silently) when a mesh DOES exist but a specific
-/// already-running instance still ends up with no coordinator for any
-/// OTHER reason (`replication::init` itself failing) - `try_start_
-/// replication`'s own `warn!` on that path covers it; unlike the "no mesh
-/// at all" case, that is unexpected and must stay visible.
+/// When a mesh DOES exist and `replication::init` fails for an instance,
+/// `try_start_replication` logs it at `error!`, records the failure for the
+/// diagnostics and retries with a capped backoff (B2): its engine keeps
+/// refusing its replicated partitions meanwhile.
 pub fn start_replication_for_already_enabled_instances() {
     let _guard = ENABLE_DISABLE_LOCK.lock();
     let Some(mesh) = router::mesh_manager() else {
@@ -565,6 +780,7 @@ pub fn native_on_disable(ctx: &NativeAppContext) {
         );
         return;
     };
+    cancel_init_retry(&instance_id);
     if let Some((_, manager)) = replication_managers().remove(&instance_id) {
         crate::bus::replication::init::stop(&manager);
     }
@@ -986,6 +1202,7 @@ mod tests {
                     generation: 0,
                     description: Some(String::new()),
                     created_by: None,
+                    ack_guarantee: None,
                 },
             )
             .expect("create topic");
@@ -1209,4 +1426,165 @@ mod tests {
     // times, see that module's doc). Every test below only ever needs
     // `router::set_mesh_manager`/`replication::init` to see a live mesh
     // handle, never an actual peer dial.
+
+    struct AllowAll;
+    impl crate::bus::BusAuthorizer for AllowAll {
+        fn authorize(
+            &self,
+            _ctx: &crate::bus::BusCallContext,
+            _action: crate::bus::BusAction,
+            _topic: &str,
+        ) -> Result<(), crate::bus::BusServiceError> {
+            Ok(())
+        }
+        fn authorize_group(
+            &self,
+            _ctx: &crate::bus::BusCallContext,
+            _action: crate::bus::BusAction,
+            _topic: &str,
+            _group: &str,
+        ) -> Result<(), crate::bus::BusServiceError> {
+            Ok(())
+        }
+        fn generation(&self) -> u64 {
+            0
+        }
+    }
+
+    /// A running engine for a fresh instance id, as `native_on_enable` starts
+    /// one, waiting for its coordinator as on a node whose mesh is configured.
+    fn awaiting_engine(tmp: &tempfile::TempDir) -> (BusInstanceId, Arc<crate::bus::BusService>) {
+        let id = BusInstanceId::parse(&unique_addon_id()).expect("valid id");
+        let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
+        crate::bus::db::migrate(&local_conn).expect("migrate local db");
+        let svc = crate::bus::init_instance(BusInitConfig {
+            instance_id: id.clone(),
+            bus_dir: tmp.path().join("log"),
+            db: test_db(),
+            local_db: Arc::new(crate::db::Db::from_connection(local_conn)),
+            authorizer: Arc::new(AllowAll),
+            retention_interval: None,
+            dedup_expected_rate_per_sec: 10_000,
+            partition_handle_lru: None,
+            publish_ack_timeout: DEFAULT_PUBLISH_ACK_TIMEOUT,
+            settings_cipher: None,
+        })
+        .expect("engine");
+        svc.await_replication();
+        (id, svc)
+    }
+
+    /// B2: a replication start that fails once (the assignment read hits a
+    /// transient error) used to leave the instance without a coordinator until
+    /// the next restart or disable/enable, its partitions refused the whole
+    /// time. The start is retried in the background: one failure, then a
+    /// running coordinator, with no restart, exactly one manager, and the
+    /// failure visible while it lasted.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_replication_start_is_retried_until_it_runs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (id, svc) = awaiting_engine(&tmp);
+        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
+        crate::bus::replication::init::fail_initial_assignment_reads(&id, 1);
+
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            try_start_replication(
+                &id,
+                &svc,
+                Arc::clone(&mesh),
+                &tokio::runtime::Handle::current(),
+            );
+        }
+        assert!(!replication_managers().contains_key(&id));
+        assert!(
+            svc.replication().is_none(),
+            "no coordinator after the failed start"
+        );
+        let failure = replication_init_failure(&id).expect("the failed start is reported");
+        assert_eq!(failure.attempts, 1);
+        assert!(failure.last_error.contains("injected"), "{failure:?}");
+
+        // The retry needs the mesh the node runs; this test's own handle.
+        crate::bus::replication::router::set_mesh_manager(&mesh);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while svc.replication().is_none() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            svc.replication().is_some(),
+            "the retry never installed the coordinator"
+        );
+        let manager = replication_managers()
+            .get(&id)
+            .map(|m| Arc::clone(m.value()))
+            .expect("exactly one manager is registered");
+        assert!(
+            replication_init_failure(&id).is_none(),
+            "the failure is cleared"
+        );
+        // Another start for the same instance adds no second manager.
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            try_start_replication(
+                &id,
+                &svc,
+                Arc::clone(&mesh),
+                &tokio::runtime::Handle::current(),
+            );
+        }
+        let again = replication_managers()
+            .get(&id)
+            .map(|m| Arc::clone(m.value()))
+            .expect("manager");
+        assert!(Arc::ptr_eq(&manager, &again));
+
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            cancel_init_retry(&id);
+            if let Some((_, manager)) = replication_managers().remove(&id) {
+                crate::bus::replication::init::stop(&manager);
+            }
+            crate::bus::stop_instance(&id);
+        }
+    }
+
+    /// B2: disabling the instance stops the retry - no manager appears after
+    /// the disable, even once the start would succeed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_disable_cancels_the_replication_start_retry() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (id, svc) = awaiting_engine(&tmp);
+        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
+        crate::bus::replication::router::set_mesh_manager(&mesh);
+        // More failures than the retry can use before the cancel lands, so a
+        // stray early attempt cannot start replication either.
+        crate::bus::replication::init::fail_initial_assignment_reads(&id, 3);
+        {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            try_start_replication(
+                &id,
+                &svc,
+                Arc::clone(&mesh),
+                &tokio::runtime::Handle::current(),
+            );
+        }
+        let task = {
+            let _guard = ENABLE_DISABLE_LOCK.lock();
+            let retry = init_retries()
+                .remove(&id)
+                .map(|(_, r)| r)
+                .expect("a retry runs");
+            retry.cancel.cancel();
+            init_failures().remove(&id);
+            retry.task
+        };
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the cancelled retry ends")
+            .expect("the retry task does not panic");
+        assert!(!replication_managers().contains_key(&id));
+        assert!(svc.replication().is_none());
+        crate::bus::stop_instance(&id);
+    }
 }

@@ -31,6 +31,7 @@ import { fromReplica, replicaNoteHtml } from '/js/modules/tentabus/replica-note.
 import { paintStateSection } from '/js/modules/tentabus/topic-state.js';
 import { settingsHtml, whoCanChange } from '/js/modules/tentabus/topic-settings.js';
 import { partitionRows, transferBlocker, copyChipHtml, nodeNameHtml, preferredLegendHtml, rangeText, unavailableText } from '/js/modules/tentabus/partitions.js';
+import { shortOfCopies } from '/js/modules/tentabus/alerts.js';
 import { paintUnprocessedSection } from '/js/modules/tentabus/unprocessed.js';
 import { paintAccessSection, accessCount } from '/js/modules/tentabus/topic-access.js';
 import { paintHidingSection, hidingCount } from '/js/modules/tentabus/topic-hiding.js';
@@ -274,6 +275,7 @@ function partitionsSkeleton() {
   return `
     <div data-role="notice"></div>
     <div data-role="who"></div>
+    <div data-role="short"></div>
     <div data-role="blocked"></div>
     <div class="tb-replica-note" data-role="replica-note" hidden></div>
     <div class="section-card">
@@ -287,6 +289,17 @@ function partitionsSkeleton() {
       </tf-table>
       <div class="tb-table-footer" data-role="legend"></div>
     </div>`;
+}
+
+/** The "fewer copies than configured" notice of a topic, with "Uzupełnij kopie" for an administrator. */
+export function shortCopiesHtml(short, canAdmin) {
+  const copies = Math.min(...short.partitions.map((p) => p.copies));
+  const configured = Math.max(...short.partitions.map((p) => p.configured));
+  const text = T('partitions.short_text', { count: fmtCount(short.partitions.length), n: short.partitions.length, copies: fmtCount(copies), configured: fmtCount(configured) });
+  return `
+    <tf-alert tone="warning" title="${escapeAttr(T('partitions.short_title'))}" message="${escapeAttr(text)}">
+      ${canAdmin ? `<tf-button slot="actions" variant="secondary" size="sm" icon="layers" data-go="fill-copies">${escapeHtml(T('partitions.fill_button'))}</tf-button>` : ''}
+    </tf-alert>`;
 }
 
 /** The partitions table of a topic, painted in place. */
@@ -305,6 +318,10 @@ function paintPartitionsSection(host, view, ctx) {
     : '');
   patchHtml(host.querySelector('[data-role="who"]'), canAdmin ? '' : `<div class="tb-who-can">${sprite('lock')}<span>${escapeHtml(whoCanChange(view.adminLabels))}</span></div>`);
   const replicaPartitions = (replicaTopics || []).find((r) => r.topic === topic.name)?.partitions || null;
+  // R1: partitions placed while nodes were out of reach hold fewer copies
+  // than the topic is configured with; an administrator fills them.
+  const short = shortOfCopies([{ topic: topic.name, partitions: replicaPartitions || [] }])[0] || null;
+  patchHtml(host.querySelector('[data-role="short"]'), short ? shortCopiesHtml(short, canAdmin) : '');
   const rows = partitionRows({ detailPartitions: partitions, replicaPartitions: replicaPartitions || [], nodes });
   const moved = justMoved || new Set();
   const table = host.querySelector('[data-role="table"]');

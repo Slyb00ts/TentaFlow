@@ -4398,6 +4398,24 @@ export const encode = {
   },
 
   /**
+   * BusPayload::ReassignRequest (Admin - "Uzupełnij kopie"). payload: { topic, partition,
+   * replicas, expectedLeaderEpoch }: the new replica set of one partition, sent to its leading
+   * node (only it may add members), and the leader epoch the plan was made against (the node
+   * refuses a plan made before the copies changed, and any that drops a copy).
+   */
+  busReassignRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusReassignRequest(
+      encode._busInstanceId(payload),
+      String(payload.topic ?? ''),
+      payload.partition == null ? undefined : Number(payload.partition),
+      (payload.replicas || []).map(String),
+      payload.expectedLeaderEpoch == null ? undefined : Number(payload.expectedLeaderEpoch),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
    * BusPayload::LeaderTransferRequest (Admin - M03/M06 "Przenieś lidera"). payload:
    * { topic, partition, targetNodeId }.
    */

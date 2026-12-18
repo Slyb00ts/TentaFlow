@@ -299,7 +299,7 @@ export function behindText(behind) {
 /** The reason word of a partition without a usable leader. */
 export function unavailableText(reason) {
   const key = String(reason || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-  const known = ['no_isr', 'no_assignment', 'epoch_fenced'];
+  const known = ['no_isr', 'no_assignment', 'epoch_fenced', 'replication_not_started'];
   return T(`partitions.unavailable_${known.includes(key) ? key : 'other'}`);
 }
 
@@ -393,6 +393,143 @@ export function openLeaderTransfer({ topic, partition, choices, blockedNote = ''
     }
     win.close(true);
     onDone?.({ nodeId: target.nodeId, label: target.label });
+  });
+  return win;
+}
+
+// ---------------------------------------------------------------------------
+// "Uzupełnij kopie" (R1): a topic placed while nodes were out of reach holds
+// fewer copies than it is configured with. Each short partition gets the
+// missing copies on nodes that answer, are in the leading node's environment
+// and do not hold one yet, the least loaded first. The partition's leading
+// node runs the change (`ReassignRequest`, audited as `bus.replica.reassign`):
+// only it may add members. The change only ever adds copies, and names the
+// leader epoch it was planned at: the node refuses it if the copies changed
+// since. A new copy first fetches every kept message and counts toward
+// confirmations only once it has caught up. New copies start empty and vote at
+// once, so a partition takes at most as many new copies at a time as it holds:
+// the node refuses more (`bus.replica_add_too_many`) unless enough of the
+// copies it has hold every acknowledged record. The rest is added once the new
+// ones have caught up.
+// ---------------------------------------------------------------------------
+
+/**
+ * The copies to add, per short partition (`shortOfCopies(...)[i].partitions`):
+ * `[{ partition, leaderNodeId, leaderEpoch, replicas, added, missing, later, blocked }]`
+ * - `replicas` the new set (the current one, order kept, then `added`),
+ * `missing` the copies no node can take now, `later` the copies left for a
+ * later fill: at most as many are added at once as the partition holds, so
+ * that its copies, if all in sync, meet every majority of the grown set.
+ * `blocked` says why nothing is
+ * added: `'unplaced'` (no assignment, so no leader to run the change) or
+ * `'leader_env_unknown'` (the leading node is not among the listed nodes yet,
+ * so a copy could land in another environment; refresh first); `null` when
+ * the plan stands.
+ */
+export function fillPlan(shortPartitions, nodes) {
+  const list = nodes || [];
+  const envOf = new Map(list.map((n) => [n.nodeId, n.environment || '']));
+  const load = (n) => (Number(n.leaderCount) || 0) + (Number(n.followerCount) || 0);
+  return (shortPartitions || []).map((p) => {
+    const env = p.leaderNodeId ? envOf.get(p.leaderNodeId) : undefined;
+    const blocked = !p.leaderNodeId ? 'unplaced' : !env ? 'leader_env_unknown' : null;
+    const want = Math.max(0, Number(p.configured) - p.replicas.length);
+    const now = blocked ? want : Math.min(want, p.replicas.length);
+    const added = blocked ? [] : list
+      .filter((n) => n.reachable !== false && !p.replicas.includes(n.nodeId) && (n.environment || '') === env)
+      .sort((a, b) => load(a) - load(b) || String(a.nodeId).localeCompare(String(b.nodeId)))
+      .slice(0, now)
+      .map((n) => n.nodeId);
+    return {
+      partition: p.partition,
+      leaderNodeId: p.leaderNodeId,
+      leaderEpoch: Number(p.leaderEpoch) || 0,
+      replicas: [...p.replicas, ...added],
+      added,
+      missing: now - added.length,
+      later: want - now,
+      blocked,
+    };
+  });
+}
+
+/**
+ * Opens "Uzupełnij kopie" for `topic`. `plan` = `fillPlan(...)`; `fill(entry)`
+ * sends one partition's change to its leading node (may throw); the window
+ * stays open with what failed; `onDone({ filled })` runs after it closed.
+ */
+export function openFillCopies({ topic, plan, nodes, fill, describeError, onDone }) {
+  const label = nodeNamer(nodes || []);
+  const doable = plan.filter((e) => e.added.length > 0 && e.leaderNodeId);
+  const win = document.createElement('tf-window');
+  win.className = 'tb-window tb-fill-window';
+  win.setAttribute('title', T('partitions.fill_title', { topic }));
+  win.setAttribute('icon', 'layers');
+  win.setAttribute('buttons', 'close');
+  win.setAttribute('modal', '');
+  win.setAttribute('draggable', '');
+  win.setAttribute('width', '600');
+  win.setAttribute('min-width', '360');
+  win.setAttribute('initial-x', 'center');
+  win.setAttribute('initial-y', 'center');
+  const lineOf = (e) => {
+    const n = fmtCount(e.partition);
+    if (e.blocked === 'unplaced') return T('partitions.fill_unplaced', { partition: n });
+    if (e.blocked === 'leader_env_unknown') return T('partitions.fill_refresh', { partition: n });
+    if (!e.added.length) return T('partitions.fill_none', { partition: n });
+    const nodesText = new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(e.added.map(label));
+    const line = e.missing > 0
+      ? T('partitions.fill_some', { partition: n, nodes: nodesText, count: fmtCount(e.missing), m: e.missing })
+      : T('partitions.fill_line', { partition: n, nodes: nodesText });
+    return e.later > 0
+      ? `${line}; ${T('partitions.fill_later', { count: fmtCount(e.later), m: e.later })}`
+      : line;
+  };
+  win.innerHTML = `
+    <div slot="body" class="stack">
+      <div class="tb-explain-box">${escapeHtml(T('partitions.fill_explain', { topic }))}</div>
+      <ul class="tb-fill-list" data-role="plan">${plan.map((e) => `<li data-partition="${escapeAttr(String(e.partition))}">${escapeHtml(lineOf(e))}</li>`).join('')}</ul>
+      <tf-alert tone="warning" data-role="warning" title="${escapeAttr(T('partitions.fill_warning_title'))}" message="${escapeAttr(T('partitions.fill_warning_text'))}"></tf-alert>
+      <div class="tb-window-error" role="alert" data-role="error" hidden>${sprite('alert')}<span></span></div>
+    </div>
+    <div slot="footer">
+      <span class="tb-foot-note">${sprite('file-text')}${escapeHtml(T('partitions.fill_audit'))}</span>
+      <tf-button variant="ghost" data-act="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="layers" data-act="fill"${doable.length ? '' : ' disabled'}>${escapeHtml(T('partitions.fill_button'))}</tf-button>
+    </div>`;
+  document.body.appendChild(win);
+  const fillBtn = win.querySelector('[data-act="fill"]');
+  const cancel = win.querySelector('[data-act="cancel"]');
+  let busy = false;
+  win.addEventListener('close-request', (e) => { if (busy) e.preventDefault(); });
+  win.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || btn.hasAttribute('disabled')) return;
+    if (btn.dataset.act === 'cancel') { win.close(true); return; }
+    busy = true;
+    fillBtn.setAttribute('disabled', '');
+    cancel.setAttribute('disabled', '');
+    const errEl = win.querySelector('[data-role="error"]');
+    errEl.hidden = true;
+    const failed = [];
+    const filled = [];
+    for (const entry of doable) {
+      try {
+        await fill(entry);
+        filled.push(entry.partition);
+      } catch (err) {
+        failed.push(T('partitions.fill_failed_line', { partition: fmtCount(entry.partition), reason: describeError(err) }));
+      }
+    }
+    busy = false;
+    cancel.removeAttribute('disabled');
+    if (failed.length) {
+      errEl.querySelector('span').textContent = [T('partitions.fill_failed'), ...failed].join(' ');
+      errEl.hidden = false;
+      return;
+    }
+    win.close(true);
+    onDone?.({ filled });
   });
   return win;
 }

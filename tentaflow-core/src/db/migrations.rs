@@ -1430,6 +1430,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "speech_text_rules_sync",
             MigrationStep::Rust(speech_text_rules_sync),
         ),
+        (
+            232,
+            "bus_topic_ack_guarantee",
+            MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
+        ),
     ]
 }
 
@@ -2711,6 +2716,18 @@ CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
 const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
 ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
     CHECK(compliance_archive IN (0,1));
+"#;
+
+/// v232 - what a publish to a TentaBus topic needs beyond its `acks` level
+/// (owner decision R3, 17.12.2026). `majority`: success only once a majority
+/// of every replica the topic is configured with holds the record, never
+/// fewer because the in-sync set shrank - the default for every topic,
+/// existing ones included. `available`: the earlier rule, where at two
+/// replicas a lone leader may acknowledge (a write that can be lost when the
+/// nodes reconnect after a network split).
+const BUS_TOPIC_ACK_GUARANTEE: &str = r#"
+ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
+    CHECK(ack_guarantee IN ('majority','available'));
 "#;
 
 /// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
@@ -16004,7 +16021,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 231);
+        assert_eq!(head, 232);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16025,7 +16042,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 52);
+        assert_eq!(applied_after_179.len(), 53);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16066,6 +16083,7 @@ mod tests {
         assert_eq!(applied_after_179[49], "bundled_addon_names");
         assert_eq!(applied_after_179[50], "speech_text_rules");
         assert_eq!(applied_after_179[51], "speech_text_rules_sync");
+        assert_eq!(applied_after_179[52], "bus_topic_ack_guarantee");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

@@ -6,7 +6,13 @@
 //   - "przybywa nieprzetworzonych" when at least one message of a topic
 //     entered its unprocessed store in the last hour;
 //   - a paused consumer is an alert only while something waits for it;
-//   - every replica the leader reports as lagging is an alert, one per node.
+//   - every replica the leader reports as lagging is an alert, one per node;
+//   - a topic whose partitions hold fewer copies than it is configured with
+//     (placed while nodes were out of reach) is an alert, one per topic (R1);
+//   - replication that does not run on this node although its mesh is
+//     configured (the mesh or the instance's replication failed to start and
+//     is being retried) is an alert: its replicated partitions refuse reads
+//     and writes until it runs (B1, B2).
 // A lag the node could not measure (`lagTotal == null`) never raises or
 // clears anything: an unknown is not a zero. The group of an API key that no
 // longer exists (`keyGone`) waits for nobody: it raises nothing and counts
@@ -84,6 +90,37 @@ export function laggingReplicas(perTopic, nodes) {
   return out;
 }
 
+/** The replication states that leave this node's replicated partitions unavailable. */
+export const REPLICATION_DOWN_STATES = ['mesh_failed', 'init_failed'];
+
+/**
+ * The partitions of each topic that hold fewer copies than the topic is
+ * configured with: `[{ topic, partitions: [{ partition, copies, configured,
+ * leaderNodeId, leaderEpoch, replicas }] }]`, topics in name order, internal
+ * (`__`) topics left out. A partition with no assignment at all comes with no
+ * copy and no leader. A partition from a node that does not report the
+ * configured count (`configuredReplicas` 0 or missing) is never short: an
+ * unknown is not a shortage.
+ */
+export function shortOfCopies(perTopic) {
+  const out = [];
+  for (const { topic, partitions } of perTopic || []) {
+    if (String(topic || '').startsWith('__')) continue;
+    const short = (partitions || [])
+      .filter((p) => Number(p.configuredReplicas) > 0 && (p.replicas || []).length < Number(p.configuredReplicas))
+      .map((p) => ({
+        partition: Number(p.partition),
+        copies: (p.replicas || []).length,
+        configured: Number(p.configuredReplicas),
+        leaderNodeId: p.leaderNodeId || null,
+        leaderEpoch: Number(p.leaderEpoch) || 0,
+        replicas: [...(p.replicas || [])],
+      }));
+    if (short.length) out.push({ topic, partitions: short });
+  }
+  return out.sort((a, b) => a.topic.localeCompare(b.topic));
+}
+
 /**
  * Every alert the overview shows, in the order it shows them: consumers
  * that fall behind, topics gaining unprocessed messages, paused consumers
@@ -100,7 +137,7 @@ export function laggingReplicas(perTopic, nodes) {
  * `nodeRows` = `nodeRows(...)` of `model.js` (null until the replica lists
  * answered), whose `holds` is the copies a down node keeps.
  */
-export function computeAlerts({ groups = [], topics = [], replicaLags = [], lagSeries = new Map(), nodes = [], nodeRows = null, nowMs }) {
+export function computeAlerts({ groups = [], topics = [], replicaLags = [], lagSeries = new Map(), nodes = [], nodeRows = null, replicaTopics = [], replication = null, nowMs }) {
   const byGroup = (a, b) => a.group.localeCompare(b.group) || a.topic.localeCompare(b.topic);
   const lagging = groups.filter((g) => isLagging(g, nowMs)).sort(byGroup).map((g) => ({
     key: `lagging:${g.group}:${g.topic}`,
@@ -165,5 +202,25 @@ export function computeAlerts({ groups = [], topics = [], replicaLags = [], lagS
       lagBytes: entries.reduce((s, e) => s + e.lagBytes, 0),
       maxLagMs: entries.reduce((m, e) => Math.max(m, e.lagMs), 0),
     }));
-  return [...nodeDown, ...lagging, ...dlq, ...paused, ...replica];
+  const replicationDown = replication && REPLICATION_DOWN_STATES.includes(replication.state)
+    ? [{
+      key: 'replication-down',
+      kind: 'replication-down',
+      tone: 'warning',
+      state: replication.state,
+      attempts: Number(replication.failedAttempts) || 0,
+      sinceMs: Number(replication.failedSinceMs) || null,
+      lastError: String(replication.lastError || ''),
+    }]
+    : [];
+  const short = shortOfCopies(replicaTopics).map(({ topic, partitions }) => ({
+    key: `short:${topic}`,
+    kind: 'short-of-copies',
+    tone: 'warning',
+    topic,
+    partitions: partitions.length,
+    copies: Math.min(...partitions.map((p) => p.copies)),
+    configured: Math.max(...partitions.map((p) => p.configured)),
+  }));
+  return [...replicationDown, ...nodeDown, ...short, ...lagging, ...dlq, ...paused, ...replica];
 }

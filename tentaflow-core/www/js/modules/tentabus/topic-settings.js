@@ -16,6 +16,11 @@
 //     messages hash over the new count, and an open consumer keeps the
 //     partition list it opened with until it reconnects;
 //   - `acks` decides what a write waits for from the next publish on;
+//   - the write guarantee (`topics::AckGuarantee`) decides whether a write is
+//     confirmed without a majority of all the topic's copies: `majority`
+//     (default) refuses it as "try again" while too few copies are in step,
+//     `available` confirms it on the copies there are and can lose it when
+//     the other side of a network split keeps the partition;
 //   - the retry pause is handed to the consumer's program with each reported
 //     failure, doubling per attempt up to one minute, ±20 %
 //     (`dlq::compute_backoff_ms`);
@@ -51,6 +56,8 @@ export const BACKOFF_CAP_MS = 60_000;
 /// How often every node's retention sweeper runs (`bus::native` DEFAULT_RETENTION_INTERVAL).
 export const SWEEP_MINUTES = 5;
 export const ACKS = ['leader', 'quorum', 'all'];
+/// `topics::AckGuarantee`; an older server sends none (`''`).
+export const ACK_GUARANTEES = ['majority', 'available'];
 export const VALIDATION_MODES = ['dlq', 'warn', 'off'];
 
 // ---------------------------------------------------------------------------
@@ -154,6 +161,18 @@ export function acksHint(acks, rf) {
   return T('settings.write.acks_hint_leader');
 }
 
+/** The topic's write guarantee, or `null` when the server does not report one. */
+export function guaranteeOf(topic) {
+  return ACK_GUARANTEES.includes(topic?.ackGuarantee) ? topic.ackGuarantee : null;
+}
+
+/** What the write guarantee means at `rf` copies, in words. */
+export function guaranteeHint(guarantee, rf) {
+  if (Number(rf) <= 1) return T('settings.write.guarantee_hint_single');
+  if (guarantee === 'available') return T('settings.write.guarantee_hint_available');
+  return T('settings.write.guarantee_hint_majority', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) });
+}
+
 /** "Co się stanie" of the write window. */
 export function writeImpact({ current, next, rf }) {
   const lines = [];
@@ -168,6 +187,11 @@ export function writeImpact({ current, next, rf }) {
   }
   if (next.compression !== current.compression) {
     lines.push(T(next.compression === 'none' ? 'settings.write.impact_compression_off' : 'settings.write.impact_compression_on'));
+  }
+  if (next.ackGuarantee && next.ackGuarantee !== current.ackGuarantee) {
+    lines.push(next.ackGuarantee === 'available'
+      ? T('settings.write.impact_guarantee_available')
+      : T('settings.write.impact_guarantee_majority', { q: fmtCount(quorumOf(rf)), rf: fmtCount(rf) }));
   }
   return lines;
 }
@@ -297,10 +321,14 @@ export function settingsHtml(view) {
     valueRow(T('settings.write.partitions_label'), fmtCount(topic.partitions), T('settings.write.partitions_hint')),
     valueRow(T('settings.write.copies_label'), fmtCount(rf), T('settings.write.copies_lock'), true),
     valueRow(T('settings.write.acks_label'), T(`settings.write.acks_${ACKS.includes(topic.acks) ? topic.acks : 'leader'}`), acksHint(topic.acks, rf)),
+  ];
+  const guarantee = guaranteeOf(topic);
+  if (guarantee) write.push(valueRow(T('settings.write.guarantee_label'), T(`settings.write.guarantee_${guarantee}`), guaranteeHint(guarantee, rf)));
+  write.push(
     valueRow(T('settings.write.durability_label'), T(`settings.write.durability_${topic.durabilityClass === 'critical' ? 'critical' : 'standard'}`), T('settings.write.durability_lock'), true),
     valueRow(T('settings.write.compression_label'), T(topic.compression === 'none' ? 'settings.write.compression_off' : 'settings.write.compression_on'),
       T(topic.compression === 'none' ? 'settings.write.compression_off_hint' : 'settings.write.compression_on_hint')),
-  ];
+  );
   const retry = [
     valueRow(T('settings.retry.attempts_label'), T('settings.retry.attempts_value', { count: fmtCount(topic.maxDeliveryAttempts), n: topic.maxDeliveryAttempts }), T('settings.retry.attempts_hint')),
     valueRow(T('settings.retry.backoff_label'), fmtDuration(topic.retryBackoffMs), T('settings.retry.backoff_hint', { cap: fmtDuration(BACKOFF_CAP_MS) })),
@@ -431,7 +459,11 @@ export function openSettingsWindow(cardKey, ctx) {
 
   if (cardKey === 'write') {
     const rf = Number(topic.replicationFactor) || 1;
+    const guarantee = guaranteeOf(topic);
     const current = { partitions: Number(topic.partitions), acks: topic.acks, compression: topic.compression === 'none' ? 'none' : 'lz4' };
+    // Offered only when the server reports the guarantee: an older one would
+    // not keep it.
+    if (guarantee) current.ackGuarantee = guarantee;
     return openChangeWindow({
       ...common,
       title: titleOf('write'),
@@ -443,6 +475,8 @@ export function openSettingsWindow(cardKey, ctx) {
           label="${escapeAttr(T('settings.write.partitions_label'))}" value="${current.partitions}" hint="${escapeAttr(T('settings.write.partitions_only_up', { count: fmtCount(current.partitions) }))}"
           stepper-dec-label="${escapeAttr(T('settings.write.partitions_less'))}" stepper-inc-label="${escapeAttr(T('settings.write.partitions_more'))}"></tf-input>
         ${selectMarkup('tb-set-acks', T('settings.write.acks_label'), T('settings.now', { value: T(`settings.write.acks_${ACKS.includes(current.acks) ? current.acks : 'leader'}`) }))}
+        ${guarantee ? `${selectMarkup('tb-set-guarantee', T('settings.write.guarantee_label'), T('settings.now', { value: T(`settings.write.guarantee_${guarantee}`) }))}
+        <div data-role="guarantee-warning"${guarantee === 'available' ? '' : ' hidden'}><tf-alert tone="warning" title="${escapeAttr(T('settings.write.guarantee_warning_title'))}" message="${escapeAttr(T('settings.write.guarantee_warning_text'))}"></tf-alert></div>` : ''}
         <div class="field">
           <label>${escapeHtml(T('settings.write.compression_label'))}</label>
           <tf-segmented id="tb-set-compression" size="md" value="${current.compression}"></tf-segmented>
@@ -461,6 +495,15 @@ export function openSettingsWindow(cardKey, ctx) {
         const a = win.querySelector('#tb-set-acks');
         a.setOptions(ACKS.map((v) => ({ value: v, label: T(`settings.write.acks_option_${v}`) })), ACKS.includes(current.acks) ? current.acks : 'leader');
         a.addEventListener('change', sync);
+        const g = win.querySelector('#tb-set-guarantee');
+        if (g) {
+          g.setOptions(ACK_GUARANTEES.map((v) => ({ value: v, label: T(`settings.write.guarantee_option_${v}`) })), guarantee);
+          const warning = win.querySelector('[data-role="guarantee-warning"]');
+          g.addEventListener('change', () => {
+            warning.hidden = g.value !== 'available';
+            sync();
+          });
+        }
         const c = win.querySelector('#tb-set-compression');
         c.setOptions([{ value: 'lz4', label: T('settings.write.compression_on_option') }, { value: 'none', label: T('settings.write.compression_off_option') }], current.compression);
         c.addEventListener('change', sync);
@@ -468,19 +511,25 @@ export function openSettingsWindow(cardKey, ctx) {
       draft: (win) => {
         const partitions = partitionCount(win.querySelector('#tb-set-partitions').value, current.partitions);
         if (partitions == null) return null;
-        return { partitions, acks: win.querySelector('#tb-set-acks').value, compression: win.querySelector('#tb-set-compression').value };
+        const draft = { partitions, acks: win.querySelector('#tb-set-acks').value, compression: win.querySelector('#tb-set-compression').value };
+        const g = win.querySelector('#tb-set-guarantee');
+        if (g) draft.ackGuarantee = g.value;
+        return draft;
       },
       impact: (d) => writeImpact({ current, next: d, rf }),
       save: send(current),
       onSaved: (d) => ctx.onSaved({
         card: 'write',
         title: T('settings.write.saved_title'),
-        text: T('settings.write.saved_text', {
-          count: fmtCount(d.partitions),
-          n: d.partitions,
-          when: T(`settings.write.acks_${d.acks}`),
-          compression: T(d.compression === 'none' ? 'settings.write.compression_off' : 'settings.write.compression_on'),
-        }),
+        text: [
+          T('settings.write.saved_text', {
+            count: fmtCount(d.partitions),
+            n: d.partitions,
+            when: T(`settings.write.acks_${d.acks}`),
+            compression: T(d.compression === 'none' ? 'settings.write.compression_off' : 'settings.write.compression_on'),
+          }),
+          d.ackGuarantee ? T('settings.write.saved_guarantee', { guarantee: T(`settings.write.guarantee_${d.ackGuarantee}`) }) : '',
+        ].filter(Boolean).join(' '),
       }),
     });
   }

@@ -178,6 +178,15 @@ pub trait PartitionProvider: Send + Sync {
     /// unknown to this node at spawn time - the caller falls back to
     /// `Acks::Quorum` (PLAN §7.1's own default for RF > 1).
     fn topic_acks(&self, org: &str, topic: &str) -> Option<Acks>;
+    /// R3: the topic's write rule (`TopicConfig::write_rule`); the leader's
+    /// copies floor starts from it, and every publish sets it again. `None`
+    /// when the topic is unknown here (and from a provider that does not
+    /// know rules): the floor then starts at none and the first publish sets
+    /// it.
+    fn topic_write_rule(&self, org: &str, topic: &str) -> Option<crate::bus::topics::WriteRule> {
+        let _ = (org, topic);
+        None
+    }
 }
 
 // ===== Leader-side glue ======================================================
@@ -295,8 +304,14 @@ impl GlueLeaderFactory {
         // Becoming leader: this partition's `high_watermark` is now driven
         // by ack-quorum bookkeeping (`PartitionLeader::recompute_hw`), not
         // the engine's own M1 `FollowLeo` default (PLAN-M2 §1a's
-        // `HwTracking` contract). Under `Deferred` both engine stamps move
-        // into `ensure_leader_epoch_stamped` below - the caller must not
+        // `HwTracking` contract). Switched here, before the handle exists,
+        // whatever the stamp mode: it is a plain store, and the writes of a
+        // `Deferred` leader open as soon as it is attached - before its stamp
+        // runs. A write landing under `FollowLeo` moves the committed offset
+        // to this log's end with no follower holding it, and a copy whose
+        // committed offset is past the next leader's log refuses that
+        // leader's `Truncate` for good. Under `Deferred` only the epoch stamp
+        // moves into `ensure_leader_epoch_stamped` below - the caller must not
         // block on the writer thread here (see `spawn_deferred`'s doc).
         // RF=1 keeps the engine's own `FollowLeo` default: with a single
         // replica the leader IS the whole ISR, so a local append is already
@@ -310,12 +325,11 @@ impl GlueLeaderFactory {
         // topic with data is indistinguishable from an empty one. `stop()`
         // below already encodes exactly this rule for the reverse direction;
         // this is the missing half of that symmetry.
-        let single_replica = assignment.replicas.len() <= 1;
+        if assignment.replicas.len() > 1 {
+            partition.set_hw_tracking(HwTracking::Manual);
+        }
         let deferred_epoch = match epoch_stamp {
             EpochStamp::Sync => {
-                if !single_replica {
-                    partition.set_hw_tracking(HwTracking::Manual);
-                }
                 partition
                     .set_leader_epoch(assignment.leader_epoch)
                     .map_err(|e| ReplError::Internal(format!("set_leader_epoch: {e}")))?;
@@ -343,6 +357,9 @@ impl GlueLeaderFactory {
             self.config.clone(),
             Arc::clone(&self.metrics),
         ));
+        if let Some(rule) = provider.topic_write_rule(&assignment.org_id, &assignment.topic) {
+            leader.set_copies_floor(rule.copies_floor(assignment.replicas.len()));
+        }
 
         // Two fsyncs: off the async task, and beside the stamp rather than in
         // front of the first dial (`seed_shrink_base` says why the short
@@ -481,11 +498,11 @@ struct GlueLeaderShared {
 }
 
 impl GlueLeaderShared {
-    /// Applies the deferred `HwTracking::Manual` + `leader_epoch` stamp to
-    /// the local partition exactly once. Idempotent and safe to call from
-    /// every supervisor: the first caller performs the (blocking) engine
-    /// round trip on a blocking-pool thread, concurrent callers wait on
-    /// the lock and then observe `stamped`.
+    /// Applies the deferred `leader_epoch` stamp to the local partition
+    /// exactly once. Idempotent and safe to call from every supervisor: the
+    /// first caller performs the (blocking) engine round trip on a
+    /// blocking-pool thread, concurrent callers wait on the lock and then
+    /// observe `stamped`.
     async fn ensure_leader_epoch_stamped(self: &Arc<Self>) {
         if self.stamped.load(Ordering::SeqCst) {
             return;
@@ -499,17 +516,7 @@ impl GlueLeaderShared {
             None => return,
         };
         let partition = self.partition.clone();
-        // Same RF=1 rule as the synchronous stamp path in
-        // `spawn_with_epoch_mode` - see its comment for why `Manual` on a
-        // single-replica partition freezes `high_watermark` at 0.
-        let single_replica = self.replica_count <= 1;
-        let result = tokio::task::spawn_blocking(move || {
-            if !single_replica {
-                partition.set_hw_tracking(HwTracking::Manual);
-            }
-            partition.set_leader_epoch(epoch)
-        })
-        .await;
+        let result = tokio::task::spawn_blocking(move || partition.set_leader_epoch(epoch)).await;
         match result {
             Ok(Ok(())) => {
                 let shared = Arc::clone(self);
@@ -847,13 +854,20 @@ impl LeaderHandle for GlueLeaderHandle {
             .map(|state| state.last_ack_at.elapsed())
     }
 
+    fn set_copies_floor(&self, copies: u32) {
+        self.0.leader.set_copies_floor(copies);
+    }
+
     fn replica_progress(&self, node_id: &str) -> Option<ReplicaProgress> {
+        // B3: a replica that has not confirmed a cut has no known position
+        // (`PartitionLeader::transfer_progress`), so a transfer to it is
+        // refused until it does.
         self.0
             .leader
-            .follower_state(node_id)
-            .map(|state| ReplicaProgress {
-                leo: state.leo,
-                in_flight_bytes: state.lag_bytes,
+            .transfer_progress(node_id)
+            .map(|(leo, in_flight_bytes)| ReplicaProgress {
+                leo,
+                in_flight_bytes,
             })
     }
 
@@ -1383,6 +1397,10 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
             match &exit {
                 Ok(FollowerExit::LeaseExpired) => {
                     task_lease_expired.store(true, Ordering::SeqCst);
+                    tracing::info!(
+                        leader = %node_id,
+                        "replication: follower stream ended: nothing came from the leader within its lease"
+                    );
                 }
                 Ok(FollowerExit::HelloRejected { reject, .. }) => {
                     // Surfaced via `FollowerRunner::last_hello_reject` for
@@ -1390,7 +1408,9 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                     // rejected Hello's own epoch tells the manager whether
                     // its own claim is now stale).
                     *task_last_reject.lock() = Some(reject.clone());
-                    tracing::debug!(
+                    // `info`: why a copy stopped following is what an
+                    // operator reads when its in-sync set shrinks (O-3).
+                    tracing::info!(
                         leader = %node_id,
                         reject = ?reject,
                         "replication: follower stream rejected the leader's Hello"
@@ -1422,8 +1442,13 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                     task_lease_expired.store(true, Ordering::SeqCst);
                     tracing::warn!(leader = %node_id, error = %e, "replication: follower stream error");
                 }
+                // A deleted topic ends its streams on purpose; every other
+                // end is a reason this copy stopped following (O-3).
+                Ok(FollowerExit::Detached) => {
+                    tracing::debug!(leader = %node_id, "replication: follower stream ended: partition detached");
+                }
                 Ok(other) => {
-                    tracing::debug!(leader = %node_id, exit = ?other, "replication: follower stream ended");
+                    tracing::info!(leader = %node_id, exit = ?other, "replication: follower stream ended");
                 }
             }
         });
@@ -2201,6 +2226,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(part.log_end_offset(), 1);
+    }
+
+    /// A promoted leader's writes open as soon as it is attached, before its
+    /// deferred epoch stamp runs. A write in that window is held by the
+    /// leader alone, so at RF 2 it must not count as committed: a copy whose
+    /// committed offset is past the next leader's log refuses that leader's
+    /// `Truncate` for good and never converges.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_deferred_leader_commits_nothing_before_a_follower_holds_it() {
+        let provider = FakeNodeProvider::new();
+        let mut a = assignment(&["l", "f1"], "l", &["l", "f1"], 5);
+        a.partition = 4;
+        let factory = GlueLeaderFactory::new(
+            "l",
+            NodeEnvironment::Prod,
+            Arc::clone(&provider) as Arc<dyn PartitionProvider>,
+            Arc::new(DeadTransport) as Arc<dyn Transport>,
+            fast_leader_config(),
+            Arc::new(LeaderMetrics::new()),
+        );
+        // On the only thread of a current-thread runtime the stamp task this
+        // spawns cannot run until the test yields, which pins the window
+        // between the open writes and the stamp.
+        let handle = factory
+            .spawn_deferred(&a, Vec::new())
+            .expect("leader spawn");
+        handle.open_writes();
+        let part = provider
+            .partition("org-1", "orders", 4, a.topic_generation)
+            .unwrap();
+        // `append_batch*` blocks its thread on the writer. A plain thread,
+        // joined without yielding the runtime, keeps the stamp task parked.
+        let writer = part.clone();
+        std::thread::spawn(move || {
+            let mut b = tentaflow_bus::BatchBuilder::new(writer.log_end_offset(), 1);
+            b.push(tentaflow_bus::RecordInput::new(
+                bytes::Bytes::from_static(b"promoted"),
+                0,
+            ))
+            .unwrap();
+            writer.append_batch_as_leader(b.build().unwrap(), 5)
+        })
+        .join()
+        .unwrap()
+        .expect("a promoted leader writes before its stamp");
+        assert_eq!(part.log_end_offset(), 1);
+        assert_eq!(
+            part.committed_offset(),
+            0,
+            "no follower holds the record, so nothing is committed"
+        );
+        assert_eq!(part.high_watermark(), 0);
+        tokio::task::spawn_blocking(move || handle.stop())
+            .await
+            .unwrap();
     }
 
     /// The producer marks follow the log: a mark of a batch the cut to the

@@ -558,11 +558,17 @@ pub fn build_retry_record(
 /// `max_inline_bytes` it was created with, even if its source topic's own
 /// limit is later raised past it. An operator can still raise it explicitly
 /// via `update_topic` on the `__dlq.<topic>` topic itself.
+///
+/// The acknowledgement guarantee is `Majority` whatever the source topic
+/// chose (review finding B4, owner decision R3): a dead letter is the only
+/// copy left of a message its consumer gave up on, and the source offset
+/// moves past it once the write is acknowledged.
 pub fn dlq_topic_options(source: &TopicConfig) -> TopicOptions {
     TopicOptions {
         partitions: Some(source.partitions),
         retention_ms: Some(30 * 24 * 3_600_000),
         replication_factor: Some(source.replication_factor),
+        ack_guarantee: Some(super::topics::AckGuarantee::Majority),
         durability_class: Some(super::topics::DurabilityClass::Standard),
         compression: Some(source.compression),
         max_inline_bytes: Some(source.max_inline_bytes),

@@ -4097,6 +4097,23 @@ fn apply_bus_topic(
             *description = clean;
         }
     }
+    // A guarantee this build does not know (a peer on a later build) would
+    // break the column's check: the stored one is kept, as for a peer on a
+    // build before the column (`None`).
+    if row
+        .ack_guarantee
+        .as_deref()
+        .is_some_and(|g| crate::bus::topics::AckGuarantee::parse(g).is_none())
+    {
+        tracing::warn!(
+            "core sync: bus topic '{}/{}' from node '{}' names an acknowledgement guarantee \
+             this build does not know - keeping the stored one",
+            row.org_id,
+            row.name,
+            operation.body.actor_node_id
+        );
+        row.ack_guarantee = None;
+    }
     // A row from a peer on a build before topic incarnations carries no
     // generation (`0` by serde default). That says nothing about which
     // incarnation it updates, so it keeps the one this node already holds
@@ -4126,8 +4143,8 @@ fn apply_bus_topic(
                   max_delivery_attempts, retry_backoff_ms, schema_id, validation, content_type, \
                   replication_factor, acks, durability, max_inline_bytes, compression, \
                   environment, created_at_ms, updated_at_ms, durability_class, generation, \
-                  description, created_by) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,COALESCE(?26, ''),?27) \
+                  description, created_by, ack_guarantee) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,COALESCE(?26, ''),?27,COALESCE(?28, 'majority')) \
                  ON CONFLICT(instance_id, org_id, name) DO UPDATE SET \
                  created_at_ms = CASE WHEN generation = excluded.generation \
                                  THEN created_at_ms ELSE excluded.created_at_ms END, \
@@ -4135,6 +4152,9 @@ fn apply_bus_topic(
                               THEN COALESCE(created_by, excluded.created_by) \
                               ELSE excluded.created_by END, \
                  description = COALESCE(?26, bus_topics.description), \
+                 ack_guarantee = CASE WHEN ?28 IS NOT NULL THEN ?28 \
+                                 WHEN generation = excluded.generation THEN bus_topics.ack_guarantee \
+                                 ELSE 'majority' END, \
                  generation = excluded.generation, \
                  partitions = excluded.partitions, retention_ms = excluded.retention_ms, \
                  retention_bytes = excluded.retention_bytes, cleanup_policy = excluded.cleanup_policy, \
@@ -4175,6 +4195,7 @@ fn apply_bus_topic(
                     row.generation as i64,
                     row.description,
                     row.created_by,
+                    row.ack_guarantee,
                 ],
             )
             .map_err(sql_error)
@@ -8517,6 +8538,7 @@ mod tests {
             generation: 0,
             description: Some(String::new()),
             created_by: None,
+            ack_guarantee: None,
         }
     }
 
@@ -11225,6 +11247,61 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(row.description.as_deref(), Some(""));
+    }
+
+    /// R3: a peer on a build before migration 232 sends a topic row without
+    /// the write guarantee: its edit lands and the stored guarantee stays. A
+    /// guarantee this build does not know keeps the stored one too, an
+    /// explicit change lands, and a new topic from an older build gets the
+    /// default, `majority`.
+    #[test]
+    fn a_topic_edit_without_a_write_guarantee_keeps_the_stored_one() {
+        let db = bus_db();
+        let guarantee_of = |name: &str| {
+            repository::bus_topic_get(&db, "tentabus-00000001", "org-1", name)
+                .unwrap()
+                .unwrap()
+                .ack_guarantee
+        };
+        let mut created = incarnation(1_000);
+        created.ack_guarantee = Some("available".to_string());
+        apply_core_operation(&db, &at(bus_topic_op(&created, ActionType::Insert), 1_000)).unwrap();
+        assert_eq!(guarantee_of("orders").as_deref(), Some("available"));
+
+        let mut older_build = created.clone();
+        older_build.ack_guarantee = None;
+        older_build.retention_ms += 1;
+        apply_core_operation(
+            &db,
+            &at(bus_topic_op(&older_build, ActionType::Update), 2_000),
+        )
+        .unwrap();
+        let row = repository::bus_topic_get(&db, "tentabus-00000001", "org-1", "orders")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.retention_ms, older_build.retention_ms);
+        assert_eq!(row.ack_guarantee.as_deref(), Some("available"));
+
+        let mut later_build = created.clone();
+        later_build.ack_guarantee = Some("sometimes".to_string());
+        later_build.retention_ms += 2;
+        apply_core_operation(
+            &db,
+            &at(bus_topic_op(&later_build, ActionType::Update), 3_000),
+        )
+        .unwrap();
+        assert_eq!(guarantee_of("orders").as_deref(), Some("available"));
+
+        let mut changed = created.clone();
+        changed.ack_guarantee = Some("majority".to_string());
+        changed.retention_ms += 3;
+        apply_core_operation(&db, &at(bus_topic_op(&changed, ActionType::Update), 4_000)).unwrap();
+        assert_eq!(guarantee_of("orders").as_deref(), Some("majority"));
+
+        let mut fresh = bus_topic_row("org-1", "fresh");
+        fresh.ack_guarantee = None;
+        apply_core_operation(&db, &at(bus_topic_op(&fresh, ActionType::Insert), 5_000)).unwrap();
+        assert_eq!(guarantee_of("fresh").as_deref(), Some("majority"));
     }
 
     /// A description another build let through - too long, or carrying

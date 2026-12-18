@@ -157,6 +157,11 @@ const ERROR_CODES = [
   'record_not_found', 'partition_out_of_range', 'field_not_allowed', 'required_field_missing', 'field_policy_payload_malformed', 'field_policy_changed', 'field_hash_key_not_found', 'field_hash_key_changed',
   // The hash key can be made or rotated on an operator node only, and not before it has reached this one.
   'operator_node_required', 'hash_key_not_synced',
+  // "Uzupełnij kopie" only adds copies, to the row it was planned at, and only once it is audited;
+  // it adds no more at once than the copies that hold every acknowledged record can vouch for.
+  'replica_plan_stale', 'replica_removal_unsupported', 'replica_audit_failed', 'replica_add_too_many',
+  // A node without a mesh holds one copy; the guarantee of a dead-letter topic is fixed.
+  'replication_needs_mesh', 'dlq_guarantee_fixed',
 ];
 
 for (const [locName, dict] of [['pl', pl], ['en', en], ['de', de], ['es', es], ['fr', fr]]) {

@@ -463,6 +463,14 @@ pub(crate) struct BusMetricsRollup {
     /// when it timed none.
     publish_latency_p95_us: u64,
     consume_latency_p95_us: u64,
+    /// R1: partitions this node leads that hold fewer copies than their topic
+    /// is configured with (placed while nodes were out of reach).
+    under_replicated_partitions: u64,
+    /// B1/B2: `1` while this instance's replicated partitions are refused
+    /// because its mesh is configured and its coordinator is not installed
+    /// (the mesh or the replication start failed and is retried, or is still
+    /// coming up), else `0`.
+    replication_unavailable: u64,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -526,6 +534,7 @@ pub(crate) fn collect_instance_bus_metrics(
             &[TrafficKind::Consume, TrafficKind::Fetch],
             Some(svc.instance_id()),
         ),
+        replication_unavailable: u64::from(svc.awaits_replication()),
         ..Default::default()
     };
 
@@ -546,9 +555,33 @@ pub(crate) fn collect_instance_bus_metrics(
         // exist.
         let mut hw_by_org_topic = HighWatermarksByOrgTopic::new();
 
+        let mut under_replicated = 0u64;
+        let local_node_id = coordinator.local_node_id();
         for org in &orgs {
             let snapshot = coordinator.snapshot(org, None);
+            let topics =
+                crate::bus::topics::list_topics(db, svc.instance_id(), org).unwrap_or_default();
+            if counts_unplaced(&snapshot.nodes, &local_node_id) {
+                for cfg in &topics {
+                    under_replicated += svc
+                        .unplaced_partitions(org, cfg)
+                        .map_or(0, |unplaced| unplaced.len() as u64);
+                }
+            }
+            let configured: std::collections::HashMap<String, u32> = topics
+                .into_iter()
+                .map(|cfg| (cfg.name, cfg.replication_factor))
+                .collect();
             for p in &snapshot.partitions {
+                // Counted where the partition is led, so a sum across the
+                // nodes counts it once.
+                if led_here(p, &snapshot.nodes)
+                    && configured
+                        .get(&p.topic)
+                        .is_some_and(|rf| p.replicas.len() < *rf as usize)
+                {
+                    under_replicated += 1;
+                }
                 let isr_len = p.isr.len() as u64;
                 isr_min = Some(isr_min.map_or(isr_len, |m| m.min(isr_len)));
                 leader_epoch_max = leader_epoch_max.max(p.leader_epoch as u64);
@@ -577,6 +610,7 @@ pub(crate) fn collect_instance_bus_metrics(
             }
         }
 
+        rollup.under_replicated_partitions = under_replicated;
         rollup.isr_size_min = isr_min.unwrap_or(0);
         rollup.isr_shrink_total = coordinator.isr_shrink_total();
         rollup.leader_epoch_max = leader_epoch_max;
@@ -611,6 +645,19 @@ fn led_here(
         .leader_node_id
         .as_deref()
         .is_some_and(|leader| nodes.iter().any(|n| n.is_local && n.node_id == leader))
+}
+
+/// Whether this node counts the partitions with no assignment row, which no
+/// node leads: the reachable node with the lowest id does, so a sum across
+/// the nodes counts each once. A node that sees no other counts them.
+fn counts_unplaced(nodes: &[crate::bus::ReplicaNodeInfo], local_node_id: &str) -> bool {
+    nodes
+        .iter()
+        .filter(|n| n.reachable || n.node_id == local_node_id)
+        .map(|n| n.node_id.as_str())
+        .chain(std::iter::once(local_node_id))
+        .min()
+        == Some(local_node_id)
 }
 
 /// `org -> topic -> [(partition, high_watermark)]`. Nested by exactly the
@@ -1189,6 +1236,18 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             instance,
             rollup.consume_latency_p95_us,
         );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_under_replicated_partitions",
+            instance,
+            rollup.under_replicated_partitions,
+        );
+        push_bus_metric(
+            &mut lines,
+            "tentaflow_bus_replication_unavailable",
+            instance,
+            rollup.replication_unavailable,
+        );
         // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
         for (name, value) in bridge_metric_values(&rollup.bridges) {
             push_bus_metric(&mut lines, name, instance, value);
@@ -1448,6 +1507,38 @@ mod tests {
         assert_eq!(
             emitted, template_keys,
             "format_zabbix keys and template dependent-item keys must match exactly"
+        );
+    }
+
+    /// Round 3, blocker 2: a partition with no assignment row has no leader
+    /// to count it, so the reachable node with the lowest id does, once,
+    /// and a node that is out of reach does not hold the count back.
+    #[test]
+    fn the_lowest_reachable_node_counts_the_partitions_nobody_leads() {
+        let node = |id: &str, reachable: bool| crate::bus::ReplicaNodeInfo {
+            node_id: id.to_string(),
+            label: id.to_string(),
+            environment: tentaflow_protocol::environment::NodeEnvironment::Prod,
+            is_local: false,
+            reachable,
+            last_heartbeat_ms_ago: None,
+            leader_count: 0,
+            follower_count: 0,
+            isr_count: 0,
+        };
+        let nodes = [node("a", true), node("b", true), node("c", true)];
+        let counting: Vec<&str> = ["a", "b", "c"]
+            .into_iter()
+            .filter(|local| counts_unplaced(&nodes, local))
+            .collect();
+        assert_eq!(counting, ["a"]);
+
+        let a_down = [node("a", false), node("b", true), node("c", true)];
+        assert!(counts_unplaced(&a_down, "b"));
+        assert!(!counts_unplaced(&a_down, "c"));
+        assert!(
+            counts_unplaced(&[], "z"),
+            "a node that sees no other counts them"
         );
     }
 

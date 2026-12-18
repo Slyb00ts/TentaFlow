@@ -130,8 +130,11 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use tentaflow_core::bus::replication::assignment::PartitionAssignment;
 use tentaflow_core::bus::replication::election::LogPosition;
 use tentaflow_core::bus::replication::follower::FollowerConfig;
-use tentaflow_core::bus::replication::forward::ForwardedPublishHandler;
-use tentaflow_core::bus::replication::frames::{self, ReplFrame, ReplHello, ReplReject};
+use tentaflow_core::bus::replication::forward::{ForwardUnavailable, ForwardedPublishHandler};
+use tentaflow_core::bus::replication::frames::{
+    self, CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
+    ProduceForwardReply, ReplFrame, ReplHello, ReplReject, StatsQueryForward, StatsQueryReply,
+};
 use tentaflow_core::bus::replication::glue::{
     AuditLogReplAudit, GlueFollowerFactory, GlueLeaderFactory, PartitionProvider,
 };
@@ -141,10 +144,11 @@ use tentaflow_core::bus::replication::manager::{
     ReplicationManager, ReplicationManagerConfig, Transport,
 };
 use tentaflow_core::bus::replication::metrics::LeaderMetrics;
-use tentaflow_core::bus::topics::{Acks, TopicOptions};
+use tentaflow_core::bus::topics::{AckGuarantee, Acks, TopicOptions, WriteRule};
 use tentaflow_core::bus::{
-    BusAction, BusCallContext, BusInitConfig, BusService, BusServiceError, ConsumerConfig,
-    PartitionRole, PublishBatch, PublishRecord, ReplError, ReplicationCoordinator, TopicPartition,
+    AckOutcome, BusAction, BusCallContext, BusInitConfig, BusService, BusServiceError,
+    ConsumerConfig, ExpectedLeader, NodeForwarding, PartitionRole, PublishBatch, PublishRecord,
+    ReplError, ReplicationCoordinator, ReplicationSnapshot, TopicPartition, WriteTerm,
 };
 use tentaflow_core::db::DbPool;
 use tentaflow_core::sync::ledger::OperationId;
@@ -297,6 +301,10 @@ struct SharedLedger {
     /// network partition. `heal` merges the copies back by the admission
     /// rule.
     views: Mutex<Option<HashMap<String, HashMap<PartitionKey, PartitionAssignment>>>>,
+    /// While split into sides (`split_into`): the side each node is on. The
+    /// nodes of one side share one view and acknowledge each other's ops;
+    /// a node named on no side is alone.
+    sides: Mutex<HashMap<String, String>>,
     /// A candidate whose next `propose` blocks until released
     /// (`hold_propose`) - an election paused between its `LeoQuery` round
     /// and its proposal, while another one runs.
@@ -333,6 +341,7 @@ impl SharedLedger {
             acked: Mutex::new(HashMap::new()),
             next_op: Mutex::new(1),
             views: Mutex::new(None),
+            sides: Mutex::new(HashMap::new()),
             hold: Mutex::new(None),
             dropping: Mutex::new(None),
         })
@@ -351,7 +360,33 @@ impl SharedLedger {
         *self.views.lock() = Some(HashMap::new());
     }
 
+    /// `split`, but the nodes of each of `sides` still reach one another:
+    /// they share one view, and an op one of them proposes is acknowledged
+    /// by the replicas on its side.
+    fn split_into(&self, sides: &[&[&str]]) {
+        let mut by_node = self.sides.lock();
+        by_node.clear();
+        for side in sides {
+            let name = side.join("+");
+            for node in side.iter() {
+                by_node.insert(node.to_string(), name.clone());
+            }
+        }
+        drop(by_node);
+        self.split();
+    }
+
+    /// The view `node` reads and writes while split.
+    fn side_of(&self, node: &str) -> String {
+        self.sides
+            .lock()
+            .get(node)
+            .cloned()
+            .unwrap_or_else(|| node.to_string())
+    }
+
     fn heal(&self) {
+        self.sides.lock().clear();
         let Some(views) = self.views.lock().take() else {
             return;
         };
@@ -386,10 +421,11 @@ impl SharedLedger {
     /// The rows `node` sees: its own copy while split, the shared map
     /// otherwise.
     fn rows_seen_by(&self, node: &str) -> HashMap<PartitionKey, PartitionAssignment> {
+        let side = self.side_of(node);
         let mut views = self.views.lock();
         match views.as_mut() {
             Some(views) => views
-                .entry(node.to_string())
+                .entry(side)
                 .or_insert_with(|| self.rows.lock().clone())
                 .clone(),
             None => self.rows.lock().clone(),
@@ -421,17 +457,29 @@ impl SharedLedger {
         if self.dropping.lock().as_deref() == Some(node) {
             return id;
         }
+        let side = self.side_of(node);
         let mut views = self.views.lock();
         let acked = match views.as_mut() {
             Some(views) => {
+                // Nobody is reachable across the split; on a side of
+                // several nodes, the replicas there acknowledge.
+                let reached: Vec<String> = if side == node {
+                    Vec::new()
+                } else {
+                    assignment
+                        .replicas
+                        .iter()
+                        .filter(|r| self.side_of(r) == side)
+                        .cloned()
+                        .collect()
+                };
                 let view = views
-                    .entry(node.to_string())
+                    .entry(side)
                     .or_insert_with(|| self.rows.lock().clone());
                 if admits(view.get(&key), &assignment) {
                     view.insert(key, assignment);
                 }
-                // Nobody is reachable across the split.
-                Vec::new()
+                reached
             }
             None => {
                 let mut rows = self.rows.lock();
@@ -672,6 +720,17 @@ impl TransportRegistry {
 
     fn cut(&self, a: &str, b: &str) {
         self.cut.lock().push((a.to_string(), b.to_string()));
+    }
+
+    /// `cut`, and the replication streams open between `a` and `b` break
+    /// too: the network went away under them.
+    fn cut_and_sever(&self, a: &str, b: &str) {
+        self.cut(a, b);
+        for (from, to, token) in self.replication_streams.lock().iter() {
+            if (from == a && to == b) || (from == b && to == a) {
+                token.cancel();
+            }
+        }
     }
 
     fn heal(&self) {
@@ -979,32 +1038,70 @@ fn build_node_on(
     db_dir: TempDir,
     db: DbPool,
 ) -> TestNode {
+    let deny_consume = Arc::new(AtomicBool::new(false));
+    let svc = Arc::new(
+        BusService::new(engine_config(&bus_dir, &db, &deny_consume)).expect("BusService::new"),
+    );
+    let engine = Engine {
+        svc,
+        db,
+        deny_consume,
+        bus_dir,
+        db_dir,
+    };
+    install_replication(id, env, ledger, registry, engine)
+}
+
+/// A node's bus engine before replication is wired to it: what a process
+/// holds between starting its engines and bringing its mesh up.
+struct Engine {
+    svc: Arc<BusService>,
+    db: DbPool,
+    deny_consume: Arc<AtomicBool>,
+    bus_dir: TempDir,
+    db_dir: TempDir,
+}
+
+fn engine_config(bus_dir: &TempDir, db: &DbPool, deny_consume: &Arc<AtomicBool>) -> BusInitConfig {
     let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
     tentaflow_core::bus::db::migrate(&local_conn).expect("migrate local db");
     let local_db: DbPool = Arc::new(tentaflow_core::db::Db::from_connection(local_conn));
-    let deny_consume = Arc::new(AtomicBool::new(false));
-    enroll_user(&db, ctx().actor.as_deref().expect("the test actor"));
-    let svc = Arc::new(
-        BusService::new(BusInitConfig {
-            instance_id: tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
-                .expect("valid instance id"),
-            local_db,
-            bus_dir: bus_dir.path().to_path_buf(),
-            db: db.clone(),
-            authorizer: Arc::new(AllowAllAuthorizer {
-                deny_consume: Arc::clone(&deny_consume),
-            }),
-            retention_interval: None,
-            dedup_expected_rate_per_sec: 10_000,
-            partition_handle_lru: None,
-            publish_ack_timeout: Duration::from_secs(5),
-            settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
-                &[7u8; 32],
-            ))),
-        })
-        .expect("BusService::new"),
-    );
+    enroll_user(db, ctx().actor.as_deref().expect("the test actor"));
+    BusInitConfig {
+        instance_id: tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
+            .expect("valid instance id"),
+        local_db,
+        bus_dir: bus_dir.path().to_path_buf(),
+        db: db.clone(),
+        authorizer: Arc::new(AllowAllAuthorizer {
+            deny_consume: Arc::clone(deny_consume),
+        }),
+        retention_interval: None,
+        dedup_expected_rate_per_sec: 10_000,
+        partition_handle_lru: None,
+        publish_ack_timeout: Duration::from_secs(5),
+        settings_cipher: Some(Arc::new(tentaflow_core::crypto::SettingsCipher::new(
+            &[7u8; 32],
+        ))),
+    }
+}
 
+/// Wires a replication manager to a running engine, as the mesh coming up
+/// does on a real node.
+fn install_replication(
+    id: &str,
+    env: NodeEnvironment,
+    ledger: Arc<SharedLedger>,
+    registry: Arc<TransportRegistry>,
+    engine: Engine,
+) -> TestNode {
+    let Engine {
+        svc,
+        db,
+        deny_consume,
+        bus_dir,
+        db_dir,
+    } = engine;
     let provider: Arc<dyn PartitionProvider> = Arc::clone(&svc) as Arc<dyn PartitionProvider>;
     let transport: Arc<dyn Transport> = Arc::new(DuplexTransport {
         local_node_id: id.to_string(),
@@ -1208,7 +1305,26 @@ async fn build_cluster_led_by(
     replicas: &[&str],
     leader_of: impl Fn(u32) -> String,
 ) -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
-    let (nodes, ledger, registry) = build_unplaced_cluster(partitions, acks, replicas.len()).await;
+    build_cluster_guaranteeing(
+        partitions,
+        acks,
+        AckGuarantee::default(),
+        replicas,
+        leader_of,
+    )
+    .await
+}
+
+/// `build_cluster_led_by` with the topic's `AckGuarantee` given.
+async fn build_cluster_guaranteeing(
+    partitions: u32,
+    acks: Acks,
+    guarantee: AckGuarantee,
+    replicas: &[&str],
+    leader_of: impl Fn(u32) -> String,
+) -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
+    let (nodes, ledger, registry) =
+        build_unplaced_cluster_with(partitions, acks, guarantee, replicas.len(), &[]).await;
     let generation = topic_generation(&nodes[0]);
     for p in 0..partitions {
         let a0 = assignment(generation, replicas, &leader_of(p), 1, p);
@@ -1221,22 +1337,15 @@ async fn build_cluster_led_by(
     (nodes, ledger, registry)
 }
 
-/// A 3-node cluster (A/B/C, all `Prod`) with the topic `t` created on A and
-/// its row copied to B and C the way the ledger replicates it: one
-/// incarnation, the one every placement names. Nothing is placed yet.
-async fn build_unplaced_cluster(
+/// A 3-node cluster (A/B/C, all `Prod`) with the topic `t` created on A,
+/// with the given `AckGuarantee`, and its row copied to B and C the way the
+/// ledger replicates it: one incarnation, the one every placement names.
+/// Nothing is placed yet. The row is not copied to the nodes named in
+/// `withhold_from` (the test copies it later).
+async fn build_unplaced_cluster_with(
     partitions: u32,
     acks: Acks,
-    replication_factor: usize,
-) -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
-    build_unplaced_cluster_withholding(partitions, acks, replication_factor, &[]).await
-}
-
-/// `build_unplaced_cluster`, but the topic row is not copied to the nodes
-/// named in `withhold_from` (the test copies it later).
-async fn build_unplaced_cluster_withholding(
-    partitions: u32,
-    acks: Acks,
+    guarantee: AckGuarantee,
     replication_factor: usize,
     withhold_from: &[&str],
 ) -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
@@ -1272,6 +1381,7 @@ async fn build_unplaced_cluster_withholding(
                 partitions: Some(partitions),
                 replication_factor: Some(replication_factor as u32),
                 acks: Some(acks),
+                ack_guarantee: Some(guarantee),
                 ..Default::default()
             },
         )
@@ -1405,24 +1515,31 @@ async fn publish_text(
     partition: Option<u32>,
     payload: &str,
 ) -> Result<tentaflow_core::bus::PublishResult, BusServiceError> {
-    node.svc
-        .publish_async(
-            &ctx(),
-            TOPIC,
-            PublishBatch {
-                partition,
-                producer: None,
-                records: vec![PublishRecord {
-                    key: None,
-                    headers: vec![],
-                    payload: Bytes::from(payload.to_string()),
-                    timestamp_ms: 0,
-                    schema_id: 0,
-                    seq: None,
-                }],
-            },
-        )
-        .await
+    publish_text_to(&node.svc, partition, payload).await
+}
+
+async fn publish_text_to(
+    svc: &BusService,
+    partition: Option<u32>,
+    payload: &str,
+) -> Result<tentaflow_core::bus::PublishResult, BusServiceError> {
+    svc.publish_async(
+        &ctx(),
+        TOPIC,
+        PublishBatch {
+            partition,
+            producer: None,
+            records: vec![PublishRecord {
+                key: None,
+                headers: vec![],
+                payload: Bytes::from(payload.to_string()),
+                timestamp_ms: 0,
+                schema_id: 0,
+                seq: None,
+            }],
+        },
+    )
+    .await
 }
 
 /// Reads every record's raw payload directly off a node's own engine
@@ -2960,9 +3077,18 @@ async fn two_candidacies_from_one_term_leave_one_leader_per_epoch_when_a_is_held
 /// carry different epochs; the newer one wins, and the loser's unreplicated
 /// writes are dropped (the accepted RF=2 risk) instead of surviving as a
 /// silent divergence.
+///
+/// The topic keeps the earlier availability rule (`AckGuarantee::
+/// Available`), the only one under which a lone side acknowledges anything;
+/// under the default rule neither side does
+/// (`a_split_with_writers_on_both_sides_loses_no_acknowledged_write`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_rf2_split_where_both_replicas_lead_heals_onto_one_chain() {
-    let (nodes, ledger, registry) = build_cluster_placed(1, Acks::All, &["A", "B"], "C").await;
+    let (nodes, ledger, registry) =
+        build_cluster_guaranteeing(1, Acks::All, AckGuarantee::Available, &["A", "B"], |_| {
+            "C".to_string()
+        })
+        .await;
     followed_the_first_leader(&nodes, 1).await;
     for node in &nodes {
         spawn_assignment_poll_loop(node);
@@ -3028,6 +3154,412 @@ async fn an_rf2_split_where_both_replicas_lead_heals_onto_one_chain() {
         ));
     }
     assert!(violated.is_empty(), "{violated:#?}");
+}
+
+/// B4 in one process: the RF 2 split of
+/// `an_rf2_split_where_both_replicas_lead_heals_onto_one_chain`, under the
+/// default write guarantee. Both sides lead, as there; but where the earlier
+/// rule had each side acknowledge writes alone and the heal drop one side's,
+/// neither side acknowledges anything while split. After the heal one leader
+/// takes writes again, and both copies hold them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_rf2_split_under_the_majority_guarantee_acknowledges_nothing_on_either_side() {
+    let (nodes, ledger, registry) =
+        build_cluster_guaranteeing(1, Acks::All, AckGuarantee::Majority, &["A", "B"], |_| {
+            "C".to_string()
+        })
+        .await;
+    followed_the_first_leader(&nodes, 1).await;
+    for node in &nodes {
+        spawn_assignment_poll_loop(node);
+        spawn_alone_rule_loop(node);
+    }
+    let key: PartitionKey = (ORG.to_string(), TOPIC.to_string(), 0);
+    let a = find_node(&nodes, "A");
+    let b = find_node(&nodes, "B");
+    registry.cut("A", "B");
+    ledger.split();
+
+    tokio::join!(
+        a.manager.run_election(key.clone()),
+        b.manager.run_election(key.clone())
+    );
+    let mut violated = Vec::new();
+    for (node, side) in [(a, "a"), (b, "b")] {
+        if !matches!(
+            node.manager.role(ORG, TOPIC, 0),
+            PartitionRole::Leader { .. }
+        ) {
+            violated.push(format!(
+                "{} did not lead its side of the split: {:?}",
+                node.id,
+                node.manager.role(ORG, TOPIC, 0)
+            ));
+            continue;
+        }
+        // As long as a lone side took to acknowledge under the earlier rule
+        // (`publish_until_accepted` in the test above).
+        let payload = format!("{side}-side");
+        if publish_until_accepted(node, &payload, Duration::from_secs(10)).await {
+            violated.push(format!("{} acknowledged {payload} alone", node.id));
+        }
+    }
+
+    registry.heal();
+    ledger.heal();
+    let after = "after-heal";
+    let healed = match leader_accepting(&nodes[..2], after, Duration::from_secs(30)).await {
+        Some(_) => {
+            wait_until(Duration::from_secs(20), || {
+                let a_log = text_payloads(a);
+                a_log.iter().any(|p| p == after) && a_log == text_payloads(b)
+            })
+            .await
+        }
+        None => false,
+    };
+    let (a_log, b_log) = (text_payloads(a), text_payloads(b));
+    shutdown_all(&nodes);
+    if !healed {
+        violated.push(format!(
+            "after the heal no leader took a write onto both copies: A={a_log:?} B={b_log:?}"
+        ));
+    }
+    assert!(violated.is_empty(), "{violated:#?}");
+}
+
+// ===== R3: an acknowledged write has a majority of the configured copies ===
+
+/// The in-sync set the leader `node` reports for partition 0.
+fn live_isr(node: &TestNode) -> Vec<String> {
+    node.manager
+        .snapshot(ORG, Some(TOPIC))
+        .partitions
+        .iter()
+        .find(|info| info.partition == 0)
+        .map(|info| info.isr.clone())
+        .unwrap_or_default()
+}
+
+/// The disk a node that went down left behind.
+struct Disk {
+    db: DbPool,
+    bus_dir: TempDir,
+    db_dir: TempDir,
+}
+
+/// Takes `id` out of the cluster the way a process dies with its disk kept:
+/// no peer reaches it any more and its manager stops.
+fn take_down(nodes: &mut Vec<TestNode>, registry: &TransportRegistry, id: &str) -> Disk {
+    registry.peers.lock().remove(id);
+    let pos = nodes
+        .iter()
+        .position(|n| n.id == id)
+        .expect("node to take down");
+    let down = nodes.remove(pos);
+    down.manager.shutdown();
+    let TestNode {
+        db,
+        _bus_dir: bus_dir,
+        _db_dir: db_dir,
+        svc,
+        manager,
+        ..
+    } = down;
+    drop(manager);
+    drop(svc);
+    Disk {
+        db,
+        bus_dir,
+        db_dir,
+    }
+}
+
+/// R3 at RF 2: with one of the two replicas down, no write is acknowledged,
+/// at any `acks` level - the lone leader would hold the only copy, and a
+/// replica that takes the partition over later would not have it. Before,
+/// `acks=leader` acknowledged on the leader's append alone. The refusal is
+/// the retryable `NotEnoughReplicas`, and a write refused up front leaves the
+/// log alone. Once the replica is back in the in-sync set, writes are
+/// acknowledged again and both copies hold every acknowledged one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_replicas_with_one_down_refuse_writes_as_retryable_until_it_is_back() {
+    let (mut nodes, ledger, registry) =
+        build_cluster_placed(1, Acks::Leader, &["A", "B"], "A").await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || live_isr(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "the follower never joined the in-sync set"
+    );
+    let mut acked = Vec::new();
+    for i in 0..5 {
+        let payload = format!("both-up-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} with both replicas up: {e:?}"));
+        acked.push(payload);
+    }
+
+    let b_disk = take_down(&mut nodes, &registry, "B");
+    let a = find_node(&nodes, "A");
+    assert!(
+        wait_until(Duration::from_secs(15), || !live_isr(a)
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "A never dropped the dead follower from its in-sync set"
+    );
+    let leo = log_end_offset(a, 0);
+    for i in 0..3 {
+        let refused = publish_text(a, Some(0), &format!("alone-{i}")).await;
+        assert!(
+            matches!(
+                refused,
+                Err(BusServiceError::NotEnoughReplicas {
+                    isr: 1,
+                    required: 2
+                })
+            ),
+            "a write with one of two replicas down: {refused:?}"
+        );
+    }
+    assert_eq!(log_end_offset(a, 0), leo, "a refused write reached the log");
+    assert!(
+        matches!(a.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }),
+        "A stopped leading while B was down"
+    );
+
+    let back = build_node_on(
+        "B",
+        NodeEnvironment::Prod,
+        Arc::clone(&ledger),
+        Arc::clone(&registry),
+        b_disk.bus_dir,
+        b_disk.db_dir,
+        b_disk.db,
+    );
+    spawn_background_loops(&back);
+    nodes.push(back);
+    assert!(
+        wait_until(Duration::from_secs(20), || live_isr(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "B never rejoined the in-sync set"
+    );
+    publish_text(find_node(&nodes, "A"), Some(0), "back-0")
+        .await
+        .expect("a write once B is back");
+    acked.push("back-0".to_string());
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            text_payloads(find_node(&nodes, "B")) == acked
+                && text_payloads(find_node(&nodes, "A")) == acked
+        })
+        .await,
+        "the copies do not hold exactly the acknowledged writes: A={:?} B={:?}",
+        text_payloads(find_node(&nodes, "A")),
+        text_payloads(find_node(&nodes, "B"))
+    );
+    shutdown_all(&nodes);
+}
+
+/// What a writer outside the cluster was told: the payloads acknowledged to
+/// it, and each refusal by kind.
+#[derive(Default)]
+struct WriterLog {
+    acked: Vec<(String, tokio::time::Instant)>,
+    refused: Vec<String>,
+}
+
+/// Publishes `prefix-0`, `prefix-1`, ... through `svc` until `stop` is set,
+/// noting every answer in `log`.
+fn spawn_writer(
+    svc: Arc<BusService>,
+    prefix: &'static str,
+    log: Arc<Mutex<WriterLog>>,
+    stop: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut i = 0u32;
+        while !stop.load(Ordering::SeqCst) {
+            let payload = format!("{prefix}-{i}");
+            i += 1;
+            let sent_at = tokio::time::Instant::now();
+            match publish_text_to(&svc, Some(0), &payload).await {
+                Ok(res) if res.accepted == 1 => log.lock().acked.push((payload, sent_at)),
+                Ok(res) => log
+                    .lock()
+                    .refused
+                    .push(format!("accepted={}", res.accepted)),
+                Err(e) => {
+                    let kind = format!("{e:?}");
+                    let kind = kind.split([' ', '{', '(']).next().unwrap_or("").to_string();
+                    log.lock().refused.push(kind);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+}
+
+/// B4 at RF 3: a network split with writers on both sides, `acks=leader`,
+/// A leads. A ends up alone, B and C together; each side has a writer that
+/// keeps publishing and notes every acknowledgement outside the cluster.
+/// B and C elect a leader of their own and take writes; A still believes it
+/// leads, but acknowledges nothing sent while split, and after the heal
+/// every acknowledged write of either writer is on the one chain all three
+/// copies hold, committed. The earlier rule held here too: the severed
+/// streams drop B and C from A's in-sync set at once, and `acks=leader`
+/// needs two of three. The RF 2 split it lost writes in is
+/// `an_rf2_split_under_the_majority_guarantee_acknowledges_nothing_on_either_side`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_split_with_writers_on_both_sides_loses_no_acknowledged_write() {
+    let (nodes, ledger, registry) = build_cluster(1, Acks::Leader).await;
+    followed_the_first_leader(&nodes, 1).await;
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(15)).await,
+        "replication never came up"
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let a_log = Arc::new(Mutex::new(WriterLog::default()));
+    let bc_log = Arc::new(Mutex::new(WriterLog::default()));
+    let a_writer = spawn_writer(
+        Arc::clone(&find_node(&nodes, "A").svc),
+        "a",
+        Arc::clone(&a_log),
+        Arc::clone(&stop),
+    );
+    let bc_writer = spawn_writer(
+        Arc::clone(&find_node(&nodes, "B").svc),
+        "b",
+        Arc::clone(&bc_log),
+        Arc::clone(&stop),
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || a_log.lock().acked.len() >= 10
+            && bc_log.lock().acked.len() >= 10)
+        .await,
+        "the writers never got going"
+    );
+
+    ledger.split_into(&[&["A"], &["B", "C"]]);
+    registry.cut_and_sever("A", "B");
+    registry.cut_and_sever("A", "C");
+    let split_at = tokio::time::Instant::now();
+    let bc_side_led = wait_until(Duration::from_secs(20), || {
+        ["B", "C"].iter().any(|id| {
+            matches!(
+                find_node(&nodes, id).manager.role(ORG, TOPIC, 0),
+                PartitionRole::Leader { .. }
+            )
+        }) && bc_log
+            .lock()
+            .acked
+            .iter()
+            .filter(|(_, at)| *at > split_at)
+            .count()
+            >= 10
+    })
+    .await;
+    // Long enough for A to drop the lost followers from its in-sync set
+    // (`replica_lag_max_ms`) and keep taking writes after that.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let a_tried_during_split = a_log.lock().refused.len();
+
+    // The writers keep going through the heal.
+    let heal_at = tokio::time::Instant::now();
+    ledger.heal();
+    registry.heal();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    stop.store(true, Ordering::SeqCst);
+    let _ = a_writer.await;
+    let _ = bc_writer.await;
+    let converged = wait_until(Duration::from_secs(30), || {
+        let leaders = nodes
+            .iter()
+            .filter(|n| matches!(n.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }))
+            .count();
+        let logs: Vec<_> = nodes.iter().map(|n| read_all_payloads(n, 0)).collect();
+        leaders == 1
+            && logs.iter().all(|l| l == &logs[0])
+            && nodes.iter().all(|n| {
+                let part = n
+                    .svc
+                    .local_partition(&ctx(), TOPIC, 0)
+                    .expect("partition handle");
+                part.committed_offset() == part.log_end_offset()
+            })
+    })
+    .await;
+
+    let chain = text_payloads(find_node(&nodes, "A"));
+    let a_log = std::mem::take(&mut *a_log.lock());
+    let bc_log = std::mem::take(&mut *bc_log.lock());
+    let positions: Vec<String> = nodes
+        .iter()
+        .map(|n| {
+            let part = n
+                .svc
+                .local_partition(&ctx(), TOPIC, 0)
+                .expect("partition handle");
+            format!(
+                "{}: leo={} committed={} role={:?}",
+                n.id,
+                part.log_end_offset(),
+                part.committed_offset(),
+                n.manager.role(ORG, TOPIC, 0)
+            )
+        })
+        .collect();
+    shutdown_all(&nodes);
+
+    let mut violated = Vec::new();
+    if !bc_side_led {
+        violated.push("B and C never took writes of their own during the split".to_string());
+    }
+    if a_tried_during_split == 0 {
+        violated.push("A's writer was never refused during the split".to_string());
+    }
+    // A write A's writer sends once the split heals goes to the one leader
+    // left and is acknowledged as usual; only the split itself must ack none.
+    let a_acked_while_split: Vec<&String> = a_log
+        .acked
+        .iter()
+        .filter(|(_, sent_at)| *sent_at > split_at && *sent_at < heal_at)
+        .map(|(p, _)| p)
+        .collect();
+    if !a_acked_while_split.is_empty() {
+        violated.push(format!(
+            "the lone side acknowledged writes sent while split: {a_acked_while_split:?}"
+        ));
+    }
+    let lost: Vec<&String> = a_log
+        .acked
+        .iter()
+        .chain(bc_log.acked.iter())
+        .map(|(p, _)| p)
+        .filter(|p| !chain.contains(p))
+        .collect();
+    if !lost.is_empty() {
+        violated.push(format!("acknowledged writes lost after the heal: {lost:?}"));
+    }
+    if !converged {
+        violated.push(format!(
+            "the copies never settled on one committed chain: {positions:?}"
+        ));
+    }
+    assert!(
+        violated.is_empty(),
+        "{violated:#?}\nA refusals: {:?}\nB refusals: {:?}",
+        a_log.refused,
+        bc_log.refused
+    );
 }
 
 // ===== Callers of forwarding (TB-04 K3) ====================================
@@ -3131,11 +3663,20 @@ async fn a_forwarded_read_is_authorized_again_by_the_leader() {
 /// to wait out: before the in-sync gate it stood over the live leader, won
 /// without anyone's consent, and A cut its log back to B's - every write
 /// acknowledged in between was gone.
+///
+/// A acknowledges alone only under the earlier availability rule
+/// (`AckGuarantee::Available`), which the topic keeps here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_that_restarted_behind_a_live_leader_does_not_take_its_partition_and_no_acked_write_is_lost(
 ) {
-    let (mut nodes, ledger, registry) =
-        build_cluster_placed(1, Acks::Leader, &["A", "B"], "A").await;
+    let (mut nodes, ledger, registry) = build_cluster_guaranteeing(
+        1,
+        Acks::Leader,
+        AckGuarantee::Available,
+        &["A", "B"],
+        |_| "A".to_string(),
+    )
+    .await;
     for node in &nodes {
         spawn_background_loops(node);
     }
@@ -3262,4 +3803,969 @@ async fn a_node_that_restarted_behind_a_live_leader_does_not_take_its_partition_
         read_all_payloads(find_node(&nodes, "B"), 0)
     );
     shutdown_all(&nodes);
+}
+
+// ===== O-4: a restarted replica before its replication is wired ===========
+
+/// Serialises the scenarios that say this process has a mesh configured
+/// (`router::set_mesh_expected`) and start the suite's engine through the
+/// process-wide registry (`bus::init_instance`): both are shared by every
+/// test in the binary.
+static MESH_CONFIGURED: Mutex<()> = Mutex::new(());
+
+/// This process has a mesh configured until dropped; then the registered
+/// engine stops and the process is a single node again - also when the
+/// scenario fails half-way.
+struct MeshConfigured(#[allow(dead_code)] parking_lot::MutexGuard<'static, ()>);
+
+fn mesh_configured() -> MeshConfigured {
+    let guard = MESH_CONFIGURED.lock();
+    tentaflow_core::bus::replication::router::set_mesh_expected(true);
+    MeshConfigured(guard)
+}
+
+impl Drop for MeshConfigured {
+    fn drop(&mut self) {
+        tentaflow_core::bus::stop_instance(
+            &tentaflow_core::bus::instance::BusInstanceId::parse(TEST_INSTANCE_ID)
+                .expect("valid instance id"),
+        );
+        tentaflow_core::bus::replication::router::set_mesh_expected(false);
+    }
+}
+
+/// What a restarted replica wrote before its replication was wired.
+///
+/// A node starts its bus engines before its mesh, and a flow on it publishes
+/// as soon as its engine runs. Until the coordinator was installed the engine
+/// took itself for a single node: the record landed in its own copy of a
+/// replicated partition, under the epoch that copy last saw, and counted as
+/// committed there although the leader never had it. With the leader's log
+/// the shorter one, the copy then refused the leader's `Truncate` below its
+/// committed offset for good and never caught up again; with the leader's
+/// log the longer one, the two copies held different records at one offset.
+///
+/// RF=2, acks=quorum, A leads. B restarts on its old log with the mesh
+/// configured, so its engine waits for replication: a publish into it before
+/// the coordinator is wired is refused and leaves its log alone. Once wired,
+/// B follows A again and A's later quorum writes land on both, byte for byte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_replica_writes_nothing_before_its_replication_is_wired_and_converges() {
+    let (mut nodes, ledger, registry) =
+        build_cluster_placed(1, Acks::Quorum, &["A", "B"], "A").await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    let isr_of = |node: &TestNode| -> Vec<String> {
+        node.manager
+            .snapshot(ORG, Some(TOPIC))
+            .partitions
+            .iter()
+            .find(|info| info.partition == 0)
+            .map(|info| info.isr.clone())
+            .unwrap_or_default()
+    };
+    assert!(
+        wait_until(Duration::from_secs(10), || isr_of(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "the follower never joined the in-sync set"
+    );
+    let mut acked: Vec<String> = Vec::new();
+    for i in 0..20 {
+        let payload = format!("pre-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} before B goes down: {e:?}"));
+        acked.push(payload);
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            log_end_offset(find_node(&nodes, "B"), 0) == 20
+        })
+        .await,
+        "B never caught up before going down"
+    );
+
+    // B goes down, its disk stays.
+    registry.peers.lock().remove("B");
+    let b_pos = nodes.iter().position(|n| n.id == "B").expect("node B");
+    let down = nodes.remove(b_pos);
+    down.manager.shutdown();
+    let TestNode {
+        db: b_db,
+        _bus_dir: b_bus_dir,
+        _db_dir: b_db_dir,
+        svc: b_svc,
+        manager: b_manager,
+        ..
+    } = down;
+    drop(b_manager);
+    drop(b_svc);
+
+    // B's process starts again: its engine first, as `bus::native` starts it,
+    // on a node whose mesh is configured but not up yet.
+    let mesh = mesh_configured();
+    let deny_consume = Arc::new(AtomicBool::new(false));
+    let b_svc = tentaflow_core::bus::init_instance(engine_config(&b_bus_dir, &b_db, &deny_consume))
+        .expect("bus::init_instance");
+    // A flow on B publishes as soon as the engine runs.
+    let early = publish_text_to(&b_svc, Some(0), "written-before-replication").await;
+    assert!(
+        matches!(
+            early,
+            Err(BusServiceError::NotLeader {
+                leader_node_id: None,
+                ..
+            })
+        ),
+        "an engine with no coordinator yet took a write into a replicated copy: {early:?}"
+    );
+    let b_part = b_svc
+        .local_partition(&ctx(), TOPIC, 0)
+        .expect("partition handle");
+    assert_eq!(
+        b_part.log_end_offset(),
+        20,
+        "the refused write reached the log"
+    );
+    assert!(b_part.committed_offset() <= 20);
+
+    // The mesh comes up and wires replication to the engine.
+    let back = install_replication(
+        "B",
+        NodeEnvironment::Prod,
+        Arc::clone(&ledger),
+        Arc::clone(&registry),
+        Engine {
+            svc: b_svc,
+            db: b_db,
+            deny_consume,
+            bus_dir: b_bus_dir,
+            db_dir: b_db_dir,
+        },
+    );
+    spawn_background_loops(&back);
+    nodes.push(back);
+    assert!(
+        wait_until(Duration::from_secs(20), || isr_of(find_node(&nodes, "A"))
+            .iter()
+            .any(|m| m == "B"))
+        .await,
+        "B never rejoined the in-sync set"
+    );
+    for i in 0..10 {
+        let payload = format!("after-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} after B came back: {e:?}"));
+        acked.push(payload);
+    }
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            let part = find_node(&nodes, "B")
+                .svc
+                .local_partition(&ctx(), TOPIC, 0)
+                .expect("partition handle");
+            part.log_end_offset() == 30 && part.committed_offset() == 30
+        })
+        .await,
+        "B never converged on A's log"
+    );
+    let on_a = read_all_payloads(find_node(&nodes, "A"), 0);
+    assert_eq!(on_a, read_all_payloads(find_node(&nodes, "B"), 0));
+    let on_a: Vec<String> = on_a
+        .into_iter()
+        .map(|p| String::from_utf8(p).expect("utf8 payload"))
+        .collect();
+    assert_eq!(
+        on_a, acked,
+        "every acknowledged write, in order, and nothing else"
+    );
+
+    shutdown_all(&nodes);
+    drop(mesh);
+}
+
+/// B1: a replica whose configured mesh failed to start. Round one let a
+/// failed mesh start count as "this node is a single node": the engines
+/// waiting for their coordinator were released and served their copies of
+/// replicated partitions alone. A write into the restarted replica then
+/// landed at the offset the leader had already filled with another record -
+/// two copies, two records at one offset.
+///
+/// RF=3, acks=quorum, A leads. B goes down; A and C take more writes. B
+/// restarts, its mesh start fails (and its engine starts after that), a
+/// retry fails again: every publish into B is refused and its log stays
+/// where it was. The next retry brings the mesh up; B follows A again and
+/// holds A's records at A's offsets, committed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replica_whose_mesh_failed_to_start_writes_nothing_until_a_retry_wires_it() {
+    use tentaflow_core::bus::replication::router::{self, MeshState};
+
+    let (mut nodes, ledger, registry) =
+        build_cluster_placed(1, Acks::Quorum, &["A", "B", "C"], "A").await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            let isr = live_isr(find_node(&nodes, "A"));
+            isr.iter().any(|m| m == "B") && isr.iter().any(|m| m == "C")
+        })
+        .await,
+        "the followers never joined the in-sync set"
+    );
+    let mut acked: Vec<String> = Vec::new();
+    for i in 0..20 {
+        let payload = format!("pre-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} before B goes down: {e:?}"));
+        acked.push(payload);
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            log_end_offset(find_node(&nodes, "B"), 0) == 20
+        })
+        .await,
+        "B never caught up before going down"
+    );
+
+    let b_disk = take_down(&mut nodes, &registry, "B");
+    for i in 0..5 {
+        let payload = format!("while-b-down-{i}");
+        publish_text(find_node(&nodes, "A"), Some(0), &payload)
+            .await
+            .unwrap_or_else(|e| panic!("publish {i} with B down: {e:?}"));
+        acked.push(payload);
+    }
+    assert_eq!(log_end_offset(find_node(&nodes, "A"), 0), 25);
+
+    // B's process starts again with its mesh configured; the mesh fails to
+    // start before the engine does.
+    let mesh = mesh_configured();
+    assert_eq!(
+        router::note_mesh_start_failed("injected: the QUIC endpoint did not bind"),
+        1
+    );
+    let deny_consume = Arc::new(AtomicBool::new(false));
+    let b_svc = tentaflow_core::bus::init_instance(engine_config(
+        &b_disk.bus_dir,
+        &b_disk.db,
+        &deny_consume,
+    ))
+    .expect("bus::init_instance");
+    let refused_write = |res: &Result<tentaflow_core::bus::PublishResult, BusServiceError>| {
+        matches!(
+            res,
+            Err(BusServiceError::NotLeader {
+                leader_node_id: None,
+                ..
+            })
+        )
+    };
+    let early = publish_text_to(&b_svc, Some(0), "written-before-replication").await;
+    assert!(
+        refused_write(&early),
+        "an engine started after a failed mesh start took a write into a replicated copy: {early:?}"
+    );
+    // A retry fails as well: still no single node.
+    assert_eq!(
+        router::note_mesh_start_failed("injected: the QUIC endpoint did not bind"),
+        2
+    );
+    assert!(
+        matches!(router::mesh_state(), MeshState::Failed { attempts: 2, .. }),
+        "the failed start is not reported: {:?}",
+        router::mesh_state()
+    );
+    let later = publish_text_to(&b_svc, Some(0), "written-before-replication").await;
+    assert!(
+        refused_write(&later),
+        "a write after the second failed start: {later:?}"
+    );
+    let b_part = b_svc
+        .local_partition(&ctx(), TOPIC, 0)
+        .expect("partition handle");
+    assert_eq!(
+        b_part.log_end_offset(),
+        20,
+        "a refused write reached the log"
+    );
+
+    // The next retry brings the mesh up and wires replication to the engine.
+    router::note_mesh_up();
+    let back = install_replication(
+        "B",
+        NodeEnvironment::Prod,
+        Arc::clone(&ledger),
+        Arc::clone(&registry),
+        Engine {
+            svc: b_svc,
+            db: b_disk.db,
+            deny_consume,
+            bus_dir: b_disk.bus_dir,
+            db_dir: b_disk.db_dir,
+        },
+    );
+    spawn_background_loops(&back);
+    nodes.push(back);
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            let part = find_node(&nodes, "B")
+                .svc
+                .local_partition(&ctx(), TOPIC, 0)
+                .expect("partition handle");
+            part.log_end_offset() == 25 && part.committed_offset() == 25
+        })
+        .await,
+        "B never converged on A's log"
+    );
+    for id in ["A", "B", "C"] {
+        assert_eq!(
+            text_payloads(find_node(&nodes, id)),
+            acked,
+            "{id} does not hold exactly the acknowledged writes at their offsets"
+        );
+    }
+    shutdown_all(&nodes);
+    drop(mesh);
+}
+
+// ===== Round 3, blocker 1: the append and its first wait share one term ====
+
+/// Node A's coordinator with one write that is held: after the write is
+/// admitted (`preflight_rule`) `on_admitted` runs once, and the write's
+/// first wait for copies (`await_acks_rule`) does not start until
+/// `release` is sent. Everything else is A's own `ReplicationManager`.
+struct HeldWrite {
+    inner: Arc<dyn ReplicationCoordinator>,
+    armed: AtomicBool,
+    hold: AtomicBool,
+    paused: AtomicBool,
+    on_admitted: Box<dyn Fn() + Send + Sync>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl ReplicationCoordinator for HeldWrite {
+    fn role(&self, org: &str, topic: &str, partition: u32) -> PartitionRole {
+        self.inner.role(org, topic, partition)
+    }
+    fn preflight(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        acks: Acks,
+    ) -> Result<u32, ReplError> {
+        self.inner.preflight(org, topic, partition, acks)
+    }
+    fn preflight_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        rule: WriteRule,
+    ) -> Result<WriteTerm, ReplError> {
+        let term = self.inner.preflight_rule(org, topic, partition, rule)?;
+        if self.armed.swap(false, Ordering::SeqCst) {
+            (self.on_admitted)();
+            self.hold.store(true, Ordering::SeqCst);
+        }
+        Ok(term)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn await_acks_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        next_offset: u64,
+        rule: WriteRule,
+        term: WriteTerm,
+        timeout: Duration,
+    ) -> Result<AckOutcome, ReplError> {
+        if self.hold.swap(false, Ordering::SeqCst) {
+            self.paused.store(true, Ordering::SeqCst);
+            if let Some(release) = self.release.lock().take() {
+                let _ = release.recv();
+            }
+        }
+        self.inner
+            .await_acks_rule(org, topic, partition, next_offset, rule, term, timeout)
+    }
+    fn note_offset_commit(
+        &self,
+        org: &str,
+        group: &str,
+        topic: &str,
+        partition: u32,
+        offset: u64,
+        attempts: u32,
+    ) {
+        self.inner
+            .note_offset_commit(org, group, topic, partition, offset, attempts)
+    }
+    fn note_dlq_handled(&self, org: &str, dlq_topic: &str, partition: u32, offset: u64) {
+        self.inner
+            .note_dlq_handled(org, dlq_topic, partition, offset)
+    }
+    fn note_group_rows_changed(&self, org: &str, topic: &str) {
+        self.inner.note_group_rows_changed(org, topic)
+    }
+    fn evict_node_from_replica_sets(
+        &self,
+        node_id: &str,
+        reason: &'static str,
+    ) -> Result<u32, ReplError> {
+        self.inner.evict_node_from_replica_sets(node_id, reason)
+    }
+    fn transfer_leader(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+    ) -> Result<u32, ReplError> {
+        self.inner.transfer_leader(org, topic, partition, target)
+    }
+    fn transfer_leader_restoring(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .transfer_leader_restoring(org, topic, partition, target, replicas)
+    }
+    fn transfer_leader_expecting(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+        replicas: &[String],
+        expected: &ExpectedLeader,
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .transfer_leader_expecting(org, topic, partition, target, replicas, expected)
+    }
+    fn replica_record_gap(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        node: &str,
+    ) -> Option<u64> {
+        self.inner.replica_record_gap(org, topic, partition, node)
+    }
+    fn check_transfer(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        target: &str,
+    ) -> Result<(), ReplError> {
+        self.inner.check_transfer(org, topic, partition, target)
+    }
+    fn add_replicas(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        expected_epoch: u32,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner
+            .add_replicas(org, topic, partition, expected_epoch, replicas)
+    }
+    fn reassign(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: Option<u32>,
+        replicas: &[String],
+    ) -> Result<u32, ReplError> {
+        self.inner.reassign(org, topic, partition, replicas)
+    }
+    fn reorder_replicas(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        expected_epoch: u32,
+        order: &[String],
+    ) -> Result<Option<u32>, ReplError> {
+        self.inner
+            .reorder_replicas(org, topic, partition, expected_epoch, order)
+    }
+    fn snapshot(&self, org: &str, topic: Option<&str>) -> ReplicationSnapshot {
+        self.inner.snapshot(org, topic)
+    }
+    fn local_node_id(&self) -> String {
+        self.inner.local_node_id()
+    }
+    fn isr_shrink_total(&self) -> u64 {
+        self.inner.isr_shrink_total()
+    }
+    fn can_forward_publish(&self) -> bool {
+        self.inner.can_forward_publish()
+    }
+    fn forward_publish(
+        &self,
+        target: &str,
+        request: ProduceForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<ProduceForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_publish(target, request, timeout, still_valid)
+    }
+    fn forward_consume(
+        &self,
+        target: &str,
+        request: ConsumeForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<ConsumeForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_consume(target, request, timeout, still_valid)
+    }
+    fn forward_commit(
+        &self,
+        target: &str,
+        request: CommitForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<CommitForwardReply, ForwardUnavailable> {
+        self.inner
+            .forward_commit(target, request, timeout, still_valid)
+    }
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
+        self.inner
+            .forward_stats_query(target, request, timeout, still_valid)
+    }
+    fn assigned_leader(&self, org_id: &str, topic: &str, partition: u32) -> Option<(String, u32)> {
+        self.inner.assigned_leader(org_id, topic, partition)
+    }
+    fn assigned_leader_read(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+    ) -> Result<Option<(String, u32)>, ()> {
+        self.inner.assigned_leader_read(org_id, topic, partition)
+    }
+    fn assignment_generation(&self) -> u64 {
+        self.inner.assignment_generation()
+    }
+    fn wait_for_assignment_change(&self, seen: u64, timeout: Duration) -> bool {
+        self.inner.wait_for_assignment_change(seen, timeout)
+    }
+    fn node_reachable(&self, node_id: &str) -> bool {
+        self.inner.node_reachable(node_id)
+    }
+    fn node_forwarding(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.inner.node_forwarding(nodes, probe_within)
+    }
+    fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.inner.node_bridge_support(nodes, probe_within)
+    }
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
+        self.inner
+            .node_feature_support(nodes, probe_within, feature)
+    }
+    fn leader_counts(&self) -> HashMap<String, u32> {
+        self.inner.leader_counts()
+    }
+    fn instance_assignments(&self) -> Result<Vec<PartitionAssignment>, ReplError> {
+        self.inner.instance_assignments()
+    }
+}
+
+/// Moves the leadership of partition 0 from `from` to `to`, asking again
+/// while the target is not ready for it.
+async fn transfer_leadership(from: &TestNode, to: &str) -> u32 {
+    for _ in 0..100 {
+        let (manager, target) = (Arc::clone(&from.manager), to.to_string());
+        let done = tokio::task::spawn_blocking(move || {
+            ReplicationCoordinator::transfer_leader(&*manager, ORG, TOPIC, 0, &target)
+        })
+        .await
+        .expect("transfer task");
+        match done {
+            Ok(epoch) => return epoch,
+            Err(
+                ReplError::NoAssignment { .. }
+                | ReplError::NotAReplica { .. }
+                | ReplError::TransferTargetBehind { .. },
+            ) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(e) => panic!("transfer {} -> {to}: {e:?}", from.id),
+        }
+    }
+    panic!("the transfer to {to} kept being refused");
+}
+
+/// The review's round 2 blocker 1, on three real nodes. RF 3, `majority`,
+/// A leads. A admits X, is cut off from B and C before X can reach them,
+/// and appends X at offset k; its publish thread is then held before it
+/// reads the handle to wait on. Meanwhile B or C is elected, writes Y at k
+/// onto both of them, A comes back, gives up X for Y, and leadership moves
+/// back to A, whose copies all hold offset k+1. Released, the write of X
+/// waits under a leadership that is not the one it was admitted under: it
+/// must not be acknowledged (it is uncertain), and every copy keeps Y at k.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_held_across_a_lost_and_regained_leadership_is_never_acknowledged() {
+    let (nodes, _ledger, registry) = build_cluster_guaranteeing(
+        1,
+        Acks::Quorum,
+        AckGuarantee::Majority,
+        &["A", "B", "C"],
+        |_| "A".to_string(),
+    )
+    .await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+        "replication never came up"
+    );
+    let a = find_node(&nodes, "A");
+    assert!(
+        publish_until_accepted(a, "first", Duration::from_secs(10)).await,
+        "A never acknowledged the first write"
+    );
+    let k = log_end_offset(a, 0);
+
+    let (release, released) = std::sync::mpsc::channel();
+    let cut_from = Arc::clone(&registry);
+    let held = Arc::new(HeldWrite {
+        inner: Arc::clone(&a.manager) as Arc<dyn ReplicationCoordinator>,
+        armed: AtomicBool::new(true),
+        hold: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        on_admitted: Box::new(move || {
+            cut_from.cut_and_sever("A", "B");
+            cut_from.cut_and_sever("A", "C");
+        }),
+        release: Mutex::new(Some(released)),
+    });
+    a.svc
+        .set_replication(Arc::clone(&held) as Arc<dyn ReplicationCoordinator>);
+    let a_svc = Arc::clone(&a.svc);
+    let write_x = tokio::spawn(async move { publish_text_to(&a_svc, Some(0), "X").await });
+    assert!(
+        wait_until(Duration::from_secs(10), || held
+            .paused
+            .load(Ordering::SeqCst))
+        .await,
+        "the write of X never reached its wait"
+    );
+    assert_eq!(log_end_offset(a, 0), k + 1, "X is appended on A alone");
+
+    // B or C takes over and writes Y at k on both. Nothing is published
+    // through A, which may still take itself for the leader.
+    assert_eq!(nodes[0].id, "A");
+    let successor = leader_accepting(&nodes[1..], "Y", Duration::from_secs(30))
+        .await
+        .expect("B or C leads and acknowledges Y");
+
+    // A comes back, gives X up for Y, and leads again.
+    registry.heal();
+    assert!(
+        wait_until(Duration::from_secs(30), || text_payloads(a)
+            == ["first", "Y"])
+        .await,
+        "A never took Y in place of X: {:?}",
+        text_payloads(a)
+    );
+    transfer_leadership(successor, "A").await;
+    assert!(
+        wait_until(Duration::from_secs(30), || {
+            matches!(a.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. })
+                && high_watermark(a, 0) >= k + 1
+        })
+        .await,
+        "A does not lead with a majority holding offset k+1"
+    );
+
+    release.send(()).expect("the held write waits");
+    let outcome = tokio::time::timeout(Duration::from_secs(30), write_x)
+        .await
+        .expect("the write of X ends")
+        .expect("publish task");
+    for id in ["A", "B", "C"] {
+        assert_eq!(
+            text_payloads(find_node(&nodes, id)),
+            ["first", "Y"],
+            "{id} must hold Y at offset k"
+        );
+    }
+    shutdown_all(&nodes);
+    match outcome {
+        Err(BusServiceError::PartialPublish { source, .. })
+            if matches!(*source, BusServiceError::AckTimeout { .. }) => {}
+        other => panic!("X must end uncertain, never acknowledged: {other:?}"),
+    }
+}
+
+/// Five nodes (A to E, all `Prod`), the topic created on A at RF 3 with
+/// `acks=quorum` and the `majority` guarantee and its row copied to the
+/// other four, and partition 0 placed on {A,B,C} under A at epoch 1. D and
+/// E hold no copy yet.
+async fn build_five_node_cluster() -> (Vec<TestNode>, Arc<SharedLedger>, Arc<TransportRegistry>) {
+    init_tracing();
+    let ledger = SharedLedger::new();
+    let registry = TransportRegistry::new();
+    let nodes: Vec<TestNode> = ["A", "B", "C", "D", "E"]
+        .iter()
+        .map(|id| {
+            build_node(
+                id,
+                NodeEnvironment::Prod,
+                Arc::clone(&ledger),
+                Arc::clone(&registry),
+            )
+        })
+        .collect();
+    nodes[0]
+        .svc
+        .create_topic(
+            &ctx(),
+            TOPIC,
+            TopicOptions {
+                partitions: Some(1),
+                replication_factor: Some(3),
+                acks: Some(Acks::Quorum),
+                ack_guarantee: Some(AckGuarantee::Majority),
+                ..Default::default()
+            },
+        )
+        .expect("create_topic");
+    let row =
+        tentaflow_core::db::repository::bus_topic_get(&nodes[0].db, TEST_INSTANCE_ID, ORG, TOPIC)
+            .expect("read topic row")
+            .expect("topic row");
+    for node in &nodes[1..] {
+        tentaflow_core::db::repository::bus_topic_create(&node.db, &row)
+            .expect("replicate topic row");
+    }
+    let placed = assignment(row.generation, &["A", "B", "C"], "A", 1, 0);
+    ledger.seed(placed.clone());
+    for node in &nodes[..3] {
+        node.manager.apply_assignment(placed.clone()).await;
+    }
+    (nodes, ledger, registry)
+}
+
+/// Stops the replication streams between `a` and `b` in both directions and
+/// keeps them from being dialed again, while queries and the ledger still
+/// work.
+fn stop_replication(registry: &TransportRegistry, a: &str, b: &str) {
+    registry.blocked_replication.lock().extend([
+        (a.to_string(), b.to_string()),
+        (b.to_string(), a.to_string()),
+    ]);
+    for (from, to, token) in registry.replication_streams.lock().iter() {
+        if (from == a && to == b) || (from == b && to == a) {
+            token.cancel();
+        }
+    }
+}
+
+/// Cuts A and B off from C, D and E.
+fn cut_a_and_b_off(registry: &TransportRegistry) {
+    for near in ["A", "B"] {
+        for far in ["C", "D", "E"] {
+            registry.cut_and_sever(near, far);
+        }
+    }
+}
+
+fn row_of_partition_0(ledger: &SharedLedger) -> PartitionAssignment {
+    ledger
+        .rows
+        .lock()
+        .get(&(ORG.to_string(), TOPIC.to_string(), 0))
+        .cloned()
+        .expect("partition 0 row")
+}
+
+fn runs_epoch(node: &TestNode, epoch: u32) -> bool {
+    match node.manager.role(ORG, TOPIC, 0) {
+        PartitionRole::Leader { epoch: e } | PartitionRole::Follower { epoch: e, .. } => e == epoch,
+        PartitionRole::Unavailable { .. } => false,
+    }
+}
+
+/// The review's round 3 blocker 2, on five real nodes. RF 3, `majority`,
+/// `acks=quorum`, A leads {A,B,C}. C's data stream is down (the ledger and
+/// queries still work), so X at offset 1 is acknowledged by A and B alone.
+/// "Uzupełnij kopie" then asks for D and E, whose streams from A are down
+/// too. Had they joined, empty and voting at once, C, D and E would make a
+/// majority of five without X: cut off from A and B, they could elect C and
+/// write Y at offset 1. The only acceptable outcomes after the cut are no
+/// leader among C, D and E, or one holding X at offset 1; the change itself
+/// must be refused, as only two copies hold X.
+///
+/// Once C has X again, three of the five copies hold the whole log and the
+/// same change goes through. Z is acknowledged on the grown set, A and B
+/// are cut off once more, and whoever leads C, D and E holds X and Z.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowledged_write() {
+    let (nodes, ledger, registry) = build_five_node_cluster().await;
+    for node in &nodes {
+        spawn_background_loops(node);
+    }
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+        "replication never came up"
+    );
+    let a = find_node(&nodes, "A");
+    let c = find_node(&nodes, "C");
+    assert!(
+        publish_until_accepted(a, "first", Duration::from_secs(10)).await,
+        "A never acknowledged the first write"
+    );
+    // A and B alone acknowledge it: C may still be on its way to it.
+    assert!(
+        wait_until(Duration::from_secs(10), || text_payloads(c) == ["first"]).await,
+        "C never got the first write: {:?}",
+        text_payloads(c)
+    );
+
+    stop_replication(&registry, "A", "C");
+    stop_replication(&registry, "A", "D");
+    stop_replication(&registry, "A", "E");
+    assert!(
+        publish_until_accepted(a, "X", Duration::from_secs(10)).await,
+        "A and B never acknowledged X"
+    );
+    assert_eq!(text_payloads(c), ["first"], "C must not have X");
+
+    let five: Vec<String> = ["A", "B", "C", "D", "E"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let row = row_of_partition_0(&ledger);
+    let (manager, add) = (Arc::clone(&a.manager), five.clone());
+    let added = tokio::task::spawn_blocking(move || {
+        ReplicationCoordinator::add_replicas(&*manager, ORG, TOPIC, 0, row.leader_epoch, &add)
+    })
+    .await
+    .expect("add task");
+    if added.is_ok() {
+        // The set grew: let C, D and E run the grown row before the cut.
+        let grown = row_of_partition_0(&ledger);
+        assert!(
+            wait_until(Duration::from_secs(10), || nodes[2..]
+                .iter()
+                .all(|n| runs_epoch(n, grown.leader_epoch)))
+            .await,
+            "C, D and E never ran the grown row {grown:?}"
+        );
+    }
+
+    cut_a_and_b_off(&registry);
+    if let Some(leader) = leader_accepting(&nodes[2..], "Y", Duration::from_secs(8)).await {
+        let payloads = text_payloads(leader);
+        assert_eq!(
+            payloads.get(1).map(String::as_str),
+            Some("X"),
+            "{} leads without X, which A and B acknowledged: {payloads:?}",
+            leader.id
+        );
+    }
+    let refused = added.expect_err("only A and B hold X, so the set may not grow to five");
+    assert!(
+        matches!(
+            refused,
+            ReplError::ReplicaAddTooMany {
+                holding: 2,
+                max_copies: 4,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+
+    // C gets X back: A, B and C hold the whole log, three of five.
+    registry.heal();
+    registry
+        .blocked_replication
+        .lock()
+        .retain(|(from, to)| from != "C" && to != "C");
+    assert!(
+        wait_until(Duration::from_secs(30), || text_payloads(c)
+            == ["first", "X"]
+            && live_isr(a).iter().any(|n| n == "C"))
+        .await,
+        "C never caught up with A: {:?}",
+        text_payloads(c)
+    );
+    let mut grown = None;
+    for _ in 0..50 {
+        let row = row_of_partition_0(&ledger);
+        let (manager, add) = (Arc::clone(&a.manager), five.clone());
+        let done = tokio::task::spawn_blocking(move || {
+            ReplicationCoordinator::add_replicas(&*manager, ORG, TOPIC, 0, row.leader_epoch, &add)
+        })
+        .await
+        .expect("add task");
+        match done {
+            Ok(1) => {
+                grown = Some(row_of_partition_0(&ledger));
+                break;
+            }
+            Err(ReplError::ReplicaAddTooMany { .. } | ReplError::NotPartitionLeader { .. }) => {
+                tokio::time::sleep(Duration::from_millis(200)).await
+            }
+            other => panic!("adding D and E: {other:?}"),
+        }
+    }
+    let grown = grown.expect("the set grows once three copies hold the whole log");
+    assert_eq!(grown.replicas, five);
+    for id in ["A", "B", "C"] {
+        assert!(grown.isr.iter().any(|n| n == id), "{grown:?}");
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || nodes
+            .iter()
+            .all(|n| runs_epoch(n, grown.leader_epoch)))
+        .await,
+        "not every node ran the grown row {grown:?}"
+    );
+    assert!(
+        publish_until_accepted(a, "Z", Duration::from_secs(10)).await,
+        "A, B and C never acknowledged Z"
+    );
+
+    cut_a_and_b_off(&registry);
+    let successor = leader_accepting(&nodes[2..], "W", Duration::from_secs(30))
+        .await
+        .expect("C, D or E leads the grown set");
+    let payloads = text_payloads(successor);
+    shutdown_all(&nodes);
+    assert_eq!(
+        payloads.get(..3),
+        Some(&["first".to_string(), "X".to_string(), "Z".to_string()][..]),
+        "{} leads without a write the grown set acknowledged: {payloads:?}",
+        successor.id
+    );
 }
