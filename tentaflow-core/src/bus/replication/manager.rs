@@ -4455,10 +4455,10 @@ impl ReplicationManager {
     }
 
     /// Scans every `Follower` entry and starts an election for any whose
-    /// lease has expired (per `FollowerRunner::lease_expired`) and who is
-    /// still in the last known ISR (`election::should_start_election`).
-    /// Meant to be called on a periodic tick by whatever owns this
-    /// manager's lifecycle (wave 2, `tentaflow/src/main.rs`).
+    /// lease has expired (per `FollowerRunner::lease_expired`), in the last
+    /// known ISR or not (`election::should_start_election`). Meant to be
+    /// called on a periodic tick by whatever owns this manager's lifecycle
+    /// (wave 2, `tentaflow/src/main.rs`).
     ///
     /// Only starts the elections: each runs in a task of its own, so one that
     /// waits out a dead peer holds back neither the tick nor another
@@ -4507,7 +4507,6 @@ impl ReplicationManager {
                 if !lease_expired {
                     entry.stand_after = None;
                 }
-                let in_isr = self.in_isr_for_election(&entry);
                 // `Abandoned` is a finished attempt, not a running one: an
                 // election that lost, found no majority or could not propose
                 // must stand again on the next expired lease, or a partition
@@ -4518,9 +4517,7 @@ impl ReplicationManager {
                     entry.promotion,
                     PromotionState::Idle | PromotionState::Abandoned { .. }
                 );
-                if !idle
-                    || !election::should_start_election(lease_expired, in_isr, LocalRole::Follower)
-                {
+                if !idle || !election::should_start_election(lease_expired, LocalRole::Follower) {
                     return None;
                 }
                 // Replicas whose leases ran out together stand at random
@@ -4752,12 +4749,11 @@ impl ReplicationManager {
         let in_sync = self
             .registry
             .get(key)
-            .is_some_and(|entry| self.in_sync_since_start(&entry));
+            .is_some_and(|entry| self.may_win_unanswered(&entry));
         let epoch = election::candidacy_epoch(assignment.leader_epoch, promised, slot);
         // Raft's vote for itself, before its own log is read: a leader of an
         // earlier term appending here after that read would leave this
-        // candidacy judging a log it no longer has. A node outside the ISR
-        // never stands (`AbandonReason::NotInIsr`) and promises nothing.
+        // candidacy judging a log it no longer has.
         //
         // It comes before hearing the repliers, so a replier reporting a live
         // leader - which then makes this candidacy defer - finds this node
@@ -4766,7 +4762,7 @@ impl ReplicationManager {
         // raises its term. The pre-vote makes it rare: this round only runs
         // when the first one found nobody to defer to (logged below).
         let self_id = self.local_node_id.clone();
-        if vote && election_isr.iter().any(|m| m == &self.local_node_id) {
+        if vote {
             match self
                 .promise_term(key, &assignment, epoch, &self_id, Some(&stands_on))
                 .await
@@ -5057,7 +5053,7 @@ impl ReplicationManager {
             && !self
                 .registry
                 .get(key)
-                .is_some_and(|entry| self.in_sync_since_start(&entry))
+                .is_some_and(|entry| self.may_win_unanswered(&entry))
         {
             self.set_promotion(key, PromotionState::Idle);
             return None;
@@ -5123,14 +5119,22 @@ impl ReplicationManager {
                 .is_none_or(|isr| isr.iter().any(|n| n == &self.local_node_id))
     }
 
-    /// Whether this node is in the in-sync set an election of `entry` goes by:
-    /// the persisted row's, or the one the leader last reported on its stream.
-    /// The row is written only when a leader is placed, so a replica that was
-    /// away at that moment stays missing from it for as long as that leader
-    /// lives, however long it has been caught up since; the leader's own
-    /// heartbeat names it. Without this such a replica never stands when that
-    /// leader dies.
-    fn in_isr_for_election(&self, entry: &PartitionEntry) -> bool {
+    /// Whether this node may take over without hearing every other replica, at
+    /// RF <= 2 where it needs nobody's consent: it is in sync since it started
+    /// and a set the partition goes by names it. From RF 3 on neither is asked
+    /// for: a majority of logs bound to the candidacy's term, none ranking
+    /// above this one, shows what no in-sync set can.
+    fn may_win_unanswered(&self, entry: &PartitionEntry) -> bool {
+        self.in_sync_since_start(entry) && self.named_in_sync(entry)
+    }
+
+    /// Whether the persisted row's in-sync set names this node, or the one the
+    /// leader last reported on its stream does. The row is written only when a
+    /// leader is placed, so a replica that was away at that moment stays
+    /// missing from it for as long as that leader lives, however long it has
+    /// been caught up since; the leader's own heartbeat names it. Without this
+    /// such a replica could not take over when that leader dies.
+    fn named_in_sync(&self, entry: &PartitionEntry) -> bool {
         entry
             .assignment
             .isr
@@ -5143,10 +5147,17 @@ impl ReplicationManager {
                 .is_some_and(|isr| isr.iter().any(|n| n == &self.local_node_id))
     }
 
-    /// The in-sync set an election of `entry` is judged against: the row's,
-    /// with the members the leader last reported added.
+    /// The in-sync set an election of `entry` prefers among equal logs: the
+    /// row's, with the members the leader last reported added, and this node,
+    /// which may always stand. Left out, it would be the one copy that may not
+    /// while its longer log keeps every other from winning: a replica that
+    /// caught up after the row was written, acknowledged a write and then
+    /// restarted has no leader's report that names it.
     fn isr_for_election(&self, entry: &PartitionEntry) -> Vec<String> {
         let mut isr = entry.assignment.isr.clone();
+        if !isr.contains(&self.local_node_id) {
+            isr.push(self.local_node_id.clone());
+        }
         if let Some(reported) = entry.follower.as_ref().and_then(|f| f.leader_isr()) {
             for node in reported {
                 if !isr.contains(&node) && entry.assignment.replicas.contains(&node) {

@@ -590,6 +590,73 @@ async fn an_agreement_is_taken_back_only_when_the_change_can_no_longer_be_decide
     assert_eq!(vote.promised_epoch, Some(change.epoch() + 1000));
 }
 
+/// Lets every row `fx` proposes be acknowledged by `by`.
+fn acknowledged_by(fx: &Fixture, by: &[&str]) {
+    for raw in 1..=u8::MAX {
+        fx.ledger
+            .set_acked(OperationId::from_hash([raw; 32]), names(by));
+    }
+}
+
+/// Round 5, blocker 1. {A,B} grew to {A,B,C}; its row names A and B in sync. C
+/// caught up and acknowledged a write with A, but has not heard that it is
+/// committed, and A is gone. B, a record shorter, stands first: C's log
+/// outranks it, whatever set B knows, so it does not win and C is not cut
+/// back. C restarted, so no leader's report names it in sync either; it stands
+/// all the same and is elected with the record.
+#[tokio::test]
+async fn a_copy_outside_the_known_in_sync_set_is_neither_outvoted_nor_kept_from_standing() {
+    let mut base = row_of(&["A", "B", "C"]);
+    base.isr = names(&["A", "B"]);
+    let (b, c) = (copy("B", &base).await, copy("C", &base).await);
+    c.follower_factory
+        .local_leo
+        .store(LOG_END + 1, Ordering::SeqCst);
+    // What C knows of the committed offset is a write behind.
+    c.follower_factory.local_hw.store(LOG_END, Ordering::SeqCst);
+    c.follower_factory.caught_up.store(false, Ordering::SeqCst);
+    connect(&[&b, &c]);
+    acknowledged_by(&b, &["C"]);
+    acknowledged_by(&c, &["B"]);
+
+    b.manager.run_election(orders()).await;
+    assert_eq!(role(&b), LocalRole::Follower);
+    assert_eq!(b.assignments.stored(&orders()), Some(base.clone()));
+    assert!(matches!(
+        &b.manager.registry.get(&orders()).unwrap().promotion,
+        PromotionState::Abandoned { reason: AbandonReason::Outranked { by } } if by == "C"
+    ));
+
+    tick_until(&c, "C leads", || role(&c) == LocalRole::Leader).await;
+    let row = c.assignments.stored(&orders()).expect("row");
+    assert_eq!(row.leader_node_id, "C");
+    // B, outvoted, gives up nothing it was told is safe.
+    assert!(row.isr.contains(&"C".to_string()), "{row:?}");
+}
+
+/// Two copies, where one alone may take over: the one no in-sync set names
+/// does so only when the other answered. Without an answer the other may hold
+/// more; with one, the longer log wins and keeps the shorter from winning.
+#[tokio::test]
+async fn a_lone_copy_no_in_sync_set_names_takes_over_only_with_the_others_answer() {
+    let mut base = row_of(&["A", "B"]);
+    base.isr = names(&["A"]);
+    let b = copy("B", &base).await;
+    b.follower_factory
+        .local_leo
+        .store(LOG_END + 1, Ordering::SeqCst);
+    b.manager.run_election(orders()).await;
+    assert_eq!(role(&b), LocalRole::Follower, "A did not answer");
+    assert_eq!(b.assignments.stored(&orders()), Some(base.clone()));
+
+    let a = copy("A", &base).await;
+    a.manager.abdicate(&orders(), |_| true).expect("A led");
+    connect(&[&a, &b]);
+    a.manager.run_election(orders()).await;
+    assert_eq!(role(&a), LocalRole::Follower, "B holds a record more");
+    tick_until(&b, "B leads", || role(&b) == LocalRole::Leader).await;
+}
+
 /// An agreement that could not be stored does not count, but the write may
 /// have landed: the copy keeps to it, and the change goes through once the
 /// disk works again.

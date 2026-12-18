@@ -25,9 +25,17 @@
 //   K-M2-3: a follower cannot see another follower's `leo` (it only talks
 //           to the leader), so a candidate queries the other replicas
 //           directly (`ReplLeoQuery`/`ReplLeoReply`, 300 ms timeout) before
-//           proposing. Only a node in the LAST assignment's ISR may become
-//           a candidate; ties break on the lowest `node_id` (mirrors
-//           `sync/core_baseline.rs::decide_roles`'s tie-break pattern).
+//           proposing. The last log wins; ties break on the lowest
+//           `node_id` (mirrors `sync/core_baseline.rs::decide_roles`'s
+//           tie-break pattern).
+//
+// The in-sync set never decides who may win, only which of two equal logs is
+// preferred (`choose_candidate`). It is a snapshot of one leader's view: the
+// row names the set as it was when the row was written, and a copy that has
+// since caught up and acknowledged a write may be in no set this candidate
+// knows. What such a copy holds is in its log, so a candidate never wins over
+// a counted log that ranks above its own (`AbandonReason::Outranked`), and the
+// node holding that log may always stand itself.
 //
 // Split-brain safety (M2-R2, PLAN-M2 §4.2) does NOT depend on any of the
 // above being followed correctly - it comes entirely from
@@ -239,10 +247,13 @@ impl LogPosition {
 }
 
 /// K-M2-3: picks the promotion candidate from `logs` (one entry per replica
-/// that answered a `LeoQuery`), restricted to members of `isr` (the last
-/// assignment's ISR - a replica outside it may be badly behind and must
-/// never win). The most up-to-date log wins (`LogPosition::rank`: epoch,
+/// that answered a `LeoQuery`) among the members of `isr`, the in-sync set the
+/// candidate knows. The most up-to-date log wins (`LogPosition::rank`: epoch,
 /// then `leo`); ties break on the lowest `node_id`.
+///
+/// This is a preference, not the safety rule: a replica missing from `isr` may
+/// hold acknowledged records this candidate lacks, so the caller refuses a win
+/// over any log that ranks higher, in `isr` or not (`PromotionState::step`).
 ///
 /// `self_id` is the deterministic fallback when `logs` carries no entries
 /// at all (nobody answered, or the ISR is just `[self]` and there was
@@ -318,20 +329,22 @@ pub enum LocalRole {
 /// Gate before a follower spends a `LEO_QUERY_TIMEOUT` round trip on an
 /// election it cannot win or should not attempt: only a `Follower` (a
 /// `Leader` has nothing to promote itself to; a `NotReplica` node has no
-/// business electing itself) whose lease has actually expired AND who is a
-/// member of the last known ISR (K-M2-3 - an out-of-ISR follower would
-/// immediately lose `choose_candidate` anyway) should start one.
-pub fn should_start_election(lease_expired: bool, in_isr: bool, role: LocalRole) -> bool {
-    role == LocalRole::Follower && lease_expired && in_isr
+/// business electing itself) whose lease has actually expired should start
+/// one. Not only a member of the last known ISR: the one copy of an
+/// acknowledged write may sit on a replica no row and no leader's report names
+/// as in sync, and nobody else may then win (`AbandonReason::Outranked`).
+pub fn should_start_election(lease_expired: bool, role: LocalRole) -> bool {
+    role == LocalRole::Follower && lease_expired
 }
 
 /// Why a promotion attempt stopped without reaching `Promoted`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbandonReason {
     /// Defensive: `step` was driven with a `LeaseExpired` event whose `isr`
-    /// does not contain `self_id` - should never happen if the caller
-    /// already applied `should_start_election`, but the state machine
-    /// checks it anyway rather than trusting the caller silently.
+    /// does not contain `self_id` - never happens as long as the caller
+    /// counts itself in (`ReplicationManager::isr_for_election`), but the
+    /// state machine checks it anyway rather than trusting the caller
+    /// silently.
     NotInIsr,
     /// `choose_candidate` picked a different node - this attempt stops so
     /// the winner's own election (or, if it never proposes, the next lease
@@ -351,10 +364,12 @@ pub enum AbandonReason {
     /// intersects every majority that acknowledged a write, so only then
     /// does winning the comparison mean holding every committed record.
     TooFewReplies { answered: usize, required: usize },
-    /// A replier that will not stand - a leader, a log awaiting
-    /// reconciliation - ranks at least as high as this candidate, or has
-    /// records committed past its `leo`. Winning would cut committed records
-    /// out of that replier; it steps down and stands itself instead
+    /// A replier's log ranks above this candidate's, whether or not the
+    /// in-sync set this candidate knows names it; or one that will not stand -
+    /// a leader, a log awaiting reconciliation - ranks at least as high; or
+    /// one has records committed past this candidate's `leo`. Winning would
+    /// cut records out of that replier that a client may have been told are
+    /// safe. It stands itself instead, a leader once it steps down
     /// (`manager.rs`'s quorum-lease step-down).
     Outranked { by: String },
     /// A replier had already promised a newer term than this candidacy's
@@ -740,8 +755,14 @@ impl PromotionState {
                     .cloned()
                     .collect();
                 candidates.push((self_id.clone(), own));
+                // Any counted log that ranks higher, in the in-sync set this
+                // node knows or not: a copy that caught up after that set was
+                // written may be the only counted one holding a write its
+                // leader acknowledged through it.
                 let outranking = leos.iter().find(|(id, log)| {
-                    (ineligible.contains(id) && log.rank() >= own.rank()) || log.committed > own.leo
+                    log.rank() > own.rank()
+                        || (ineligible.contains(id) && log.rank() == own.rank())
+                        || log.committed > own.leo
                 });
                 match choose_candidate(&isr, &candidates, &self_id) {
                     Some(winner) if winner == self_id && outranking.is_some() => (
@@ -1186,5 +1207,68 @@ mod tests {
                 reason: AbandonReason::Outranked { ref by }
             } if by == "l"
         ));
+    }
+
+    /// What one candidacy of `f1`, holding `own`, ends in when `f2` answers
+    /// with `other`. The in-sync set `f1` knows does not name `f2`.
+    fn against_a_copy_outside_the_isr(
+        own: LogPosition,
+        other: LogPosition,
+        can_stand: bool,
+    ) -> PromotionState {
+        let t0 = Instant::now();
+        let mut event = lease_expired(&["f1", "l"], &["l", "f1", "f2"], "f1", 5, 0, 0, t0);
+        if let PromotionEvent::LeaseExpired { own: held, .. } = &mut event {
+            *held = own;
+        }
+        let (state, _) = PromotionState::Idle.step(event);
+        let (state, _) = state.step(PromotionEvent::LeoReply {
+            node_id: s("f2"),
+            log: other,
+            in_isr: false,
+            can_stand,
+            promised: None,
+            promises: true,
+            withheld: false,
+        });
+        let (state, _) = state.step(PromotionEvent::Timeout {
+            now: t0 + LEO_QUERY_TIMEOUT,
+            now_ms: 1,
+        });
+        state
+    }
+
+    /// A counted log that ranks above the candidate's stops it although the
+    /// candidate's in-sync set does not name its holder: that set is as old as
+    /// the row, and the holder may have acknowledged a write since. Equal and
+    /// shorter logs do not stop it, so one of the two can always win.
+    #[test]
+    fn a_candidate_never_wins_over_a_longer_log_outside_the_isr_it_knows() {
+        let outranked = |state| {
+            matches!(
+                state,
+                PromotionState::Abandoned {
+                    reason: AbandonReason::Outranked { by }
+                } if by == "f2"
+            )
+        };
+        let wins = |state| matches!(state, PromotionState::Proposing { .. });
+        let own = log(5, 10, 10);
+        for can_stand in [true, false] {
+            for longer in [log(5, 11, 10), log(6, 3, 3)] {
+                assert!(
+                    outranked(against_a_copy_outside_the_isr(own, longer, can_stand)),
+                    "{longer:?}, can_stand={can_stand}"
+                );
+            }
+            for shorter in [log(5, 9, 9), log(4, 30, 9)] {
+                assert!(
+                    wins(against_a_copy_outside_the_isr(own, shorter, can_stand)),
+                    "{shorter:?}, can_stand={can_stand}"
+                );
+            }
+        }
+        assert!(wins(against_a_copy_outside_the_isr(own, own, true)));
+        assert!(outranked(against_a_copy_outside_the_isr(own, own, false)));
     }
 }
