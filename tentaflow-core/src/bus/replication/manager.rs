@@ -45,7 +45,7 @@
 // when `LeaderHandleFactory::spawn` is called with the now-current
 // assignment.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -1154,6 +1154,10 @@ pub struct ReplicationManager {
     /// made here never start from the same row and hand one slot to two
     /// nodes.
     reconfiguring: parking_lot::Mutex<()>,
+    /// The partitions whose sets this node has begun to leave, until it may go
+    /// (`leave_all`). A second try looks at all of them again: the copies of one
+    /// it was taken out of may still not know that.
+    leaving: parking_lot::Mutex<BTreeSet<PartitionKey>>,
     /// Runtime the forwarding round trips are spawned onto: `forward_publish`
     /// is called from blocking threads, never from a worker. `None` when the
     /// manager was built outside a runtime, which turns forwarding off.
@@ -1461,6 +1465,7 @@ impl ReplicationManager {
             isr_shrink_total: AtomicU64::new(0),
             leadership_seq: AtomicU64::new(0),
             reconfiguring: parking_lot::Mutex::new(()),
+            leaving: parking_lot::Mutex::new(BTreeSet::new()),
             runtime: tokio::runtime::Handle::try_current().ok(),
             forward_handler: parking_lot::RwLock::new(None),
             peers: DashMap::new(),

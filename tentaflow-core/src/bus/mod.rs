@@ -3393,8 +3393,9 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// on without it only once the set itself agreed to that
     /// (`bus::replication::set_change`); where it cannot agree within `budget`
     /// the copy stays in it and `Departure::kept` says why. Blocking. An error
-    /// means a set is in the middle of a change this node agreed to and is
-    /// needed for: it must not go now.
+    /// means a set is in the middle of a change this node is needed for, or the
+    /// copies it leaves have not received the outcome of one: it must not go
+    /// now.
     fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError>;
     /// Admin-triggered leader transfer of one partition; returns the new
     /// leader epoch. It runs on the CURRENT leader, to which a request that

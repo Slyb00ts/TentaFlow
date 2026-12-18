@@ -213,6 +213,71 @@ async fn a_node_needed_to_finish_a_change_is_told_not_to_go() {
     );
 }
 
+/// B agreed to go on without C and has not received the row: should A fail
+/// now, B would wait for it, and C would be out of its reach. C goes once B
+/// runs the row.
+#[tokio::test]
+async fn a_node_goes_only_when_the_copies_that_stay_run_the_row_without_it() {
+    let base = row_of(&["A", "B", "C"]);
+    let (a, b) = (copy("A", &base).await, copy("B", &base).await);
+    let c = copy("C", &base).await;
+    connect(&[&a, &b, &c]);
+    let ledger = share_rows(&[&a, &c]);
+
+    let refused = leave(&c, Duration::from_secs(1))
+        .await
+        .expect_err("B does not know the row");
+
+    assert!(
+        matches!(
+            refused,
+            ReplError::ReplicaAddUnconfirmed { partition: 0, .. }
+        ),
+        "{refused:?}"
+    );
+    let row = c.assignments.stored(&orders()).expect("the row without C");
+    assert_eq!(row.replicas, names(&["A", "B"]));
+    assert_eq!(left_below(&b), Some(row.leader_epoch), "B waits for it");
+
+    drop(ledger);
+    let _ledger = share_rows(&[&a, &b, &c]);
+    let departure = leave(&c, Duration::from_secs(10)).await.expect("C leaves");
+    assert_eq!((departure.left, departure.kept.len()), (1, 0));
+    assert_eq!(left_below(&b), None);
+}
+
+/// C finished a change that A asked for before it went down, and B, which
+/// agreed to it, has not received the row. C cannot be taken out without A, but
+/// it does not go before B has that row either.
+#[tokio::test]
+async fn a_node_does_not_go_with_a_row_the_others_wait_for() {
+    let base = row_of(&["A", "B", "C"]);
+    let (b, c) = (copy("B", &base).await, copy("C", &base).await);
+    connect(&[&b, &c]);
+    let change = change_of(&base, "D");
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    c.assignments.seed(change.row.clone());
+    c.manager.apply_assignment(change.row.clone()).await;
+
+    let refused = leave(&c, Duration::from_millis(600))
+        .await
+        .expect_err("B waits for the row");
+    assert!(
+        matches!(
+            refused,
+            ReplError::ReplicaAddUnconfirmed { partition: 0, .. }
+        ),
+        "{refused:?}"
+    );
+
+    b.assignments.seed(change.row.clone());
+    b.manager.apply_assignment(change.row).await;
+    let departure = leave(&c, Duration::from_millis(600))
+        .await
+        .expect("nothing is needed of C any more");
+    assert_eq!((departure.left, departure.kept.len()), (0, 1));
+}
+
 /// A node asks for itself only, and only in the environment of the leader. The
 /// only copy of a partition is not asked about at all.
 #[tokio::test]

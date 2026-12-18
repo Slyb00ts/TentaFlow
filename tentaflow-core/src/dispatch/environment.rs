@@ -131,8 +131,8 @@ const AUDITED_KEPT_COPIES: usize = 50;
 /// copy missing, the console shows that copy as behind or its node as down, and
 /// the audit row says why. The switch is not held up for it. It is refused,
 /// with nothing switched, only while this node is needed to finish a change of
-/// a set it has agreed to: gone, it could leave that partition without a
-/// leader.
+/// a set it has agreed to, or the copies it leaves have not received the new
+/// set yet: gone, it could leave that partition without a leader.
 ///
 /// One audit row per instance, not per partition (PLAN-M2 §1b pt.4): the
 /// leaders audit each copy they take out. `None` (no coordinator: every

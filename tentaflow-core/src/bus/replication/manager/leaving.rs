@@ -11,10 +11,15 @@
 // (`../set_change.rs`). Where that cannot be had the copy stays in the set: the
 // partition then runs with one copy missing, and no write depends on a set
 // nobody agreed to.
+//
+// Nor does it go with a row the copies it leaves still wait for. Any copy that
+// agreed to a change may be the one that publishes its row, this one too, and
+// the ledger brings nothing from here to them after the switch.
 
 use super::*;
 use crate::bus::replication::frames::RemoveCopy;
 use crate::bus::KeptCopy;
+use futures::future::BoxFuture;
 
 /// How often the partitions that still count this node are gone over.
 const LEAVE_RETRY: Duration = Duration::from_millis(250);
@@ -28,6 +33,12 @@ const LEAVE_PATIENCE: Duration = Duration::from_secs(8);
 /// that stay to catch up, their answers, and the agreement.
 const REMOVE_COPY_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// The least time the copies this node leaves get to receive the rows it knows.
+const ROWS_KNOWN_PATIENCE: Duration = Duration::from_secs(4);
+
+/// For how many partitions at once they are asked about that.
+const ROWS_ASKED_AT_ONCE: usize = 64;
+
 /// What one look at a partition this node is leaving came to.
 enum Step {
     /// The set goes on without this node, or the partition is gone.
@@ -40,19 +51,25 @@ enum Step {
 
 impl ReplicationManager {
     /// Takes this node's copies out of every set that has another one, for at
-    /// most `budget`. Blocking. An error means that a set is still being
-    /// changed and this node has agreed to that: it is needed to finish it, so
-    /// it must not go away now.
+    /// most `budget`, and sees that the copies it leaves know of it. Blocking.
+    /// An error means that a set is still being changed and needs this node for
+    /// it, because it agreed to the change or because it alone has the row: it
+    /// must not go away now.
     pub(super) fn leave_all(&self, budget: Duration) -> Result<Departure, ReplError> {
         let deadline = Instant::now() + budget;
-        let mut staying: BTreeMap<PartitionKey, String> = self
-            .registry
+        let mut leaving = seam::lock(&self.leaving);
+        leaving.extend(
+            self.registry
+                .iter()
+                .filter(|entry| {
+                    let replicas = &entry.assignment.replicas;
+                    replicas.len() > 1 && replicas.contains(&self.local_node_id)
+                })
+                .map(|entry| entry.key().clone()),
+        );
+        let mut staying: BTreeMap<PartitionKey, String> = leaving
             .iter()
-            .filter(|entry| {
-                let replicas = &entry.assignment.replicas;
-                replicas.len() > 1 && replicas.contains(&self.local_node_id)
-            })
-            .map(|entry| (entry.key().clone(), "there was no time left".to_string()))
+            .map(|key| (key.clone(), "there was no time left".to_string()))
             .collect();
         let all = staying.len();
         let mut moved_at = Instant::now();
@@ -83,12 +100,11 @@ impl ReplicationManager {
             }
             seam::sleep(LEAVE_RETRY);
         }
-        if let Some(key) = staying.keys().find(|key| self.agreed_to_leave(key)) {
-            return Err(ReplError::ReplicaAddUnconfirmed {
-                topic: key.1.clone(),
-                partition: key.2,
-            });
+        let until = deadline.max(Instant::now() + ROWS_KNOWN_PATIENCE);
+        if let Some((_, topic, partition)) = self.needed_for(leaving.clone(), until)? {
+            return Err(ReplError::ReplicaAddUnconfirmed { topic, partition });
         }
+        leaving.clear();
         let left = (all - staying.len()) as u32;
         let kept: Vec<KeptCopy> = staying
             .into_iter()
@@ -115,6 +131,75 @@ impl ReplicationManager {
         self.registry
             .get(key)
             .is_some_and(|entry| entry.left_below().is_some())
+    }
+
+    /// Waits until no change of the sets of `keys` needs this node: none it
+    /// agreed to is open, and the copies it leaves know the newest row it has.
+    /// Returns a partition that still needs it at `until`.
+    fn needed_for(
+        &self,
+        mut keys: BTreeSet<PartitionKey>,
+        until: Instant,
+    ) -> Result<Option<PartitionKey>, ReplError> {
+        let manager = self
+            .me
+            .upgrade()
+            .ok_or_else(|| ReplError::Internal("replication is stopping".to_string()))?;
+        loop {
+            let ask = |key: PartitionKey| -> Option<BoxFuture<'static, Option<PartitionKey>>> {
+                let row = self.current_row(&key)?;
+                let manager = Arc::clone(&manager);
+                Some(Box::pin(async move {
+                    let known = manager.copies_know(&key, &row).await;
+                    (!known || manager.agreed_to_leave(&key)).then_some(key)
+                }))
+            };
+            let asked: Vec<_> = keys.into_iter().filter_map(ask).collect();
+            let answers = futures::stream::iter(asked).buffered(ROWS_ASKED_AT_ONCE);
+            keys = self
+                .wait_for(answers.collect::<Vec<_>>())?
+                .into_iter()
+                .flatten()
+                .collect();
+            if keys.is_empty() || Instant::now() >= until {
+                return Ok(keys.pop_first());
+            }
+            seam::sleep(LEAVE_RETRY);
+        }
+    }
+
+    /// Whether the other copies of `row` can do without this node telling them
+    /// of it. Taken out of the set, this node hears from a majority of them
+    /// that they run the row or a later one: whichever of them go on, one knows
+    /// it. Still in the set, it goes although they are down, and waits only for
+    /// a copy that answers from an earlier row.
+    async fn copies_know(&self, key: &PartitionKey, row: &PartitionAssignment) -> bool {
+        let others: Vec<&String> = row
+            .replicas
+            .iter()
+            .filter(|node| **node != self.local_node_id)
+            .collect();
+        if others.is_empty() {
+            return true;
+        }
+        let enough = election::min_isr_required(others.len());
+        let mut asked: FuturesUnordered<_> = others
+            .iter()
+            .map(|peer| self.send_probe(key, peer))
+            .collect();
+        let (mut know, mut behind) = (0, false);
+        while let Some(reply) = asked.next().await {
+            // Epoch 0: the node serves no copy of the partition.
+            match reply.map_or(0, |reply| reply.leader_epoch) {
+                0 => {}
+                epoch if epoch < row.leader_epoch => behind = true,
+                _ => know += 1,
+            }
+            if know >= enough {
+                return true;
+            }
+        }
+        !behind && row.replicas.contains(&self.local_node_id)
     }
 
     fn leave_step(&self, key: &PartitionKey, deadline: Instant) -> Step {

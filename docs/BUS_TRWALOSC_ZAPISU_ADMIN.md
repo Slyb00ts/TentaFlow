@@ -217,7 +217,8 @@ Nody różnych środowisk nie wymieniają ze sobą danych TentaBus. Node, który
 Zanim zmieni środowisko, node przez najwyżej 20 s:
 
 1. przekazuje partycje, które prowadzi, kopii zgodnej z nim (ISR);
-2. prosi node prowadzący każdej partycji, żeby usunął jego kopię z zestawu.
+2. prosi node prowadzący każdej partycji, żeby usunął jego kopię z zestawu;
+3. czeka, aż pozostałe kopie pracują już na nowym zestawie (na to ma co najmniej 4 s, więc całość trwa najwyżej około 25 s).
 
 Usunięcie kopii idzie tą samą drogą co dodanie: zgadza się na nie większość dotychczasowych kopii razem z liderem, a nowy zestaw zaczyna działać dopiero potem. Dodatkowo większość kopii, które **zostają**, musi mieć cały log: 1 z 1, 2 z 2, 2 z 3. Dzięki temu żaden potwierdzony zapis nie zależy od kopii, która odeszła.
 
@@ -235,7 +236,12 @@ Gdy zgody nie da się uzyskać (kopie nie odpowiadają, żadna inna nie jest zgo
 
 ### Kiedy zmiana środowiska jest odrzucana
 
-Tylko gdy node zgodził się już na zmianę zestawu kopii, a nowy przydział jeszcze nie przyszedł. Bez niego pozostałe kopie mogłyby nie dokończyć tej zmiany. Komunikat: „the environment was not changed, because the copies of a bus partition are still being changed ...; try again in a minute”. Nic się wtedy nie zmienia; ponów po minucie.
+Tylko gdy pozostałe kopie mogłyby bez tego noda nie dokończyć zmiany zestawu i zostać bez noda prowadzącego:
+
+- node zgodził się już na zmianę zestawu kopii, a nowy przydział jeszcze nie przyszedł;
+- nowy przydział zna już ten node, a pozostałe kopie jeszcze go nie dostały.
+
+Komunikat: „the environment was not changed, because the copies of a bus partition are still being changed ...; try again in a minute”. Nic się wtedy nie zmienia; ponów po minucie.
 
 ### Przed zmianą
 
