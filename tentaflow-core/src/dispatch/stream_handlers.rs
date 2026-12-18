@@ -52,6 +52,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     prefill_tps: 0.0,
                     decode_tps: 0.0,
                     total_ms: 0,
+                    documents: Vec::new(),
                 })),
             );
             return;
@@ -60,6 +61,9 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
 
     let router = ctx.state.router.clone();
     tokio::spawn(async move {
+        // Documents the answer creates are found by conversation and time, so
+        // the clock is read before anything can create one.
+        let started = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
         // Diagnostic anchor: what the dashboard ACTUALLY sent. The chat screen
         // always sends the Default Chat flow_id and an EMPTY model_id, so
         // flow_id=None here means the request did not come from it - every
@@ -181,6 +185,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                         prefill_tps: 0.0,
                         decode_tps: 0.0,
                         total_ms: 0,
+                        documents: Vec::new(),
                     })),
                 );
                 return;
@@ -289,6 +294,17 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         }
 
         let perf = perf.unwrap_or_default();
+        let documents = match (&ctx.session, stream_req.session_id.as_deref()) {
+            (SessionAuth::UserSession { user_id, .. }, Some(session_id)) => {
+                super::documents::session_documents(
+                    &ctx.state.db,
+                    &super::handlers::user_id_to_uuid(user_id),
+                    session_id,
+                    &started,
+                )
+            }
+            _ => Vec::new(),
+        };
         let _ = push_end_async(
             &sub,
             Some(MessageBody::ChatStreamEndBody(ChatStreamEnd {
@@ -305,6 +321,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                 prefill_tps: perf.prefill_tps,
                 decode_tps: perf.decode_tps,
                 total_ms: perf.total_ms,
+                documents,
             })),
         )
         .await;

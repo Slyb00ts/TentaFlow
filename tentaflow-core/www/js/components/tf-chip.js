@@ -10,7 +10,7 @@
 //       setAttribute), `removable` adds a × button emitting a `remove` event,
 //       and a child with slot="lead" (e.g. avatar) is kept before the label.
 //       `variant="tag"` + `tone` + `size` renders a static tag (.tf-tag--*
-//       classes) instead of the status pill.
+//       classes) instead of the status pill; `icon` works there too.
 //       `icon="<sprite-id>"` puts a 12px leading glyph before the label and
 //       `mono` switches the chip to the monospace face with normal casing -
 //       the pair used for machine-readable context (branch name, mode, profile)
@@ -110,6 +110,13 @@ class TfChip extends HTMLElement {
       if (TAG_TONES.has(tone)) cls.push(`tf-tag--tone-${tone}`);
       if (TAG_SIZES.has(size)) cls.push(`tf-tag--size-${size}`);
       span.className = cls.join(' ');
+      const tagIcon = safeIconName(this.getAttribute('icon'));
+      if (tagIcon) {
+        const tmp = document.createElement('span');
+        tmp.innerHTML =
+          `<svg class="tf-chip-icon" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${tagIcon}"/></svg>`;
+        span.appendChild(tmp.firstChild);
+      }
       span.appendChild(document.createTextNode(label));
       this.removeAttribute('role');
       this.removeAttribute('tabindex');

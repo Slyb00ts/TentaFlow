@@ -362,6 +362,7 @@ function columnsHtml() {
 
 function activeToggle(rule) {
   const toggle = document.createElement('tf-toggle');
+  toggle.setAttribute('size', 'sm');
   toggle.toggleAttribute('checked', !!rule.isActive);
   toggle.setAttribute('aria-label', T('col_active'));
   toggle.addEventListener('click', (e) => e.stopPropagation());

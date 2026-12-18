@@ -39,6 +39,7 @@ import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
 import RulesScreen from '/js/modules/rules.js';
+import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
 import AccessKeysScreen from '/js/modules/access-keys.js';
 import SettingsScreen from '/js/modules/settings.js';
@@ -134,6 +135,7 @@ const ADMIN_NAV = [
       { id: 'flows', labelKey: 'nav.flows', icon: 'flow', userVisible: true },
       { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
+      { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
     ],
   },
   {
@@ -717,6 +719,7 @@ async function renderApp() {
   Router.register('roles-catalog', RolesCatalogScreen);
   Router.register('org-structure', OrgStructureScreen);
   Router.register('rules', RulesScreen);
+  Router.register('documents', DocumentsScreen);
   Router.register('settings', SettingsScreen);
   Router.register('audit', AuditScreen);
   Router.register('events', EventsScreen);

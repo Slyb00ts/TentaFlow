@@ -75,6 +75,14 @@ pub enum CoreToolName {
     /// spawns the run, so a model can never complete another activity. The
     /// first report wins; a second is a tool error.
     TaskComplete,
+    /// `core.document_purposes()` - the document purposes the run's user may
+    /// generate with: name, formats and the purpose's writing instructions.
+    DocumentPurposes,
+    /// `core.document_create(purpose, format, spec, file_name?)` - renders a
+    /// DOCX/PPTX/XLSX/PDF from a format-neutral spec with the organization's
+    /// template and brand kit. Async (rendering runs off the worker); the
+    /// purpose filter is checked as the run's user on every call.
+    DocumentCreate,
 
     // --- Code Studio (§10). The complete verb set of a coding agent: every
     // one of these binds its session server-side through
@@ -151,6 +159,8 @@ impl CoreToolName {
             CoreToolName::KnowledgeDigest => "core.knowledge_digest",
             CoreToolName::CaseSave => "core.project_case_save",
             CoreToolName::TaskComplete => "core.task_complete",
+            CoreToolName::DocumentPurposes => "core.document_purposes",
+            CoreToolName::DocumentCreate => "core.document_create",
             CoreToolName::FsRead => "core.fs_read",
             CoreToolName::FsList => "core.fs_list",
             CoreToolName::FsGlob => "core.fs_glob",
@@ -234,6 +244,12 @@ impl CoreToolName {
         matches!(self, CoreToolName::CaseSave)
     }
 
+    /// True for the document builtins, served by their own async arm in
+    /// tool_exec (purpose filter per user, rendering on a blocking thread).
+    pub fn is_document(self) -> bool {
+        matches!(self, CoreToolName::DocumentPurposes | CoreToolName::DocumentCreate)
+    }
+
     /// True for `core.task_complete` - the process-activity sink. It is offered
     /// only to a run that carries the server-minted binding, never through an
     /// allow-list, so it is also kept out of the editor's pickable catalog.
@@ -302,6 +318,8 @@ impl CoreToolName {
             CoreToolName::KnowledgeDigest,
             CoreToolName::CaseSave,
             CoreToolName::TaskComplete,
+            CoreToolName::DocumentPurposes,
+            CoreToolName::DocumentCreate,
             CoreToolName::FsRead,
             CoreToolName::FsList,
             CoreToolName::FsGlob,
@@ -1276,6 +1294,66 @@ impl CoreToolName {
                         "note": {"type": "string", "description": "Why, when blocking or reopening."}
                     },
                     "required": ["ordinal", "status"]
+                }),
+            },
+            CoreToolName::DocumentPurposes => LlmToolSpec {
+                name: self.public_name().to_string(),
+                description: "List the document purposes you may create files for (report, \
+                              presentation, minutes, ...): id, name, the formats each one \
+                              produces and its writing instructions. Call it before \
+                              core.document_create when you do not know which purpose fits."
+                    .to_string(),
+                parameters: serde_json::json!({"type": "object", "properties": {}}),
+            },
+            CoreToolName::DocumentCreate => LlmToolSpec {
+                name: self.public_name().to_string(),
+                description: "Create a Word (docx), PowerPoint (pptx), Excel (xlsx) or PDF file \
+                              and hand it to the user. Write the whole document as Markdown in \
+                              `content`; the organization's template and brand decide fonts, \
+                              colours and layout, so never describe styling. Use: `## ` \
+                              sections, paragraphs, `- ` lists, `> ` quotes and pipe tables \
+                              (| Region | Sprzedaż |); a last table row starting with Razem gets \
+                              the sums computed. A chart is a fenced block:\n\
+                              ```chart bar\ntitle: Sprzedaż\ncategories: Północ; Południe\n\
+                              Sprzedaż: 120000; 95000\n```\n(bar, line, pie or stacked; one \
+                              `Series: values` line per series). KPIs: a ```kpi block with \
+                              `Label: value | note` lines. pptx: every `## ` section is one \
+                              slide - keep it to a few points, one table or one chart; a \
+                              section with two `### ` parts becomes two columns. xlsx: every \
+                              table becomes a sheet named after the heading above it. Follow \
+                              the purpose's instructions from core.document_purposes. A \
+                              [TOOL_ERROR] names each problem and where it is: fix exactly \
+                              those and call again. On success tell the user briefly what the \
+                              file contains; the file itself is shown to them, do not paste it."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "purpose": {
+                            "type": "string",
+                            "description": "Purpose id or name from core.document_purposes \
+                                            (e.g. doc-purpose-report)."
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": ["docx", "pptx", "xlsx", "pdf"]
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "Document title (the cover or title slide)."
+                        },
+                        "subtitle": {"type": "string"},
+                        "content": {
+                            "type": "string",
+                            "description": "The document in Markdown, without the title."
+                        },
+                        "file_name": {
+                            "type": "string",
+                            "description": "Optional file name without a path; the title is \
+                                            used when omitted."
+                        }
+                    },
+                    "required": ["purpose", "format", "title", "content"]
                 }),
             },
             CoreToolName::TaskList => LlmToolSpec {

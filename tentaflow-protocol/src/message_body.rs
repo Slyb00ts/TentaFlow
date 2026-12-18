@@ -816,6 +816,9 @@ pub struct ChatStreamEnd {
     pub decode_tps: f32,
     #[serde(default)]
     pub total_ms: u32,
+    /// Files the answer created (`core.document_create`), shown under it.
+    #[serde(default)]
+    pub documents: Vec<crate::documents::GeneratedDocument>,
 }
 
 // =============================================================================
@@ -8396,6 +8399,9 @@ pub enum MessageBody {
 
     // ---- Rules screen: STT corrections, TTS reading rules, PII masking ----
     RulesBody(crate::text_rules::RulesPayload),
+
+    // ---- Document generation: purposes, templates, brand kit, history ----
+    DocumentsBody(crate::documents::DocumentsPayload),
 
     // ---- Models (R-ONE + W-ACTION) ----
     ModelDetailRequest {
