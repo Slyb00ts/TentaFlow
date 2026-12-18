@@ -131,7 +131,7 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
 
 /// Replaces `final_path` in `dir` with `bytes`, durable once this returns: a
 /// crash leaves either the old content or the new, never a mix.
-fn replace_file(dir: &Path, tmp: &Path, final_path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace_file(dir: &Path, tmp: &Path, final_path: &Path, bytes: &[u8]) -> Result<()> {
     {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
