@@ -75,7 +75,15 @@ pub(crate) fn s3err(e: Error) -> S3Error {
             e.set_status_code(http::StatusCode::FORBIDDEN);
             return e;
         }
-        Error::NodeUnavailable(m) => (C::ServiceUnavailable, Some(m)),
+        // The text names a node of the instance: for the log only.
+        Error::NodeUnavailable(m) => {
+            tracing::warn!("s3: {m}");
+            (C::ServiceUnavailable, None)
+        }
+        Error::Busy(m) => {
+            tracing::warn!("s3: {m}");
+            (C::SlowDown, None)
+        }
         Error::OperationAborted(m) => (C::OperationAborted, Some(m)),
         Error::WritesPaused => (
             C::SlowDown,

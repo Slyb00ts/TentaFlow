@@ -47,6 +47,40 @@ pub(crate) struct SlotData {
     pub session_issued: Option<String>,
 }
 
+/// A request whose bucket another node keeps, with no answer from there. It
+/// runs here through the signature check only, with its body left out, and
+/// never reaches an operation ([`PlatformAccess`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unserved {
+    /// The node cannot be reached, or gave no answer.
+    Unavailable,
+    /// Too many requests of this client are in flight there, or the node
+    /// has no room for one more.
+    SlowDown,
+}
+
+impl Unserved {
+    pub(crate) fn of(e: &Error) -> Self {
+        match e {
+            Error::WritesPaused | Error::Busy(_) => Self::SlowDown,
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn answer(self) -> s3s::S3Error {
+        match self {
+            Self::Unavailable => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::ServiceUnavailable,
+                "The bucket cannot be reached now; please retry.",
+            ),
+            Self::SlowDown => s3s::S3Error::with_message(
+                s3s::S3ErrorCode::SlowDown,
+                "Too many requests in flight; please retry.",
+            ),
+        }
+    }
+}
+
 impl AccessSlot {
     pub(crate) fn set_session(
         &self,
@@ -384,6 +418,7 @@ impl S3Access for PlatformAccess {
             .get::<ConnInfo>()
             .copied()
             .unwrap_or_default();
+        let unserved = cx.extensions_mut().get::<Unserved>().copied();
         let query = cx.uri().query().map(str::to_string);
         let facts = request_facts(&op, cx.headers(), query.as_deref());
         let token = security_token(cx.headers(), query.as_deref());
@@ -450,6 +485,12 @@ impl S3Access for PlatformAccess {
         if let (Some(slot), Some(p)) = (&slot, &caller.principal) {
             slot.inner.lock().owner_id = Some(p.owner_id.clone());
         }
+        // The signature is valid: this caller may know that the bucket
+        // cannot be reached. Anybody else is answered as for any bucket this
+        // node does not have.
+        if let (Some(u), Some(_)) = (unserved, &caller.principal) {
+            return Err(u.answer());
+        }
         let prefix = list_prefix(&op, query.as_deref());
         let q = Question {
             operation: &op,
@@ -473,6 +514,10 @@ impl S3Access for PlatformAccess {
                 tracing::warn!("s3 authorization failed: {e}");
                 return Err(s3_error!(InternalError));
             }
+        }
+        // Its body was left out: it never gets as far as the operation.
+        if let Some(u) = unserved {
+            return Err(u.answer());
         }
         // Unsigned requests (a public bucket) are limited per client address.
         let permit_key = match (&caller.principal, caller.conn.ip) {

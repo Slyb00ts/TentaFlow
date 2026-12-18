@@ -104,6 +104,10 @@ pub enum Error {
     /// the text names it.
     #[error("{0}")]
     NodeUnavailable(String),
+    /// The node that keeps the bucket has no room for one more request now
+    /// (503 SlowDown; clients retry).
+    #[error("{0}")]
+    Busy(String),
     /// The same bucket name is being created elsewhere right now (409).
     #[error("{0}")]
     OperationAborted(String),

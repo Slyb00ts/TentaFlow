@@ -17,11 +17,12 @@ use tokio::net::TcpListener;
 use tokio::sync::{watch, Semaphore};
 use tokio_rustls::TlsAcceptor;
 
-use crate::access::AccessSlot;
+use crate::access::{AccessSlot, Unserved};
 use crate::authz::{ConnInfo, Decided};
 use crate::error::{Error, Result};
 use crate::forward::{is_create_bucket, path_bucket, ForwardRequest, Forwarded, Placement};
 use crate::platform::{AccessRecord, Platform};
+use crate::relay::{ClientSlots, Relay, RelayedBody};
 use crate::store::cors::CorsRule;
 use crate::store::Engine;
 
@@ -61,6 +62,10 @@ pub fn tls_config(
     Ok(Arc::new(cfg))
 }
 
+/// [`ServerOptions::forwarded_per_client`] of a product listener; the
+/// connection between two nodes is sized by it.
+pub const FORWARDED_PER_CLIENT: usize = 64;
+
 pub struct ServerOptions {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// Time allowed to receive request headers (slowloris guard).
@@ -71,6 +76,15 @@ pub struct ServerOptions {
     pub max_connections: usize,
     /// On shutdown: how long open connections may finish their request.
     pub shutdown_grace: Duration,
+    /// How long a client may take nothing at all of an answer another node
+    /// sends. Its unread answer holds room on the connection between the
+    /// nodes that everybody else's requests share.
+    pub client_stall: Duration,
+    /// Requests one client (its address and the access key it names) may
+    /// have in flight to other nodes.
+    pub forwarded_per_client: usize,
+    /// How long a request above that limit waits for its turn.
+    pub forwarded_wait: Duration,
 }
 
 impl Default for ServerOptions {
@@ -81,6 +95,9 @@ impl Default for ServerOptions {
             max_header_bytes: 64 * 1024,
             max_connections: 4096,
             shutdown_grace: Duration::from_secs(10),
+            client_stall: Duration::from_secs(60),
+            forwarded_per_client: FORWARDED_PER_CLIENT,
+            forwarded_wait: Duration::from_secs(10),
         }
     }
 }
@@ -103,6 +120,9 @@ pub struct GuardedService {
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
     conn: ConnInfo,
+    /// Bounds what the client's forwarded requests hold; `None` outside a
+    /// listener.
+    relay: Option<Relay>,
 }
 
 /// [`GuardedService::serve_forwarded`] did not serve the request: the bucket
@@ -122,6 +142,7 @@ impl GuardedService {
             platform: engine.platform().clone(),
             engine,
             conn,
+            relay: None,
         }
     }
 
@@ -146,8 +167,26 @@ impl GuardedService {
                 Err(e) => Err(e),
             };
         }
-        let started = Instant::now();
-        let seen = Seen::of(&req);
+        if matches!(place, Ok(Placement::Here)) {
+            return self.serve_here(req, request_id, None).await;
+        }
+        // The head alone answers a request the other node does not serve.
+        let mut head = http::Request::new(s3s::Body::empty());
+        *head.method_mut() = req.method().clone();
+        *head.uri_mut() = req.uri().clone();
+        *head.version_mut() = req.version();
+        *head.headers_mut() = req.headers().clone();
+        let mut held = None;
+        if let Some(relay) = &self.relay {
+            let access_key = credential_key(&req);
+            held = relay.admit(self.conn.ip, access_key.as_deref()).await;
+            if held.is_none() {
+                let why = "the client has too many requests in flight to other nodes";
+                return self
+                    .unserved(head, &bucket, request_id, Unserved::SlowDown, why)
+                    .await;
+            }
+        }
         let (parts, body) = req.into_parts();
         let mut request = Box::new(ForwardRequest {
             parts,
@@ -162,18 +201,24 @@ impl GuardedService {
                 Ok(Placement::Here) => break,
                 Ok(Placement::Node(node)) => node,
                 Ok(Placement::Unavailable(why)) => {
-                    return self.unanswered(
-                        seen,
-                        started,
-                        &request_id,
-                        bucket,
-                        Error::NodeUnavailable(why),
-                    )
+                    return self
+                        .unserved(head, &bucket, request_id, Unserved::Unavailable, &why)
+                        .await
                 }
-                Err(e) => return self.unanswered(seen, started, &request_id, bucket, e),
+                Err(e) => {
+                    let why = e.to_string();
+                    return self
+                        .unserved(head, &bucket, request_id, Unserved::of(&e), &why)
+                        .await;
+                }
             };
             match self.platform.forward(&node, *request).await {
-                Ok(Forwarded::Response(resp)) => return Ok(resp),
+                Ok(Forwarded::Response(resp)) => {
+                    return Ok(match held {
+                        Some(held) => resp.map(|body| RelayedBody::wrap(body, held)),
+                        None => resp,
+                    })
+                }
                 Ok(Forwarded::NotHome {
                     home,
                     request: back,
@@ -184,9 +229,15 @@ impl GuardedService {
                         _ => Ok(Placement::Here),
                     };
                 }
-                Err(e) => return self.unanswered(seen, started, &request_id, bucket, e),
+                Err(e) => {
+                    let why = e.to_string();
+                    return self
+                        .unserved(head, &bucket, request_id, Unserved::of(&e), &why)
+                        .await;
+                }
             }
         }
+        drop(held);
         let req = http::Request::from_parts(request.parts, request.body);
         self.serve_here(req, request_id, None).await
     }
@@ -214,7 +265,11 @@ impl GuardedService {
             Err(e) => Some(e),
         };
         if let Some(e) = home {
-            tracing::warn!(bucket, "s3: placement of a bucket not read: {e}");
+            tracing::warn!(
+                bucket,
+                request_id,
+                "s3: placement of a bucket not read: {e}"
+            );
             return Ok(error_response(
                 s3s::S3ErrorCode::InternalError,
                 "We encountered an internal error.",
@@ -233,34 +288,20 @@ impl GuardedService {
     }
 
     /// The answer to a request another node should have served and did not.
-    /// It is in no other log, so it goes into this node's.
-    fn unanswered(
-        &self,
-        seen: Seen,
-        started: Instant,
-        request_id: &str,
-        bucket: String,
-        e: Error,
+    /// Only a caller whose signature is valid is told that the bucket cannot
+    /// be reached now; anybody else gets what an unknown bucket gives (audit
+    /// S3-8-1 A-2). Which node and why is in the log, under the request id.
+    async fn unserved(
+        self,
+        mut head: http::Request<s3s::Body>,
+        bucket: &str,
+        request_id: String,
+        answer: Unserved,
+        why: &str,
     ) -> std::result::Result<HttpResponse, HttpError> {
-        tracing::warn!(bucket, request_id, "s3: request not served: {e}");
-        let err = crate::service::convert::s3err(e);
-        let code = err.code().as_str().to_string();
-        let mut resp = err.to_http_response().map_err(|e| {
-            HttpError::from_std_error(Box::new(std::io::Error::other(e.to_string())))
-        })?;
-        if let Ok(v) = http::HeaderValue::from_str(request_id) {
-            resp.headers_mut().insert("x-amz-request-id", v);
-        }
-        if self.platform.access_admit() {
-            let mut rec = seen.record(request_id, self.conn.ip);
-            rec.access_key = seen.access_key;
-            rec.bucket = Some(bucket);
-            rec.status = resp.status().as_u16();
-            rec.error_code = Some(code);
-            rec.duration_us = started.elapsed().as_micros() as u64;
-            self.platform.record_access(rec);
-        }
-        Ok(resp)
+        tracing::warn!(bucket, request_id, "s3: request not served: {why}");
+        head.extensions_mut().insert(answer);
+        self.serve_here(head, request_id, None).await
     }
 }
 
@@ -549,7 +590,7 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
 
 impl GuardedService {
     /// Serves the request on this node, recorded in its access log.
-    async fn serve_here(
+    pub(crate) async fn serve_here(
         self,
         mut req: http::Request<s3s::Body>,
         request_id: String,
@@ -659,6 +700,7 @@ pub async fn serve(
 ) -> Result<()> {
     let acceptor = opts.tls.clone().map(TlsAcceptor::from);
     let connections = Arc::new(Semaphore::new(opts.max_connections.max(1)));
+    let slots = ClientSlots::new(opts.forwarded_per_client, opts.forwarded_wait);
     let opts = Arc::new(opts);
     let mut open = tokio::task::JoinSet::new();
     loop {
@@ -689,7 +731,7 @@ pub async fn serve(
             }
         };
         let _ = tcp.set_nodelay(true);
-        let service = GuardedService::new(
+        let mut service = GuardedService::new(
             service.clone(),
             engine.clone(),
             ConnInfo {
@@ -697,6 +739,9 @@ pub async fn serve(
                 secure: acceptor.is_some(),
             },
         );
+        let relay = Relay::new(slots.clone());
+        let tcp = relay.watch(tcp, opts.client_stall);
+        service.relay = Some(relay);
         let acceptor = acceptor.clone();
         let opts = opts.clone();
         let stop = shutdown.clone();

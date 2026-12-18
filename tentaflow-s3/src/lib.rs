@@ -1,7 +1,7 @@
 //! tentaflow-s3: S3-compatible object storage engine (plan LH-01).
 //!
-//! s3s types are confined to `service/`, `auth.rs`, `access.rs` and
-//! `server.rs`; the storage engine (`store/`) works on its own types, and so
+//! s3s types are confined to `service/`, `auth.rs`, `access.rs`, `relay.rs`
+//! and `server.rs`; the storage engine (`store/`) works on its own types, and so
 //! do the policy engine (`policy.rs`, `authz.rs`) and STS sessions
 //! (`sts.rs`).
 
@@ -12,6 +12,7 @@ pub mod error;
 pub mod forward;
 pub mod platform;
 pub mod policy;
+mod relay;
 pub mod server;
 pub mod service;
 pub mod store;
