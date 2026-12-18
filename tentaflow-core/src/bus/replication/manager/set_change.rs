@@ -658,7 +658,12 @@ impl ReplicationManager {
     ) -> Reservation {
         let no = |why: &str| Reservation::Refused(why.to_string());
         let Some(mut entry) = self.registry.get_mut(key) else {
-            return no("this node holds no copy of the partition yet");
+            // The copy this change took out may be the one that published its
+            // row, and the only one whose ledger has it.
+            return match self.published_row(change) {
+                Some(row) => Reservation::Placed(row),
+                None => no("this node holds no copy of the partition"),
+            };
         };
         let row = entry.assignment.clone();
         if row.topic_generation != change.row.topic_generation {
@@ -912,27 +917,31 @@ impl ReplicationManager {
         })
     }
 
+    /// The ledger's row of the partition, if `change` was published or a later
+    /// one was.
+    fn published_row(&self, change: &SetChange) -> Option<PartitionAssignment> {
+        let row = &change.row;
+        self.assignments
+            .get(&self.instance_id, &row.org_id, &row.topic, row.partition)
+            .ok()
+            .flatten()
+            .filter(|stored| {
+                stored.topic_generation == row.topic_generation
+                    && stored.leader_epoch >= change.epoch()
+            })
+    }
+
     /// Publishes the row of a decided change and takes it over here. Every
     /// node that finishes the change publishes the same row, so it does not
     /// matter how many do.
     fn publish_change<'a>(&'a self, change: &'a SetChange) -> BoxFuture<'a, Result<(), ReplError>> {
         Box::pin(async move {
-            let key = key_of(&change.row);
-            let newest = || {
-                self.assignments
-                    .get(&self.instance_id, &key.0, &key.1, key.2)
-                    .ok()
-                    .flatten()
-                    .filter(|row| {
-                        row.topic_generation == change.row.topic_generation
-                            && row.leader_epoch >= change.epoch()
-                    })
-            };
-            let row = match newest() {
+            let row = match self.published_row(change) {
                 Some(row) => row,
                 None => {
                     self.assignments.propose(change.row.clone())?;
-                    newest().unwrap_or_else(|| change.row.clone())
+                    self.published_row(change)
+                        .unwrap_or_else(|| change.row.clone())
                 }
             };
             self.apply_assignment(row).await;

@@ -168,7 +168,7 @@ pub(super) async fn ask_to_agree(
 }
 
 /// Runs the lease tick until `done`.
-async fn tick_until(fx: &Fixture, what: &str, done: impl Fn() -> bool) {
+pub(super) async fn tick_until(fx: &Fixture, what: &str, done: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < until, "never happened: {what}");

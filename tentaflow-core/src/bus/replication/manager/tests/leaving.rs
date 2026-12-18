@@ -5,7 +5,7 @@
 
 use super::set_change::{
     ask_for_vote, ask_to_agree, change_of, connect, copy, handle, left_below, names, orders,
-    recorded, row_of, BASE_EPOCH, LOG_END,
+    recorded, row_of, tick_until, BASE_EPOCH, LOG_END,
 };
 use super::*;
 use crate::bus::replication::frames::RemoveCopy;
@@ -276,6 +276,28 @@ async fn a_node_does_not_go_with_a_row_the_others_wait_for() {
         .await
         .expect("nothing is needed of C any more");
     assert_eq!((departure.left, departure.kept.len()), (0, 1));
+}
+
+/// C finished its own removal after A went down, and the ledger of B refused
+/// the row (it holds one with a later clock). B, which agreed and waits, gets
+/// the row from C, which has no copy any more.
+#[tokio::test]
+async fn a_node_that_was_taken_out_shows_the_row_to_a_copy_that_waits_for_it() {
+    let base = row_of(&["A", "B", "C"]);
+    let (b, c) = (copy("B", &base).await, copy("C", &base).await);
+    connect(&[&b, &c]);
+    let mut change = change_of(&base, "D");
+    change.row.replicas = names(&["A", "B"]);
+    change.row.isr = names(&["A", "B"]);
+    change.row.epoch_slots = base.epoch_slots.clone();
+    assert!(ask_to_agree(&b, "A", &change).await.agreed);
+    c.assignments.seed(change.row.clone());
+    c.manager.forget_partition(&orders());
+
+    tick_until(&b, "B runs the row without C", || left_below(&b).is_none()).await;
+
+    let runs = b.manager.registry.get(&orders()).expect("entry");
+    assert_eq!(runs.assignment, change.row);
 }
 
 /// A node asks for itself only, and only in the environment of the leader. The
