@@ -111,6 +111,7 @@ Przeniesienie wykonuje **bieżący lider partycji**. Żądanie, które trafi na 
 8. **Pauza grupy blokuje przeniesienie** (`bus.transfer_blocked`, powód `consumer_group_paused`; gdy stanu pauz nie da się odczytać: `pause_state_unreadable`). Pauza jest wprawdzie replikowana (patrz „Odczyty z repliki”), ale topik z wstrzymaną grupą nie jest przenoszony ani automatycznie, ani ręcznie.
 9. **Cel musi przyjmować przekazywane żądania** (`bus.node_without_forwarding`), inaczej producenci na pozostałych nodach straciliby zapisy. Dotyczy też przeniesień ręcznych. Node, który przyjmuje żądanie, jest zawsze uznawany za zdolny.
 10. **Node preferowany po przeniesieniu.** Przeniesienie na inny node niż preferowany robi z celu node preferowany (`replicas[0]`), żeby automatyczny powrót nie cofnął ruchu po 5 minutach. Powrót na node preferowany nie zmienia kolejności replik, a przejęcie po awarii nigdy jej nie zmienia.
+11. **Od 3 kopii cel musi wygrać głosowanie.** Nowy wiersz tylko wyznacza cel. Zanim cel zacznie prowadzić, prosi kopie o głos w epoce z tego wiersza i potrzebuje większości (2 z 3, 3 z 5), a żadna z głosujących kopii nie może mieć nowszego logu. Zwykle trwa to jedną rundę pytań. Jeśli druga strona podzielonej sieci wybrała już własnego lidera, cel przegrywa i żaden zapis potwierdzony przez tamtego lidera nie ginie. Gdy większość nie odpowiada, partycja czeka na zwykłą elekcję. Wygraną widać w logu celu: `replication: won the term a row named this node leader for`.
 
 ### Kody błędów
 
@@ -407,7 +408,7 @@ Wszystkie wartości są odświeżane na miejscu co 10 s (odpytanie listy replik)
 
 Węzeł, który wstał i nie dogonił jeszcze lidera, nie staje do elekcji, jeśli któraś replika nie odpowiada: nie ma dowodu, że jego log zawiera wszystko, co lider potwierdził. Partycja zostaje wtedy bez lidera, dopóki nie wróci replika z pełnym logiem. W logu pojawia się jednorazowe ostrzeżenie „not standing - this node has not caught up with a leader since it started and a replica did not answer”. To świadomy wybór: czekanie zamiast cichej utraty zapisów potwierdzonych kodem 200. Gdy wszystkie repliki odpowiadają i żadna nie prowadzi (restart całego zbioru replik), węzeł staje normalnie.
 
-Jeśli mimo to zrzekający się lider odrzuci rekordy ponad znacznikiem zatwierdzonym (rozdwojenie RF=2 po rozłączeniu sieci), zapisuje to w logu na poziomie error i w audycie `bus.leader.tail_discarded` (liczba odrzuconych rekordów, nowy koniec logu). Sprawdź audyt po każdej przerwie sieci między węzłami RF=2. Ten sam wpis zapisuje też follower, któremu nowy lider obciął log, więc szukaj go na obu węzłach.
+Zrzekający się lider sam nie skraca swojego logu. Robi to dopiero nowy lider, gdy log tej kopii kończy się inaczej niż jego własny. Jeśli przy tym znikną rekordy ponad znacznikiem zatwierdzonym (rozdwojenie RF=2 po rozłączeniu sieci), kopia zapisuje to w logu na poziomie error i w audycie `bus.leader.tail_discarded` (liczba odrzuconych rekordów, nowy koniec logu). Sprawdź audyt po każdej przerwie sieci między węzłami RF=2, na obu węzłach.
 
 Węzeł, który po restarcie nie dogonił lidera, staje do elekcji przy RF<=2 tylko wtedy, gdy wszystkie pozostałe repliki odpowiedziały prawdziwym logiem (węzeł, którego szyna jeszcze nie wstała, się nie liczy). Od RF=3 decyduje większość logów.
 

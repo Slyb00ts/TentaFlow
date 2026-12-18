@@ -1,13 +1,14 @@
 # TentaBus: trwałość zapisu, alarmy replikacji i „Uzupełnij kopie” - poradnik administratora
 
-Stan: 17.12.2026, trzecia runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
+Stan: 18.12.2026, szósta runda naprawy replikacji (gałąź `t3/tentaflow-replication-round-two`, decyzje właściciela R1 i R3 z `SUM/tentabus/NAPRAWA-REPLIKACJI-O3-O4-O6.md`).
 
-Dokument opisuje cztery rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
+Dokument opisuje pięć rzeczy, które administrator klastra TentaBus widzi w konsoli i w Zabbix:
 
 1. ustawienie topiku „Gwarancja zapisu”, czyli kiedy zapis dostaje potwierdzenie;
 2. stan replikacji noda, który ma włączony mesh, a jego replikacja nie działa;
 3. node bez mesh i topiki z co najmniej dwiema kopiami;
-4. alarm „mniej kopii, niż ustawiono” i przycisk „Uzupełnij kopie”.
+4. alarm „mniej kopii, niż ustawiono” i przycisk „Uzupełnij kopie”;
+5. czego nie wolno robić z nodem przywróconym ze starego obrazu dysku.
 
 Słownictwo jak w aplikacji: „node”, „topik”, „kopia” (replika partycji), „node prowadzący” (lider partycji). O tym, który node prowadzi topik, mówi `docs/BUS_ROZKLAD_LIDEROW_ADMIN.md`.
 
@@ -131,14 +132,51 @@ Powód: gdy w trakcie zmiany sieć się rozdzieli, część nodów może nie dos
 
 `bus.replica_add_unconfirmed` oznacza, że serwer zaczął zbierać zgody i nie dostał ich dość, np. padł node albo sieć. Lider oddaje wtedy partycję, a kopie rozstrzygają między sobą (bez udziału administratora, co kilka sekund): albo dokańczają zmianę i publikują nowy przydział, albo ją porzucają i działają dalej w starym zestawie. Do tego czasu zapisy do partycji mogą czekać. Trzeba odświeżyć widok i sprawdzić liczbę kopii, zanim się ponowi.
 
-Kopia, która się zgodziła, a nie może dopytać potrzebnej liczby pozostałych, nie działa w żadnym zestawie, dopóki któraś z nich nie wróci. W logu noda jest wtedy „a change of the replica set waits for more copies of the old set” z listą pytanych nodów. Przy dwóch kopiach dzieje się tak, gdy drugi node padł w trakcie zmiany: partycja czeka na jego powrót, a wiadomości zostają na dysku. Ręcznego obejścia w tej wersji nie ma. Pliku `set-change` nie wolno usuwać: kopia uruchomiona ponownie i tak nie przejmie partycji bez odpowiedzi drugiej, a po powrocie drugiego noda oba zestawy mogłyby działać naraz.
+Kopia, która się zgodziła, a nie może dopytać potrzebnej liczby pozostałych, nie działa w żadnym zestawie, dopóki któraś z nich nie wróci. W logu noda jest wtedy „a change of the replica set waits for more copies of the old set” z listą pytanych nodów. Przy dwóch kopiach dzieje się tak, gdy drugi node padł w trakcie zmiany: partycja czeka na jego powrót, a wiadomości zostają na dysku. Ręcznego obejścia w tej wersji nie ma. Pliku `set-change` nie wolno usuwać: kopia uruchomiona ponownie i tak nie przejmie partycji bez odpowiedzi drugiej, a po powrocie drugiego noda oba zestawy mogłyby działać naraz. Gdy pliku zabraknie, a w `partition.meta` jest ślad, że był, kopia nie głosuje i nie prowadzi partycji, dopóki nie dostanie przydziału z epoką co najmniej taką, jaką już zna. W logu noda jest wtedy ERROR „the record of a replica-set change this copy agreed to cannot be read (file 'set-change' in the partition directory); the copy neither votes nor leads below that epoch”. Tak samo działa plik uszkodzony.
 
 Ograniczenie: nowa kopia pobiera log od offsetu 0. Gdy retencja usunęła już początek logu lidera, lider kończy jej strumień błędem „requested offset ... is below the earliest retained offset” i kopia nigdy nie dogoni. Alarm o niedoborze kopii wtedy znika (lista kopii ma już RF pozycji), ale nowa kopia zostaje poza ISR (w „Partycje i kopie” jako kopia z opóźnieniem), a przy gwarancji „większość kopii” zapisy dalej mogą być odrzucane. Konsola tego nie sprawdza przed zmianą; partycja, której najstarsza zachowana wiadomość nie ma offsetu 0 (widać to w podglądzie wiadomości topiku), wymaga decyzji poza tym przyciskiem.
+
+## Node przywrócony ze starego obrazu dysku
+
+> **Nie uruchamiaj takiego noda z jego dawną tożsamością, gdy trzyma kopie partycji TentaBus.** Dotyczy to przywrócenia całego dysku albo maszyny wirtualnej z migawki lub kopii zapasowej, samego katalogu danych noda, samej bazy noda i samych katalogów partycji. Może zginąć potwierdzona wiadomość, a żaden alarm tego nie pokaże.
+
+### Dlaczego
+
+Każda kopia zapisuje na dysku, na którego lidera już zagłosowała, czy zgodziła się opuścić stary zestaw kopii i jakie wiadomości potwierdziła. Na tym opiera się obietnica, że potwierdzona wiadomość nie zginie. Stary obraz cofa wszystkie te zapisy naraz: node nie pamięta swoich głosów ani wiadomości, które po wykonaniu obrazu potwierdził, więc może zagłosować drugi raz albo pomóc wybrać lidera, który tych wiadomości nie ma.
+
+Node nie potrafi tego wykryć sam. Przywrócony dysk jest spójny i wygląda jak po zwykłym restarcie. Ślad w `partition.meta` chroni tylko przed zgubieniem samego pliku `set-change`, nie przed cofnięciem całego dysku.
+
+Zwykły restart, zanik zasilania i wymiana sprzętu z zachowaniem aktualnego dysku nie są tym przypadkiem: node wraca wtedy normalnie.
+
+### Czego dziś nie da się zrobić
+
+**W tej wersji nie ma bezpiecznego sposobu, żeby taki node wrócił na swoje miejsce z dawną tożsamością.** Musiałby najpierw dostać od działającej większości aktualny przydział i log, a do tego czasu nie głosować. Takiego trybu nie ma. Nie pomagają:
+
+- skasowanie katalogu danych TentaBus na przywróconym nodzie: node dalej jest w zestawie kopii i głosuje, tym razem z pustą pamięcią głosów;
+- skopiowanie katalogów partycji z innego noda: głosy tamtego noda nie są głosami tego;
+- usunięcie kopii z zestawu: serwer tego nie obsługuje (`bus.replica_removal_unsupported`).
+
+### Co zrobić
+
+1. Nie uruchamiaj przywróconego noda. Jeśli już działa, zatrzymaj go od razu. Obraz zachowaj do wglądu.
+2. Sprawdź w „Partycje i kopie”, które partycje miały na nim kopię i czy mają lidera na pozostałych nodach.
+3. Postaw zamiast niego **nowy node**: czysta instalacja z pustym katalogiem danych. Przy pierwszym starcie node tworzy własną, nową tożsamość. Nie przenoś do niego bazy ani katalogów ze starego obrazu. Sparuj go z klastrem jak każdy nowy node.
+4. Partycje z **trzema lub więcej kopiami**, których większość działa: podnieś RF topiku o liczbę kopii, które chcesz dodać, i użyj „Uzupełnij kopie”. Nowa kopia pobiera cały log od lidera. Stary node zostaje w zestawie jako kopia, która już nie wróci, więc liczy się do większości:
+   - RF 3 podniesione do 4: większość to 3 z 4, czyli wszystkie działające kopie. Zapisy działają, ale awaria następnego noda je wstrzyma.
+   - RF 3 podniesione do 5 (dwa nowe nody): większość to 3 z 5, działają cztery kopie. Partycja znów przeżyje awarię jednego noda.
+
+   Przy gwarancji `majority` większość liczy się od nowego RF od razu po jego zmianie, więc zapisy mogą czekać, aż pierwsza nowa kopia dogoni lidera.
+5. Partycje z **dwiema kopiami**: trzeciej kopii nie da się dodać, bo na zmianę muszą zgodzić się obie dotychczasowe. Druga kopia ma wszystkie wiadomości potwierdzone z gwarancją `majority`, ale nowych z tą gwarancją nie przyjmie. Gdy druga kopia prowadzi partycję, odczyt działa: utwórz nowy topik na działających nodach i przenieś do niego wiadomości programem, który czyta stary. Gdy jej nie prowadzi, nie ma dziś obejścia: zachowaj katalog partycji i zgłoś to. Nie przełączaj starego topiku na `available` po to, żeby tylko ruszył: zapis jest wtedy na jednym dysku.
+6. Partycje z **jedną kopią**, która była na tym nodzie: wiadomości są tylko w obrazie. Nikt inny o nich nie głosuje, więc nie ma z kim się rozjechać, ale wszystko, co przyszło po wykonaniu obrazu, przepadło.
+
+Jeśli zatrzymany node nie był cofnięty, tylko leżał wyłączony z aktualnym dyskiem, uruchom go normalnie: dogoni lidera sam.
+
+Dlatego kopie zapasowe nodów TentaBus nie zastępują kopii partycji. Przed utratą noda chroni RF 3, nie migawka dysku.
 
 ## Zmiany na drucie i w bazie (dla wdrożenia)
 
 - Migracja bazy 232 (`bus_topic_ack_guarantee`): kolumna `bus_topics.ack_guarantee` (`majority` lub `available`, domyślnie `majority`). Numery 226-231 należą do innych prac; do ich scalenia drabina migracji ma lukę. Nie wdrażać tej zmiany na żadnym nodzie przed scaleniem 226-231: baza wykonuje tylko migracje o numerze wyższym od najwyższego już wykonanego, więc 226-231 zostałyby na niej pominięte na zawsze.
 - Protokół konsoli (CBOR, pola dopisane na końcu z wartością domyślną, starszy serwer ich nie wysyła): `ack_guarantee` w opcjach i konfiguracji topiku, `configured_replicas` w opisie partycji i `replication` (stan replikacji noda) w odpowiedzi listy kopii, `expected_leader_epoch` w żądaniu zmiany kopii (`ReassignRequest`). Serwer odrzuca `ReassignRequest` bez `expected_leader_epoch` albo bez numeru partycji, więc konsola sprzed tej zmiany nie uzupełni kopii na nowym nodzie.
 - Nowe kody błędów: `bus.replica_plan_stale`, `bus.replica_removal_unsupported`, `bus.replica_add_too_many`, `bus.replica_add_copies_not_ready`, `bus.replica_add_node_outdated`, `bus.replica_add_unconfirmed`, `bus.replica_audit_failed`, `bus.replication_needs_mesh`, `bus.dlq_guarantee_fixed`.
-- Replikacja między nodami: dwie nowe ramki (`SetChange`, `SetChangeReply`), bit funkcji `BUS_FEATURE_SET_CHANGE` i dwa pola dopisane na końcu (`candidate_set` w pytaniu kandydata, `withheld` w odpowiedzi). Starszy node ich nie zna i nie dostaje nowych ramek; liczby kopii partycji, którą trzyma, nie da się zmienić, dopóki nie zostanie zaktualizowany.
-- Nowy plik `set-change` w katalogu partycji. Migracji bazy nie wymaga. Kopia zapasowa partycji powinna go obejmować razem z logiem.
+- Replikacja między nodami: dwie nowe ramki (`SetChange`, `SetChangeReply`), bit funkcji `BUS_FEATURE_SET_CHANGE` i pola dopisane na końcu (`candidate_set` w pytaniu kandydata, `withheld` i `placed` w odpowiedzi, `epoch_slots` w `Hello`). Starszy node ich nie zna i nie dostaje nowych ramek; liczby kopii partycji, którą trzyma, nie da się zmienić, dopóki nie zostanie zaktualizowany.
+- Nowy plik `set-change` w katalogu partycji i ślad po nim na końcu `partition.meta` (starszy node go pomija). Migracji bazy nie wymaga. Kopii partycji z kopii zapasowej nie wolno podkładać działającemu klastrowi: patrz „Node przywrócony ze starego obrazu dysku”.
