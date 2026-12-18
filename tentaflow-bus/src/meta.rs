@@ -41,6 +41,11 @@
 // missing file as `None`, and `Partition::open` maps `None` to `hw = leo`
 // - the only fallback that keeps every M1 partition's data visible after
 // an upgrade instead of hiding it all behind a `hw` frozen at 0.
+//
+// ONLY a missing file. One that is there and cannot be read or decoded is an
+// error, and the partition does not open until it can be: it holds the epochs
+// this copy promised, and a copy that forgot them could vote twice in one
+// epoch, or go on acknowledging to a leader it had voted out.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -98,9 +103,8 @@ impl PartitionMeta {
 
     /// Decodes `buf`, returning `None` for anything that is not a
     /// well-formed, checksum-valid v1 record: too short, wrong magic/
-    /// version, or a CRC mismatch (torn write, disk corruption). The
-    /// caller (`read_meta`) logs a warning in that case and falls back
-    /// exactly as if the file did not exist at all.
+    /// version, or a CRC mismatch. The file is only ever replaced whole, so
+    /// that is damage, never a torn write.
     fn decode(buf: &[u8]) -> Option<Self> {
         if buf.len() < V1_LEN {
             return None;
@@ -186,19 +190,20 @@ pub(crate) fn write_set_change(dir: &Path, payload: &[u8]) -> Result<()> {
 }
 
 /// Reads what `write_set_change` stored in `dir`; `None` when this copy never
-/// agreed to a change. Unlike `read_meta` a file that is there and cannot be
+/// agreed to a change. Like in `read_meta` a file that is there and cannot be
 /// read is an error, never "missing": what it records is a promise, and a
 /// copy that forgets one may vote or lead where it must not. So is a file that
-/// is gone although `partition.meta` says there was one.
+/// is gone although `partition.meta` says there was one, or cannot be read to
+/// say.
 pub fn read_set_change(dir: &Path) -> Result<Option<Vec<u8>>> {
     let path = set_change_path(dir);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::NotFound
-                && !read_meta(dir).is_some_and(|meta| meta.set_change_stored) =>
-        {
-            return Ok(None)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return match read_meta(dir)? {
+                Some(meta) if meta.set_change_stored => Err(BusError::io(&path, e)),
+                _ => Ok(None),
+            }
         }
         Err(e) => return Err(BusError::io(&path, e)),
     };
@@ -218,36 +223,21 @@ pub fn read_set_change(dir: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(payload.to_vec()))
 }
 
-/// Reads `dir`'s `partition.meta`. Returns `None` for a missing file (the
-/// expected, silent M1-compatibility case - see this module's doc) as well
-/// as for a short/corrupt one (logged via `tracing::warn!` so an operator
-/// can notice repeated corruption, but still treated as "start from leo"
-/// rather than a hard error - a partition must stay openable even if its
-/// metadata sidecar is damaged).
-pub fn read_meta(dir: &Path) -> Option<PartitionMeta> {
+/// Reads `dir`'s `partition.meta`: `None` when there is no such file (the
+/// expected M1-compatibility case), an error when there is one that cannot be
+/// read or decoded (see this module's doc).
+pub fn read_meta(dir: &Path) -> Result<Option<PartitionMeta>> {
     let path = meta_path(dir);
     match std::fs::read(&path) {
         Ok(bytes) => match PartitionMeta::decode(&bytes) {
-            Some(m) => Some(m),
-            None => {
-                tracing::warn!(
-                    path = %path.display(),
-                    len = bytes.len(),
-                    "partition.meta is short or corrupt (bad magic/version/crc); \
-                     falling back to hw = leo as if the file did not exist"
-                );
-                None
-            }
+            Some(meta) => Ok(Some(meta)),
+            None => Err(BusError::SidecarDamaged {
+                path,
+                lost: "which leaders it promised to follow and what it confirmed",
+            }),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            tracing::warn!(
-                path = %path.display(),
-                error = %e,
-                "failed to read partition.meta; falling back to hw = leo as if the file did not exist"
-            );
-            None
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(BusError::io(path, e)),
     }
 }
 

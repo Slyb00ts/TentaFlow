@@ -522,10 +522,10 @@ pub trait FollowerRunner: Send + Sync {
     /// the only thing that makes `check_leases` notice (`GlueFollowerFactory::
     /// spawn`'s exit match says why).
     fn lease_expired(&self) -> bool;
-    /// The leader epoch the local log was last written under
-    /// (`Partition::log_epoch`, `election::LogPosition::epoch`) - not the
-    /// epoch the accepted `Hello` stamped.
-    fn log_epoch(&self) -> u32;
+    /// Where the local log ends (`Partition::log_end`): the leader epoch it
+    /// was last written under (`election::LogPosition::epoch`) - not the epoch
+    /// the accepted `Hello` stamped - and `leo`, read as one.
+    fn log_end(&self) -> (u32, u64);
     /// `Partition::committed_offset` of the followed partition.
     fn committed(&self) -> u64;
     /// `IrohMeshEvent::PeerDisconnected` accelerator (PLAN-M2 §1b) - a
@@ -2041,16 +2041,19 @@ impl ReplicationManager {
                             }
                         },
                         _ => match entry.follower.as_ref() {
-                            Some(f) => ReplLeoReply {
-                                leo: f.leo(),
-                                hw: f.hw(),
-                                log_epoch: Some(f.log_epoch()),
-                                committed: Some(f.committed()),
-                                leader_alive: !f.lease_expired(),
-                                log_known: true,
-                                isr_shrink_acked: false,
-                                ..base
-                            },
+                            Some(f) => {
+                                let (log_epoch, leo) = f.log_end();
+                                ReplLeoReply {
+                                    leo,
+                                    hw: f.hw(),
+                                    log_epoch: Some(log_epoch),
+                                    committed: Some(f.committed()),
+                                    leader_alive: !f.lease_expired(),
+                                    log_known: true,
+                                    isr_shrink_acked: false,
+                                    ..base
+                                }
+                            }
                             None => {
                                 read_local = Some(entry.assignment.clone());
                                 base
@@ -4871,10 +4874,13 @@ impl ReplicationManager {
             }
         }
         let runner_log = self.registry.get(key).and_then(|e| {
-            e.follower.as_ref().map(|f| LogPosition {
-                epoch: f.log_epoch(),
-                leo: f.leo(),
-                committed: f.committed(),
+            e.follower.as_ref().map(|f| {
+                let (epoch, leo) = f.log_end();
+                LogPosition {
+                    epoch,
+                    leo,
+                    committed: f.committed(),
+                }
             })
         });
         let own = match runner_log {
@@ -9418,8 +9424,8 @@ mod tests {
         fn lease_expired(&self) -> bool {
             self.shared.lease_expired.load(Ordering::SeqCst)
         }
-        fn log_epoch(&self) -> u32 {
-            self.shared.log_epoch.load(Ordering::SeqCst)
+        fn log_end(&self) -> (u32, u64) {
+            (self.shared.log_epoch.load(Ordering::SeqCst), self.leo())
         }
         fn committed(&self) -> u64 {
             self.shared.committed.load(Ordering::SeqCst)

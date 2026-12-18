@@ -1229,9 +1229,10 @@ fn reconcile_producer_marks(
 }
 
 fn log_position(partition: &Partition) -> LogPosition {
+    let (epoch, leo) = partition.log_end();
     LogPosition {
-        epoch: partition.log_epoch(),
-        leo: partition.log_end_offset(),
+        epoch,
+        leo,
         committed: partition.committed_offset(),
     }
 }
@@ -1548,8 +1549,8 @@ impl FollowerRunner for GlueFollowerRunner {
         self.lease_expired.load(Ordering::SeqCst)
     }
 
-    fn log_epoch(&self) -> u32 {
-        self.partition.log_epoch()
+    fn log_end(&self) -> (u32, u64) {
+        self.partition.log_end()
     }
 
     fn committed(&self) -> u64 {

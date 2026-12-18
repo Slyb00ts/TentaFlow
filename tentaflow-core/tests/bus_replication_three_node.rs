@@ -4822,6 +4822,85 @@ async fn adding_copies_never_lets_the_new_ones_elect_a_leader_without_an_acknowl
     );
 }
 
+/// The one file called `name` under `dir`.
+fn file_under(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            file_under(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
+}
+
+/// C comes back with its promises, or the epochs of its records, unreadable.
+/// It must not pass for a copy that has none: it gives B no vote, so with A
+/// gone nobody leads. Once the file can be read again C serves without a
+/// restart, and B leads with everything A and B acknowledged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_with_an_unreadable_file_neither_votes_nor_leads_until_it_can_be_read() {
+    for name in ["partition.meta", "partition.epochs"] {
+        let (mut nodes, ledger, registry) = build_cluster_to_grow(&["A", "B", "C"], 3).await;
+        for node in &nodes {
+            spawn_background_loops(node);
+        }
+        assert!(
+            wait_for_hello_handshake(&nodes, 1, Duration::from_secs(30)).await,
+            "{name}: replication never came up"
+        );
+        assert!(
+            publish_until_accepted(find_node(&nodes, "A"), "first", Duration::from_secs(10)).await,
+            "{name}: A never acknowledged the first write"
+        );
+        let c = find_node(&nodes, "C");
+        assert!(
+            wait_until(Duration::from_secs(10), || text_payloads(c) == ["first"]
+                && file_under(c._bus_dir.path(), name).is_some())
+            .await,
+            "{name}: C never got the first write"
+        );
+        let Disk {
+            db,
+            bus_dir,
+            db_dir,
+        } = take_down(&mut nodes, &registry, "C");
+        let file = file_under(bus_dir.path(), name).expect("the file");
+        let kept = std::fs::read(&file).expect("read");
+        std::fs::write(&file, b"damaged").expect("damage");
+        let back = build_node_on(
+            "C",
+            NodeEnvironment::Prod,
+            Arc::clone(&ledger),
+            Arc::clone(&registry),
+            bus_dir,
+            db_dir,
+            db,
+        );
+        spawn_background_loops(&back);
+        nodes.push(back);
+        assert!(
+            publish_until_accepted(find_node(&nodes, "A"), "second", Duration::from_secs(10)).await,
+            "{name}: A and B never acknowledged the second write"
+        );
+
+        let _disk = take_down(&mut nodes, &registry, "A");
+        let leader = leader_accepting(&nodes, "third", Duration::from_secs(8)).await;
+        assert!(
+            leader.is_none(),
+            "{name}: {} leads on the vote of a copy that cannot read what it promised",
+            leader.map_or("nobody", |node| node.id.as_str())
+        );
+
+        std::fs::write(&file, kept).expect("repair");
+        let leader = leader_accepting(&nodes, "third", Duration::from_secs(60)).await;
+        let held = leader.map(text_payloads);
+        shutdown_all(&nodes);
+        let held = held.unwrap_or_else(|| panic!("{name}: nobody leads once C can be read"));
+        assert_eq!(held[..2], ["first", "second"], "{name}");
+    }
+}
+
 // ===== The statistics question across versions (TB-08 #11) =================
 
 /// A node asked the statistics question of another version than its own

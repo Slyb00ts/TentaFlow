@@ -619,10 +619,10 @@ impl PartitionLeader {
         self.partition.log_epoch()
     }
 
-    /// `Partition::record_epoch` - the epoch of this leader's last record,
-    /// what a follower's log is reconciled against.
-    pub fn record_epoch(&self) -> u32 {
-        self.partition.record_epoch()
+    /// `Partition::record_end` - the epoch of this leader's last record and
+    /// where its log ends, what a follower's log is reconciled against.
+    pub fn record_end(&self) -> (u32, u64) {
+        self.partition.record_end()
     }
 
     /// Where this leader's log holds the records of `epoch`
@@ -1765,9 +1765,10 @@ where
     // (`BusError::TruncateBelowCommitted`, whatever its `hw`) and the stream
     // ends; refusing to paper over that is deliberate - obeying would lose
     // those records on every replica.
+    let (epoch, leo) = leader.record_end();
     let authority = LogPosition {
-        epoch: leader.record_epoch(),
-        leo: leader.log_end_offset(),
+        epoch,
+        leo,
         committed: leader.committed_offset(),
     };
     let follower_log = LogPosition {

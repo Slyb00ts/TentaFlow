@@ -623,14 +623,15 @@ where
     // reconciles by - and stays what it was until the leader's first batch
     // or its Truncate lands, however often this stream is re-established.
     partition.set_leader_epoch(hello.leader_epoch)?;
+    let (record_epoch, log_end) = partition.record_end();
     let ack = ReplHelloAck {
         accepted: true,
-        follower_leo: partition.log_end_offset(),
+        follower_leo: log_end,
         follower_hw: partition.high_watermark(),
         follower_epoch: partition.leader_epoch(),
         environment: local_env,
         reject: None,
-        follower_log_epoch: Some(partition.record_epoch()),
+        follower_log_epoch: Some(record_epoch),
         follower_committed: Some(partition.committed_offset()),
         bus_features: LOCAL_BUS_FEATURES,
     };
@@ -760,132 +761,133 @@ where
                         follower.refresh_lease();
                     }
                     ReplFrame::Truncate(t) => {
-                        // The epoch fence comes FIRST, and it is what makes the
-                        // watermark retraction below safe. The leader stamps
-                        // its live epoch (`leader::run_follower_stream`) and the
-                        // accepted `Hello` already raised this partition's epoch
-                        // to that value, so no legitimate truncate is refused -
-                        // only one from a leader that a newer `Hello` on another
-                        // stream has since superseded.
-                        let have = partition.leader_epoch();
-                        if t.leader_epoch < have {
-                            tracing::warn!(
-                                target: "bus::replication::follower",
-                                have,
-                                got = t.leader_epoch,
-                                to = t.to_offset,
-                                "ignoring Truncate from a stale leader epoch"
-                            );
-                        } else {
-                            let hw_before = partition.high_watermark();
-                            let leo_before = partition.log_end_offset();
-                            match partition.truncate_to_offset_for_leader_authority(t.to_offset) {
-                                Ok(new_leo) => {
-                                    // Records this copy held that the new
-                                    // leader does not: some may have been
-                                    // acknowledged by a leader that is gone.
-                                    if new_leo < leo_before {
-                                        expected.discarded.report(leo_before - new_leo, new_leo);
-                                    }
-                                    // The log is not the only thing that can be
-                                    // ahead of the leader: a group's committed
-                                    // offset outlives the records it points at,
-                                    // and this node keeps it across a demotion.
-                                    // Left dangling, it reads as "already
-                                    // consumed" the next time this node is
-                                    // promoted, and the intervening leader's
-                                    // records at those offsets are skipped with
-                                    // no error and zero reported lag. See
-                                    // `GroupOffsetStore::retract_to`.
-                                    let retracted = stores.offsets.retract_to(
-                                        &expected.org_id,
-                                        &expected.topic,
-                                        expected.partition,
-                                        new_leo,
-                                        now_ms(),
-                                    )?;
-                                    // The same goes for the marks of producers
-                                    // (and bridge streams): a mark above the
-                                    // log would make a replay skip records
-                                    // that are no longer there. Without it the
-                                    // worst case is a repeat.
-                                    let marks = stores.producer_seq.retract_to(
-                                        &expected.org_id,
-                                        &expected.topic,
-                                        expected.partition,
-                                        new_leo,
-                                    )?;
-                                    if marks > 0 {
-                                        tracing::info!(
-                                            target: "bus::replication::follower",
-                                            org_id = %expected.org_id,
-                                            topic = %expected.topic,
-                                            partition = expected.partition,
-                                            new_leo,
-                                            marks,
-                                            "producer marks retracted onto the leader's authority"
-                                        );
-                                    }
-                                    if retracted > 0 {
-                                        tracing::info!(
-                                            target: "bus::replication::follower",
-                                            org_id = %expected.org_id,
-                                            topic = %expected.topic,
-                                            partition = expected.partition,
-                                            new_leo,
-                                            groups = retracted,
-                                            "consumer group cursors retracted onto the leader's authority"
-                                        );
-                                    }
-                                    if new_leo < hw_before {
-                                        // Not an error: adopting this leader's
-                                        // log IS the retraction. Recorded
-                                        // because a watermark moving backwards
-                                        // is otherwise invisible, and this is
-                                        // the only place it can happen.
-                                        tracing::info!(
-                                            target: "bus::replication::follower",
-                                            org_id = %expected.org_id,
-                                            topic = %expected.topic,
-                                            partition = expected.partition,
-                                            hw_before,
-                                            to = t.to_offset,
-                                            new_leo,
-                                            leader_epoch = t.leader_epoch,
-                                            "high watermark retracted onto the leader's authority"
-                                        );
-                                    }
+                        let hw_before = partition.high_watermark();
+                        let leo_before = partition.log_end_offset();
+                        match partition
+                            .truncate_to_offset_for_leader_authority(t.to_offset, t.leader_epoch)
+                        {
+                            Ok(new_leo) => {
+                                // Records this copy held that the new
+                                // leader does not: some may have been
+                                // acknowledged by a leader that is gone.
+                                if new_leo < leo_before {
+                                    expected.discarded.report(leo_before - new_leo, new_leo);
                                 }
-                                Err(BusError::PartitionDetached) => {
-                                    return Ok(FollowerExit::Detached)
-                                }
-                                Err(BusError::TruncateBelowCommitted { committed, to }) => {
-                                    // This leader lacks records a majority
-                                    // already holds. Obeying would lose them on
-                                    // every replica; refusing keeps them here
-                                    // and ends the stream, loudly.
-                                    tracing::error!(
+                                // The log is not the only thing that can be
+                                // ahead of the leader: a group's committed
+                                // offset outlives the records it points at,
+                                // and this node keeps it across a demotion.
+                                // Left dangling, it reads as "already
+                                // consumed" the next time this node is
+                                // promoted, and the intervening leader's
+                                // records at those offsets are skipped with
+                                // no error and zero reported lag. See
+                                // `GroupOffsetStore::retract_to`.
+                                let retracted = stores.offsets.retract_to(
+                                    &expected.org_id,
+                                    &expected.topic,
+                                    expected.partition,
+                                    new_leo,
+                                    now_ms(),
+                                )?;
+                                // The same goes for the marks of producers
+                                // (and bridge streams): a mark above the
+                                // log would make a replay skip records
+                                // that are no longer there. Without it the
+                                // worst case is a repeat.
+                                let marks = stores.producer_seq.retract_to(
+                                    &expected.org_id,
+                                    &expected.topic,
+                                    expected.partition,
+                                    new_leo,
+                                )?;
+                                if marks > 0 {
+                                    tracing::info!(
                                         target: "bus::replication::follower",
-                                        committed, to,
+                                        org_id = %expected.org_id,
+                                        topic = %expected.topic,
+                                        partition = expected.partition,
+                                        new_leo,
+                                        marks,
+                                        "producer marks retracted onto the leader's authority"
+                                    );
+                                }
+                                if retracted > 0 {
+                                    tracing::info!(
+                                        target: "bus::replication::follower",
+                                        org_id = %expected.org_id,
+                                        topic = %expected.topic,
+                                        partition = expected.partition,
+                                        new_leo,
+                                        groups = retracted,
+                                        "consumer group cursors retracted onto the leader's authority"
+                                    );
+                                }
+                                if new_leo < hw_before {
+                                    // Not an error: adopting this leader's
+                                    // log IS the retraction. Recorded
+                                    // because a watermark moving backwards
+                                    // is otherwise invisible, and this is
+                                    // the only place it can happen.
+                                    tracing::info!(
+                                        target: "bus::replication::follower",
+                                        org_id = %expected.org_id,
+                                        topic = %expected.topic,
+                                        partition = expected.partition,
+                                        hw_before,
+                                        to = t.to_offset,
+                                        new_leo,
                                         leader_epoch = t.leader_epoch,
-                                        "refused a leader Truncate below this replica's committed offset"
-                                    );
-                                    return Err(FollowerError::Engine(
-                                        BusError::TruncateBelowCommitted { committed, to },
-                                    ));
-                                }
-                                Err(BusError::TruncateBelowHighWatermark { hw, to }) => {
-                                    // Unreachable from this call site - the
-                                    // leader-authority truncate does not perform
-                                    // that check. Kept as an invariant tripwire.
-                                    tracing::error!(
-                                        target: "bus::replication::follower",
-                                        hw, to,
-                                        "internal invariant: leader-authority Truncate refused on the high watermark"
+                                        "high watermark retracted onto the leader's authority"
                                     );
                                 }
-                                Err(e) => return Err(FollowerError::Engine(e)),
                             }
+                            // The epoch fence, and what makes the
+                            // watermark retraction above safe. The leader
+                            // stamps its live epoch
+                            // (`leader::run_follower_stream`) and the
+                            // accepted `Hello` already raised this
+                            // partition's epoch to that value, so no
+                            // legitimate truncate is refused - only one
+                            // from a leader that a newer `Hello` on
+                            // another stream has since superseded.
+                            Err(BusError::LeaderEpochStale { have, got }) => {
+                                tracing::warn!(
+                                    target: "bus::replication::follower",
+                                    have, got,
+                                    to = t.to_offset,
+                                    "ignoring Truncate from a stale leader epoch"
+                                );
+                            }
+                            Err(BusError::PartitionDetached) => {
+                                return Ok(FollowerExit::Detached)
+                            }
+                            Err(BusError::TruncateBelowCommitted { committed, to }) => {
+                                // This leader lacks records a majority
+                                // already holds. Obeying would lose them on
+                                // every replica; refusing keeps them here
+                                // and ends the stream, loudly.
+                                tracing::error!(
+                                    target: "bus::replication::follower",
+                                    committed, to,
+                                    leader_epoch = t.leader_epoch,
+                                    "refused a leader Truncate below this replica's committed offset"
+                                );
+                                return Err(FollowerError::Engine(
+                                    BusError::TruncateBelowCommitted { committed, to },
+                                ));
+                            }
+                            Err(BusError::TruncateBelowHighWatermark { hw, to }) => {
+                                // Unreachable from this call site - the
+                                // leader-authority truncate does not perform
+                                // that check. Kept as an invariant tripwire.
+                                tracing::error!(
+                                    target: "bus::replication::follower",
+                                    hw, to,
+                                    "internal invariant: leader-authority Truncate refused on the high watermark"
+                                );
+                            }
+                            Err(e) => return Err(FollowerError::Engine(e)),
                         }
                     }
                     ReplFrame::Offsets(offsets) => {
@@ -911,12 +913,13 @@ where
                         }
                     }
                     ReplFrame::LeoQuery(_query) => {
+                        let (log_epoch, leo) = partition.log_end();
                         let reply = ReplLeoReply {
-                            leo: partition.log_end_offset(),
+                            leo,
                             hw: partition.high_watermark(),
                             leader_epoch: partition.leader_epoch(),
                             in_isr: true,
-                            log_epoch: Some(partition.log_epoch()),
+                            log_epoch: Some(log_epoch),
                             leading: false,
                             ineligible: false,
                             committed: Some(partition.committed_offset()),
@@ -1043,11 +1046,12 @@ async fn send_ack<W: AsyncWrite + Unpin>(
     batches_since_ack: &mut u32,
     last_ack_at: &mut Instant,
 ) -> Result<(), FollowerError> {
+    let (log_epoch, log_end) = partition.log_end();
     let ack = ReplAck {
         leader_epoch,
-        follower_leo: partition.log_end_offset(),
+        follower_leo: log_end,
         follower_hw: partition.high_watermark(),
-        follower_log_epoch: Some(partition.log_epoch()),
+        follower_log_epoch: Some(log_epoch),
         groups_applied: Some(groups_applied),
     };
     write_frame(writer, &ReplFrame::Ack(ack)).await?;

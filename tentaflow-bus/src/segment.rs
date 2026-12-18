@@ -1514,32 +1514,24 @@ impl Segment {
         Ok(pos)
     }
 
-    /// Reverts the segment's logical bookkeeping (`len`, `batch_count`) to
-    /// `len`, which must be a value this segment's `len()` held at some
-    /// earlier point, and `batch_count` back by `batches_rolled_back`. Used
-    /// whenever bytes were physically written but a subsequent step failed
-    /// to make them durable/indexed, so the offset(s) for those bytes were
-    /// never published: a single failed index append rolls back exactly one
-    /// batch (`append_one`'s own error branches), while a group-commit fsync
-    /// failure rolls back every batch this group appended to the segment
-    /// that is *currently* active (`process_group`) in one call. Either
-    /// way, the next append lands at exactly `len` again and
-    /// physically overwrites the orphaned bytes. Does not touch the file
-    /// itself: the orphaned bytes stay on disk past the new logical `len`,
-    /// invisible to any reader (which never reads past a published segment
-    /// length) and self-healing on the next crash-recovery scan even if a
-    /// crash lands in the narrow window before the retry overwrites them.
+    /// Takes the last `batches` batches back, down to `len`, which must be a
+    /// value this segment's `len()` held before they were appended. Used
+    /// whenever batches were written but a later step failed to index them or
+    /// make them durable, so their offsets were never published: one batch for
+    /// a failed index append (`append_one`), all the group put on the active
+    /// segment for a failed group fsync (`process_group`).
     ///
-    /// Invariant this exists to preserve: a batch must never be simultaneously
-    /// (a) reported to its producer as failed and (b) recoverable as valid
-    /// log content after a restart. Failing to roll back `len` here after a
-    /// reported failure is exactly how that invariant breaks - bytes stay
-    /// "published" via the segment's logical length even though the caller
-    /// was told they did not land.
-    pub(crate) fn rollback_len(&mut self, len: u64, batches_rolled_back: u32) {
+    /// Off the disk too, durably, before this returns: a whole batch left past
+    /// the log end would come back at the next open as log content its
+    /// producer was told had failed - and by then under whatever epoch the
+    /// table (`epochs.rs`) names at that offset, which a later leader's claim
+    /// or first record may have changed.
+    pub(crate) fn take_back(&mut self, len: u64, batches: u32) -> Result<()> {
         debug_assert!(len <= self.len);
         self.len = len;
-        self.batch_count = self.batch_count.saturating_sub(batches_rolled_back);
+        self.batch_count = self.batch_count.saturating_sub(batches);
+        self.truncate_to_len()?;
+        self.fsync()
     }
 
     /// Truncates the file down to the segment's logical length, discarding

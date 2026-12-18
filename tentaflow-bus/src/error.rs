@@ -183,6 +183,19 @@ pub enum BusError {
         source: Box<BusError>,
     },
 
+    /// `partition.meta` or `partition.epochs` is there and is not a file this
+    /// build can decode. Both are replaced whole, so this is damage (or a
+    /// newer build's format), and neither may be read as "missing": the copy
+    /// would forget a promise or rank its log too low (`meta.rs`,
+    /// `epochs.rs`). The partition stays closed on this node, so the copy
+    /// neither votes, nor leads, nor acknowledges; every later open tries
+    /// again.
+    #[error(
+        "{path} is damaged or of an unknown version; without it this copy of the partition does \
+         not know {lost}, so it stays closed"
+    )]
+    SidecarDamaged { path: PathBuf, lost: &'static str },
+
     #[error("partition directory {path} is already locked by another process/handle")]
     PartitionLocked { path: PathBuf },
 
@@ -241,7 +254,8 @@ pub enum BusError {
     /// before any of this happens), but publishing their offsets was
     /// skipped to avoid the alternative - reusing those offsets for a
     /// different batch on the next append, which would leave two batches
-    /// sharing one `base_offset` after a restart. Or a truncate failed
+    /// sharing one `base_offset` after a restart. Or a batch whose append
+    /// failed could not be taken back off the disk. Or a truncate failed
     /// after it began deleting or cutting files, or a segment rewrite
     /// reached its commit point without the directory fsync that makes it
     /// durable. Set once and permanent for this `Partition` handle's

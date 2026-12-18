@@ -251,12 +251,13 @@ enum WriterCommand {
     /// `send_and_wait_via_writer_thread`'s doc.
     Truncate {
         to_offset: u64,
-        /// Lowers `high_watermark` to the post-truncate `log_end_offset`
-        /// instead of refusing when the truncation point sits below it.
+        /// The epoch of the leader whose log the cut follows: lowers
+        /// `high_watermark` to the post-truncate `log_end_offset` instead of
+        /// refusing when the truncation point sits below it.
         ///
         /// Set ONLY by `Partition::truncate_to_offset_for_leader_authority`.
-        /// Every other caller sends `false` and keeps the refusal semantics.
-        reset_hw: bool,
+        /// Every other caller sends `None` and keeps the refusal semantics.
+        authority: Option<u32>,
         resp: std_mpsc::SyncSender<Result<u64>>,
     },
     PersistMeta {
@@ -381,11 +382,16 @@ struct PartitionState {
     /// The epoch every record was first written in (`epochs.rs`): a local
     /// append takes `leader_epoch`, a replicated one the epoch the leader
     /// says the record was written in - never the term of a leader that
-    /// merely accepted or re-fed it. Only the writer thread changes it, and
-    /// always persisted first (see `epochs.rs` for the ordering).
+    /// merely accepted or re-fed it. Only the writer thread changes it; an
+    /// entry is on disk before its first record is, and goes only after its
+    /// records have (`epochs.rs`). During a group it may hold entries past
+    /// `log_end_offset`, and it is trimmed together with a lowered
+    /// `log_end_offset` under the write lock: read both under the read lock
+    /// (`Partition::log_end`).
     epochs: RwLock<EpochTable>,
     /// The in-memory epoch table is ahead of `partition.epochs` on disk: a
-    /// trim could not be written. Rewritten, and cleared, by the next
+    /// trim could not be written, so the file holds an entry for records that
+    /// are gone. Rewritten, and cleared, by the next
     /// append or meta flush that can write it (`rewrite_epochs_if_dirty`).
     epochs_dirty: AtomicBool,
     /// Like `epochs_dirty`, for `partition.meta`: a write failed after the
@@ -431,8 +437,9 @@ struct PartitionState {
     poisoned: AtomicBool,
     /// Set once when this handle's view may no longer match the disk (see
     /// `BusError::PartitionPoisoned`): a group-commit fsync failure that
-    /// straddled a segment roll, a truncate that failed partway, or a
-    /// rewrite commit of unknown durability. Checked by every operation
+    /// straddled a segment roll, a failed batch that could not be taken back
+    /// (`take_back`), a truncate that failed partway, or a rewrite commit of
+    /// unknown durability. Checked by every operation
     /// that reads or advances committed state, alongside `poisoned` - kept
     /// as a separate flag because the cause (and the caller-facing error) is
     /// different: the writer thread here is not panicking, it is refusing
@@ -729,7 +736,7 @@ fn persist_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
 struct Landed {
     desc: Arc<SegmentDescriptor>,
     /// This job's active-segment length immediately before its append -
-    /// the value `process_group` rolls the segment back to if the group's
+    /// the value `process_group` takes the segment back to if the group's
     /// fsync subsequently fails.
     pos_before: u64,
     len_after: u64,
@@ -780,6 +787,10 @@ fn append_one(
     kind: AppendKind,
     base_offset: u64,
 ) -> Result<Landed> {
+    // An earlier job of this group could not be taken back off the disk.
+    if state.fsync_poisoned.load(Ordering::Acquire) {
+        return Err(BusError::PartitionPoisoned);
+    }
     if handles.active_segment.should_roll(roll_policy) {
         roll(dir, roll_policy, state, handles, base_offset)?;
     }
@@ -915,23 +926,23 @@ fn append_one(
     })?;
 
     // If either index write fails (e.g. ENOSPC) after the segment append
-    // already landed on disk, roll the segment's logical length back to
-    // where it was before this job - `log_end_offset` was never advanced
-    // for this job, so a retry with the same batch lands at the same file
-    // position and physically overwrites the orphaned bytes instead of
-    // leaving a gap the offset index does not know about.
-    if let Err(e) = handles.active_offset_index.append(OffsetEntry {
-        offset_delta,
-        file_pos: file_pos_u32,
-    }) {
-        handles.active_segment.rollback_len(pos_before, 1);
-        return Err(e);
-    }
-    if let Err(e) = handles.active_time_index.append(TimeEntry {
-        ts_ms: header.base_timestamp_ms,
-        offset_delta,
-    }) {
-        handles.active_segment.rollback_len(pos_before, 1);
+    // already landed on disk, the batch is taken back - `log_end_offset` was
+    // never advanced for this job, so a retry with the same batch lands at
+    // the same file position.
+    let indexed = handles
+        .active_offset_index
+        .append(OffsetEntry {
+            offset_delta,
+            file_pos: file_pos_u32,
+        })
+        .and_then(|()| {
+            handles.active_time_index.append(TimeEntry {
+                ts_ms: header.base_timestamp_ms,
+                offset_delta,
+            })
+        });
+    if let Err(e) = indexed {
+        take_back(state, handles, pos_before, 1, base_offset);
         return Err(e);
     }
 
@@ -957,6 +968,42 @@ fn append_one(
         skip_hw,
         on_assigned,
     })
+}
+
+/// Takes failed batches back off the active segment and its indexes, down to
+/// file position `len` and offset `first_offset`, the first one taken back. A
+/// disk that refuses leaves them where a restart could find them, so the
+/// partition stops (`BusError::PartitionPoisoned`) before anything lands or is
+/// claimed at their offsets.
+fn take_back(
+    state: &PartitionState,
+    handles: &mut WriterHandles,
+    len: u64,
+    batches: u32,
+    first_offset: u64,
+) {
+    let position =
+        |field, pos| u32::try_from(pos).map_err(|_| BusError::PositionOverflow { field, pos });
+    let delta = first_offset.saturating_sub(handles.active_segment.base_offset());
+    let taken = handles
+        .active_segment
+        .take_back(len, batches)
+        .and_then(|()| {
+            handles
+                .active_offset_index
+                .truncate_to_file_pos(position("file_pos", len)?)?;
+            handles
+                .active_time_index
+                .truncate_to_offset_delta(position("offset_delta", delta)?)
+        });
+    if let Err(e) = taken {
+        state.fsync_poisoned.store(true, Ordering::Release);
+        tracing::error!(
+            path = %handles.active_segment.path().display(), error = %e,
+            "a failed batch could not be taken back off the disk; partition is now poisoned, \
+             reopen it to resume writing"
+        );
+    }
 }
 
 /// Decides how a group's fsync failure must be handled, given every
@@ -1057,10 +1104,11 @@ fn settle_interval_fsync(
 /// job's visible state (segment length, then high watermark, in exactly
 /// that order) and acks every job.
 ///
-/// Returns `true` if this group's fsync failure straddled a segment roll -
-/// i.e. the group appended to a segment, rolled it, and then failed to
-/// fsync the new active segment while jobs from the rolled-away segment
-/// were also part of this group. The caller must stop this writer thread
+/// Returns `true` if the partition is poisoned: this group's fsync failure
+/// straddled a segment roll - i.e. the group appended to a segment, rolled
+/// it, and then failed to fsync the new active segment while jobs from the
+/// rolled-away segment were also part of this group - or a failed batch could
+/// not be taken back (`take_back`). The caller must stop this writer thread
 /// for good in that case (see `writer_loop` and `BusError::PartitionPoisoned`).
 fn process_group(
     dir: &Path,
@@ -1121,22 +1169,19 @@ fn process_group(
         None
     };
 
-    let mut straddled_poison = false;
     if let Some(message) = fsync_err {
         let path = handles.active_segment.path().to_path_buf();
         let active_base = handles.active_segment.base_offset();
 
         // Every job in this group that landed on the segment which is
         // *currently* active is about to be reported to its producer as
-        // failed below - roll the segment's logical length back to the
-        // earliest of those jobs' `pos_before` (same discipline as
-        // `append_one`'s index-error branches) so those bytes are not
-        // recoverable as valid log content after a restart: without this,
-        // `active_segment.len()` stays advanced past this point, so
-        // crash-recovery's tail scan would pick the "failed" batches back
-        // up as legitimate on the next `Partition::open`, silently
-        // contradicting the error every producer in this group just
-        // received. A job that landed on a segment rolled *earlier*
+        // failed below - take them back to the earliest of those jobs'
+        // `pos_before` (same discipline as `append_one`'s index-error
+        // branch) so those bytes are not recoverable as valid log content
+        // after a restart: crash-recovery's tail scan would pick the
+        // "failed" batches back up as legitimate on the next
+        // `Partition::open`, silently contradicting the error every producer
+        // in this group just received. A job that landed on a segment rolled *earlier*
         // in this same group is unaffected: `roll()` already fsyncs and
         // truncates the outgoing segment before this group's fsync ever
         // runs, so that segment's bytes are durable independent of this
@@ -1160,12 +1205,15 @@ fn process_group(
             .map(|l| (l.append_result.segment_base_offset, l.pos_before))
             .collect();
         let (rollback, straddled) = plan_fsync_failure_response(&landed_on_active, active_base);
-        straddled_poison = straddled;
         if let Some((len, count)) = rollback {
-            handles.active_segment.rollback_len(len, count);
+            let first_offset = state
+                .log_end_offset
+                .load(Ordering::Acquire)
+                .max(active_base);
+            take_back(state, handles, len, count, first_offset);
         }
 
-        if straddled_poison {
+        if straddled {
             state.fsync_poisoned.store(true, Ordering::Release);
             tracing::error!(
                 path = %path.display(),
@@ -1186,17 +1234,25 @@ fn process_group(
     }
 
     // Before any caller hears back: an entry for a new epoch whose record
-    // never landed (a failed job, a rolled-back group) must be gone by then.
+    // never landed (a failed job, a group taken back) must be gone by then.
     // A claim the log already carried stays when nothing landed over it - a
     // refused job must not take back what this replica told its leader.
-    let log_end = landed
-        .iter()
-        .filter_map(|(_, r)| r.as_ref().ok())
-        .map(|l| l.next_offset)
-        .max()
-        .unwrap_or_else(|| state.log_end_offset.load(Ordering::Acquire));
-    let restored_claim = claim_before.filter(|&(_, start)| start == log_end);
-    trim_epochs_to(dir, state, log_end, restored_claim);
+    //
+    // Not in a poisoned partition: batches of this group may still be on the
+    // disk - the ones on a segment the group sealed are there for good - and
+    // the reopen that recovers them needs their epochs. What lies past the
+    // recovered end it drops itself.
+    let poisoned = state.fsync_poisoned.load(Ordering::Acquire);
+    if !poisoned {
+        let log_end = landed
+            .iter()
+            .filter_map(|(_, r)| r.as_ref().ok())
+            .map(|l| l.next_offset)
+            .max()
+            .unwrap_or_else(|| state.log_end_offset.load(Ordering::Acquire));
+        let restored_claim = claim_before.filter(|&(_, start)| start == log_end);
+        trim_epochs_to(dir, state, log_end, restored_claim);
+    }
 
     for (resp, outcome) in landed {
         let result = outcome.map(|l| {
@@ -1250,15 +1306,14 @@ fn process_group(
         let _ = resp.send(result);
     }
 
-    straddled_poison
+    poisoned
 }
 
-/// Drops epoch entries at or past `log_end` - left by a failed or
-/// rolled-back append (`append_one` writes a new epoch's entry before its
-/// record) or by a cut that ended below its target - then puts back `claim`,
-/// the claim at `log_end` the log carried before a group that landed
-/// nothing. On disk too when possible; `Partition::open` trims whatever a
-/// failed write leaves.
+/// Drops epoch entries at or past `log_end` - left by a failed append
+/// (`append_one` writes a new epoch's entry before its record) - then puts
+/// back `claim`, the claim at `log_end` the log carried before a group that
+/// landed nothing. The records the entries named are off the disk by now
+/// (`take_back`), or were never whole.
 fn trim_epochs_to(dir: &Path, state: &PartitionState, log_end: u64, claim: Option<(u32, u64)>) {
     let trimmed = {
         let table = state.epochs.read();
@@ -1270,17 +1325,26 @@ fn trim_epochs_to(dir: &Path, state: &PartitionState, log_end: u64, claim: Optio
         next.filter(|next| *next != *table)
     };
     if let Some(trimmed) = trimmed {
-        *state.epochs.write() = trimmed.clone();
-        if let Err(e) = write_epochs(dir, &trimmed) {
-            // Left on disk, the stale entry could outlive a restart that
-            // recovers no fewer records (the open-time trim only drops
-            // entries past the recovered log end).
-            state.epochs_dirty.store(true, Ordering::Release);
-            tracing::warn!(
-                path = %dir.display(), error = %e,
-                "failed to drop an epoch entry from partition.epochs; retrying on the next write"
-            );
-        }
+        *state.epochs.write() = trimmed;
+        write_trimmed_epochs(dir, state);
+    }
+}
+
+/// Brings `partition.epochs` down to the in-memory table, trimmed of entries
+/// whose records are durably gone. Failing is safe: whatever a crash then finds
+/// in the file lies at or past the log end (`epochs.rs`), and nothing lands
+/// there before the retry wrote the file (`persist_if_dirty`).
+fn write_trimmed_epochs(dir: &Path, state: &PartitionState) {
+    let table = state.epochs.read().clone();
+    let written = write_epochs(dir, &table);
+    state
+        .epochs_dirty
+        .store(written.is_err(), Ordering::Release);
+    if let Err(e) = written {
+        tracing::warn!(
+            path = %dir.display(), error = %e,
+            "failed to drop an epoch entry from partition.epochs; retrying on the next write"
+        );
     }
 }
 
@@ -1382,8 +1446,12 @@ fn truncate_boundary_delta_u32(
 /// promoting it to the new active segment if it was not already one.
 /// Returns the resulting `log_end_offset`.
 ///
-/// Nothing at or below `committed_offset` is ever cut, nor, unless
-/// `reset_hw`, anything at or below `high_watermark`
+/// `authority` is the epoch of the leader whose log this one is cut back
+/// onto (`Partition::truncate_to_offset_for_leader_authority`), refused when
+/// the partition recognizes a later one by the time the cut runs here.
+///
+/// Nothing at or below `committed_offset` is ever cut, nor, without an
+/// `authority`, anything at or below `high_watermark`
 /// (`TruncateBelowCommitted`/`TruncateBelowHighWatermark`). Checked
 /// against the boundary the cut really lands on, before anything changes:
 /// a batch straddling `to_offset` goes whole, so the cut can land below a
@@ -1397,9 +1465,17 @@ fn truncate(
     state: &PartitionState,
     handles: &mut WriterHandles,
     to_offset: u64,
-    reset_hw: bool,
+    authority: Option<u32>,
 ) -> Result<u64> {
-    if !reset_hw {
+    let reset_hw = authority.is_some();
+    if let Some(epoch) = authority {
+        // Read where it is raised, like `append_one` does: the records above
+        // `to_offset` may be a later leader's by now.
+        let have = state.leader_epoch.load(Ordering::Acquire);
+        if epoch < have {
+            return Err(BusError::LeaderEpochStale { have, got: epoch });
+        }
+    } else {
         let hw = state.high_watermark.load(Ordering::Acquire);
         if to_offset < hw {
             return Err(BusError::TruncateBelowHighWatermark { hw, to: to_offset });
@@ -1475,16 +1551,9 @@ fn truncate(
         truncate_boundary_delta_u32(&boundary, target_base)?,
     );
 
-    // The epoch table first (`epochs.rs`): a crash after this but before the
-    // cut leaves it describing fewer records than the log - an older last
-    // epoch, never one whose records are gone. A failed write refuses the
-    // truncate instead of cutting under a table that would overstate.
-    let trimmed = state.epochs.read().truncated_to(new_leo);
-    if let Some(trimmed) = trimmed {
-        write_epochs(dir, &trimmed)?;
-        *state.epochs.write() = trimmed;
-    }
-
+    // The log first, durably, the epoch table after it (`epochs.rs`): a crash
+    // in between - also between two segments of the cut - leaves a log whose
+    // every record is still named by the table.
     let cut = cut_log(
         dir,
         handles,
@@ -1507,7 +1576,18 @@ fn truncate(
     // Counted before the new `log_end_offset` is published, so a reader that
     // sees the lowered offset also sees the count move.
     state.truncations.fetch_add(1, Ordering::AcqRel);
-    state.log_end_offset.store(new_leo, Ordering::Release);
+    let trimmed = {
+        // The end and the table under one lock: the old end with the trimmed
+        // table would rank this log by an epoch it has records past
+        // (`Partition::log_end`).
+        let mut epochs = state.epochs.write();
+        state.log_end_offset.store(new_leo, Ordering::Release);
+        let trimmed = epochs.truncated_to(new_leo);
+        trimmed.map(|trimmed| *epochs = trimmed).is_some()
+    };
+    if trimmed {
+        write_trimmed_epochs(dir, state);
+    }
     let _ = state.leo_watch_tx.send(new_leo);
 
     // AFTER the truncation, never before, and `fetch_min` rather than a plain
@@ -1902,11 +1982,11 @@ fn handle_truncate_command(
     state: &PartitionState,
     handles: &mut WriterHandles,
     to_offset: u64,
-    reset_hw: bool,
+    authority: Option<u32>,
     resp: std_mpsc::SyncSender<Result<u64>>,
 ) -> LoopControl {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        truncate(dir, state, handles, to_offset, reset_hw)
+        truncate(dir, state, handles, to_offset, authority)
     }));
     match result {
         Err(_) => {
@@ -2045,9 +2125,9 @@ fn writer_loop(
             }
             WriterCommand::Truncate {
                 to_offset,
-                reset_hw,
+                authority,
                 resp,
-            } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
+            } => handle_truncate_command(&dir, &state, &mut handles, to_offset, authority, resp),
             WriterCommand::PersistMeta { resp } => {
                 let result = persist_meta_and_track(
                     &dir,
@@ -2075,9 +2155,11 @@ fn writer_loop(
             let control = match cmd {
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw,
+                    authority,
                     resp,
-                } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
+                } => {
+                    handle_truncate_command(&dir, &state, &mut handles, to_offset, authority, resp)
+                }
                 WriterCommand::PersistMeta { resp } => {
                     let result = persist_meta_and_track(
                         &dir,
@@ -2335,6 +2417,10 @@ impl Partition {
     /// saved beside the segment first, and the cut is reported
     /// (`recovery_report`); every file of such bytes in the directory is
     /// listed too (`saved_cut_files`).
+    ///
+    /// Refuses too while `partition.meta`, `partition.epochs` or `set-change`
+    /// is there but cannot be read: only a missing file means that nothing was
+    /// recorded. Nothing is changed in that case and the next open tries again.
     pub fn open(
         dir: impl AsRef<Path>,
         roll_policy: RollPolicy,
@@ -2375,7 +2461,15 @@ impl Partition {
         // mid-rewrite is either the old one or the rewritten one again.
         segment::settle_rewrites(&dir)?;
 
-        let persisted_meta = crate::meta::read_meta(&dir);
+        // Both sidecars before anything is changed: one that is there and
+        // cannot be read refuses the open (`meta.rs`, `epochs.rs`).
+        let persisted_meta = crate::meta::read_meta(&dir)?;
+        let mut epochs = read_epochs(&dir)?;
+        let set_change_path = crate::meta::set_change_path(&dir);
+        let set_change_stored = persisted_meta.is_some_and(|meta| meta.set_change_stored)
+            || set_change_path
+                .try_exists()
+                .map_err(|e| BusError::io(&set_change_path, e))?;
         // The offset below which this partition already reported records
         // durable, so recovery must not cut there. Under the fsync policies
         // every persisted watermark and committed offset was at or below a
@@ -2523,13 +2617,17 @@ impl Partition {
             .min(log_end_offset);
         // Records past the recovered log end are gone (a crash between a cut
         // and the table's trim, or a torn tail); so are their epochs. A claim
-        // at the log end stays (`epochs.rs`).
-        let mut epochs = read_epochs(&dir);
+        // at the log end stays (`epochs.rs`). When the file cannot be
+        // rewritten, the next append does it first: the entry left there would
+        // name the records that land at its offset.
+        let mut epochs_dirty = false;
         if let Some(trimmed) = epochs.recovered_to(log_end_offset) {
             if let Err(e) = write_epochs(&dir, &trimmed) {
+                epochs_dirty = true;
                 tracing::warn!(
                     path = %dir.display(), error = %e,
-                    "failed to rewrite partition.epochs trimmed to the recovered log end"
+                    "failed to rewrite partition.epochs trimmed to the recovered log end; \
+                     retrying on the next write"
                 );
             }
             epochs = trimmed;
@@ -2543,12 +2641,9 @@ impl Partition {
             hw_manual: AtomicBool::new(false),
             leader_epoch: AtomicU32::new(initial_leader_epoch),
             epochs: RwLock::new(epochs),
-            epochs_dirty: AtomicBool::new(false),
+            epochs_dirty: AtomicBool::new(epochs_dirty),
             meta_dirty: AtomicBool::new(false),
-            set_change_stored: AtomicBool::new(
-                persisted_meta.is_some_and(|meta| meta.set_change_stored)
-                    || crate::meta::set_change_path(&dir).exists(),
-            ),
+            set_change_stored: AtomicBool::new(set_change_stored),
             leader_writes: AtomicU64::new(0),
             committed_offset: AtomicU64::new(initial_committed),
             leo_watch_tx,
@@ -2631,7 +2726,9 @@ impl Partition {
     /// never goes down across opens, whatever the clock does: the larger of
     /// `floor` and the stored value plus one, stored before it is returned.
     /// A leader numbers its in-sync shrinks from it, so the numbers of a
-    /// restarted leader of the same epoch all exceed the ones before.
+    /// restarted leader of the same epoch all exceed the ones before. A read
+    /// that fails is an error and leaves the stored value as it is; only one
+    /// that is damaged starts again from `floor`, as nothing better is known.
     pub fn next_incarnation(&self, floor: u64) -> Result<u64> {
         // Two leader handles of one partition can seed at once (a rebuild
         // while the old handle still runs); they share the temporary file
@@ -2642,18 +2739,12 @@ impl Partition {
             Ok(text) => text.trim().parse::<u64>().unwrap_or_else(|e| {
                 tracing::warn!(
                     path = %path.display(), error = %e,
-                    "leader incarnation counter unreadable, numbering from the clock"
+                    "leader incarnation counter damaged, numbering from the clock"
                 );
                 0
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(e) => {
-                tracing::warn!(
-                    path = %path.display(), error = %e,
-                    "leader incarnation counter unreadable, numbering from the clock"
-                );
-                0
-            }
+            Err(e) => return Err(BusError::io(path, e)),
         };
         let next = floor.max(stored.saturating_add(1));
         let tmp = self.inner.dir.join("leader-incarnation.tmp");
@@ -2897,22 +2988,38 @@ impl Partition {
         self.inner.state.leader_epoch.load(Ordering::Acquire)
     }
 
-    /// The epoch this log's last record was written in, or of the claim it
-    /// ends in (`epochs.rs`) - what elections rank logs by; `0` for a log
-    /// with no recorded epoch.
-    pub fn log_epoch(&self) -> u32 {
-        self.inner.state.epochs.read().last_epoch()
+    /// Where this log ends: the epoch its last record was written in, or of
+    /// the claim it ends in (`epochs.rs`), `0` for a log with no recorded
+    /// epoch; and `log_end_offset`. What elections rank logs by, so the two
+    /// are read as one: taken apart, around a truncate, they could name a log
+    /// longer than the records of that epoch ever were.
+    pub fn log_end(&self) -> (u32, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        (epochs.epoch_at(log_end), log_end)
     }
 
-    /// The epoch of this log's last record - `log_epoch` without a claim
-    /// (`epochs.rs`); `0` for an empty log. Two logs whose last records
-    /// share an epoch agree up to the shorter one's end, which is what a
-    /// leader reconciling a follower's log compares.
+    /// The epoch of `log_end`.
+    pub fn log_epoch(&self) -> u32 {
+        self.log_end().0
+    }
+
+    /// `log_end` without a claim (`epochs.rs`): the epoch of this log's last
+    /// record, `0` for an empty log, and `log_end_offset`. Two logs whose last
+    /// records share an epoch agree up to the shorter one's end, which is
+    /// what a leader reconciling a follower's log compares.
+    pub fn record_end(&self) -> (u32, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        let epoch = log_end
+            .checked_sub(1)
+            .map_or(0, |last| epochs.epoch_at(last));
+        (epoch, log_end)
+    }
+
+    /// The epoch of `record_end`.
     pub fn record_epoch(&self) -> u32 {
-        match self.log_end_offset() {
-            0 => 0,
-            leo => self.epoch_at(leo - 1),
-        }
+        self.record_end().0
     }
 
     /// Stamps a claim (`epochs.rs`) that this log is a prefix of the chain
@@ -3192,7 +3299,7 @@ impl Partition {
                 tx,
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw: false,
+                    authority: None,
                     resp: resp_tx,
                 },
             )?;
@@ -3200,12 +3307,15 @@ impl Partition {
         })
     }
 
-    /// `truncate_to_offset` for the callers allowed to lower
+    /// `truncate_to_offset` for the one caller allowed to lower
     /// `high_watermark`: `bus::replication::follower`, applying a
-    /// `ReplFrame::Truncate` from the leader whose `Hello` this partition has
-    /// already accepted, and a leader stepping down from a term a peer proved
-    /// over, cutting its own log back onto what a majority holds. What is
-    /// left keeps the epochs its records were written in (`epochs.rs`).
+    /// `ReplFrame::Truncate` from the leader of `leader_epoch`, whose `Hello`
+    /// this partition has already accepted. What is left keeps the epochs its
+    /// records were written in (`epochs.rs`).
+    ///
+    /// Refused with `BusError::LeaderEpochStale`, on the writer thread, once
+    /// the partition recognizes a later leader: what lies above `to_offset`
+    /// may be that one's, fed and acknowledged since.
     ///
     /// It never goes below `committed_offset`
     /// (`BusError::TruncateBelowCommitted`): those records are on a
@@ -3236,7 +3346,11 @@ impl Partition {
     ///
     /// Leader-side callers must never use this - a leader lowering its own
     /// `hw` really would un-commit acknowledged data.
-    pub fn truncate_to_offset_for_leader_authority(&self, to_offset: u64) -> Result<u64> {
+    pub fn truncate_to_offset_for_leader_authority(
+        &self,
+        to_offset: u64,
+        leader_epoch: u32,
+    ) -> Result<u64> {
         if self.inner.state.detached.load(Ordering::Acquire) {
             return Err(BusError::PartitionDetached);
         }
@@ -3254,7 +3368,7 @@ impl Partition {
                 tx,
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw: true,
+                    authority: Some(leader_epoch),
                     resp: resp_tx,
                 },
             )?;
@@ -4110,6 +4224,9 @@ impl PartitionReader {
         Ok(found_offset)
     }
 }
+
+#[cfg(test)]
+mod epoch_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5086,7 +5203,7 @@ mod tests {
             let (part, leo) = open_for_truncate(&dir, sealed);
             part.set_committed_offset(7);
             let files = log_files(&dir);
-            let refused = part.truncate_to_offset_for_leader_authority(7);
+            let refused = part.truncate_to_offset_for_leader_authority(7, 0);
             assert!(
                 matches!(
                     refused,
@@ -5108,7 +5225,7 @@ mod tests {
                 2
             );
             let files = log_files(&dir);
-            let refused = part.truncate_to_offset_for_leader_authority(6);
+            let refused = part.truncate_to_offset_for_leader_authority(6, 0);
             assert!(
                 matches!(refused, Err(BusError::BatchOffsetsInvalid { .. })),
                 "sealed {sealed}: {refused:?}"
@@ -6230,7 +6347,7 @@ mod tests {
                 }
                 _ => segment::faults::Fault::None,
             });
-            assert!(part.truncate_to_offset_for_leader_authority(6).is_err());
+            assert!(part.truncate_to_offset_for_leader_authority(6, 1).is_err());
             segment::faults::clear(&dir);
             assert!(matches!(
                 part.append_batch(three_record_batch()),
@@ -6240,7 +6357,10 @@ mod tests {
         let part = open_three_batches_per_segment(&dir);
         assert_eq!(part.log_end_offset(), 12);
         assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>());
-        assert_eq!(part.truncate_to_offset_for_leader_authority(6).unwrap(), 6);
+        assert_eq!(
+            part.truncate_to_offset_for_leader_authority(6, 1).unwrap(),
+            6
+        );
         assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
     }
 

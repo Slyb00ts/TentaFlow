@@ -13,20 +13,27 @@
 // leader re-elected in a new term feeds a follower records of the old one,
 // and those records keep their old epoch here.
 //
-// Crash safety is the ordering at the two call sites, not this file:
-// `Partition` persists an entry for a new epoch BEFORE the first record of
-// that epoch is written (a crash leaves the table claiming at most the one
-// record that was about to land), and trims the table BEFORE a truncate cuts
-// records (a crash leaves the table describing fewer records than the log -
-// an older, never a newer, last epoch). `Partition::open` trims whatever
-// lies past the recovered log end.
+// Crash safety is one rule at the call sites, not this file: the table on disk
+// never lacks the entry of a record on disk. `Partition` persists an entry for
+// a new epoch BEFORE the first record of that epoch is written, and drops
+// entries only AFTER the records they name are durably gone - cut by a
+// truncate, or taken back after a failed append. A crash in between leaves an
+// entry too many, which `Partition::open` handles: one past the recovered log
+// end named records that are gone and goes, one exactly at it is a true claim
+// (below) and stays. The other order would leave records that read as an
+// OLDER epoch than they were written in, and that is not the safe side: a
+// leader whose last record is of that older epoch takes them for its own
+// (`LogPosition::kept_end_in`), and a log that ranks too low lets a candidate
+// without its acknowledged records win.
 //
 // Format, little-endian:
 // `[u32 magic][u16 ver][u32 count]{count × [u32 epoch][u64 start_offset]}[u32 crc32c]`.
 // Written like `partition.meta`: temp file, fsync, rename, directory fsync.
-// A missing or corrupt file reads as an empty table: every record then has
-// epoch 0, which ranks this log below every term and makes the next leader
-// reconcile it to its committed offset - the conservative reading.
+// A missing file is an empty table, every record of epoch 0: a partition that
+// was never replicated, or was last written before this file existed. A file
+// that is there and cannot be read or decoded is an error, and the partition
+// does not open (`read_epochs`): read as epoch 0 too, it would lose elections
+// to logs that lack what this copy acknowledged.
 //
 // CLAIMS. An entry may start exactly at the log end, with no record behind
 // it yet: "this log is a prefix of that epoch's leader chain, and that
@@ -71,7 +78,8 @@ impl EpochTable {
     }
 
     /// The epoch of the record at `offset`: the latest entry starting at or
-    /// before it, `0` before the first entry.
+    /// before it, `0` before the first entry. At the log end, the epoch of the
+    /// claim there, or of the last record without one.
     pub fn epoch_at(&self, offset: u64) -> u32 {
         let idx = self.entries.partition_point(|&(_, start)| start <= offset);
         if idx == 0 {
@@ -256,26 +264,18 @@ pub fn write_epochs(dir: &Path, table: &EpochTable) -> Result<()> {
     replace_file(dir, &tmp_path(dir), &epochs_path(dir), &table.encode())
 }
 
-/// Reads `dir`'s `partition.epochs`; a missing or corrupt file is an empty
-/// table (see the module doc for why that is the conservative reading).
-pub fn read_epochs(dir: &Path) -> EpochTable {
+/// Reads `dir`'s `partition.epochs`: an empty table when there is no such
+/// file, an error when there is one that cannot be read or decoded (see the
+/// module doc).
+pub fn read_epochs(dir: &Path) -> Result<EpochTable> {
     let path = epochs_path(dir);
     match std::fs::read(&path) {
-        Ok(bytes) => EpochTable::decode(&bytes).unwrap_or_else(|| {
-            tracing::warn!(
-                path = %path.display(),
-                "partition.epochs is corrupt; every record reads as epoch 0 until rewritten"
-            );
-            EpochTable::default()
+        Ok(bytes) => EpochTable::decode(&bytes).ok_or(BusError::SidecarDamaged {
+            path,
+            lost: "under which leaders its messages were written",
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => EpochTable::default(),
-        Err(e) => {
-            tracing::warn!(
-                path = %path.display(), error = %e,
-                "failed to read partition.epochs; every record reads as epoch 0 until rewritten"
-            );
-            EpochTable::default()
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(EpochTable::default()),
+        Err(e) => Err(BusError::io(path, e)),
     }
 }
 

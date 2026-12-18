@@ -4543,22 +4543,30 @@ struct LocalTopicPurge {
 }
 
 /// Whether `dir` looks like a topic's log directory: it holds a partition
-/// directory (`pNNNN`) or an incarnation marker.
-fn holds_a_topic_log(dir: &std::path::Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+/// directory (`pNNNN`) or an incarnation marker. Only a missing directory
+/// holds nothing: one that cannot be read is an error.
+fn holds_a_topic_log(dir: &std::path::Path) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
     };
-    entries.flatten().any(|entry| {
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
-            return false;
+            continue;
         };
-        name == TOPIC_INCARNATION_FILE
-            || (entry.file_type().is_ok_and(|t| t.is_dir())
-                && name
-                    .strip_prefix('p')
-                    .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit())))
-    })
+        if name == TOPIC_INCARNATION_FILE
+            || (name
+                .strip_prefix('p')
+                .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+                && entry.file_type()?.is_dir())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `<topic_dir>/incarnation`: the `topic_generation` of the incarnation the
@@ -4834,7 +4842,7 @@ impl BusService {
                 {
                     continue;
                 }
-                if !holds_a_topic_log(&topic_dir.path()) {
+                if !holds_a_topic_log(&topic_dir.path()).unwrap_or(false) {
                     continue;
                 }
                 match crate::db::repository::bus_topic_get(
@@ -5719,7 +5727,12 @@ impl BusService {
         // now would take what the current incarnation already keeps outside
         // the log (a consumer group opened before the first write, a dedup
         // store) with it.
-        if local == 0 && !holds_a_topic_log(&topics::topic_dir(&self.bus_dir, org_id, topic)) {
+        let topic_dir = topics::topic_dir(&self.bus_dir, org_id, topic);
+        let first_open = local == 0
+            && !holds_a_topic_log(&topic_dir).map_err(|e| BusServiceError::PartitionUnavailable {
+                reason: format!("reading the log directory {}: {e}", topic_dir.display()),
+            })?;
+        if first_open {
             write_topic_incarnation(&self.bus_dir, org_id, topic, topic_generation).map_err(
                 |e| BusServiceError::PartitionUnavailable {
                     reason: format!("recording the incarnation of topic '{topic}': {e}"),
@@ -9927,7 +9940,7 @@ impl BusService {
     /// (`sample_lag_history`), which is what tells "never written" apart
     /// from "just deleted". `None` when a directory exists without a
     /// `partition.meta` (not flushed since M2 - the value is unknown) or
-    /// the open handle is detached.
+    /// with one that cannot be read, or the open handle is detached.
     fn passive_partition_offsets(
         &self,
         org_id: &str,
@@ -9959,7 +9972,7 @@ impl BusService {
         if !dir.exists() {
             return Some((0, 0));
         }
-        let meta = tentaflow_bus::meta::read_meta(&dir)?;
+        let meta = tentaflow_bus::meta::read_meta(&dir).ok().flatten()?;
         let earliest = std::fs::read_dir(&dir)
             .ok()?
             .filter_map(|entry| {
